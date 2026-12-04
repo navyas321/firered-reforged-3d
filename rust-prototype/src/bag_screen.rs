@@ -1,8 +1,8 @@
 //! The BAG (menu look step L4, BL-2979; designs BL-2961 section 5 mock-up 3, BL-2871 5.2; decision D-61).
 //! FireRed's three pockets as tabs (ITEMS, KEY ITEMS, POKé BALLS); a list with counts; the highlighted item
 //! on a big disc with FireRed's description; USE, TOSS, CANCEL. TOSS is FireRed's flow (item_menu.c): how
-//! many, "Throw away N of this item?", "Threw away N ITEM(s)."; Key Items have no TOSS. No GIVE until
-//! Pokémon hold items (D-61). USE (D-98): an item FireRed itself refuses in the field gets FireRed's own
+//! many, "Throw away N of this item?", "Threw away N ITEM(s)."; Key Items have no TOSS. GIVE (0.16.0, held items): the
+//! item goes to a Pokémon to hold (item_flow.rs `begin_give`); and opened from a card's ITEM menu the BAG only picks (`give`). USE (D-98): an item FireRed itself refuses in the field gets FireRed's own
 //! line (Oak's); an item FireRed would let you use whose family isn't built yet (medicine, Repels, stones,
 //! TMs: healing items are BL-2964 E2) gets "This can't be used yet." Neither is used up. LB and RB (Q and E), or left and right, change the pocket (D-97).
 //! Opened from the start menu's BAG; the world stands still while it is open. Drawn by bag_draw.rs.
@@ -32,6 +32,8 @@ pub(super) fn in_pouch(pocket: usize) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Use,
+    /// GIVE: the item is held by a Pokemon (item_menu.c ITEMMENUACTION_GIVE).
+    Give,
     Toss,
     Cancel,
     /// The TM CASE's own word for leaving the context menu (gOtherText_Exit).
@@ -44,6 +46,7 @@ impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Action::Use => "USE",
+            Action::Give => "GIVE",
             Action::Toss => "TOSS",
             Action::Cancel => "CANCEL",
             Action::Exit => "EXIT",
@@ -58,13 +61,21 @@ impl Action {
 pub(super) fn actions(pocket: usize) -> Vec<Action> {
     match pocket {
         1 => vec![Action::Use, Action::Register, Action::Cancel],
-        // The TM CASE's context menu: USE and EXIT (tm_case.c sMenuActions; GIVE waits for held items, D-61).
-        3 => vec![Action::Use, Action::Exit],
-        _ => vec![Action::Use, Action::Toss, Action::Cancel],
+        // The TM CASE's context menu: USE, GIVE and EXIT (tm_case.c sMenuActions).
+        3 => vec![Action::Use, Action::Give, Action::Exit],
+        // POKé BALLS: GIVE, TOSS, CANCEL (item_menu.c sContextMenuItems_BallsPocket): no USE.
+        2 => vec![Action::Give, Action::Toss, Action::Cancel],
+        // ITEMS and the BERRY POUCH: USE, GIVE, TOSS, CANCEL (sContextMenuItems_ItemsPocket, _BerryPouch).
+        _ => vec![Action::Use, Action::Give, Action::Toss, Action::Cancel],
     }
 }
 
-/// ctions, with DESELECT in REGISTER's place for the item that is on SELECT already.
+/// Where TOSS stands in a pocket's actions (the menu comes back on it).
+fn toss_at(pocket: usize) -> usize {
+    actions(pocket).iter().position(|a| *a == Action::Toss).unwrap_or(1)
+}
+
+/// Actions, with DESELECT in REGISTER's place for the item that is on SELECT already.
 pub(super) fn actions_for(pocket: usize, registered: bool) -> Vec<Action> {
     actions(pocket).into_iter().map(|a| if registered && a == Action::Register { Action::Deselect } else { a }).collect()
 }
@@ -97,6 +108,9 @@ pub(super) struct BagScreen {
     pub hidden: bool,
     /// The highlighted item is the one on SELECT (set each frame by `controls`): its menu says DESELECT.
     pub registered_here: bool,
+    /// Opened from a card's ITEM menu, GIVE (party_menu.c CursorCB_Give: the BAG in PARTY_GIVE mode): A on an item gives it to the
+    /// Pokemon in this slot at once, no menu; B goes back to the card.
+    pub give: Option<usize>,
 }
 
 /// One press on the open screen.
@@ -137,6 +151,8 @@ pub(super) enum Effect {
     Toss(u16),
     /// USE on an item that goes to a Pokemon: the chooser opens (item_flow.rs).
     Choose,
+    /// GIVE on the highlighted item: the BAG waits and the POKéMON screen opens to choose who holds it (item_flow::begin_give).
+    Give,
     /// REGISTER or DESELECT on the highlighted key item: the one on SELECT is this one, or none (Task_ItemMenuAction_ToggleSelect).
     Register,
 }
@@ -349,6 +365,10 @@ impl BagScreen {
                     super::sound_device::ask("menu.refuse");
                     self.mode = Mode::Message(use_says.to_string());
                 }
+                Action::Give => {
+                    self.mode = Mode::List;
+                    return Effect::Give;
+                }
                 Action::Toss => self.mode = Mode::TossCount(1),
                 // The toggle, and the list is back (Task_ItemMenuAction_ToggleSelect ends in Task_ItemMenuAction_Cancel).
                 Action::Register | Action::Deselect => {
@@ -378,7 +398,7 @@ impl BagScreen {
                 };
             }
             (Mode::TossCount(n), Press::Confirm) => self.mode = Mode::TossConfirm(*n, true),
-            (Mode::TossCount(_), Press::Back) => self.mode = Mode::Actions(1),
+            (Mode::TossCount(_), Press::Back) => self.mode = Mode::Actions(toss_at(pocket)),
             (Mode::TossConfirm(_, yes), Press::Up | Press::Down | Press::Left | Press::Right) => {
                 if let Some(d) = press.dir() {
                     *yes = answer(*yes, d);
@@ -390,7 +410,7 @@ impl BagScreen {
                 self.mode = Mode::Message(format!("Threw away {n} {name}(s)."));
                 return Effect::Toss(n);
             }
-            (Mode::TossConfirm(..), Press::Confirm | Press::Back) => self.mode = Mode::Actions(1),
+            (Mode::TossConfirm(..), Press::Confirm | Press::Back) => self.mode = Mode::Actions(toss_at(pocket)),
             (Mode::Message(_) | Mode::Mail, Press::Confirm | Press::Back) => self.mode = Mode::List,
             _ => {}
         }
@@ -516,7 +536,73 @@ pub(super) fn controls(
                 break;
             }
         }
+        // GIVE from a card's ITEM menu: the BAG only picks (PARTY_GIVE). B goes back to the card; A on an item gives it at once.
+        if let Some(slot) = bag.give {
+            if matches!(bag.mode, Mode::Message(_)) {
+                // A refusal is said until A or B, and the list is back (bag.press); the pick goes on.
+            } else if press == Press::Back && !in_pouch(bag.pocket) {
+                bag.open = false;
+                bag.give = None;
+                bag.just_closed = true;
+                bag.mode = Mode::List;
+                team.reopen_at(slot);
+                team.mode = super::team_screen::Mode::ItemMenu(0);
+                hand.by_key();
+                break;
+            } else if press == Press::Confirm && matches!(bag.mode, Mode::List) {
+                if let Some((id, _)) = current {
+                    // The TM CASE and the BERRY POUCH are key items that open their own lists, where the pick goes on.
+                    if let Some(pouch) = firered_native_prototype::tm_case::pouch_of(&session.data, id).filter(|_| bag.pocket == 1) {
+                        bag.pocket = pouch;
+                        bag.cursors[pouch] = 0;
+                        break;
+                    }
+                    match firered_native_prototype::held_items::offer(&session.data, id) {
+                        firered_native_prototype::held_items::Offer::Hold => {
+                            bag.open = false;
+                            bag.give = None;
+                            bag.mode = Mode::List;
+                            let persistence::Session { data, state, .. } = &mut *session;
+                            super::item_flow::give_chosen(&mut team, state, data, id, slot);
+                            hand.by_key();
+                        }
+                        firered_native_prototype::held_items::Offer::CantBeHeld => {
+                            super::sound_device::ask("menu.refuse");
+                            bag.mode = Mode::Message(firered_native_prototype::held_items::cant_be_held_line(&name));
+                        }
+                        firered_native_prototype::held_items::Offer::Mail => {
+                            super::sound_device::ask("menu.refuse");
+                            bag.mode = Mode::Message(firered_native_prototype::held_items::MAIL_LINE.to_string());
+                        }
+                    }
+                }
+                break;
+            } else if press == Press::Confirm {
+                break;
+            }
+        }
         let effect = bag.press(press, list.len(), current.map(|(_, q)| (name.as_str(), q)), &says);
+        // GIVE (item_menu.c Task_ItemMenuAction_Give): mail needs the easy-chat screen (not built here), a key item or an item that has
+        // no holding use is refused, and with no Pokemon there is nobody to give it to; else the POKéMON screen opens to choose.
+        if let (Effect::Give, Some((id, _))) = (effect.clone(), current) {
+            let refusal = match firered_native_prototype::held_items::offer(&session.data, id) {
+                firered_native_prototype::held_items::Offer::Mail => Some(firered_native_prototype::held_items::MAIL_LINE.to_string()),
+                firered_native_prototype::held_items::Offer::CantBeHeld => Some(firered_native_prototype::held_items::cant_be_held_line(&name)),
+                firered_native_prototype::held_items::Offer::Hold if session.state.party.is_empty() => Some(firered_native_prototype::held_items::NO_POKEMON_LINE.to_string()),
+                firered_native_prototype::held_items::Offer::Hold => None,
+            };
+            match refusal {
+                Some(line) => {
+                    super::sound_device::ask("menu.refuse");
+                    bag.mode = Mode::Message(line);
+                }
+                None => {
+                    let persistence::Session { data, state, .. } = &mut *session;
+                    super::item_flow::begin_give(&mut team, state, data, id);
+                    bag.hidden = true;
+                }
+            }
+        }
         if let (Effect::Register, Some((id, _))) = (effect.clone(), current) {
             // The item on SELECT is this one, or none when it was.
             session.state.registered_item = if session.state.registered_item == id { 0 } else { id };
@@ -564,6 +650,9 @@ mod tests {
     #[test]
     fn toss_asks_how_many_then_confirms_and_key_items_have_no_toss() {
         assert_eq!(actions(1), vec![Action::Use, Action::Register, Action::Cancel]);
+        assert_eq!(actions(0), vec![Action::Use, Action::Give, Action::Toss, Action::Cancel]);
+        assert_eq!(actions(2), vec![Action::Give, Action::Toss, Action::Cancel], "a ball has no USE");
+        assert_eq!(actions(3), vec![Action::Use, Action::Give, Action::Exit]);
     assert_eq!(actions_for(1, true), vec![Action::Use, Action::Deselect, Action::Cancel]);
         let mut b = BagScreen::default();
         b.open_bag();
@@ -571,7 +660,8 @@ mod tests {
         b.press(Press::Confirm, 1, potion, "RED");
         assert_eq!(b.mode, Mode::Actions(0));
         b.press(Press::Down, 1, potion, "RED");
-        assert_eq!(b.mode, Mode::Actions(0), "USE, TOSS and CANCEL are side by side: down does nothing");
+        assert_eq!(b.mode, Mode::Actions(0), "USE, GIVE, TOSS and CANCEL are side by side: down does nothing");
+        b.press(Press::Right, 1, potion, "RED");
         b.press(Press::Right, 1, potion, "RED");
         b.press(Press::Confirm, 1, potion, "RED");
         assert_eq!(b.mode, Mode::TossCount(1));
@@ -591,7 +681,7 @@ mod tests {
         assert_eq!(b.mode, Mode::TossConfirm(2, true));
         b.press(Press::Right, 1, potion, "RED");
         assert_eq!(b.press(Press::Confirm, 1, potion, "RED"), Effect::None);
-        assert_eq!(b.mode, Mode::Actions(1));
+        assert_eq!(b.mode, Mode::Actions(2));
         b.press(Press::Confirm, 1, potion, "RED");
         b.press(Press::Up, 1, potion, "RED");
         b.press(Press::Confirm, 1, potion, "RED");

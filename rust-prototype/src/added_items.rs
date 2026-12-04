@@ -1,0 +1,70 @@
+//! The items this game adds to FireRed's table (0.16.0): the LINKING CORD, a key item that makes the kinds that evolve by trade
+//! evolve (design POKEDEX-every-kind-in-one-game.md PX-3a, A-78; item_use::trade_evolution is the rule). FireRed has no such
+//! item, so it has no row in the imported tables: this module gives it one in the game's own tables, numbered from FireRed's
+//! item count (ITEMS_COUNT, include/constants/items.h: 375, the first number after ITEM_SAPPHIRE) up, a number nothing else
+//! holds, so a save's bag keeps its meaning between versions. Its words are written for this game.
+use crate::core::{Data, Item};
+use std::collections::HashMap;
+
+/// The LINKING CORD's name as the game's constants write it.
+pub const LINKING_CORD: &str = "ITEM_LINKING_CORD";
+/// FireRed's ITEMS_COUNT: the LINKING CORD is the first number above FireRed's last item.
+pub const LINKING_CORD_ID: u16 = 375;
+
+/// One added item's row of the table, in the shape of FireRed's own rows (the fields `Data::items` readers look at).
+fn key_item(name: &str, id: &str, description: &str) -> Item {
+    let mut fields: HashMap<String, serde_json::Value> = HashMap::new();
+    let text = |s: &str| serde_json::Value::String(s.to_string());
+    fields.insert("english".into(), text(name));
+    fields.insert("itemId".into(), text(id));
+    fields.insert("price".into(), 0.into());
+    fields.insert("holdEffect".into(), text("HOLD_EFFECT_NONE"));
+    fields.insert("holdEffectParam".into(), 0.into());
+    fields.insert("description_english".into(), text(description));
+    // importance 1 is FireRed's own "a key item": it cannot be held or thrown away.
+    fields.insert("importance".into(), 1.into());
+    fields.insert("registrability".into(), 0.into());
+    fields.insert("type".into(), text("ITEM_TYPE_BAG_MENU"));
+    // The stones' own use function: the BAG's USE opens the Pokemon chooser (item_use::field_use).
+    fields.insert("fieldUseFunc".into(), text("FieldUseFunc_EvoItem"));
+    fields.insert("battleUsage".into(), 0.into());
+    fields.insert("battleUseFunc".into(), text("NULL"));
+    fields.insert("secondaryId".into(), 0.into());
+    Item { pocket: "POCKET_KEY_ITEMS".into(), fields }
+}
+
+/// Puts the added items into the tables (called by `Data::source`, after FireRed's own are read).
+pub fn add_to(data: &mut Data) -> Result<(), String> {
+    if let Some(other) = data.ids.iter().find(|(k, v)| **v == LINKING_CORD_ID && k.starts_with("ITEM_")) {
+        return Err(format!("{LINKING_CORD}: number {LINKING_CORD_ID} is {}'s", other.0));
+    }
+    if data.items.contains_key(&LINKING_CORD_ID) || data.ids.insert(LINKING_CORD.into(), LINKING_CORD_ID).is_some() {
+        return Err(format!("{LINKING_CORD}: already in the tables"));
+    }
+    data.items.insert(
+        LINKING_CORD_ID,
+        key_item("LINKING CORD", LINKING_CORD, "A strange cord that makes a\nPOK\u{e9}MON that evolves by trade\nevolve when it is used on it."),
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The cord is a key item (pocket 1, importance 1), used on a Pokemon from the BAG, with a name, a line and a number no
+    /// FireRed item has.
+    #[test]
+    fn the_linking_cord_is_a_key_item_with_a_number_of_its_own() {
+        let data = Data::source();
+        let id = data.ids[LINKING_CORD];
+        assert_eq!(id, LINKING_CORD_ID);
+        assert_eq!(data.pocket(id), Some(1), "KEY ITEMS");
+        assert_eq!(data.items[&id].fields["english"], "LINKING CORD");
+        assert_eq!(data.items[&id].fields["importance"], 1);
+        assert_eq!(crate::item_use::field_use(&data, id), crate::item_use::FieldUse::Party);
+        let firered_ids = data.ids.iter().filter(|(k, v)| k.starts_with("ITEM_") && **v == id).count();
+        assert_eq!(firered_ids, 1, "no other item has the number");
+        assert!(data.items.keys().filter(|k| **k != id).all(|k| *k < id), "above every item FireRed has");
+    }
+}
