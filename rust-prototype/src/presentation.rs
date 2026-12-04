@@ -1742,6 +1742,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     // Let's Go kit pieces dress maps that have no matching Let's Go layout.
     let kit = kit.ready && preferences.letsgo_scenery && !m.indoor;
     let inside = m.indoor;
+    // A cave's stand-in floor is rock, not lawn: FireRed's own map type decides (MAP_TYPE_UNDERGROUND), never the map's name.
+    let cave = !inside && m.map_type == "MAP_TYPE_UNDERGROUND";
     // The Vermilion Gym's beams stand where FireRed blocks the way: the beam is the obstacle, so no wall block hides it.
     let beam_cells = firered_native_prototype::gym_beams::Beams::of(m).map(|b| b.marked()).unwrap_or_default();
     let width = m.tiles[0].len() as f32;
@@ -1752,7 +1754,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         &a,
         Vec3::new((width - 1.) / 2., -0.26, (depth - 1.) / 2.),
         Vec3::new(width, 0.5, depth),
-        if inside { BARK } else { GRASS },
+        if inside { BARK } else if cave { STONE } else { GRASS },
     );
     }
     if preferences.source_art && !kit {
@@ -1777,6 +1779,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 match tile {
                     b'p' => PATH,
                     b'W' => WATER,
+                    _ if cave => STONE,
                     _ => {
                         if (x * 13 + z * 7) % 5 == 0 {
                             GRASS_LIGHT
@@ -1789,7 +1792,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             if terrain {
                 // Let's Go terrain already covers the ground
             } else if kit && !inside && tile != b'W' {
-                let mat = if tile == b'p' { a.kit_path.clone() } else { a.kit_grass.clone() };
+                let mat = if tile == b'p' || cave { a.kit_path.clone() } else { a.kit_grass.clone() };
                 c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(mat),
                     Transform::from_translation(p + Vec3::new(0., -0.015, 0.) + origin()).with_scale(Vec3::new(1., 0.04, 1.))));
             } else {
