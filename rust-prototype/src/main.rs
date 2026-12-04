@@ -1274,6 +1274,7 @@ fn main() {
         .init_resource::<letsgo_material::LgImages>()
         .init_resource::<letsgo_material::GlbTextures>()
         .init_resource::<letsgo_material::FadeBuffer>()
+        .add_plugins(letsgo_material::FadeUpload)
         .insert_resource(letsgo_material::CharShading::from_args(&args))
         .init_resource::<letsgo_material::LookOnly>()
         .init_resource::<letsgo_material::LgOwners>()
@@ -1448,7 +1449,7 @@ fn main() {
         .add_systems(PreUpdate, letsgo_material::hold_textures.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .add_systems(PostUpdate, display::pointer)
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, letsgo_material::rebind).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
             Update,
             (
