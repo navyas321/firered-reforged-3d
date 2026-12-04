@@ -88,7 +88,7 @@ pub(super) fn draw(
     let list = bag_screen::items(&session, bag.pocket);
     let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
     let current = list.get(cursor).copied();
-    let actions = bag_screen::actions(bag.pocket);
+    let actions = bag_screen::actions_for(bag.pocket, bag.registered_here);
     // A TM as the TM CASE writes it ("No.39 ROCK TOMB"); every other item by its name.
     let name_of = |id: u16| if bag.pocket == tm_case::TM_POCKET { tm_case::line(data, &shops.shops, id) } else { bag_screen::item_name(data, id) };
     let dialog = match &bag.mode {

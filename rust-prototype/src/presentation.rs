@@ -73,6 +73,10 @@ pub(super) struct Art {
     /// The "!" over a head (BL-3219): a red unlit mark and its white unlit outline (a hull drawn from inside).
     mat_mark: Handle<StandardMaterial>,
     mat_mark_edge: Handle<StandardMaterial>,
+    /// The Vermilion Gym's electric beams (T-5, R4): the lit bar, its white core and the half-lit flicker, all unlit.
+    beam_full: Handle<StandardMaterial>,
+    beam_core: Handle<StandardMaterial>,
+    beam_half: Handle<StandardMaterial>,
     /// A flat picture lying on a table or the floor: the TOWN MAP's (BL-3184).
     thing_map: Handle<StandardMaterial>,
 }
@@ -170,6 +174,47 @@ fn rounded_plate(lo: Vec2, hi: Vec2, radius: f32, y: f32) -> Mesh {
 /// The doormats of an indoor map (BL-3056, design BL-2859 V-2a): one across all the cells of each way out,
 /// in Let's Go's look (rounded, a red weave inside a lighter border, flat on the floor); an exit's mat
 /// reaches the wall. No arrows.
+/// The Vermilion Gym's beams, as the map's own tiles show them now (gym_beams.rs): a post at each end of each row and, between them,
+/// a glowing bar (kit shapes, no game file): the whole bar while the lock is closed, a short dim flicker of it after the first
+/// switch, nothing after the second. The bar is drawn where FireRed blocks the cells, so what stops the player is what he sees.
+fn spawn_gym_beams(c: &mut Commands, a: &Art, beams: &firered_native_prototype::gym_beams::Beams) {
+    use firered_native_prototype::gym_beams::{Glow, POSTS};
+    const HEIGHT: f32 = 0.55;
+    let lit = |c: &mut Commands, x: f32, z: f32, length: f32, glow: Glow| {
+        let (outer, thick) = match glow {
+            Glow::Full => (&a.beam_full, 0.1),
+            Glow::Half => (&a.beam_half, 0.07),
+            Glow::Off => return,
+        };
+        // The full bar has a white core; the flicker has none.
+        for (material, size) in [(outer, thick), (&a.beam_core, thick * 0.4)].into_iter().take(if glow == Glow::Full { 2 } else { 1 }) {
+            c.spawn((
+                geo(),
+                Mesh3d(a.cube.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(Vec3::new(x, HEIGHT, z) + origin()).with_scale(Vec3::new(length, size, size)),
+                NotShadowCaster,
+            ));
+        }
+    };
+    for post in &beams.posts {
+        let (x, z) = (post.0 as f32, post.1 as f32);
+        block(c, a, Vec3::new(x, 0.4, z), Vec3::new(0.24, 0.8, 0.24), DARK);
+        block(c, a, Vec3::new(x, 0.86, z), Vec3::new(0.16, 0.12, 0.16), GOLD);
+    }
+    for (cell, glow) in &beams.bars {
+        let (x, z) = (cell.0 as f32, cell.1 as f32);
+        // Half the beam: the middle half of the cell, so the bar is a dashed line of lit pieces.
+        let length = if *glow == Glow::Half { 0.5 } else { 1.0 };
+        lit(c, x, z, length, *glow);
+    }
+    // The stubs between each post and the first bar cell (the post stands on the cell's middle; the bar starts at its edge).
+    for row in beams.posts.iter().map(|p| p.1).collect::<std::collections::BTreeSet<_>>() {
+        let glow_at = |x: i32| beams.bars.iter().find(|b| b.0 == firered_native_prototype::Cell(x, row)).map_or(Glow::Off, |b| b.1);
+        lit(c, POSTS[0] as f32 + 0.25, row as f32, 0.5, glow_at(POSTS[0] + 1));
+        lit(c, POSTS[1] as f32 - 0.25, row as f32, 0.5, glow_at(POSTS[1] - 1));
+    }
+}
 fn spawn_markers(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map) {
     spawn_mats(c, a, meshes, &firered_native_prototype::mats(m));
 }
@@ -409,6 +454,9 @@ pub(super) fn setup(
         }),
         mat_mark: materials.add(StandardMaterial { base_color: Color::srgb(0.92, 0.16, 0.14), unlit: true, ..default() }),
         mat_mark_edge: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, cull_mode: Some(bevy::render::render_resource::Face::Front), ..default() }),
+        beam_full: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.86, 0.2), unlit: true, ..default() }),
+        beam_core: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.98, 0.85), unlit: true, ..default() }),
+        beam_half: materials.add(StandardMaterial { base_color: Color::srgb(0.85, 0.5, 0.12), unlit: true, ..default() }),
         mat_border: materials.add(StandardMaterial { base_color: Color::srgb(0.96, 0.84, 0.70), perceptual_roughness: 1., reflectance: 0., ..default() }),
         thing_map: materials.add(StandardMaterial { base_color: Color::srgb(0.77, 0.84, 0.63), perceptual_roughness: 1., reflectance: 0., ..default() }),
     });
@@ -1613,6 +1661,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     // Let's Go kit pieces dress maps that have no matching Let's Go layout.
     let kit = kit.ready && preferences.letsgo_scenery && !m.indoor;
     let inside = m.indoor;
+    // The Vermilion Gym's beams stand where FireRed blocks the way: the beam is the obstacle, so no wall block hides it.
+    let beam_cells = firered_native_prototype::gym_beams::Beams::of(m).map(|b| b.marked()).unwrap_or_default();
     let width = m.tiles[0].len() as f32;
     let depth = m.tiles.len() as f32;
     if !terrain {
@@ -1671,7 +1721,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 );
             }
             if inside {
-                if tile == b'X' {
+                if tile == b'X' && !beam_cells.contains(&Cell(x as i32, z as i32)) {
                     // All four sides exist; front and side walls are low cutaways for playability.
                     let height = if z == 0 { 2.8 } else { 0.55 };
                     block(
@@ -2318,10 +2368,14 @@ pub(super) const EYE_ABOVE_HEAD: f32 = 0.25;
 /// How far the camera may stand from `target` along `direction` (its boom): 4.6, shortened against solid scenery so
 /// that it cannot sit inside buildings (past the map's edge the neighbour's trees and walls count too, S3, SW-9).
 pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, direction: Vec3) -> f32 {
+    clear_boom_up_to(world, map, scenery, letsgo, target, direction, firered_native_prototype::riding::CAMERA_BOOM)
+}
+/// clear_boom for a boom that may be longer than the game's own 4.6 (a tall mount, riding::framing).
+pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, direction: Vec3, longest: f32) -> f32 {
     let m = world.map(map);
     let around = if m.indoor { vec![(map.to_string(), Vec3::ZERO)] } else { neighbourhood(world, map, 1) };
-    let mut distance = 4.6;
-    for step in 3..47 {
+    let mut distance = longest;
+    for step in 3..((longest * 10.).ceil() as i32 + 1) {
         let t = step as f32 * 0.1;
         let point = target + direction * t;
         let (m, cell, o) = cell_anywhere(world, &around, point.x, point.z).unwrap_or((m, Cell(point.x.round() as i32, point.z.round() as i32), Vec3::ZERO));
@@ -2371,11 +2425,11 @@ const PITCH_MOST: f32 = 1.4;
 /// The camera's pitch and boom behind the player, one rule on every map: his own pitch while the boom is free to MIN_BOOM;
 /// where something that does not fade stands nearer, the camera is lifted over it, by the least that gives MIN_BOOM (a wall
 /// right behind him: looking down on him from over the wall's edge), so he is whole in the frame and nothing is in front.
-pub(super) fn clear_view(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, angle: f32, pitch: f32) -> (f32, f32) {
+pub(super) fn clear_view(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, angle: f32, pitch: f32, longest: f32) -> (f32, f32) {
     const STEPS: usize = 14;
     for k in 0..=STEPS {
         let lifted = pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / STEPS as f32;
-        let boom = clear_boom(world, map, scenery, letsgo, target, boom_direction(angle, lifted));
+        let boom = clear_boom_up_to(world, map, scenery, letsgo, target, boom_direction(angle, lifted), longest);
         if boom >= MIN_BOOM {
             return (lifted, boom);
         }
@@ -2586,6 +2640,10 @@ pub(super) fn rebuild(
                     spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0.);
                 }
             }
+            // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).
+            if let Some(beams) = firered_native_prototype::gym_beams::Beams::of(map) {
+                spawn_gym_beams(&mut c, &a, &beams);
+            }
             ORIGIN.with(|v| v.set(Vec3::ZERO));
             TAG.with(|t| t.set(0));
         }
@@ -2671,6 +2729,11 @@ pub(super) fn rebuild(
     }
     character(&mut c, &a, s.displayed, true, 0, None);
 }
+/// The stand-in block of a person or a placed Pokemon is drawn when there is no model for it, when its models are off, or when its
+/// load FAILED; never while the model is loading (nobody is seen as a block that turns into a person) and not once it is drawn.
+pub(super) fn block_shown(models_on: bool, model: Option<models::Load>) -> bool {
+    !models_on || matches!(model, None | Some(models::Load::Failed))
+}
 pub(super) fn animate(
     s: Res<Simulation>,
     p: Res<Preferences>,
@@ -2697,7 +2760,13 @@ pub(super) fn animate(
     mut close: ResMut<CameraClose>,
     view: Res<super::world_shots::ViewOverride>,
     exhibit: Res<super::exhibit::View>,
+    catalog: Res<models::Catalog>,
 ) {
+    // Riding (R6): the look-at height and the longest boom come from the mount's measured top, by one function (riding::framing);
+    // on foot they are the game's own.
+    let (frame_height, frame_boom) = firered_native_prototype::riding::framing(
+        s.game.mount.and_then(|m| catalog.land_mount(m.species)).map_or(0., |r| r.top),
+    );
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -2708,9 +2777,8 @@ pub(super) fn animate(
         if !part.emote {
             // A person's model follows the people's setting, a Pokemon placed as an object's the POKEMON models setting (BL-3184).
             let models_on = if part.pokemon { p.pokemon_models } else { p.trainer_models };
-            *visible = if models_on && part.model.is_some_and(|e| models.get(e).is_ok_and(|m| m.ready)) {
-                Visibility::Hidden
-            } else { Visibility::Inherited };
+            let load = part.model.map(|e| models.get(e).map_or(models::Load::Failed, |m| m.load()));
+            *visible = if block_shown(models_on, load) { Visibility::Inherited } else { Visibility::Hidden };
         }
         if part.emote {
             *visible = if field
@@ -2777,7 +2845,7 @@ pub(super) fn animate(
         };
         // A script's camera object (Bill's scene, SpawnCameraObject) is what the camera looks at while it stands.
         let trainer = field.actors.camera_at().map(|at| Vec3::new(at[0], 1.15, at[1])).or(trainer);
-        let goal = trainer.unwrap_or(s.displayed + Vec3::Y * 1.15);
+        let goal = trainer.unwrap_or(s.displayed + Vec3::Y * frame_height);
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = !look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.);
         let rate = if look.1 { 4. } else { 14. };
@@ -2787,12 +2855,12 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, p.pitch);
+        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, p.pitch, frame_boom);
         let lift = lifted - p.pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 12. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(p.angle, p.pitch + rig.3);
         // While it is still being lifted the boom is what that way gives.
-        let distance = distance.min(clear_boom(&s.world, &s.game.map, &scenery, letsgo, target, direction).max(MIN_BOOM));
+        let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
@@ -2920,14 +2988,14 @@ mod tests {
         // The trees of Pewter City's south-east corner (row 24) stand right behind a player on row 23, column 45.
         let target = Vec3::new(45., 0., 23.) + Vec3::Y * 1.15;
         assert!(clear_boom(&world, "pewter", &scenery, false, target, boom_direction(0., 0.42)) < MIN_BOOM);
-        let (pitch, boom) = clear_view(&world, "pewter", &scenery, false, target, 0., 0.42);
+        let (pitch, boom) = clear_view(&world, "pewter", &scenery, false, target, 0., 0.42, firered_native_prototype::riding::CAMERA_BOOM);
         let direction = boom_direction(0., pitch);
         assert!(boom >= MIN_BOOM && pitch > 0.42 && pitch <= PITCH_MOST, "{pitch} {boom}");
         assert!(clear_boom(&world, "pewter", &scenery, false, target, direction) >= MIN_BOOM, "the lifted way is clear");
         // Let's Go's trees there fade: the camera keeps his own pitch.
-        assert_eq!(clear_view(&world, "pewter", &scenery, true, target, 0., 0.42).0, 0.42);
+        assert_eq!(clear_view(&world, "pewter", &scenery, true, target, 0., 0.42, firered_native_prototype::riding::CAMERA_BOOM).0, 0.42);
         // Route 3's pocket (1, 12), a low stand-in block beside him: the camera is not lifted over it as over a tree.
-        let (pitch, _) = clear_view(&world, "route3", &scenery, true, Vec3::new(1., 1.15, 12.), 0., 0.42);
+        let (pitch, _) = clear_view(&world, "route3", &scenery, true, Vec3::new(1., 1.15, 12.), 0., 0.42, firered_native_prototype::riding::CAMERA_BOOM);
         assert!(pitch < 1.1, "{pitch}");
         // Every cell one can stand on, the four ways round: the camera keeps the floor.
         for map in ["pewter", "viridian", "route3", "viridian_center"] {
@@ -2936,7 +3004,7 @@ mod tests {
                 for k in 0..4 {
                     let target = Vec3::new(at.0 as f32, 1.15, at.1 as f32);
                     for letsgo in [true, false] {
-                        let (_, boom) = clear_view(&world, map, &scenery, letsgo, target, k as f32 * std::f32::consts::FRAC_PI_2, 0.42);
+                        let (_, boom) = clear_view(&world, map, &scenery, letsgo, target, k as f32 * std::f32::consts::FRAC_PI_2, 0.42, firered_native_prototype::riding::CAMERA_BOOM);
                         assert!((MIN_BOOM..=4.6).contains(&boom), "{map} {at:?} {k}: {boom}");
                     }
                 }

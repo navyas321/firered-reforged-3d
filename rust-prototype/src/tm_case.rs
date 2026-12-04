@@ -68,7 +68,7 @@ pub fn line(data: &Data, shops: &Shops, item: u16) -> String {
 /// The items of a pouch in the order its screen shows them: the TM CASE with the HMs first and each by number
 /// (SortPocketAndPlaceHMsFirst), the BERRY POUCH by number (SortAndCompactBagPocket); as (item, how many).
 pub fn listed(data: &Data, state: &State, pocket: usize) -> Vec<(u16, u16)> {
-    let mut items: Vec<(u16, u16)> = state.bag.pockets.get(pocket).map(|slots| slots.iter().filter(|s| s.item != 0 && s.quantity > 0).map(|s| (s.item, s.quantity)).collect()).unwrap_or_default();
+    let mut items: Vec<(u16, u16)> = state.bag.pockets.get(pocket).map(|slots| slots.iter().filter(|s| s.holds()).map(|s| (s.item, s.quantity)).collect()).unwrap_or_default();
     items.sort_by_key(|&(item, _)| (pocket == TM_POCKET && !is_hm_item(data, item), item));
     items
 }

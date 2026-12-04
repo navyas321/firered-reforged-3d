@@ -1,0 +1,161 @@
+//! The ESCAPE ROPE's effect (BL-3258): out of a cave to the place FireRed calls the escape warp. Rules only: the game shows the
+//! lines, the spin, the lift and the warp (escape_scene.rs). One effect behind two ways in: [`use_rope`] is the item; [`dig`] is the
+//! move, for the field-moves piece to call as one row of its table (DIG has no way for the player yet).
+//!
+//! Source (pokefirered at the pin): item_use.c ItemUseOutOfBattle_EscapeRope and CanUseEscapeRopeOnCurrMap (615-640),
+//! RemoveUsedItem (573; the line is gText_PlayerUsedVar2, strings.c 197); fldeff_dig.c SetUpFieldMove_Dig (12-21);
+//! field_effect.c StartEscapeRopeFieldEffect, Task_EscapeRopeWarpOut and Task_EscapeRopeWarpIn (2086-2330); overworld.c
+//! UpdateEscapeWarp (639-649), SetEscapeWarp, SetWarpDestinationToEscapeWarp, Overworld_ResetStateAfterDigEscRope;
+//! field_control_avatar.c 980 (UpdateEscapeWarp at every map warp); global.fieldmap.h allowEscaping.
+//!
+//! The destination is the ESCAPE WARP, the outdoor cell in front of the door last entered from the outdoors into a place that is
+//! not outdoors (`Game::update_escape_warp`, lib.rs), not the healing place a whiteout wakes at. It works only on maps whose
+//! header has `allowEscaping` (`Map::allow_escaping`).
+//!
+//! NO ESCAPE WARP RECORDED IS A REFUSAL: the player is never sent somewhere he did not come from. A save from before the escape warp
+//! was kept has none (core::State::escape_warp is None); it loads, the rope and DIG are refused ("not the time") with nothing used
+//! up, and the first door taken from the outdoors records one, as in any game. A warp that names a map this game does not hold is a
+//! refusal as well, checked before anything is used.
+use crate::core::{Data, State};
+use crate::{Cell, Game, World, SOUTH};
+
+/// A place to warp to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Destination {
+    pub map: String,
+    pub cell: Cell,
+}
+
+/// Why the effect did not happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The map does not allow it (a house, a gym, the open air), or there is nowhere to go: FireRed's "not the time" line,
+    /// nothing used up.
+    NotHere,
+    /// The bag holds no rope.
+    NoRope,
+}
+
+/// CanUseEscapeRopeOnCurrMap: the map header's allowEscaping.
+pub fn allowed(world: &World, map: &str) -> bool {
+    world.maps.iter().any(|m| m.id == map && m.allow_escaping)
+}
+
+/// Where the effect takes the player: the escape warp, if there is one and it is a place this game holds.
+pub fn destination(world: &World, escape: Option<&(String, Cell)>) -> Option<Destination> {
+    let (map, cell) = escape?;
+    let m = world.maps.iter().find(|m| &m.id == map)?;
+    m.in_bounds(*cell).then(|| Destination { map: map.clone(), cell: *cell })
+}
+
+/// ResetInitialPlayerAvatarState (item_use.c 644, called by Overworld_ResetStateAfterDigEscRope): he arrives on foot, facing
+/// south. The one place that clears the avatar's state for this effect: today he has only his feet (no bicycle, no surfing yet), so
+/// only the facing is set; whoever builds riding adds the mount's reset here.
+pub fn reset_avatar(game: &mut Game) {
+    game.facing = SOUTH;
+}
+
+/// DIG (the field move, fldeff_dig.c): where it is allowed and there is somewhere to go, the destination; nothing is used up.
+/// The field-moves piece calls this from its row for DIG.
+pub fn dig(world: &World, game: &Game, _state: &State) -> Result<Destination, Refusal> {
+    if !allowed(world, &game.map) {
+        return Err(Refusal::NotHere);
+    }
+    destination(world, game.escape_warp.as_ref()).ok_or(Refusal::NotHere)
+}
+
+/// ItemUseOutOfBattle_EscapeRope: allowed here and somewhere to go, the rope used up (RemoveUsedItem), the destination. Refused
+/// (nothing used) where the map does not allow it or there is no escape warp to go to.
+pub fn use_rope(data: &Data, world: &World, game: &Game, state: &mut State) -> Result<Destination, Refusal> {
+    if !allowed(world, &game.map) {
+        return Err(Refusal::NotHere);
+    }
+    let dest = destination(world, game.escape_warp.as_ref()).ok_or(Refusal::NotHere)?;
+    let rope = data.ids["ITEM_ESCAPE_ROPE"];
+    if !state.bag.remove(data, rope, 1) {
+        return Err(Refusal::NoRope);
+    }
+    Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Input, NORTH};
+
+    fn world() -> World {
+        World::load(std::path::Path::new("data/world.json")).expect("world.json")
+    }
+
+    fn walk_through(world: &World, from: &str, at: Cell) -> Game {
+        let mut game = Game::new(world, from);
+        game.position = at;
+        game.elevation = world.map(from).elevation(at);
+        game.facing = NORTH;
+        let up = Input { direction: Some(NORTH), run: false, interact: false };
+        for _ in 0..200 {
+            game.tick(world, up);
+            if game.map != from {
+                break;
+            }
+        }
+        game
+    }
+
+    /// The path a player takes: walk into Mt. Moon from Route 4 (the escape warp is saved where FireRed saves it), use the
+    /// ESCAPE ROPE inside (it is used up and the destination is the cell outside the cave's mouth), in a house it is FireRed's
+    /// refusal and nothing is used up, a save with no escape warp or one that names a map this game does not hold is a refusal that
+    /// keeps the rope (never a warp somewhere he did not come from, never a panic), and a save from before the field loads.
+    #[test]
+    fn the_escape_rope_from_mt_moon_goes_to_the_cave_s_door_and_refuses_where_it_cannot() {
+        let world = world();
+        let data = Data::source();
+        // Route 4, one step south of the cave's mouth at (19, 5), walking north onto it.
+        let mut game = walk_through(&world, "route4", Cell(19, 6));
+        assert_eq!(game.map, "mt_moon_1f", "through the cave's mouth");
+        assert_eq!(game.escape_warp, Some(("route4".to_string(), Cell(19, 6))), "the cell in front of the mouth (the player faced north)");
+        let mut state = State::new(&data, 7, 3);
+        let rope = data.ids["ITEM_ESCAPE_ROPE"];
+        assert!(state.bag.add(&data, &mut state.events, rope, 1));
+        let dest = use_rope(&data, &world, &game, &mut state).expect("Mt. Moon allows it");
+        assert_eq!(dest, Destination { map: "route4".into(), cell: Cell(19, 6) }, "outside the cave's door");
+        assert!(!state.bag.has(&data, rope, 1), "the rope is gone");
+        // The same rope in a house: refused, kept.
+        assert!(state.bag.add(&data, &mut state.events, rope, 1));
+        let house = Game::new(&world, "route4_center");
+        assert_eq!(use_rope(&data, &world, &house, &mut state), Err(Refusal::NotHere));
+        assert!(state.bag.has(&data, rope, 1), "a refused rope is not used up");
+        // No escape warp recorded (a save from before it was kept): a refusal, the rope kept, DIG refused too.
+        let mut old = game.clone();
+        old.escape_warp = None;
+        assert_eq!(use_rope(&data, &world, &old, &mut state), Err(Refusal::NotHere));
+        assert_eq!(dig(&world, &old, &state), Err(Refusal::NotHere));
+        assert!(state.bag.has(&data, rope, 1), "no escape warp keeps the rope");
+        // A warp that names a map this game does not hold, or a cell off its map: a refusal, never a panic.
+        let mut lost = game.clone();
+        lost.escape_warp = Some(("a_map_this_game_does_not_hold".to_string(), Cell(3, 3)));
+        assert_eq!(use_rope(&data, &world, &lost, &mut state), Err(Refusal::NotHere));
+        lost.escape_warp = Some(("route4".to_string(), Cell(-5, 900)));
+        assert_eq!(use_rope(&data, &world, &lost, &mut state), Err(Refusal::NotHere));
+        assert!(state.bag.has(&data, rope, 1), "the rope is kept");
+        // No rope, no effect (DIG needs none).
+        state.bag.remove(&data, rope, 1);
+        assert_eq!(use_rope(&data, &world, &game, &mut state), Err(Refusal::NoRope));
+        assert_eq!(dig(&world, &game, &state).map(|d| d.map), Ok("route4".to_string()));
+        assert_eq!(dig(&world, &house, &state), Err(Refusal::NotHere));
+        // The door of a house (outdoors to indoors) sets it too.
+        let out = walk_through(&world, "route4", Cell(12, 6));
+        assert_eq!(out.map, "route4_center");
+        assert_eq!(out.escape_warp, Some(("route4".to_string(), Cell(12, 6))));
+        // A save from before the field was kept: the field is absent, it loads, and the effect is refused until a door sets it.
+        let mut json = serde_json::to_value(&state).unwrap();
+        assert!(json.as_object_mut().unwrap().remove("escape_warp").is_some(), "the save writes the field");
+        let loaded: State = serde_json::from_value(json).expect("an old save loads");
+        assert!(loaded.escape_warp.is_none());
+        // He arrives on foot, facing south.
+        let mut g = game.clone();
+        g.facing = NORTH;
+        reset_avatar(&mut g);
+        assert_eq!(g.facing, SOUTH);
+    }
+}
