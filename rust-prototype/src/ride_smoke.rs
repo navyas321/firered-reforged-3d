@@ -177,7 +177,7 @@ fn bicycle_script() -> Vec<Step> {
 /// battery emptied; used again (the battery refilled as a save's value) until BEN wants a rematch; A on him begins his stronger team's battle;
 /// its win sets that team's flag and takes his readiness away. Pictures ride-seeker-*.png.
 fn seeker_script() -> Vec<Step> {
-    let mut v = vec![Step::Wait(40), Step::SetupSeeker, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Wait(60),
+    let mut v = vec![Step::Wait(40), Step::SetupSeeker, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Wait(400),
         Step::Shot("ride-seeker-01-before"), Step::UseSeeker, Step::Wait(30), Step::Shot("ride-seeker-02-using"), Step::UntilEmpty, Step::Wait(8), Step::Shot("ride-seeker-03-marks"), Step::Check("the use empties the battery and marks BEN"), Step::Dismiss];
     // Until BEN answers "!!": the device used again each time.
     for _ in 0..12 {
