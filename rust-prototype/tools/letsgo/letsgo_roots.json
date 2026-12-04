@@ -603,6 +603,127 @@
     -119.75,
     47.25
    ]
+  },
+  {
+   "map": "route5",
+   "area": "area04",
+   "model": "road005_00",
+   "root": [
+    -83.0,
+    -33.25
+   ],
+   "how": "chain from cerulean, settled",
+   "band": [
+    0,
+    48,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 0.604,
+   "registration": [
+    -83.0,
+    -33.0
+   ],
+   "sharpness": 0.024,
+   "chain_start": [
+    -83.75,
+    -32.75
+   ]
+  },
+  {
+   "map": "vermilion",
+   "area": "area09",
+   "model": "town006_00",
+   "root": [
+    11.0,
+    -40.0
+   ],
+   "how": "chain from route6, settled",
+   "band": [
+    0,
+    48,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 0.564,
+   "registration": [
+    11.25,
+    -39.75
+   ],
+   "sharpness": 0.045,
+   "chain_start": [
+    11.75,
+    -40.5
+   ],
+   "strip_scores": [
+    0.278,
+    0.067,
+    0.166,
+    0.715,
+    0.783
+   ]
+  },
+  {
+   "map": "route6",
+   "area": "area09",
+   "model": "road006_00",
+   "root": [
+    -0.25,
+    -0.5
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    24,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 0.606,
+   "registration": [
+    -0.25,
+    -0.5
+   ],
+   "sharpness": 0.06
+  },
+  {
+   "map": "route11",
+   "area": "area09",
+   "model": "road011_1_00",
+   "root": [
+    -36.25,
+    -50.25
+   ],
+   "how": "chain from vermilion, settled",
+   "band": [
+    0,
+    70,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.446,
+   "registration": [
+    -42.0,
+    -49.5
+   ],
+   "sharpness": 0.019,
+   "chain_start": [
+    -37.0,
+    -50.0
+   ],
+   "strip_scores": [
+    0.0,
+    0.245,
+    0.944,
+    0.844,
+    0.639,
+    0.491,
+    0.691,
+    0.412
+   ]
   }
  ]
 }

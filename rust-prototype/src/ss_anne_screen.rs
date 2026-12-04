@@ -9,9 +9,10 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use firered_native_prototype::ss_anne_scene::TILE;
 
-/// The catalog key of Let's Go's own ship (field\area09\t006r0301_00, "inferred" in the facts), named here once: when a player's
-/// models hold it, it is the ship; the game's own hull is drawn until then.
-pub(super) const LETS_GO_SHIP: &str = "thing_t006r0301_00";
+/// The asset path of Let's Go's own ship (the demo's ev0440_bg02_ship: the S.S. ANNE of Let's Go; the `t006r0301_00` the facts took for it is
+/// the pier), named here once: when the import made it (V-1: Vermilion's scenery), it is the ship; the game's own hull is drawn until then.
+/// The import made it 8 tiles long (the picture's), its middle on its origin, its bow to the west.
+pub(super) const LETS_GO_SHIP: &str = "letsgo/vermilion_ship_leaving.glb";
 /// The map the ship stands in, and FireRed's picture for it (OBJ_EVENT_GFX_SS_ANNE).
 const HARBOUR: &str = "ssanne_exterior";
 const PICTURE: &str = "OBJ_EVENT_GFX_SS_ANNE";
@@ -51,7 +52,8 @@ pub(super) fn update(
     mut draw: ResMut<ShipDraw>,
     field: Res<Field>,
     s: Res<Simulation>,
-    catalog: Res<models::Catalog>,
+    scenery: Res<models::Scenery>,
+    server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut placed: Query<(&mut Transform, &mut Visibility), With<ShipPart>>,
@@ -70,8 +72,9 @@ pub(super) fn update(
         let hidden = || (ShipPart, NotShadowCaster, NotShadowReceiver, Visibility::Hidden);
         let cube = meshes.add(Cuboid::new(1., 1., 1.));
         let ship = c.spawn((Transform::default(), Visibility::Inherited, ShipPart)).id();
-        if catalog.has(LETS_GO_SHIP) {
-            let model = c.spawn((SceneRoot(catalog.scene(LETS_GO_SHIP)), Transform::default())).id();
+        if scenery.leaving_ships.contains(LETS_GO_SHIP) {
+            let scene = models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(LETS_GO_SHIP.to_owned()));
+            let model = c.spawn((SceneRoot(scene), Transform::default())).id();
             c.entity(ship).add_child(model);
         } else {
             let (navy, white, red) = (solid(&mut materials, [0.13, 0.17, 0.30]), solid(&mut materials, [0.92, 0.92, 0.88]), solid(&mut materials, [0.78, 0.2, 0.14]));
