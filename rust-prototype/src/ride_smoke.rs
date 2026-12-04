@@ -330,7 +330,9 @@ pub(super) fn drive(
                 sm.check("a trainer sees him while he rides", true, "sighting".into());
                 sm.next();
             } else if sm.t > 900 {
-                sm.check("a trainer sees him while he rides", false, "no sighting".into());
+                let seers = field.actors.actors.iter().filter(|a| a.present && a.object.trainer_type != 0).map(|a| format!("{}@{:?}f{:?}s{}", a.object.script, a.at, a.facing, a.object.trainer_sight)).collect::<Vec<_>>().join(" ");
+                shot(sm, &mut c, "ride-12-no-sighting");
+                sm.check("a trainer sees him while he rides", false, format!("no sighting: on {} at {:?}, scripts {}, locked {}, trainers {seers}", s.game.map, s.game.position, p.field_scripts, s.game.script_locked));
                 sm.next();
             } else {
                 keys.press(k);
