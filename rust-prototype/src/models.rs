@@ -143,6 +143,9 @@ pub(super) struct Model {
     turn: Option<(f32, f32, f32)>,
     /// A person with a Throw clip: the moment of it (seconds) at which the hand lets the ball go, from the importer.
     throw_release: Option<f32>,
+    /// Seconds into the physical and the special attack clip (the `Attack` and `Special` clips: the first of each kind the import holds)
+    /// at which the attacker lets its move go (Let's Go's own mark: ButuriStart or EffectStart); 0 where the import has no mark.
+    attack_release: [f32; 2],
     /// RD-1: the importer found the kind rideable: its made model carries RideIdle and RideWalk and the player's made model its
     /// rider's motions (tools/letsgo/ride_rule.py). False for an import from before riding, and for everything that is not a kind.
     rideable: bool,
@@ -289,6 +292,10 @@ impl Catalog {
     /// Where the model's Throw clip lets the ball go (seconds into it); None for a model with no Throw clip.
     pub(super) fn throw_release(&self, key: &str) -> Option<f32> {
         self.entry(key).and_then(|m| m.throw_release)
+    }
+    /// Every kind's attack release (physical, special) in seconds, for the director: only the kinds that have a mark.
+    pub(super) fn attack_releases(&self) -> HashMap<String, [f32; 2]> {
+        self.0.iter().filter(|(_, m)| m.attack_release != [0.; 2]).map(|(k, m)| (k.clone(), m.attack_release)).collect()
     }
     /// Pokédex number (0 for people).
     pub(super) fn dex(&self, key: &str) -> u16 {
@@ -1098,9 +1105,22 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             let res = num("res").max(1);
             let holes: Vec<bool> = h["holes"].as_array().into_iter().flatten()
                 .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| b == b'1').collect::<Vec<_>>()).collect();
-            let cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
+            let mut cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
                 .flat_map(|row| row.as_array().cloned().unwrap_or_default())
                 .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
+            // D-260: the blocked cells with a side one meets them from that nothing drawn covers (the import's <map>_walls.json, a file of
+            // its own): their cover is none, so the game's own filler stands on them (world_fill::fillers) as on any cell the models leave bare.
+            let walls = entry["heights"].as_str().map(|p| root.join(p.replace("_height.json", "_walls.json")))
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+            let width = num("width");
+            for c in walls.iter().flat_map(|w| w["cells"].as_array().into_iter().flatten()) {
+                if let (Some(x), Some(z)) = (c[0].as_u64(), c[1].as_u64()) {
+                    if let Some(v) = cover.get_mut(z as usize * width + x as usize).filter(|_| (x as usize) < width) {
+                        *v = 0.;
+                    }
+                }
+            }
             let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
                 .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
                 .collect();
@@ -1374,6 +1394,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         portrait_s: portrait_moment(entry),
         turn: turn_envelope(entry),
         throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
+        attack_release: attack_release_of(entry),
         extent: entry["extent"].as_f64().filter(|e| e.is_finite() && *e > 0.).unwrap_or(0.) as f32,
         size: match triple(&entry["size_m"]) { [x, y, z] if x > 0. && y > 0. && z > 0. => Vec3::new(x, y, z), _ => Vec3::ZERO },
         rideable: entry["rideable"].as_bool().unwrap_or(false),
@@ -1385,6 +1406,26 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         ride_top: entry["ride_top_m"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
     }
+}
+/// The manifest's `attacks`: where the first physical and the first special attack clip let the move go (seconds into the clip).
+fn attack_release_of(entry: &serde_json::Value) -> [f32; 2] {
+    let mut out = [0.; 2];
+    let mut seen = [false; 2];
+    for a in entry["attacks"].as_array().into_iter().flatten() {
+        let i = usize::from(a["kind"].as_str() == Some("special"));
+        if !seen[i] {
+            seen[i] = true;
+            out[i] = a["hit_s"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32;
+        }
+    }
+    // A model with only one kind of attack clip plays it for both (the class clips fall back the same way).
+    if out[0] == 0. {
+        out[0] = out[1];
+    }
+    if out[1] == 0. {
+        out[1] = out[0];
+    }
+    out
 }
 /// Three numbers of a manifest entry's list (0 where missing or not a number).
 fn triple(v: &serde_json::Value) -> [f32; 3] {
@@ -1746,14 +1787,15 @@ pub(super) fn update(
                 acting |= root.acting;
                 if stage {
                     // On the stage: real clips only, facing the other side.
-                    transform.translation = layout.battler(i) + if directed { director.player.body[i] + Vec3::Z * director.player.lunge[i] } else { Vec3::ZERO };
-                    transform.rotation = battle_stage::facing(i);
+                    let pose = if directed { director.player.mon_pose[i] } else { firered_native_prototype::move_tasks::Pose::REST };
+                    transform.translation = layout.battler(i) + if directed { director.player.body[i] + Vec3::Z * director.player.lunge[i] } else { Vec3::ZERO } + Vec3::from(pose.offset);
+                    transform.rotation = battle_stage::facing(i) * Quat::from_rotation_y(pose.yaw) * Quat::from_rotation_z(pose.roll);
                     // Inside the ball during a catch (W3), it shrinks away.
                     let inside = if directed { director.player.inside[i] } else { 0. };
                     let gone: f32 = if directed && director.player.gone[i] { 0. } else { 1. };
                     // Pinched narrow while the SILPH SCOPE's transform runs (battle_director Beat::Unveil).
                     let width = if directed { (1. - director.player.squeezed[i]).max(0.02) } else { 1. };
-                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001)) * Vec3::new(width, 1., 1.);
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001)) * Vec3::new(width, 1., 1.) * Vec3::from(pose.scale);
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };
@@ -1761,7 +1803,7 @@ pub(super) fn update(
                     transform.rotation = Quat::from_rotation_y(-0.25 + (phase * 1.8).sin() * 0.025);
                     transform.scale = Vec3::new(1., 1. + (phase * 2.).sin() * 0.006, 1.);
                 }
-                battle.active && p.pokemon_models && !(directed && director.player.gone[i] && !root.acting)
+                battle.active && p.pokemon_models && !(directed && director.player.gone[i] && !root.acting) && !(directed && director.player.mon_pose[i].visible < 0.5)
             }
             // The look report places and turns it itself; warming and probe draws stay where they were put.
             Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => true,
@@ -2358,6 +2400,27 @@ mod tests {
         // A released-style height file (none of the fields the new importer writes) is drawn by the old rules.
         let old = sc.heights.get("a").unwrap();
         assert!(!old.walked_ground && old.ponds.is_empty(), "a file without the new fields keeps the old drawing");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// D-260: a cell listed in <map>_walls.json (an invisible wall: a side of a blocked cell nothing drawn shows) has no cover
+    /// when the game loads the map, so its own filler stands there; a map without the file, and the other cells, keep theirs.
+    #[test]
+    fn a_cell_the_import_lists_as_an_invisible_wall_loses_its_cover() {
+        use super::scenery_from;
+        let dir = std::env::temp_dir().join(format!("fr3d-walls-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let height = |w: usize, h: usize| serde_json::json!({"res": 1, "width": w, "height": h, "grid": vec![vec![0.0; w]; h], "trees": [], "holes": [],
+            "cover": vec![vec![1.0; w]; h], "buildings": [], "edge_tints": {}});
+        std::fs::write(dir.join("letsgo/a_height.json"), height(2, 2).to_string()).unwrap();
+        std::fs::write(dir.join("letsgo/a_walls.json"), r#"{"cells": [[1, 0], [5, 5]]}"#).unwrap();
+        std::fs::write(dir.join("letsgo/b_height.json"), height(2, 2).to_string()).unwrap();
+        let manifest = serde_json::json!({"a": {"scenes": [], "heights": "letsgo/a_height.json"}, "b": {"scenes": [], "heights": "letsgo/b_height.json"}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let (a, b) = (sc.heights.get("a").unwrap(), sc.heights.get("b").unwrap());
+        assert_eq!((a.covered(1, 0), a.covered(0, 0), a.covered(1, 1)), (0., 1., 1.), "the listed cell is bare; a cell off the map is ignored");
+        assert_eq!(b.covered(1, 0), 1., "a map with no file keeps its cover");
         std::fs::remove_dir_all(&dir).ok();
     }
 
