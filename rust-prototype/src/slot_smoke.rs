@@ -181,7 +181,7 @@ pub(super) fn drive(
     }
     if sm.step == 3 {
         // Three coins start the reels by themselves; a picture while they turn.
-        if spinning && !sm.spin_shot && game.pressed == [false; 3] && sm.frames >= sm.last_press + 20 {
+        if spinning && !sm.spin_shot && game.pressed == [false; 3] {
             sm.check("the reels spin once the bet is three", true, String::new());
             shot(sm, &mut c, "slots-3-spin");
             sm.spin_shot = true;
@@ -237,7 +237,9 @@ pub(super) fn drive(
                 press(sm, &mut keys, KeyCode::KeyR);
             }
             Mode::Broke => {
-                if session.state.coins != 1 {
+                // Cut to one coin only while more are held: at none the machine's own betting phase says the player is out of COINS
+                // (refilling it here would hide that ending, as FireRed's MainTask_SlotsGameLoop checks GetCoins() == 0 first).
+                if session.state.coins > 1 {
                     session.state.coins = 1;
                 }
                 sm.rounds += 1;

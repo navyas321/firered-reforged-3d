@@ -1763,6 +1763,9 @@ pub(super) fn drive(
                     state.party[sm.trade_slot] = abra;
                     s.game.pending_script = Some(("Route2_House_EventScript_Reyley".into(), "REYLEY".into()));
                     s.game.script_locked = true;
+                    // The story's scripts are off in a test run's settings (a script's start is then held back): the trade is a script.
+                    prefs.field_scripts = true;
+                    prefs.actor_scenes = true;
                     sm.strip_shot = 0;
                     sm.step = 507;
                 }
