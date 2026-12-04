@@ -467,6 +467,24 @@ class Rules(unittest.TestCase):
                 self.assertIn("pc01", piece["source"], name)
         self.assertGreaterEqual(seen, 3)
 
+    def test_a_part_of_two_mirror_twins_gives_each_machine_its_half_without_the_tubes_that_join_them(self):
+        # BILL's machine (0.12.0): one part holds both pods and the tubes between them; one twin is the pod, the lamp's material left out.
+        R = self.R
+
+        def tri(x0, x1, material):
+            cols = {0: [(x0, 0., 0.), (x1, 0., 0.), (x1, 1., 0.), (x0, 1., 0.)]}
+            return [(material, (0, 1, 2), cols, None), (material, (0, 2, 3), cols, None)] * 2   # four triangles: not a stray bit
+        mdl = R.Model.__new__(R.Model)
+        mdl.lump_cache, mdl.m = {}, {"materials": [{"name": "body"}, {"name": "lamp"}], "bones": [{"name": "ma"}]}
+        parts = tri(0, 100, 0) + tri(40, 60, 1) + tri(110, 150, 0) + tri(170, 230, 0) + tri(250, 290, 0) + tri(300, 400, 0) + tri(340, 360, 1)
+        mdl.triangles = lambda bones, drop=(): parts
+        self.assertAlmostEqual(mdl.twin_cut(0), 200.0)
+        low = lambda tris: {min(p[0] for p in t[2][0]) for t in tris}
+        self.assertEqual(low(mdl.half(0, "left", 200.0)), {0, 40, 110}, "the tube at the mirror plane (170..230) is neither twin's")
+        self.assertEqual(low(mdl.half(0, "right", 200.0)), {250, 300, 340})
+        self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, only=("lamp",))}, {1})
+        self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, leave=("lamp",))}, {0})
+
     def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
         t = load("room-kinds.json")["kinds"]
         self.assertTrue(t["spin arrow"]["panel"].startswith("panel_"))

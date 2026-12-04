@@ -1129,7 +1129,7 @@ pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
 /// resolution, which follows FireRed's ledge rows; Let's Go's soil on FireRed's path cells, its grass on the
 /// rest, and its cliff on every steep face (the terrace faces at the ledges, and their sides by a ramp).
 fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, tint: &dyn Fn(f32, f32) -> [f32; 3]) {
-    spawn_ground(c, a, meshes, m, g, None, 0., tint, &|_, _| None);
+    spawn_ground(c, a, meshes, m, g, None, false, 0., tint, &|_, _| None);
 }
 /// WR-8: how the kit grass is tinted at a point of map `id` so the same ground looks the same across a seam. A map
 /// drawn by its own model tints the ground drawn for its holes with its own ground's look along the nearest edge
@@ -1170,7 +1170,7 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
 /// The ground of FireRed's cells as `spawn_own_ground` draws it, only on the samples `only` names (all when None),
 /// `down` tiles lower (BL-3103: under a model's own ground edge, a hair lower so the two never fight).
 #[allow(clippy::too_many_arguments)]
-fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
+fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, rock: bool, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
     /// A quad rising more than this (tiles) across its corners is a face.
     const STEEP: f32 = 0.2;
     let step = 1. / g.res();
@@ -1214,7 +1214,7 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
             // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
             let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
             let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
-            let k = if rise > STEEP && !walked { 2 } else { 0 };
+            let k = if rock || (rise > STEEP && !walked) { 2 } else { 0 };
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
@@ -1274,8 +1274,14 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
         return;
     }
     let cols = g.columns();
-    let fill = super::world_fill::hole_fill(&g.holes, cols, g.holes.len() / cols.max(1));
-    spawn_ground(c, a, meshes, m, g, Some(&fill), 0.012, tint, beyond);
+    let mut fill = super::world_fill::hole_fill(&g.holes, cols, g.holes.len() / cols.max(1));
+    // A cave draws it only where one can stand, in rock, never as grass over or behind its walls.
+    let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
+    if cave {
+        let standable = |x: i32, z: i32| m.in_bounds(Cell(x, z)) && !matches!(m.tiles[z as usize].as_bytes()[x as usize], b'X' | b'W' | b'L');
+        super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &standable);
+    }
+    spawn_ground(c, a, meshes, m, g, Some(&fill), cave, 0.012, tint, beyond);
 }
 /// WR-9 (build session's review, M2): no view goes through the world. An area model is a shell: where its
 /// pieces meet the ground the game draws (a planter's open end over the ground drawn for its holes) a slit can open
@@ -1312,7 +1318,12 @@ fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models:
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
     }
 }
-fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool) {
+/// F2: the height of the own-ground floor sheet at a point: beside a lower neighbour it never lies above that neighbour's ground
+/// (the sheet reaches past the map's edge at the edge's height; a higher map's sheet lay on top of the lower one's ground).
+fn floor_height(own_clamped: f32, beyond: Option<f32>) -> f32 {
+    beyond.map_or(own_clamped, |b| b.min(own_clamped))
+}
+fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>) {
     /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
     const DEPTH: f32 = 2.5;
     /// Under ground the game draws itself: how far under its lowest corner in each tile.
@@ -1321,7 +1332,11 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
     if own {
         let (w, h) = (m.width() as i32, m.height() as i32);
         let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-        let at = |x: f32, z: f32| g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
+        let at = |x: f32, z: f32| {
+            let own_h = g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
+            let outside = x < -0.5 || x > w as f32 - 0.5 || z < -0.5 || z > h as f32 - 0.5;
+            if outside { floor_height(own_h, beyond(x, z)) } else { own_h }
+        };
         // One height per tile corner (the lowest ground within a tile of it), shared by the four quads round it, so
         // the floor has no steps to see through.
         let corner = |x: i32, z: i32| {
@@ -1646,6 +1661,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     // Let's Go kit pieces dress maps that have no matching Let's Go layout.
     let kit = kit.ready && preferences.letsgo_scenery && !m.indoor;
     let inside = m.indoor;
+    // The Vermilion Gym's beams stand where FireRed blocks the way: the beam is the obstacle, so no wall block hides it.
+    let beam_cells = firered_native_prototype::gym_beams::Beams::of(m).map(|b| b.marked()).unwrap_or_default();
     let width = m.tiles[0].len() as f32;
     let depth = m.tiles.len() as f32;
     if !terrain {
@@ -1704,7 +1721,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 );
             }
             if inside {
-                if tile == b'X' {
+                if tile == b'X' && !beam_cells.contains(&Cell(x as i32, z as i32)) {
                     // All four sides exist; front and side walls are low cutaways for playability.
                     let height = if z == 0 { 2.8 } else { 0.55 };
                     block(
@@ -2217,7 +2234,28 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             }
             continue;
         }
-        c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
+        let id = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale))).id();
+        // 0.12.0: where a Sea Cottage machine or its cable stands as drawn (the box of the placed piece), for the lights of Bill's
+        // scene (teleporter_screen.rs); a machine's door cut from it is laid on the same spot and moves by itself.
+        if p.class == Class::Piece && matches!(p.kind.as_str(), "teleporter" | "cable") {
+            let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
+            let (ox, oz) = if matches!(side, Side::South | Side::North) { (scale.x, scale.z) } else { (scale.z, scale.x) };
+            let lo = Vec3::new(at.x - hx * ox / 2., at.y + art.bottom * scale.y, at.z - hz * oz / 2.);
+            let hi = Vec3::new(at.x + hx * ox / 2., at.y + (art.bottom + art.size.y) * scale.y, at.z + hz * oz / 2.);
+            // A box of the piece's own frame in the room: turned to its side, scaled as the piece is.
+            let turn = |v: Vec3| at + rotation * Vec3::new(v.x * scale.x, v.y * scale.y, v.z * scale.z);
+            let lamp = art.lamp.map(|(l, h)| (turn(l).min(turn(h)), turn(l).max(turn(h))));
+            c.entity(id).insert(super::teleporter_screen::PlacedPiece { map: m.id.clone(), kind: p.kind.clone(), lo, hi, front: side, lamp });
+            if let Some(door) = &art.door {
+                let (a, z) = (turn(door.lo), turn(door.hi));
+                c.spawn((
+                    geo(),
+                    SceneRoot(door.scene.clone()),
+                    Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale),
+                    super::teleporter_screen::PlacedDoor { map: m.id.clone(), base: at + origin(), scale, lo: a.min(z), hi: a.max(z) },
+                ));
+            }
+        }
     }
 }
 /// RC-18: how far a thing hung on a wall is lifted so that its lowest point clears the tallest piece that stands in
@@ -2467,6 +2505,74 @@ pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (
     let around = all.into_iter().filter(|m| shown.iter().any(|d| gap(*d, rect(m)) <= 2 * FILL)).collect();
     (drawn, around)
 }
+/// How many connections out from the player's map a map's Let's Go scenes are held (BL-3287). `in_view` draws two out,
+/// so this ring is the one the player has not reached yet: it is loaded before its edge, never at it.
+const RESIDENT_RING: usize = 3;
+/// The outdoor maps a warp of `map` leads to, directly or through one indoor map (a gate, a cave mouth's hall), direct ones
+/// first. A way through is not a connection, so these maps are not in the connection ring.
+pub(super) fn warp_exits(world: &firered_native_prototype::World, map: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |id: &str, out: &mut Vec<String>| {
+        if id != map && !out.iter().any(|o| o == id) && !world.map(id).indoor {
+            out.push(id.to_string());
+        }
+    };
+    let m = world.map(map);
+    for w in &m.warps {
+        add(&w.map, &mut out);
+    }
+    for w in &m.warps {
+        let through = world.map(&w.map);
+        if through.indoor {
+            for w2 in &through.warps {
+                add(&w2.map, &mut out);
+            }
+        }
+    }
+    out
+}
+/// The maps whose Let's Go scenes are held while the player is on `start`: every map drawn, and (second) the ring beyond:
+/// the connection ring, then the maps a warp of a drawn map leads to.
+pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str) -> (Vec<String>, Vec<String>) {
+    let now: Vec<String> = in_view(world, start).0.into_iter().map(|(id, _)| id).collect();
+    let mut ring: Vec<String> = neighbourhood(world, start, RESIDENT_RING).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
+    for id in &now {
+        for exit in warp_exits(world, id) {
+            if !now.contains(&exit) && !ring.contains(&exit) {
+                ring.push(exit);
+            }
+        }
+    }
+    (now, ring)
+}
+/// Holds the Let's Go scenes of the maps near the player and lets go of the rest (BL-3287). Runs before `rebuild`, so
+/// every map it draws is held; the ring beyond loads nearest first, a few maps at a time (`models::RING_LOADS_IN_FLIGHT`). Inside a building the outdoor maps stay held: the
+/// door out opens onto them, and the maps its ways out lead to are queued.
+pub(super) fn keep_scenes(
+    s: Res<Simulation>,
+    scenery: Res<models::Scenery>,
+    mut held: ResMut<models::SceneResidency>,
+    preferences: Res<Preferences>,
+    server: Res<AssetServer>,
+    mut last: Local<Option<(String, bool)>>,
+) {
+    let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
+    let key = (s.game.map.clone(), preferences.letsgo_scenery);
+    if last.as_ref() != Some(&key) {
+        *last = Some(key);
+        if !preferences.letsgo_scenery {
+            held.keep(&[], &[], &scenery.scenes, &load);
+        } else if !s.world.map(&s.game.map).indoor {
+            let (now, ring) = resident_maps(&s.world, &s.game.map);
+            held.keep(&now, &ring, &scenery.scenes, &load);
+        } else {
+            // Indoors the outdoor maps stay held; the maps this building's own ways out lead to are queued too.
+            held.also(&warp_exits(&s.world, &s.game.map), &scenery.scenes);
+        }
+        held.for_map = s.game.map.clone();
+    }
+    held.step(models::RING_LOADS_IN_FLIGHT, &scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
+}
 pub(super) fn rebuild(
     mut c: Commands,
     mut s: ResMut<Simulation>,
@@ -2482,7 +2588,7 @@ pub(super) fn rebuild(
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
     (mut clear, mut sun): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>),
-    (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
+    (field, session, residency): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>),
 ) {
     if !s.dirty {
         return;
@@ -2534,7 +2640,7 @@ pub(super) fn rebuild(
         let map = s.world.map(id);
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
         if lg {
-            for (i, h) in scenery.scenes[id.as_str()].iter().enumerate() {
+            for (i, h) in residency.handles.get(id.as_str()).into_iter().flatten().enumerate() {
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
                     c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), LetsGoScene(id.clone(), i)));
                 }
@@ -2576,17 +2682,17 @@ pub(super) fn rebuild(
             // A map drawn from a Let's Go area (its own model, or kit pieces on its ground): the ground its model
             // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).
             if lg && kit.ready {
+                // The ground of the map beside this one at a point of this map's frame.
+                let beyond = |x: f32, z: f32| {
+                    cell_anywhere(&s.world, &maps, x + o.x, z + o.z)
+                        .filter(|(n, _, _)| n.id != *id)
+                        .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
+                };
                 if let Some(g) = ground {
-                    spawn_floor(&mut c, &a, &mut meshes, map, g, own);
+                    spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond);
                     spawn_ponds(&mut c, &a, &mut meshes, g);
                 }
                 if let (false, Some(g)) = (overlay, ground) {
-                    // The ground of the map beside this one at a point of this map's frame.
-                    let beyond = |x: f32, z: f32| {
-                        cell_anywhere(&s.world, &maps, x + o.x, z + o.z)
-                            .filter(|(n, _, _)| n.id != *id)
-                            .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
-                    };
                     spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
                 }
                 spawn_fillers(&mut c, &a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice()));
@@ -2912,6 +3018,50 @@ mod tests {
         assert_eq!(m.id, "viridian", "one row north of Route 1");
         assert_eq!(cell, Cell((10. - o.x).round() as i32, m.height() as i32 - 1));
         assert!(cell_anywhere(&world, &near, 500., 500.).is_none());
+    }
+
+    /// BL-3287: the scenes held are the maps drawn plus one ring, never the whole world: a map two connections past
+    /// the drawn ones is not held, and every map the next step would draw already is.
+    #[test]
+    fn the_resident_maps_are_the_drawn_maps_and_one_ring_not_the_world() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let all = neighbourhood(&world, "route1", usize::MAX);
+        let (now, ring) = resident_maps(&world, "route1");
+        let held: Vec<String> = now.iter().chain(&ring).cloned().collect();
+        for (id, _) in in_view(&world, "route1").0 {
+            assert!(now.contains(&id), "{id} is drawn, so it is held at once");
+        }
+        for (step, _) in neighbourhood(&world, "route1", 1) {
+            for (id, _) in neighbourhood(&world, &step, 2) {
+                assert!(held.contains(&id), "{id} is two connections from {step}, one step from Route 1, so it is held already");
+            }
+        }
+        assert!(held.len() < all.len(), "{} held of {} connected: not the whole world", held.len(), all.len());
+        let mut once = held.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), held.len(), "a map is held once");
+    }
+
+    /// BL-3287: a warp is not a connection. Route 2 holds Viridian Forest (its gate leads there), and the forest's gate
+    /// interior, entered from Route 2, queues the forest.
+    #[test]
+    fn the_maps_a_warp_leads_to_are_held_too() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let (now, ring) = resident_maps(&world, "route2");
+        assert!(now.iter().chain(&ring).any(|m| m == "viridian_forest"), "Route 2's gate leads to the forest: {now:?} {ring:?}");
+        assert!(!neighbourhood(&world, "route2", usize::MAX).iter().any(|(m, _)| m == "viridian_forest"), "and it is no connection of Route 2's");
+        assert!(warp_exits(&world, "route2_gate_north").contains(&"viridian_forest".to_string()), "inside the gate the forest is queued");
+        assert!(warp_exits(&world, "route2").iter().all(|m| !world.map(m).indoor), "only outdoor maps");
+    }
+
+    /// F2: beside a lower neighbour the own-ground floor sheet lies under the neighbour's ground (Route 4 and Route 24 are higher
+    /// than Cerulean: their sheets lay on top of Cerulean's ground); where no map is beyond, the own clamped height as before.
+    #[test]
+    fn the_floor_sheet_lies_under_a_lower_neighbours_ground() {
+        assert_eq!(floor_height(14.0, Some(12.07)), 12.07, "a higher map's sheet drops to the lower neighbour's ground");
+        assert_eq!(floor_height(12.0, Some(12.5)), 12.0, "never raised by a higher neighbour");
+        assert_eq!(floor_height(14.0, None), 14.0, "no map beyond: as today");
     }
 
     /// RC-11b: one scale on all three axes, never more than a quarter up or down.

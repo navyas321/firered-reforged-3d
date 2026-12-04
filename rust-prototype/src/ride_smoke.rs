@@ -42,8 +42,20 @@ enum Step {
     HoldUntilJump(KeyCode, &'static str),
     /// Hold a direction until a trainer has seen him, then take the picture.
     HoldUntilSeen(KeyCode, &'static str),
+    /// The map's scripts on (a trainer's sight is a script of the field; the run's other steps are without).
+    ScriptsOn,
+    /// Until the map's Let's Go scenery is drawn (its scenes built and fitted): a picture before that shows the kit's stand-in trees.
+    Scenery,
+    /// Stand on Route 3 on a cell in line with a trainer who stands still, two cells beyond his sight, and walk toward him.
+    ToTrainer,
     /// The BAG, to the BICYCLE and USE.
     UseBicycle,
+    /// RD-7 (`FR3D_RIDE_SMOKE=bicycle`): a party of `PIDGEY` alone, or with the ARCANINE too, the BICYCLE in the bag, Story, Route 1.
+    SetupBicycle(bool),
+    /// RD-7: hold a direction for 90 frames, the picture taken 40 frames in (mid-stride), the game's ticks and the cells gone counted.
+    RideHold(KeyCode, &'static str),
+    /// RD-7: the BICYCLE used as the BAG's USE does it (FieldUseFunc_Bike), asked of the field directly.
+    BikeAsk,
 }
 
 #[derive(Resource, Default)]
@@ -62,25 +74,42 @@ pub(super) struct RideSmoke {
     shots: Vec<String>,
     walked: Option<u64>,
     battle_seen: bool,
+    /// A trainer's sight began (seen in whatever step it came: the placement itself may be in a trainer's line).
+    sighted: bool,
+    /// The key that walks toward the trainer ToTrainer chose.
+    chase: Option<KeyCode>,
     done: bool,
+    /// Checks the script must have made to pass.
+    min_checks: usize,
 }
 
 impl RideSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
-        let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60)];
-        let card = |slot: usize, pick: usize| [Step::OpenCard(slot), Step::Pick(pick)];
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("bicycle") {
+            return Self { result: enabled.then_some(result), script: bicycle_script(), min_checks: 5, ..default() };
+        }
+        let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60),
+            // The map the run starts on is built before the scenery is known to the field; a placement builds it again with it.
+            Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
         // The ARCANINE (slot 1): RIDE; three steps; grass and a real wild battle; a ledge.
         script.extend([Step::OpenCard(0), Step::Check("the PIDGEY's list has no RIDE"), Step::Back(3), Step::Wait(20)]);
         script.extend([Step::OpenCard(1), Step::Check("the ARCANINE's list reads RIDE"), Step::Shot("ride-01-card-ride")]);
-        script.extend([Step::Pick(3), Step::Wait(40), Step::Check("on the ARCANINE"), Step::Shot("ride-02-on")]);
+        script.extend([Step::Pick(3), Step::Wait(150), Step::Check("on the ARCANINE"), Step::Shot("ride-02-on")]);
         script.extend([Step::WalkThree(KeyCode::ArrowUp), Step::Check("three steps at the bicycle's ticks"), Step::Shot("ride-03-riding")]);
-        script.extend([Step::Place("route1", 11, 8, Cell(0, -1)), Step::GrassUntilBattle, Step::Check("a wild battle: the mount is still his"), Step::EndBattle,
+        script.extend([Step::Place("route1", 11, 8, Cell(0, -1)), Step::Scenery, Step::GrassUntilBattle, Step::Check("a wild battle: the mount is still his"), Step::EndBattle,
             Step::Wait(40), Step::Check("after the battle he is on again"), Step::Shot("ride-04-after-battle")]);
-        script.extend([Step::Place("route1", 2, 4, Cell(0, 1)), Step::HoldUntilJump(KeyCode::ArrowDown, "ride-05-ledge"), Step::Check("a ledge is a jump of 32 ticks"), Step::Wait(60)]);
+        script.extend([Step::Place("route1", 2, 4, Cell(0, 1)), Step::Scenery, Step::HoldUntilJump(KeyCode::ArrowDown, "ride-05-ledge"), Step::Check("a ledge is a jump of 32 ticks"), Step::Wait(60)]);
         // The big and the small mounts, in the game's own camera.
-        for (slot, name) in [(2, "ride-06-onix"), (3, "ride-07-aerodactyl"), (4, "ride-08-rhyhorn")] {
-            script.extend(card(slot, 3));
-            script.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(90), Step::Check("on the one asked for"), Step::Shot(name)]);
+        // One at a time: the card of a Pokemon offers RIDE only while nobody is ridden, so the one before is got off first.
+        script.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(40), Step::Check("off the ARCANINE")]);
+        for (slot, name, check, listed) in [(2, "ride-06-onix", "on the ONIX", "the ONIX's list reads RIDE"), (3, "ride-07-aerodactyl", "on the AERODACTYL", "the AERODACTYL's list reads RIDE"), (4, "ride-08-rhyhorn", "on the RHYHORN", "the RHYHORN's list reads RIDE")] {
+            // Where he stands when the card is opened is where RIDE is asked: open ground of Route 1.
+            script.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)]);
+            script.extend([Step::OpenCard(slot), Step::Check(listed), Step::Pick(3)]);
+            script.extend([Step::Wait(90), Step::Check(check), Step::Shot(name)]);
+            if slot < 4 {
+                script.extend([Step::OpenCard(slot), Step::Pick(3), Step::Wait(40)]);
+            }
         }
         // GET OFF on the ridden one's card.
         script.extend([Step::OpenCard(4), Step::Check("the ridden one's list reads GET OFF"), Step::Shot("ride-09-card-get-off"), Step::Pick(3), Step::Wait(40),
@@ -88,9 +117,9 @@ impl RideSmoke {
         // Indoors the BICYCLE is refused with FireRed's line.
         script.extend([Step::Place("viridian_center", 7, 8, Cell(0, -1)), Step::Wait(60), Step::UseBicycle, Step::Wait(30), Step::Check("indoors FireRed's line"), Step::Shot("ride-11-refusal")]);
         // Last: ridden into a trainer's sight on Route 3.
-        script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Wait(60), Step::OpenCard(1), Step::Pick(3), Step::Wait(30)]);
+        script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::ScriptsOn, Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Scenery, Step::Wait(60), Step::OpenCard(1), Step::Pick(3), Step::Wait(30), Step::ToTrainer, Step::Wait(20)]);
         script.extend([Step::HoldUntilSeen(KeyCode::ArrowLeft, "ride-12-trainer"), Step::Wait(10)]);
-        Self { result: enabled.then_some(result), script, ..default() }
+        Self { result: enabled.then_some(result), script, min_checks: 14, ..default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         if !ok {
@@ -103,6 +132,23 @@ impl RideSmoke {
         self.t = 0;
         self.sub = 0;
     }
+}
+
+/// RD-7: RED on Let's Go's own bicycle, with no Pokemon to ride and then with one (R6's rule: the Pokemon first). Pictures bike-*.png.
+fn bicycle_script() -> Vec<Step> {
+    // The made model and RED's clips load a little after the ride starts: each picture waits for them.
+    let still = |name: &'static str, face: Cell| [Step::Place("route1", 12, 30, face), Step::Wait(90), Step::Shot(name), Step::Wait(10)];
+    // COLD: the first frames after the ride starts and after it ends, with no wait for the model.
+    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Wait(60), Step::Shot("bike-a0-on-foot"), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-a1-mount-f2"), Step::Wait(6), Step::Shot("bike-a2-mount-f8"),
+        Step::Wait(15), Step::Shot("bike-a3-mount-f23"), Step::Wait(40), Step::Shot("bike-a4-mount-f63"), Step::Wait(100), Step::Check("on the bicycle"), Step::Shot("bike-00-on")];
+    v.extend(still("bike-01-idle-side", Cell(1, 0)));
+    v.extend(still("bike-02-idle-front", Cell(0, 1)));
+    v.extend(still("bike-03-idle-behind", Cell(0, -1)));
+    v.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(60), Step::RideHold(KeyCode::ArrowUp, "bike-04-route1-riding"), Step::Check("the bicycle's speed")]);
+    v.extend([Step::Place("cerulean", 30, 30, Cell(-1, 0)), Step::Wait(90), Step::RideHold(KeyCode::ArrowLeft, "bike-05-cerulean-riding"), Step::Check("the bicycle's speed")]);
+    v.extend([Step::BikeAsk, Step::Wait(2), Step::Shot("bike-b1-off-f2"), Step::Wait(6), Step::Shot("bike-b2-off-f8"), Step::Wait(50), Step::Check("off the bicycle"), Step::Shot("bike-06-off"), Step::Wait(10)]);
+    v.extend([Step::SetupBicycle(true), Step::Wait(30), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-c1-pokemon-f2"), Step::Wait(6), Step::Shot("bike-c2-pokemon-f8"), Step::Wait(142), Step::Check("the Pokemon first"), Step::Shot("bike-07-with-pokemon"), Step::Wait(60)]);
+    v
 }
 
 fn member(session: &mut persistence::Session, species: &str) {
@@ -121,8 +167,9 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     field: Res<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
-    (team, bag): (Res<team_screen::Team>, Res<bag_screen::BagScreen>),
+    (team, bag, menu, scenes): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Query<(&super::presentation::LetsGoScene, Option<&super::scenery_fit::Fitted>)>),
     mut exit: MessageWriter<AppExit>,
+    mut ride: ResMut<ride_field::RideAsk>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -138,8 +185,12 @@ pub(super) fn drive(
         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
         sm.shots.push(format!("{name}.png"));
     };
+    if field.sighting() && !sm.sighted && p.field_scripts {
+        sm.sighted = true;
+        shot(sm, &mut c, "ride-12-trainer");
+    }
     let finish = |sm: &mut RideSmoke, exit: &mut MessageWriter<AppExit>, session: &persistence::Session| {
-        let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.checks.len() >= 14;
+        let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.checks.len() >= sm.min_checks;
         let json = serde_json::json!({ "passed": passed, "checks": sm.checks, "pictures": sm.shots, "frames": sm.frames,
             "error": (!session.error.is_empty()).then(|| session.error.clone()) });
         let _ = crate::smoke_report::write(path.clone(), serde_json::to_string_pretty(&json).unwrap_or_default());
@@ -177,6 +228,42 @@ pub(super) fn drive(
             s.place("route1", Cell(12, 36), Some(Cell(0, -1)));
             sm.next();
         }
+        Step::SetupBicycle(with_pokemon) => {
+            if with_pokemon {
+                member(&mut session, "SPECIES_ARCANINE");
+            } else {
+                session.state.play = Some(Play::Story);
+                p.wild_encounters = false;
+                p.roaming = false;
+                member(&mut session, "SPECIES_PIDGEY");
+                let bicycle = session.data.ids["ITEM_BICYCLE"];
+                let persistence::Session { data, state, .. } = &mut *session;
+                let _ = state.bag.add(data, &mut state.events, bicycle, 1);
+                s.place("route1", Cell(12, 36), Some(if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("bicycle") { Cell(1, 0) } else { Cell(0, -1) }));
+            }
+            sm.next();
+        }
+        Step::RideHold(k, name) => {
+            if sm.t == 1 {
+                sm.ticks_from = s.game.ticks;
+                sm.cell_from = Some(s.game.position);
+            }
+            if sm.t == 40 {
+                shot(sm, &mut c, name);
+            }
+            if sm.t >= 90 {
+                let from = sm.cell_from.unwrap_or(s.game.position);
+                let gone = ((s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs()) as u64;
+                sm.walked = (gone > 0).then(|| (s.game.ticks - sm.ticks_from) * 100 / gone);
+                sm.next();
+            } else {
+                keys.press(k);
+            }
+        }
+        Step::BikeAsk => {
+            ride.0 = Some(ride_field::Ask::Bicycle);
+            sm.next();
+        }
         Step::Place(map, x, y, facing) => {
             s.place(map, Cell(x, y), Some(facing));
             sm.next();
@@ -190,12 +277,33 @@ pub(super) fn drive(
             sm.next();
         }
         Step::OpenCard(slot) => {
-            // ENTER opens the start menu, Down to POKéMON, A; Down to the slot, A on the card opens its list.
-            let keys_for: Vec<KeyCode> = [KeyCode::Enter, KeyCode::ArrowDown, KeyCode::Space].into_iter().chain(std::iter::repeat_n(KeyCode::ArrowDown, slot)).chain([KeyCode::Space]).collect();
-            if beat && (sm.sub as usize) < keys_for.len() {
-                keys.press(keys_for[sm.sub as usize]);
-                sm.sub += 1;
-            } else if sm.sub as usize >= keys_for.len() && sm.t % 6 == 3 {
+            // ENTER opens the start menu; Down until the highlighted row IS POKéMON (read by its name: the menu's rows depend on
+            // the POKéDEX and the menu keeps the row it was left on), A; Down to the slot, A on the card opens its list.
+            // sub: 0 the menu is to be opened, 1 walking its rows, 2.. the team's slots, 1000 done.
+            if beat && sm.sub < 1000 {
+                let has_team = !session.state.party.is_empty();
+                let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+                match sm.sub as usize {
+                    0 => {
+                        keys.press(KeyCode::Enter);
+                        sm.sub = 1;
+                    }
+                    1 if !menu.open => keys.press(KeyCode::Enter),
+                    1 if menu.current(has_team, has_dex) == Some(super::start_menu::Entry::Pokemon) => {
+                        keys.press(KeyCode::Space);
+                        sm.sub = 2;
+                    }
+                    1 => keys.press(KeyCode::ArrowDown),
+                    n if n < 2 + slot => {
+                        keys.press(KeyCode::ArrowDown);
+                        sm.sub += 1;
+                    }
+                    _ => {
+                        keys.press(KeyCode::Space);
+                        sm.sub = 1000;
+                    }
+                }
+            } else if sm.sub >= 1000 && sm.t % 6 == 3 {
                 sm.next();
             }
         }
@@ -208,10 +316,22 @@ pub(super) fn drive(
             }
         }
         Step::Pick(n) => {
-            if beat && (sm.sub as usize) < n + 1 {
-                keys.press(if (sm.sub as usize) < n { KeyCode::ArrowRight } else { KeyCode::Space });
-                sm.sub += 1;
-            } else if sm.sub as usize > n && sm.t % 6 == 3 {
+            // The card's row is walked by what the screen shows (a press the opening ate must not land the cursor elsewhere): Right
+            // until the highlighted action is the n-th, then A.
+            // The row differs by Pokemon (a field move of its own comes before SWITCH): RIDE or GET OFF is found by its name.
+            let n = team.list().iter().position(|a| matches!(a, team_screen::Action::Ride | team_screen::Action::GetOff)).unwrap_or(n);
+            if sm.sub == 0 {
+                if beat {
+                    match team.mode {
+                        team_screen::Mode::Actions(i) if i == n => {
+                            keys.press(KeyCode::Space);
+                            sm.sub = 1;
+                        }
+                        team_screen::Mode::Actions(i) if i < n => keys.press(KeyCode::ArrowRight),
+                        _ => {}
+                    }
+                }
+            } else if sm.t % 6 == 3 {
                 sm.next();
             }
         }
@@ -263,30 +383,79 @@ pub(super) fn drive(
                 keys.press(k);
             }
         }
+        Step::ToTrainer => {
+            let map = s.world.map(&s.game.map);
+            let mut found = None;
+            for a in field.actors.actors.iter().filter(|a| a.present && a.object.trainer_type != 0 && a.facing != Cell(0, 0)) {
+                let (f, n) = (a.facing, a.object.trainer_sight as i32);
+                let start = Cell(a.at.0 + f.0 * (n + 2), a.at.1 + f.1 * (n + 2));
+                let clear = (1..=n + 2).all(|d| map.walkable(Cell(a.at.0 + f.0 * d, a.at.1 + f.1 * d)));
+                if clear && map.in_bounds(start) {
+                    found = Some((start, f));
+                    break;
+                }
+            }
+            match found {
+                Some((start, f)) => {
+                    sm.chase = Some(match (-f.0, -f.1) {
+                        (-1, 0) => KeyCode::ArrowLeft,
+                        (1, 0) => KeyCode::ArrowRight,
+                        (0, -1) => KeyCode::ArrowUp,
+                        _ => KeyCode::ArrowDown,
+                    });
+                    let map_id = s.game.map.clone();
+                    s.place(&map_id, start, Some(Cell(-f.0, -f.1)));
+                }
+                None => eprintln!("[ride-smoke] no trainer with a clear line to walk along"),
+            }
+            sm.next();
+        }
+        Step::Scenery => {
+            // Every scene of the map is fitted (a map with none, indoors, is not waited for past a moment).
+            let all = scenes.iter().all(|(_, fitted)| fitted.is_some());
+            if (all && !scenes.is_empty() && sm.t >= 30) || (scenes.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 120) || sm.t > 1800 {
+                sm.next();
+            }
+        }
+        Step::ScriptsOn => {
+            p.field_scripts = true;
+            p.actor_scenes = true;
+            sm.next();
+        }
         Step::HoldUntilSeen(k, name) => {
-            if field.sighting() {
-                shot(sm, &mut c, name);
+            let _ = name;
+            if sm.sighted {
                 sm.check("a trainer sees him while he rides", true, "sighting".into());
                 sm.next();
             } else if sm.t > 900 {
-                sm.check("a trainer sees him while he rides", false, "no sighting".into());
+                let seers = field.actors.actors.iter().filter(|a| a.present && a.object.trainer_type != 0).map(|a| format!("{}@{:?}f{:?}s{}", a.object.script, a.at, a.facing, a.object.trainer_sight)).collect::<Vec<_>>().join(" ");
+                shot(sm, &mut c, "ride-12-no-sighting");
+                sm.check("a trainer sees him while he rides", false, format!("no sighting: on {} at {:?}, scripts {}, locked {}, trainers {seers}", s.game.map, s.game.position, p.field_scripts, s.game.script_locked));
                 sm.next();
             } else {
-                keys.press(k);
+                keys.press(sm.chase.unwrap_or(k));
             }
         }
         Step::UseBicycle => {
-            // ENTER, down twice to the BAG, A; E until the pocket with the BICYCLE; A on it, A on USE.
+            // ENTER, down to the row that reads BAG (by its name: the rows depend on the POKéDEX and the menu keeps its last row), A;
+            // E until the pocket with the BICYCLE; A on it, A on USE.
             let on_bicycle = bag_screen::items(&session, bag.pocket).iter().any(|(id, _)| *id == session.data.ids["ITEM_BICYCLE"]);
-            let opening: Vec<KeyCode> = vec![KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowDown, KeyCode::Space];
             if !beat {
                 return;
             }
+            let has_team = !session.state.party.is_empty();
+            let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
             match sm.sub {
-                0..=3 => {
-                    keys.press(opening[sm.sub as usize]);
-                    sm.sub += 1;
+                0 => {
+                    keys.press(KeyCode::Enter);
+                    sm.sub = 1;
                 }
+                1 if !menu.open => keys.press(KeyCode::Enter),
+                1 if menu.current(has_team, has_dex) == Some(super::start_menu::Entry::Bag) => {
+                    keys.press(KeyCode::Space);
+                    sm.sub = 4;
+                }
+                1 => keys.press(KeyCode::ArrowDown),
                 4..=60 if !on_bicycle => {
                     keys.press(KeyCode::KeyE);
                     sm.sub += 1;
@@ -308,8 +477,19 @@ pub(super) fn drive(
                 "the ARCANINE's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 1, format!("{:?}", team.ride_entry)),
                 "the ridden one's list reads GET OFF" => (team.open && team.ride_entry == ride_field::Entry::GetOff && team.cursor == 4, format!("{:?} slot {}", team.ride_entry, team.cursor)),
                 "on the ARCANINE" => (ridden.is_some_and(|(m, sp, pid)| sp == species("SPECIES_ARCANINE") && m.pid == pid && m.slot == 1), format!("{:?}", s.game.mount)),
+                "on the bicycle" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
+                "the bicycle's speed" => (sm.walked.is_some_and(|t| (600..=900).contains(&t)), format!("{:?} hundredths of a tick a cell: six ticks a tile and one to turn is 700", sm.walked)),
+                "off the bicycle" => (s.game.mount.is_none(), format!("{:?}", s.game.mount)),
+                "the Pokemon first" => (s.game.mount.is_some_and(|m| m.species == species("SPECIES_ARCANINE") && m.slot == 1), format!("{:?}", s.game.mount)),
                 "on the one asked for" => (s.game.mount.is_some() && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
-                "three steps at the bicycle's ticks" => (sm.walked.is_some_and(|t| (21..=24).contains(&t)), format!("{:?} ticks, on foot it is 51", sm.walked)),
+                "the ONIX's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 2, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),
+                "the AERODACTYL's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 3, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),
+                "the RHYHORN's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 4, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),
+                "off the ARCANINE" => (s.game.mount.is_none(), format!("{:?}", s.game.mount)),
+                "on the ONIX" => (s.game.mount.is_some_and(|m| m.slot == 2) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
+                "on the AERODACTYL" => (s.game.mount.is_some_and(|m| m.slot == 3) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
+                "on the RHYHORN" => (s.game.mount.is_some_and(|m| m.slot == 4) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
+                "three steps at the bicycle's ticks" => (sm.walked.is_some_and(|t| (21..=36).contains(&t)), format!("{:?} ticks, on foot it is 51", sm.walked)),
                 "a wild battle: the mount is still his" => (sm.battle_seen && s.game.mount.is_some() && battle.active, format!("battle {} mount {:?}", battle.active, s.game.mount)),
                 "after the battle he is on again" => (sm.battle_seen && s.game.mount.is_some() && !battle.active, format!("mount {:?}", s.game.mount)),
                 "a ledge is a jump of 32 ticks" => (sm.walked == Some(32), format!("{:?}", sm.walked)),

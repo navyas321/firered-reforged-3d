@@ -243,7 +243,24 @@ pub(super) fn drive(
     if finish {
         if sm.frames > limit {
             let step = sm.step;
-            sm.check("finishes in time", false, format!("stopped at step {step}"));
+            sm.check(
+                "finishes in time",
+                false,
+                format!(
+                    "stopped at step {step}: script {:?}, waiting on {}, line {:?}, locked {}, pending {:?}, team open {} {:?}, trade scene {}, error {:?}, field scripts {}, stills {}",
+                    field.script_label,
+                    field.waiting_on(),
+                    s.game.dialogue.as_ref().map(|d| d.1.clone()),
+                    s.game.script_locked,
+                    s.game.pending_script,
+                    team.open,
+                    team.mode,
+                    evo.run.is_some(),
+                    session.error,
+                    prefs.field_scripts,
+                    sm.strip_shot
+                ),
+            );
         }
         let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.step == 99;
         let size = window.single().map(|w| (w.width(), w.height())).unwrap_or_default();
@@ -1763,6 +1780,9 @@ pub(super) fn drive(
                     state.party[sm.trade_slot] = abra;
                     s.game.pending_script = Some(("Route2_House_EventScript_Reyley".into(), "REYLEY".into()));
                     s.game.script_locked = true;
+                    // The story's scripts are off in a test run's settings (a script's start is then held back): the trade is a script.
+                    prefs.field_scripts = true;
+                    prefs.actor_scenes = true;
                     sm.strip_shot = 0;
                     sm.step = 507;
                 }

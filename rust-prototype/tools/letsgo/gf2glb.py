@@ -132,14 +132,16 @@ class GLB:
             self.j['textures'].append(dict(source=self.j['textures'][texture]['source'], sampler=si))
             self.img_index[key] = len(self.j['textures']) - 1
         return self.img_index[key]
-    def material(self, key, texpath, mask, double, color=None, extras=None, cutoff=0.5):
+    def material(self, key, texpath, mask, double, color=None, extras=None, cutoff=0.5, blend=False):
         if key not in self.mat_index:
             pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
             if color: pbr['baseColorFactor'] = list(color)
             if texpath and os.path.exists(texpath):
                 pbr['baseColorTexture'] = dict(index=self.image(texpath))
             mat = dict(name=key, pbrMetallicRoughness=pbr, doubleSided=double)
-            if mask:
+            if blend:
+                mat['alphaMode'] = 'BLEND'                     # MC-5: a light card's soft edge is its vertex alpha, not a cut
+            elif mask:
                 mat['alphaMode'] = 'MASK'; mat['alphaCutoff'] = cutoff
             if extras:
                 mat['extras'] = dict(lg=extras)
@@ -154,6 +156,19 @@ class GLB:
         out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(self.bin))
         out += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(self.bin), 0x004E4942) + self.bin
         open(path, 'wb').write(out)
+
+def is_cut_card(mat):
+    """BL-3289: a card cut out by its 'green_hikari' atlas (no blend, the second coordinates)."""
+    values = mat.get('values', {})
+    return ((mat.get('shader') or '') in ('FieldGrassShader01', 'FieldGrassShader02') and bool(mat.get('switches', {}).get('DiscardEnable'))
+            and values.get('BlendMode', 0) == 0 and values.get('UVSet01') == 1)
+
+
+def is_edge_card(mat):
+    """A rock's edge laid on the ground (FieldGrassShader02, BlendMode 5, or a cut card: Mt. Moon's `rockmask02`): a card with
+    straight sides whose edge only a blend of its own can soften; drawn cut out it is a pale hard-edged rectangle on a cave's floor."""
+    return is_cut_card(mat) or ((mat.get('shader') or '') == 'FieldGrassShader02' and mat.get('values', {}).get('BlendMode', 0) == 5)
+
 
 def tree_texture(m, mat, texdir):
     """Bake the ramp-lit tree shader into one texture: Texture01 leaf alpha/detail over the
@@ -238,9 +253,7 @@ def decoration_texture(m, mat, texdir):
     has no such picture (every other material is untouched)."""
     if (mat['shader'] or '') == 'FieldGrassShader02' and mat.get('values', {}).get('BlendMode', 0) == 5:
         return _masked_blend_texture(m, mat, texdir)
-    values = mat.get('values', {})
-    if (mat['shader'] or '') in ('FieldGrassShader01', 'FieldGrassShader02') and mat.get('switches', {}).get('DiscardEnable') \
-            and values.get('BlendMode', 0) == 0 and values.get('UVSet01') == 1:
+    if is_cut_card(mat):
         return _cut_card_texture(m, mat, texdir)
     ta, tb = tex_name(m, mat, 'alpha01'), tex_name(m, mat, 'TextureMap01')
     if not ta or not tb or (mat['shader'] or '') != 'FieldGrassShader05':
@@ -495,7 +508,7 @@ def apply_shift(pos, comps, gi, shift, seat=None, seat_keys=None):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, seat=None, seat_keys=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -508,6 +521,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     thing_lift, is_ground: with both, an object that is not ground (a tree, a rock, a building: some material of it
     is not `is_ground(name)`) moves further by thing_lift(x, z) at its middle, where the ground itself was reshaped
     (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
+    bridge, bridge_dy: with both, an object one material of which is a bridge's (`bridge(name)`) moves by `bridge_dy` (model units)
+    whatever `lift` and `thing_lift` say there: a bridge keeps its own heights and moves with its map as a whole (CE-3).
+    leave_out(material): True for a material that is not drawn at all (MC-5: a cave's rock-edge cards).
+    soft(name): True for a material that is blended by its vertex alpha, not cut out (MC-5: a cave's light cards).
     root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates."""
     m = load_model(mdl_path)
     g = GLB()
@@ -571,6 +588,11 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 for r in solid:
                     sx, sz, k = sums[r]
                     dy[r] += thing_lift(sx / k, sz / k)
+            if bridge is not None and bridge_dy is not None:
+                for poly in mesh['polys']:
+                    if bridge(m['materials'][poly['material']]['name'] or ''):
+                        for r in {owner[v] for v in poly['faces']}:
+                            dy[r] = bridge_dy
             pos = [(x, y + dy[owner[v]], z) for v, (x, y, z) in enumerate(pos)]
         nrm = []
         for v in cols.get(1, [(0, 1, 0)] * n):
@@ -712,7 +734,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         for pi, poly in enumerate(mesh['polys']):
             mat = m['materials'][poly['material']]
             shader = mat['shader'] or ''
-            if shader in SKIP_SHADERS:
+            if shader in SKIP_SHADERS or (leave_out and leave_out(mat)):
                 skipped.add(mat['name']); continue
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
@@ -764,7 +786,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             shader = mat['shader'] or ''
             ex = lg_extras(g, m, mat, shader, texdir, tn) if not s == 'TREE' or True else None
             cutoff = ex['discard'] if mask and ex and ex['discard'] > 0 else 0.5
-            mid = g.material(key, os.path.join(texdir, tn + '.png') if tn else None, mask, double, color, ex, min(cutoff, 0.6))
+            blend = bool(mask and soft and soft(mat['name'] or ''))
+            mid = g.material(key, os.path.join(texdir, tn + '.png') if tn else None, mask and not blend, double, color, ex, min(cutoff, 0.6), blend)
             ia = g.acc(idx, 'SCALAR', comp=5125, target=34963)
             attrs = dict(POSITION=pa, NORMAL=na, TEXCOORD_0=uva(4 if decor and 4 in cols else (3 if ex and ex['kind'] != KIND_PLAIN else uvt)))
             if u1 is not None: attrs['TEXCOORD_1'] = u1

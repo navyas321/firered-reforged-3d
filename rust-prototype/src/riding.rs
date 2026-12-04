@@ -55,13 +55,22 @@ impl Mount {
     pub fn new(species: u16, speed_mps: f32, slot: usize, pid: u32) -> Self {
         Self { species, fast: speed_mps.is_finite() && speed_mps >= rules().fast_line_mps, slot: u8::try_from(slot).unwrap_or(u8::MAX), pid }
     }
+    /// The BICYCLE itself (RD-7: with no Pokemon to ride he rides the bicycle Let's Go's Bike Shop shows): species 0 and no slot,
+    /// at FireRed's bicycle speed whatever the speed the files give it.
+    pub fn bicycle() -> Self {
+        Self { species: Self::BICYCLE, fast: true, slot: u8::MAX, pid: 0 }
+    }
+    /// The species number the bicycle goes by (no Pokemon has it); RED's riding motions on it are Ride0000Idle and Ride0000Walk.
+    pub const BICYCLE: u16 = 0;
     /// Ticks a tile takes: six at the bicycle's speed, eight at the run's.
     pub fn ticks_per_tile(self) -> u8 {
         if self.fast { rules().bicycle_ticks } else { rules().run_ticks }
     }
-    /// He is still on this one: the Pokemon in that slot is the same one (its personality and kind) and has not fainted.
+    /// He is still on this one: the Pokemon in that slot is the same one (its personality and kind) and has not fainted. The
+    /// bicycle belongs to no party slot: he stays on it.
     pub fn still_ridden(self, party: &[(u16, u32, u16)]) -> bool {
-        party.get(usize::from(self.slot)).is_some_and(|&(species, pid, hp)| species == self.species && pid == self.pid && hp > 0)
+        self.species == Self::BICYCLE
+            || party.get(usize::from(self.slot)).is_some_and(|&(species, pid, hp)| species == self.species && pid == self.pid && hp > 0)
     }
 }
 

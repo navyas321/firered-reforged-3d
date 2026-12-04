@@ -1,0 +1,247 @@
+"""CE-1 to CE-6: the rules Cerulean City's outdoors needed (a bridge's deck as ground, rock stairs as a rise, water under a bridge,
+the dry water, the kinds of Cerulean's materials). Hand-made maps and parts, pure Python: no game file is read.
+usage: python test_cerulean_rules.py   (or pytest)
+"""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import area_rules  # noqa: E402
+import import_letsgo_field as f  # noqa: E402
+import scenery_kinds as sk  # noqa: E402
+import scenery_proof as sp  # noqa: E402
+
+RES = 4
+
+
+def fm_of(rows, stairs=(), **kw):
+    w = len(rows[0])
+    behaviors = [0] * (w * len(rows))
+    for x, z in stairs:
+        behaviors[z * w + x] = f.STAIRS
+    return dict(id='t', tiles=rows, connections=[], behaviors=behaviors, **kw)
+
+
+def grid_of(w, h, height):
+    return [[height((i + 0.5) / RES - 0.5, (j + 0.5) / RES - 0.5) for i in range(w * RES)] for j in range(h * RES)]
+
+
+def quad(name, x0, x1, z0, z1, y, y1=None):
+    """Two triangles of a rectangle; y1: the height at the z1 side (a ramp), else flat."""
+    y1 = y if y1 is None else y1
+    a, b, c, d = (x0, y, z0), (x1, y, z0), (x1, y1, z1), (x0, y1, z1)
+    return [(name, (a, b, c)), (name, (a, c, d))]
+
+
+def part(tris, kind='bridge'):
+    xs = [v[0] for _, t in tris for v in t]
+    zs = [v[2] for _, t in tris for v in t]
+    return dict(kind=kind, tris=tris, bbox=(min(xs), max(xs), min(zs), max(zs)), path='n', key=(0, 0))
+
+
+# --- the kinds (CE-2) ---
+
+def test_cerulean_materials_have_their_kinds():
+    k = sk.kind
+    assert k('streetlamp01_01_area05') == 'prop' and k('streetlamp01_02_area04_2') == 'prop'
+    assert k('area02_tree01_tree_miki') == 'tree' and k('shadowtable01_t') == 'tree'
+    for n in ('bridge01_area04_01', 'bridge01_area04_02', 'bridge02_area04'):
+        assert k(n) == 'bridge' and sk.is_bridge(n), n
+    assert sk.is_bridge_deck('bridge02_area04') and sk.is_bridge_deck('bridge01_area04_02') and not sk.is_bridge_deck('bridge01_area04_01')
+    assert not sk.is_ground('bridge02_area04') and not sk.is_standing('bridge01_area04_01')
+    assert k('bike01_t004r04') == 'building' and k('signboard01_03_area04') == 'building' and sk.is_building_sign('signboard01_03_area04')
+    assert k('bm_signboard01_00') == 'sign' and not sk.is_building_sign('bm_signboard01_00') and k('signboard01_01_area02') == 'sign'
+    assert k('fountain01_01_area04') == 'prop' and sk.is_fountain('fountain01_01_area04') and not sk.is_fountain('lamp01')
+    assert k('stairs01_03_area04') == 'paving' and sk.is_ground('stairs01_03_area04')
+    assert sk.door_kind('route25_sea_cottage') == 'house'
+    assert sk.door_kind('doorway_01_pc') == 'pc' and sk.door_kind('cerulean_gym') == 'gym'
+
+
+def test_a_bridge_part_is_a_bridge_and_a_buildings_own_sign_is_a_building():
+    deck = part(quad('bridge02_area04', 22, 25, 0, 4, 0.98), 'x')
+    deck['kind'] = area_rules.part_kind(deck, False)
+    assert deck['kind'] == 'bridge'
+    # in a cave a sign's node makes its parts a sign (MC-4; outdoors as released, MC-8), but the Bike Shop's big sign is its building's
+    sign = dict(path='root/signboard01', tris=quad('bldg_glass01', 0, 1, 0, 1, 0))
+    assert area_rules.part_kind(sign, True) == 'sign'
+    big_cave = dict(path='root/signboard01_03_area04', tris=quad('signboard01_03_area04', 0, 1, 0, 1, 0))
+    assert area_rules.part_kind(big_cave, True) == 'building'
+    big = dict(path='root/signboard01_03_area04', tris=quad('signboard01_03_area04', 0, 1, 0, 1, 0))
+    assert area_rules.part_kind(big, False) == 'building'
+    # a bridge is never a thing that stands: SF-5 never takes it away
+    assert not area_rules.things([dict(deck, centre=(23.5, 2), low=0.98)])
+    import world_fit
+    assert world_fit.is_sign(dict(mats=['signboard01_03_area04'], path='x', verts=[])) is False
+    assert world_fit.is_sign(dict(mats=['bm_signboard01_00'], path='x', verts=[])) is True
+
+
+# --- rock stairs are a rise (CE-4) ---
+
+ROWS = ['.' * 5] * 9          # a column of stairs at (1..3, 4): deck north (rows 0-3), town south (rows 5-8)
+STAIRS = [(1, 4), (2, 4), (3, 4)]
+
+
+def test_stairs_cells_and_their_neighbours_are_a_ledge_to_the_levelling():
+    fm = fm_of(ROWS, STAIRS)
+    assert f.stairs_cells(fm) == set(STAIRS) and f.stairs_cells(dict(tiles=ROWS)) == set()
+    touch = f.ledge_touch(fm['tiles'], f.stairs_cells(fm))
+    assert {(2, 3), (2, 5), (0, 4), (4, 4)} <= touch and (2, 2) not in touch and (2, 6) not in touch
+    assert f.ledge_touch(fm['tiles']) == set()
+
+
+def test_a_three_cell_rise_across_rock_stairs_is_kept():
+    fm = fm_of(ROWS, STAIRS)
+    g = grid_of(5, 9, lambda x, z: 0.98 if z < 3.5 else 0.0)          # the deck, then the town: a rise of 0.98 over the stairs row
+    assert f.riser_pairs(fm, g, RES) == []                          # not a riser: the stairs are the rise
+    before = [r[:] for r in g]
+    f.level_walkable(fm, g, RES, log=lambda *_: None)
+    assert g == before                                              # and nothing levels it away
+    plain = fm_of(ROWS)
+    g2 = grid_of(5, 9, lambda x, z: 0.98 if z < 3.5 else 0.0)
+    assert f.riser_pairs(plain, g2, RES)                            # the same rise with no stairs is a riser
+    f.level_walkable(plain, g2, RES, log=lambda *_: None)
+    assert g2 != before
+
+
+def test_stairs_with_no_rise_of_their_own_get_a_straight_slope():
+    fm = fm_of(ROWS, STAIRS)
+    g = grid_of(5, 9, lambda x, z: 0.8 if z < 3.5 else 0.0)           # FireRed's flat ground: no ramp across the stairs row
+    assert f.stairs_slope(fm, g, RES, log=lambda *_: None) == 3
+    s = lambda z: f.terrain.sample(RES, g, 2, z)
+    assert s(3.4) > s(4.0) > s(4.6) > 0 and abs(s(4.0) - 0.4) < 0.05
+    assert all(abs(g[j][i] - g[j][RES * 2 + 1]) < 1e-9 for j in range(4 * RES, 5 * RES) for i in range(RES * 2, RES * 3))   # same along the row
+
+
+def test_stairs_the_model_already_steps_across_are_left_as_they_are():
+    fm = fm_of(ROWS, STAIRS)
+    g = grid_of(5, 9, lambda x, z: min(0.8, max(0.0, 0.8 * (4.9 - z) / 1.4)))      # Let's Go's own stairs
+    before = [r[:] for r in g]
+    assert f.stairs_slope(fm, g, RES, log=lambda *_: None) == 0
+    assert g == before
+
+
+def test_a_map_without_stairs_is_not_touched():
+    fm = fm_of(ROWS)
+    g = grid_of(5, 9, lambda x, z: 0.5)
+    assert f.stairs_slope(fm, g, RES, log=lambda *_: None) == 0
+
+
+# --- the bridge (CE-3) ---
+
+def corridor():
+    # rows 0-3: a deck at x 2-4 with rails (X) at x 1 and x 5, water W either side; row 4: the stairs; rows 5-7 the town
+    rows = ['WXrrrXW'.replace('r', '.')] * 4 + ['.' * 7] + ['.' * 7] * 3
+    return fm_of(rows, [(2, 4), (3, 4), (4, 4)])
+
+
+def test_the_decks_highest_up_facing_triangle_is_the_walking_surface():
+    fm = corridor()
+    deck = part(quad('bridge02_area04', 1.5, 5.5, -0.5, 3.5, 0.98))
+    under = part(quad('bridge02_area04', 1.5, 5.5, -0.5, 3.5, 0.9))           # a thick deck's underside
+    rails = part(quad('bridge01_area04_01', 0.5, 1.5, -0.5, 3.5, 1.5))        # rails are not deck
+    top = f.deck_surface([deck, under, rails], fm, RES)
+    assert top and set(top.values()) == {0.98}
+    cells = {(i // RES, j // RES) for j, i in top}
+    assert cells == {(x, z) for x in (2, 3, 4) for z in range(4)}              # only the walkable cells; never a rail (X) cell
+    other = part(quad('wall01', 0, 1, 0, 1, 3.0), 'building')
+    assert f.deck_surface([other], fm, RES) == {}
+
+
+def test_a_ramped_end_piece_gives_its_slope_and_a_wall_gives_nothing():
+    fm = corridor()
+    ramp = part(quad('bridge01_area04_02', 1.5, 5.5, 3.5, 4.5, 0.98, 0.2))
+    top = f.deck_surface([ramp], fm, RES)
+    assert top and max(top.values()) <= 0.98 and min(top.values()) < 0.98
+    wall = part([('bridge02_area04', ((2, 0, 1), (2, 2, 1), (3, 2, 1)))])        # standing on edge: normal not up
+    assert f.deck_surface([wall], fm, RES) == {}
+
+
+def test_the_deck_beyond_a_seam_is_not_this_models():
+    fm = corridor()
+    deck = part(quad('bridge02_area04', 1.5, 5.5, -0.5, 3.5, 0.98))
+    top = f.deck_surface([deck], fm, RES, skip=lambda x, z: z > 1.5)
+    assert {j // RES for j, _ in top} <= {0, 1}
+
+
+def test_a_bridge_footprint_and_its_rails_cover_their_cells():
+    fm = corridor()
+    rail = part(quad('bridge01_area04_01', 0.9, 1.1, -0.5, 3.5, 2.2))
+    rail['tris'] += [('bridge01_area04_01', ((0.9, 0.9, -0.5), (1.1, 2.2, -0.5), (1.1, 2.2, 3.5)))]
+    assert {(1, z) for z in range(4)} <= f.bridge_cover(fm, [t for _, t in rail['tris']], lambda x, z: 0.98)
+    # a rail that stands no higher than the ground under it covers nothing
+    assert f.bridge_cover(fm, [t for _, t in rail['tris']], lambda x, z: 2.2) == set()
+    deck = part(quad('bridge02_area04', 1.5, 5.5, -0.5, 3.5, 0.98))
+    fp = f.bridge_footprint([deck, part(quad('wall', 0, 9, 0, 9, 0), 'building')])
+    assert {(x, z) for x in (2, 3, 4) for z in range(4)} <= fp and (0, 5) not in fp and (6, 7) not in fp
+
+
+def test_the_deck_stands_as_far_above_the_ground_as_in_lets_go_on_firered_ground():
+    fm = corridor()
+    model = grid_of(7, 8, lambda x, z: 0.0)
+    firered = grid_of(7, 8, lambda x, z: 2.0)                                # FireRed's own ground stands 2 tiles higher here
+    assert abs(f.deck_shift(fm, model, RES, firered, RES) - 2.0) < 1e-6
+    assert f.deck_shift(fm_of(['.' * 3] * 3), model, RES, firered, RES) == 0.0
+
+
+# --- water (CE-3, CE-5) ---
+
+def test_water_is_judged_by_a_triangles_middle_and_by_what_it_covers():
+    wet = {(5, 5)}
+    assert f.water_on_tiles([(4.5, 4.5), (5.5, 4.5), (5.0, 5.4)], wet)                 # its middle on a wet cell
+    assert f.water_on_tiles([(0, 0), (20, 0), (0, 20)], wet)                           # a big one over it, its middle off it
+    assert not f.water_on_tiles([(10, 10), (11, 10), (10, 11)], wet)
+
+
+def test_ponds_of_the_cells_left_dry_only():
+    fm = fm_of(['....W..', '..WW...', '.......'])
+    g = lambda x, z: 1.0
+    assert sum(len(p['set']) for p in area_rules.ponds(fm, g)) == 3
+    only = area_rules.ponds(fm, g, {(4, 0)})
+    assert [p['set'] for p in only] == [{(4, 0)}] and only[0]['level'] == 0.88
+
+
+def test_the_proof_finds_wading_and_dry_water():
+    fm = fm_of(['....', '.WW.', '....'])
+    res = 2
+    grid = [[0.0] * (4 * res) for _ in range(3 * res)]
+    hj = dict(res=res, grid=grid, ponds=[])
+    water = [[None] * (4 * res) for _ in range(3 * res)]
+    ground = [[None] * (4 * res) for _ in range(3 * res)]
+    assert sp.dry_water(fm, hj, water) == [(1, 1), (2, 1)]
+    hj['ponds'] = [dict(level=-0.1, cells=[[1, 1], [2, 1]])]
+    assert sp.dry_water(fm, hj, water) == []
+    # water at the player's height over a walkable cell, no ground: wading
+    water[1 * res + 1][0 * res + 1] = -0.1
+    assert sp.water_under_player(fm, hj, water, ground) == [(0, 1)]
+    ground[1 * res + 1][0 * res + 1] = 0.0                                              # a deck or ground at the player's feet: none
+    assert sp.water_under_player(fm, hj, water, ground) == []
+    water[1 * res + 1][0 * res + 1] = -2.0                                              # a river far below: none
+    ground[1 * res + 1][0 * res + 1] = None
+    assert sp.water_under_player(fm, hj, water, ground) == []
+
+
+if __name__ == '__main__':
+    for n, fn in sorted(globals().items()):
+        if n.startswith('test_'):
+            fn()
+            print('ok', n)
+
+
+def test_ce9_a_building_of_a_carried_model_is_drawn_by_exactly_one_map():
+    import area_rules
+    parts = [dict(key=(0, 1), kind='building', centre=(5.0, 5.0)), dict(key=(1, 1), kind='building', centre=(30.0, 5.0)),
+             dict(key=(2, 1), kind='prop', centre=(30.0, 6.0)), dict(key=(3, 1), kind='ground', centre=(30.0, 7.0)),
+             dict(key=(4, 1), kind='bridge', centre=(5.0, 7.0))]
+    west = lambda c: -0.5 <= c[0] <= 23.5          # two maps of one frame: the model is drawn on both
+    east = lambda c: 23.5 < c[0] <= 47.5
+    drawn = lambda inside: {p['key'] for p in parts if p['kind'] == 'building' or p['kind'] == 'prop'} - area_rules.parts_beyond(parts, inside)
+    assert drawn(west) == {(0, 1)} and drawn(east) == {(1, 1), (2, 1)}
+    assert not (drawn(west) & drawn(east))
+    assert area_rules.parts_beyond(parts, west) == {(1, 1), (2, 1)}          # ground and bridge pieces keep their own rules
+
+
+def test_ce10_a_bridge_piece_is_never_cut_at_a_seam_between_two_models():
+    import area_rules
+    assert area_rules.seam_cuts('tree', True) and not area_rules.seam_cuts('tree', False)
+    assert not area_rules.seam_cuts('bridge', True)          # the deck and its rails run on past the seam to the other model's pieces

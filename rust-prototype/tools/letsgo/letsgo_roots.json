@@ -9,6 +9,10 @@
   "road001_00": [
    -8.86,
    40.09
+  ],
+  "road004_2_00": [
+   26.0,
+   0.0
   ]
  },
  "models": [
@@ -382,7 +386,7 @@
     26.0,
     0.0
    ],
-   "how": "registration",
+   "how": "released",
    "band": [
     30,
     108,
@@ -396,6 +400,7 @@
     0.0
    ],
    "sharpness": 0.027,
+   "released_check": 0.0,
    "strip_scores": [
     0.0,
     0.076,
@@ -408,6 +413,33 @@
     0.542,
     0.184,
     0.36
+   ]
+  },
+  {
+   "map": "cerulean",
+   "area": "area04",
+   "model": "town004_00",
+   "root": [
+    -83.75,
+    7.25
+   ],
+   "how": "chain from route4, settled",
+   "band": [
+    0,
+    48,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 0.309,
+   "registration": [
+    -83.75,
+    7.25
+   ],
+   "sharpness": 0.044,
+   "chain_start": [
+    -82.0,
+    10.0
    ]
   }
  ]

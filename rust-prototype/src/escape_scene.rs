@@ -127,6 +127,7 @@ pub(super) fn drive(
     mut field: ResMut<field_screen::Field>,
     battle: Res<battle_screen::Screen>,
     time: Res<Time>,
+    fade: Option<Res<super::fade::Fade>>,
 ) {
     let scene = &mut *scene;
     dig_ready(&mut field, scene, &mut s, &battle);
@@ -165,6 +166,14 @@ pub(super) fn drive(
             s.game.dialogue = None;
             scene.phase = Phase::Spin;
         }
+        return;
+    }
+    // He arrives in the picture, not behind the map's dark: the descent waits while the screen is still mostly dark (the arrival fade
+    // is held up to 0.6 s for the new place, longer than the 22 frames he takes to land).
+    if scene.phase == Phase::Land && fade.as_ref().is_some_and(|f| f.alpha() > 0.3) {
+        a.acc = 0.;
+        lift.0 = a.lift_px / 16.;
+        scene.lift = lift.0;
         return;
     }
     a.acc += time.delta_secs() * 60.;
