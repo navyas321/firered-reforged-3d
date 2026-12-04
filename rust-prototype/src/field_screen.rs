@@ -3396,9 +3396,6 @@ pub(super) fn update(
                             let before = field.vm.as_ref().map(|vm| vm.strings[2].clone()).unwrap_or_default();
                             session.state.events.var_set(destination.unwrap_or(0x800d), u16::from(before != now))?;
                         }
-                        // ChooseMonForMoveTutor (party_menu.c 5793): the team opens to teach the move of tutor number VAR_0x8005
-                        // ("Teach which POKéMON?", item_flow.rs); VAR_RESULT is FALSE until a move is learned, and the script goes on
-                        // when the screen closes. The Sevii tutors (15 to 17) choose a slot of their own: not in this game's maps.
                         // UpdateTrainerCardPhotoIcons (field_specials.c 1710): the kinds of the team's six places (none where there is no
                         // Pokemon; Unown's letters are not in this game) in the trainer card's six icon variables, and VAR_0x8004, the
                         // print's tint, in the seventh. The game has no trainer card page that draws them yet.
@@ -3424,6 +3421,9 @@ pub(super) fn update(
                             field.waiting = Some(Host::WaitButton);
                             return Ok(());
                         }
+                        // ChooseMonForMoveTutor (party_menu.c 5793): the team opens to teach the move of tutor number VAR_0x8005
+                        // ("Teach which POKéMON?", item_flow.rs); VAR_RESULT is FALSE until a move is learned, and the script goes on
+                        // when the screen closes. The Sevii tutors (15 to 17) choose a slot of their own: not in this game's maps.
                         "ChooseMonForMoveTutor" => {
                             let tutor = usize::from(session.state.events.var_get(0x8005)?);
                             session.state.events.var_set(0x800d, 0)?;
