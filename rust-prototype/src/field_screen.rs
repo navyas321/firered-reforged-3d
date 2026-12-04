@@ -5696,6 +5696,51 @@ mod trainer_battle_tests {
         assert!(!said(&screen, "RED is out of\nusable POKéMON!"));
     }
 
+    /// The victory scene from the player's win (#408's rest): the won trainer battle's own end lines (say_battle_end), turned into
+    /// beats and played with presses: the camera cuts to the beaten trainer at "Player defeated ...", and the prize counts up from
+    /// 0 to FireRed's prize (Trainer::prize) on the way, a press during the count not passing it.
+    #[test]
+    fn a_won_trainer_battle_shows_the_beaten_trainer_and_counts_the_prize_up() {
+        use super::super::battle_director::{Beat, Player, View, turn_beats};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        field.waiting = Some(Host::TrainerBattle { mode: 0, trainer: 102, flags: 0 });
+        field.trainer_bench.clear();
+        screen.battle.events.clear();
+        screen.battle.winner = Some(0);
+        say_battle_end(&mut field, &mut screen, &session);
+        let prize = session.data.trainer(102).unwrap().prize();
+        let mut beats = vec![Beat::View(View::Versus)];
+        beats.extend(turn_beats(&screen.battle.events, true, "", false));
+        let mut p = Player::default();
+        p.begin(beats);
+        let dt = 1. / 60.;
+        let (mut viewed, mut counted) = (false, Vec::<String>::new());
+        for frame in 0..4000 {
+            // A press every half second, one frame long.
+            p.step(dt, frame % 30 == 29, false);
+            viewed |= p.view == Some(View::Beaten);
+            if let Some(l) = p.line().filter(|l| l.contains("for winning!")) {
+                if counted.last().map(String::as_str) != Some(l) {
+                    counted.push(l.to_string());
+                }
+            } else if !counted.is_empty() {
+                break;
+            }
+        }
+        assert!(viewed, "the camera cut to the beaten trainer");
+        let money = firered_native_prototype::money;
+        assert!(counted.first() != counted.last() && counted[0].len() <= counted[1].len(), "it starts below the prize: {counted:?}");
+        assert_eq!(counted.last(), Some(&format!("RED got {}\nfor winning!", money(prize))), "{counted:?}");
+        assert!(counted.len() > 3, "it counts, not jumps: {counted:?}");
+    }
+
     /// E-1d part 1: the Oak-lab rival battle (trainers 326-328) starts as FireRed's first battle and plays on the
     /// engine: the player's first damaging move is followed by OAK's own line, not today's rules' words.
     #[test]
