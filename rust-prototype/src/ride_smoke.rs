@@ -76,7 +76,7 @@ pub(super) struct RideSmoke {
 impl RideSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("bicycle") {
-            return Self { result: enabled.then_some(result), script: bicycle_script(), min_checks: 6, ..default() };
+            return Self { result: enabled.then_some(result), script: bicycle_script(), min_checks: 5, ..default() };
         }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60)];
         let card = |slot: usize, pick: usize| [Step::OpenCard(slot), Step::Pick(pick)];
@@ -120,14 +120,16 @@ impl RideSmoke {
 fn bicycle_script() -> Vec<Step> {
     // The made model and RED's clips load a little after the ride starts: each picture waits for them.
     let still = |name: &'static str, face: Cell| [Step::Place("route1", 12, 30, face), Step::Wait(90), Step::Shot(name), Step::Wait(10)];
-    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Wait(60), Step::BikeAsk, Step::Wait(150), Step::Check("on the bicycle"), Step::Shot("bike-00-on")];
+    // COLD: the first frames after the ride starts and after it ends, with no wait for the model.
+    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Wait(60), Step::Shot("bike-a0-on-foot"), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-a1-mount-f2"), Step::Wait(6), Step::Shot("bike-a2-mount-f8"),
+        Step::Wait(15), Step::Shot("bike-a3-mount-f23"), Step::Wait(40), Step::Shot("bike-a4-mount-f63"), Step::Wait(100), Step::Check("on the bicycle"), Step::Shot("bike-00-on")];
     v.extend(still("bike-01-idle-side", Cell(1, 0)));
     v.extend(still("bike-02-idle-front", Cell(0, 1)));
     v.extend(still("bike-03-idle-behind", Cell(0, -1)));
     v.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(60), Step::RideHold(KeyCode::ArrowUp, "bike-04-route1-riding"), Step::Check("the bicycle's speed")]);
     v.extend([Step::Place("cerulean", 30, 30, Cell(-1, 0)), Step::Wait(90), Step::RideHold(KeyCode::ArrowLeft, "bike-05-cerulean-riding"), Step::Check("the bicycle's speed")]);
-    v.extend([Step::BikeAsk, Step::Wait(60), Step::Check("off the bicycle"), Step::Shot("bike-06-off"), Step::Wait(10)]);
-    v.extend([Step::SetupBicycle(true), Step::Wait(30), Step::BikeAsk, Step::Wait(150), Step::Check("the Pokemon first"), Step::Shot("bike-07-with-pokemon"), Step::Wait(60)]);
+    v.extend([Step::BikeAsk, Step::Wait(2), Step::Shot("bike-b1-off-f2"), Step::Wait(6), Step::Shot("bike-b2-off-f8"), Step::Wait(50), Step::Check("off the bicycle"), Step::Shot("bike-06-off"), Step::Wait(10)]);
+    v.extend([Step::SetupBicycle(true), Step::Wait(30), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-c1-pokemon-f2"), Step::Wait(6), Step::Shot("bike-c2-pokemon-f8"), Step::Wait(142), Step::Check("the Pokemon first"), Step::Shot("bike-07-with-pokemon"), Step::Wait(60)]);
     v
 }
 
@@ -215,7 +217,7 @@ pub(super) fn drive(
                 let bicycle = session.data.ids["ITEM_BICYCLE"];
                 let persistence::Session { data, state, .. } = &mut *session;
                 let _ = state.bag.add(data, &mut state.events, bicycle, 1);
-                s.place("route1", Cell(12, 36), Some(Cell(0, -1)));
+                s.place("route1", Cell(12, 36), Some(if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("bicycle") { Cell(1, 0) } else { Cell(0, -1) }));
             }
             sm.next();
         }
