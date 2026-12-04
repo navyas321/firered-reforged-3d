@@ -1370,6 +1370,8 @@ fn main() {
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
         .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
         .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
+        .add_systems(PostUpdate, stutter_smoke::mark_post.before(bevy::transform::TransformSystems::Propagate))
+        .add_systems(Last, stutter_smoke::mark_last)
         .insert_resource(shop_smoke::ShopSmoke::new(shop_smoke, base.join("shop-smoke-result.json")))
         .add_systems(PreUpdate, shop_smoke::drive.after(gamepad::translate))
         .insert_resource(own_smoke::OwnSmoke::new(own_smoke, base.join("own-smoke-result.json")))

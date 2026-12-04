@@ -44,6 +44,11 @@ enum Step {
 struct Frame {
     t: f32,
     ms: f32,
+    /// Where the frame went: the game's own systems (the start of the frame to the start of PostUpdate, with the commands they
+    /// queued applied), the rest of the main world's schedule (PostUpdate to Last), and what is left (extract, the render and
+    /// the present: the screen's side).
+    update_ms: f32,
+    post_ms: f32,
     map: u16,
     counted: bool,
 }
@@ -65,6 +70,8 @@ pub(super) struct StutterSmoke {
     arrived: Option<Instant>,
     started: Option<Instant>,
     last_frame: Option<Instant>,
+    post_at: Option<Instant>,
+    last_at: Option<Instant>,
     settle_until: Option<Instant>,
     live: bool,
     maps: Vec<String>,
@@ -163,11 +170,12 @@ fn summarize(sm: &StutterSmoke) -> Summary {
         let met = max_ms <= limit;
         all_met &= met;
         crossings.push(serde_json::json!({ "label": c.label, "from": c.from, "to": c.to, "t_s": c.t, "frames": window.len(),
-            "slowest_ms": max_ms, "slowest_at_ms_from_crossing": at_ms, "frames_over_limit": over, "within_rule": met, "frame": c.row }));
+            "slowest_ms": max_ms, "slowest_update_ms": worst.map_or(0., |f| f.update_ms), "slowest_post_ms": worst.map_or(0., |f| f.post_ms),
+            "slowest_at_ms_from_crossing": at_ms, "frames_over_limit": over, "within_rule": met, "frame": c.row }));
     }
     let mut spikes: Vec<serde_json::Value> = counted.iter().filter(|f| f.ms > limit).map(|f| {
         let near = sm.crossings.iter().find(|c| f.t >= c.t - BEFORE_S && f.t <= c.t + AFTER_S);
-        serde_json::json!({ "t_s": f.t, "ms": f.ms, "map": sm.maps[f.map as usize],
+        serde_json::json!({ "t_s": f.t, "ms": f.ms, "update_ms": f.update_ms, "post_ms": f.post_ms, "map": sm.maps[f.map as usize],
             "crossing": near.map_or("", |c| c.label), "ms_from_crossing": near.map(|c| (f.t - c.t) * 1000.) })
     }).collect();
     spikes.truncate(200);
@@ -195,7 +203,12 @@ pub(super) fn drive(
     if let Some(last) = sm.last_frame.replace(now) {
         let settling = sm.settle_until.is_some_and(|u| now < u);
         let map = sm.map_index(&s.game.map.clone());
-        sm.frames.push(Frame { t, ms: (now - last).as_secs_f32() * 1000., map, counted: sm.live && !settling });
+        let part = |a: Option<Instant>, b: Option<Instant>| match (a, b) {
+            (Some(a), Some(b)) if b >= a => (b - a).as_secs_f32() * 1000.,
+            _ => 0.,
+        };
+        let (update_ms, post_ms) = (part(Some(last), sm.post_at), part(sm.post_at, sm.last_at));
+        sm.frames.push(Frame { t, ms: (now - last).as_secs_f32() * 1000., update_ms, post_ms, map, counted: sm.live && !settling });
     }
     // A change of the player's map is a crossing, unless the script itself put him there.
     let here = s.game.map.clone();
@@ -229,9 +242,9 @@ pub(super) fn drive(
             "p99_ms": sum.p99_ms, "slowest_ms": sum.slowest_ms, "frames_counted": sum.counted, "frames_all": sm.frames.len(),
             "crossings": sum.crossings, "spikes_over_average_plus_allowed": sum.spikes, "checks": sm.checks, "pictures": sm.shots,
             "error": (!session.error.is_empty()).then(|| session.error.clone()) });
-        let mut csv = String::from("t_s,ms,map,counted\n");
+        let mut csv = String::from("t_s,ms,update_ms,post_ms,map,counted\n");
         for f in &sm.frames {
-            csv.push_str(&format!("{:.4},{:.3},{},{}\n", f.t, f.ms, sm.maps[f.map as usize], u8::from(f.counted)));
+            csv.push_str(&format!("{:.4},{:.3},{:.3},{:.3},{},{}\n", f.t, f.ms, f.update_ms, f.post_ms, sm.maps[f.map as usize], u8::from(f.counted)));
         }
         let _ = std::fs::write(path.with_file_name("stutter-frames.csv"), csv);
         let _ = crate::smoke_report::write(path.clone(), serde_json::to_string_pretty(&json).unwrap_or_default());
@@ -301,5 +314,19 @@ pub(super) fn drive(
                 sm.next();
             }
         }
+    }
+}
+
+/// The start of PostUpdate: the game's own systems of this frame are over.
+pub(super) fn mark_post(mut sm: ResMut<StutterSmoke>) {
+    if sm.result.is_some() {
+        sm.post_at = Some(Instant::now());
+    }
+}
+
+/// The end of the main world's schedule (Last): what follows is the render world's extract, the render and the present.
+pub(super) fn mark_last(mut sm: ResMut<StutterSmoke>) {
+    if sm.result.is_some() {
+        sm.last_at = Some(Instant::now());
     }
 }
