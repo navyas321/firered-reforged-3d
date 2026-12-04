@@ -37,6 +37,9 @@ pub(super) struct Shot {
     pub pitch: f32,
     pub boom: Option<f32>,
     pub wait: Option<f32>,
+    /// The shot's map is entered as through a warp (the fade runs, as for a door, a gate or a script's warp), and its picture
+    /// is the first frame after the fade has lifted.
+    pub through: bool,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -57,6 +60,8 @@ pub(super) struct WorldShots {
     since: f32,
     wait: f32,
     taken: bool,
+    /// Ways through the fade had seen when the shot was placed.
+    fades: u32,
     first: bool,
     probe: bool,
 }
@@ -80,6 +85,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 pitch: num("pitch")?,
                 boom: s["boom"].as_f64().map(|v| v as f32),
                 wait: s["wait"].as_f64().map(|v| v as f32),
+                through: s["through"].as_bool() == Some(true),
             })
         })
         .collect()
@@ -123,6 +129,7 @@ pub(super) fn drive(
     time: Res<Time<Real>>,
     mut exit: MessageWriter<AppExit>,
     mut clear: ResMut<ClearColor>,
+    fade: Res<super::fade::Fade>,
 ) {
     let w = &mut *w;
     let Some(dir) = w.dir.clone() else { return };
@@ -143,7 +150,12 @@ pub(super) fn drive(
         let new_map = s.game.map != shot.map;
         if new_map {
             s.place(&shot.map, Cell(shot.x.round() as i32, shot.z.round() as i32), Some(Cell(0, -1)));
+            if shot.through {
+                s.went_through = true;
+                s.game.warps = s.game.warps.wrapping_add(1);
+            }
         }
+        w.fades = fade.count;
         s.free.position = [shot.x, shot.z];
         s.game.position = Cell(shot.x.round() as i32, shot.z.round() as i32);
         p.angle = camera_angle(shot.look);
@@ -161,7 +173,9 @@ pub(super) fn drive(
     // Keep the camera where the shot put it (nothing else turns it in a test run, but a crossing can re-base).
     p.angle = camera_angle(shot.look);
     p.pitch = shot.pitch;
-    if !w.taken && w.since >= w.wait {
+    // A shot entered through a warp is taken at the first frame after its fade has lifted (and not before the fade began).
+    let ready = if shot.through { fade.count > w.fades && fade.alpha() == 0. && fade.lifted() } else { w.since >= w.wait };
+    if !w.taken && ready {
         c.spawn(Screenshot::image(target.0.clone())).observe(save_to_disk(dir.join(format!("{}.png", shot.name))));
         w.taken = true;
         w.since = 0.;
@@ -183,6 +197,7 @@ mod tests {
         assert_eq!(shots[0].boom, Some(9.));
         assert_eq!(shots[1].boom, None);
         assert_eq!(shots[1].wait, None);
+        assert!(parse(r#"[{"name": "d", "map": "route2_gate_north", "x": 7, "z": 1, "look": 0, "pitch": 0.3, "through": true}]"#).unwrap()[0].through && !shots[1].through);
         assert_eq!(parse(r#"[{"name": "c", "map": "pallet", "x": 1, "z": 2, "look": 0, "pitch": 1, "wait": 0.4}]"#).unwrap()[0].wait, Some(0.4));
         assert!(parse(r#"[{"name": "a"}]"#).is_err());
         // Looking north the eye is south of the player (+z), looking east it is west (-x).

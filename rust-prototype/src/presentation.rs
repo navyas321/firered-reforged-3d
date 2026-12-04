@@ -2505,6 +2505,74 @@ pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (
     let around = all.into_iter().filter(|m| shown.iter().any(|d| gap(*d, rect(m)) <= 2 * FILL)).collect();
     (drawn, around)
 }
+/// How many connections out from the player's map a map's Let's Go scenes are held (BL-3287). `in_view` draws two out,
+/// so this ring is the one the player has not reached yet: it is loaded before its edge, never at it.
+const RESIDENT_RING: usize = 3;
+/// The outdoor maps a warp of `map` leads to, directly or through one indoor map (a gate, a cave mouth's hall), direct ones
+/// first. A way through is not a connection, so these maps are not in the connection ring.
+pub(super) fn warp_exits(world: &firered_native_prototype::World, map: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |id: &str, out: &mut Vec<String>| {
+        if id != map && !out.iter().any(|o| o == id) && !world.map(id).indoor {
+            out.push(id.to_string());
+        }
+    };
+    let m = world.map(map);
+    for w in &m.warps {
+        add(&w.map, &mut out);
+    }
+    for w in &m.warps {
+        let through = world.map(&w.map);
+        if through.indoor {
+            for w2 in &through.warps {
+                add(&w2.map, &mut out);
+            }
+        }
+    }
+    out
+}
+/// The maps whose Let's Go scenes are held while the player is on `start`: every map drawn, and (second) the ring beyond:
+/// the connection ring, then the maps a warp of a drawn map leads to.
+pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str) -> (Vec<String>, Vec<String>) {
+    let now: Vec<String> = in_view(world, start).0.into_iter().map(|(id, _)| id).collect();
+    let mut ring: Vec<String> = neighbourhood(world, start, RESIDENT_RING).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
+    for id in &now {
+        for exit in warp_exits(world, id) {
+            if !now.contains(&exit) && !ring.contains(&exit) {
+                ring.push(exit);
+            }
+        }
+    }
+    (now, ring)
+}
+/// Holds the Let's Go scenes of the maps near the player and lets go of the rest (BL-3287). Runs before `rebuild`, so
+/// every map it draws is held; the ring beyond loads nearest first, a few maps at a time (`models::RING_LOADS_IN_FLIGHT`). Inside a building the outdoor maps stay held: the
+/// door out opens onto them, and the maps its ways out lead to are queued.
+pub(super) fn keep_scenes(
+    s: Res<Simulation>,
+    scenery: Res<models::Scenery>,
+    mut held: ResMut<models::SceneResidency>,
+    preferences: Res<Preferences>,
+    server: Res<AssetServer>,
+    mut last: Local<Option<(String, bool)>>,
+) {
+    let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
+    let key = (s.game.map.clone(), preferences.letsgo_scenery);
+    if last.as_ref() != Some(&key) {
+        *last = Some(key);
+        if !preferences.letsgo_scenery {
+            held.keep(&[], &[], &scenery.scenes, &load);
+        } else if !s.world.map(&s.game.map).indoor {
+            let (now, ring) = resident_maps(&s.world, &s.game.map);
+            held.keep(&now, &ring, &scenery.scenes, &load);
+        } else {
+            // Indoors the outdoor maps stay held; the maps this building's own ways out lead to are queued too.
+            held.also(&warp_exits(&s.world, &s.game.map), &scenery.scenes);
+        }
+        held.for_map = s.game.map.clone();
+    }
+    held.step(models::RING_LOADS_IN_FLIGHT, &scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
+}
 pub(super) fn rebuild(
     mut c: Commands,
     mut s: ResMut<Simulation>,
@@ -2520,7 +2588,7 @@ pub(super) fn rebuild(
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
     (mut clear, mut sun): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>),
-    (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
+    (field, session, residency): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>),
 ) {
     if !s.dirty {
         return;
@@ -2572,7 +2640,7 @@ pub(super) fn rebuild(
         let map = s.world.map(id);
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
         if lg {
-            for (i, h) in scenery.scenes[id.as_str()].iter().enumerate() {
+            for (i, h) in residency.handles.get(id.as_str()).into_iter().flatten().enumerate() {
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
                     c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), LetsGoScene(id.clone(), i)));
                 }
@@ -2950,6 +3018,41 @@ mod tests {
         assert_eq!(m.id, "viridian", "one row north of Route 1");
         assert_eq!(cell, Cell((10. - o.x).round() as i32, m.height() as i32 - 1));
         assert!(cell_anywhere(&world, &near, 500., 500.).is_none());
+    }
+
+    /// BL-3287: the scenes held are the maps drawn plus one ring, never the whole world: a map two connections past
+    /// the drawn ones is not held, and every map the next step would draw already is.
+    #[test]
+    fn the_resident_maps_are_the_drawn_maps_and_one_ring_not_the_world() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let all = neighbourhood(&world, "route1", usize::MAX);
+        let (now, ring) = resident_maps(&world, "route1");
+        let held: Vec<String> = now.iter().chain(&ring).cloned().collect();
+        for (id, _) in in_view(&world, "route1").0 {
+            assert!(now.contains(&id), "{id} is drawn, so it is held at once");
+        }
+        for (step, _) in neighbourhood(&world, "route1", 1) {
+            for (id, _) in neighbourhood(&world, &step, 2) {
+                assert!(held.contains(&id), "{id} is two connections from {step}, one step from Route 1, so it is held already");
+            }
+        }
+        assert!(held.len() < all.len(), "{} held of {} connected: not the whole world", held.len(), all.len());
+        let mut once = held.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), held.len(), "a map is held once");
+    }
+
+    /// BL-3287: a warp is not a connection. Route 2 holds Viridian Forest (its gate leads there), and the forest's gate
+    /// interior, entered from Route 2, queues the forest.
+    #[test]
+    fn the_maps_a_warp_leads_to_are_held_too() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let (now, ring) = resident_maps(&world, "route2");
+        assert!(now.iter().chain(&ring).any(|m| m == "viridian_forest"), "Route 2's gate leads to the forest: {now:?} {ring:?}");
+        assert!(!neighbourhood(&world, "route2", usize::MAX).iter().any(|(m, _)| m == "viridian_forest"), "and it is no connection of Route 2's");
+        assert!(warp_exits(&world, "route2_gate_north").contains(&"viridian_forest".to_string()), "inside the gate the forest is queued");
+        assert!(warp_exits(&world, "route2").iter().all(|m| !world.map(m).indoor), "only outdoor maps");
     }
 
     /// F2: beside a lower neighbour the own-ground floor sheet lies under the neighbour's ground (Route 4 and Route 24 are higher
