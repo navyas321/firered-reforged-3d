@@ -851,7 +851,8 @@ fn main() {
         // Grid movement (the smoke switches to free movement for one talk), nothing to start a battle.
         prefs.path = base.join("service-smoke-config.ini");
         prefs.quick_start = true;
-        prefs.third_person = false;
+        // The strips of CUT, the ship's leaving and the REPEL are taken from the game's own camera, behind RED.
+        prefs.third_person = args.iter().any(|a| a == "--cut-only" || a == "--anne-only" || a == "--repel-only");
         prefs.free_move = false;
         prefs.menu = false;
         prefs.wild_encounters = false;
@@ -869,7 +870,7 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
         // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
-        prefs.third_person = bill_smoke || pc_smoke;
+        prefs.third_person = bill_smoke || pc_smoke || ride_smoke || args.iter().any(|a| a == "--gym-beams");
     }
     if battle_flow || battle_looks {
         prefs.path = base.join("battle-flow-config.ini");

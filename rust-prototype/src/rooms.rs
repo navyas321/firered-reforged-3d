@@ -871,7 +871,7 @@ mod tests {
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
         // RC-24: the rooms the newest release (0.10.11) ships as built are built whatever a later rule says.
-        // The flag is on exactly these twenty-seven and on no other room, so it cannot be put on one to dodge the bound; the set grows
+        // The flag is on exactly these twenty-eight and on no other room, so it cannot be put on one to dodge the bound; the set grows
         // with every release.
         let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         flagged.sort_unstable();
@@ -898,6 +898,7 @@ mod tests {
                 "PewterCity_Museum_1F",
                 "PewterCity_PokemonCenter_1F",
                 "Route22_NorthEntrance",
+                "Route25_SeaCottage",
                 "Route2_House",
                 "Route4_PokemonCenter_1F",
                 "ViridianCity_Gym",
@@ -935,6 +936,7 @@ mod tests {
                 "PewterCity_PokemonCenter_1F",
                 "PewterCity_PokemonCenter_2F",
                 "Route22_NorthEntrance",
+                "Route25_SeaCottage",
                 "Route2_EastBuilding",
                 "Route2_House",
                 "Route2_ViridianForest_NorthEntrance",

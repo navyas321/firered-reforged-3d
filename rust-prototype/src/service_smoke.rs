@@ -32,6 +32,10 @@ enum Stage {
     Wake,
     /// CUT (0.12.0): A on Vermilion's tree, YES, the scene, the tree gone, back with the map entered again.
     Cut,
+    /// The S.S. ANNE sails (0.13.0, `--anne-only`): the player comes out of the ship onto the harbour and the strip of the departure.
+    Anne,
+    /// A REPEL used from the BAG (0.13.0, `--repel-only`): the START MENU, the BAG, USE, and its line.
+    Repel,
     Done,
 }
 
@@ -44,6 +48,17 @@ pub(super) struct ServiceSmoke {
     cut_only: bool,
     cut_shots: u8,
     cut_seen: bool,
+    /// `--anne-only` and `--repel-only` (with `--field-scripts --actor-scenes`): only that stage runs, as `--cut-only` does CUT.
+    anne_only: bool,
+    repel_only: bool,
+    /// The ANNE stage: its step, the frames the departure has been running and the strip's pictures taken (a bit each).
+    anne: u8,
+    anne_active: u32,
+    anne_shots: u8,
+    /// The REPEL stage: its step, the frames to wait before the next key and whether the line was seen (and shot).
+    repel: u8,
+    repel_wait: u32,
+    repel_seen: bool,
     result: Option<PathBuf>,
     stage: Stage,
     /// Frames in this stage.
@@ -77,7 +92,7 @@ pub(super) struct ServiceSmoke {
 
 impl ServiceSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
-        Self { result: enabled.then_some(result), cut_only: std::env::args().any(|a| a == "--cut-only"), ..default() }
+        Self { result: enabled.then_some(result), cut_only: std::env::args().any(|a| a == "--cut-only"), anne_only: std::env::args().any(|a| a == "--anne-only"), repel_only: std::env::args().any(|a| a == "--repel-only"), ..default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         if !ok {
@@ -144,7 +159,7 @@ pub(super) fn drive(
     catalog: Res<super::models::Catalog>,
     boxes: Res<super::boxes_screen::BoxesScreen>,
     sound: Res<super::sound_device::SoundPlayer>,
-    (texts, window, people): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>, Query<&super::models::Character>),
+    (texts, window, people, menu, bag, mut vtime): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>, Query<&super::models::Character>, Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, ResMut<Time<Virtual>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -184,7 +199,7 @@ pub(super) fn drive(
         sm.t = 1_000_000;
     }
     match sm.stage {
-        Stage::Starter if sm.cut_only => {
+        Stage::Starter if sm.cut_only || sm.anne_only || sm.repel_only => {
             // A Story game's first Pokemon, as the player has by Vermilion; the proof starts at A on the tree.
             if session.state.party.is_empty() {
                 let persistence::Session { data, state, .. } = &mut *session;
@@ -194,7 +209,13 @@ pub(super) fn drive(
                 }
             }
             if sm.t > 30 {
-                sm.next(Stage::Cut);
+                sm.next(if sm.anne_only {
+                    Stage::Anne
+                } else if sm.repel_only {
+                    Stage::Repel
+                } else {
+                    Stage::Cut
+                });
             }
         }
         Stage::Starter => {
@@ -582,9 +603,10 @@ pub(super) fn drive(
         // story game has by Vermilion; the keys are the player's: A, then YES, then the scene, and the strip of pictures.
         Stage::Cut => {
             // The frames of the scene (sixtieths) the strip's six pictures are taken at (a picture lands a few frames later).
-            const STRIP: [u32; 6] = [4, 20, 38, 56, 72, 100];
-            // The pictures look at the tree and the player close (the fixed camera, as the heal strip's).
-            view.frame = (1..=3).contains(&sm.cut).then(|| (Vec3::new(19.3, 0.4, 24.6), 4.2));
+            const STRIP: [u32; 4] = [4, 20, 38, 56];
+            // The pictures are the game's own camera behind RED (third-person, set in main.rs for --cut-only): the tree ahead of him,
+            // the Pokemon that comes out and the cut, not the fixed top-down view of the heal strip.
+            view.frame = None;
             match sm.cut {
                 0 => {
                     if sm.t < 10 {
@@ -601,8 +623,9 @@ pub(super) fn drive(
                     sm.lines.clear();
                 }
                 1 => {
-                    // The map's people and the models come in; then A on the tree.
-                    if sm.t < 300 {
+                    // The map's people and the models come in (and the camera settles behind him); then A on the tree.
+                    // ...and the tree's own model is drawn (it comes in last): the strip shows it.
+                    if sm.t < 480 || (sm.t < 3000 && !people.iter().any(|c| c.key == "kit_cut_tree" && c.ready)) {
                         return;
                     }
                     keys.press(KeyCode::Space);
@@ -610,11 +633,24 @@ pub(super) fn drive(
                     sm.t = 0;
                 }
                 2 => {
+                    // The game's time slowed while the strip is taken: a picture lands several rendered frames after it is asked for.
+                    vtime.set_relative_speed(0.1);
                     if let Some(f) = field.fx.as_ref().map(|fx| fx.frames) {
                         sm.cut_seen = true;
                         p.hud_hidden = false;
                         for (i, at) in STRIP.iter().enumerate() {
                             if f >= *at && sm.cut_shots & (1 << i) == 0 {
+                                sm.cut_shots |= 1 << i;
+                                c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("cut-{i}.png"))));
+                                sm.shots.push(format!("cut-{i}.png"));
+                            }
+                        }
+                    }
+                    // The tree's own cut (its split and fall, then the blinking) once the Pokemon has done its move: the last two pictures.
+                    let tree_frames = field.actors.actors.iter().find(|a| a.at == Cell(19, 24) && a.object.script == "EventScript_CutTree").and_then(|a| field.actors.cut_frames(a.object.local_id));
+                    if let Some(tf) = tree_frames {
+                        for (i, at) in [(4usize, 8u16), (5, 40)] {
+                            if tf >= at && sm.cut_shots & (1 << i) == 0 {
                                 sm.cut_shots |= 1 << i;
                                 c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("cut-{i}.png"))));
                                 sm.shots.push(format!("cut-{i}.png"));
@@ -628,10 +664,11 @@ pub(super) fn drive(
                         // Out of the map and back in: the tree is there again (FLAG_TEMP_12 is a temporary flag).
                         s.place("viridian_center", Cell(7, 4), Some(Cell(0, -1)));
                         sm.cut = 3;
+                        vtime.set_relative_speed(1.);
                         sm.t = 0;
                         return;
                     }
-                    if sm.t > 3000 {
+                    if sm.t > 12000 {
                         let lines = sm.lines.join(" | ");
                         sm.check("A on the tree asks, YES runs the scene, and the tree is gone", false, format!("stopped: seen {}, gone {gone}, talking {talking}; {lines}", sm.cut_seen));
                         sm.cut = 5;
@@ -662,6 +699,137 @@ pub(super) fn drive(
                     println!("service smoke: {}", if passed { "PASS" } else { "FAIL" });
                     sm.stage = Stage::Done;
                     exit.write(if passed { AppExit::Success } else { AppExit::error() });
+                }
+            }
+        }
+        // The S.S. ANNE sails (SSAnne_Exterior_ExitSSAnne, 0.13.0): the player comes out of the ship onto the harbour with the scene
+        // variable at 1 and the field's own update plays the script; the strip is the game's own camera turned to the boat, at frames of
+        // the departure (the boat slides a pixel every five frames, its wake and smoke come with it).
+        Stage::Anne => {
+            const STRIP: [u32; 6] = [10, 300, 800, 1400, 2200, 3200];
+            const SCENE: u16 = 0x407E;
+            if sm.anne == 0 {
+                if sm.t < 10 {
+                    return;
+                }
+                let _ = session.state.events.var_set(SCENE, 1);
+                s.place("ssanne_exterior", Cell(32, 14), Some(Cell(0, 1)));
+                sm.anne = 1;
+                sm.t = 0;
+                return;
+            }
+            // The camera turned to the boat (its cell and how far it has slid), nine tiles off.
+            if let Some(boat) = field.actors.actors.iter().find(|a| a.object.local_id == 1 && a.present).map(|a| a.at) {
+                let slid = field.departure.boat_offset() as f32 / 16.;
+                let (dx, dz) = (boat.0 as f32 + slid - s.game.position.0 as f32, (boat.1 - s.game.position.1) as f32);
+                p.angle = super::world_shots::camera_angle(dx.atan2(-dz).to_degrees());
+                p.pitch = 0.3;
+                view.boom = Some(9.);
+            }
+            if field.departure.active() {
+                sm.anne_active += 1;
+                for (i, at) in STRIP.iter().enumerate() {
+                    if sm.anne_active >= *at && sm.anne_shots & (1 << i) == 0 {
+                        sm.anne_shots |= 1 << i;
+                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("anne-{i}.png"))));
+                        sm.shots.push(format!("anne-{i}.png"));
+                    }
+                }
+            }
+            let over = s.game.map == "vermilion" && !field.active() && !field.entering() && session.state.events.var_get(SCENE).unwrap_or(0) == 3;
+            if over || sm.t > 12000 {
+                let (active, shots) = (sm.anne_active, sm.anne_shots.count_ones());
+                sm.check(
+                    "the ship sails: the departure ran, the strip was taken, and the player is in Vermilion with the scene over",
+                    over && active >= 150 && shots >= 3,
+                    format!("on {} at {:?}; departure frames {active}, pictures {shots}", s.game.map, s.game.position),
+                );
+                // The result is written where CUT's is.
+                sm.stage = Stage::Cut;
+                sm.cut = 5;
+            }
+        }
+        // A REPEL from the BAG (FieldUseFunc_Repel, 0.13.0): the player's own keys, the START MENU, the BAG, the REPEL, USE; its line.
+        Stage::Repel => {
+            let mut tap = |k: KeyCode| {
+                keys.release(k);
+                keys.press(k);
+            };
+            sm.repel_wait = sm.repel_wait.saturating_sub(1);
+            if sm.repel_wait > 0 {
+                return;
+            }
+            let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+            let repel = session.data.ids["ITEM_REPEL"];
+            match sm.repel {
+                0 => {
+                    let persistence::Session { data, state, .. } = &mut *session;
+                    let _ = state.bag.add(data, &mut state.events, repel, 1);
+                    s.place("route1", Cell(12, 36), Some(Cell(0, -1)));
+                    sm.repel = 1;
+                    sm.repel_wait = 240;
+                }
+                1 => {
+                    tap(KeyCode::Enter);
+                    sm.repel = 2;
+                    sm.repel_wait = 20;
+                }
+                2 => {
+                    if !menu.open {
+                        sm.repel = 1;
+                    } else if menu.current(true, has_dex) == Some(super::start_menu::Entry::Bag) {
+                        tap(KeyCode::Space);
+                        sm.repel = 3;
+                        sm.repel_wait = 20;
+                    } else {
+                        tap(KeyCode::ArrowDown);
+                        sm.repel_wait = 8;
+                    }
+                }
+                3 => {
+                    if bag.open && bag.pocket != 0 {
+                        tap(KeyCode::KeyQ);
+                        sm.repel_wait = 8;
+                    } else if bag.open {
+                        sm.repel = 4;
+                    }
+                }
+                4 => {
+                    let want = super::bag_screen::items(&session, 0).iter().position(|(id, _)| *id == repel).unwrap_or(0);
+                    let at = bag.cursors[0];
+                    if at < want {
+                        tap(KeyCode::ArrowDown);
+                        sm.repel_wait = 6;
+                    } else if at > want {
+                        tap(KeyCode::ArrowUp);
+                        sm.repel_wait = 6;
+                    } else {
+                        tap(KeyCode::Space);
+                        sm.repel = 5;
+                        sm.repel_wait = 10;
+                    }
+                }
+                5 => {
+                    // USE.
+                    tap(KeyCode::Space);
+                    sm.repel = 6;
+                    sm.repel_wait = 25;
+                }
+                _ => {
+                    let said = match &bag.mode {
+                        super::bag_screen::Mode::Message(m) => m.clone(),
+                        _ => String::new(),
+                    };
+                    if said.contains("will be repelled") && !sm.repel_seen {
+                        sm.repel_seen = true;
+                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("repel-1.png")));
+                        sm.shots.push("repel-1.png".into());
+                        sm.repel_wait = 30;
+                    } else if sm.repel_seen || sm.t > 3000 {
+                        sm.check("a REPEL used from the BAG says FireRed's line, with the BAG open", sm.repel_seen && bag.open, format!("line {said:?}, bag open {}", bag.open));
+                        sm.stage = Stage::Cut;
+                        sm.cut = 5;
+                    }
                 }
             }
         }

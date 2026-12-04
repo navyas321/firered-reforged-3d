@@ -462,7 +462,7 @@ fn gym(
     };
     match step {
         // The map is loaded and its entry scripts have run: the beams are on.
-        0 if sm.t == 150 => {
+        0 if sm.t == 330 => {
             let events = &session.state.events;
             sm.gym.3 = [events.var_get(0x4000).unwrap_or(0), events.var_get(0x4001).unwrap_or(0)];
             sm.check("the beams are on at entry, the way blocked", glow(s) == Some(Glow::Full) && !s.world.map(GYM).walkable(Cell(5, 6)), format!("{:?} cans {:?}", glow(s), sm.gym.3));
@@ -471,26 +471,27 @@ fn gym(
             sm.gym.1 = sm.t;
         }
         1 => press_can(sm, s, keys, cans[0], 2),
-        2 if at == 40 => {
+        2 if at == 120 => {
             sm.check("after the first switch the beams are half on, the way still blocked", glow(s) == Some(Glow::Half) && !s.world.map(GYM).walkable(Cell(5, 6)), format!("{:?}", glow(s)));
             shot(sm, c, "gym-2-half");
             sm.gym.0 = 3;
             sm.gym.1 = sm.t;
         }
         3 => press_can(sm, s, keys, cans[1], 4),
-        4 if at == 40 => {
+        4 if at == 120 => {
             sm.check("after the second switch the beams are gone, the way open", glow(s) == Some(Glow::Off) && (4..=6).all(|x| (6..=7).all(|y| s.world.map(GYM).walkable(Cell(x, y)))), format!("{:?}", glow(s)));
             shot(sm, c, "gym-3-off");
-            s.place(GYM, Cell(5, 3), Some(Cell(0, -1)));
             sm.gym.0 = 5;
             sm.gym.1 = sm.t;
         }
-        5 if at == 40 => {
+        // LT. SURGE's room, once the picture above has been taken (the place is not in it).
+        5 if at == 12 => s.place(GYM, Cell(5, 3), Some(Cell(0, -1))),
+        5 if at == 132 => {
             shot(sm, c, "gym-4-surge");
             sm.gym.0 = 6;
             sm.gym.1 = sm.t;
         }
-        6 if at == 30 => finish(sm, path, session, exit),
+        6 if at == 40 => finish(sm, path, session, exit),
         _ => {}
     }
 }

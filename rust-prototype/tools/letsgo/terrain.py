@@ -48,11 +48,15 @@ def ground_footprint(m, root, width, height, res, where, cave=False):
         mesh = m['meshes'][grp['mesh']]
         n, cols = decode_vertices(mesh)
         pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+        nrm = cols.get(1)
         for poly in mesh['polys']:
-            if not is_ground(m['materials'][poly['material']]['name'] or '', cave):
+            name = m['materials'][poly['material']]['name'] or ''
+            if not (is_ground(name, cave) or (cave and nrm and scenery_kinds.kind(name) == 'rock')):
                 continue
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
+                if cave and not is_ground(name, cave) and not scenery_kinds.is_floor_face(name, sum(nrm[v][1] for v in f[t:t + 3]) / 3, cave):
+                    continue
                 a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
                 if where((a[0] + b[0] + c[0]) / 3, (a[2] + b[2] + c[2]) / 3):
                     for j, i, _ in cover(a, b, c, res, W, H):
@@ -71,12 +75,15 @@ def heightmap(m, root, width, height, res=4, holes=False, cave=False):
         mesh = m['meshes'][grp['mesh']]
         n, cols = decode_vertices(mesh)
         pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+        nrm = cols.get(1)
         for poly in mesh['polys']:
             name = m['materials'][poly['material']]['name'] or ''
-            if not is_ground(name, cave):
+            if not (is_ground(name, cave) or (cave and nrm and scenery_kinds.kind(name) == 'rock')):
                 continue
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
+                if cave and not is_ground(name, cave) and not scenery_kinds.is_floor_face(name, sum(nrm[v][1] for v in f[t:t + 3]) / 3, cave):
+                    continue        # MC-2: a cave's up-facing rock triangle is floor, a steep one is wall
                 a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
                 for j, i, y in cover(a, b, c, res, W, H):
                     if y > grid[j, i]:
@@ -101,11 +108,43 @@ def heightmap(m, root, width, height, res=4, holes=False, cave=False):
         return res, out, [[bool(v) for v in row] for row in missing]
     return res, out
 
+def tri_normal_y(tri):
+    """The y of a triangle's unit normal (points as (x, y, z)), from its corners: 1 flat, 0 upright."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+    ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+    nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    length = (nx * nx + ny * ny + nz * nz) ** 0.5
+    return abs(ny) / length if length else 0.0
+
+
+def floor_face_keys(m):
+    """MC-2: the up-facing rock triangles of a model, as a cave's floor: {(centroid x, centroid z, top y)} in model units
+    (rounded), the key gf2glb.convert's `drop` is called with. A cave drops no such triangle (the floor is there)."""
+    out = set()
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        nrm = cols.get(1)
+        if not nrm:
+            continue
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if scenery_kinds.kind(name) != 'rock':
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                a, b, c = f[t], f[t + 1], f[t + 2]
+                if sum(nrm[v][1] for v in (a, b, c)) / 3 > scenery_kinds.FLOOR_NORMAL:
+                    out.add((round((cols[0][a][0] + cols[0][b][0] + cols[0][c][0]) / 3, 3), round((cols[0][a][2] + cols[0][b][2] + cols[0][c][2]) / 3, 3),
+                             round(max(cols[0][a][1], cols[0][b][1], cols[0][c][1]), 3)))
+    return out
+
+
 WATER = ('sea', 'wave', 'water')
 
-def water_mask(models, root, width, height, res=4):
+def water_mask(models, root, width, height, res=4, keep=None):
     """Samples under a water surface of the area's models (materials named sea, wave or water): a hole in the ground
-    there is the water's bed, not a missing ground."""
+    there is the water's bed, not a missing ground. `keep(a, b, c)`: only the triangles it accepts (corners (x, z) in tiles)."""
     tx, tz, s = root
     W, H = width * res, height * res
     mask = [[False] * W for _ in range(H)]
@@ -121,6 +160,8 @@ def water_mask(models, root, width, height, res=4):
                 f = poly['faces']
                 for t in range(0, len(f) - 2, 3):
                     a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                    if keep is not None and not keep(a, b, c):
+                        continue
                     xs = [(v[0] + 0.5) * res - 0.5 for v in (a, b, c)]
                     zs = [(v[1] + 0.5) * res - 0.5 for v in (a, b, c)]
                     d = (zs[1] - zs[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (zs[0] - zs[2])

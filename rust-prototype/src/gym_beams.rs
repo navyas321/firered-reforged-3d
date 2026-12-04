@@ -68,3 +68,28 @@ impl Beams {
         self.bars.iter().all(|b| b.1 == first).then_some(first)
     }
 }
+
+impl Beams {
+    /// The cells that show a beam now (a bar lit, in full or half): where the drawing puts a bar and takes the wall block away.
+    pub fn marked(&self) -> Vec<Cell> {
+        self.bars.iter().filter(|b| b.1 != Glow::Off).map(|b| b.0).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The beams as a player sees them are on the cells FireRed blocks: with the lock closed every blocked cell between the posts has a
+    /// beam mark (and no walkable one has), so the picture shows what stops him.
+    #[test]
+    fn a_closed_lock_has_a_beam_mark_on_every_blocked_cell() {
+        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let map = world.map(MAP);
+        let beams = Beams::of(map).unwrap();
+        let marked = beams.marked();
+        let blocked: Vec<Cell> = beams.bars.iter().map(|b| b.0).filter(|c| !map.walkable(*c)).collect();
+        assert!(!blocked.is_empty(), "the gym's way is blocked at entry");
+        assert_eq!(marked, blocked);
+    }
+}
