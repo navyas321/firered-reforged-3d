@@ -59,12 +59,15 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 }
 
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
-/// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check. tools/
+/// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 11] = [
+pub const VM_SPECIALS: [&str; 17] = [
+    "CheckAddCoins",
+    "GetRandomSlotMachineId",
     "Script_HasTrainerBeenFought",
     "GetProfOaksRatingMessage",
     "HasAllMons",
+    "HasAllKantoMons",
     "ShouldTryRematchBattle",
     "CalculatePlayerPartyCount",
     "ValidateSavedWonderCard",
@@ -73,6 +76,9 @@ pub const VM_SPECIALS: [&str; 11] = [
     "ShouldShowBoxWasFullMessage",
     "ListMenu",
     "ReturnToListMenu",
+    "HasEnoughMonsForDoubleBattle",
+    "ShowTrainerCantBattleSpeech",
+    "GetTrainerBattleMode",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -160,6 +166,9 @@ pub enum Host {
     DoFieldEffect(u16),
     WaitFieldEffect(u16),
     Delay(u16),
+    /// `animateflash level` (scrcmd.c ScrCmd_animateflash): the dark circle grows from the level the map is at to `level`'s
+    /// (flash.rs); the script stops until it is over (ScriptContext_Stop, then Task_WaitForFlashUpdate).
+    AnimateFlash(u8),
     /// A list the script asks (LP-12): `yesnobox`, `multichoice`, `multichoicedefault`, `multichoicegrid` and the specials
     /// ListMenu and ReturnToListMenu, as one request; the field shows the list and writes the answer into VAR_RESULT.
     Choice(Request),
@@ -203,8 +212,16 @@ pub enum Host {
         flags: u16,
     },
     WildBattle,
+    /// `dowildbattle` (scrcmd.c 1945-1950): the battle `setwildbattle` made is fought and the script goes on when it is over
+    /// (the special `GetBattleOutcome` then says how it ended).
+    DoWildBattle,
     /// The money box (showmoneybox, updatemoneybox: shown; hidemoneybox: hidden), scrcmd.c ScrCmd_*moneybox.
     MoneyBox(bool),
+    /// The coins box (showcoinsbox, updatecoinsbox: shown; hidecoinsbox: hidden), scrcmd.c ScrCmd_*coinsbox.
+    CoinsBox(bool),
+    /// `playslotmachine`: the machine of this number (0 to 5, sSlotMachineIndices' lucky draw) is played on its own screen
+    /// (slots.rs); the script goes on when the player leaves it.
+    PlaySlotMachine(u8),
     /// The shop (pokemart): the address of its item list, .2byte item ids ending with ITEM_NONE.
     Pokemart(u32),
     /// `special StartOldManTutorialBattle` and the `waitstate` after it: the old man's lesson plays as a battle (scripted_battle.rs);
@@ -214,6 +231,9 @@ pub enum Host {
     SetMetatile { x: u16, y: u16, metatile: u16, impassable: bool },
     /// `getplayerxy`: the player's cell goes into the two variables (their numbers), x then y.
     PlayerXy { x: u16, y: u16 },
+    /// `setdynamicwarp`: where the doors of a lift lead now (scrcmd.c ScrCmd_setdynamicwarp: the map, the warp id, and x and y
+    /// through VarGet). The field keeps it on the game (Game::dynamic_warp).
+    DynamicWarp { map: [u8; 2], x: u16, y: u16 },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -230,12 +250,34 @@ impl Vm {
     /// the battle whenever a beaten trainer was talked to.) A rematch is the VS SEEKER's, which is not in the game.
     fn battle_script(mode: u8, fought: bool) -> &'static str {
         match (fought, mode) {
-            (true, 4) => "EventScript_TryDoDoubleTrainerBattle",
+            // trainerbattle_double (TRAINER_BATTLE_DOUBLE): always FireRed's own script, fought or not (battle_setup.c
+            // BattleSetup_ConfigureTrainerBattle returns EventScript_TryDoDoubleTrainerBattle).
+            (_, 4) => "EventScript_TryDoDoubleTrainerBattle",
             (true, _) => "EventScript_TryDoNormalTrainerBattle",
             (false, _) => "EventScript_DoNoIntroTrainerBattle",
         }
     }
 }
+/// PLAYER_HAS_TWO_USABLE_MONS, PLAYER_HAS_ONE_MON and PLAYER_HAS_ONE_USABLE_MON (pokemon.h 197-199).
+pub const PLAYER_HAS_TWO_USABLE_MONS: u16 = 0;
+pub const PLAYER_HAS_ONE_MON: u16 = 1;
+pub const PLAYER_HAS_ONE_USABLE_MON: u16 = 2;
+
+/// GetMonsStateToDoubles (pokemon.c 3769-3787): one Pokemon in the party is 1; otherwise two or more with HP above 0 that are
+/// neither empty nor an EGG give 0, and fewer give 2.
+pub fn mons_state_to_doubles(party: &[crate::core::Pokemon]) -> u16 {
+    const SPECIES_EGG: u16 = 412;
+    if party.len() == 1 {
+        return PLAYER_HAS_ONE_MON;
+    }
+    let alive = party.iter().filter(|p| p.hp != 0 && p.species != 0 && p.species != SPECIES_EGG).count();
+    if alive > 1 {
+        PLAYER_HAS_TWO_USABLE_MONS
+    } else {
+        PLAYER_HAS_ONE_USABLE_MON
+    }
+}
+
 pub struct Vm {
     pub pc: Option<u32>,
     pub comparison: u8,
@@ -255,6 +297,9 @@ pub struct Vm {
     /// the intro has been shown: FireRed's EventScript_DoTrainerBattle shows it (ShowTrainerIntroSpeech, waitmessage,
     /// waitbuttonpress) before dotrainerbattle (BL-3274: BROCK, and every trainer, began with no words).
     pub battle_intro: u32,
+    /// A double trainer battle's third text (its address): the line for a player without two usable Pokemon
+    /// (sTrainerCantBattleSpeech, ShowTrainerCantBattleSpeech). 0 when the command has none.
+    pub battle_not_enough_text: u32,
     intro_stage: u8,
     /// A text the script shows in place of an original one (its address), as raw script text: Oak's aide's last line
     /// under the EXP. SHARE row ON (D-297, A-149). None otherwise.
@@ -262,6 +307,8 @@ pub struct Vm {
     /// gFieldEffectArguments (field_effect.c): what `setfieldeffectargument` stored for the field effect that follows
     /// (a field move's party slot is argument 0).
     pub field_effect_arguments: [i16; 8],
+    /// What `setwildbattle` made (species, level, held item), for the battle a special or `dowildbattle` then starts.
+    pub wild: Option<(u16, u8, u16)>,
 }
 
 /// FireRed's flag for the aide's EXP. SHARE (include/constants/flags.h FLAG_GOT_EXP_SHARE_FROM_OAKS_AIDE).
@@ -317,9 +364,11 @@ impl Vm {
             battle_defeat_text: 0,
             battle_victory_text: 0,
             battle_intro: 0,
+            battle_not_enough_text: 0,
             intro_stage: 0,
             text_override: None,
             field_effect_arguments: [0; 8],
+            wild: None,
         })
     }
     pub fn at(data: &Data, address: u32) -> Result<Self, String> {
@@ -822,6 +871,14 @@ impl Vm {
             "incrementgamestat" => {
                 let _stat = self.byte(data)?;
             }
+            // scrcmd.c ScrCmd_animateflash: AnimateFlash(ScriptReadByte), then ScriptContext_Stop.
+            "animateflash" => return Ok(Some(Host::AnimateFlash(self.byte(data)?))),
+            // scrcmd.c ScrCmd_setflashlevel: SetFlashLevel(VarGet(half)). The level is never kept apart here: it is what the map's
+            // header and FLAG_SYS_FLASH_ACTIVE say at every moment (flash::level_here, SetDefaultFlashLevel's rule), which
+            // is what this command leaves it at in the one script that calls it (EventScript_FldEffFlash: 0 after the flag).
+            "setflashlevel" => {
+                self.value(data, state)?;
+            }
             "dofieldeffect" => return Ok(Some(Host::DoFieldEffect(self.value(data, state)?))),
             "waitfieldeffect" => return Ok(Some(Host::WaitFieldEffect(self.value(data, state)?))),
             "waitstate" => return Ok(Some(Host::WaitState)),
@@ -833,6 +890,38 @@ impl Vm {
             }
             // ScrCmd_hidemoneybox reads nothing; the macro's two 0 bytes after it run as two nops (opcode 0).
             "hidemoneybox" => return Ok(Some(Host::MoneyBox(false))),
+            // scrcmd.c 1859-1885: the coins box (the COIN CASE's COINS, drawn by the field); its place is the original's tile, which
+            // the game's own boxes do not need, so the two bytes are read and the box is shown or hidden.
+            "showcoinsbox" | "updatecoinsbox" => {
+                let (_x, _y) = (self.byte(data)?, self.byte(data)?);
+                return Ok(Some(Host::CoinsBox(true)));
+            }
+            "hidecoinsbox" => {
+                let (_x, _y) = (self.byte(data)?, self.byte(data)?);
+                return Ok(Some(Host::CoinsBox(false)));
+            }
+            // scrcmd.c 2197-2223 (coins.c): checkcoins puts the coins in the variable it names (as written, not through VarGet);
+            // addcoins and removecoins answer in VAR_RESULT, FALSE when it worked and TRUE when it did not.
+            "checkcoins" => {
+                let id = self.half(data)?;
+                let coins = state.coins;
+                Self::write(state, id, coins)?;
+            }
+            "addcoins" => {
+                let amount = self.value(data, state)?;
+                let added = state.add_coins(amount);
+                Self::result(state, u16::from(!added))?;
+            }
+            "removecoins" => {
+                let amount = self.value(data, state)?;
+                let taken = state.remove_coins(amount);
+                Self::result(state, u16::from(!taken))?;
+            }
+            // scrcmd.c 1979-1986: the machine's number through VarGet; the player plays it on its own screen.
+            "playslotmachine" => {
+                let machine = self.value(data, state)? as u8;
+                return Ok(Some(Host::PlaySlotMachine(machine)));
+            }
             "pokemart" => return Ok(Some(Host::Pokemart(self.word(data)?))),
             // scrcmd.c ScrCmd_setmetatile: x, y, the metatile and whether it blocks, each through VarGet.
             // ScrCmd_getplayerxy (scrcmd.c 867-875): two variables read as they are written (GetVarPointer, not VarGet), the
@@ -895,11 +984,24 @@ impl Vm {
                         state.events.var_set(result, u16::from(has_all_mons(|n| state.pokedex.caught_national(n))))?;
                         return Ok(None);
                     }
+                    // HasAllKantoMons (pokedex.c 110-121): every Pokemon of the Kanto Dex caught but MEW (the Condominiums' designer,
+                    // the trainer card's star).
+                    "HasAllKantoMons" => {
+                        state.events.var_set(result, u16::from((1..KANTO_DEX_COUNT).all(|n| state.pokedex.caught_national(n))))?;
+                        return Ok(None);
+                    }
                     // ShouldTryRematchBattle (vs_seeker.c 1013-1020): TRUE only for a trainer the VS SEEKER made ready, or
                     // whose rematch was already fought. The VS SEEKER is not in the game yet, so neither can be: FALSE, as
                     // FireRed answers for a player who never used it.
                     "ShouldTryRematchBattle" => {
                         state.events.var_set(result, 0)?;
+                        return Ok(None);
+                    }
+                    // GetTrainerBattleMode (battle_setup.c 855-858): the mode of the battle command being run (sTrainerBattleMode;
+                    // EventScript_DoTrainerBattle, trainer_battle.inc 115, reads it after the battle: a double's 4 matches none of the
+                    // continue-script modes and ends the script as a single battle's does).
+                    "GetTrainerBattleMode" => {
+                        state.events.var_set(result, u16::from(self.battle_mode))?;
                         return Ok(None);
                     }
                     // Script_HasTrainerBeenFought (battle_setup.c 865-868): the flag of the trainer of the battle
@@ -941,7 +1043,27 @@ impl Vm {
                     // suspended one its input again. Both are the field's list (choice_list.rs), asked as any list is.
                     "ListMenu" => return Ok(Some(Host::Choice(Request::ListMenu { id: state.events.var_get(crate::choice_list::VAR_0X8004)? }))),
                     "ReturnToListMenu" => return Ok(Some(Host::Choice(Request::ReturnToListMenu))),
+                    // CheckAddCoins (field_specials.c 719-725): FALSE when the coins in VAR_RESULT (checkcoins just put them
+                    // there) and the amount in VAR_0x8006 together pass 9999, else TRUE.
+                    "CheckAddCoins" => {
+                        let (held, more) = (u32::from(state.events.var_get(0x800d)?), u32::from(state.events.var_get(0x8006)?));
+                        state.events.var_set(result, u16::from(held + more <= u32::from(crate::core::MAX_COINS)))?;
+                        return Ok(None);
+                    }
+                    // GetRandomSlotMachineId (field_specials.c 387-391): one of the 22 entries of sSlotMachineIndices by Random().
+                    "GetRandomSlotMachineId" => {
+                        let at = usize::from(state.rng.next16()) % crate::slots::MACHINE_INDICES.len();
+                        state.events.var_set(result, u16::from(crate::slots::MACHINE_INDICES[at]))?;
+                        return Ok(None);
+                    }
                     // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
+                    // HasEnoughMonsForDoubleBattle (script_pokemon_util.c 91-108): GetMonsStateToDoubles in VAR_RESULT.
+                    "HasEnoughMonsForDoubleBattle" => {
+                        state.events.var_set(0x800d, mons_state_to_doubles(&state.party))?;
+                        return Ok(None);
+                    }
+                    // ShowTrainerCantBattleSpeech (battle_setup.c): the third text of the trainer talked to.
+                    "ShowTrainerCantBattleSpeech" => return Ok(Some(Host::Message(self.battle_not_enough_text))),
                     "CalculatePlayerPartyCount" => {
                         state.events.var_set(result, state.party.len() as u16)?;
                         return Ok(None);
@@ -949,6 +1071,16 @@ impl Vm {
                     _ => {}
                 }
                 return Ok(Some(Host::Special { name, destination }));
+            }
+            // ScrCmd_dowildbattle (scrcmd.c 1945-1950): StartScriptedWildBattle() (battle_setup.c 310-318) then ScriptContext_Stop();
+            // the script is taken up again by the battle's return to the field (CB2_EndScriptedWildBattle, battle_setup.c 437-445).
+            "dowildbattle" => return Ok(Some(Host::DoWildBattle)),
+            // ScrCmd_setwildbattle (scrcmd.c 1935-1943): CreateScriptedWildMon(species, level, item), the operands as written.
+            "setwildbattle" => {
+                let species = self.half(data)?;
+                let level = self.byte(data)?;
+                let item = self.half(data)?;
+                self.wild = Some((species, level, item));
             }
             "givemon" => {
                 let species = self.value(data, state)?;
@@ -1037,6 +1169,11 @@ impl Vm {
                     y,
                 }));
             }
+            "setdynamicwarp" => {
+                let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                let (x, y) = (self.value(data, state)?, self.value(data, state)?);
+                return Ok(Some(Host::DynamicWarp { map: [group, num], x, y }));
+            }
             "opendoor" | "closedoor" => {
                 let x = self.value(data, state)?;
                 let y = self.value(data, state)?;
@@ -1092,12 +1229,15 @@ impl Vm {
                         self.post_battle_pc = self.pc;
                         self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
                     }
-                    // trainerbattle_single (asm/macros/event.inc 739-747): the intro text, then the loss text.
+                    // trainerbattle_single (asm/macros/event.inc 739-747): the intro text, then the loss text. Mode 4,
+                    // trainerbattle_double (749-759), carries the intro, the loss text and the text for a player without
+                    // two usable Pokemon (battle_setup.c sDoubleBattleParams); FireRed's script does the rest.
                     0 | 4 => {
                         let intro = self.word(data)?;
                         self.battle_intro = if state.events.flag_get(0x500 + trainer) { 0 } else { intro };
                         self.intro_stage = 0;
-                        self.battle_defeat_text = if mode == 0 { self.word(data)? } else { 0 };
+                        self.battle_defeat_text = self.word(data)?;
+                        self.battle_not_enough_text = if mode == 4 { self.word(data)? } else { 0 };
                         self.battle_victory_text = 0;
                         self.battle_trainer = trainer;
                         self.battle_flags = flags;
@@ -1872,6 +2012,106 @@ mod tests {
         assert_eq!((hidden, underfoot, coins), (77, 4, 12), "the 93 hidden items");
     }
 
+    /// The Game Corner's coin spots (the 12 hidden items whose item is ITEM_NONE), each through FireRed's own script
+    /// (EventScript_HiddenItemScript's coin branch): with the COIN CASE the coins are added, the spot's flag is set and the two
+    /// lines are said; without it the coins are found and left ("nothing to put them in"), flag clear; with a case that has no room
+    /// for them the coins stay where they were and the case is full.
+    #[test]
+    fn every_coin_spot_gives_its_coins_to_the_coin_case_and_only_to_it() {
+        let (field, core, actor_data) = (Data::source(), CoreData::source(), crate::actors::Data::source());
+        let label = |n: &str| field.labels[n];
+        let (found, put, nothing, full) = (label("Text_FoundXCoins"), label("Text_PutCoinsAwayInCoinCase"), label("Text_NothingToPutThemIn"), label("Text_CoinCaseIsFull"));
+        const FLAG_GOT_COIN_CASE: u16 = 0x243;
+        let mut spots = 0;
+        let mut cannot = Vec::new();
+        for (map, m) in &actor_data.maps {
+            for h in m.hidden.iter().filter(|h| h.item == "ITEM_NONE" && !h.underfoot) {
+                spots += 1;
+                // With the case.
+                let mut state = State::new(&core, 42, 1234);
+                state.events.flag_set(FLAG_GOT_COIN_CASE);
+                state.coins = 5;
+                match find_hidden(&field, &core, &mut state, h) {
+                    Ok((shown, strings)) => {
+                        let ok = shown == [found, put] && state.coins == 5 + h.quantity && state.events.flag_get(h.flag) && strings[1] == "COINS" && strings[0] == h.quantity.to_string();
+                        if !ok {
+                            cannot.push(format!("{map} with the case at {:?}: shown {shown:?} coins {}", h.at, state.coins));
+                        }
+                    }
+                    Err(e) => cannot.push(format!("{map} {:?}: {e}", h.at)),
+                }
+                // Without it.
+                let mut state = State::new(&core, 42, 1234);
+                match find_hidden(&field, &core, &mut state, h) {
+                    Ok((shown, _)) if shown == [found, nothing] && state.coins == 0 && !state.events.flag_get(h.flag) => {}
+                    other => cannot.push(format!("{map} without the case at {:?}: {other:?}", h.at)),
+                }
+                // A case with no room for them.
+                let mut state = State::new(&core, 42, 1234);
+                state.events.flag_set(FLAG_GOT_COIN_CASE);
+                state.coins = 9999;
+                match find_hidden(&field, &core, &mut state, h) {
+                    Ok((shown, _)) if shown == [found, full] && state.coins == 9999 && !state.events.flag_get(h.flag) => {}
+                    other => cannot.push(format!("{map} with a full case at {:?}: {other:?}", h.at)),
+                }
+            }
+        }
+        assert_eq!(cannot, Vec::<String>::new());
+        assert_eq!(spots, 12, "the Game Corner's twelve");
+    }
+
+    /// The counter and the prize clerks through FireRed's own scripts: 50 COINS cost 1000 and are refused for a case too full or a
+    /// purse too light; a TM prize takes its coins and gives the TM, and is refused for too few; a Pokemon prize (ABRA, 180) is
+    /// given at level 9 and takes its coins.
+    #[test]
+    fn the_counter_and_the_prize_clerks_trade_coins_as_firered_does() {
+        let (field, core) = (Data::source(), CoreData::source());
+        let run = |state: &mut State, label: &str| {
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut shown = Vec::new();
+            for _ in 0..256 {
+                match vm.run(&field, &core, state, 64).unwrap() {
+                    Step::End => return shown,
+                    Step::Host(Host::Message(a)) => shown.push(a),
+                    _ => {}
+                }
+            }
+            panic!("{label} did not end");
+        };
+        let label = |n: &str| field.labels[n];
+        let mut state = State::new(&core, 42, 1234);
+        state.money = 3000;
+        let shown = run(&mut state, "CeladonCity_GameCorner_EventScript_Buy50Coins");
+        assert_eq!((state.coins, state.money), (50, 2000));
+        assert!(shown.contains(&label("CeladonCity_GameCorner_Text_HereAreYourCoins")));
+        // Too little money: nothing changes. A case with no room for 50: nothing changes.
+        state.money = 500;
+        run(&mut state, "CeladonCity_GameCorner_EventScript_Buy50Coins");
+        assert_eq!((state.coins, state.money), (50, 500));
+        state.money = 5000;
+        state.coins = 9960;
+        run(&mut state, "CeladonCity_GameCorner_EventScript_Buy50Coins");
+        assert_eq!((state.coins, state.money), (9960, 5000));
+        // A TM prize: TM24 for 4000.
+        let tm24 = core.ids["ITEM_TM24"];
+        state.coins = 5000;
+        state.events.var_set(0x4001, tm24).unwrap();
+        state.events.var_set(0x4002, 4000).unwrap();
+        run(&mut state, "CeladonCity_GameCorner_PrizeRoom_EventScript_TryGivePrize");
+        assert_eq!(state.coins, 1000);
+        assert!(state.bag.has(&core, tm24, 1));
+        let shown = run(&mut state, "CeladonCity_GameCorner_PrizeRoom_EventScript_TryGivePrize");
+        assert_eq!(state.coins, 1000, "1000 coins are not 4000");
+        assert!(shown.contains(&label("CeladonCity_GameCorner_PrizeRoom_Text_NeedMoreCoins")));
+        // A Pokemon prize: ABRA, level 9, 180 coins.
+        state.coins = 200;
+        state.events.var_set(0x4001, core.ids["SPECIES_ABRA"]).unwrap();
+        state.events.var_set(0x4002, 180).unwrap();
+        run(&mut state, "CeladonCity_GameCorner_PrizeRoom_EventScript_GiveAbra");
+        assert_eq!(state.coins, 20);
+        assert_eq!((state.party.len(), state.party[0].species, state.party[0].level), (1, core.ids["SPECIES_ABRA"], 9));
+    }
+
     /// S-7: with no room in the BAG the ball stays and its flag stays clear, FireRed's two lines said ("Obtained the
     /// POTION!", "Too bad! The BAG is full..."); a hidden item likewise ("found one POTION!", the same refusal).
     #[test]
@@ -2171,5 +2411,56 @@ mod tests {
         storage.names[4] = "Box 9".into();
         storage.firered_box_names();
         assert_eq!((storage.names[2].as_str(), storage.names[3].as_str(), storage.names[4].as_str()), ("BOX3", "FISH", "Box 9"));
+    }
+    /// R-4: the Department Store's roof, as the scripts run on the runner. The vending machine sells FRESH WATER (200), SODA POP (300) and
+    /// LEMONADE (350) for the money, one can for each A, and says so when the money is short; the THIRSTY girl takes a drink the player has
+    /// for the TM that is hers (FRESH WATER for TM16, SODA POP for TM20, LEMONADE for TM33), once each, and the TM kept in her flag.
+    #[test]
+    fn the_roof_s_vending_machine_sells_and_the_thirsty_girl_pays_a_tm_for_each_drink() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let id = |name: &str| core.ids[name];
+        // Runs a script, answering every list with the next of `answers` (the row; YES is 1 for the question, row numbers for a list).
+        let run = |state: &mut State, label: &str, answers: &[u16]| {
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut answers = answers.iter();
+            for _ in 0..400 {
+                match vm.run(&field, &core, state, 32).unwrap() {
+                    Step::End => return,
+                    Step::Host(Host::Choice(_)) => { state.events.var_set(0x800D, *answers.next().expect("the script asked a list the test has no answer for")).unwrap(); }
+                    // As the field answers it while no quest log plays back (field_screen.rs).
+                    Step::Host(Host::Special { name, .. }) if name == "GetQuestLogState" => { state.events.var_set(0x800D, 0).unwrap(); }
+                    _ => {}
+                }
+            }
+            panic!("{label} did not end");
+        };
+        let machine = "CeladonCity_DepartmentStore_Roof_EventScript_VendingMachine";
+        let girl = "CeladonCity_DepartmentStore_Roof_EventScript_ThirstyGirl";
+        state.money = 1000;
+        // FRESH WATER, SODA POP, LEMONADE (rows 0, 1, 2), then CANCEL (row 3).
+        run(&mut state, machine, &[0, 1, 2, 3]);
+        assert_eq!(state.money, 1000 - 200 - 300 - 350);
+        for drink in ["ITEM_FRESH_WATER", "ITEM_SODA_POP", "ITEM_LEMONADE"] {
+            assert!(state.bag.has(&core, id(drink), 1) && !state.bag.has(&core, id(drink), 2), "{drink}");
+        }
+        // 150 is short for a LEMONADE (350): nothing is sold, the money stays.
+        run(&mut state, machine, &[2]);
+        assert_eq!((state.money, state.bag.has(&core, id("ITEM_LEMONADE"), 2)), (150, false));
+        // With all three drinks the first list has FRESH WATER, SODA POP, LEMONADE and the way out: she asks (YES), FRESH WATER (row 0)
+        // pays TM16 and the drink is gone; the next time the list is SODA POP and LEMONADE.
+        run(&mut state, girl, &[1, 0]);
+        assert!(state.bag.has(&core, id("ITEM_TM16"), 1) && !state.bag.has(&core, id("ITEM_FRESH_WATER"), 1));
+        assert!(state.events.flag_get(0x296));
+        run(&mut state, girl, &[1, 1]);
+        assert!(state.bag.has(&core, id("ITEM_TM33"), 1) && !state.bag.has(&core, id("ITEM_LEMONADE"), 1) && state.bag.has(&core, id("ITEM_SODA_POP"), 1));
+        run(&mut state, girl, &[1, 0]);
+        assert!(state.bag.has(&core, id("ITEM_TM20"), 1) && !state.bag.has(&core, id("ITEM_SODA_POP"), 1));
+        // A drink she was paid for already is not paid again: she is not thirsty after all, the drink stays.
+        state.money = 1000;
+        run(&mut state, machine, &[0, 3]);
+        run(&mut state, girl, &[1, 0]);
+        assert!(state.bag.has(&core, id("ITEM_FRESH_WATER"), 1) && state.bag.has(&core, id("ITEM_TM16"), 1) && !state.bag.has(&core, id("ITEM_TM16"), 2));
     }
 }

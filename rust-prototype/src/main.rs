@@ -14,8 +14,11 @@ mod boxes_screen;
 mod ride_field;
 mod bag_screen;
 mod escape_scene;
+mod itemfinder_scene;
 mod fishing_scene;
 mod choice_screen;
+mod slot_screen;
+mod slot_smoke;
 mod choice_smoke;
 mod bill_smoke;
 mod pc_smoke;
@@ -63,6 +66,7 @@ mod palette;
 mod dex_model;
 mod fade;
 mod mosaic;
+mod darkness;
 mod battle_start;
 mod scenery_fit;
 mod persistence;
@@ -103,6 +107,7 @@ mod option_screen;
 mod pokedex_screen;
 mod pokemon_screen;
 mod team_screen;
+mod town_map_screen;
 mod trainer_card;
 mod report;
 mod team_smoke;
@@ -472,11 +477,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 28] = [
+const TEST_FLAGS: [&str; 29] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -633,6 +638,8 @@ fn main() {
     let own_smoke = args.iter().any(|a| a == "--own-smoke");
     // 0.10.5: the Pewter Museum's fossil exhibits read as a player reads them, see exhibit_smoke.
     let exhibit_smoke = args.iter().any(|a| a == "--exhibit-smoke");
+    // The Game Corner's slot machine, played as a player plays it, see slot_smoke.
+    let slot_smoke = args.iter().any(|a| a == "--slot-smoke");
     // 0.10.1 (LP-14): FireRed's own scripts ask for lists, the one part draws and the keys answer them.
     let choice_smoke = args.iter().any(|a| a == "--choice-smoke");
     // Bill's scene in the Sea Cottage, see bill_smoke.
@@ -787,7 +794,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -859,9 +866,9 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
     }
-    if shop_smoke || choice_smoke || own_smoke || bill_smoke || exhibit_smoke || pc_smoke || ride_smoke {
+    if shop_smoke || choice_smoke || slot_smoke || own_smoke || bill_smoke || exhibit_smoke || pc_smoke || ride_smoke {
         // Grid movement, the scripts on (--field-scripts), no starter to choose, nothing to start a battle.
-        prefs.path = base.join(if ride_smoke { "ride-smoke-config.ini" } else if pc_smoke { "pc-smoke-config.ini" } else if bill_smoke { "bill-smoke-config.ini" } else if exhibit_smoke { "exhibit-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
+        prefs.path = base.join(if ride_smoke { "ride-smoke-config.ini" } else if pc_smoke { "pc-smoke-config.ini" } else if bill_smoke { "bill-smoke-config.ini" } else if exhibit_smoke { "exhibit-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if slot_smoke { "slot-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
         prefs.quick_start = false;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -1154,6 +1161,7 @@ fn main() {
                                 && !own_smoke
                                 && !exhibit_smoke
                                 && !choice_smoke
+                                && !slot_smoke
                                 && !bill_smoke
                                 && !pc_smoke
                                 && !launcher_smoke),
@@ -1208,6 +1216,11 @@ fn main() {
         .add_systems(Startup, mosaic::setup)
         .add_systems(Update, mosaic::update.after(roaming::update))
         .init_resource::<mosaic::Mosaic>()
+        // Darkness in a dark map: a pool of light round RED, the exits marked (0.15.0, R-1). After the frame's transforms are
+        // propagated, so the pool sits on RED exactly as the camera draws him.
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<darkness::DarkMaterial>::default())
+        .add_systems(Startup, darkness::setup)
+        .add_systems(PostUpdate, darkness::update.after(bevy::transform::TransformSystems::Propagate))
         // A battle's start over the field's picture (BL-3233).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_start::StartMaterial>::default())
         .add_systems(Startup, battle_start::setup)
@@ -1230,21 +1243,24 @@ fn main() {
         .init_resource::<hand_back::HandBack>()
         .init_resource::<bag_screen::BagScreen>()
         .init_resource::<escape_scene::EscapeScene>()
+        .init_resource::<itemfinder_scene::ItemfinderScene>()
         .init_resource::<escape_scene::PlayerLift>()
         .init_resource::<fishing_scene::FishingScene>()
         .init_resource::<bag_draw::BagDraw>()
         .init_resource::<trainer_card::TrainerCard>()
+        .init_resource::<town_map_screen::TownMapScreen>()
         .init_resource::<pokedex_screen::PokedexScreen>()
         .init_resource::<option_screen::OptionScreen>()
         .init_resource::<field_hud::FieldHud>()
         .init_resource::<choice_screen::ChoiceDraw>()
+        .init_resource::<slot_screen::SlotDraw>()
         .init_resource::<evolution_screen::Evolution>()
         .add_systems(Update, after_catch::draw)
         .init_resource::<evolution_screen::Stage>()
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
         .init_resource::<boxes_screen::BoxesScreen>()
         .init_resource::<ride_field::RideAsk>()
-        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, town_map_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue)))
         .add_systems(Update, battle_stage::track_safe_bottom)
@@ -1322,6 +1338,7 @@ fn main() {
             args.iter().position(|a| a == "--battle-flow-cases").and_then(|i| args.get(i + 1)).map(String::as_str),
         ))
         .add_systems(PreUpdate, battle_flow_smoke::drive.after(gamepad::translate))
+        .add_systems(PostUpdate, battle_flow_smoke::watch_growth)
         .insert_resource(looks_smoke::LooksSmoke::new(battle_looks, base.join("battle-looks-smoke-result.json")))
         .add_systems(PreUpdate, looks_smoke::drive.after(gamepad::translate))
         .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))
@@ -1336,6 +1353,8 @@ fn main() {
         .add_systems(PreUpdate, own_smoke::drive.after(gamepad::translate))
         .insert_resource(exhibit_smoke::ExhibitSmoke::new(exhibit_smoke, base.join("exhibit-smoke-result.json")))
         .add_systems(PreUpdate, exhibit_smoke::drive.after(gamepad::translate))
+        .insert_resource(slot_smoke::SlotSmoke::new(slot_smoke, base.join("slot-smoke-result.json")))
+        .add_systems(PreUpdate, slot_smoke::drive.after(gamepad::translate))
         .insert_resource(choice_smoke::ChoiceSmoke::new(choice_smoke, base.join("choice-smoke-result.json")))
         .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
         .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json")))
@@ -1383,22 +1402,22 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, itemfinder_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, town_map_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
-                (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
+                (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), slot_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
                 field_screen::update,
                 roaming::update,
                 persistence::update,
                 presentation::rebuild,
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::camera, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
+                (battle_stage::update, battle_stage::ghost_board, battle_stage::camera, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
                 presentation::sway,
                 models::update,
                 (music::update, sound_device::output).chain(),
                 hud,
-                (battle_screen::draw, battle_screen::caught_mark, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
+                (battle_screen::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
                 (
                     font_safe_text,
                     font_safe_spans,
@@ -1426,7 +1445,7 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
-    (team, mut menu, bag, card, dex, evo, boxes, mut report_screen): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>),
+    (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>),
     (mut title_screen, mut welcome): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
@@ -1505,7 +1524,7 @@ fn input(
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || report_screen.blocks_field() {
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || report_screen.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;

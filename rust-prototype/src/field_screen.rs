@@ -3,6 +3,7 @@ use super::{persistence::Session, Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::{
     actors::{Actors, Data as ActorData},
+    battle::Ghost,
     choice_list::{ChoiceList, Opened, Request},
     core::State,
     field::{Data, Host, Step, Vm},
@@ -81,6 +82,8 @@ pub(super) struct Field {
     pub(super) text_wait: TextWait,
     /// The wild battle about to start is a fished one: on water, for the conditions that ask (the DIVE BALL under MODERN).
     pub(super) wild_on_water: bool,
+    /// gBattleOutcome (include/constants/battle.h 76-85) of the last battle a script waited for: what `GetBattleOutcome` answers.
+    pub(super) battle_outcome: u16,
     /// The last page a script's message left on screen: FireRed keeps it in the box under a yes / no or a
     /// multiple choice that follows (cleared by closemessage).
     last_page: String,
@@ -118,6 +121,15 @@ pub(super) struct Field {
     /// DIG chosen in the party card: where it takes the player. The escape effect (escape_scene.rs) starts from it once the
     /// Pokemon's scene is released.
     pub(super) dig: Option<firered_native_prototype::escape::Destination>,
+    /// The town map screen (town_map_screen.rs): 1 asked for (a script's `ShowTownMap`, or FLY chosen in the party card), 2 open, 0
+    /// none; a script's `waitstate` waits while it is not 0. `town_map_fly` is the party slot of a FLY.
+    pub(super) town_map: u8,
+    pub(super) town_map_fly: Option<usize>,
+    /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
+    /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
+    pub(super) flash_use: bool,
+    /// AnimateFlash's circle growing (flash.rs), while the script waits for it. darkness.rs draws it.
+    pub(super) flash_open: Option<firered_native_prototype::flash::Opening>,
     /// What the running script's lock / lockall / release did to the people (actors::Hold).
     hold: firered_native_prototype::actors::Hold,
     before_game: Option<firered_native_prototype::Game>,
@@ -130,6 +142,15 @@ pub(super) struct Field {
     text_song: Option<u16>,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
+    /// The frames the lift's ride has left (special AnimateElevator, then waitstate): the script goes on when they are over.
+    elevator_frames: u32,
+    /// The frames of the ride that have gone (the shake's count), and the floor the current-floor window names while it is up.
+    pub(super) elevator_elapsed: u32,
+    pub(super) lift_floor: Option<&'static str>,
+    /// The coins box is up (showcoinsbox until hidecoinsbox): field_hud.rs draws it with the money box.
+    pub(super) coins_box: bool,
+    /// The slot machine being played (slot_screen.rs), while a `playslotmachine` waits.
+    pub(super) slots: Option<firered_native_prototype::slots::Game>,
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
     /// draws it. A script's own state: `stop` clears it, however the script ends.
     exhibit: Option<String>,
@@ -178,6 +199,8 @@ pub(super) struct Field {
     /// BATTLE STYLE SHIFT (N-7): the question is up after a trainer's Pokémon fainted; its next one waits
     /// until the player has switched or kept theirs.
     shift_pending: bool,
+    /// A double battle (R-2 D-7): the battler whose empty place the team chooser is open for (B-8), None when it is not open.
+    double_fill: Option<usize>,
     /// The PC's screen coming on and going off (FireRed's AnimatePcTurnOn / AnimatePcTurnOff), drawn by pc_screen.rs.
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
     /// The player's PC's item storage while its script waits for it (item_pc.rs): the lists it asks are the field's own.
@@ -191,6 +214,14 @@ pub(super) struct Field {
     pub(super) departure: firered_native_prototype::ss_anne_scene::Departure,
 }
 impl Field {
+    /// How far the lift's ride has moved the picture, in tiles (16 GBA pixels to a tile; lift::shake_pixels): 0 while it is not riding.
+    pub(super) fn lift_shake(&self) -> f32 {
+        if self.elevator_frames == 0 {
+            return 0.;
+        }
+        firered_native_prototype::lift::shake_pixels(self.elevator_elapsed) as f32 / 16.
+    }
+
     /// A script applies the movement at `address` to the person `id`: the bows in it are counted for them (actors.rs).
     fn count_bows(&mut self, id: u16, address: u32) {
         self.actors.count_bows(&self.data, id, address);
@@ -250,6 +281,7 @@ impl Field {
             message_ack: false,
             text_wait: TextWait::Button,
             wild_on_water: false,
+            battle_outcome: 0,
             last_page: String::new(),
             comparison: 0,
             actors: Actors::default(),
@@ -274,6 +306,11 @@ impl Field {
             ended_because: String::new(),
             text_song: None,
             money_box: false,
+            elevator_frames: 0,
+            elevator_elapsed: 0,
+            lift_floor: None,
+            coins_box: false,
+            slots: None,
             exhibit: None,
             sighting: None,
             encounter: None,
@@ -281,6 +318,10 @@ impl Field {
             field_move: None,
             fx: None,
             dig: None,
+            town_map: 0,
+            town_map_fly: None,
+            flash_use: false,
+            flash_open: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
             poison_fx: false,
@@ -302,6 +343,7 @@ impl Field {
             trainer_fainted: Vec::new(),
             trainer_label: String::new(),
             shift_pending: false,
+            double_fill: None,
             pc: Default::default(),
             item_pc: None,
             fade: Default::default(),
@@ -372,7 +414,14 @@ impl Field {
         self.hold = Default::default();
         self.transition = false;
         self.vm = None;
+        // A circle still opening when the script ends any way is open (the flag is set: the level is full light).
+        self.flash_open = None;
         self.money_box = false;
+        self.elevator_frames = 0;
+        self.elevator_elapsed = 0;
+        self.lift_floor = None;
+        self.coins_box = false;
+        self.slots = None;
         self.sighting = None;
         self.mon_pic = None;
         self.waiting = None;
@@ -443,7 +492,7 @@ impl Field {
         if !enabled {
             let map = simulation.game.map.clone();
             if self.actors.map != map || !self.actors.fixture || warped {
-                begin_map_load(session, &map);
+                begin_map_load(session, &simulation.world, &map);
             }
             if let Some(fixture) = self.fixture.take() {
                 simulation.world = fixture;
@@ -473,7 +522,7 @@ impl Field {
         }
         let map = simulation.game.map.clone();
         if self.actors.map != map || self.actors.fixture || warped {
-            begin_map_load(session, &map);
+            begin_map_load(session, &simulation.world, &map);
             // FireRed loads a map's layout fresh at every entry (overworld.c LoadMapFromWarp): what a script changed with
             // `setmetatile` last visit is gone, and the map's OnLoad script (run below) puts back what the flags say. The
             // Vermilion Gym's beams are on at every entry until the script's flags say otherwise.
@@ -827,7 +876,7 @@ pub(super) fn practice_rival(
     battle.flags = 0;
     battle.first_battle = true;
     battle.party_order = [order, rival];
-    battle.party_active = [slot, 0];
+    battle.party_active = [slot, 0, 0, 0];
     Ok(battle)
 }
 /// RB-3's line: no team Pokémon can battle, so no practice battle opens.
@@ -896,6 +945,312 @@ fn start_trainer_battle(
     battle.learn.clear();
     Ok(())
 }
+/// R-2 D-7 (C-6, B-1): a double trainer battle (trainerbattle mode 4: trainerbattle_double, one trainer with both Pokemon out). Each
+/// side's first two able Pokemon in party order are the two places (`Battle::from_double`; SetBattlePartyIds,
+/// battle_controllers.c 290-352): the player's from the team, the trainer's from its party. The rest of the trainer's party (none,
+/// for every double trainer in the data: B-9) is not read. The player's whole team goes in as the battle's party order, so a
+/// replacement can come from it (B-8). The battle's turns stop at each faint for the field (`Battle::exp_stops`: B-10's EXP, B-8's
+/// replacement), which `double_in_battle` serves.
+fn start_double_battle(
+    field: &mut Field,
+    battle: &mut super::battle_screen::Screen,
+    session: &mut Session,
+    trainer: u16,
+) -> Result<(), String> {
+    use firered_native_prototype::battle::{Battle, Mon};
+    battle.follow_rules(session.state.rules().split);
+    let (t, foes) = trainer_foes(&battle.data, &session.data, trainer)?;
+    let foes: Vec<Mon> = foes.into_iter().collect();
+    let count = foes.len();
+    // The team in party order, an entry the battle cannot make standing in as a fainted copy so the slots keep their places
+    // (keep_parties does the same).
+    let made: Vec<Option<Mon>> = session.state.party.iter().take_while(|p| p.species != 0).map(|p| Mon::from_pokemon(&battle.data, &session.data, p).ok()).collect();
+    let template = made.iter().flatten().next().cloned().ok_or("Trainer battle requires a usable party Pokémon")?;
+    let mine: Vec<Mon> = made
+        .into_iter()
+        .map(|m| {
+            m.unwrap_or_else(|| {
+                let mut fainted = template.clone();
+                fainted.hp = 0;
+                fainted
+            })
+        })
+        .collect();
+    battle.battle = Battle::from_double(&battle.data, mine, foes, session.state.rng.state)?;
+    battle.battle.set_modern_rules(battle.modern);
+    battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
+    battle.battle.set_badges(badge_bits(&session.state));
+    battle.battle.set_owner(session.state.trainer_id, session.state.player_name());
+    battle.battle.exp_stops = true;
+    battle.battle.begin()?;
+    battle.active = true;
+    battle.integrated = true;
+    // Both of the trainer's places are seen.
+    for b in [1usize, 3] {
+        let at = battle.battle.party_active[b];
+        if let Some((kind, ..)) = t.party.get(at) {
+            session.state.pokedex.set_seen(*kind, battle.battle.mons[b].personality)?;
+        }
+    }
+    let (left, right) = (battle.battle.party_active[0], battle.battle.party_active[2]);
+    battle.party_slot = left;
+    field.trainer_party_slot = left;
+    field.wild_party_slot = left;
+    field.participants = (1 << left) | (1 << right);
+    field.exp_credited = false;
+    field.end_said = false;
+    field.learned = false;
+    field.trainer_party_len = count;
+    field.trainer_active_index = battle.battle.party_active[1];
+    field.trainer_bench_index.clear();
+    field.trainer_bench.clear();
+    field.next_foe_pick = None;
+    field.trainer_fainted.clear();
+    field.double_fill = None;
+    field.trainer_label = t.label(session.state.rival_name());
+    // sText_Trainer1WantsToBattle and sText_Trainer1SentOutTwoPkmn (battle_message.c 388, 392, chosen at 1615).
+    battle.opening = vec![
+        format!("{}\nwould like to battle!", field.trainer_label),
+        format!("{} sent\nout {} and {}!", field.trainer_label, battle.battle.mons[1].name.to_uppercase(), battle.battle.mons[3].name.to_uppercase()),
+    ];
+    battle.trainer_graphics = field
+        .actors
+        .actors
+        .iter()
+        .find(|a| a.present && a.object.local_id == field.selected && field.selected != 0)
+        .map(|a| a.object.graphics.clone());
+    // R-2 D-9: the other person on the map whose script names the same trainer (ELI and ANNE both name trainer 484) stands behind the
+    // foe's right battler. With none (or no person talked to) the trainer's picture is drawn once.
+    battle.trainer_graphics2 = battle.trainer_graphics.as_ref().and_then(|_| {
+        field
+            .actors
+            .actors
+            .iter()
+            .find(|a| {
+                a.present
+                    && a.object.local_id != field.selected
+                    && Vm::start(&field.data, &a.object.script).ok().and_then(|vm| vm.peek_trainer(&field.data)) == Some(trainer)
+            })
+            .map(|a| a.object.graphics.clone())
+    });
+    battle.trainer_pic = Some(t.pic.clone()).filter(|p| !p.is_empty());
+    battle.learn.clear();
+    battle.double_pick = None;
+    Ok(())
+}
+
+/// A double battle's field work, each frame after the battle's controls and before the director (R-2 D-7), in the order
+/// HandleFaintedMonActions does it (battle_util.c 1144-1222):
+/// - a pick of the team chooser fills the empty place it was opened for (B-8, `fill_double_place`);
+/// - the experience of each foe place that fell is given (B-10, `give_double_exp`: case 1);
+/// - a turn that stopped at a faint goes on once its places are filled: the chooser opens for each of the player's empty places
+///   (case 4's party screen, one place at a time: never a Pokemon already out, `Screen::pick`), a foe's place that is owed one is a
+///   named error (B-9: no double trainer has a third Pokemon), and when nothing is owed `Battle::resume_double` runs the rest of the
+///   turn, which runs case 6 (INTIMIDATE, TRACE, the items, FORECAST) once every place is filled;
+/// - between turns the choices begin again (B-2).
+fn double_in_battle(field: &mut Field, screen: &mut super::battle_screen::Screen, session: &mut Session) {
+    if !screen.battle.double {
+        return;
+    }
+    // Each pass does one step; a turn can stop at several faints in a row.
+    for _ in 0..16 {
+        if let Some((slot, _)) = screen.switch_to.take() {
+            if let Some(b) = field.double_fill.take() {
+                fill_double_place(screen, session, b, slot);
+            }
+        }
+        if !screen.battle.exp_owed.is_empty() {
+            give_double_exp(screen, session);
+        }
+        if screen.battle.winner.is_some() || !screen.battle.double_turn_waiting() {
+            break;
+        }
+        // The questions of a level's new move come first, as a single battle's do; the chooser has the keys until it is answered.
+        if !screen.learn.is_empty() || screen.team.is_some() {
+            break;
+        }
+        let owed = |screen: &super::battle_screen::Screen, places: [usize; 2]| places.into_iter().find(|&b| screen.battle.replacement_owed.get(b).copied().unwrap_or(false));
+        if let Some(b) = owed(screen, [1, 3]) {
+            screen.error = format!("battler {b}'s trainer has another Pokemon to send in: a foe's replacement is not built (R-2 B-9, every double trainer has two)");
+            break;
+        }
+        if owed(screen, [0, 2]).is_some() {
+            // The first of the places is asked; the next is asked when this one is filled.
+            let b = owed(screen, [0, 2]).unwrap_or(0);
+            let first = screen.battle.reserve(0).first().copied().unwrap_or(0);
+            field.double_fill = Some(b);
+            screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: first, note: None, baton: None, item: None });
+            break;
+        }
+        if let Err(e) = screen.battle.resume_double(&screen.data) {
+            // A turn that stopped again (a faint that owes something) is not an error; any other is.
+            if !screen.battle.double_turn_waiting() {
+                screen.error = e;
+                break;
+            }
+        }
+    }
+    if !screen.battle.double_turn_waiting()
+        && screen.battle.winner.is_none()
+        && screen.double_pick.is_none()
+        && screen.team.is_none()
+        && screen.learn.is_empty()
+        && screen.battle.exp_owed.is_empty()
+    {
+        screen.double_begin();
+    }
+}
+
+/// B-8: the team chooser's pick comes in for the empty place of battler `b` (BattleScript_FaintedMonSendOutNew, battle_scripts_1.s
+/// 2866-2878). The one that fell goes back to its team place as it is (down), and the one coming in is the team's Pokemon as it
+/// stands now, so experience it got from the bench is in it.
+fn fill_double_place(screen: &mut super::battle_screen::Screen, session: &mut Session, b: usize, slot: usize) {
+    use firered_native_prototype::battle::Mon;
+    let Session { data, state, .. } = &mut *session;
+    let out = screen.battle.party_active[b];
+    if let Some(p) = state.party.get_mut(out) {
+        screen.battle.mons[b].sync_to_pokemon(p);
+    }
+    if let (Some(p), Some(place)) = (state.party.get(slot), screen.battle.party_order[0].get_mut(slot)) {
+        if let Ok(m) = Mon::from_pokemon(&screen.data, data, p) {
+            *place = m;
+        }
+    }
+    let name = screen.battle.party_order[0].get(slot).map_or_else(String::new, |m| m.name.to_uppercase());
+    if let Err(e) = screen.battle.replace_double(&screen.data, b, slot, format!("Go! {name}!")) {
+        screen.error = e;
+        // The place is still owed: the chooser opens again.
+        return;
+    }
+    screen.party_slot = screen.battle.party_active[0];
+}
+
+/// B-10: the experience of every foe place that fell (`Battle::exp_owed`, HandleFaintedMonActions cases 1 and 2), as Cmd_getexp
+/// gives it (battle_script_commands.c 3118-3265): the party members that were out against THAT place (`DoubleExp::sent`, its
+/// flank's gSentPokesToOpponent) and still stand share its yield (engine_items::exp_shares: viaSentIn, viaExpShare), a holder of an
+/// EXP SHARE and, with the EXP. SHARE row on, the rest of the team get theirs, and a Pokemon at level 100 gets none (3170-3176).
+/// The same lines, level-ups and moves as a single battle's. A Pokemon on the field grows in the battle too.
+fn give_double_exp(screen: &mut super::battle_screen::Screen, session: &mut Session) {
+    use firered_native_prototype::{battle::Mon, core::Pokemon, engine_items};
+    let owed = std::mem::take(&mut screen.battle.exp_owed);
+    let Session { data, state, .. } = &mut *session;
+    let engine = firered_native_prototype::engine::active().is_some();
+    let team_share = state.rules().exp_share();
+    let runnable = super::battle_screen::runnable_moves(data, &screen.data, screen.modern);
+    let mut taught = false;
+    let mut grown: Vec<(usize, bool)> = Vec::new();
+    for e in owed {
+        // The team as the battle has it now: HP and the rest of what the battle changed.
+        for b in [0usize, 2] {
+            if b < screen.battle.mons.len() {
+                if let Some(p) = state.party.get_mut(screen.battle.party_active[b]) {
+                    screen.battle.mons[b].sync_to_pokemon(p);
+                }
+            }
+        }
+        let Some(kind) = screen.data.species.iter().find(|s| s.name.eq_ignore_ascii_case(&e.species)) else {
+            screen.error = format!("{} is not in the battle data: its experience cannot be given", e.species);
+            continue;
+        };
+        let (yield_exp, ev_yield) = (kind.exp_yield, kind.ev_yield);
+        let calculated = yield_exp * u32::from(e.level) / 7;
+        let standing = |p: &Pokemon| p.species != 0 && p.hp > 0;
+        let held_of = |p: &Pokemon| if engine { engine_items::held_item(data, p.held_item) } else { None };
+        let via_sent_in = state.party.iter().enumerate().filter(|(i, p)| standing(p) && e.sent & (1 << i) != 0).count() as u32;
+        let via_exp_share = if team_share || !engine {
+            0
+        } else {
+            state.party.iter().filter(|p| standing(p) && held_of(p).is_some_and(|h| h.effect == "HOLD_EFFECT_EXP_SHARE")).count() as u32
+        };
+        let (share, share_exp) = engine_items::exp_shares(calculated, via_sent_in, via_exp_share);
+        let mut shared = false;
+        for slot in 0..state.party.len() {
+            if !standing(&state.party[slot]) || state.party[slot].level >= 100 {
+                continue;
+            }
+            let sent_in = e.sent & (1 << slot) != 0;
+            let held = held_of(&state.party[slot]).filter(|h| !(team_share && h.effect == "HOLD_EFFECT_EXP_SHARE"));
+            let holder = share_exp > 0 && held.as_ref().is_some_and(|h| h.effect == "HOLD_EFFECT_EXP_SHARE");
+            let by_team = team_share && !sent_in;
+            if !sent_in && !holder && !by_team {
+                continue;
+            }
+            let traded = state.is_other_trainer(&state.party[slot]);
+            let gain = if by_team {
+                engine_items::team_share_gain(share, held.as_ref(), true, traded, state.party[slot].level)
+            } else {
+                engine_items::exp_gained(share, share_exp, sent_in, held.as_ref(), true, traded)
+            };
+            if gain == 0 {
+                continue;
+            }
+            let name = Mon::from_pokemon(&screen.data, data, &state.party[slot])
+                .map_or_else(|_| super::battle_screen::party_name_of(data, &state.party[slot]), |m| m.name)
+                .to_uppercase();
+            let m = &mut state.party[slot];
+            m.experience += gain;
+            if engine {
+                m.evs = engine_items::gain_evs(m.evs.map(u16::from), ev_yield, held.as_ref()).map(|v| v.min(255) as u8);
+            } else {
+                for i in 0..6 {
+                    m.evs[i] = m.evs[i].saturating_add(ev_yield[i].min(255) as u8);
+                }
+            }
+            if by_team {
+                if !shared {
+                    // MODERN BATTLES' own line, the same as the single battle's (no FireRed id).
+                    screen.battle.say_all([(TEAM_SHARE_LINE.to_string(), None)]);
+                    shared = true;
+                }
+            } else {
+                screen.battle.say(firered_native_prototype::battle::gained_exp_line(&name, gain, traded), Some("STRINGID_PKMNGAINEDEXP"));
+            }
+            let before = m.level;
+            let mut moves = false;
+            if m.recalculate(data).is_ok() {
+                for level in before + 1..=m.level {
+                    screen.battle.show(firered_native_prototype::show::ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() });
+                    screen.battle.say(firered_native_prototype::battle::grew_line(&name, u16::from(level)), Some("STRINGID_PKMNGREWTOLV"));
+                }
+                if m.level > before {
+                    screen.evolve_after.push(slot);
+                }
+                match firered_native_prototype::learn::level_up(data, m, before, |id| runnable.contains(&id)) {
+                    Ok(steps) => {
+                        moves = !steps.is_empty();
+                        let lines = super::battle_screen::learn_lines(data, slot, &name, &steps, &mut screen.learn);
+                        screen.battle.say_all(lines);
+                        taught |= moves;
+                    }
+                    Err(err) => screen.error = err,
+                }
+            }
+            grown.push((slot, moves));
+        }
+    }
+    // A Pokemon on the field that grew takes its new level, stats and experience into the battle (CalculateMonStats on the
+    // battler, as Cmd_getexp's script does), and the moves it learned.
+    for (slot, moves) in grown {
+        for b in [0usize, 2] {
+            if b >= screen.battle.mons.len() || screen.battle.party_active[b] != slot || screen.battle.mons[b].hp == 0 {
+                continue;
+            }
+            if let Ok(fresh) = Mon::from_pokemon(&screen.data, data, &state.party[slot]) {
+                let mon = &mut screen.battle.mons[b];
+                (mon.level, mon.experience, mon.stats, mon.evs) = (fresh.level, fresh.experience, fresh.stats, fresh.evs);
+                mon.hp = state.party[slot].hp;
+                if moves {
+                    mon.moves = fresh.moves;
+                    mon.pp = fresh.pp;
+                }
+            }
+        }
+    }
+    if taught {
+        ask_first(screen, data);
+    }
+}
+
 /// Starts a wild battle with `species_name` at `level` against the party Pokémon in `party_slot`
 /// (step encounters and roaming Pokémon, BL-2866). Same rules as the original encounter path.
 /// The team in a world battle (BL-2861 T4, design section 4.1 and 15, decisions D-39 and D-42). Runs
@@ -921,6 +1276,14 @@ pub(super) fn send_in(
     // A trainer battle takes the team path of a wild one (BL-2951): send-in, switching, shared experience.
     let trainer = matches!(field.waiting, Some(Host::TrainerBattle { .. }));
     if !trainer && !matches!(field.waiting, Some(Host::WildBattle)) {
+        return;
+    }
+    // R-2 D-7: a double battle is served by its own steps (the places, the experience, the replacements).
+    if battle.battle.double {
+        if trainer {
+            double_in_battle(&mut field, &mut battle, &mut session);
+        }
+        say_battle_end(&mut field, &mut battle, &session);
         return;
     }
     if trainer {
@@ -1024,6 +1387,26 @@ pub(super) fn begin_trainer_battle_for_smoke(
             m.hp = 1;
         }
     }
+    Ok(())
+}
+
+/// The battle-flow smoke's double battle (R-2 D-8's pictures): started as the trainerbattle of mode 4 would start it, the left foe on
+/// 1 HP so the first move empties its place.
+pub(super) fn begin_double_battle_for_smoke(
+    trainer: u16,
+    field: &mut Field,
+    simulation: &mut Simulation,
+    session: &mut Session,
+    battle: &mut super::battle_screen::Screen,
+) -> Result<(), String> {
+    field.vm = Some(Vm::start(&field.data, "EventScript_Return")?);
+    field.selected = 0;
+    field.waiting = Some(Host::TrainerBattle { mode: 4, trainer, flags: 0 });
+    field.last_step_cell = Some((simulation.game.map.clone(), simulation.game.position));
+    simulation.game.script_locked = true;
+    start_double_battle(field, battle, session, trainer)?;
+    battle.battle.ground = rule_ground(simulation);
+    battle.battle.mons[1].hp = 1;
     Ok(())
 }
 
@@ -1201,6 +1584,22 @@ fn forced_switch_back(field: &mut Field, battle: &mut firered_native_prototype::
 /// E-1b HEAL BELL and AROMATHERAPY (Cmd_healpartystatus): the party slots the engine cured this turn
 /// (Battle::party_healed, by party index) lose their status in the team, the player's and the trainer's bench; the one
 /// in battle goes back with the battle's own state. Then the record is cleared.
+/// FLAG_SYS_SPECIAL_WILD_BATTLE (include/constants/flags.h 1334: SYS_FLAGS + 0x7): set by a script around the battle of a static
+/// Pokemon (the SNORLAX, the legendary birds) so the map's OnResume script removes it.
+const FLAG_SYS_SPECIAL_WILD_BATTLE: u16 = 0x807;
+
+/// gBattleOutcome for a script's `GetBattleOutcome` (include/constants/battle.h 76-85): B_OUTCOME_WON 1, B_OUTCOME_LOST 2,
+/// B_OUTCOME_RAN 4, B_OUTCOME_CAUGHT 7; 0 while no battle has ended.
+fn battle_outcome(battle: &firered_native_prototype::battle::Battle) -> u16 {
+    match battle.winner {
+        Some(0) if battle.caught => 7,
+        Some(0) => 1,
+        Some(1) => 2,
+        Some(2) => 4,
+        _ => 0,
+    }
+}
+
 fn party_heal_back(field: &mut Field, battle: &mut firered_native_prototype::battle::Battle, state: &mut firered_native_prototype::core::State) {
     let healed = std::mem::take(&mut battle.party_healed);
     for (i, p) in state.party.iter_mut().enumerate() {
@@ -1544,6 +1943,43 @@ pub(super) fn begin_wild_battle(
     session: &mut Session,
     battle: &mut super::battle_screen::Screen,
 ) -> Result<(), String> {
+    begin_wild_battle_as(species_name, level, party_slot, Ghost::None, None, field, simulation, session, battle)
+}
+
+/// CreateMonWithGenderNatureLetter(gEnemyParty, SPECIES_MAROWAK, 30, 31, MON_FEMALE, NATURE_SERIOUS, 0): a personality drawn
+/// again until its nature is SERIOUS (12) and its low byte is below the kind's gender ratio (female), perfect IVs.
+fn marowak_with_scope(session: &mut Session) -> Result<firered_native_prototype::core::Pokemon, String> {
+    let Session { data, state, .. } = &mut *session;
+    let species = data.id("SPECIES_MAROWAK")?;
+    let ratio: u32 = data.species.get(&species).and_then(|s| s.fields.get("genderRatio")).and_then(|r| r.trim().parse().ok()).ok_or("MAROWAK has no gender ratio")?;
+    let personality = loop {
+        let p = state.rng.next32();
+        if p % 25 == 12 && ratio > (p & 0xFF) {
+            break p;
+        }
+    };
+    firered_native_prototype::core::Pokemon::create(data, &mut state.rng, species, 30, 31, Some(personality), firered_native_prototype::core::OtId::Player, state.trainer_id)
+}
+
+/// CheckBagHasItem(ITEM_SILPH_SCOPE, 1).
+pub(super) fn has_silph_scope(session: &Session) -> bool {
+    session.data.ids.get("ITEM_SILPH_SCOPE").is_some_and(|&item| session.state.bag.has(&session.data, item, 1))
+}
+
+/// `begin_wild_battle` for a Pokemon Tower battle (battle_setup.c DoGhostBattle, StartMarowakBattle): `ghost` says which
+/// kind, and `made` is the foe when a script made it (the MAROWAK of the scope's branch), else it is made from the kind's
+/// land rules as any wild one.
+pub(super) fn begin_wild_battle_as(
+    species_name: &str,
+    level: u8,
+    party_slot: usize,
+    ghost: Ghost,
+    made: Option<firered_native_prototype::core::Pokemon>,
+    field: &mut Field,
+    simulation: &mut Simulation,
+    session: &mut Session,
+    battle: &mut super::battle_screen::Screen,
+) -> Result<(), String> {
     battle.follow_rules(session.state.rules().split);
     if !battle
         .data
@@ -1559,12 +1995,10 @@ pub(super) fn begin_wild_battle(
         &session.state.party[party_slot],
     )?;
     let Session { data, state, .. } = &mut *session;
-    let wild = firered_native_prototype::encounter::create_land_mon(
-        data,
-        state,
-        species_name,
-        level,
-    )?;
+    let wild = match made {
+        Some(wild) => wild,
+        None => firered_native_prototype::encounter::create_land_mon(data, state, species_name, level)?,
+    };
     let opponent =
         firered_native_prototype::battle::Mon::from_pokemon(&battle.data, data, &wild)?;
     let catch_rate = data
@@ -1578,8 +2012,13 @@ pub(super) fn begin_wild_battle(
     // games' DIVE BALL asks whether the battle is on water, which a fished one is.
     let mut catch_context = wild_catch_context(data, state, wild.species)?;
     catch_context.on_water = std::mem::take(&mut field.wild_on_water);
-    state.pokedex.set_seen(wild.species, wild.personality)?;
-    state.meet_here(&simulation.game.map, wild.species);
+    // A GHOST is not seen (battle_main.c 2606-2630: BATTLE_TYPE_GHOST); the unveiled one is, and meets nowhere.
+    if ghost != Ghost::Unknown {
+        state.pokedex.set_seen(wild.species, wild.personality)?;
+    }
+    if ghost == Ghost::None {
+        state.meet_here(&simulation.game.map, wild.species);
+    }
     battle.battle = firered_native_prototype::battle::Battle::wild(
         &battle.data,
         player,
@@ -1593,9 +2032,15 @@ pub(super) fn begin_wild_battle(
     battle.battle.set_modern_abilities(state.rules().abilities() && battle.modern);
     battle.battle.set_badges(badge_bits(state));
     battle.battle.set_owner(state.trainer_id, state.player_name());
+    battle.battle.set_ghost(ghost);
     battle.battle.begin()?;
-    battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);
+    battle.opening = if ghost == Ghost::None {
+        super::battle_director::opening_lines(None, &battle.battle.mons[1].name)
+    } else {
+        super::battle_director::ghost_opening_lines(ghost == Ghost::Unveiled)
+    };
     battle.trainer_graphics = None;
+    battle.trainer_graphics2 = None;
     battle.trainer_pic = None;
     battle.active = true;
     battle.integrated = true;
@@ -1665,6 +2110,11 @@ fn first_seeing(actors: &Actors, data: &Data, world: &firered_native_prototype::
                 if state.events.flag_get(0x500 + trainer_id) {
                     continue;
                 }
+                // trainer_see.c CheckTrainer 111-115: a double trainer (the command's mode byte 4) does not see a player
+                // without two usable Pokemon; talking to him still gives his own refusal line.
+                if vm.peek_battle_mode(data) == Some(4) && firered_native_prototype::field::mons_state_to_doubles(&state.party) != 0 {
+                    continue;
+                }
             }
         }
         for d in 1..=actor.object.trainer_sight as i32 {
@@ -1685,9 +2135,9 @@ pub(super) const STORY_END_LINE: &str =
     "This is as far as the story goes for now. It continues in a later version, and the world beyond is yours to walk.";
 
 /// G-4 (ST-8): where the built story ends, a row per stretch, not a line of code: the badge that ends the stretch (1 the
-/// BOULDERBADGE, 2 the CASCADEBADGE, 3 the THUNDERBADGE), the map whose arrival says the line, the game's own flag that remembers it was
-/// said, the line, and whether the stretch is in the game. Only the furthest built row is said, once, in a Story game;
-/// FireRed's own blocked ways do the rest.
+/// BOULDERBADGE, 2 the CASCADEBADGE, 3 the THUNDERBADGE, 4 the RAINBOWBADGE), the map whose arrival says the line, the game's own flag that remembers it was
+/// said, the line, and whether the stretch is in the game. Only the furthest built stretch is said (its rows: a stretch with
+/// two far ends has a row for each, the same badge, a flag each), once a row, in a Story game; FireRed's own blocked ways do the rest.
 pub(super) struct StoryEnd {
     pub badge: u16,
     pub place: &'static str,
@@ -1695,7 +2145,7 @@ pub(super) struct StoryEnd {
     pub line: &'static str,
     pub built: bool,
 }
-pub(super) const STORY_ENDS: [StoryEnd; 3] = [
+pub(super) const STORY_ENDS: [StoryEnd; 5] = [
     // 0.10.0 (S-9, Y-12): the first step onto Route 3, the road on from Pewter City.
     StoryEnd { badge: 1, place: "route3", said: "FLAG_GAME_STORY_END_SAID_BOULDER", line: STORY_END_LINE, built: true },
     // 0.12.0 (G-4): the story plays on to the CASCADEBADGE and Bill's scene (his S.S. TICKET), so the line moves to the first
@@ -1708,12 +2158,45 @@ pub(super) const STORY_ENDS: [StoryEnd; 3] = [
     // after it is not in the game. The other way out, Route 11's east end onto Route 12, is FireRed's own blocked way (the
     // sleeping SNORLAX at its (14, 70), which only the POKe FLUTE of a later stretch wakes), so it needs no line.
     StoryEnd { badge: 3, place: "route9", said: "FLAG_GAME_STORY_END_SAID_THUNDER", line: STORY_END_LINE, built: true },
+    // 0.15.0 (R-11): the CASCADEBADGE's Route 5 row went the same way for the THUNDERBADGE; this stretch (the Pokemon Tower, Lavender Town,
+    // Rock Tunnel, Mr. Fuji and the POKe FLUTE, then the RAINBOWBADGE) is in the game, so Route 9's row is no longer said. The
+    // world of this stretch ends where the two sleeping SNORLAX stood: the first map past each is the next stretch's (the Cycling
+    // Road and the south). Route 12's SNORLAX at (14, 70) blocks the road south to Route 13 (Route 12's `down` connection); Route
+    // 16's at (31, 13) blocks the road west of Celadon City to Route 17 (Route 16's `down` connection, the Cycling Road). Once
+    // the FLUTE has woken a SNORLAX the way is open, so arriving on Route 13 or on Route 17 says the line once (a flag each).
+    // Saffron City's four gates are not here: they refuse in their own words (SAFFRON_GATE_CLOSED) until Saffron is built.
+    StoryEnd { badge: 4, place: "route13", said: "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13", line: STORY_END_LINE, built: true },
+    StoryEnd { badge: 4, place: "route17", said: "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17", line: STORY_END_LINE, built: true },
 ];
+
+/// Saffron City is not built: its four gates (Route 5's south gate, Route 6's north, Route 7's east, Route 8's west) keep the guard's
+/// own refusal ("I'm on guard duty. Gee, I'm thirsty, though! Oh, wait there, the road's closed.") whatever the player holds, and
+/// do not take the TEA. Each row: FireRed's three trigger scripts of the gate (the cells in front of the guard) and the own script
+/// that says the refusal as FireRed's `GuardTrigger` does without the TEA. Set to true when Saffron City is in the game.
+pub(super) const SAFFRON_BUILT: bool = false;
+pub(super) const SAFFRON_GATES: [([&str; 3], &str); 4] = [
+    (["Route5_SouthEntrance_EventScript_GuardTriggerLeft", "Route5_SouthEntrance_EventScript_GuardTriggerMid", "Route5_SouthEntrance_EventScript_GuardTriggerRight"], "OwnScene_Route5Gate_Closed"),
+    (["Route6_NorthEntrance_EventScript_GuardTriggerLeft", "Route6_NorthEntrance_EventScript_GuardTriggerMid", "Route6_NorthEntrance_EventScript_GuardTriggerRight"], "OwnScene_Route6Gate_Closed"),
+    (["Route7_EastEntrance_EventScript_GuardTriggerTop", "Route7_EastEntrance_EventScript_GuardTriggerMid", "Route7_EastEntrance_EventScript_GuardTriggerBottom"], "OwnScene_Route7Gate_Closed"),
+    (["Route8_WestEntrance_EventScript_GuardTriggerTop", "Route8_WestEntrance_EventScript_GuardTriggerMid", "Route8_WestEntrance_EventScript_GuardTriggerBottom"], "OwnScene_Route8Gate_Closed"),
+];
+/// The script to start for `label`: a Saffron gate's trigger gives its refusal while Saffron is not built, any other as it is.
+pub(super) fn saffron_gate_in(label: String, built: bool) -> String {
+    if built {
+        return label;
+    }
+    match SAFFRON_GATES.iter().find(|(triggers, _)| triggers.contains(&label.as_str())) {
+        Some((_, closed)) => (*closed).to_string(),
+        None => label,
+    }
+}
 
 /// The row due on arriving on `map`, from `rows`: the furthest built row only, in a Story game, its badge won, its line
 /// not said before.
 fn story_end_in<'a>(rows: &'a [StoryEnd], map: &str, state: &firered_native_prototype::core::State) -> Option<&'a StoryEnd> {
-    let row = rows.iter().rev().find(|r| r.built)?;
+    // The furthest built stretch: the highest badge among the built rows; its rows (one a far end) are the ones that speak.
+    let furthest = rows.iter().filter(|r| r.built).map(|r| r.badge).max()?;
+    let row = rows.iter().find(|r| r.built && r.badge == furthest && r.place == map)?;
     (map == row.place
         && state.play() == firered_native_prototype::core::Play::Story
         && state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + row.badge - 1)
@@ -1819,6 +2302,10 @@ pub(super) struct FieldMoveFx {
     pub target: firered_native_prototype::Cell,
     pub frames: u32,
     released: bool,
+    /// FLY: the Pokemon stays out and carries RED (escape_scene.rs); `frames` stops at the end of its coming out.
+    pub flying: bool,
+    /// The height in tiles of the Pokemon carrying RED up and away (and down again), None while it stands beside him.
+    pub bird: Option<f32>,
 }
 
 /// Shows what the item storage asks now: a list (the field's list part, with the line FireRed prints under it in the text box), a line
@@ -1921,7 +2408,11 @@ fn item_pc_step(field: &mut Field, simulation: &mut Simulation, session: &mut Se
 impl FieldMoveFx {
     /// The scene's first frame for the Pokemon of party slot `slot` (a kind `species`) working `move_id` on `target`.
     pub(super) fn new(slot: usize, species: u16, move_id: u16, target: firered_native_prototype::Cell) -> Self {
-        Self { slot, species, move_id, target, frames: 0, released: false }
+        Self { slot, species, move_id, target, frames: 0, released: false, flying: false, bird: None }
+    }
+    /// FLY's scene: the same coming out, then the Pokemon stays and takes RED away.
+    pub(super) fn flying(slot: usize, species: u16, move_id: u16, target: firered_native_prototype::Cell) -> Self {
+        Self { flying: true, ..Self::new(slot, species, move_id, target) }
     }
 }
 /// A stand-in for something the game does not have yet: one plain line, read before the script goes on.
@@ -1933,6 +2424,8 @@ fn stand_in(field: &mut Field, simulation: &mut Simulation, line: &str) {
 
 /// FLDEFF_POKECENTER_HEAL (include/constants/field_effects.h).
 const FLDEFF_POKECENTER_HEAL: u16 = 25;
+/// FLDEFF_PHOTO_FLASH (include/constants/field_effects.h): the Game Corner's photo printer.
+const FLDEFF_PHOTO_FLASH: u16 = 69;
 
 /// The field takes the keys that act on it (field_control_avatar.c: input is not processed while a script's context is enabled): no script runs or waits
 /// (a chooser, a naming screen, a shop, a message), no trainer has seen the player, no map is being entered, nothing holds the
@@ -2027,7 +2520,7 @@ pub(super) fn update(
         let lines = top_up_balls(&mut session);
         simulation.game.dialogue = Some((name, lines, 0));
     }
-    let started = if let Some((script, name)) = simulation.game.pending_script.take() {
+    let started = if let Some((script, name)) = simulation.game.pending_script.take().map(|(script, name)| (saffron_gate_in(script, SAFFRON_BUILT), name)) {
         field.before = Some(session.state.clone());
         field.before_game = Some(simulation.game.clone());
         field.before_actors = Some(field.actors.clone());
@@ -2101,24 +2594,52 @@ pub(super) fn update(
     field.fade.tick(frames);
     // The ship's second horn (Task_SSAnneRun) is asked for inside the frames' loop and sounded after it.
     let mut ship_horn = false;
+    let mut lift_bell = false;
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
             ship_horn |= field.departure.tick().horn;
+            // The lift's ride ends with its bell (Task_ElevatorShake: PlaySE(SE_DING_DONG)).
+            if field.elevator_frames == 1 {
+                lift_bell = true;
+            }
+            field.elevator_elapsed = if field.elevator_frames > 1 { field.elevator_elapsed + 1 } else { 0 };
+            field.elevator_frames = field.elevator_frames.saturating_sub(1);
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
             let (selected, hold) = (field.selected, field.hold);
             field.pc.tick();
             field.teleporter.tick();
-            if let Some(fx) = field.fx.as_mut() {
+            let flash_scene = field.flash_use;
+            if let Some(fx) = field.fx.as_mut().filter(|fx| fx.flying) {
+                // FLY: out and standing; the escape scene ends it (escape_scene.rs).
+                fx.frames = (fx.frames + 1).min(firered_native_prototype::field_move::BACK_AT - 1);
+            } else if let Some(fx) = field.fx.as_mut() {
                 fx.frames += 1;
                 if !fx.released && firered_native_prototype::field_move::released(fx.frames) {
-                    // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on.
+                    // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on. (FLASH's own sound is below.)
                     fx.released = true;
-                    sound.sounds.effect("SE_M_CUT");
+                    if !flash_scene {
+                        sound.sounds.effect("SE_M_CUT");
+                    }
                 }
                 if firered_native_prototype::field_move::over(fx.frames) {
                     field.fx = None;
+                }
+            }
+            // FLASH: once the Pokemon has done its move, FldEff_UseFlash: PlaySE(SE_M_REFLECT), FlagSet(FLAG_SYS_FLASH_ACTIVE) and
+            // the script EventScript_FldEffFlash (animateflash 0, setflashlevel 0), which opens the circle.
+            if flash_scene && field.fx.as_ref().map_or(true, |f| f.released) {
+                field.flash_use = false;
+                sound.sounds.effect("SE_M_REFLECT");
+                firered_native_prototype::flash::light(&mut session.state);
+                simulation.game.pending_script = Some(("EventScript_FldEffFlash".into(), String::new()));
+            }
+            // AnimateFlash's task (UpdateFlashLevelEffect), a call a frame.
+            if let Some(o) = field.flash_open.as_mut() {
+                o.tick();
+                if o.done() {
+                    field.flash_open = None;
                 }
             }
             let Field { data, actors, .. } = &mut *field;
@@ -2130,6 +2651,13 @@ pub(super) fn update(
     })();
     if ship_horn {
         sound.sounds.effect_number(firered_native_prototype::ss_anne_scene::SE_SS_ANNE_HORN);
+    }
+    if lift_bell {
+        sound.sounds.effect("SE_DING_DONG");
+    }
+    // PlaySpinSound: each step the spinner floor carries him.
+    if std::mem::take(&mut simulation.game.spun) {
+        sound.sounds.effect("SE_M_RAZOR_WIND2");
     }
     if let Some(Host::WildBattle) = field.waiting.clone() {
         if battle.active {
@@ -2219,7 +2747,28 @@ pub(super) fn update(
         }
         field.waiting = None;
         field.wild_mon = None;
-        simulation.game.script_locked = false;
+        if field.vm.is_some() {
+            // A battle a script started (special StartMarowakBattle, CB2_EndMarowakBattle, battle_setup.c 447-464): a whiteout
+            // ends the script; else VAR_RESULT says whether the player did not win (TRUE: run, or the like), and the script,
+            // still holding the player, goes on with it.
+            let outcome = battle.battle.winner;
+            field.battle_outcome = battle_outcome(&battle.battle);
+            // The map's OnResume script (Route12_OnResume, Route16_OnResume: battle-return, field_control and the static Pokemon's maps
+            // all the same): with FLAG_SYS_SPECIAL_WILD_BATTLE set it takes the object the player talked to out of the map
+            // (`removeobject VAR_LAST_TALKED`), which also sets that object's own hide flag. A whiteout leaves the map instead.
+            if outcome != Some(1) && session.state.events.flag_get(FLAG_SYS_SPECIAL_WILD_BATTLE) {
+                let last = field.selected;
+                field.actors.remove(last, &mut session.state);
+            }
+            if outcome == Some(1) {
+                field.stop();
+                simulation.game.script_locked = false;
+            } else if let Err(e) = session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, u16::from(outcome != Some(0))) {
+                session.error = format!("The battle's answer was not kept: {e}");
+            }
+        } else {
+            simulation.game.script_locked = false;
+        }
     }
     let cur_cell = (simulation.game.map.clone(), simulation.game.position);
     if simulation.game.motion.is_none() && field.last_step_cell.as_ref() != Some(&cur_cell) {
@@ -2369,11 +2918,14 @@ pub(super) fn update(
                 let Some((species_name, level)) = selected else {
                     return Ok(());
                 };
-                // Tower ghosts and Safari battles need their own battle initialization.
-                if tower || session.state.events.flag_get(0x800) {
-                    return Err("Tower ghost/Safari battle initialization is not ported".into());
+                // The Safari battle needs its own battle initialization.
+                if session.state.events.flag_get(0x800) {
+                    return Err("Safari battle initialization is not ported".into());
                 }
-                begin_wild_battle(&species_name, level, party_slot, &mut field, &mut simulation, &mut session, &mut battle)?;
+                // StartWildBattle (battle_setup.c 222-248): in the Pokemon Tower without the SILPH SCOPE the wild Pokemon is a
+                // GHOST; with it, it is an ordinary one.
+                let ghost = if tower && !has_silph_scope(&session) { Ghost::Unknown } else { Ghost::None };
+                begin_wild_battle_as(&species_name, level, party_slot, ghost, None, &mut field, &mut simulation, &mut session, &mut battle)?;
                 Ok(())
             })();
             if let Err(e) = step_result {
@@ -2448,7 +3000,7 @@ pub(super) fn update(
                     flags,
                 } => {
                     if battle.active {
-                        if replay.active {
+                        if replay.active && !battle.battle.double {
                             let screen = &mut *battle;
                             while screen.battle.winner.is_none() {
                                 let _ = screen.battle.play(&screen.data, 0);
@@ -2467,12 +3019,22 @@ pub(super) fn update(
                             .rng
                             .calls
                             .wrapping_add(u64::from(battle.battle.rng.calls));
-                        let pmon = session
-                            .state
-                            .party
-                            .get_mut(field.trainer_party_slot)
-                            .ok_or("Trainer battle party slot disappeared")?;
-                        battle.battle.mons[0].sync_to_pokemon(pmon);
+                        if battle.battle.double {
+                            // Both of the player's places go back to their team entries (the one that came in for a fallen place
+                            // is in the place's slot; the fallen one went back when it was replaced).
+                            for b in [0usize, 2] {
+                                let slot = battle.battle.party_active[b];
+                                let pmon = session.state.party.get_mut(slot).ok_or("Trainer battle party slot disappeared")?;
+                                battle.battle.mons[b].sync_to_pokemon(pmon);
+                            }
+                        } else {
+                            let pmon = session
+                                .state
+                                .party
+                                .get_mut(field.trainer_party_slot)
+                                .ok_or("Trainer battle party slot disappeared")?;
+                            battle.battle.mons[0].sync_to_pokemon(pmon);
+                        }
                         if winner == 0 {
                             let base = session.data.trainer(trainer).map_or(0, |t| t.prize());
                             // gBattleStruct->moneyMultiplier: an AMULET COIN that came in at any point, either side.
@@ -2544,7 +3106,7 @@ pub(super) fn update(
                 }
                 // A field move's scene: the script (`waitstate`, `waitfieldeffect`) goes on when the effect is released.
                 Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
-                    if field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                    if field.town_map != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                         return Ok(());
                     }
                 }
@@ -2557,6 +3119,12 @@ pub(super) fn update(
                 // `fadeoutbgm`: until the song is paused or stopped (scrcmd.c IsBGMPausedOrStopped).
                 Host::WaitMusicPause => {
                     if !script_music.paused_or_stopped() {
+                        return Ok(());
+                    }
+                }
+                // `animateflash`: until the circle has grown (Task_WaitForFlashUpdate: ScriptContext_Enable).
+                Host::AnimateFlash(_) => {
+                    if field.flash_open.is_some() {
                         return Ok(());
                     }
                 }
@@ -2598,6 +3166,12 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
+                // The lift is riding (special AnimateElevator, then waitstate).
+                Host::Special { ref name, .. } if name == "AnimateElevator" => {
+                    if field.elevator_frames > 0 {
+                        return Ok(());
+                    }
+                }
                 Host::Pokemart(_) => {
                     if shop.shop.open {
                         return Ok(());
@@ -2605,6 +3179,11 @@ pub(super) fn update(
                 }
                 Host::Lock(all) => {
                     if !all && field.actors.stepping(field.selected) {
+                        return Ok(());
+                    }
+                }
+                Host::PlaySlotMachine(_) => {
+                    if field.slots.is_some() {
                         return Ok(());
                     }
                 }
@@ -2773,6 +3352,8 @@ pub(super) fn update(
                                 target: simulation.game.position.offset(simulation.game.facing),
                                 frames: 0,
                                 released: false,
+                                flying: false,
+                                bird: None,
                             });
                         }
                     }
@@ -2781,6 +3362,11 @@ pub(super) fn update(
                             field.waiting = Some(Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE));
                             return Ok(());
                         }
+                    }
+                    // FldEff_PhotoFlash (field_effect.c 4028): the screen is white at once and fades back (BlendPalettes, then a fade from
+                    // white); the photo printer's script waits with its own `delay 60`.
+                    Host::DoFieldEffect(FLDEFF_PHOTO_FLASH) => {
+                        field.fade.start(2, -1);
                     }
                     Host::DoFieldEffect(_) | Host::WaitFieldEffect(_) => {}
                     Host::Message(address) => {
@@ -2865,6 +3451,13 @@ pub(super) fn update(
                     }
                     Host::HideMonPic => field.mon_pic = None,
                     Host::MoneyBox(shown) => field.money_box = shown,
+                    Host::CoinsBox(shown) => field.coins_box = shown,
+                    // The slot machine: played on its own screen (slot_screen.rs) until the player leaves it.
+                    Host::PlaySlotMachine(machine) => {
+                        field.slots = Some(firered_native_prototype::slots::Game::new(usize::from(machine)));
+                        field.waiting = Some(Host::PlaySlotMachine(machine));
+                        return Ok(());
+                    }
                     Host::SetMetatile { x, y, metatile, impassable } => {
                         let here = simulation.game.map.clone();
                         if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
@@ -2893,10 +3486,18 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WaitState => {
-                        if field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                        if field.town_map != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                             field.waiting = Some(Host::WaitState);
                             return Ok(());
                         }
+                    }
+                    // scrcmd.c ScrCmd_animateflash: AnimateFlash(level) from the level the map itself is at (the flag FldEff_UseFlash set
+                    // does not change the level until setflashlevel), then ScriptContext_Stop until the circle has grown.
+                    Host::AnimateFlash(to) => {
+                        let from = firered_native_prototype::flash::default_level(simulation.world.map(&simulation.game.map).requires_flash, false);
+                        field.flash_open = Some(firered_native_prototype::flash::Opening::animate(from, to));
+                        field.waiting = Some(Host::AnimateFlash(to));
+                        return Ok(());
                     }
                     Host::PlayerXy { x, y } => {
                         let at = simulation.game.position;
@@ -2938,7 +3539,7 @@ pub(super) fn update(
                                 actors, actor_data, ..
                             } = &mut *field;
                             // A script's warp is a map load as any other, also onto the map it started on (LoadMapFromWarp).
-                            begin_map_load(&mut session, &target_map);
+                            begin_map_load(&mut session, &simulation.world, &target_map);
                             actors.send_home(&mut simulation.world);
                             actors.load(
                                 actor_data,
@@ -2967,7 +3568,12 @@ pub(super) fn update(
                         trainer,
                         flags,
                     } => {
-                        start_trainer_battle(&mut field, &mut battle, &mut session, trainer)?;
+                        // Mode 4 is a double battle (trainerbattle_double, R-2 C-6): two places a side.
+                        if mode == 4 {
+                            start_double_battle(&mut field, &mut battle, &mut session, trainer)?;
+                        } else {
+                            start_trainer_battle(&mut field, &mut battle, &mut session, trainer)?;
+                        }
                         battle.battle.ground = rule_ground(&simulation);
                         field.waiting = Some(Host::TrainerBattle {
                             mode,
@@ -2977,7 +3583,29 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WildBattle => return Ok(()),
+                    // dowildbattle (scrcmd.c 1945-1950, battle_setup.c 310-318): the Pokemon `setwildbattle` made (CreateScriptedWildMon,
+                    // pokemon.c: random IVs, the player as its trainer, the held item as written) is fought with the first able Pokemon
+                    // of the team; the script goes on when the battle is over, the outcome kept for `GetBattleOutcome`.
+                    Host::DoWildBattle => {
+                        let (species, level, item) = field.vm.as_ref().and_then(|vm| vm.wild).ok_or("dowildbattle with no setwildbattle before it")?;
+                        let slot = session.state.party.iter().position(|p| p.hp > 0).ok_or("No able Pokemon for the battle")?;
+                        let name = session.data.species_label(species);
+                        let mut made = {
+                            let Session { data, state, .. } = &mut *session;
+                            firered_native_prototype::core::Pokemon::create(data, &mut state.rng, species, level, 32, None, firered_native_prototype::core::OtId::Player, state.trainer_id)?
+                        };
+                        if item != 0 {
+                            made.held_item = item;
+                        }
+                        begin_wild_battle_as(&name, level, slot, Ghost::None, Some(made), &mut field, &mut simulation, &mut session, &mut battle)?;
+                        return Ok(());
+                    }
                     Host::OldManLesson => return Ok(()),
+                    // setdynamicwarp: where the lift's doors lead now (the map by FireRed's group and number, as `warp` has it).
+                    Host::DynamicWarp { map: number, x, y } => {
+                        let target_map = field.actor_data.map_id(number)?.to_string();
+                        simulation.game.dynamic_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
+                    }
                     Host::Special { name, destination } => match name.as_str() {
                         // The PC (pc.inc, B-17): the list of PCs the flags give, the storage (the boxes, the script waits for them),
                         // and the screen coming on and going off.
@@ -3018,6 +3646,24 @@ pub(super) fn update(
                             let player = simulation.game.position.0;
                             let boat = field.actors.actors.iter().find(|a| a.object.local_id == 1).map_or(player, |a| a.at.0);
                             field.departure.start(firered_native_prototype::ss_anne_scene::boat_screen_x(boat, player));
+                            field.waiting = Some(Host::Special { name, destination });
+                            return Ok(());
+                        }
+                        // The lifts (lift.rs): the floor the doors lead to is the game's dynamic warp.
+                        "GetElevatorFloor" | "InitElevatorFloorSelectMenuPos" => {
+                            let map = simulation.game.dynamic_warp.as_ref().map(|(m, _)| m.as_str());
+                            firered_native_prototype::lift::special(&name, destination, map, &mut session.state)?;
+                        }
+                        // The current-floor window (field_hud draws it while `lift_floor` is set): "Now on:" and the floor VAR_0x8005 names.
+                        "DrawElevatorCurrentFloorWindow" => {
+                            field.lift_floor = Some(firered_native_prototype::lift::floor_name(session.state.events.var_get(0x8005)?));
+                        }
+                        "CloseElevatorCurrentFloorWindow" => field.lift_floor = None,
+                        "AnimateElevator" => {
+                            let (from, to) = (session.state.events.var_get(0x8005)?, session.state.events.var_get(0x8006)?);
+                            field.elevator_frames = firered_native_prototype::lift::ride_frames(from, to);
+                            field.elevator_elapsed = 0;
+                            sound.sounds.effect("SE_ELEVATOR");
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }
@@ -3247,6 +3893,27 @@ pub(super) fn update(
                                 Err(e) => eprintln!("[scripted-battle] not started: {e}"),
                             }
                         }
+                        // StartMarowakBattle (battle_setup.c 316-337): the Pokemon Tower's 6F ghost, a battle the script waits for
+                        // (waitstate), its outcome left in VAR_RESULT by the end of the battle (CB2_EndMarowakBattle).
+                        "StartMarowakBattle" => {
+                            let slot = session.state.party.iter().position(|p| p.hp > 0).ok_or("No able Pokemon for the MAROWAK battle")?;
+                            let level = field.vm.as_ref().and_then(|vm| vm.wild).map_or(30, |(_, level, _)| level);
+                            let (ghost, made) = if has_silph_scope(&session) {
+                                (Ghost::Unveiled, Some(marowak_with_scope(&mut session)?))
+                            } else {
+                                (Ghost::Unknown, None)
+                            };
+                            begin_wild_battle_as("MAROWAK", level, slot, ghost, made, &mut field, &mut simulation, &mut session, &mut battle)?;
+                            return Ok(());
+                        }
+                        // ShowTownMap (field_specials.c 182-186): the wall map's screen; the script's `waitstate` holds until it is closed.
+                        "ShowTownMap" => {
+                            field.town_map = 1;
+                        }
+                        // GetBattleOutcome (field_specials.c 153-156): gBattleOutcome of the battle that just ended.
+                        "GetBattleOutcome" => {
+                            session.state.events.var_set(destination.unwrap_or(0x800d), field.battle_outcome)?;
+                        }
                         // BufferMonNickname (field_specials.c:1671): slot 0x8004's name into the first string.
                         "BufferMonNickname" => {
                             let slot = usize::from(session.state.events.var_get(0x8004)?);
@@ -3308,8 +3975,61 @@ pub(super) fn update(
                         // the Pokemon, or its own name stays: team_screen). The question after a catch is another piece.
                         "ChangePokemonNickname" => {
                             let slot = usize::from(session.state.events.var_get(0x8004)?);
-                            if session.state.party.get(slot).is_some() {
+                            if let Some(mon) = session.state.party.get(slot) {
+                                // The name before the naming screen goes in the third string (GetMonData NICKNAME into gStringVar3), for
+                                // NameRaterWasNicknameChanged to compare with.
+                                let before = mon_name(&session.data, mon);
+                                if let Some(vm) = field.vm.as_mut() {
+                                    vm.strings[2] = before;
+                                }
                                 team.open_for_nickname(slot);
+                                return Ok(());
+                            }
+                        }
+                        // NameRaterWasNicknameChanged (field_specials.c 1619): whether slot 0x8004's name is no longer the one
+                        // ChangePokemonNickname kept in the third string.
+                        "NameRaterWasNicknameChanged" => {
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            let now = session.state.party.get(slot).map(|m| mon_name(&session.data, m)).unwrap_or_default();
+                            let before = field.vm.as_ref().map(|vm| vm.strings[2].clone()).unwrap_or_default();
+                            session.state.events.var_set(destination.unwrap_or(0x800d), u16::from(before != now))?;
+                        }
+                        // UpdateTrainerCardPhotoIcons (field_specials.c 1710): the kinds of the team's six places (none where there is no
+                        // Pokemon; Unown's letters are not in this game) in the trainer card's six icon variables, and VAR_0x8004, the
+                        // print's tint, in the seventh. The game has no trainer card page that draws them yet.
+                        "UpdateTrainerCardPhotoIcons" => {
+                            for place in 0..6u16 {
+                                let species = session.state.party.get(usize::from(place)).map_or(0, |m| m.species);
+                                session.state.events.var_set(0x4043 + place, species)?;
+                            }
+                            let tint = session.state.events.var_get(0x8004)?;
+                            session.state.events.var_set(0x4042, tint)?;
+                        }
+                        // ShowDiploma (field_specials.c 90, diploma.c): the document's words (strings.c 963-967) in the box; its picture is not
+                        // drawn. Reached only with the Kanto POKEDEX complete (the Condominiums' designer).
+                        "ShowDiploma" => {
+                            let kind = if session.state.national_pokedex_enabled() { "NATIONAL" } else { "KANTO" };
+                            let pages = vec![
+                                format!("PLAYER: {}", session.state.player_name()),
+                                format!("This document is issued in\nrecognition of your magnificent\nachievement - the completion of\nthe {kind} POK\u{e9}DEX."),
+                                "GAME FREAK".to_string(),
+                            ];
+                            simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            field.message_ack = false;
+                            field.waiting = Some(Host::WaitButton);
+                            return Ok(());
+                        }
+                        // ChooseMonForMoveTutor (party_menu.c 5793): the team opens to teach the move of tutor number VAR_0x8005
+                        // ("Teach which POKéMON?", item_flow.rs); VAR_RESULT is FALSE until a move is learned, and the script goes on
+                        // when the screen closes. The Sevii tutors (15 to 17) choose a slot of their own: not in this game's maps.
+                        "ChooseMonForMoveTutor" => {
+                            let tutor = usize::from(session.state.events.var_get(0x8005)?);
+                            session.state.events.var_set(0x800d, 0)?;
+                            if tutor >= session.data.tutor_moves.len() {
+                                return Err(format!("Move tutor {tutor} is not in this game"));
+                            }
+                            if !session.state.party.is_empty() {
+                                team.open_for_tutor(tutor);
                                 return Ok(());
                             }
                         }
@@ -3317,7 +4037,10 @@ pub(super) fn update(
                             let (trainer, mode) = field.vm.as_ref().map_or((0, 0), |vm| (vm.battle_trainer, vm.battle_mode));
                             field.start_encounter_music(&session.data, trainer, mode);
                         }
+                        // The trainer's walk to the player (trainer_see.c): the one talked to stands beside him already,
+                        // and one who saw him has walked up (field_screen's sighting).
                         "NullFieldSpecial"
+                        | "SetUpTrainerMovement"
                         | "ShowTrainerIntroSpeech"
                         | "SetFlavorTextFlagFromSpecialVars"
                         | "QuestLog_CutRecording"
@@ -4301,8 +5024,12 @@ pub(super) fn warp_to(_field: &mut Field, _session: &mut Session, simulation: &m
     Ok(())
 }
 
-fn begin_map_load(session: &mut Session, map: &str) {
+fn begin_map_load(session: &mut Session, world: &firered_native_prototype::World, map: &str) {
     session.state.map_loaded();
+    // LoadMapFromWarp: a warp into an outdoor map puts FLASH's light out (flash.rs).
+    if let Some(m) = world.maps.iter().find(|m| m.id == map) {
+        firered_native_prototype::flash::arrived(m, &mut session.state);
+    }
     firered_native_prototype::actors::forget_templates(&mut session.actors, map);
 }
 
@@ -4435,36 +5162,47 @@ mod map_load_tests {
 mod trainer_battle_tests {
     use super::*;
 
-    /// S-9 (Y-12), moved by G-4 and again by T-8: the end-for-now line is due on Route 9 in a Story game with the THUNDERBADGE, once;
-    /// not before the badge, not elsewhere (not on Route 3 with the BOULDERBADGE, not on Route 5 with the CASCADEBADGE, not in
-    /// Bill's cottage), not in Free play.
+    /// S-9 (Y-12), moved by G-4, T-8 and R-11: the end-for-now line is due on Route 13 and on Route 17 (the first maps past the two
+    /// sleeping SNORLAX) in a Story game with the RAINBOWBADGE, once on each; not before the badge, not elsewhere (not on Route 3, 5 or
+    /// 9 with the earlier badges, not on Route 12 or 16 where the SNORLAX sleep, not in Bill's cottage), not in Free play.
     #[test]
     fn the_story_says_where_it_ends_for_now_once() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
         let st = &mut session.state;
-        let said = firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_THUNDER");
-        assert!(story_ends_here("route9", st).is_none(), "not before the badge");
-        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
-        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
-        assert!(story_ends_here("route3", st).is_none(), "not on Route 3 any more");
-        assert!(story_ends_here("route5", st).is_none(), "nor on Route 5 any more");
-        assert!(story_ends_here("route9", st).is_none(), "not before the THUNDERBADGE");
-        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 2);
-        assert!(story_ends_here("route9", st).is_some(), "today's end: Route 9");
-        assert!(story_ends_here("route5", st).is_none(), "Route 5 says nothing once the THUNDERBADGE's stretch is in");
-        assert!(story_ends_here("route12", st).is_none(), "Route 12 is FireRed's own blocked way: no line");
-        assert!(story_ends_here("route25_sea_cottage", st).is_none(), "not said in the cottage");
-        st.events.flag_set(said);
-        assert!(story_ends_here("route9", st).is_none(), "once");
+        let (said13, said17) = (firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13"), firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17"));
+        for far in ["route13", "route17"] {
+            assert!(story_ends_here(far, st).is_none(), "{far}: not before the badge");
+        }
+        for n in 0..3 {
+            st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + n);
+        }
+        for old in ["route3", "route5", "route9"] {
+            assert!(story_ends_here(old, st).is_none(), "{old} says nothing once the RAINBOWBADGE's stretch is in");
+        }
+        for far in ["route13", "route17"] {
+            assert!(story_ends_here(far, st).is_none(), "{far}: not before the RAINBOWBADGE");
+        }
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 3);
+        for old in ["route3", "route5", "route9", "route12", "route16", "route25_sea_cottage"] {
+            assert!(story_ends_here(old, st).is_none(), "{old}: no line");
+        }
+        assert_eq!(story_ends_here("route13", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13"), "today's end: Route 13");
+        assert_eq!(story_ends_here("route17", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17"), "and Route 17");
+        st.events.flag_set(said13);
+        assert!(story_ends_here("route13", st).is_none(), "once on Route 13");
+        assert!(story_ends_here("route17", st).is_some(), "Route 17 has its own flag");
+        st.events.flag_set(said17);
+        assert!(story_ends_here("route17", st).is_none(), "once on Route 17");
         st.play = Some(firered_native_prototype::core::Play::Free);
-        st.events.flag_clear(said);
-        assert!(story_ends_here("route9", st).is_none(), "not in Free play");
+        st.events.flag_clear(said13);
+        assert!(story_ends_here("route13", st).is_none(), "not in Free play");
     }
 
-    /// G-4: the story's end is the table's furthest built row. With the THUNDERBADGE's stretch built, Route 3 and Route 5 say
-    /// nothing any more and Route 9 says the line after the third badge, once; every row's flag is the game's own.
+    /// G-4: the story's end is the table's furthest built stretch. With the RAINBOWBADGE's stretch built, Route 3, Route 5 and Route 9 say
+    /// nothing any more and Routes 13 and 17 say the line after the fourth badge, once each; with it not built, before the badge's
+    /// stretch is in the game, the old row (Route 9, the THUNDERBADGE) stands; every row's flag is the game's own.
     #[test]
     fn only_the_furthest_built_stretch_says_where_the_story_ends() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
@@ -4472,38 +5210,132 @@ mod trainer_battle_tests {
             assert!(world.maps.iter().any(|m| m.id == row.place), "{} is in the world", row.place);
             let _ = firered_native_prototype::game_flags::id(row.said);
         }
-        // The built rows are the table's first ones, so exactly one is the furthest built; today it is the THUNDERBADGE's
-        // row, Route 9 (the first map east of Cerulean City, past the stretch's way on).
+        // The built rows are the table's first ones, so the furthest stretch is the last badge's: today the RAINBOWBADGE's, with its two
+        // far ends (Route 13 past the Route 12 SNORLAX, Route 17 past the Route 16 SNORLAX).
         let built = STORY_ENDS.iter().take_while(|r| r.built).count();
         assert!(STORY_ENDS[built..].iter().all(|r| !r.built), "no built row after one that is not");
-        assert_eq!(STORY_ENDS.iter().rev().find(|r| r.built).map(|r| r.place), Some("route9"), "today's end: Route 9");
-        // With every row built the furthest one speaks; with the THUNDERBADGE's stretch not built (the CASCADEBADGE's row last) Route 5 does.
-        let both = [
+        let last = STORY_ENDS.iter().filter(|r| r.built).map(|r| r.badge).max();
+        assert_eq!(last, Some(4), "today's end: the RAINBOWBADGE's stretch");
+        let mut ends: Vec<&str> = STORY_ENDS.iter().filter(|r| r.built && Some(r.badge) == last).map(|r| r.place).collect();
+        ends.sort();
+        assert_eq!(ends, ["route13", "route17"]);
+        let all = STORY_ENDS.each_ref().map(|r| StoryEnd { built: true, ..*r });
+        // The THUNDERBADGE's stretch last (the RAINBOWBADGE's two rows not built): Route 9 says it, 0.13.0's end.
+        let without_rainbow = [
             StoryEnd { built: true, ..STORY_ENDS[0] },
             StoryEnd { built: true, ..STORY_ENDS[1] },
             StoryEnd { built: true, ..STORY_ENDS[2] },
+            StoryEnd { built: false, ..STORY_ENDS[3] },
+            StoryEnd { built: false, ..STORY_ENDS[4] },
         ];
+        // And the CASCADEBADGE's last: Route 5, 0.12.0's.
         let without_thunder = [
             StoryEnd { built: true, ..STORY_ENDS[0] },
             StoryEnd { built: true, ..STORY_ENDS[1] },
             StoryEnd { built: false, ..STORY_ENDS[2] },
+            StoryEnd { built: false, ..STORY_ENDS[3] },
+            StoryEnd { built: false, ..STORY_ENDS[4] },
         ];
-        assert_eq!(both.iter().rev().find(|r| r.built).map(|r| r.place), Some("route9"));
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
         let st = &mut session.state;
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
-        assert!(story_end_in(&both, "route3", st).is_none(), "Route 3's row is no longer said");
-        assert!(story_end_in(&both, "route5", st).is_none(), "not before the CASCADEBADGE");
+        assert!(story_end_in(&all, "route3", st).is_none(), "Route 3's row is no longer said");
+        assert!(story_end_in(&all, "route5", st).is_none(), "not before the CASCADEBADGE");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
-        assert!(story_end_in(&both, "route25_sea_cottage", st).is_none(), "not said in the cottage");
-        assert!(story_end_in(&both, "route5", st).is_none(), "Route 5's row is no longer said once the THUNDERBADGE's is built");
+        assert!(story_end_in(&all, "route25_sea_cottage", st).is_none(), "not said in the cottage");
+        assert!(story_end_in(&all, "route5", st).is_none(), "Route 5's row is no longer said once the later stretches are built");
         assert_eq!(story_end_in(&without_thunder, "route5", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_CASCADE"), "0.12.0's end, while the stretch is not built");
-        assert!(story_end_in(&both, "route9", st).is_none(), "not before the THUNDERBADGE");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 2);
-        assert_eq!(story_end_in(&both, "route9", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_THUNDER"));
-        st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_THUNDER"));
-        assert!(story_end_in(&both, "route9", st).is_none(), "once");
+        assert!(story_end_in(&all, "route9", st).is_none(), "Route 9's row is no longer said once the RAINBOWBADGE's stretch is built");
+        assert_eq!(story_end_in(&without_rainbow, "route9", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_THUNDER"), "0.13.0's end: the old row stands while the stretch is not built");
+        assert!(story_end_in(&without_rainbow, "route13", st).is_none(), "Route 13 says nothing while the stretch is not built");
+        assert!(story_end_in(&all, "route13", st).is_none(), "not before the RAINBOWBADGE");
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 3);
+        assert_eq!(story_end_in(&all, "route13", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13"));
+        assert_eq!(story_end_in(&all, "route17", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17"));
+        assert!(story_end_in(&without_rainbow, "route13", st).is_none(), "an unbuilt row says nothing");
+        st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13"));
+        assert!(story_end_in(&all, "route13", st).is_none(), "once");
+    }
+
+    /// R-11, the Saffron gates: while Saffron City is not built, a trigger of each of the four gates gives the guard's own refusal and
+    /// any other script is left as it is (the table names FireRed's scripts, and the own script each gives).
+    #[test]
+    fn a_saffron_gate_gives_its_refusal_until_saffron_is_built() {
+        let scripts = firered_native_prototype::field::Data::source();
+        for (triggers, closed) in &SAFFRON_GATES {
+            assert!(scripts.labels.contains_key(*closed), "{closed} is an own script");
+            for t in triggers {
+                assert!(scripts.labels.contains_key(*t), "{t} is one of FireRed's");
+                assert_eq!(saffron_gate_in((*t).to_string(), false), *closed, "{t}");
+                assert_eq!(saffron_gate_in((*t).to_string(), true), *t, "{t}: Saffron built, FireRed's own");
+            }
+        }
+        assert_eq!(saffron_gate_in("Route5_SouthEntrance_EventScript_Guard".to_string(), false), "Route5_SouthEntrance_EventScript_Guard", "the guard's talk is FireRed's");
+        assert!(!SAFFRON_BUILT);
+    }
+
+    /// R-2 D-2 (C-1 to C-6): the Twins of Route 8 are double trainers (trainerbattle mode 4). With one usable Pokemon,
+    /// standing in a twin's sight starts nothing (trainer_see.c CheckTrainer) and talking shows her own "not enough"
+    /// line, no battle (EventScript_NotEnoughMonsForDoubleBattle); with two usable the script reaches the battle command
+    /// in mode 4.
+    #[test]
+    fn twins_refuse_with_one_able_pokemon() {
+        use firered_native_prototype::core::{OtId, Pokemon};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route8");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0);
+        field.actors.load(&field.actor_data, "route8", &session.state, &[]).unwrap();
+        let core = firered_native_prototype::core::Data::source();
+        let mut mon = |hp: u16| {
+            let mut m = Pokemon::create(&core, &mut session.state.rng, 4, 40, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+            m.hp = hp;
+            m
+        };
+        let (able, fainted) = (mon(30), mon(0));
+        for (script, intro, not_enough, trainer) in [
+            ("Route8_EventScript_Anne", "Route8_Text_AnneIntro", "Route8_Text_AnneNotEnoughMons", 484u16),
+            ("Route8_EventScript_Eli", "Route8_Text_EliIntro", "Route8_Text_EliNotEnoughMons", 484u16),
+        ] {
+            let (i, at, facing) = field
+                .actors
+                .actors
+                .iter()
+                .enumerate()
+                .find(|(_, a)| a.object.script == script)
+                .map(|(i, a)| (i, a.at, a.facing))
+                .expect("the twin stands on Route 8");
+            let player = firered_native_prototype::Cell(at.0 + facing.0, at.1 + facing.1);
+            // (party, whether the twin sees the player, the lines shown when talked to, the battle started)
+            let cases: [(Vec<Pokemon>, bool); 3] = [(vec![able.clone()], false), (vec![able.clone(), fainted.clone()], false), (vec![able.clone(), able.clone()], true)];
+            for (party, sees) in cases {
+                session.state.party = party.clone();
+                let seen = first_seeing(&field.actors, &field.data, &world, "route8", player, &session.state).map(|x| x.0);
+                assert_eq!(seen, sees.then_some(i), "{script} with {} Pokemon, {} usable", party.len(), party.iter().filter(|p| p.hp != 0).count());
+                let mut vm = Vm::start(&field.data, script).unwrap();
+                let (mut shown, mut battle) = (vec![], None);
+                for _ in 0..96 {
+                    match vm.run(&field.data, &core, &mut session.state, 32).unwrap() {
+                        Step::Host(Host::Message(a)) => shown.push(a),
+                        Step::Host(Host::TrainerBattle { mode, trainer, .. }) => {
+                            battle = Some((mode, trainer));
+                            break;
+                        }
+                        Step::End => break,
+                        _ => {}
+                    }
+                }
+                if sees {
+                    assert_eq!(battle, Some((4, trainer)), "{script}: two usable Pokemon reach the double battle");
+                    assert_eq!(shown, [field.data.label(intro).unwrap()], "{script}: her intro");
+                } else {
+                    assert_eq!(battle, None, "{script}: no battle");
+                    assert_eq!(shown, [field.data.label(not_enough).unwrap()], "{script}: her own refusal line, nothing else");
+                }
+            }
+        }
     }
 
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
@@ -4553,6 +5385,113 @@ mod trainer_battle_tests {
         let walk = 16 * (sight - 1);
         assert!((60 + walk..=63 + walk).contains(&frames), "{frames} frames: 60 for the mark, {walk} for the walk (16 a tile), and the hand-overs");
     }
+    /// R-2 D-6 (B-11): the Route 8 Twins' own two (trainer 484, built as the field builds them) decide in a double battle
+    /// as the decomp draws. For each foe battler, from the generator's state as it stands: the four `simulatedRNG` draws,
+    /// then ONE target draw `Random() & BIT_FLANK` (flipped when that place is absent; battle_ai_script_commands.c 302-324),
+    /// the four moves scored against that target by the same scripts a single battle runs, then the one tie-break draw
+    /// `Random() % numOfBestMoves` (408, with the duplicate a better later move leaves in the list), and the aim
+    /// (battle_controller_opponent.c 1376-1384). One draw more than a single battle's decision makes, and none in a single.
+    #[test]
+    fn twins_ai_picks_a_target_then_a_move() {
+        use firered_native_prototype::battle::{choose_in, Battle, DoubleAction, Mon};
+        let core = firered_native_prototype::core::Data::source();
+        let rules = firered_native_prototype::battle::Data::source();
+        let (_, twins) = trainer_foes(&rules, &core, 484).unwrap();
+        let twins: Vec<Mon> = twins.into_iter().collect();
+        assert_eq!(twins.len(), 2, "ELI and ANNE share one party of two");
+        let player = |name: &str| {
+            let index = rules.species.iter().position(|s| s.name.eq_ignore_ascii_case(name)).unwrap();
+            let mut m = Mon::create_at_level(&rules, index, 22, [31; 6], [0; 6], 0).unwrap();
+            m.moves = vec!["MOVE_TACKLE".into()];
+            m.pp = vec![35];
+            m
+        };
+        let mut aims = std::collections::BTreeSet::new();
+        let mut targets = [0usize; 4];
+        for left_gone in [false, true] {
+            let mut b = Battle::from_double(&rules, vec![player("Pidgey"), player("Pikachu")], twins.clone(), 0x0D6).unwrap();
+            if left_gone {
+                // The player's left place is empty (gAbsentBattlerFlags): the target draw is still made and flips to the right.
+                b.mons[0].hp = 0;
+                b.absent[0] = true;
+            }
+            for round in 0..40 {
+                for foe in [1usize, 3] {
+                    let start = b.rng;
+                    // The decomp's draws, read off the generator.
+                    let mut walk = start;
+                    let simulated: [u16; 4] = std::array::from_fn(|_| 100 - walk.next() % 16);
+                    let mut target = usize::from(walk.next() & 2);
+                    if b.absent[target] {
+                        target ^= 2;
+                    }
+                    // The same scripts against that target in a single battle's call: its first four draws are the same.
+                    let mut single = start;
+                    let want = choose_in(&rules, &b.mons[foe], &b.mons[target], &mut single, b.split, b.ai_view_for(foe, target)).unwrap();
+                    let single_draws = single.calls - start.calls;
+                    assert_eq!(want.simulated, simulated);
+                    // Now the battle's own: one draw more than the single call made (the target's).
+                    let action = b.foe_double_choice(&rules, foe).unwrap();
+                    assert_eq!(b.rng.calls - start.calls, single_draws + 1, "one draw more than a single battle's decision (round {round}, battler {foe})");
+                    let got = b.last_ai.clone().unwrap();
+                    assert_eq!(got.simulated, simulated, "round {round}, battler {foe}");
+                    // A script that draws (the same stream, one place later) may score differently; with none beyond the
+                    // tie-break, the scores are the single call's.
+                    if single_draws == 5 {
+                        assert_eq!(got.scores, want.scores, "round {round}, battler {foe}: scored against battler {target}");
+                    }
+                    // numOfBestMoves as C builds it (with the duplicate a better later move leaves), and the last draw of the
+                    // decision, read off the generator, picks the slot.
+                    let (mut n, mut best, mut list) = (1usize, got.scores[0], [0usize; 8]);
+                    for i in 1..4 {
+                        if best < got.scores[i] {
+                            (n, best, list[0]) = (1, got.scores[i], i);
+                        }
+                        if best == got.scores[i] {
+                            list[n] = i;
+                            n += 1;
+                        }
+                    }
+                    let mut tail = start;
+                    for _ in 0..single_draws {
+                        tail.next();
+                    }
+                    let slot = list[usize::from(tail.next()) % n];
+                    assert_eq!(b.rng.state, tail.state, "the last draw is the tie-break");
+                    assert_eq!(got.slot, slot);
+                    let id = b.mons[foe].moves[slot].clone();
+                    let kind = firered_native_prototype::engine::active().unwrap().moves[&id].target.clone();
+                    let aim = match kind.as_str() {
+                        "MOVE_TARGET_USER" | "MOVE_TARGET_USER_OR_SELECTED" => foe,
+                        "MOVE_TARGET_BOTH" => if left_gone { 2 } else { 0 },
+                        _ => target,
+                    };
+                    assert_eq!(action, DoubleAction::Move { slot, target: Some(aim) }, "round {round}, battler {foe}: {id}");
+                    if !left_gone {
+                        targets[target] += 1;
+                    } else {
+                        assert_eq!(target, 2, "the empty left place flips the draw");
+                    }
+                    aims.insert((id, aim));
+                }
+            }
+        }
+        // Both players' places are drawn as targets, and a USER move aims at its user: the draw and the aim both show.
+        assert!(targets[0] > 10 && targets[2] > 10 && targets[1] + targets[3] == 0, "{targets:?}");
+        assert!(aims.iter().any(|(_, aim)| matches!(aim, 1 | 3)), "a move at its user: {aims:?}");
+        assert!(aims.iter().any(|(_, aim)| matches!(aim, 0 | 2)), "a move at a player: {aims:?}");
+
+        // A single battle's decision draws no target: `foe_decides` makes exactly the draws of `choose_in` and chooses its slot.
+        let mut single = Battle::new(&rules, 0x0D6);
+        single.is_wild = false;
+        single.mons[1] = twins[0].clone();
+        let mut same = single.rng;
+        let direct = choose_in(&rules, &single.mons[1], &single.mons[0], &mut same, single.split, single.ai_view()).unwrap();
+        single.foe_decides(&rules).unwrap();
+        assert!(!single.double);
+        assert_eq!((single.rng.calls, single.foe_decided), (same.calls, Some(direct.slot)));
+    }
+
     use firered_native_prototype::core::{OtId, Pokemon};
 
     /// 0.9.1 (Brock's ONIX, SCREECH): every trainer in the game's data has its party made, under both rule sets, with
@@ -4858,7 +5797,7 @@ mod trainer_battle_tests {
         };
         let (forced, chosen) = (run(true), run(false));
         assert_eq!(forced.0, chosen.0, "one write-back: the same party record");
-        assert_eq!((forced.1, forced.2, forced.3), (1, 1, [None, None]));
+        assert_eq!((forced.1, forced.2, forced.3), (1, 1, [None, None, None, None]));
         assert_eq!((chosen.1, chosen.2), (1, 1));
         // The trainer's side: RICK's CATERPIE dragged in (party index 1), WEEDLE back on the bench in its place.
         let mut game = firered_native_prototype::Game::new(&world, "route1");
@@ -5861,6 +6800,7 @@ mod no_save_tests {
         .init_resource::<super::super::start_menu::StartMenu>()
         .init_resource::<super::super::bag_screen::BagScreen>()
         .init_resource::<super::super::trainer_card::TrainerCard>()
+        .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
@@ -6535,6 +7475,7 @@ mod pc_back_out_tests {
         .init_resource::<super::super::start_menu::StartMenu>()
         .init_resource::<super::super::bag_screen::BagScreen>()
         .init_resource::<super::super::trainer_card::TrainerCard>()
+        .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::report::ReportScreen>()
@@ -6768,6 +7709,13 @@ mod gym_leader_text_tests {
         talk_to("cerulean_gym", "CeruleanCity_Gym_EventScript_Misty", "TRAINER_LEADER_MISTY");
     }
 
+    /// R-10: ERIKA, started through the real path (A on her, her intro read, the battle begins and is hers); her gym's seven trainers
+    /// are fought already and the gym's cut trees are not in her way.
+    #[test]
+    fn erika_can_be_fought() {
+        talk_to("celadon_gym", "CeladonCity_Gym_EventScript_Erika", "TRAINER_LEADER_ERIKA");
+    }
+
     /// Every text of the maps from Pallet Town to Cerulean City and Routes 24 and 25 (their buildings, and the shared texts the
     /// scripts call) decodes as the game shows it: with no placeholder or control left that the game does not know.
     #[test]
@@ -6810,6 +7758,14 @@ mod gym_leader_text_tests {
         assert!(failures.is_empty(), "{} of {checked} texts do not decode:\n{}", failures.len(), failures.join("\n"));
     }
 }
+
+#[cfg(test)]
+mod tower_tests;
+
+#[cfg(test)]
+mod flute_tests;
+#[cfg(test)]
+mod end_row_tests;
 
 #[cfg(test)]
 mod vermilion_gym_tests {
@@ -7071,5 +8027,360 @@ mod vermilion_gym_tests {
         // The gym leader's song is the text's own, at the end of his intro ({PLAY_BGM}{MUS_ENCOUNTER_GYM_LEADER}), not the script's.
         assert!(heard.contains(&"song-342"), "his intro's own song (MUS_ENCOUNTER_GYM_LEADER): {heard:?}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// R-2 D-7: the Route 8 Twins can be fought, and a place that falls in the middle of a double turn is refilled by the team chooser
+/// and the turn goes on. The battle's own systems that need a window (the buttons, the director) are not run: the choices are made
+/// through the same `Screen` calls the buttons and keys make (`act`, `double_keys`), and the field's own systems (`update`,
+/// `send_in`) run as the game runs them.
+#[cfg(test)]
+mod twins_battle_tests {
+    use super::*;
+    use super::super::battle_screen::{Action, Screen};
+    use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
+
+    /// One frame of the game as the field runs it: its step, the double battle's step, with A pressed or not.
+    fn frame(app: &mut App, press: bool) {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_micros(16_667));
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset_all();
+        if press {
+            keys.press(KeyCode::Space);
+        }
+        drop(keys);
+        app.update();
+    }
+    fn idle(app: &App) -> bool {
+        let field = app.world().resource::<Field>();
+        let game = &app.world().resource::<Simulation>().game;
+        !field.active() && !field.entering() && !field.sighting() && game.dialogue.is_none() && !game.script_locked && game.pending_script.is_none()
+    }
+    /// The game runs until nothing is going on, A pressed on every line; the lines read are collected.
+    fn settle(app: &mut App, said: &mut Vec<String>) {
+        for n in 0..6000 {
+            frame(app, n % 4 == 0);
+            if let Some((_, pages, at)) = &app.world().resource::<Simulation>().game.dialogue {
+                if let Some(line) = pages.get(*at) {
+                    if said.last() != Some(line) {
+                        said.push(line.clone());
+                    }
+                }
+            }
+            if n > 4 && idle(app) {
+                return;
+            }
+        }
+        panic!("the game never settled: {said:?} waiting on {}; the script ended because: {:?}; error {:?}", app.world().resource::<Field>().waiting_on(), app.world().resource::<Field>().ended_because, app.world().resource::<Session>().error);
+    }
+    /// A button of the battle (what a click or its key does).
+    fn act(app: &mut App, action: Action) {
+        app.world_mut().resource_scope(|world, mut session: Mut<Session>| {
+            world.resource_mut::<Screen>().act(action, &mut session);
+        });
+    }
+    /// A on the target the cursor is on (B-2: the keys of a double battle's choices).
+    fn confirm(screen: &mut Screen) {
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::Space);
+        assert!(screen.double_keys(&keys), "the target was being picked");
+    }
+    /// Two level-80 CHARMANDER that know TACKLE only (level 80: they strike first and strike hard; not level 100, which gets no experience).
+    fn pair(session: &mut Session) -> Vec<Pokemon> {
+        let tackle = session.data.ids["MOVE_TACKLE"];
+        (0..2)
+            .map(|_| {
+                let mut m = Pokemon::create(&session.data, &mut session.state.rng, 4, 80, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+                m.moves = [tackle, 0, 0, 0];
+                m.pp = [35, 0, 0, 0];
+                m
+            })
+            .collect()
+    }
+
+    /// B-1, B-2, B-8, B-10 and the write-back as the player meets them: standing in ELI's sight on Route 8 with two able Pokemon, the
+    /// twins' script runs to the double battle (trainerbattle mode 4) which starts with both of the player's places and both of the
+    /// twins'; the player's two choices are made (battler 0 then 2, a target for each); the turns play to the win. Each foe place that
+    /// falls gives its experience to the Pokemon that were out against it (B-10: both of them, by `engine_items::exp_shares` for two
+    /// sent in), the trainer's mark is set, the prize is paid (a double's prize is twice a single's, `Trainer::prize`), and then ANNE,
+    /// talked to, says her after-battle line.
+    #[test]
+    fn twins_can_be_fought() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let mut game = Game::new(&world, "route8");
+        game.map = "route8".into();
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let party = pair(&mut session);
+        let before: Vec<u32> = party.iter().map(|p| p.experience).collect();
+        session.state.party = party;
+        let prize = session.data.trainer(484).expect("the Twins").prize();
+        let money = session.state.money;
+        // What each of the two gets for the twins' two Pokemon (Cmd_getexp, two sent in against each place, a trainer's x1.5).
+        let rules = firered_native_prototype::battle::Data::source();
+        let (_, twins) = trainer_foes(&rules, &session.data, 484).unwrap();
+        let expected: u32 = twins
+            .iter()
+            .map(|foe| {
+                let yield_exp = rules.species.iter().find(|s| s.name.eq_ignore_ascii_case(&foe.species)).unwrap().exp_yield;
+                let (share, _) = firered_native_prototype::engine_items::exp_shares(yield_exp * u32::from(foe.level) / 7, 2, 0);
+                firered_native_prototype::engine_items::exp_gained(share, 0, true, None, true, false)
+            })
+            .sum();
+        assert!(expected > 0);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = true;
+        prefs.battle_slice = true;
+        prefs.music = false;
+        let dir = std::env::temp_dir().join(format!("fr3d-twins-battle-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("music")).unwrap();
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::script_music::ScriptMusic>()
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<super::super::boxes_screen::BoxesScreen>()
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .insert_resource(super::super::music::Music::new(dir.clone(), true))
+        .init_resource::<super::super::battle_director::Director>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
+        .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
+        .add_systems(Update, (update, send_in, super::super::music::update).chain());
+        app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
+        // The map's entry is over, and the twins are on it.
+        for _ in 0..200 {
+            frame(&mut app, false);
+        }
+        let twin = |app: &App, script: &str| {
+            let field = app.world().resource::<Field>();
+            let a = field.actors.actors.iter().find(|a| a.object.script == script).unwrap_or_else(|| panic!("{script} stands on Route 8"));
+            (a.at, a.facing)
+        };
+        let (at, facing) = twin(&app, "Route8_EventScript_Eli");
+        // The player steps into the cell she looks at: she sees him, and her own script goes on to the battle.
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            sim.game.position = Cell(at.0 + facing.0, at.1 + facing.1);
+            sim.game.facing = Cell(-facing.0, -facing.1);
+            sim.game.motion = None;
+        }
+        let mut said = Vec::new();
+        for n in 0..6000u32 {
+            frame(&mut app, n % 4 == 0);
+            if let Some((_, pages, at)) = &app.world().resource::<Simulation>().game.dialogue {
+                if let Some(line) = pages.get(*at) {
+                    if said.last() != Some(line) {
+                        said.push(line.clone());
+                    }
+                }
+            }
+            if app.world().resource::<Screen>().active {
+                break;
+            }
+        }
+        {
+            let screen = app.world().resource::<Screen>();
+            assert!(screen.active, "the twins' battle never began: {said:?} waiting on {}; error {:?}", app.world().resource::<Field>().waiting_on(), app.world().resource::<Session>().error);
+            assert!(screen.battle.double, "a double battle (trainerbattle mode 4)");
+            assert_eq!(screen.battle.mons.len(), 4, "four battlers");
+            assert!(app.world().resource::<Field>().waiting_on().contains("trainer: 484"), "{}", app.world().resource::<Field>().waiting_on());
+        }
+        // The turns: each frame the field's step begins the choices; then battler 0's move and target, battler 2's move and target.
+        let mut turns = 0;
+        for guard in 0..400 {
+            frame(&mut app, false);
+            let screen = app.world().resource::<Screen>();
+            assert!(screen.error.is_empty(), "turn {turns}: {}", screen.error);
+            if screen.battle.winner.is_some() {
+                break;
+            }
+            assert!(guard < 399, "the battle never ended: {}", screen.battle.log.join(" | "));
+            assert!(screen.team.is_none(), "nobody is left to come in: no chooser");
+            let Some(pick) = screen.double_pick.clone() else { continue };
+            if pick.aiming.is_some() {
+                let mut screen = app.world_mut().resource_mut::<Screen>();
+                // R-2 D-8: the marker starts on a foe, goes to the partner and back with the arrows (and so does the question's word).
+                if turns == 0 {
+                    let arrow = |screen: &mut Screen, key: KeyCode| {
+                        let mut keys = ButtonInput::<KeyCode>::default();
+                        keys.press(key);
+                        assert!(screen.double_keys(&keys));
+                    };
+                    let first = screen.marked().expect("a marker while a target is picked");
+                    assert_eq!(first % 2, 1, "the marker starts on a foe, not on the partner");
+                    arrow(&mut screen, KeyCode::ArrowRight);
+                    let moved = screen.marked().unwrap();
+                    assert_eq!((moved % 2, moved), (0, pick.battler ^ 2), "the marker is on the partner");
+                    assert!(screen.double_question(false, "B", "A").unwrap().contains(&screen.battle.mons[moved].name));
+                    arrow(&mut screen, KeyCode::ArrowLeft);
+                    assert_eq!(screen.marked(), Some(first), "the marker is back on the foe");
+                }
+                confirm(&mut screen);
+                turns += 1;
+            } else {
+                // R-2 D-8: the prompt names the battler choosing (FireRed's "What will X do?"), and that battler's card is the outlined one.
+                {
+                    let screen = app.world().resource::<Screen>();
+                    let name = &screen.battle.mons[pick.battler].name;
+                    assert!(screen.double_question(false, "B", "A").is_some_and(|q| q.starts_with(&format!("What will {name} do?"))), "battler {}: {:?}", pick.battler, screen.double_question(false, "B", "A"));
+                    assert_eq!(screen.acting(), Some(pick.battler));
+                    assert_eq!(screen.marked(), None);
+                }
+                act(&mut app, Action::Move(0));
+            }
+        }
+        {
+            let screen = app.world().resource::<Screen>();
+            assert_eq!(screen.battle.winner, Some(0), "the player wins");
+            assert!(turns >= 2, "both of the player's places chose (battler 0, then 2)");
+            assert_eq!(screen.battle.mons[1].hp + screen.battle.mons[3].hp, 0, "both of the twins' places are down");
+        }
+        // The win's lines are said and the director would end the battle after them: it ends here.
+        frame(&mut app, false);
+        assert!(app.world().resource::<Field>().end_said, "the win's lines are said once");
+        app.world_mut().resource_mut::<Screen>().active = false;
+        settle(&mut app, &mut said);
+        let session = app.world().resource::<Session>();
+        assert!(session.state.events.flag_get(0x500 + 484), "the twins' mark is set");
+        assert_eq!(session.state.money, money + prize, "the prize of a double battle");
+        for (i, p) in session.state.party.iter().enumerate() {
+            assert_eq!(p.experience - before[i], expected, "party member {i} was out against both places and gets the experience of both");
+            assert!(p.hp > 0);
+        }
+        assert!(said.iter().any(|l| l.contains("Twin power is fantastic")), "ELI's intro: {said:?}");
+        // ANNE, talked to, says her after-battle line (the mark is set: no battle).
+        let (at, facing) = twin(&app, "Route8_EventScript_Anne");
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            let sim = &mut *sim;
+            sim.game.position = Cell(at.0 + facing.0, at.1 + facing.1);
+            sim.game.facing = Cell(-facing.0, -facing.1);
+            sim.game.motion = None;
+            sim.game.tick(&sim.world, Input { interact: true, ..Default::default() });
+            assert!(sim.game.pending_script.as_ref().is_some_and(|s| s.0 == "Route8_EventScript_Anne"), "A on ANNE: {:?}", sim.game.pending_script);
+        }
+        let mut after = Vec::new();
+        settle(&mut app, &mut after);
+        assert!(after.iter().any(|l| l.contains("raising")), "ANNE's after-battle line (Route8_Text_AnnePostBattle): {after:?}");
+        assert!(!app.world().resource::<Screen>().active, "no second battle");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// R-2 D-9 (section 4): a double battle draws two foe people: the one talked to, and the other person of the map whose script names the
+    /// same trainer (ELI and ANNE at Route 8, GIA and JES at Route 12, LEA and JED at Route 16), whichever of the two is talked to. With
+    /// nobody talked to (a battle no person started) no person is drawn twice: the trainer's picture stands once.
+    #[test]
+    fn a_doubles_second_foe_person_is_the_other_person_of_the_same_trainer() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let (girl, beauty, man) = ("OBJ_EVENT_GFX_LITTLE_GIRL", "OBJ_EVENT_GFX_BEAUTY", "OBJ_EVENT_GFX_MAN");
+        for (map, local, trainer, first, second) in [
+            ("route8", 12u16, 484u16, girl, girl),
+            ("route8", 13, 484, girl, girl),
+            ("route12", 12, 486, beauty, man),
+            ("route12", 13, 486, man, beauty),
+            ("route16", 8, 489, beauty, man),
+            ("route16", 9, 489, man, beauty),
+        ] {
+            let mut game = Game::new(&world, map);
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            session.state.party = pair(&mut session);
+            let mut field = Field::new(0);
+            field.actors.load(&field.actor_data, map, &session.state, &[]).unwrap();
+            field.selected = local;
+            let mut screen = Screen::new(false);
+            start_double_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
+            assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_graphics2.as_deref()), (Some(first), Some(second)), "{map} person {local}");
+            assert!(screen.second_person() && screen.foe2_specs() == vec![second]);
+            // Nobody talked to: no second person either.
+            field.selected = 0;
+            start_double_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
+            assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_graphics2.as_deref()), (None, None), "{map}: no person talked to");
+            assert!(!screen.second_person());
+        }
+    }
+
+    /// B-8 (R-2 D-7): a place that falls in the middle of a turn is refilled at once by the team chooser, and the turn goes on. The
+    /// player's two (1 HP) meet the twins' two, each with QUICK ATTACK only: the first strike of the turn is a faint, whichever place
+    /// it falls on. The turn stops there (`replacement_owed`), the chooser opens for that place and no other, refuses the Pokemon
+    /// already out, takes the third; the newcomer does not move this turn (Cmd_switchineffects cancels its action) and the turn
+    /// runs on: the foe's second strike, the end of the turn, and the next turn's choices begin.
+    #[test]
+    fn a_fallen_place_is_refilled_and_the_turn_goes_on() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = Game::new(&world, "route8");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut party = pair(&mut session);
+        party.push(pair(&mut session).remove(0));
+        party[0].hp = 1;
+        party[1].hp = 1;
+        session.state.party = party;
+        let mut field = Field::new(0);
+        let mut screen = Screen::new(false);
+        start_double_battle(&mut field, &mut screen, &mut session, 484).unwrap();
+        // The twins know QUICK ATTACK only: it goes first, it hits (a 1 HP Pokemon falls), whichever of the two each aims at.
+        for b in [1usize, 3] {
+            screen.battle.mons[b].moves = vec!["MOVE_QUICK_ATTACK".into()];
+            screen.battle.mons[b].pp = vec![30];
+        }
+        double_in_battle(&mut field, &mut screen, &mut session);
+        assert_eq!(screen.double_pick.as_ref().map(|p| p.battler), Some(0), "the choices begin with battler 0");
+        for b in [0usize, 2] {
+            assert_eq!(screen.double_pick.as_ref().map(|p| p.battler), Some(b));
+            screen.act(Action::Move(0), &mut session);
+            assert!(screen.double_pick.as_ref().is_some_and(|p| p.aiming.is_some()), "TACKLE has a target to pick");
+            confirm(&mut screen);
+        }
+        assert!(screen.error.is_empty(), "{}", screen.error);
+        assert!(screen.battle.double_turn_waiting(), "the turn stopped at the faint");
+        let place = [0usize, 2].into_iter().find(|&b| screen.battle.replacement_owed[b]).expect("a place of the player's is owed a replacement");
+        let partner = place ^ 2;
+        let fallen = screen.battle.party_active[place];
+        assert_eq!(screen.battle.mons[place].hp, 0);
+        // The chooser opens for that place alone.
+        double_in_battle(&mut field, &mut screen, &mut session);
+        assert_eq!(field.double_fill, Some(place));
+        assert!(screen.team.as_ref().is_some_and(|t| t.forced), "no way back");
+        // Never one that is out already (either place's) or one that is down.
+        for slot in [screen.battle.party_active[partner], fallen] {
+            screen.act(Action::Slot(slot), &mut session);
+            assert!(screen.team.as_ref().is_some_and(|t| t.note.is_some()), "slot {slot} is refused");
+            assert!(screen.switch_to.is_none());
+        }
+        // The third comes in; the turn goes on.
+        screen.act(Action::Slot(2), &mut session);
+        assert_eq!(screen.switch_to, Some((2, true)));
+        double_in_battle(&mut field, &mut screen, &mut session);
+        assert_eq!(screen.battle.party_active[place], 2, "the third Pokemon is in the fallen one's place");
+        assert!(session.state.party[fallen].hp == 0, "the fallen one is down in the team");
+        assert!(screen.battle.log.iter().any(|l| l.starts_with("Go! ")), "its send-out line: {:?}", screen.battle.log);
+        assert!(!screen.battle.double_turn_waiting(), "the turn ran on to its end");
+        assert!(screen.battle.winner.is_none() && screen.battle.turn == 1);
+        assert!(!screen.battle.case6_due, "case 6 ran once the place was filled");
+        assert!(screen.error.is_empty(), "{}", screen.error);
+        assert!(screen.double_pick.is_some(), "the next turn's choices begin");
     }
 }

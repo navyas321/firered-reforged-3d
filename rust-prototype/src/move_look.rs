@@ -187,13 +187,13 @@ impl Mon {
 
 /// The two models' heights now: the model's own while it is on the stage, else the last it had (a Pokemon that faints in a look
 /// keeps its height: no size pops), else a default.
-fn heights_now(roots: &Query<&models::Character>, catalog: &Option<Res<models::Catalog>>, last: &mut [f32; 2]) -> [f32; 2] {
+fn heights_now(roots: &Query<&models::Character>, catalog: &Option<Res<models::Catalog>>, last: &mut [f32; 4]) -> [f32; 4] {
     for ch in roots.iter().filter(|c| c.ready) {
         if let (Some(side), Some(catalog)) = (ch.battle_side(), catalog.as_ref()) {
             last[side] = catalog.height(&ch.key).max(0.2);
         }
     }
-    [if last[0] > 0. { last[0] } else { UNKNOWN_HEIGHT_M }, if last[1] > 0. { last[1] } else { UNKNOWN_HEIGHT_M }]
+    last.map(|h| if h > 0. { h } else { UNKNOWN_HEIGHT_M })
 }
 
 /// Sets where each Pokemon is away from its spot for this frame's look (before the models place themselves): the user's lunge or
@@ -203,21 +203,22 @@ pub(super) fn body(
     mut director: ResMut<battle_director::Director>,
     catalog: Option<Res<models::Catalog>>,
     roots: Query<&models::Character>,
-    mut last: Local<[f32; 2]>,
+    mut last: Local<[f32; 4]>,
 ) {
     let look = director.player.look.clone().filter(|_| screen.active);
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
     let (Some(look), Some(row)) = (look, row) else {
-        if director.player.body != [Vec3::ZERO; 2] {
-            director.player.body = [Vec3::ZERO; 2];
+        if director.player.body != [Vec3::ZERO; 4] {
+            director.player.body = [Vec3::ZERO; 4];
         }
         return;
     };
+    let layout = battle_stage::Layout::of(&screen);
     let heights = heights_now(&roots, &catalog, &mut last);
     let target_side = if look.at_self { look.side } else { look.target };
     let u = (look.t / look.length).clamp(0., 1.);
-    let (mine, theirs) = body_offsets(&row, look.at_self, battle_stage::spot(look.side), battle_stage::spot(target_side), [heights[look.side], heights[target_side]], u);
-    let mut body = [Vec3::ZERO; 2];
+    let (mine, theirs) = body_offsets(&row, look.at_self, layout.battler(look.side), layout.battler(target_side), [heights[look.side], heights[target_side]], u);
+    let mut body = [Vec3::ZERO; 4];
     body[look.side] += mine;
     if target_side != look.side {
         body[target_side] += theirs;
@@ -337,7 +338,7 @@ pub(super) fn draw(
     mut mats: ResMut<Materials>,
     mut assets: ResMut<Assets<StandardMaterial>>,
     mut live: Local<Option<u32>>,
-    mut last: Local<[f32; 2]>,
+    mut last: Local<[f32; 4]>,
 ) {
     let look = director.player.look.clone().filter(|_| screen.active);
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
@@ -348,11 +349,12 @@ pub(super) fn draw(
         }
         return;
     };
+    let layout = battle_stage::Layout::of(&screen);
     let heights = heights_now(&characters, &catalog, &mut last);
     // The two Pokemon: where they are, how tall, their effect joints (read this frame, after the transforms were propagated).
     let target_side = if look.at_self { look.side } else { look.target };
     let mon = |side: usize| -> Mon {
-        let spot = battle_stage::spot(side) + director.player.body[side];
+        let spot = layout.battler(side) + director.player.body[side];
         let found = roots.iter().find(|(_, ch, _)| ch.ready && ch.battle_side() == Some(side));
         let Some((entity, _, at)) = found else { return Mon { feet: spot, height: heights[side], joints: HashMap::new() } };
         let mut joints = HashMap::new();
@@ -670,7 +672,7 @@ mod spawn_tests {
         // The look is cut (the director's queue was reset): nothing is left, and no body offset.
         world.resource_mut::<battle_director::Director>().player.look = None;
         schedule.run(&mut world);
-        assert_eq!((pieces(&mut world), world.resource::<battle_director::Director>().player.body), (0, [Vec3::ZERO; 2]));
+        assert_eq!((pieces(&mut world), world.resource::<battle_director::Director>().player.body), (0, [Vec3::ZERO; 4]));
         // A look whose screen goes inactive.
         world.resource_mut::<battle_director::Director>().player.look = Some(look(3, "MOVE_HYPER_BEAM"));
         schedule.run(&mut world);

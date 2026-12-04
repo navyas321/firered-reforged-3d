@@ -98,7 +98,7 @@ fn soak(every_move: bool, modern: bool) {
         b.modern_details = modern;
         b.modern_abilities = modern;
         b.is_wild = pick.next() & 1 == 0;
-        b.mons = [fighter(&data, k0, l0, pick.next() as usize), fighter(&data, k1, l1, pick.next() as usize)];
+        b.mons = vec![fighter(&data, k0, l0, pick.next() as usize), fighter(&data, k1, l1, pick.next() as usize)];
         if every_move {
             for m in &mut b.mons {
                 // Four different moves, as a Pokemon never knows one twice (GiveMoveToMon, pokemon.c 2225-2226).

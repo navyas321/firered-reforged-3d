@@ -380,6 +380,19 @@ pub struct CatchContext {
     /// CT-6d: how many kinds the player has caught (the critical capture's chance grows with it).
     pub kinds_caught: u16,
 }
+/// The kind key of the unidentified GHOST's picture (gGhostFrontPic): the picture file is `battle/ghost_front.png`.
+pub const GHOST_KIND: &str = "Ghost";
+/// BATTLE_TYPE_GHOST and BATTLE_TYPE_GHOST_UNVEILED (include/battle.h 61-70): a Pokemon Tower battle without the SILPH SCOPE
+/// (the foe is an unidentified GHOST: the player's moves are refused, its own are "Get out", only RUN works, and no ball
+/// reaches it) and the MAROWAK battle with it (the foe unveiled, an ordinary fight in which no ball reaches it either).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum Ghost {
+    #[default]
+    None,
+    Unknown,
+    Unveiled,
+}
+
 /// What the player's RUN did: away, a failed try (the foe's turn follows), or not allowed (back to the menu, no
 /// turn spent).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -885,7 +898,7 @@ pub fn base_damage_as(
     critical: bool,
     physical: bool,
 ) -> u32 {
-    base_damage_core(attacker, defender, power, move_type, critical, physical, 0, false, true, false, false)
+    base_damage_core(attacker, defender, power, move_type, critical, physical, 0, false, true, false, false, Doubles::default())
 }
 /// `base_damage_as` in weather (the new engine's; today's rules know none): `weather` is gBattleWeather, or 0
 /// when CLOUD NINE or AIR LOCK is on the field (WEATHER_HAS_EFFECT2), and `solar_beam` says the move is SOLAR
@@ -904,7 +917,7 @@ pub fn base_damage_in(
     weather: u16,
     solar_beam: bool,
 ) -> u32 {
-    base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false, true, false)
+    base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false, true, false, Doubles::default())
 }
 /// `base_damage_in` with REFLECT (physical branch) or LIGHT SCREEN (special branch) up on the defender's side,
 /// not for a critical hit: the damage halved after the burn's halving, before the weather (pokemon.c 2541-2548,
@@ -921,7 +934,34 @@ pub fn base_damage_screened(
     solar_beam: bool,
     screen: bool,
 ) -> u32 {
-    base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false, true, screen)
+    base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false, true, screen, Doubles::default())
+}
+/// What a double battle changes in CalculateBaseDamage (pokemon.c): both of these read CountAliveMonsInBattle(BATTLE_ALIVE_DEF_SIDE)
+/// == 2, which counts the places not in gAbsentBattlerFlags (pokemon.c 2672-2678), not the ones with HP.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Doubles {
+    /// A double battle with both of the target's side's places occupied: REFLECT and LIGHT SCREEN take two thirds,
+    /// `2 * (damage / 3)`, in place of a half (pokemon.c 2541-2547, 2591-2597).
+    pub two_defenders: bool,
+    /// A MOVE_TARGET_BOTH move with both of the target's side's places occupied: `damage /= 2`, after the screen and before
+    /// the weather, in the physical branch (pokemon.c 2552-2554) and the special one (2603-2605). Not MOVE_TARGET_FOES_AND_ALLY.
+    pub spread_half: bool,
+}
+/// `base_damage_screened` in a double battle (`doubles`).
+#[allow(clippy::too_many_arguments)]
+pub fn base_damage_doubles(
+    attacker: &Mon,
+    defender: &Mon,
+    power: u16,
+    move_type: u8,
+    critical: bool,
+    physical: bool,
+    weather: u16,
+    solar_beam: bool,
+    screen: bool,
+    doubles: Doubles,
+) -> u32 {
+    base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false, true, screen, doubles)
 }
 /// `min_one_always`: today's rules make every move's damage at least 1 (BL-3084 point 4, fixed at M4).
 #[allow(clippy::too_many_arguments)]
@@ -937,6 +977,7 @@ fn base_damage_core(
     min_one_always: bool,
     engine: bool,
     screen: bool,
+    doubles: Doubles,
 ) -> u32 {
     let (attack_stat, defense_stat, attack_stage, defense_stage) = if move_type == 9 {
         return 2;
@@ -972,6 +1013,14 @@ fn base_damage_core(
         damage /= 2;
     }
     if screen && !critical {
+        if doubles.two_defenders {
+            damage = 2 * (damage / 3);
+        } else {
+            damage /= 2;
+        }
+    }
+    // Moves hitting both targets do half damage in double battles (pokemon.c 2552-2554, 2603-2605).
+    if doubles.spread_half {
         damage /= 2;
     }
     if move_type > 9 {
@@ -1022,6 +1071,13 @@ pub fn modern_modify(value: u32, num: u32, den: u32) -> u32 {
 /// `defense_x2`: FUR COAT's doubling of the defending stat, after its stage (the simulator's ModifyDef).
 #[allow(clippy::too_many_arguments)]
 pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool, defense_x2: bool) -> u32 {
+    base_damage_modern_spread(attacker, defender, power, move_type, critical, crit, physical, weather, solar_beam, modern_burn, defense_x2, false)
+}
+/// `base_damage_modern` for a move that hits more than one target (`spread`): the newest games' multi-target modifier, 0.75,
+/// right after the +2 and before the weather and the critical hit (Showdown sim/battle-actions.ts modifyDamage 1791-1795,
+/// `this.battle.modify(baseDamage, 0.75)`; the simulator's gen 3 mod has 0.5 for allAdjacentFoes only, which MODERN does not take).
+#[allow(clippy::too_many_arguments)]
+pub fn base_damage_modern_spread(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool, defense_x2: bool, spread: bool) -> u32 {
     if move_type == 9 {
         return 2;
     }
@@ -1050,6 +1106,9 @@ pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type:
         damage /= 2;
     }
     damage += 2;
+    if spread {
+        damage = modern_modify(damage, 3, 4);
+    }
     match (move_type, rain, sun) {
         (11, true, _) | (10, _, true) => damage = modern_modify(damage, 3, 2),
         (10, true, _) | (11, _, true) => damage = modern_modify(damage, 1, 2),
@@ -1237,7 +1296,7 @@ fn typed_damage_core(
     solar_beam: bool,
     min_one_always: bool,
 ) -> (u32, u32) {
-    let mut damage = base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, min_one_always, !min_one_always, false);
+    let mut damage = base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, min_one_always, !min_one_always, false, Doubles::default());
     if attacker.types.contains(&move_type) {
         damage = damage * 15 / 10;
     }
@@ -1486,6 +1545,8 @@ pub struct AiView {
     pub encored: [bool; 2],
     pub party_status: [[u32; 6]; 2],
     pub weather: u16,
+    /// BATTLE_TYPE_DOUBLE (if_not_double_battle).
+    pub double: bool,
     pub protect_uses: [u8; 2],
     pub first_turn: [u8; 2],
     /// E-1c point 4 (AI-2): what the engine's battle now holds, read by the decisions as the source reads it, user
@@ -1730,8 +1791,24 @@ pub fn choose_as(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool)
 }
 /// `choose_as` with what the decisions see of the battle (`AiView`).
 pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool, view: AiView) -> Result<AiDecision, String> {
+    // A single battle's target is fixed: gBattlerTarget = gBattlerAttacker ^ BIT_SIDE with no draw
+    // (battle_ai_script_commands.c 326-330).
+    choose_picking(data, user, rng, split, |_| (foe, view))
+}
+/// `choose_in` for a decision whose target is picked after the four simulated rolls, as BattleAI_SetupAIData does
+/// (battle_ai_script_commands.c 302-324: the loop draws `simulatedRNG` for each move, then in a double battle
+/// `gBattlerTarget = Random() & BIT_FLANK`). `pick` runs at that point, with the battle's generator, and answers the
+/// target and what the decision sees; in a single battle it draws nothing.
+pub fn choose_picking<'a>(
+    data: &Data,
+    user: &Mon,
+    rng: &mut Rng,
+    split: bool,
+    pick: impl FnOnce(&mut Rng) -> (&'a Mon, AiView),
+) -> Result<AiDecision, String> {
     let mut scores = [0; 4];
     let simulated = std::array::from_fn(|_| 100 - rng.next() % 16);
+    let (foe, view) = pick(rng);
     for i in 0..user.moves.len() {
         // BattleAI_SetupAIData (battle_ai_script_commands.c 302-308): a move CheckMoveLimitations rules out (no PP,
         // DISABLE, TORMENT, TAUNT) starts at 0.
@@ -1868,8 +1945,9 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     }
                     // Cmd_get_turn_count (931-935): gBattleResults.battleTurnCounter.
                     "get_turn_count" => result = view.turn.to_string(),
-                    // if_not_double_battle: is_double_battle (1806-1811) is 0 in a single battle, the only kind.
-                    "if_not_double_battle" => jump = true,
+                    // if_not_double_battle: is_double_battle (1806-1811) is gBattleTypeFlags & BATTLE_TYPE_DOUBLE, and the macro
+                    // jumps when that is 0 (asm/macros/battle_ai_script.inc 590-593).
+                    "if_not_double_battle" => jump = !view.double,
                     "if_in_hwords" | "if_not_in_hwords" => {
                         let found = result_in_hword_list(data, &a[0], &result)?;
                         jump = if op == "if_in_hwords" { found } else { !found };
@@ -2064,9 +2142,74 @@ pub struct ScriptedThrow {
     pub pause_frames: u16,
 }
 
+/// A battler's number is FireRed's (include/constants/battle.h 28-31): 0 player left, 1 foe left, 2 player right, 3 foe
+/// right. The side is bit 0 (BIT_SIDE) and the partner is the other flank, bit 1 (BIT_FLANK). A single battle is battlers 0
+/// and 1, so `side_of(b) == b` there and every side-indexed array reads exactly as it did.
+pub fn side_of(battler: usize) -> usize {
+    battler & 1
+}
+/// The foe facing a battler (battler ^ BIT_SIDE): in a single battle, "the other one".
+pub fn opposite(battler: usize) -> usize {
+    battler ^ 1
+}
+/// The battler beside a battler on its own side (battler ^ BIT_FLANK); only a double battle has one.
+pub fn partner(battler: usize) -> usize {
+    battler ^ 2
+}
+/// A field of `Battle` kept per battler (gBattleMons, gDisableStructs, gProtectStructs, gStatuses3, gLastMoves,
+/// gWishFutureKnock by battler): four places, indexed by the battler number. A single battle uses places 0 and 1.
+pub type Each<T> = [T; 4];
+/// A field of `Battle` kept per side (gSideTimers, gSideStatuses): indexed by `side_of(battler)`.
+pub type Side<T> = [T; 2];
+/// One battler's action in a double battle's turn (`Battle::play_double`). A switch or an item is a first-group action in
+/// FireRed's turn order (SetActionsAndBattlersTurnOrder); they come with D-7's choices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DoubleAction {
+    /// The move's slot, and the battler a one-target move is aimed at (gBattleStruct->moveTarget); None: GetMoveTarget's draw.
+    Move { slot: usize, target: Option<usize> },
+    /// A switch to a party slot: not built yet.
+    Switch(usize),
+    /// An empty place (its Pokemon is down with none left to come in).
+    Nothing,
+}
+/// A foe's place that fainted with its experience still to give (HandleFaintedMonActions case 1, BattleScript_GiveExp, getexp;
+/// battle_util.c 1159-1181): what Cmd_getexp reads of it (the foe's kind and level, gBattleMons[gBattlerFainted]) and
+/// `sent`, gSentPokesToOpponent[its flank] as it stood when it fell: the party-slot bits of the player's Pokemon that were
+/// out against that place (B-10). The field drains these (`Battle::exp_owed`) and gives the experience.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DoubleExp {
+    pub battler: usize,
+    pub species: String,
+    pub level: u16,
+    pub sent: u8,
+}
+/// A double battle's turn that stopped at a faint (`Battle::play_double`): where it was, so `Battle::resume_double` goes on
+/// from there once the places are filled (HandleFaintedMonActions returns to HandleAction_TryFinish, which goes on to the
+/// next action, battle_main.c 4433-4440).
+#[derive(Clone, Debug)]
+pub struct DoubleTurn {
+    order: Vec<usize>,
+    /// The next action of `order` to run.
+    pos: usize,
+    /// 0 the actions, 1 the end of the turn's effects next, 2 HandleWishPerishSongOnTurnEnd next, 3 over.
+    stage: u8,
+    slots: [Option<usize>; 4],
+    aimed: [Option<usize>; 4],
+    reported: [bool; 4],
+    /// The faints after the last action (or end step) have not all been handled: they are, first, on resuming.
+    faints_pending: bool,
+}
+/// Where the player's move is aimed in a double battle (HandleInputChooseMove, battle_controller_player.c 441-497).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Aim {
+    /// No choice to make: the battler it is aimed at (a move at its user, at both foes, at a field; or the one place left).
+    Fixed(usize),
+    /// The player picks: the cursor starts at `cursor` and cycles through `list` (sTargetIdentities' order, the places in use).
+    Choose { cursor: usize, list: Vec<usize> },
+}
 #[derive(Clone, Debug, Serialize)]
 pub struct Battle {
-    pub mons: [Mon; 2],
+    pub mons: Vec<Mon>,
     pub rng: Rng,
     pub turn: u32,
     /// OAK's lessons in FireRed's first battle (BtlCtrl_OakOldMan state2 flags, battle_controllers.h 287-293): 1 the
@@ -2090,6 +2233,38 @@ pub struct Battle {
     pub foe_decided: Option<usize>,
     #[serde(default)]
     pub is_wild: bool,
+    /// BATTLE_TYPE_DOUBLE: four battlers (0 player left, 1 foe left, 2 player right, 3 foe right). Set only by `Battle::from_double`.
+    #[serde(default)]
+    pub double: bool,
+    /// gAbsentBattlerFlags in a double battle: a place whose Pokemon fainted with nobody left to send in (set where
+    /// Cmd_openpartyscreen finds none, battle_script_commands.c 4647-4870, after the turn's end effects). Not set by a faint
+    /// in the middle of a turn.
+    #[serde(default)]
+    pub absent: Each<bool>,
+    /// The places whose Pokemon fainted with another left to send in: the turn stopped at the faint (`handle_double_faints`).
+    #[serde(default)]
+    pub replacement_owed: Each<bool>,
+    /// B-10, gSentPokesToOpponent[2] (battle_util.c 239-283): for each foe place (flank 0 the left one, 1 the right), the party-slot
+    /// bits of the player's Pokemon that were out against it. A double battle only.
+    #[serde(skip)]
+    pub sent_to: Side<u8>,
+    /// gBattleStruct->givenExpMons: the foe party slots whose experience has been given (or owed) already.
+    #[serde(skip)]
+    pub given_exp: u8,
+    /// The foe places that fainted, their experience still to give (the field drains it). Filled by `handle_double_faints`.
+    #[serde(skip)]
+    pub exp_owed: Vec<DoubleExp>,
+    /// The field gives the experience: a turn stops at each faint that owes some (`handle_double_faints` returns an error naming
+    /// it) so its lines come between the faint and what follows, as HandleFaintedMonActions' case 1 runs before case 4. Off in
+    /// the engine's own tests, where the turn runs on and `exp_owed` collects.
+    #[serde(skip)]
+    pub exp_stops: bool,
+    /// HandleFaintedMonActions case 6 is due (a replacement came in): INTIMIDATE1, TRACE, the items, FORECAST.
+    #[serde(skip)]
+    pub case6_due: bool,
+    /// A turn that stopped at a faint, waiting for `resume_double`.
+    #[serde(skip)]
+    pub double_turn: Option<DoubleTurn>,
     #[serde(default)]
     pub caught: bool,
     /// How many times the log started afresh (each move turn clears it); the battle director uses it to
@@ -2126,48 +2301,48 @@ pub struct Battle {
     /// gWishFutureKnock's FUTURE SIGHT and DOOM DESIRE, by target: the turns left, the move, its user's side and the
     /// damage worked out when it was used (Cmd_trysetfutureattack).
     #[serde(default)]
-    pub future_counter: [u8; 2],
+    pub future_counter: Each<u8>,
     #[serde(default)]
-    pub future_move: [Option<String>; 2],
+    pub future_move: Each<Option<String>>,
     #[serde(default)]
-    pub future_attacker: [usize; 2],
+    pub future_attacker: Each<usize>,
     #[serde(default)]
-    pub future_damage: [i64; 2],
+    pub future_damage: Each<i64>,
     #[serde(skip)]
-    pub party_order: [Vec<Mon>; 2],
+    pub party_order: Side<Vec<Mon>>,
     #[serde(skip)]
-    pub party_active: [usize; 2],
+    pub party_active: Each<usize>,
     /// A forced switch made this turn (ROAR, WHIRLWIND): the party index that came in on each side. The field writes
     /// the one that left back to its party slot with the same function a chosen switch uses, then clears this.
     #[serde(skip)]
-    pub forced_switch: [Option<usize>; 2],
+    pub forced_switch: Each<Option<usize>>,
     /// E-1b HEAL BELL and AROMATHERAPY (Cmd_healpartystatus): the party slots (by party index, each side) whose status
     /// the engine cured; the field writes them to the team and clears this.
     #[serde(skip)]
-    pub party_healed: [u8; 2],
+    pub party_healed: Side<u8>,
     /// E-1b: gSideTimers[].spikesAmount, each side's SPIKES layers (0-3).
     #[serde(default)]
-    pub spikes: [u8; 2],
+    pub spikes: Side<u8>,
     /// E-1b: gDisableStructs[].substituteHP, each side's SUBSTITUTE HP.
     #[serde(default)]
-    pub substitute_hp: [u16; 2],
+    pub substitute_hp: Each<u16>,
     /// E-1b: gDisableStructs[].perishSongTimer (STATUS3_PERISH_SONG, bit 5, says it counts).
     #[serde(default)]
-    pub perish_timer: [u8; 2],
+    pub perish_timer: Each<u8>,
     /// The end of this turn's battler order (end_turn_order), which HandleWishPerishSongOnTurnEnd walks again.
     #[serde(skip)]
-    pub end_order: [usize; 2],
+    pub end_order: Vec<usize>,
     /// E-1b: gBattleStruct->lastTakenMove, the move that last hit each side (MOVEEND_MIRROR_MOVE), which MIRROR MOVE
     /// copies; cleared with a send-in.
     #[serde(default)]
-    pub last_taken: [Option<String>; 2],
+    pub last_taken: Each<Option<String>>,
     /// D-374 ROOST: each side's types before it set its FLYING type aside this turn.
     #[serde(default)]
-    pub roost_types: [Option<[u8; 2]>; 2],
+    pub roost_types: Each<Option<[u8; 2]>>,
     /// D-374: the conditions on each side (design 2b CF-1's side scope), by the pinned source's names; STEALTH ROCK
     /// ("stealthrock") is the first. A side's conditions stay when its Pokemon leaves (CF-5).
     #[serde(default)]
-    pub side_conditions: [Vec<String>; 2],
+    pub side_conditions: Side<Vec<String>>,
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -2190,23 +2365,26 @@ pub struct Battle {
     pub catch_rate: u16,
     #[serde(default)]
     pub run_tries: u8,
+    /// A Pokemon Tower ghost battle (gBattleTypeFlags' BATTLE_TYPE_GHOST), set by `set_ghost` before the battle begins.
+    #[serde(default)]
+    pub ghost: Ghost,
     #[serde(default)]
     pub catch_context: CatchContext,
     /// FireRed side timers: zero is inactive; Safeguard is initialized to five.
     #[serde(default)]
-    pub safeguard_turns: [u8; 2],
+    pub safeguard_turns: Side<u8>,
     /// gWishFutureKnock.wishCounter: the turns until a WISH comes true (2 when made, ENDTURN_WISH counts down).
     /// gDisableStructs' stockpileCounter: STOCKPILE's count (0 to 3), lost on a switch.
     #[serde(default)]
-    pub stockpile: [u8; 2],
+    pub stockpile: Each<u8>,
     /// MB-8: the DEFENSE and SP. DEF stages STOCKPILE gave under Modern's details, by side, for SPIT UP and SWALLOW
     /// to take back (Showdown's stockpile layers).
     #[serde(default)]
-    pub stockpile_gain: [[u8; 2]; 2],
+    pub stockpile_gain: Each<[u8; 2]>,
     /// KNOCK OFF's record for the whole battle (gWishFutureKnock.knockedOffMons): by side, a bit per party slot whose
     /// item was knocked off (Battle::knock_off_active, set_active).
     #[serde(default)]
-    pub knocked_off_slots: [u8; 2],
+    pub knocked_off_slots: Side<u8>,
     /// The player's trainer number and name (Battle::set_owner), None where the field gave none.
     #[serde(default)]
     pub owner: Option<(u32, String)>,
@@ -2215,7 +2393,7 @@ pub struct Battle {
     pub badges: u8,
     /// gProtectStructs[].notFirstStrike: the battler's ppreduce took PP this turn (Cmd_ppreduce 1150); the absorbing
     /// abilities' scripts take the PP themselves when it has not (battle_util.c 1898-1958). Cleared at each turn.
-    pub not_first_strike: [bool; 2],
+    pub not_first_strike: Each<bool>,
     /// gPaydayMoney: PAY DAY's coins the player's side scattered (a u16, full at 0xFFFF), given at the battle's end by
     /// the field (Cmd_givepaydaymoney, times the AMULET COIN's two).
     #[serde(default)]
@@ -2223,11 +2401,11 @@ pub struct Battle {
     /// gLastPrintedMoves: the move each side's last "used" line named (MOVE_UNAVAILABLE after MIMIC, SKETCH...), for
     /// SKETCH; none since it came in.
     #[serde(default)]
-    pub last_printed: [Option<String>; 2],
+    pub last_printed: Each<Option<String>>,
     /// BATON PASS's incoming party slot as the player chose it on choosing the move (the battle screen's team chooser);
     /// openpartyscreen takes it. A trainer's is drawn there (the next able one in party order).
     #[serde(skip)]
-    pub baton_target: [Option<usize>; 2],
+    pub baton_target: Each<Option<usize>>,
     /// gCurrentMove as the last move's run left it (BL-3150): GetMostSuitableMonToSwitchInto's AI_CalcDmg reads it.
     #[serde(skip)]
     pub current_move: String,
@@ -2245,67 +2423,80 @@ pub struct Battle {
     /// Mon::left_field takes back when it leaves (#88 read, fix 2). Set where a battle is made and at every switch-in
     /// (Battle::enter); None in a battle made bare (tests), which falls back on the party order.
     #[serde(skip)]
-    pub came_in: [Option<Mon>; 2],
+    pub came_in: Each<Option<Mon>>,
     /// gProtectStructs[i].bounceMove: MAGIC COAT is up for side i this turn (the next move it is the target of with
     /// FLAG_MAGIC_COAT_AFFECTED comes back at its user).
     #[serde(default)]
-    pub bounce_move: [bool; 2],
+    pub bounce_move: Each<bool>,
     /// gProtectStructs[i].stealMove: SNATCH is up for side i this turn (the next FLAG_SNATCH_AFFECTED move another
     /// uses is taken and used by i instead).
     #[serde(default)]
-    pub steal_move: [bool; 2],
+    pub steal_move: Each<bool>,
+    /// gProtectStructs[i].helpingHand (battle_script_commands.c 8779-8795): HELPING HAND is up for battler i this turn, its
+    /// move's damage times 1.5 (1219-1220, 1236-1237).
+    #[serde(default)]
+    pub helping_hand: Each<bool>,
+    /// gSideTimers[side].followmeTimer and followmeTarget (battle_script_commands.c 8703-8706): FOLLOW ME was used on this side this
+    /// turn, by this battler; the foes' MOVE_TARGET_SELECTED moves aim at it (battle_main.c 4026-4034). The timer is cleared by
+    /// TurnValuesCleanUp (battle_main.c 3653-3654), at the start of each turn here.
+    #[serde(default)]
+    pub follow_me: Side<Option<usize>>,
+    /// gSpecialStatuses[i].lightningRodRedirected (battle_main.c 4089): a move was drawn to battler i by its LIGHTNING ROD this
+    /// action; Cmd_attackcanceler says it took the attack (battle_script_commands.c 888-894).
+    #[serde(default)]
+    pub lightning_rod_redirected: Each<bool>,
     /// gLastLandedMoves: the last move that landed on side i (MOVE_UNAVAILABLE as that name when one reached it
     /// without effect), gLastHitByType its type, gLastHitBy who used it. Set at MOVEEND_UPDATE_LAST_MOVES, cleared
     /// when side i's own action ends (HandleAction_ActionFinished) and when it comes in. CONVERSION 2 reads them.
     #[serde(default)]
-    pub last_landed: [Option<String>; 2],
+    pub last_landed: Each<Option<String>>,
     #[serde(default)]
-    pub last_hit_type: [u8; 2],
+    pub last_hit_type: Each<u8>,
     #[serde(default)]
-    pub last_hit_by: [Option<usize>; 2],
+    pub last_hit_by: Each<Option<usize>>,
     #[serde(default)]
-    pub wish_counter: [u8; 2],
+    pub wish_counter: Each<u8>,
     /// The name the line gives the one who wished (PREPARE_MON_NICK_WITH_PREFIX_BUFFER of wishMonId).
     #[serde(default)]
-    pub wish_name: [String; 2],
+    pub wish_name: Each<String>,
     /// gLockedMoves: the move a side is locked into while STATUS2_MULTIPLETURNS or STATUS2_RECHARGE is on (the new
     /// engine's two-turn and recharge moves, M3); and gDisableStructs[].rechargeTimer.
     #[serde(default)]
-    pub locked_move: [Option<String>; 2],
+    pub locked_move: Each<Option<String>>,
     #[serde(default)]
-    pub recharge_timer: [u8; 2],
+    pub recharge_timer: Each<u8>,
     /// The move each side chose this turn (gChosenMoveByBattler), for the end of the turn's order; None for a
     /// switch, an item or a run.
     #[serde(default)]
-    pub chosen_move: [Option<String>; 2],
+    pub chosen_move: Each<Option<String>>,
     /// gBattleStruct->wrappedMove: the move that trapped each side (WRAP, BIND), for its end-of-turn lines.
     #[serde(default)]
-    pub wrapped_move: [Option<String>; 2],
+    pub wrapped_move: Each<Option<String>>,
     /// gDisableStructs[].isFirstTurn: 2 when a Pokémon comes in, one less each turn (SPEED BOOST waits for it).
     #[serde(default)]
-    pub first_turn: [u8; 2],
+    pub first_turn: Each<u8>,
     /// WasUnableToUseMove this turn (the protect struct's flags: fully paralysed, flinched, hurt in its confusion,
     /// or its move could not touch the target); cleared when a turn starts. THRASH's end of turn reads it.
     #[serde(default)]
-    pub unable: [bool; 2],
+    pub unable: Each<bool>,
     /// gDisableStructs[].truantCounter: a TRUANT Pokémon loafs while it is set; it flips at the end of each turn.
     #[serde(default)]
-    pub truant: [bool; 2],
+    pub truant: Each<bool>,
     /// gTakenDmg and gTakenDmgByBattler: the damage each side has taken since its BIDE began (setbide sets it to
     /// 0; the source never clears it otherwise), and from whom, for BIDE's double return.
     #[serde(default)]
-    pub taken_damage: [u32; 2],
+    pub taken_damage: Each<u32>,
     #[serde(default)]
-    pub taken_by: [usize; 2],
+    pub taken_by: Each<usize>,
     /// gDisableStructs[].rolloutTimer and furyCutterCounter (ROLLOUT, ICE BALL; FURY CUTTER).
     #[serde(default)]
-    pub rollout_timer: [u8; 2],
+    pub rollout_timer: Each<u8>,
     #[serde(default)]
-    pub fury_cutter: [u8; 2],
+    pub fury_cutter: Each<u8>,
     /// gBattleStruct->usedHeldItems: the item each side used up (Cmd_removeitem), for the AI's get_used_held_item
     /// and RECYCLE (D-275).
     #[serde(default)]
-    pub used_held_item: [Option<String>; 2],
+    pub used_held_item: Each<Option<String>>,
     /// gBattleWeather (B_WEATHER_* bits) and gWishFutureKnock.weatherDuration: the weather the new engine's moves
     /// set (RAIN DANCE, SUNNY DAY, SANDSTORM, HAIL) and its turns left. Today's rules know no weather.
     #[serde(default)]
@@ -2315,12 +2506,12 @@ pub struct Battle {
     /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
     /// starts (TurnValuesCleanUp) and with a send-in.
     #[serde(default)]
-    pub protected: [bool; 2],
+    pub protected: Each<bool>,
     #[serde(default)]
-    pub endured: [bool; 2],
+    pub endured: Each<bool>,
     /// gDisableStructs[].protectUses: PROTECT, DETECT and ENDURE in a row that worked.
     #[serde(default)]
-    pub protect_uses: [u8; 2],
+    pub protect_uses: Each<u8>,
     /// BATTLE_HISTORY->abilities for the player's side (RecordAbilityBattle, battle_ai_script_commands.c 481-485):
     /// the last ability the battle showed for a Pokémon of the player's (0: none yet), which the trainers'
     /// get_ability reads on the new engine. It is kept through switches, as FireRed keeps it.
@@ -2329,62 +2520,62 @@ pub struct Battle {
     /// The rest of each side's party, HP and status (side 0 the player's, side 1 the trainer's bench; empty in a
     /// wild battle), kept by the field screen: what count_alive_pokemon and if_status_in_party read.
     #[serde(default)]
-    pub party_others: [Vec<(u16, u32)>; 2],
+    pub party_others: Side<Vec<(u16, u32)>>,
     /// gLastResultingMoves: the move each side last used (MOVEEND_UPDATE_LAST_MOVES); None for MOVE_NONE and for
     /// MOVE_UNAVAILABLE (a turn stopped before the move), which PROTECT's count reads alike.
     #[serde(default)]
-    pub last_resulting_move: [Option<String>; 2],
+    pub last_resulting_move: Each<Option<String>>,
     /// gDisableStructs[].battlerWithSureHit: who took aim at each side (LOCK-ON, MIND READER); read with the
     /// side's STATUS3_ALWAYS_HITS bits.
     #[serde(default)]
-    pub sure_hit_by: [Option<usize>; 2],
+    pub sure_hit_by: Each<Option<usize>>,
     /// gDisableStructs[].chargeTimer: CHARGE's turns (2 from the move; at 0 STATUS3_CHARGED_UP goes).
     #[serde(default)]
-    pub charge_timer: [u8; 2],
+    pub charge_timer: Each<u8>,
     /// gRandomTurnNumber: drawn once a turn (HandleEndTurn_ContinueBattle, battle_main.c 2999) and at the battle's
     /// start (TryDoEventsBeforeFirstTurn, 2926), read by QUICK CLAW in GetWhoStrikesFirst. Drawn by the engine only.
     #[serde(default)]
     pub random_turn: u16,
     /// gDisableStructs[].disabledMove and disableTimer: the move DISABLE shut off and its turns left.
     #[serde(default)]
-    pub disabled_move: [Option<String>; 2],
+    pub disabled_move: Each<Option<String>>,
     /// gBattleStruct->choicedMove: the move a CHOICE BAND holds its holder to (MOVEEND_CHOICE_MOVE sets it, a send-in
     /// clears it, battle_main.c 2426-2427 and 2490-2491). Set only by the engine (D-275).
     #[serde(default)]
-    pub choiced_move: [Option<String>; 2],
+    pub choiced_move: Each<Option<String>>,
     #[serde(default)]
-    pub disable_timer: [u8; 2],
+    pub disable_timer: Each<u8>,
     /// gDisableStructs[].tauntTimer: TAUNT's turns left (no move without power while it runs).
     #[serde(default)]
-    pub taunt_timer: [u8; 2],
+    pub taunt_timer: Each<u8>,
     /// gDisableStructs[].encoredMove, encoredMovePos and encoreTimer: the move ENCORE holds a side to, its slot,
     /// and its turns left.
     #[serde(default)]
-    pub encored_move: [Option<String>; 2],
+    pub encored_move: Each<Option<String>>,
     #[serde(default)]
-    pub encore_pos: [usize; 2],
+    pub encore_pos: Each<usize>,
     #[serde(default)]
-    pub encore_timer: [u8; 2],
+    pub encore_timer: Each<u8>,
     /// gProtectStructs[].physicalDmg / specialDmg and who dealt them (physicalBattlerId, specialBattlerId): the HP
     /// the last physical and special hit of this turn took from each side (COUNTER, MIRROR COAT, REVENGE). Today's
     /// rules record them at their damage too. Physical or special by the move's type (IS_TYPE_PHYSICAL), or by
     /// its category under the split. Cleared as the turn starts and with a send-in.
     #[serde(default)]
-    pub physical_dmg: [u16; 2],
+    pub physical_dmg: Each<u16>,
     #[serde(default)]
-    pub physical_by: [usize; 2],
+    pub physical_by: Each<usize>,
     #[serde(default)]
-    pub special_dmg: [u16; 2],
+    pub special_dmg: Each<u16>,
     #[serde(default)]
-    pub special_by: [usize; 2],
+    pub special_by: Each<usize>,
     /// gSideTimers[].reflectTimer, lightscreenTimer, mistTimer: REFLECT, LIGHT SCREEN and MIST on each side and
     /// their turns left (five from the move; the end of the turn counts them down).
     #[serde(default)]
-    pub reflect_turns: [u8; 2],
+    pub reflect_turns: Side<u8>,
     #[serde(default)]
-    pub light_screen_turns: [u8; 2],
+    pub light_screen_turns: Side<u8>,
     #[serde(default)]
-    pub mist_turns: [u8; 2],
+    pub mist_turns: Side<u8>,
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -2427,12 +2618,16 @@ pub struct Battle {
     pub modern_catch: bool,
     /// MB-8 (modern_details): MUD SPORT's and WATER SPORT's turns left as a field state, in that order.
     #[serde(default)]
-    pub modern_sports: [u8; 2],
+    pub modern_sports: [u8; 2], // per field: mud sport, water sport
 }
 fn plain_ground() -> u8 {
     crate::ground::PLAIN
 }
 impl Battle {
+    /// The battlers in this battle, 0 to gBattlersCount: 2 in a single battle, 4 in a double.
+    pub fn battlers(&self) -> std::ops::Range<usize> {
+        0..self.mons.len()
+    }
     /// E-2 (D-308 point 2): the battle under the Modern rules or FireRed's, every row at once (MB-1 to MB-8: the
     /// split, the formula, critical hits, fractions, status, the types' immunities, the details), never one by one.
     /// Modern's numbers come with the data the battle is given (Data::with_modern_numbers, engine::set_modern).
@@ -2478,7 +2673,7 @@ impl Battle {
 
     pub fn new(data: &Data, seed: u32) -> Self {
         Self {
-            mons: [
+            mons: vec![
                 // The tests' and tools' pair; the game never calls Battle::new (battle_screen's test), and every kind of
                 // the battle data is made at 5 and 50 by every_kind_is_made_at_5_and_50.
                 Mon::create(data, 0, [31; 6], [0; 6], 0).expect("the battle data's first kind"),
@@ -2500,6 +2695,15 @@ impl Battle {
                 "OAK: A battle is won by reducing your opponent's HP to zero.".into(),
             ],
             is_wild: false,
+            double: false,
+            absent: [false; 4],
+            replacement_owed: [false; 4],
+            sent_to: [0; 2],
+            given_exp: 0,
+            exp_owed: Vec::new(),
+            exp_stops: false,
+            case6_due: false,
+            double_turn: None,
             caught: false,
             log_starts: 0,
             events: Vec::new(),
@@ -2517,20 +2721,20 @@ impl Battle {
             modern_sports: [0; 2],
             benched_standing: 0,
             ground: crate::ground::PLAIN,
-            future_counter: [0; 2],
-            future_move: [None, None],
-            future_attacker: [0; 2],
-            future_damage: [0; 2],
+            future_counter: [0; 4],
+            future_move: Default::default(),
+            future_attacker: [0; 4],
+            future_damage: [0; 4],
             party_order: Default::default(),
-            party_active: [0; 2],
-            forced_switch: [None; 2],
+            party_active: [0; 4],
+            forced_switch: [None, None, None, None],
             party_healed: [0; 2],
             spikes: [0; 2],
-            substitute_hp: [0; 2],
-            perish_timer: [0; 2],
-            end_order: [0, 1],
-            last_taken: [None, None],
-            roost_types: [None, None],
+            substitute_hp: [0; 4],
+            perish_timer: [0; 4],
+            end_order: vec![0, 1],
+            last_taken: Default::default(),
+            roost_types: Default::default(),
             side_conditions: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2541,63 +2745,67 @@ impl Battle {
             prize_doubled: false,
             catch_rate: 0,
             run_tries: 0,
+            ghost: Ghost::None,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
-            wish_counter: [0; 2],
-            stockpile: [0; 2],
-            stockpile_gain: [[0; 2]; 2],
+            wish_counter: [0; 4],
+            stockpile: [0; 4],
+            stockpile_gain: [[0; 2]; 4],
             knocked_off_slots: [0; 2],
             badges: 0,
             owner: None,
-            not_first_strike: [false; 2],
+            not_first_strike: [false; 4],
             payday_money: 0,
-            last_printed: [None, None],
-            baton_target: [None, None],
+            last_printed: Default::default(),
+            baton_target: Default::default(),
             current_move: String::new(),
             ask_mid_move: false,
             awaiting_pick: false,
             end_turn_owed: false,
-            came_in: [None, None],
-            bounce_move: [false; 2],
-            steal_move: [false; 2],
-            last_landed: [None, None],
-            last_hit_type: [0; 2],
-            last_hit_by: [None; 2],
-            wish_name: [String::new(), String::new()],
-            locked_move: [None, None],
-            recharge_timer: [0; 2],
-            chosen_move: [None, None],
-            wrapped_move: [None, None],
-            first_turn: [2, 2],
-            unable: [false; 2],
-            truant: [false; 2],
-            taken_damage: [0; 2],
-            taken_by: [1, 0],
-            rollout_timer: [0; 2],
-            fury_cutter: [0; 2],
-            used_held_item: [None, None],
+            came_in: Default::default(),
+            bounce_move: [false; 4],
+            steal_move: [false; 4],
+            helping_hand: [false; 4],
+            follow_me: [None; 2],
+            lightning_rod_redirected: [false; 4],
+            last_landed: Default::default(),
+            last_hit_type: [0; 4],
+            last_hit_by: [None; 4],
+            wish_name: Default::default(),
+            locked_move: Default::default(),
+            recharge_timer: [0; 4],
+            chosen_move: [None, None, None, None],
+            wrapped_move: Default::default(),
+            first_turn: [2, 2, 2, 2],
+            unable: [false; 4],
+            truant: [false; 4],
+            taken_damage: [0; 4],
+            taken_by: [1, 0, 3, 2],
+            rollout_timer: [0; 4],
+            fury_cutter: [0; 4],
+            used_held_item: Default::default(),
             weather: 0,
             weather_turns: 0,
-            protected: [false; 2],
-            endured: [false; 2],
-            protect_uses: [0; 2],
+            protected: [false; 4],
+            endured: [false; 4],
+            protect_uses: [0; 4],
             ability_record: 0,
             party_others: Default::default(),
-            charge_timer: [0; 2],
+            charge_timer: [0; 4],
             random_turn: 0,
-            disabled_move: [None, None],
-            choiced_move: [None, None],
-            disable_timer: [0; 2],
-            taunt_timer: [0; 2],
-            encored_move: [None, None],
-            encore_pos: [0; 2],
-            encore_timer: [0; 2],
-            last_resulting_move: [None, None],
-            sure_hit_by: [None, None],
-            physical_dmg: [0; 2],
-            physical_by: [1, 0],
-            special_dmg: [0; 2],
-            special_by: [1, 0],
+            disabled_move: Default::default(),
+            choiced_move: Default::default(),
+            disable_timer: [0; 4],
+            taunt_timer: [0; 4],
+            encored_move: Default::default(),
+            encore_pos: [0; 4],
+            encore_timer: [0; 4],
+            last_resulting_move: Default::default(),
+            sure_hit_by: Default::default(),
+            physical_dmg: [0; 4],
+            physical_by: [1, 0, 3, 2],
+            special_dmg: [0; 4],
+            special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
             mist_turns: [0; 2],
@@ -2615,10 +2823,10 @@ impl Battle {
         let p_name = player_mon.name.to_uppercase();
         let r_name = rival_mon.name.to_uppercase();
         let _ = data;
-        let came_in = [Some(player_mon.clone()), Some(rival_mon.clone())];
+        let came_in = [Some(player_mon.clone()), Some(rival_mon.clone()), None, None];
         Self {
             came_in,
-            mons: [player_mon, rival_mon],
+            mons: vec![player_mon, rival_mon],
             rng: Rng {
                 state: seed,
                 calls: 0,
@@ -2636,6 +2844,15 @@ impl Battle {
                 "OAK: A battle is won by reducing your opponent's HP to zero.".into(),
             ],
             is_wild: false,
+            double: false,
+            absent: [false; 4],
+            replacement_owed: [false; 4],
+            sent_to: [0; 2],
+            given_exp: 0,
+            exp_owed: Vec::new(),
+            exp_stops: false,
+            case6_due: false,
+            double_turn: None,
             caught: false,
             log_starts: 0,
             events: Vec::new(),
@@ -2653,20 +2870,20 @@ impl Battle {
             modern_sports: [0; 2],
             benched_standing: 0,
             ground: crate::ground::PLAIN,
-            future_counter: [0; 2],
-            future_move: [None, None],
-            future_attacker: [0; 2],
-            future_damage: [0; 2],
+            future_counter: [0; 4],
+            future_move: Default::default(),
+            future_attacker: [0; 4],
+            future_damage: [0; 4],
             party_order: Default::default(),
-            party_active: [0; 2],
-            forced_switch: [None; 2],
+            party_active: [0; 4],
+            forced_switch: [None, None, None, None],
             party_healed: [0; 2],
             spikes: [0; 2],
-            substitute_hp: [0; 2],
-            perish_timer: [0; 2],
-            end_order: [0, 1],
-            last_taken: [None, None],
-            roost_types: [None, None],
+            substitute_hp: [0; 4],
+            perish_timer: [0; 4],
+            end_order: vec![0, 1],
+            last_taken: Default::default(),
+            roost_types: Default::default(),
             side_conditions: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2677,62 +2894,66 @@ impl Battle {
             prize_doubled: false,
             catch_rate: 0,
             run_tries: 0,
+            ghost: Ghost::None,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
-            wish_counter: [0; 2],
-            stockpile: [0; 2],
-            stockpile_gain: [[0; 2]; 2],
+            wish_counter: [0; 4],
+            stockpile: [0; 4],
+            stockpile_gain: [[0; 2]; 4],
             knocked_off_slots: [0; 2],
             badges: 0,
             owner: None,
-            not_first_strike: [false; 2],
+            not_first_strike: [false; 4],
             payday_money: 0,
-            last_printed: [None, None],
-            baton_target: [None, None],
+            last_printed: Default::default(),
+            baton_target: Default::default(),
             current_move: String::new(),
             ask_mid_move: false,
             awaiting_pick: false,
             end_turn_owed: false,
-            bounce_move: [false; 2],
-            steal_move: [false; 2],
-            last_landed: [None, None],
-            last_hit_type: [0; 2],
-            last_hit_by: [None; 2],
-            wish_name: [String::new(), String::new()],
-            locked_move: [None, None],
-            recharge_timer: [0; 2],
-            chosen_move: [None, None],
-            wrapped_move: [None, None],
-            first_turn: [2, 2],
-            unable: [false; 2],
-            truant: [false; 2],
-            taken_damage: [0; 2],
-            taken_by: [1, 0],
-            rollout_timer: [0; 2],
-            fury_cutter: [0; 2],
-            used_held_item: [None, None],
+            bounce_move: [false; 4],
+            steal_move: [false; 4],
+            helping_hand: [false; 4],
+            follow_me: [None; 2],
+            lightning_rod_redirected: [false; 4],
+            last_landed: Default::default(),
+            last_hit_type: [0; 4],
+            last_hit_by: [None; 4],
+            wish_name: Default::default(),
+            locked_move: Default::default(),
+            recharge_timer: [0; 4],
+            chosen_move: [None, None, None, None],
+            wrapped_move: Default::default(),
+            first_turn: [2, 2, 2, 2],
+            unable: [false; 4],
+            truant: [false; 4],
+            taken_damage: [0; 4],
+            taken_by: [1, 0, 3, 2],
+            rollout_timer: [0; 4],
+            fury_cutter: [0; 4],
+            used_held_item: Default::default(),
             weather: 0,
             weather_turns: 0,
-            protected: [false; 2],
-            endured: [false; 2],
-            protect_uses: [0; 2],
+            protected: [false; 4],
+            endured: [false; 4],
+            protect_uses: [0; 4],
             ability_record: 0,
             party_others: Default::default(),
-            charge_timer: [0; 2],
+            charge_timer: [0; 4],
             random_turn: 0,
-            disabled_move: [None, None],
-            choiced_move: [None, None],
-            disable_timer: [0; 2],
-            taunt_timer: [0; 2],
-            encored_move: [None, None],
-            encore_pos: [0; 2],
-            encore_timer: [0; 2],
-            last_resulting_move: [None, None],
-            sure_hit_by: [None, None],
-            physical_dmg: [0; 2],
-            physical_by: [1, 0],
-            special_dmg: [0; 2],
-            special_by: [1, 0],
+            disabled_move: Default::default(),
+            choiced_move: Default::default(),
+            disable_timer: [0; 4],
+            taunt_timer: [0; 4],
+            encored_move: Default::default(),
+            encore_pos: [0; 4],
+            encore_timer: [0; 4],
+            last_resulting_move: Default::default(),
+            sure_hit_by: Default::default(),
+            physical_dmg: [0; 4],
+            physical_by: [1, 0, 3, 2],
+            special_dmg: [0; 4],
+            special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
             mist_turns: [0; 2],
@@ -2742,10 +2963,10 @@ impl Battle {
         let p_name = player_mon.name.to_uppercase();
         let w_name = wild_mon.name.to_uppercase();
         let _ = data;
-        let came_in = [Some(player_mon.clone()), Some(wild_mon.clone())];
+        let came_in = [Some(player_mon.clone()), Some(wild_mon.clone()), None, None];
         Self {
             came_in,
-            mons: [player_mon, wild_mon],
+            mons: vec![player_mon, wild_mon],
             rng: Rng {
                 state: seed,
                 calls: 0,
@@ -2759,6 +2980,15 @@ impl Battle {
             foe_decided: None,
             log: vec![format!("Wild {w_name} appeared! Go, {p_name}!")],
             is_wild: true,
+            double: false,
+            absent: [false; 4],
+            replacement_owed: [false; 4],
+            sent_to: [0; 2],
+            given_exp: 0,
+            exp_owed: Vec::new(),
+            exp_stops: false,
+            case6_due: false,
+            double_turn: None,
             caught: false,
             log_starts: 0,
             events: Vec::new(),
@@ -2776,20 +3006,20 @@ impl Battle {
             modern_sports: [0; 2],
             benched_standing: 0,
             ground: crate::ground::PLAIN,
-            future_counter: [0; 2],
-            future_move: [None, None],
-            future_attacker: [0; 2],
-            future_damage: [0; 2],
+            future_counter: [0; 4],
+            future_move: Default::default(),
+            future_attacker: [0; 4],
+            future_damage: [0; 4],
             party_order: Default::default(),
-            party_active: [0; 2],
-            forced_switch: [None; 2],
+            party_active: [0; 4],
+            forced_switch: [None, None, None, None],
             party_healed: [0; 2],
             spikes: [0; 2],
-            substitute_hp: [0; 2],
-            perish_timer: [0; 2],
-            end_order: [0, 1],
-            last_taken: [None, None],
-            roost_types: [None, None],
+            substitute_hp: [0; 4],
+            perish_timer: [0; 4],
+            end_order: vec![0, 1],
+            last_taken: Default::default(),
+            roost_types: Default::default(),
             side_conditions: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2800,66 +3030,88 @@ impl Battle {
             prize_doubled: false,
             catch_rate,
             run_tries: 0,
+            ghost: Ghost::None,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
-            wish_counter: [0; 2],
-            stockpile: [0; 2],
-            stockpile_gain: [[0; 2]; 2],
+            wish_counter: [0; 4],
+            stockpile: [0; 4],
+            stockpile_gain: [[0; 2]; 4],
             knocked_off_slots: [0; 2],
             badges: 0,
             owner: None,
-            not_first_strike: [false; 2],
+            not_first_strike: [false; 4],
             payday_money: 0,
-            last_printed: [None, None],
-            baton_target: [None, None],
+            last_printed: Default::default(),
+            baton_target: Default::default(),
             current_move: String::new(),
             ask_mid_move: false,
             awaiting_pick: false,
             end_turn_owed: false,
-            bounce_move: [false; 2],
-            steal_move: [false; 2],
-            last_landed: [None, None],
-            last_hit_type: [0; 2],
-            last_hit_by: [None; 2],
-            wish_name: [String::new(), String::new()],
-            locked_move: [None, None],
-            recharge_timer: [0; 2],
-            chosen_move: [None, None],
-            wrapped_move: [None, None],
-            first_turn: [2, 2],
-            unable: [false; 2],
-            truant: [false; 2],
-            taken_damage: [0; 2],
-            taken_by: [1, 0],
-            rollout_timer: [0; 2],
-            fury_cutter: [0; 2],
-            used_held_item: [None, None],
+            bounce_move: [false; 4],
+            steal_move: [false; 4],
+            helping_hand: [false; 4],
+            follow_me: [None; 2],
+            lightning_rod_redirected: [false; 4],
+            last_landed: Default::default(),
+            last_hit_type: [0; 4],
+            last_hit_by: [None; 4],
+            wish_name: Default::default(),
+            locked_move: Default::default(),
+            recharge_timer: [0; 4],
+            chosen_move: [None, None, None, None],
+            wrapped_move: Default::default(),
+            first_turn: [2, 2, 2, 2],
+            unable: [false; 4],
+            truant: [false; 4],
+            taken_damage: [0; 4],
+            taken_by: [1, 0, 3, 2],
+            rollout_timer: [0; 4],
+            fury_cutter: [0; 4],
+            used_held_item: Default::default(),
             weather: 0,
             weather_turns: 0,
-            protected: [false; 2],
-            endured: [false; 2],
-            protect_uses: [0; 2],
+            protected: [false; 4],
+            endured: [false; 4],
+            protect_uses: [0; 4],
             ability_record: 0,
             party_others: Default::default(),
-            charge_timer: [0; 2],
+            charge_timer: [0; 4],
             random_turn: 0,
-            disabled_move: [None, None],
-            choiced_move: [None, None],
-            disable_timer: [0; 2],
-            taunt_timer: [0; 2],
-            encored_move: [None, None],
-            encore_pos: [0; 2],
-            encore_timer: [0; 2],
-            last_resulting_move: [None, None],
-            sure_hit_by: [None, None],
-            physical_dmg: [0; 2],
-            physical_by: [1, 0],
-            special_dmg: [0; 2],
-            special_by: [1, 0],
+            disabled_move: Default::default(),
+            choiced_move: Default::default(),
+            disable_timer: [0; 4],
+            taunt_timer: [0; 4],
+            encored_move: Default::default(),
+            encore_pos: [0; 4],
+            encore_timer: [0; 4],
+            last_resulting_move: Default::default(),
+            sure_hit_by: Default::default(),
+            physical_dmg: [0; 4],
+            physical_by: [1, 0, 3, 2],
+            special_dmg: [0; 4],
+            special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
             mist_turns: [0; 2],
         }
+    }
+    /// Makes this a Pokemon Tower ghost battle (battle_setup.c DoGhostBattle, StartMarowakBattle), before it begins. The
+    /// unidentified GHOST's nickname is "GHOST" (SetMonData(MON_DATA_NICKNAME, gText_Ghost)); the unveiled one shows its kind's.
+    pub fn set_ghost(&mut self, ghost: Ghost) {
+        self.ghost = ghost;
+        if ghost == Ghost::Unknown {
+            self.mons[1].name = "GHOST".into();
+        }
+    }
+    /// The kind the foe's picture shows (the models and the camera ask this, not `mons[side].species`): the unidentified
+    /// GHOST has FireRed's ghost picture (gGhostFrontPic, kind key `ghost`), whatever stands behind it. (The game shows
+    /// GASTLY's own model and picture in its place where Setup has not made the ghost's picture: battle_director's
+    /// `Player::shown_species`.)
+    pub fn shown_species(&self, side: usize) -> String {
+        if side == 1 && self.ghost == Ghost::Unknown {
+            return GHOST_KIND.into();
+        }
+        self.mons[side].species.clone()
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
         self.catch_context = context;
@@ -2904,6 +3156,14 @@ impl Battle {
                 None => ("Got away safely!".to_string(), "STRINGID_GOTAWAYSAFELY"),
             };
             self.say(line, Some(id));
+            return RunResult::Escaped;
+        }
+        // TryRunFromBattle (battle_main.c 4252-4255): against an unidentified GHOST the player always gets away (RUN AWAY and
+        // a SMOKE BALL, tested first above, have their own lines); no speed roll, no try counted.
+        if self.ghost == Ghost::Unknown {
+            self.fled = true;
+            self.winner = Some(2);
+            self.say("Got away safely!", Some("STRINGID_GOTAWAYSAFELY"));
             return RunResult::Escaped;
         }
         let p_spd = self.mons[0].stats[3] as u32;
@@ -3053,6 +3313,54 @@ impl Battle {
         self.end_action_by_player();
         crate::engine::player_uses_item(self, engine_data()?)
     }
+    /// The player's use of the POKe FLUTE as the turn's action (HandleAction_UseItem, battle_main.c 4165-4168, then
+    /// BattleScript_UsePokeFlute, battle_scripts_2.s 192-208, with Cmd_various VARIOUS_CHECK_POKEFLUTE, battle_script_commands.c
+    /// 6157-6204): everyone in battle that is not SOUNDPROOF is woken and loses its NIGHTMARE; every sleeping Pokemon of either
+    /// party that is not SOUNDPROOF loses its status (AILMENT_FNT, 7, is the sleep mask). Whether the player's own party held a
+    /// sleeper picks the lines: "{PLAYER} played the {ITEM}.", the fanfare and "The POKeMON hearing the FLUTE awoke!", or
+    /// "{PLAYER} played the {ITEM}. Now, that's a catchy tune!". The flute is a key item: nothing is used up, and the foe's turn
+    /// follows (the caller's `enemy_turn`).
+    pub fn use_poke_flute(&mut self, player: &str, item_name: &str) -> Result<(), String> {
+        const SOUNDPROOF: u8 = 43;
+        const SLEEP: u32 = 7;
+        const NIGHTMARE: u32 = 1 << 27;
+        self.end_action_by_player();
+        let active = self.party_active[0];
+        let mut woke = self.mons[0].status & SLEEP != 0 && self.mons[0].ability != SOUNDPROOF;
+        for (i, m) in self.party_order[0].iter().enumerate() {
+            if i != active && m.status & SLEEP != 0 && m.ability != SOUNDPROOF {
+                woke = true;
+            }
+        }
+        for side in 0..2 {
+            if self.mons[side].ability != SOUNDPROOF {
+                self.mons[side].status &= !SLEEP;
+                self.mons[side].status2 &= !NIGHTMARE;
+            }
+            let active = self.party_active[side];
+            let mut healed = 0u8;
+            for (i, m) in self.party_order[side].iter_mut().enumerate() {
+                if i != active && m.status & SLEEP != 0 && m.ability != SOUNDPROOF {
+                    m.status = 0;
+                    healed |= 1 << i;
+                }
+            }
+            self.party_healed[side] |= healed;
+        }
+        let data = engine_data()?;
+        let said = |id: &str| crate::engine::text_of(data, id, &[("{B_PLAYER_NAME}", player), ("{B_LAST_ITEM}", item_name)]).ok_or_else(|| format!("The line {id} is missing from the battle data."));
+        if woke {
+            let played = said("STRINGID_POKEFLUTE")?;
+            self.say(played, Some("STRINGID_POKEFLUTE"));
+            self.show(ShowEvent::Fanfare { song: "MUS_POKE_FLUTE".into() });
+            let awoke = said("STRINGID_MONHEARINGFLUTEAWOKE")?;
+            self.say(awoke, Some("STRINGID_MONHEARINGFLUTEAWOKE"));
+        } else {
+            let catchy = said("STRINGID_POKEFLUTECATCHY")?;
+            self.say(catchy, Some("STRINGID_POKEFLUTECATCHY"));
+        }
+        Ok(())
+    }
     /// CH-3: the throw as FireRed's script says it (BattleScript_ThrowBall, battle_scripts_2.s 54-128): "{PLAYER} used
     /// {ITEM}!" (STRINGID_PLAYERUSEDITEM) first, then Cmd_handleballthrow (`catch`). A ball the rules cannot throw (the
     /// SAFARI BALL, until the Safari Zone) is refused before anything is said.
@@ -3105,6 +3413,16 @@ impl Battle {
         self.handle_ball_throw(ball)
     }
     fn handle_ball_throw(&mut self, ball: u16) -> Result<bool, String> {
+        if self.ghost != Ghost::None {
+            // Cmd_handleballthrow (battle_script_commands.c 9473-9477), BattleScript_GhostBallDodge (battle_scripts_2.s
+            // 124-128): any GHOST, unveiled or not; the ball is spent and the turn used.
+            let id = "STRINGID_ITDODGEDBALL";
+            let line = crate::engine::text_of(engine_data()?, id, &[]).ok_or_else(|| format!("The line {id} is missing from the battle data."))?;
+            // The ball flies to the GHOST, which dodges it (Special_BallThrow's BallThrowGhostDodged), before the line.
+            self.show(ShowEvent::BallDodged { ball });
+            self.say(line, Some(id));
+            return Ok(false);
+        }
         if !self.is_wild {
             // BattleScript_TrainerBallBlock (battle_scripts_2.s 116-122): the ball is spent and the turn used.
             for id in ["STRINGID_TRAINERBLOCKEDBALL", "STRINGID_DONTBEATHIEF"] {
@@ -3180,20 +3498,23 @@ impl Battle {
         for mon in &mut self.mons {
             mon.status2 &= !(1 << 3);
         }
-        self.unable = [false; 2];
+        self.unable = [false; 4];
         // TurnValuesCleanUp: the protect structs start each turn empty.
-        self.protected = [false; 2];
-        self.bounce_move = [false; 2];
-        self.steal_move = [false; 2];
-        self.endured = [false; 2];
-        self.physical_dmg = [0; 2];
-        self.special_dmg = [0; 2];
+        self.protected = [false; 4];
+        self.bounce_move = [false; 4];
+        self.steal_move = [false; 4];
+        self.helping_hand = [false; 4];
+        self.follow_me = [None; 2];
+        self.lightning_rod_redirected = [false; 4];
+        self.endured = [false; 4];
+        self.physical_dmg = [0; 4];
+        self.special_dmg = [0; 4];
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
             *t = t.saturating_sub(1);
         }
         // TurnValuesCleanUp: the recharge timer runs down, and its status goes with it.
-        for side in 0..2 {
+        for side in self.battlers() {
             if self.recharge_timer[side] != 0 {
                 self.recharge_timer[side] -= 1;
                 if self.recharge_timer[side] == 0 {
@@ -3251,7 +3572,7 @@ impl Battle {
         // (BattleScript_SpikesOnTargetFainted: tryfaintmon, getexp, HandleFaintedMon), with the battle's own data (its
         // rules' yields): the field then sends in the next one, or the battle ends, as after any faint.
         if self.mons[side].hp == 0 && self.winner.is_none() {
-            self.resolve_faint(data, side ^ 1);
+            self.resolve_faint(data, opposite(side));
         }
         Ok(())
     }
@@ -3280,7 +3601,7 @@ impl Battle {
     /// KNOCK OFF's record (gWishFutureKnock.knockedOffMons): the party slot in battle on `side` lost its item for the
     /// battle. Kept on the Battle by side and party slot, as FireRed keeps it, so a switch out and back in never undoes it.
     pub fn knock_off_active(&mut self, side: usize) {
-        self.knocked_off_slots[side] |= 1 << self.party_active[side].min(7);
+        self.knocked_off_slots[side_of(side)] |= 1 << self.party_active[side].min(7);
         self.mons[side].held_item = None;
         self.mons[side].knocked_off = true;
     }
@@ -3289,7 +3610,7 @@ impl Battle {
     /// way a Pokemon comes in sets its slot here (the field's switches, the engine's forced switch).
     pub fn set_active(&mut self, side: usize, slot: usize) {
         self.party_active[side] = slot;
-        if self.knocked_off_slots[side] & (1 << slot.min(7)) != 0 {
+        if self.knocked_off_slots[side_of(side)] & (1 << slot.min(7)) != 0 {
             self.mons[side].held_item = None;
             self.mons[side].knocked_off = true;
         }
@@ -3302,21 +3623,21 @@ impl Battle {
     /// (STATUS3_ALWAYS_HITS_TURN(2)) instead of ending. Everything else is a plain coming in (Battle::enter).
     pub fn enter_passing(&mut self, side: usize, mon: Mon) {
         let (stages, status2, status3) = (self.mons[side].stages, self.mons[side].status2, self.mons[side].status3);
-        let foe_aims = self.sure_hit_by[side ^ 1] == Some(side) && self.mons[side ^ 1].status3 & (0b11 << 3) != 0;
+        let foe_aims = self.sure_hit_by[opposite(side)] == Some(side) && self.mons[opposite(side)].status3 & (0b11 << 3) != 0;
         // The disable struct's substituteHP and perishSongTimer pass too, and the foe the passer trapped stays trapped
         // (SwitchInClearSetData clears a battlerPreventingEscape only without BATON PASS).
         let (substitute_hp, perish_timer) = (self.substitute_hp[side], self.perish_timer[side]);
-        let foe_trapped = self.mons[side ^ 1].status2 & (1 << 26);
+        let foe_trapped = self.mons[opposite(side)].status2 & (1 << 26);
         self.enter(side, mon);
         (self.substitute_hp[side], self.perish_timer[side]) = (substitute_hp, perish_timer);
-        self.mons[side ^ 1].status2 |= foe_trapped;
+        self.mons[opposite(side)].status2 |= foe_trapped;
         let new = &mut self.mons[side];
         new.stages = stages;
         new.status2 = status2 & (0b111 | 1 << 20 | 1 << 24 | 1 << 26 | 1 << 28);
         new.status3 = status3 & (0b11 | 1 << 2 | 0b11 << 3 | 1 << 5 | 1 << 10 | 1 << 16 | 1 << 17);
         if foe_aims {
-            self.mons[side ^ 1].status3 = (self.mons[side ^ 1].status3 & !(0b11 << 3)) | (2 << 3);
-            self.sure_hit_by[side ^ 1] = Some(side);
+            self.mons[opposite(side)].status3 = (self.mons[opposite(side)].status3 & !(0b11 << 3)) | (2 << 3);
+            self.sure_hit_by[opposite(side)] = Some(side);
         }
     }
     /// The player's trainer number and name, given by the field as a battle starts (gSaveBlock2Ptr's, which IsOtherTrainer reads).
@@ -3333,7 +3654,12 @@ impl Battle {
     /// it and in its party (S-8). The field gives them as a battle starts.
     pub fn set_badges(&mut self, badges: u8) {
         self.badges = badges;
-        self.mons[0].badges = badges;
+        // The player's battlers: 0 in a single battle, 0 and 2 in a double.
+        for (i, m) in self.mons.iter_mut().enumerate() {
+            if side_of(i) == 0 {
+                m.badges = badges;
+            }
+        }
         for m in &mut self.party_order[0] {
             m.badges = badges;
         }
@@ -3344,7 +3670,7 @@ impl Battle {
         // Cmd_switchineffects' ITEMEFFECT_ON_SWITCH_IN: an AMULET COIN coming in doubles the prize for the battle.
         self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;
-        let badges = if side == 0 { self.badges } else { 0 };
+        let badges = if side_of(side) == 0 { self.badges } else { 0 };
         let new = &mut self.mons[side];
         new.badges = badges;
         new.flash_fire = false;
@@ -3356,13 +3682,13 @@ impl Battle {
         self.last_landed[side] = None;
         self.last_hit_type[side] = 0;
         self.last_hit_by[side] = None;
-        let other = &mut self.mons[side ^ 1];
+        let other = &mut self.mons[opposite(side)];
         other.status2 &= !((1 << 26) | (1 << (16 + side)) | (0b111 << 13)); // ESCAPE_PREVENTION, INFATUATED_WITH, WRAPPED
-        if self.sure_hit_by[side ^ 1] == Some(side) {
+        if self.sure_hit_by[opposite(side)] == Some(side) {
             other.status3 &= !(0b11 << 3);
-            self.sure_hit_by[side ^ 1] = None;
+            self.sure_hit_by[opposite(side)] = None;
         }
-        self.wrapped_move[side ^ 1] = None;
+        self.wrapped_move[opposite(side)] = None;
         self.protect_uses[side] = 0;
         self.rollout_timer[side] = 0;
         self.fury_cutter[side] = 0;
@@ -3447,45 +3773,124 @@ impl Battle {
     /// What the trainers' decisions see of the battle (AiView): the user is the foe (side 1), the target the
     /// player.
     pub fn ai_view(&self) -> AiView {
+        self.ai_view_for(1, 0)
+    }
+    /// `ai_view` for the battler `user` deciding against `target` (D-6, B-11): every per-battler value is read at its own
+    /// battler, every per-side one at the battler's side. A single battle's (1, 0) is the old view, field for field.
+    /// In a double the party counts leave out BOTH of a side's battlers on the field (Cmd_count_alive_pokemon,
+    /// battle_ai_script_commands.c 1099-1120: `battlerOnField1` and `battlerOnField2`), and the party's statuses are the
+    /// whole party's, the battlers' own current ones in their slots (Cmd_if_status_in_party, 1284-1334 reads gEnemyParty or
+    /// gPlayerParty by the argument alone: the trainer's for AI_USER, the player's otherwise).
+    pub fn ai_view_for(&self, user: usize, target: usize) -> AiView {
         let all = crate::engine::active();
+        let sides = [side_of(user), side_of(target)];
+        let ends = [user, target];
         AiView {
+            double: self.double,
             recorded_ability: self.ability_record,
-            side_status: [1, 0].map(|side| {
+            side_status: sides.map(|side| {
                 u32::from(self.reflect_turns[side] != 0)
                     | u32::from(self.light_screen_turns[side] != 0) << 1
                     | u32::from(self.safeguard_turns[side] != 0) << 5
                     | u32::from(self.mist_turns[side] != 0) << 8
             }),
             turn: self.turn,
-            user_limited: std::array::from_fn(|i| i < self.mons[1].moves.len() && self.is_limited(1, i)),
-            disabled: [self.disabled_move[1].is_some(), self.disabled_move[0].is_some()],
-            encored: [self.encored_move[1].is_some(), self.encored_move[0].is_some()],
-            alive_others: [1, 0].map(|side| self.party_others[side].iter().filter(|(hp, _)| *hp != 0).count() as u8),
-            party_status: [1, 0].map(|side| {
+            user_limited: std::array::from_fn(|i| i < self.mons[user].moves.len() && self.is_limited(user, i)),
+            disabled: ends.map(|b| self.disabled_move[b].is_some()),
+            encored: ends.map(|b| self.encored_move[b].is_some()),
+            alive_others: sides.map(|side| {
+                if self.double {
+                    self.reserve(side).len() as u8
+                } else {
+                    self.party_others[side].iter().filter(|(hp, _)| *hp != 0).count() as u8
+                }
+            }),
+            party_status: sides.map(|side| {
                 let mut all = [u32::MAX; 6];
-                let standing = std::iter::once((self.mons[side].hp, self.mons[side].status)).chain(self.party_others[side].iter().copied());
-                for (slot, (hp, status)) in standing.take(6).enumerate() {
+                let standing: Vec<(u16, u32)> = if self.double {
+                    (0..self.party_order[side].len().min(6))
+                        .map(|i| match self.battlers().find(|&b| side_of(b) == side && self.party_active[b] == i) {
+                            Some(b) => (self.mons[b].hp, self.mons[b].status),
+                            None => (self.party_order[side][i].hp, self.party_order[side][i].status),
+                        })
+                        .collect()
+                } else {
+                    std::iter::once((self.mons[side].hp, self.mons[side].status)).chain(self.party_others[side].iter().copied()).collect()
+                };
+                for (slot, (hp, status)) in standing.into_iter().take(6).enumerate() {
                     if hp != 0 {
                         all[slot] = status;
                     }
                 }
                 all
             }),
-            target_abilities: all.map_or([0, 0], |all| crate::engine::kind_abilities(all, &self.mons[0])),
+            target_abilities: all.map_or([0, 0], |all| crate::engine::kind_abilities(all, &self.mons[target])),
             weather: self.weather,
             damage_weather: if all.is_some() && crate::engine::weather_has_effect2(self) { self.weather } else { 0 },
             speed_weather: if all.is_some() && crate::engine::weather_has_effect(self) { self.weather } else { 0 },
             modern_status: self.modern_status,
             random_turn: self.random_turn,
-            protect_uses: [self.protect_uses[1], self.protect_uses[0]],
-            first_turn: [self.first_turn[1], self.first_turn[0]],
-            stockpile: [self.stockpile[1], self.stockpile[0]],
-            taunted: [self.taunt_timer[1] != 0, self.taunt_timer[0] != 0],
-            hold_effect: [1, 0].map(|side| {
-                all.and_then(|all| crate::engine::mon_held(all, &self.mons[side])).map_or_else(|| "HOLD_EFFECT_NONE".to_string(), |h| h.effect)
+            protect_uses: ends.map(|b| self.protect_uses[b]),
+            first_turn: ends.map(|b| self.first_turn[b]),
+            stockpile: ends.map(|b| self.stockpile[b]),
+            taunted: ends.map(|b| self.taunt_timer[b] != 0),
+            hold_effect: ends.map(|b| {
+                all.and_then(|all| crate::engine::mon_held(all, &self.mons[b])).map_or_else(|| "HOLD_EFFECT_NONE".to_string(), |h| h.effect)
             }),
-            used_item: [1, 0].map(|side| self.used_held_item[side].clone().unwrap_or_else(|| "ITEM_NONE".to_string())),
+            used_item: ends.map(|b| self.used_held_item[b].clone().unwrap_or_else(|| "ITEM_NONE".to_string())),
         }
+    }
+    /// The trainer's two battlers decide in a double battle (D-6, B-11): battler 1, then battler 3, each as FireRed's
+    /// OpponentHandleChooseMove does (battle_controller_opponent.c 1367-1397), answered as the `DoubleAction`s
+    /// `play_double` takes (index 0 the foe on the left, 1 the one on the right). A place with nobody in it does nothing
+    /// and draws nothing. A battler held to a move (a locked one, ENCORE) or with none to use is never asked
+    /// (battle_main.c 3155-3160; the controller runs only when a choice is made), so it gets `slot` 0 and a target the turn
+    /// draws as GetMoveTarget does; `play_double` swaps in the real move. Otherwise, in the source's order of draws:
+    /// - BattleAI_SetupAIData (battle_ai_script_commands.c 302-324): one `simulatedRNG` draw for each of the four moves, then
+    ///   ONE target for the whole decision, `Random() & BIT_FLANK` (the player's left, 0, or right, 2), the other one when
+    ///   that place is absent (gAbsentBattlerFlags). A single battle has no such draw (326-330).
+    /// - The four moves are scored against that target with `choose_in`'s scripts (the decision's `AiView` reads the user
+    ///   and that target); the best score's ties are broken by one more draw, `Random() % numOfBestMoves` (408).
+    /// - Then the aim (1376-1384): a USER or USER_OR_SELECTED move at the battler itself; a BOTH move at the player's left,
+    ///   the right when the left is absent; any other move at the target the draw gave.
+    pub fn foe_double_choices(&mut self, data: &Data) -> Result<[DoubleAction; 2], String> {
+        self.last_ai = None;
+        let left = self.foe_double_choice(data, 1)?;
+        let right = self.foe_double_choice(data, 3)?;
+        Ok([left, right])
+    }
+    /// One foe battler's decision (`foe_double_choices`): battler 1 or 3.
+    pub fn foe_double_choice(&mut self, data: &Data, b: usize) -> Result<DoubleAction, String> {
+        if !self.double || !matches!(b, 1 | 3) {
+            return Err("foe_double_choice is for a foe battler (1 or 3) of a double battle (Battle::from_double)".into());
+        }
+        let all = engine_data()?;
+        if self.absent[b] || self.mons[b].hp == 0 {
+            return Ok(DoubleAction::Nothing);
+        }
+        if self.locked_slot(b).is_some() || self.no_usable_move(b) || self.encore_slot(b).is_some() {
+            return Ok(DoubleAction::Move { slot: 0, target: None });
+        }
+        let views = [self.ai_view_for(b, 0), self.ai_view_for(b, 2)];
+        let (mons, absent) = (&self.mons, self.absent);
+        let mut aimed = 0;
+        let ai = choose_picking(data, &mons[b], &mut self.rng, self.split, |rng| {
+            // gBattlerTarget = (Random() & BIT_FLANK), flipped when that place is absent (battle_ai_script_commands.c 317-324).
+            aimed = usize::from(rng.next() & 2);
+            if absent[aimed] {
+                aimed ^= 2;
+            }
+            (&mons[aimed], views[aimed / 2].clone())
+        })?;
+        let slot = ai.slot;
+        let kind = all.moves.get(&self.mons[b].moves[slot]).map(|m| m.target.as_str()).unwrap_or_default();
+        let target = match kind {
+            "MOVE_TARGET_USER" | "MOVE_TARGET_USER_OR_SELECTED" => b,
+            "MOVE_TARGET_BOTH" => if self.absent[0] { 2 } else { 0 },
+            _ => aimed,
+        };
+        self.last_ai = Some(ai);
+        Ok(DoubleAction::Move { slot, target: Some(target) })
     }
     fn foe_choice(&mut self, data: &Data) -> Result<usize, String> {
         // A trainer's Pokemon chooses by FireRed's decision scripts; while a comparison case is told (MA-0), the case
@@ -3572,7 +3977,7 @@ impl Battle {
     /// GetImprisonedMovesCount (battle_util.c 425-445): slot `i` of `side` is a move the other side's IMPRISON user
     /// knows (STRUGGLE never is).
     pub(crate) fn is_imprisoned(&self, side: usize, i: usize) -> bool {
-        let other = 1 - side;
+        let other = opposite(side);
         self.mons[other].status3 & STATUS3_IMPRISONED_OTHERS != 0
             && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && self.mons[other].moves.contains(m))
     }
@@ -3653,6 +4058,9 @@ impl Battle {
     /// BATTLE STYLE SHIFT's question, and this ran with the fainted foe still in its place: its faint was resolved a
     /// second time and the newcomer was given the experience again.) And it resolves only a faint it causes itself.
     pub fn after_replacement(&mut self, data: &Data) -> Result<(), String> {
+        if self.double {
+            return Err("a double battle's replacements are not on the engine yet".into());
+        }
         if !self.end_turn_owed || self.mons[0].hp == 0 || self.mons[1].hp == 0 {
             return Ok(());
         }
@@ -3670,7 +4078,7 @@ impl Battle {
     }
     /// Both down in one move: the first's faint, then the other's (FireRed's tryfaintmon order); DREW is a loss.
     fn resolve_both_down(&mut self, _data: &Data, first: usize) {
-        let lines = [self.fainted_line(first), self.fainted_line(first ^ 1)];
+        let lines = [self.fainted_line(first), self.fainted_line(opposite(first))];
         for (i, line) in lines.into_iter().enumerate() {
             self.show_faint(first ^ i);
             self.say(line, Some("STRINGID_TARGETFAINTED"));
@@ -3739,14 +4147,14 @@ impl Battle {
     /// with "Wild " or "Foe " before it (battle_message.c's prefixes), in capitals as the game's buffers hold them.
     pub fn name_with_prefix(&self, side: usize) -> String {
         let n = self.mons[side].name.to_uppercase();
-        if side == 0 { n } else if self.is_wild { format!("Wild {n}") } else { format!("Foe {n}") }
+        if side_of(side) == 0 { n } else if self.is_wild { format!("Wild {n}") } else { format!("Foe {n}") }
     }
     /// sText_AttackerFainted / sText_TargetFainted (battle_message.c 71-72): "{name}\nfainted!".
     pub fn fainted_line(&self, side: usize) -> String {
         format!("{}\nfainted!", self.name_with_prefix(side))
     }
     fn resolve_faint(&mut self, data: &Data, winner: usize) {
-        let fainted = winner ^ 1;
+        let fainted = opposite(winner);
         self.winner = Some(winner);
         self.show_faint(fainted);
         let line = self.fainted_line(fainted);
@@ -3889,7 +4297,7 @@ impl Battle {
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
         let id = self.mons[1].moves[slot].clone();
-        self.chosen_move = [None, Some(id.clone())];
+        self.chosen_move = [None, Some(id.clone()), None, None];
         crate::engine::turn_starts(self)?;
         // E-1d (D-370): every move is the engine's, which checks what stops a Pokémon before its move itself
         // (attackcanceler, AtkCanceller_UnableToUseMove). A move it does not claim is an error, never another rule.
@@ -3905,6 +4313,483 @@ impl Battle {
         }
         return Ok(());
     
+    }
+    /// A double battle starts (BATTLE_TYPE_DOUBLE; SetBattlePartyIds, battle_controllers.c 290-352): each side's first two
+    /// able party members in party order, the first as the left battler (0 the player's, 1 the foe's) and the second as the
+    /// right one (2 and 3). `from_matchup`'s build, with two more battlers. A side with fewer than two able Pokemon is an
+    /// error here: the script refuses the battle before (GetMonsStateToDoubles), and every double trainer has two.
+    pub fn from_double(data: &Data, player_party: Vec<Mon>, foe_party: Vec<Mon>, seed: u32) -> Result<Self, String> {
+        let first_two = |party: &[Mon], whose: &str| -> Result<(usize, usize), String> {
+            let mut able = party.iter().enumerate().filter(|(_, m)| m.hp != 0).map(|(i, _)| i);
+            match (able.next(), able.next()) {
+                (Some(left), Some(right)) => Ok((left, right)),
+                _ => Err(format!("a double battle needs two able Pokemon on {whose} side")),
+            }
+        };
+        let (p0, p2) = first_two(&player_party[..], "the player's")?;
+        let (f1, f3) = first_two(&foe_party[..], "the foe's")?;
+        let mut b = Self::from_matchup(data, player_party[p0].clone(), foe_party[f1].clone(), seed);
+        b.mons.push(player_party[p2].clone());
+        b.mons.push(foe_party[f3].clone());
+        b.came_in[2] = Some(player_party[p2].clone());
+        b.came_in[3] = Some(foe_party[f3].clone());
+        b.double = true;
+        b.log.clear();
+        b.party_active = [p0, f1, p2, f3];
+        b.party_order = [player_party, foe_party];
+        // ResetSentPokesToOpponentValue (battle_util.c 239-252, from TryDoEventsBeforeFirstTurn, battle_main.c 2913): each foe
+        // place starts with both of the player's battlers out against it.
+        let bits = (1u8 << p0) | (1u8 << p2);
+        b.sent_to = [bits; 2];
+        Ok(b)
+    }
+    /// The party slots of `side` that can still come in: standing, and not one of the side's battlers on the field (the
+    /// party's entry of one on the field is stale). A double battle only.
+    pub fn reserve(&self, side: usize) -> Vec<usize> {
+        let on_field = |i: usize| self.battlers().any(|b| side_of(b) == side && self.party_active[b] == i);
+        self.party_order[side].iter().enumerate().filter(|(i, m)| m.hp != 0 && !on_field(*i)).map(|(i, _)| i).collect()
+    }
+    /// The side has lost (checkteamslost): both of its places empty and nobody left to fill one (B-8). A double battle only.
+    fn side_lost(&self, side: usize) -> bool {
+        self.battlers().filter(|&b| side_of(b) == side).all(|b| self.mons[b].hp == 0) && self.reserve(side).is_empty()
+    }
+    /// HandleFaintedMonActions (battle_util.c 1144-1222), which HandleAction_TryFinish (battle_main.c 4433-4440, B_ACTION_TRY_FINISH
+    /// from Cmd_end and Cmd_end2, battle_script_commands.c 3802-3808) runs after EVERY action, and BattleTurnPassed (battle_main.c
+    /// 2965) after the turn's end effects. In its order:
+    /// - cases 1 and 2 (1159-1181): every fainted foe place whose experience is not given yet owes it (BattleScript_GiveExp, getexp
+    ///   with that place's gSentPokesToOpponent flank, Cmd_getexp battle_script_commands.c 3118-3210), then that flank's record is
+    ///   reset to the player's battlers still in (OpponentSwitchInResetSentPokesToOpponentValue, battle_util.c 254-270). The
+    ///   experience is the field's (`exp_owed`); with `exp_stops` the turn stops here so its lines come first;
+    /// - cases 4 and 5 (1183-1204), for each fainted place (BattleScript_HandleFaintedMon, battle_scripts_1.s 2824): checkteamslost, then
+    ///   Cmd_openpartyscreen: nobody left for the place and it is absent from that moment on (battle_script_commands.c 4647-4870), so a
+    ///   later action of the same turn aimed at it goes to the other foe (battle_main.c 4028-4110); someone left and a replacement
+    ///   comes in at once, which the caller supplies (`replace_double`: the player's choice D-7, the foe's D-6): until then the turn
+    ///   stops here with `replacement_owed` naming the places, as a named error;
+    /// - case 6 (1206-1215), once a replacement has come in: INTIMIDATE1, TRACE, ItemBattleEffects(ITEMEFFECT_NORMAL) and FORECAST.
+    /// Ok(true): the battle is over.
+    fn handle_double_faints(&mut self) -> Result<bool, String> {
+        for b in self.battlers() {
+            if self.mons[b].hp == 0 && !self.absent[b] && side_of(b) == 1 && self.given_exp & (1 << self.party_active[b]) == 0 {
+                self.given_exp |= 1 << self.party_active[b];
+                let flank = (b & 2) >> 1;
+                self.exp_owed.push(DoubleExp { battler: b, species: self.mons[b].species.clone(), level: self.mons[b].level, sent: self.sent_to[flank] });
+                self.reset_sent_to(b);
+            }
+        }
+        if self.exp_stops && !self.exp_owed.is_empty() {
+            let owed: Vec<usize> = self.exp_owed.iter().map(|e| e.battler).collect();
+            return Err(format!("battlers {owed:?} are owed their experience: the field gives it before the turn goes on (D-7)"));
+        }
+        for b in self.battlers() {
+            if self.mons[b].hp != 0 || self.absent[b] {
+                continue;
+            }
+            if self.settle_double() {
+                return Ok(true);
+            }
+            if self.reserve(side_of(b)).is_empty() {
+                self.absent[b] = true;
+            } else {
+                self.replacement_owed[b] = true;
+            }
+        }
+        let owed: Vec<usize> = self.battlers().filter(|&b| self.replacement_owed[b]).collect();
+        if !owed.is_empty() {
+            return Err(format!("battlers {owed:?} need a replacement: the turn waits for `replace_double` (D-7)"));
+        }
+        if self.case6_due {
+            self.case6_due = false;
+            crate::engine::fainted_actions_case6(self, engine_data()?)?;
+        }
+        Ok(self.settle_double())
+    }
+    /// OpponentSwitchInResetSentPokesToOpponentValue (battle_util.c 254-270) for the foe place `battler`: its flank's record
+    /// becomes the party slots of the player's battlers that are not absent.
+    fn reset_sent_to(&mut self, battler: usize) {
+        let mut bits = 0u8;
+        for i in [0usize, 2] {
+            if i < self.mons.len() && !self.absent[i] {
+                bits |= 1 << self.party_active[i];
+            }
+        }
+        self.sent_to[(battler & 2) >> 1] = bits;
+    }
+    /// A replacement comes in for a place whose Pokemon fainted (BattleScript_FaintedMonSendOutNew, battle_scripts_1.s 2866-2878):
+    /// the party slot `slot` of the battler's side, saying `line` ("Go! X!"), then Cmd_switchindataupdate and Cmd_switchineffects
+    /// (spikes, the items; INTIMIDATE and TRACE wait for HandleFaintedMonActions' case 6, which `resume_double` runs once every place
+    /// is filled). A double's replacement does not end the battle (battle_scripts_1.s 2876-2877) and is not a faint of its own: one
+    /// that falls on SPIKES as it comes in is a faint the turn finds next. Only a place that is owed one (`replacement_owed`)
+    /// and a party member that can still come in (`reserve`: standing, not out, so never one out already or one already picked).
+    /// The player's side also records it in gSentPokesToOpponent (UpdateSentPokesToOpponentValue, battle_util.c 273-285).
+    pub fn replace_double(&mut self, _data: &Data, battler: usize, slot: usize, line: String) -> Result<(), String> {
+        if !self.double || !self.replacement_owed.get(battler).copied().unwrap_or(false) {
+            return Err(format!("battler {battler} is not owed a replacement"));
+        }
+        let side = side_of(battler);
+        if !self.reserve(side).contains(&slot) {
+            return Err(format!("party slot {slot} cannot come in for battler {battler}: it is out, down or not on the side"));
+        }
+        let mon = self.party_order[side][slot].clone();
+        self.replacement_owed[battler] = false;
+        // The one that fell goes back to its party place as it is (down), so it is never offered again (`reserve`).
+        let out = self.party_active[battler];
+        if let Some(place) = self.party_order[side].get_mut(out) {
+            *place = self.mons[battler].clone();
+        }
+        self.say(line, Some("STRINGID_SWITCHINMON"));
+        self.enter(battler, mon);
+        self.set_active(battler, slot);
+        if side == 0 {
+            for i in 1..self.mons.len() {
+                self.sent_to[(i & 2) >> 1] |= 1 << slot;
+            }
+        }
+        let event = self.switch_in_event(battler);
+        self.show(event);
+        if let Some(trace) = self.show_trace.as_mut() {
+            trace.push("switchinanim");
+        }
+        // Cmd_switchineffects (battle_script_commands.c 5014-5018): the newcomer's own action this turn is cancelled
+        // (B_ACTION_CANCEL_PARTNER), so a replacement never moves in the turn it came in.
+        if let Some(turn) = self.double_turn.as_mut() {
+            turn.slots[battler] = None;
+        }
+        self.case6_due = true;
+        crate::engine::replacement_effects(self, engine_data()?, battler)
+    }
+    /// A battler whose move is chosen for it, so the player is never asked: a locked move or a recharge (battle_main.c 3118-3124),
+    /// ENCORE (3155-3160), no move that can be used (AreAllMovesUnusable, 3125-3134; STRUGGLE).
+    pub fn double_auto(&self, battler: usize) -> bool {
+        self.locked_slot(battler).is_some() || self.no_usable_move(battler) || self.encore_slot(battler).is_some()
+    }
+    /// TrySetCantSelectMoveBattleScript (battle_util.c 297-352) for battler `b` choosing slot `slot`: the line FireRed says when
+    /// the move cannot be chosen (the last that applies, as the single battle's `play` says it), or None. A move with no PP is
+    /// `play_double`'s own refusal.
+    pub fn move_refusal(&mut self, b: usize, slot: usize) -> Option<String> {
+        let (name, m) = (self.mons[b].name.to_uppercase(), self.mons[b].moves.get(slot)?.trim_start_matches("MOVE_").replace('_', " "));
+        let mut refusal = None;
+        if self.is_disabled(b, slot) {
+            refusal = Some(format!("{name}'s {m} is disabled!"));
+        }
+        if self.is_tormented_out(b, slot) {
+            self.cancel_multi_turn(b);
+            refusal = Some(format!("{name} can't use the same move in a row due to the TORMENT!"));
+        }
+        if self.is_taunted_out(b, slot) {
+            refusal = Some(format!("{name} can't use {m} after the TAUNT!"));
+        }
+        if self.is_rules_out(b, slot) {
+            let m = crate::added_moves::name(&self.mons[b].moves[slot]).unwrap_or(m.as_str()).to_string();
+            refusal = Some(if self.split { format!("{name} can't use {m} in this battle yet!") } else { format!("{name} can't use {m} without MODERN BATTLES!") });
+        }
+        if self.is_imprisoned(b, slot) {
+            refusal = Some(format!("{name} can't use the sealed {m}!"));
+        }
+        if self.is_choiced_out(b, slot) {
+            let held = self.choiced_move[b].as_deref().unwrap_or("").trim_start_matches("MOVE_").replace('_', " ");
+            refusal = Some(format!("{}'s effect allows only {held} to be used!", self.mons[b].held_item_name.to_uppercase()));
+        }
+        refusal
+    }
+    /// HandleInputChooseMove (battle_controller_player.c 441-497) for battler `b` having picked move `slot`: where the move is aimed
+    /// and whether the player picks the target. The kind is the move's target (CURSE's is the user's for a Pokemon that is not
+    /// a GHOST, 446-454); one with no target to pick (RANDOM, BOTH, DEPENDS, FOES_AND_ALLY, OPPONENTS_FIELD, USER) is aimed at its user
+    /// (USER) or the foe on the player's left (the other side's position 0); a move with no PP, or no more than one place besides the
+    /// user's in use (CountAliveMonsInBattle(BATTLE_ALIVE_EXCEPT_ACTIVE) counts the places not absent), is aimed at once at
+    /// GetDefaultMoveTarget (pokemon.c 2684-2706: the left foe, the right one when that place is absent). Otherwise the player
+    /// picks, the cursor starting on the user for a USER_OR_SELECTED move, else the left foe (the right one when that is absent),
+    /// the places in sTargetIdentities' order (battle_controller_player.c 171: the player's left, the player's right, the foe's right,
+    /// the foe's left), never an absent place, never the user's own unless USER_OR_SELECTED (383-390).
+    pub fn aim_for(&self, b: usize, slot: usize) -> Aim {
+        let id = self.mons[b].moves.get(slot).cloned().unwrap_or_default();
+        let kind = if id == "MOVE_CURSE" {
+            if self.mons[b].types.contains(&7) { "MOVE_TARGET_SELECTED".to_string() } else { "MOVE_TARGET_USER".to_string() }
+        } else {
+            crate::engine::active().and_then(|all| all.moves.get(&id)).map_or_else(|| "MOVE_TARGET_SELECTED".to_string(), |m| m.target.clone())
+        };
+        let user = kind == "MOVE_TARGET_USER";
+        let user_or_selected = kind == "MOVE_TARGET_USER_OR_SELECTED";
+        let facing_left = side_of(b) ^ 1;
+        let default_foe = if self.absent[facing_left] { facing_left ^ 2 } else { facing_left };
+        let mut can_choose = !matches!(
+            kind.as_str(),
+            "MOVE_TARGET_RANDOM" | "MOVE_TARGET_BOTH" | "MOVE_TARGET_DEPENDS" | "MOVE_TARGET_FOES_AND_ALLY" | "MOVE_TARGET_OPPONENTS_FIELD" | "MOVE_TARGET_USER"
+        );
+        let mut cursor = if user { b } else { facing_left };
+        if self.mons[b].pp.get(slot).copied().unwrap_or(0) == 0 {
+            can_choose = false;
+        } else if !user && !user_or_selected && self.battlers().filter(|&i| i != b && !self.absent[i]).count() <= 1 {
+            cursor = default_foe;
+            can_choose = false;
+        }
+        if !can_choose {
+            return Aim::Fixed(cursor);
+        }
+        let start = if user_or_selected { b } else { default_foe };
+        let list: Vec<usize> = [0usize, 2, 3, 1]
+            .into_iter()
+            .filter(|&i| i < self.mons.len() && !self.absent[i] && (side_of(i) == 1 || i != b || user_or_selected))
+            .collect();
+        Aim::Choose { cursor: start, list }
+    }
+    /// The battle's outcome after a faint: a side that has lost ends it, the player winning when only the foe's has (a draw is
+    /// a loss, as in a single battle). True when it is over.
+    fn settle_double(&mut self) -> bool {
+        let lost = [self.side_lost(0), self.side_lost(1)];
+        if lost[0] || lost[1] {
+            self.winner = Some(usize::from(lost[0]));
+        }
+        self.winner.is_some()
+    }
+    /// The faint of every battler that has just gone down and not been said yet (tryfaintmon's cry, animation and line).
+    fn report_double_faints(&mut self, reported: &mut [bool; 4]) {
+        for b in self.battlers() {
+            if self.mons[b].hp == 0 && !reported[b] {
+                reported[b] = true;
+                self.show_faint(b);
+                let line = self.fainted_line(b);
+                self.say(line, Some("STRINGID_TARGETFAINTED"));
+            }
+        }
+    }
+    /// gBattlerTarget for `actor`'s move in a double battle: GetMoveTarget as the choice made it (battle_util.c 3060-3135;
+    /// `chosen` is the target the player or the AI picked, None draws it as GetMoveTarget does) and HandleAction_UseMove's own
+    /// change when the one aimed at is absent (battle_main.c 4028-4110): a foe absent goes to the other foe (BIT_FLANK), the
+    /// partner absent to the foe facing the user, or its flank. "Absent" is gAbsentBattlerFlags, which the decomp sets only
+    /// in Cmd_openpartyscreen (battle_script_commands.c 4647, 4676, 4698, 4719, 4741, 4804, 4820, 4870: no Pokemon left for the
+    /// place, run by HandleFaintedMonActions after every action) and clears at 4528 (switchinanim), battle_util.c 1159 and pokemon.c 4269-4276 (a revive); the
+    /// battle's start sets it to 0 (battle_main.c 2280). Nothing in HandleAction_UseMove, Cmd_attackcanceler (819-880) or
+    /// Cmd_accuracycheck (1003-1090) reads the target's HP, so only absence redirects; but a foe that faints in an action is
+    /// handled right after it (`handle_double_faints`), so a place with nobody left is absent before the next action runs.
+    /// FOLLOW ME and LIGHTNING ROD (D-5), as HandleAction_UseMove picks the target (battle_main.c 4026-4112): a FOLLOW ME up on the
+    /// other side draws a MOVE_TARGET_SELECTED move to its user while that one has HP (4027-4033); with none up, an ELECTRIC move
+    /// aimed at another battler (every kind but MOVE_TARGET_USER, 4036-4037) goes to a foe with LIGHTNING ROD (the first in turn order, `order`, other than
+    /// the one it was aimed at, 4034-4090) unless the one aimed at has it; a FOLLOW ME whose user has fainted draws nothing and
+    /// blocks the LIGHTNING ROD branch too (the timer is still set, 4035). `electric` is the move row's type.
+    fn double_target(&mut self, actor: usize, kind: &str, chosen: Option<usize>, id: &str, electric: bool, order: &[usize]) -> Result<usize, String> {
+        let count = self.mons.len();
+        let gone = |s: &Self, t: usize| s.absent[t];
+        let foe_or_flank = |s: &Self, t: usize| if gone(s, t) { t ^ 2 } else { t };
+        let foes = side_of(actor) ^ 1;
+        if kind == "MOVE_TARGET_SELECTED" {
+            if let Some(t) = self.follow_me[foes] {
+                if self.mons[t].hp != 0 {
+                    return Ok(t);
+                }
+            }
+        }
+        // gBattleStruct->moveTarget[attacker]: where the choice aimed the move, before HandleAction_UseMove's absent-place change.
+        let aimed = match kind {
+            "MOVE_TARGET_USER" | "MOVE_TARGET_USER_OR_SELECTED" => return Ok(actor),
+            "MOVE_TARGET_SELECTED" => match chosen {
+                Some(t) if t < count && t != actor => t,
+                Some(t) => return Err(format!("{id}: battler {t} cannot be the target of battler {actor}'s move")),
+                None => {
+                    // GetMoveTarget (battle_util.c 3066-3085): Random() % gBattlersCount until it is a foe that is not absent. An
+                    // ELECTRIC move drawn while a foe has LIGHTNING ROD moves to the flank in that function: not built.
+                    if electric && self.battlers().any(|i| side_of(i) == foes && self.mons[i].ability == 31) {
+                        return Err(format!("{id}: GetMoveTarget's LIGHTNING ROD redirect for a drawn target (battle_util.c 3077-3085) is not on the engine yet"));
+                    }
+                    let mut found = None;
+                    for _ in 0..256 {
+                        let t = usize::from(self.rng.next()) % count;
+                        if t != actor && side_of(t) != side_of(actor) && !gone(self, t) {
+                            found = Some(t);
+                            break;
+                        }
+                    }
+                    found.ok_or_else(|| format!("{id}: no target to draw"))?
+                }
+            },
+            // The foe at position (GetBattlerPosition(attacker) & BIT_SIDE) ^ BIT_SIDE (battle_util.c 3088-3094): that is always the
+            // LEFT battler of the other side (0 or 1), whichever flank the user stands on (the design's "the foe at the same
+            // position" is not what the source computes). A move that hits many (BOTH, FOES_AND_ALLY) starts there too: its script
+            // walks on from it (MOVEEND_NEXT_TARGET's flank; Cmd_selectfirstvalidtarget and Cmd_tryexplosion find their own first
+            // target, battle_script_commands.c 8532, 6277).
+            "MOVE_TARGET_DEPENDS" | "MOVE_TARGET_OPPONENTS_FIELD" | "MOVE_TARGET_BOTH" | "MOVE_TARGET_FOES_AND_ALLY" => foes,
+            // Either living foe: one random bit, a set bit the left one (battle_main.c 4083-4098). (No ELECTRIC move has this target
+            // kind in FireRed, so the LIGHTNING ROD branch is left out.)
+            "MOVE_TARGET_RANDOM" => {
+                let flank = if self.rng.next() & 1 != 0 { 0 } else { 2 };
+                return Ok(foe_or_flank(self, opposite(actor) & 1 | flank));
+            }
+            other => return Err(format!("{id}: the target kind {other} is not on the double battle engine")),
+        };
+        // battle_main.c 4034-4090.
+        if self.follow_me[foes].is_none() && electric && self.mons[aimed].ability != 31 {
+            let rod = order.iter().copied().find(|&i| side_of(i) != side_of(actor) && i != aimed && self.mons[i].ability == 31);
+            if let Some(i) = rod {
+                self.lightning_rod_redirected[i] = true;
+                return Ok(i);
+            }
+        }
+        match kind {
+            "MOVE_TARGET_SELECTED" => Ok(if !gone(self, aimed) {
+                aimed
+            } else if side_of(aimed) != side_of(actor) {
+                aimed ^ 2
+            } else {
+                foe_or_flank(self, opposite(actor))
+            }),
+            _ => Ok(foe_or_flank(self, aimed)),
+        }
+    }
+    /// A turn of a double battle (D-3): the four battlers' actions, played in FireRed's order (SetActionsAndBattlersTurnOrder),
+    /// each move at its target, the faints said as they happen, the end of the turn for four, and the win test. The foe's two
+    /// moves are given (`foe_double_choices`, D-6), the player's two come from the choices (B-2, D-7). A turn that stops at a faint
+    /// (an error: `replacement_owed` names the places, or `exp_owed` the experience owed) waits in `double_turn`:
+    /// `replace_double` fills each place, then `resume_double` goes on from where it stopped.
+    pub fn play_double(&mut self, _data: &Data, actions: [DoubleAction; 4]) -> Result<(), String> {
+        let out = self.play_double_with(&actions);
+        if self.double_turn.is_none() {
+            self.drop_struggle();
+        }
+        out
+    }
+    fn play_double_with(&mut self, actions: &[DoubleAction; 4]) -> Result<(), String> {
+        if !self.double {
+            return Err("play_double is for a double battle (Battle::from_double)".into());
+        }
+        if self.winner.is_some() {
+            return Err("Battle has ended; reset to play again".into());
+        }
+        self.foe_decided = None;
+        self.last_ai = None;
+        if self.replacement_owed.iter().any(|&o| o) || self.double_turn.is_some() {
+            return Err("a replacement is owed: the turn waits for `replace_double` and `resume_double` (D-7)".into());
+        }
+        let all = engine_data()?;
+        // A place whose Pokemon is down as the turn starts is empty (absentBattlerFlags): it does nothing, and says nothing.
+        let reported: [bool; 4] = std::array::from_fn(|b| self.mons[b].hp == 0);
+        let absent = reported;
+        let mut slots = [None::<usize>; 4];
+        let mut aimed = [None::<usize>; 4];
+        for b in self.battlers() {
+            match &actions[b] {
+                DoubleAction::Switch(_) => return Err("a switch in a double battle is not on the engine yet".into()),
+                DoubleAction::Nothing if absent[b] => {}
+                DoubleAction::Nothing => return Err(format!("battler {b} is standing and has no action")),
+                DoubleAction::Move { .. } if absent[b] => {}
+                DoubleAction::Move { slot, target } => {
+                    // The choice as a single battle's player path takes it: a locked move, STRUGGLE with none usable, ENCORE.
+                    let locked = self.locked_slot(b);
+                    let encored = if locked.is_none() && !self.no_usable_move(b) { self.encore_slot(b) } else { None };
+                    let slot = match locked {
+                        None if self.no_usable_move(b) => self.take_struggle(b),
+                        None => encored.unwrap_or(*slot),
+                        Some(slot) => slot,
+                    };
+                    let locked = locked.or(encored);
+                    if slot >= self.mons[b].moves.len() || (locked.is_none() && self.mons[b].pp[slot] == 0) {
+                        return Err("That move has no PP".into());
+                    }
+                    let id = &self.mons[b].moves[slot];
+                    if !crate::engine::claims(all, id, self.split) {
+                        return Err(format!("{id} is not on the battle engine yet"));
+                    }
+                    slots[b] = Some(slot);
+                    aimed[b] = *target;
+                }
+            }
+        }
+        self.chosen_move = std::array::from_fn(|b| slots[b].map(|s| self.mons[b].moves[s].clone()));
+        self.turn = (self.turn + 1).min(255);
+        self.clear_flinches();
+        self.log.clear();
+        self.clear_show();
+        self.log_starts = self.log_starts.wrapping_add(1);
+        crate::engine::turn_starts(self)?;
+        let order = crate::engine::action_order(self, all, [false; 4]);
+        self.run_double_turn(DoubleTurn { order, pos: 0, stage: 0, slots, aimed, reported, faints_pending: false })
+    }
+    /// A turn that stopped at a faint goes on, the places filled (`replace_double`), from where it stopped. It stops again at the
+    /// next faint that owes something. Ok when the turn is over (the battle may be, `winner`).
+    pub fn resume_double(&mut self, _data: &Data) -> Result<(), String> {
+        let Some(turn) = self.double_turn.take() else {
+            return Err("no double battle turn is waiting".into());
+        };
+        if self.replacement_owed.iter().any(|&o| o) {
+            let owed: Vec<usize> = self.battlers().filter(|&b| self.replacement_owed[b]).collect();
+            self.double_turn = Some(turn);
+            return Err(format!("battlers {owed:?} still need a replacement"));
+        }
+        let out = self.run_double_turn(turn);
+        if self.double_turn.is_none() {
+            self.drop_struggle();
+        }
+        out
+    }
+    /// Whether a turn waits for its replacements or its experience (`resume_double`).
+    pub fn double_turn_waiting(&self) -> bool {
+        self.double_turn.is_some()
+    }
+    fn run_double_turn(&mut self, mut turn: DoubleTurn) -> Result<(), String> {
+        let all = engine_data()?;
+        let out = self.double_turn_steps(all, &mut turn);
+        let stopped = self.replacement_owed.iter().any(|&o| o) || (self.exp_stops && !self.exp_owed.is_empty());
+        if out.is_err() && stopped && self.winner.is_none() {
+            self.double_turn = Some(turn);
+        }
+        out
+    }
+    /// The faints after an action or an end step (`handle_double_faints`); when it stops, the turn remembers they are not done.
+    fn turn_faints(&mut self, turn: &mut DoubleTurn) -> Result<bool, String> {
+        turn.faints_pending = true;
+        let over = self.handle_double_faints()?;
+        turn.faints_pending = false;
+        Ok(over)
+    }
+    fn double_turn_steps(&mut self, all: &'static crate::battle_data::BattleData, turn: &mut DoubleTurn) -> Result<(), String> {
+        if turn.faints_pending && self.turn_faints(turn)? {
+            return Ok(());
+        }
+        while turn.stage == 0 {
+            let Some(&actor) = turn.order.get(turn.pos) else {
+                turn.stage = 1;
+                break;
+            };
+            turn.pos += 1;
+            let Some(slot) = turn.slots[actor] else { continue };
+            // A battler that went down earlier this turn does nothing (Cmd_attackcanceler: UNABLE_TO_USE_MOVE, no line).
+            if self.mons[actor].hp == 0 {
+                continue;
+            }
+            // HandleAction_UseMove: an ENCORE set earlier this turn takes hold now; a locked move and STRUGGLE go first.
+            let slot = if self.locked_slot(actor).is_some() || self.mons[actor].moves.get(slot).map(String::as_str) == Some(STRUGGLE) {
+                slot
+            } else {
+                self.encore_slot(actor).unwrap_or(slot)
+            };
+            let id = self.mons[actor].moves[slot].clone();
+            let kind = all.moves.get(&id).map(|m| m.target.clone()).unwrap_or_default();
+            let electric = all.moves.get(&id).is_some_and(|m| m.kind == "TYPE_ELECTRIC");
+            let target = self.double_target(actor, &kind, turn.aimed[actor], &id, electric, &turn.order)?;
+            let later = target != actor && turn.order[turn.pos..].contains(&target);
+            // A move at its user keeps a single battle's run (the script sets its own target).
+            let at = if target == actor { None } else { Some(target) };
+            crate::engine::run_move_at(self, all, actor, slot, later, at)?;
+            self.report_double_faints(&mut turn.reported);
+            // HandleAction_TryFinish: the faints are handled now, not at the turn's end.
+            if self.turn_faints(turn)? {
+                return Ok(());
+            }
+        }
+        // BattleTurnPassed: the end of the turn's effects, the faints they cause, then HandleWishPerishSongOnTurnEnd.
+        if turn.stage == 1 {
+            turn.stage = 2;
+            crate::engine::end_of_turn_effects(self, all)?;
+            self.report_double_faints(&mut turn.reported);
+            if self.turn_faints(turn)? {
+                return Ok(());
+            }
+        }
+        if turn.stage == 2 {
+            turn.stage = 3;
+            crate::engine::turn_end_wishes(self, all)?;
+            self.report_double_faints(&mut turn.reported);
+            self.turn_faints(turn)?;
+        }
+        Ok(())
     }
     pub fn play(&mut self, data: &Data, player_slot: usize) -> Result<(), String> {
         let out = self.play_with(data, player_slot);
@@ -3979,7 +4864,7 @@ impl Battle {
             },
         };
         let slots = [player_slot, enemy_slot];
-        self.chosen_move = [Some(self.mons[0].moves[player_slot].clone()), Some(self.mons[1].moves[enemy_slot].clone())];
+        self.chosen_move = [Some(self.mons[0].moves[player_slot].clone()), Some(self.mons[1].moves[enemy_slot].clone()), None, None];
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
         self.log.clear();
@@ -4022,8 +4907,8 @@ impl Battle {
         };
         // A faint on the engine ends the actions; resolved with the end of the turn after the loop (BL-3144).
         let mut engine_faint: Option<usize> = None;
-        for actor in [first, first ^ 1] {
-            let foe = actor ^ 1;
+        for actor in [first, opposite(first)] {
+            let foe = opposite(actor);
             if self.mons[actor].hp == 0 || self.mons[foe].hp == 0 {
                 break;
             }

@@ -17,7 +17,9 @@
     {"name": "FLAG_BADGE03_GET", "number": "0x822", "access": "read"},
     {"name": "VAR_STARTER_MON", "number": "0x4031", "access": "read"},
     {"name": "VAR_TEMP_1", "number": "0x4001", "access": "scratch"},
-    {"name": "VAR_RESULT", "number": "0x800D", "access": "scratch"}
+    {"name": "VAR_RESULT", "number": "0x800D", "access": "scratch"},
+    {"name": "LOCALID_PLAYER", "number": "255", "access": "constant"},
+    {"name": "NPC_TEXT_COLOR_MALE", "number": "0", "access": "constant"}
   ],
   "people": [
     {
@@ -58,6 +60,10 @@
     }
   ],
   "scripts": [
+    {"label": "OwnScene_Route5Gate_Closed", "commands": ["lockall", "textcolor NPC_TEXT_COLOR_MALE", "msgbox Route5_SouthEntrance_Text_ThirstyOnGuardDuty, MSGBOX_DEFAULT", "closemessage", "applymovement LOCALID_PLAYER, Route5_SouthEntrance_Movement_BlockPlayerEntry", "waitmovement 0", "releaseall", "end"]},
+    {"label": "OwnScene_Route6Gate_Closed", "commands": ["lockall", "textcolor NPC_TEXT_COLOR_MALE", "msgbox Route6_NorthEntrance_Text_ThirstyOnGuardDuty, MSGBOX_DEFAULT", "closemessage", "applymovement LOCALID_PLAYER, Route6_NorthEntrance_Movement_BlockPlayerEntry", "waitmovement 0", "releaseall", "end"]},
+    {"label": "OwnScene_Route7Gate_Closed", "commands": ["lockall", "textcolor NPC_TEXT_COLOR_MALE", "msgbox Route7_EastEntrance_Text_ThirstyOnGuardDuty, MSGBOX_DEFAULT", "closemessage", "applymovement LOCALID_PLAYER, Route7_EastEntrance_Movement_BlockPlayerEntry", "waitmovement 0", "releaseall", "end"]},
+    {"label": "OwnScene_Route8Gate_Closed", "commands": ["lockall", "textcolor NPC_TEXT_COLOR_MALE", "msgbox Route8_WestEntrance_Text_ThirstyOnGuardDuty, MSGBOX_DEFAULT", "closemessage", "applymovement LOCALID_PLAYER, Route8_WestEntrance_Movement_BlockPlayerEntry", "waitmovement 0", "releaseall", "end"]},
     {
       "label": "OwnScene_CeruleanCity_GirlBulbasaur",
       "commands": [

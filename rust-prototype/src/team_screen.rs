@@ -117,6 +117,9 @@ pub(super) struct Team {
     pub note: Option<String>,
     /// The item from the BAG being used (the screen is its chooser: item_flow.rs), if any.
     pub item: Option<u16>,
+    /// A move tutor's lesson (`special ChooseMonForMoveTutor`): the tutor number (0 MEGA PUNCH ... 14 SUBSTITUTE). The screen is then
+    /// the item flow's with `TUTOR_ITEM` as its item: the same chooser, the same "Forget which move?", no item used up.
+    pub tutor: Option<usize>,
     /// The lines after the one in `note`, said one by one with A.
     pub pages: std::collections::VecDeque<String>,
     /// Moves waiting on "Forget which move?": (party slot, move).
@@ -218,6 +221,9 @@ pub(super) enum Effect {
     Ride(usize),
 }
 
+/// The item a move tutor's lesson stands in for in the item flow (no item has this number).
+pub(super) const TUTOR_ITEM: u16 = u16::MAX;
+
 /// What a script's chooser answers when nothing is chosen: SLOT_CANCEL (party_menu.c 87) = PARTY_SIZE + 1, which
 /// HandleChooseMonCancel (1252) puts in gSpecialVar_0x8004; the scripts test it with `goto_if_ge VAR_0x8004, PARTY_SIZE`.
 pub(super) const CHOOSE_CANCEL: u16 = 7;
@@ -256,6 +262,12 @@ impl Team {
         self.open_at(false);
         self.mode = Mode::Choose;
     }
+    /// A script's move tutor (`special ChooseMonForMoveTutor`, party_menu.c 5793: PARTY_ACTION_MOVE_TUTOR, "Teach which POKéMON?"):
+    /// the item flow's chooser, taught the tutor's move. The script's answer is VAR_RESULT: FALSE until a move is learned.
+    pub fn open_for_tutor(&mut self, tutor: usize) {
+        self.open_for_item(TUTOR_ITEM);
+        self.tutor = Some(tutor);
+    }
     /// Opens as the chooser for an item from the BAG ("Use on which POKéMON?").
     pub fn open_for_item(&mut self, item: u16) {
         self.open_at(false);
@@ -264,6 +276,12 @@ impl Team {
         self.pages.clear();
         self.waiting.clear();
         self.evolve = None;
+    }
+    /// FLY's map was left with B (CB2_ReturnToPartyMenuFromFlyMap, region_map.c FreeFlyMap): the party menu again, the cursor on the
+    /// Pokemon whose FLY it was.
+    pub fn reopen_at(&mut self, slot: usize) {
+        self.open_at(false);
+        self.cursor = slot;
     }
     fn close(&mut self) {
         self.open = false;
@@ -691,6 +709,34 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
                 None
             }
             _ => line(fm::CANT_USE_HERE),
+        }
+    } else if k == fm::FLY {
+        // SetUpFieldMove_Fly (party_menu.c 4180) and Task_FlyMap (region_map.c): only where the map's type allows flying (a route, a
+        // town, a city, an ocean route; town_map.rs); the card closes and the town map opens for the choice of a visited town
+        // (town_map_screen.rs). Else FireRed's "Can't use that here."
+        if firered_native_prototype::town_map::allows_fly(&s.world, &s.game.map) && s.world.town_map.is_some() {
+            field.town_map = 1;
+            field.town_map_fly = Some(team.cursor);
+            s.game.script_locked = true;
+            team.close();
+            None
+        } else {
+            line(fm::CANT_USE_HERE)
+        }
+    } else if k == fm::FLASH {
+        // SetUpFieldMove_Flash (fldeff_flash.c): only in a cave, and not while it is lit. Else FireRed's line (DisplayCantUseFlashMessage).
+        // Otherwise the card closes and the Pokemon's scene plays; its release lights the cave (field_screen.rs, FldEff_UseFlash).
+        match (firered_native_prototype::flash::set_up(s.world.map(&s.game.map), &session.state), session.state.party.get(team.cursor)) {
+            (Ok(()), Some(m)) => {
+                let target = s.game.position.offset(s.game.facing);
+                field.fx = Some(field_screen::FieldMoveFx::new(team.cursor, m.species, fm::move_id(&session.data, k), target));
+                field.flash_use = true;
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
+            (Err(refusal), _) => line(refusal.line()),
+            (Ok(()), None) => line(fm::CANT_USE_HERE),
         }
     } else {
         line(fm::NOT_BUILT)
