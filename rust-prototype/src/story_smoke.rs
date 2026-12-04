@@ -860,6 +860,10 @@ pub(super) fn drive(
             let k = if !battle.learn.is_empty() {
                 // "Forget which move?": B is "do not learn", then A.
                 if sm.frames % 40 == 0 { KeyCode::Escape } else { KeyCode::Space }
+            } else if battle.team.is_some() && sm.frames % 40 != 0 {
+                // The party screen of "Will GRUNT change POKéMON?" is open while the foe's lines are still being said (the fainted line
+                // waits for its button): a player presses the button, which the digits below never do.
+                KeyCode::Space
             } else if battle.team.is_some() {
                 [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6][(sm.frames / 20 % 6) as usize]
             } else if sm.frames % 40 == 0 {
