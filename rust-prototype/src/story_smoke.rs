@@ -1130,10 +1130,12 @@ fn cans(sm: &mut StorySmoke, s: &Simulation, at: &At, keys: &mut ButtonInput<Key
             sm.note(format!("trash can {n}: the second lock opened"));
         } else if said.contains("locks were reset") {
             sm.cans.first = None;
+            sm.beat_t = 0; // a lock opened or reset is progress: the beat's clock starts again (one guess at the second can per first, a third of the time right)
             sm.cans.tried.clear();
             sm.note(format!("trash can {n}: only trash, the locks were reset (the cans have changed)"));
         } else if said.contains("first electric lock opened") {
             sm.cans.first = Some(n);
+            sm.beat_t = 0; // a lock opened or reset is progress: the beat's clock starts again (one guess at the second can per first, a third of the time right)
             sm.cans.tried.clear();
             sm.cans.tried.push(n);
             sm.note(format!("trash can {n}: the first lock opened"));
@@ -1152,11 +1154,13 @@ fn cans(sm: &mut StorySmoke, s: &Simulation, at: &At, keys: &mut ButtonInput<Key
         .iter()
         .filter_map(|g| g.script.rsplit_once("_TrashCan").and_then(|(_, n)| n.parse::<usize>().ok()).map(|n| (n, g.at)))
         .collect();
-    let beside = |c: Cell| match sm.cans.first.and_then(|f| cans.iter().find(|(n, _)| *n == f)) {
-        Some((_, fc)) => (fc.0 - c.0).abs() + (fc.1 - c.1).abs() == 2,
+    // The second switch is beside the first in FireRed's own grid of 15 cans (SetVermilionTrashCans: five to a row, the next is +1 in the
+    // row, the one below +5; never across a row's end). The numbers are the cans' own, not their cells (the rows are not two cells apart).
+    let beside = |n: usize| match sm.cans.first {
+        Some(f) => n.abs_diff(f) == 5 || (n.abs_diff(f) == 1 && (n - 1) / 5 == (f - 1) / 5),
         None => true,
     };
-    let mut open: Vec<(usize, Cell)> = cans.iter().copied().filter(|(n, c)| !sm.cans.tried.contains(n) && beside(*c)).collect();
+    let mut open: Vec<(usize, Cell)> = cans.iter().copied().filter(|(n, _)| !sm.cans.tried.contains(n) && beside(*n)).collect();
     open.sort_by_key(|(_, c)| (c.0 - at.cell.0).abs() + (c.1 - at.cell.1).abs());
     let Some(&(n, _)) = open.first() else {
         // Every can that could hold it was read and none did: read them again (a reading that said nothing is not a miss).
