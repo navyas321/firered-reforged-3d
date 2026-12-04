@@ -15,12 +15,15 @@ use bevy::prelude::*;
 use firered_native_prototype::list_move::{Shape, Wrap, YES_NO, answer};
 use firered_native_prototype::core::Pokemon;
 
-/// The actions of the panel, in FireRed's order (no ITEM before held items: D-61).
+/// The actions of the panel, in FireRed's order (ITEM, held items GIVE and TAKE, stands after NICKNAME here, so that SUMMARY, SWITCH
+/// and NICKNAME keep their places).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Summary,
     Switch,
     Nickname,
+    /// ITEM: its small menu GIVE, TAKE, CANCEL (party_menu.c CursorCB_Item).
+    Item,
     /// RIDE (R6): in the list of a Pokemon that may carry him here, before CANCEL; GET OFF in its place while he rides that one.
     Ride,
     GetOff,
@@ -28,10 +31,12 @@ pub(super) enum Action {
     /// A field move the Pokemon knows (field_move.rs): its number in FIELD_MOVES, listed after SUMMARY as FireRed lists it.
     Field(usize),
 }
-pub(super) const ACTIONS: [Action; 4] = [Action::Summary, Action::Switch, Action::Nickname, Action::Cancel];
+pub(super) const ACTIONS: [Action; 5] = [Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Cancel];
 /// The same with RIDE, for a Pokemon that may carry RED here (ride_field::may_ride), and with GET OFF while he rides it.
-pub(super) const ACTIONS_RIDE: [Action; 5] = [Action::Summary, Action::Switch, Action::Nickname, Action::Ride, Action::Cancel];
-pub(super) const ACTIONS_GET_OFF: [Action; 5] = [Action::Summary, Action::Switch, Action::Nickname, Action::GetOff, Action::Cancel];
+pub(super) const ACTIONS_RIDE: [Action; 6] = [Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Ride, Action::Cancel];
+pub(super) const ACTIONS_GET_OFF: [Action; 6] = [Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::GetOff, Action::Cancel];
+/// The ITEM menu's choices, in order (party_menu.c sItemMenuActions).
+pub(super) const ITEM_MENU: [&str; 3] = ["GIVE", "TAKE", "CANCEL"];
 /// The actions of the highlighted Pokemon's panel.
 pub(super) fn actions(entry: super::ride_field::Entry) -> &'static [Action] {
     match entry {
@@ -46,6 +51,7 @@ impl Action {
             Action::Summary => "SUMMARY",
             Action::Switch => "SWITCH",
             Action::Nickname => "NICKNAME",
+            Action::Item => "ITEM",
             Action::Ride => "RIDE",
             Action::GetOff => "GET OFF",
             Action::Cancel => "CANCEL",
@@ -67,6 +73,10 @@ pub(super) enum Mode {
     List,
     /// The panel's actions, with the highlighted one.
     Actions(usize),
+    /// ITEM's small menu (`ITEM_MENU`), with the highlighted row.
+    ItemMenu(usize),
+    /// "{mon} is already holding one {item}. Would you like to switch the two items?" (YES highlighted when true).
+    SwitchAsk(bool),
     /// The Summary on a page.
     Summary(usize),
     /// The name entry for the highlighted Pokemon.
@@ -135,6 +145,10 @@ pub(super) struct Team {
     pub script_name: bool,
     /// The highlighted Pokemon's riding entry (R6): none, RIDE or GET OFF. Set by the controls before each press.
     pub ride_entry: super::ride_field::Entry,
+    /// The item flow is GIVING the item (a held item, not a use): A on a card gives it (item_flow::give_begin).
+    pub give: bool,
+    /// The GIVE began on this screen's ITEM menu (the item came from the BAG's pick): when it is done the party list is back, not the BAG.
+    pub from_party: bool,
 }
 
 /// One press on the open screen.
@@ -164,8 +178,8 @@ impl Mode {
     /// How the choices of this mode are laid out: drawn (pokemon_screen.rs) and moved from this one value.
     pub(super) fn shape(&self) -> Option<Shape> {
         match self {
-            Mode::Actions(_) => Some(ACTIONS_SHAPE),
-            Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::ForgetAsk(..) => Some(YES_NO),
+            Mode::Actions(_) | Mode::ItemMenu(_) => Some(ACTIONS_SHAPE),
+            Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::ForgetAsk(..) | Mode::SwitchAsk(_) => Some(YES_NO),
             Mode::List | Mode::Choose => Some(Shape::Column),
             _ => None,
         }
@@ -219,6 +233,10 @@ pub(super) enum Effect {
     Cancelled,
     /// RIDE on this card (the screen has closed).
     Ride(usize),
+    /// ITEM, GIVE on this card: the BAG opens to pick the item (the screen has closed).
+    GiveFromBag(usize),
+    /// ITEM, TAKE on this card.
+    Take(usize),
 }
 
 /// The item a move tutor's lesson stands in for in the item flow (no item has this number).
@@ -248,6 +266,8 @@ impl Team {
         self.mode = Mode::List;
         self.order = order;
         self.note = None;
+        self.give = false;
+        self.from_party = false;
     }
     /// A script's naming screen for the team's Pokemon in `slot` (field_specials.c ChangePokemonNickname: the naming
     /// screen opens empty, with the Pokemon's picture; naming_screen.h NAMING_SCREEN_NICKNAME, ten letters).
@@ -351,6 +371,7 @@ impl Team {
                     self.mode = Mode::List;
                 }
                 Action::Nickname => self.mode = Mode::Name(Entry::new(name, name_entry::POKEMON_NAME_MAX)),
+                Action::Item => self.mode = Mode::ItemMenu(0),
                 Action::Ride | Action::GetOff => {
                     let slot = self.cursor;
                     self.close();
@@ -359,6 +380,28 @@ impl Team {
                 Action::Cancel => self.mode = Mode::List,
             },
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
+            // ITEM's menu: GIVE, TAKE, CANCEL side by side; B goes back to the actions, on ITEM.
+            (Mode::ItemMenu(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
+                if let (Some(d), Some(shape)) = (press.dir(), shape) {
+                    *i = shape.step(*i, ITEM_MENU.len(), d, Wrap::Stops);
+                }
+            }
+            (Mode::ItemMenu(i), Press::Confirm) => {
+                let (choice, slot) = (*i, self.cursor);
+                match choice {
+                    0 => {
+                        self.close();
+                        return Effect::GiveFromBag(slot);
+                    }
+                    1 => {
+                        self.mode = Mode::List;
+                        return Effect::Take(slot);
+                    }
+                    _ => self.mode = Mode::Actions(actions.iter().position(|a| *a == Action::Item).unwrap_or(0)),
+                }
+            }
+            (Mode::ItemMenu(_), Press::Back) => self.mode = Mode::Actions(actions.iter().position(|a| *a == Action::Item).unwrap_or(0)),
+            (Mode::ItemMenu(_), _) => {}
             // SU-1: LB and RB (Q and E) and left and right turn the tabs; up and down go to the team's previous and next
             // Pokemon (on the MOVES page they move the highlighted move instead: `step_move`).
             (Mode::Summary(p), Press::Left | Press::Prev) => *p = (*p + PAGES.len() - 1) % PAGES.len(),
@@ -378,7 +421,7 @@ impl Team {
             // The keys of the small menu, REMEMBER A MOVE and FORGET A MOVE need the Pokemon's moves: `menu_press`, `remember_press`.
             (Mode::MovesMenu(_) | Mode::Forget(..) | Mode::ForgetAsk(..) | Mode::Remember(_) | Mode::RememberForget(..), _) => {}
             // An item's chooser has its own keys (item_flow::press).
-            (Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::TeachAsk(_) | Mode::TeachStop(_), _) => {}
+            (Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::SwitchAsk(_), _) => {}
             (_, Press::Close) => {}
         }
         Effect::None
@@ -598,7 +641,7 @@ pub(super) fn controls(
             continue;
         }
         // A line that replaces the help line (what was forgotten, or why not) goes at the next key; A or B only dismiss it.
-        if matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Actions(_)) && team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
+        if matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Actions(_) | Mode::List) && team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
             break;
         }
         // MOVE MEMORY (the rule, BL-2989 G1; SU-3, SU-5): A on the MOVES page opens its menu only with the rule on; with it
@@ -641,6 +684,27 @@ pub(super) fn controls(
         match team.press(press, len, &name) {
             Effect::Swap(a, b) => session.state.party.swap(a, b),
             Effect::Ride(slot) => ride.0 = Some(super::ride_field::Ask::Slot(slot)),
+            // ITEM, GIVE: the BAG opens to pick the item to give (bag_screen.rs, `give`); B there comes back to this card.
+            Effect::GiveFromBag(slot) => {
+                if session.state.party.get(slot).is_some_and(|m| m.species != 0) {
+                    bag.open_bag();
+                    bag.pocket = 0;
+                    bag.give = Some(slot);
+                }
+            }
+            // ITEM, TAKE (CursorCB_TakeItem): the item goes to the BAG, or FireRed's line says why not.
+            Effect::Take(slot) => {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let name = state.party.get(slot).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default();
+                team.note = Some(match firered_native_prototype::held_items::take(data, state, slot) {
+                    firered_native_prototype::held_items::Take::NotHolding => firered_native_prototype::held_items::not_holding_line(&name),
+                    firered_native_prototype::held_items::Take::BagFull(item) => {
+                        super::sound_device::ask("menu.refuse");
+                        firered_native_prototype::held_items::bag_full_line(&firered_native_prototype::held_items::pocket_word(data, item))
+                    }
+                    firered_native_prototype::held_items::Take::Took(item) => firered_native_prototype::held_items::took_line(&name, &firered_native_prototype::held_items::item_name(data, item)),
+                });
+            }
             effect @ (Effect::Chosen(_) | Effect::Cancelled) => answer_choice(&mut session.state, &effect),
             Effect::FieldMove(k) => use_field_move(&mut team, &mut field, &mut s, &session, k),
             _ => {}
@@ -655,18 +719,21 @@ pub(super) fn controls(
     team.cursor = team.cursor.min(len.saturating_sub(1));
     // The choices of the card the cursor is on (the field moves its Pokemon knows, after SUMMARY; RIDE or GET OFF before CANCEL).
     team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
-    let listed = session.state.party.get(team.cursor).map(|m| card_actions(&session.data, m, team.ride_entry)).unwrap_or_default();
+    let listed = session.state.party.get(team.cursor).map(|m| card_actions(&session.data, m, team.ride_entry, &firered_native_prototype::field_move::on_card(&session.data, &session.state))).unwrap_or_default();
     if team.actions != listed {
         team.actions = listed;
     }
 }
 
 /// The card's choices for a Pokemon as FireRed lists them (party_menu.c SetPartyMonFieldSelectionActions): SUMMARY, the field
-/// moves it knows, SWITCH, NICKNAME, RIDE or GET OFF when the files let him, CANCEL.
-pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon, ride: super::ride_field::Entry) -> Vec<Action> {
+/// moves it knows (and the techniques the player has that are chosen here, field_move.rs), SWITCH, NICKNAME, RIDE or GET OFF when the files let him, CANCEL.
+pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon, ride: super::ride_field::Entry, techniques: &[usize]) -> Vec<Action> {
     let mut list = vec![Action::Summary];
-    list.extend(firered_native_prototype::field_move::listed(data, m).into_iter().map(Action::Field));
-    list.extend([Action::Switch, Action::Nickname]);
+    let own = firered_native_prototype::field_move::listed(data, m);
+    // The player's own techniques that need a card to be chosen from (FLY), after the Pokemon's own field moves, each once.
+    let extra: Vec<usize> = techniques.iter().copied().filter(|k| !own.contains(k)).collect();
+    list.extend(own.into_iter().chain(extra).map(Action::Field));
+    list.extend([Action::Switch, Action::Nickname, Action::Item]);
     match ride {
         super::ride_field::Entry::None => {}
         super::ride_field::Entry::Ride => list.push(Action::Ride),
@@ -682,13 +749,25 @@ pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Poke
 fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simulation, session: &persistence::Session, k: usize) {
     use firered_native_prototype::field_move as fm;
     let line = |text: &str| Some(text.replace("\n", " "));
+    // Who does it (FH-17): the Pokemon of this card when it knows the move, else the first team Pokemon on FireRed's learner list,
+    // else the technique's own default, lent for the moment (FH-18). A move that is no technique: the card's own Pokemon.
+    let who = fm::doer_from_card(&session.data, &session.state, k, team.cursor);
+    let (slot, species) = match who {
+        Some(d) => (d.slot(), d.species(&session.state.party)),
+        None => (team.cursor, session.state.party.get(team.cursor).map(|m| m.species)),
+    };
+    let lent = who.and_then(|d| match d {
+        fm::Doer::Lent(species) => Some(species),
+        fm::Doer::Team(_) => None,
+    });
     team.note = if fm::badge_missing(&session.state, k) {
         line(fm::CANT_USE_UNTIL_NEW_BADGE)
     } else if k == fm::CUT {
         let ahead = s.game.position.offset(s.game.facing);
         match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_CUT_TREE") {
             Some(tree) => {
-                field.field_move = Some((tree.object.local_id, team.cursor));
+                field.field_move = Some((tree.object.local_id, slot));
+                field.field_lent = lent;
                 s.game.pending_script = Some(("EventScript_FldEffCut".into(), String::new()));
                 s.game.script_locked = true;
                 team.close();
@@ -726,10 +805,10 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
     } else if k == fm::FLASH {
         // SetUpFieldMove_Flash (fldeff_flash.c): only in a cave, and not while it is lit. Else FireRed's line (DisplayCantUseFlashMessage).
         // Otherwise the card closes and the Pokemon's scene plays; its release lights the cave (field_screen.rs, FldEff_UseFlash).
-        match (firered_native_prototype::flash::set_up(s.world.map(&s.game.map), &session.state), session.state.party.get(team.cursor)) {
-            (Ok(()), Some(m)) => {
+        match (firered_native_prototype::flash::set_up(s.world.map(&s.game.map), &session.state), species) {
+            (Ok(()), Some(species)) => {
                 let target = s.game.position.offset(s.game.facing);
-                field.fx = Some(field_screen::FieldMoveFx::new(team.cursor, m.species, fm::move_id(&session.data, k), target));
+                field.fx = Some(field_screen::FieldMoveFx::new(slot, species, fm::move_id(&session.data, k), target));
                 field.flash_use = true;
                 s.game.script_locked = true;
                 team.close();
@@ -744,12 +823,16 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
 }
 
 /// The keys of an item's chooser: A, B, the arrows and LB / RB.
-fn item_presses() -> [(KeyCode, Press); 12] {
+fn item_presses() -> [(KeyCode, Press); 16] {
     [
         (KeyCode::ArrowUp, Press::Up),
         (KeyCode::KeyW, Press::Up),
         (KeyCode::ArrowDown, Press::Down),
         (KeyCode::KeyS, Press::Down),
+        (KeyCode::ArrowLeft, Press::Left),
+        (KeyCode::KeyA, Press::Left),
+        (KeyCode::ArrowRight, Press::Right),
+        (KeyCode::KeyD, Press::Right),
         (KeyCode::Space, Press::Confirm),
         (KeyCode::Enter, Press::Confirm),
         (KeyCode::ShiftLeft, Press::Back),
@@ -950,11 +1033,15 @@ mod tests {
         let mut rng = core::Rng { state: 3, calls: 0 };
         let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
         m.moves = [d.ids["MOVE_TACKLE"], d.ids["MOVE_CUT"], 0, 0];
-        let list = card_actions(&d, &m, super::super::ride_field::Entry::None);
-        assert_eq!(list, vec![Action::Summary, Action::Field(field_move::CUT), Action::Switch, Action::Nickname, Action::Cancel]);
+        let list = card_actions(&d, &m, super::super::ride_field::Entry::None, &[]);
+        assert_eq!(list, vec![Action::Summary, Action::Field(field_move::CUT), Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
         assert_eq!(list[1].label(), "CUT");
         m.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
-        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None), vec![Action::Summary, Action::Switch, Action::Nickname, Action::Cancel]);
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[]), vec![Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
+        // A technique the player has that is chosen from a card (FLY) is listed after the Pokemon's own field moves, once.
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY]), vec![Action::Summary, Action::Field(field_move::FLY), Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
+        m.moves = [d.ids["MOVE_FLY"], 0, 0, 0];
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY]).iter().filter(|a| **a == Action::Field(field_move::FLY)).count(), 1);
         let mut t = Team::default();
         t.open_at(false);
         t.actions = list;
@@ -1019,6 +1106,25 @@ mod tests {
         assert_eq!(t.name_press(name_entry::Press::Type('E')), Effect::None);
         assert_eq!(t.name_press(name_entry::Press::Finish), Effect::Rename(0, Some("SKE".into())));
         assert_eq!(t.mode, Mode::Actions(2));
+        // ITEM opens its small menu (GIVE, TAKE, CANCEL); CANCEL there and B come back to the actions, on ITEM.
+        t.press(Press::Right, 3, "SKE");
+        t.press(Press::Confirm, 3, "SKE");
+        assert_eq!(t.mode, Mode::ItemMenu(0));
+        t.press(Press::Back, 3, "SKE");
+        assert_eq!(t.mode, Mode::Actions(3));
+        t.press(Press::Confirm, 3, "SKE");
+        t.press(Press::Right, 3, "SKE");
+        assert_eq!(t.press(Press::Confirm, 3, "SKE"), Effect::Take(0));
+        assert_eq!(t.mode, Mode::List);
+        t.press(Press::Confirm, 3, "SKE");
+        for _ in 0..3 {
+            t.press(Press::Right, 3, "SKE");
+        }
+        t.press(Press::Confirm, 3, "SKE");
+        t.press(Press::Right, 3, "SKE");
+        t.press(Press::Right, 3, "SKE");
+        t.press(Press::Confirm, 3, "SKE");
+        assert_eq!(t.mode, Mode::Actions(3));
         // CANCEL goes back to the cards.
         t.press(Press::Right, 3, "SKE");
         t.press(Press::Confirm, 3, "SKE");

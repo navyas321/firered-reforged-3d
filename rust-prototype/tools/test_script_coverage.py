@@ -82,13 +82,6 @@ NOT_YET_GROUPS = {
     },
     "Bill's teleporter": {
     },
-    'berry powder': {
-        'DisplayBerryPowderVendorMenu': "Cerulean's berry powder vendor (House 5)",
-        'PrintPlayerBerryPowderAmount': "Cerulean's berry powder vendor (House 5)",
-        'RemoveBerryPowderVendorMenu': "Cerulean's berry powder vendor (House 5)",
-        'Script_HasEnoughBerryPowder': "Cerulean's berry powder vendor (House 5)",
-        'Script_TakeBerryPowder': "Cerulean's berry powder vendor (House 5)",
-    },
     'the S.S. ANNE (0.13.0 R3)': {
     },
     'the Day Care (0.13.0)': {
@@ -507,6 +500,13 @@ class Coverage(unittest.TestCase):
         self.assertEqual(self.c['engine_missing'], [], "a script the engine starts is not in the archive: import it")
         new = {k: sorted(v)[:3] for k, v in self.gaps.items() if k not in NOT_YET}
         self.assertEqual(new, {}, 'commands, specials or movement actions the runner lacks (port them, or list them in NOT_YET with the script that uses them)')
+        # Review row 9 (2026-12-04): everything reachable but not built answers with the closed-for-now line (src/own_words.rs
+        # CLOSED_FOR_NOW), but the pieces other open work builds now.
+        words = (ROOT / 'src/own_words.rs').read_text(encoding='utf-8')
+        listed = set(re.findall(r'"(\w+)",', words[words.index('pub const CLOSED_FOR_NOW:'):words.index('pub fn closed_line')]))
+        being_built = ('ROCK SMASH (field moves)', 'berry powder')
+        open_gap = sorted(k for k, why in NOT_YET.items() if k in self.gaps and not why.startswith(being_built) and k not in listed)
+        self.assertEqual(open_gap, [], 'in NOT_YET and reachable, but no closed-for-now line answers it: add it to CLOSED_FOR_NOW in src/own_words.rs')
         gone = sorted(k for k in NOT_YET if k not in self.gaps)
         self.assertEqual(gone, [], 'listed in NOT_YET but no longer missing: take them off the list')
 

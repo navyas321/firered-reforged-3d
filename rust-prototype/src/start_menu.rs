@@ -698,6 +698,7 @@ pub(super) fn draw(
             status: if m.hp == 0 { Some("FNT") } else { status_word(m.status) },
             portrait: Some(portraits.picture(i)),
             tag: None,
+            held: firered_native_prototype::held_items::mark(&session.data, m.held_item),
         })
         .collect();
     let time = play_clock(session.state.play_seconds);
@@ -944,7 +945,7 @@ pub(super) fn portraits_for_team(
     }
     // By kind, whatever the player named them (a nickname is not a model); then, from the first screen on and while
     // Oak's welcome is up, OAK, the rival and NIDORAN F (S-3), drawn with the set before anyone can reach them.
-    let mut keys: Vec<String> = session.state.party.iter().map(|m| models::species_key(&session.data, m.species)).collect();
+    let mut keys: Vec<String> = session.state.party.iter().map(|m| models::species_form_key(&session.data, m.species, m.form)).collect();
     let extra = welcome.stage_keys(catalog.as_deref(), title.open);
     keys.extend(extra.iter().cloned());
     // Drawn once even with no team yet: RED's picture for the Trainer Card comes with the set.

@@ -146,6 +146,8 @@ def counts(out, mid, entry, maps):
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
     cave = bool(entry.get('cave'))
+    if cave:
+        fm = area_rules.with_closed_ledges_as_wall(fm)[0]      # MC-2: the importer makes a cave's closed ledge cells wall; so does the proof
     ground = lambda x, z: terrain.sample(hj['res'], hj['grid'], x, z)
     samples = {}
     what = {}
@@ -201,7 +203,8 @@ def risers(fm, hj):
 AREAS = [('Pallet Town', ['pallet']), ('Route 1', ['route1']), ('Viridian City', ['viridian']), ('Route 22', ['route22']),
          ('Route 2', ['route2']), ('Viridian Forest', ['viridian_forest']), ('Pewter City', ['pewter']),
          ('Route 3', ['route3']), ('Mt. Moon', ['mt_moon_1f', 'mt_moon_b1f', 'mt_moon_b2f']), ('Route 4', ['route4']),
-         ('Cerulean City', ['cerulean']), ('Route 24 and Route 25', ['route24', 'route25']), ('The rest of Kanto', [])]
+         ('Cerulean City', ['cerulean']), ('Route 24 and Route 25', ['route24', 'route25']),
+         ('Vermilion City, Route 5, Route 6 and Route 11', ['vermilion', 'route5', 'route6', 'route11']), ('The rest of Kanto', [])]
 
 
 def readme_rows():

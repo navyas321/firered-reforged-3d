@@ -514,7 +514,7 @@ pub(super) fn drive(
                 return;
             }
             sm.check("Enter opens the start menu", menu.open, format!("open = {}", menu.open));
-            let kinds: Vec<String> = session.state.party.iter().map(|m| models::species_key(&session.data, m.species)).collect();
+            let kinds: Vec<String> = session.state.party.iter().map(|m| models::species_form_key(&session.data, m.species, m.form)).collect();
             let shown: Vec<String> = kinds
                 .iter()
                 .enumerate()
@@ -942,7 +942,7 @@ pub(super) fn drive(
         }
         62 => {
             let b = &bag_shown.shown;
-            sm.check("A on an item: USE, TOSS, CANCEL", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["USE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
+            sm.check("A on an item: USE, GIVE, TOSS, CANCEL", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["USE", "GIVE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
             keys.press(KeyCode::ArrowRight);
             sm.step = 63;
             sm.wait = 6;
@@ -1361,6 +1361,14 @@ pub(super) fn drive(
             // RED's picture (BL-3025 point 4): there whenever his model is (the built-in list has it).
             sm.check("the Trainer Card shows the player's picture", card.shown.picture || sm.no_models, format!("picture {}", card.shown.picture));
             shot(sm, &mut c, "trainer-card");
+            // The card's back page (R-9): A turns it over, to the photo icons (none printed yet).
+            keys.press(KeyCode::Space);
+            sm.step = 760;
+            sm.wait = 20;
+        }
+        760 => {
+            sm.check("A turns the Trainer Card over", card.open && card.shown.back, format!("open {}, back {}", card.open, card.shown.back));
+            shot(sm, &mut c, "trainer-card-back");
             sm.step = 77;
             sm.wait = 10;
         }
