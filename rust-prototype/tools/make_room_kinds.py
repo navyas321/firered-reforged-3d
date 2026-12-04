@@ -40,7 +40,7 @@ PIECE = {
     "first-aid box": ["box"], "healing machine": ["machine"], "records machine": ["machine", "pc"],
     "drinks fridge": ["vendingmachine", "icebox"], "bed": ["bed", "pokebed"], "chair": ["chair", "sofa"],
     "dresser": ["shelf", "box"], "game console": ["switch"], "lab machine": ["machine", "machinery"],
-    "space shuttle": ["spaceshuttle", "shuttle"], "fridge": ["icebox"], "sofa": ["sofa"], "bin": ["dustbox"],
+    "space shuttle": ["spaceshuttle", "shuttle"], "fridge": ["icebox"], "sofa": ["sofa"], "bin": ["dustbox", "trash"],
     "lamp": ["lamp"], "vending machine": ["vendingmachine"], "telephone": ["telephone", "phone"],
     "boxes": ["box", "container"], "crates": ["box", "container"], "barrel": ["container"],
     "food": ["plate", "dish", "fruitbasket", "teaset", "cup"], "diary": ["book"], "sign": ["board"],

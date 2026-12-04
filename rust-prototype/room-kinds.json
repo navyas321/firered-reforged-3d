@@ -434,7 +434,8 @@
   "bin": {
    "class": "piece",
    "letsgo": [
-    "dustbox"
+    "dustbox",
+    "trash"
    ]
   },
   "lamp": {

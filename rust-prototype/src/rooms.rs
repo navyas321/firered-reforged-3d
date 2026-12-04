@@ -949,8 +949,6 @@ mod tests {
                 "Route4_PokemonCenter_1F",
                 "Route4_PokemonCenter_2F",
                 "Route5_PokemonDayCare",
-                "Route5_SouthEntrance",
-                "Route6_NorthEntrance",
                 "SSAnne_1F_Corridor",
                 "SSAnne_1F_Room1",
                 "SSAnne_1F_Room2",

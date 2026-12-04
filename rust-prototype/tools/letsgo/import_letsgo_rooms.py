@@ -41,6 +41,8 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
 RECIPE = 12
+# FR3D_ONLY_ROOMS=Room_A,Room_B: the import makes only these rooms (to try a correction row; the manifest then holds only them).
+ONLY = {n for n in os.environ.get("FR3D_ONLY_ROOMS", "").split(",") if n}
 UNIT = 100.0          # Let's Go units to a cell
 # 0.12.0: a piece of a twin part this near its mirror plane (Let's Go units) is a tube joining the twins, not part of either.
 TWIN_JOIN = 60.0
@@ -1482,6 +1484,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     left = []
     for room in rooms_data["rooms"]:
         name = room["map"]
+        if ONLY and name not in ONLY:
+            continue
         if room.get("status"):
             log(f"rooms: {name}: not built (status): {room['status']}")
             continue
