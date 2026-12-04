@@ -678,6 +678,46 @@ def edge_tints(m, root, fm, maps, texdir, decode, choose, tex_name, is_ground, b
     return out
 
 
+def floor_tint(m, root, texdir, decode, choose, tex_name, is_ground):
+    """V-4: the tint of a cave model's own floor over the whole model, against the kit grass ([r, g, b], the same
+    measure as `edge_tints`). The game tints the ground it draws for the model's holes by it, so a hole's fill wears the
+    cave's sand and not the kit's green. None when the model has no ground picture."""
+    import os
+    tx, tz, s = root
+    kit = picture_mean(os.path.join(texdir, KIT_GRASS + '.png'))
+    total, acc = 0.0, [0.0, 0.0, 0.0]
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode(mesh)
+        pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
+        nrm = cols.get(1)
+        colr = [cc[0] / 255.0 for cc in cols.get(7, [(0, 0, 0, 0)] * n)]
+        for poly in mesh['polys']:
+            mat = m['materials'][poly['material']]
+            if not is_ground(mat['name'] or '') or not (mat['shader'] or '').startswith('FieldGroundShader'):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                a, b, cc = f[t], f[t + 1], f[t + 2]
+                area = abs((pos[b][0] - pos[a][0]) * (pos[cc][2] - pos[a][2]) - (pos[cc][0] - pos[a][0]) * (pos[b][2] - pos[a][2])) / 2
+                if area <= 0:
+                    continue
+                tn = (nrm[a][1] + nrm[b][1] + nrm[cc][1]) / 3 if nrm else 1.0
+                sampler, _ = choose(mat['shader'], mat, m, tn, (colr[a] + colr[b] + colr[cc]) / 3)
+                name = tex_name(m, mat, sampler) if sampler else None
+                path = os.path.join(texdir, name + '.png') if name else None
+                if not path or not os.path.exists(path):
+                    continue
+                tex = picture_mean(path)
+                vc = [sum((cols[7][v][k] / 255.0 if 7 in cols else 1.0) for v in (a, b, cc)) / 3 for k in range(3)]
+                for k in range(3):
+                    acc[k] += area * tex[k] * vc[k]
+                total += area
+    if total <= 0:
+        return None
+    return [round(LG_GAIN * acc[k] / total / max(kit[k], 1e-4), 3) for k in range(3)]
+
+
 # M1 (build session's review): a building's drawn box is its model's footprint on the ground, overhangs included. A
 # cell whose centre it holds, and a cell of FireRed's own house or lab it reaches into, is shown by the building, and no
 # filler stands there.

@@ -1312,6 +1312,17 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     if holes is not None:
         heights['holes'] = [''.join('1' if v else '0' for v in row) for row in holes]
         log(mid, 'ground missing from the model at', sum(r.count('1') for r in heights['holes']), 'samples (drawn by the game)')
+        if cave and any(True for r in heights['holes'] for ch in r if ch == '1'):
+            # V-4: a cave whose floor the game fills somewhere (a ladder's pit eased to a slope) draws that fill in the cave's own
+            # floor colour, on all four sides (a cave with no fill gets none: Mt. Moon's files are unchanged).
+            tints = {}
+            for md in md_list:
+                t = world_fit.floor_tint(md['rec']['m'], md['root'], md['rec']['texdir'], gf2glb.decode_vertices, gf2glb.choose, gf2glb.tex_name, terrain.is_ground)
+                if t:
+                    tints = {d: t for d in ('up', 'down', 'left', 'right')}
+            if tints:
+                heights['edge_tints'] = tints
+                log(f'{mid}: the fill wears the cave floor tint {tints["up"]} (V-4)')
         if cave:
             # MC-2: the walkable cells whose floor is the game's hole fill, not Let's Go's: the target is none.
             hole_cells = sorted({(i // res, j // res) for j, row in enumerate(heights['holes']) for i, v in enumerate(row) if v == '1'
