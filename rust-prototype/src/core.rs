@@ -48,6 +48,12 @@ pub struct InGameTrade {
     pub ot_female: bool,
     pub sheen: u8,
     pub requested_species: u16,
+    /// FV-3: the form the row gives (0, the Kanto form, for all nine of FireRed's) and the form it asks for. An Alolan
+    /// trader (forms.rs) asks for the Kanto form of a kind and gives its Alolan one.
+    #[serde(default)]
+    pub form: u8,
+    #[serde(default)]
+    pub requested_form: u8,
 }
 /// PlayTrainerEncounterMusic's switch (battle_setup.c), as imported: the song of each kind of encounter music.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -194,6 +200,9 @@ pub struct Data {
     /// BATTLES only (`level_up_moves`).
     #[serde(skip)]
     pub modern_learnsets: HashMap<u16, Vec<[u16; 2]>>,
+    /// FV-1: the Alolan forms (forms.rs), by kind and form: their base stats, types, abilities and level-up lists.
+    #[serde(skip)]
+    pub forms: crate::forms::Forms,
 }
 /// FireRed's names and descriptions: moves by id (as a string key, as JSON keeps them), abilities and
 /// natures by index.
@@ -277,6 +286,8 @@ impl Data {
         let mut data: Self = serde_json::from_str(&crate::made(include_str!("../data/core.json"))).expect("pinned core tables");
         // MA-W: the moves Modern adds, numbered above FireRed's 354, and Let's Go's learn lists.
         crate::added_moves::add_to(&mut data).expect("Modern's added moves");
+        // FV-1: the Alolan forms and their traders, after the moves their level-up lists name.
+        crate::forms::add_to(&mut data).expect("The Alolan forms");
         // 0.16.0: the LINKING CORD (added_items.rs).
         crate::added_items::add_to(&mut data).expect("the added items");
         data
@@ -354,6 +365,7 @@ impl Data {
                 }
             }
         }
+        self.forms.follow_rules(modern);
         self.modern_numbers = modern;
     }
     /// GiveBoxMonInitialMoveset (pokemon.c): the moves a Pokemon of this kind gets when made at this level, the
@@ -523,11 +535,19 @@ pub struct Pokemon {
     /// Optional in the save: absent when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forgotten: Vec<u16>,
+    /// FV-11: its form (forms.rs: 0 the Kanto form, 1 the Alolan one), which with `species` is the kind its data is read
+    /// from (`Data::kind_row`). Optional in the save: absent for a Kanto form, so every older save loads unchanged and the
+    /// save format number is unchanged.
+    #[serde(default, skip_serializing_if = "is_kanto")]
+    pub form: u8,
     /// MON_DATA_MET_LOCATION (pokemon.c 1817, CreateBoxMon: GetCurrentRegionMapSectionId): the map section it was met in, by name
     /// (MAPSEC_ROUTE_1). A friendship gain is one more in that place (UPDATE_FRIENDSHIP_FROM_ITEM, AdjustFriendship). Absent in a save
     /// made before it was kept: no place, so no extra.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met_place: Option<String>,
+}
+fn is_kanto(form: &u8) -> bool {
+    *form == 0
 }
 /// GetCurrentRegionMapSectionId (region_map.c): the map section the player stands in, which the field keeps up to date as FireRed's
 /// global is (town_map.rs section_of). Pokemon made and friendship changes read it.
@@ -632,7 +652,12 @@ impl Pokemon {
             self.nickname = None;
         }
         self.species = into;
+        // FV-7: it keeps its form when the kind it becomes has it (an Alolan RATTATA is an Alolan RATICATE).
+        if !data.forms.has(into, self.form) {
+            self.form = 0;
+        }
         self.recalculate(data)?;
+        pokedex.set_form_seen(into, self.form);
         pokedex.set_caught(into, self.personality)
     }
     /// Core subset of CreateBoxMon/CreateMon; met/OT text metadata deferred.
@@ -646,7 +671,21 @@ impl Pokemon {
         ot: OtId,
         player_id: u32,
     ) -> Result<Self, String> {
-        let info = data.species.get(&species).ok_or("Unsupported species")?;
+        Self::create_form(data, rng, species, 0, level, fixed_iv, personality, ot, player_id)
+    }
+    /// `create` for a kind's `form` (FV-1): its stats, ability pair and level-up list are the form's.
+    pub fn create_form(
+        data: &Data,
+        rng: &mut Rng,
+        species: u16,
+        form: u8,
+        level: u8,
+        fixed_iv: u8,
+        personality: Option<u32>,
+        ot: OtId,
+        player_id: u32,
+    ) -> Result<Self, String> {
+        let info = data.kind_row(species, form).ok_or("Unsupported species")?;
         if !(1..=100).contains(&level) {
             return Err("Level outside 1..100".into());
         }
@@ -696,10 +735,11 @@ impl Pokemon {
             ot_name: None,
             owed_moves: Vec::new(),
             forgotten: Vec::new(),
+            form,
             met_place: region_section(),
         };
         // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order (the rules' list: level_up_moves).
-        for &[learn_level, move_id] in data.level_up_moves(species) {
+        for &[learn_level, move_id] in data.level_up_moves_of(species, form) {
             if learn_level > u16::from(level) {
                 break;
             }
@@ -733,7 +773,7 @@ impl Pokemon {
     /// 70, as TradeMons (trade_scene.c 1073) makes it when it becomes the player's.
     pub fn from_in_game_trade(data: &Data, rng: &mut Rng, index: usize, level: u8, player_id: u32) -> Result<Self, String> {
         let row = data.in_game_trades.get(index).ok_or("There is no such in-game trade")?;
-        let mut mon = Self::create(data, rng, row.species, level, 32, Some(row.personality), OtId::Preset(row.ot_id), player_id)?;
+        let mut mon = Self::create_form(data, rng, row.species, row.form, level, 32, Some(row.personality), OtId::Preset(row.ot_id), player_id)?;
         mon.ivs = row.ivs;
         mon.nickname = Some(row.nickname.clone());
         mon.ot_name = Some(row.ot_name.clone());
@@ -771,10 +811,7 @@ impl Pokemon {
     }
     /// CalculateMonStats/GetLevelFromMonExp, including Shedinja and HP wrap bug.
     pub fn recalculate(&mut self, data: &Data) -> Result<(), String> {
-        let info = data
-            .species
-            .get(&self.species)
-            .ok_or("Unsupported species")?;
+        let info = data.kind_row(self.species, self.form).ok_or("Unsupported species")?;
         let table = &data.experience[info.growth];
         self.level = (1..=100)
             .take_while(|&n| table[n] <= self.experience)
@@ -836,6 +873,9 @@ pub struct BoxPokemon {
     /// As on `Pokemon`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forgotten: Vec<u16>,
+    /// As on `Pokemon`: its form (FV-11), kept in the PC.
+    #[serde(default, skip_serializing_if = "is_kanto")]
+    pub form: u8,
     /// As on `Pokemon`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met_place: Option<String>,
@@ -870,6 +910,7 @@ impl BoxPokemon {
             ot_name: self.ot_name,
             owed_moves: self.owed_moves,
             forgotten: self.forgotten,
+            form: self.form,
             met_place: self.met_place,
         };
         mon.recalculate(data)?;
@@ -909,6 +950,7 @@ impl From<Pokemon> for BoxPokemon {
             ot_name: mon.ot_name,
             owed_moves: mon.owed_moves,
             forgotten: mon.forgotten,
+            form: mon.form,
             met_place: mon.met_place,
             kept: None,
         }
@@ -1004,6 +1046,10 @@ pub struct Pokedex {
     pub national_enabled: bool,
     pub unown_personality: u32,
     pub spinda_personality: u32,
+    /// FV-8: the forms seen besides the Kanto form, as (kind, form), in the order they were first seen. Optional in the
+    /// save: absent when none, so every older save loads unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    forms_seen: Vec<(u16, u8)>,
 }
 impl Default for Pokedex {
     fn default() -> Self {
@@ -1013,6 +1059,7 @@ impl Default for Pokedex {
             national_enabled: false,
             unown_personality: 0,
             spinda_personality: 0,
+            forms_seen: Vec::new(),
         }
     }
 }
@@ -1060,6 +1107,16 @@ impl Pokedex {
         let national = species_to_national_dex(species).unwrap();
         Self::set(&mut self.owned, national);
         Ok(())
+    }
+    /// FV-8: a form of `species` has been seen (the Kanto form needs no record: the kind's own flag says it).
+    pub fn set_form_seen(&mut self, species: u16, form: u8) {
+        if form != 0 && !self.forms_seen.contains(&(species, form)) {
+            self.forms_seen.push((species, form));
+        }
+    }
+    /// FV-8: the forms of `species` seen besides the Kanto form, in the order seen.
+    pub fn forms_seen(&self, species: u16) -> Vec<u8> {
+        self.forms_seen.iter().filter(|(k, _)| *k == species).map(|(_, f)| *f).collect()
     }
     pub fn count(&self, caught: bool, national: bool) -> u16 {
         let end = if national { 386 } else { 151 };
@@ -1437,6 +1494,11 @@ pub struct Rules {
     /// OFF is FireRed's. On in Modern, off in FireRed original. Missing from a save made before it: it follows CATCH FORMULA's row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub premier_bonus: Option<bool>,
+    /// REGIONAL FORMS (FV-2): ON, the Alolan forms can be met and received (the traders of the Pokemon Centers, forms.rs);
+    /// OFF, as in FireRed, none can: a form already owned stays the player's and keeps working. On in Modern, off in FireRed
+    /// original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regional_forms: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -1453,10 +1515,15 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false) }
+    }
+    /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
+    /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
+    pub fn no_hms(self) -> bool {
+        self.preset() != Preset::FireRed
     }
     /// AUTOSAVE's value (on until a save says otherwise).
     pub fn autosave(self) -> bool {
@@ -1472,7 +1539,11 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), ..self }
+    }
+    /// REGIONAL FORMS' value (FV-2): the row's own, else what MODERN BATTLES says (a save from before the row).
+    pub fn regional_forms(self) -> bool {
+        self.regional_forms.unwrap_or(self.split)
     }
     /// FREE PREMIER BALL's value: the row's own, else CATCH FORMULA's (a save from before the row).
     pub fn premier_ball_bonus(self) -> bool {
@@ -1527,7 +1598,7 @@ impl Rules {
         if self.autosave.is_some() {
             return false;
         }
-        let firered = Self { autosave: None, exp_share: self.exp_share, catch_formula: self.catch_formula, poison_field: self.poison_field.or(Some(true)), premier_bonus: Some(self.premier_ball_bonus()), ..Self::firered() };
+        let firered = Self { autosave: None, exp_share: self.exp_share, catch_formula: self.catch_formula, poison_field: self.poison_field.or(Some(true)), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), ..Self::firered() };
         self.autosave = Some(self.settled() != firered);
         true
     }
@@ -1706,7 +1777,7 @@ impl State {
         ];
         for i in 0..self.party.len() {
             let (species, held, num) = (self.party[i].species, self.party[i].held_item, self.party[i].ability_num);
-            let abilities = data.species.get(&species).map_or([0, 0], |s| s.abilities);
+            let abilities = data.kind_row(species, self.party[i].form).map_or([0, 0], |s| s.abilities);
             let ability = if num != 0 { abilities[1] } else { abilities[0] };
             if ability != 53 || species == 0 || held != 0 || self.rng.next16() % 10 != 0 {
                 continue;
@@ -2680,6 +2751,39 @@ mod box_tests {
         let back: State = serde_json::from_str(&text).unwrap();
         assert_eq!(back.party.len(), 2);
         assert!(back.storage.boxes[4][0].as_ref().is_some_and(|b| b.kept.is_some()));
+    }
+
+    /// FV-11: the form of a Pokemon is kept through a save, in the team and in a box, with the form seen on the POKeDEX page; a Kanto
+    /// Pokemon writes no form at all and a save without one (every save of before) loads as the Kanto form; the form's own stats,
+    /// ability and moves are the ones it is worked out with again after loading.
+    #[test]
+    fn a_form_survives_a_save_round_trip_and_an_older_save_loads_as_kanto() {
+        let (data, mut s) = team(3);
+        let diglett = data.ids["SPECIES_DIGLETT"];
+        let mut alolan = Pokemon::create_form(&data, &mut s.rng, diglett, crate::forms::ALOLAN, 20, 31, Some(0x1A2B3C01), OtId::Player, 1).unwrap();
+        alolan.ability_num = 1;
+        let kanto = Pokemon::create(&data, &mut s.rng, diglett, 20, 31, Some(0x1A2B3C01), OtId::Player, 1).unwrap();
+        assert_ne!((alolan.stats, alolan.moves), (kanto.stats, kanto.moves), "the form's own stats and moves");
+        s.party = vec![alolan.clone(), kanto];
+        s.pokedex.set_form_seen(diglett, crate::forms::ALOLAN);
+        s.deposit(&data, 1, 3, true).unwrap().unwrap();
+        let text = serde_json::to_string(&s).unwrap();
+        let back: State = serde_json::from_str(&text).unwrap();
+        assert_eq!((back.party[0].species, back.party[0].form), (diglett, crate::forms::ALOLAN));
+        assert_eq!(back.storage.boxes[3][0].as_ref().map(|b| b.form), Some(crate::forms::KANTO), "the Kanto one in the box");
+        assert_eq!(back.pokedex.forms_seen(diglett), vec![crate::forms::ALOLAN]);
+        let mut again = back.party[0].clone();
+        again.recalculate(&data).unwrap();
+        assert_eq!((again.stats, data.kind_row(again.species, again.form).map(|r| r.abilities)), (alolan.stats, data.kind_row(diglett, crate::forms::ALOLAN).map(|r| r.abilities)));
+        // A Kanto Pokemon writes no `form`; a save of before has none, and loads as the Kanto form.
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(value["party"][0].get("form").is_some() && value["storage"]["boxes"][3][0].get("form").is_none(), "only the form that is not Kanto is written");
+        let mut old = value.clone();
+        old["party"][0].as_object_mut().unwrap().remove("form");
+        old["pokedex"].as_object_mut().unwrap().remove("forms_seen");
+        let loaded: State = serde_json::from_value(old).unwrap();
+        assert_eq!(loaded.party[0].form, crate::forms::KANTO);
+        assert!(loaded.pokedex.forms_seen(diglett).is_empty());
     }
 }
 

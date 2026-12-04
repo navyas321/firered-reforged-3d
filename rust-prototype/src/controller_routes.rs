@@ -44,6 +44,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("team_screen.rs", "change the tab; step through the team", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::LeftTrigger))),
     ("team_screen.rs", "open the team; party order", &[K::KeyT], Key(FIELD, b(B::West))),
     ("team_screen.rs", "open the boxes", &[K::KeyX], Key(FIELD, b(B::North))),
+    ("pokedex_screen.rs", "show the kind's next form (FV-8)", &[K::KeyX], Key(FIELD, b(B::North))),
     // The boxes.
     ("boxes_screen.rs", "move the cursor; the action buttons", &MOVE, Key(FIELD, b(B::DPadLeft))),
     ("boxes_screen.rs", "choose; put down", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
@@ -128,6 +129,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("main.rs", "save", &[K::F5], Via("SAVE in the start menu")),
     ("main.rs", "reset the camera", &[K::KeyR], Key(FIELD, b(B::RightThumb))),
     ("ride_field.rs", "use the item on SELECT", &[K::KeyN], Key(FIELD, b(B::LeftTrigger2))),
+    ("ride_field.rs", "ride; hold for the bicycle", &[K::KeyX], Key(FIELD, b(B::North))),
     ("main.rs", "turn the camera", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
     ("main.rs", "talk, interact", &[K::Enter, K::Space], Key(FIELD, b(B::South))),
     ("main.rs", "walk", &MOVE, Key(FIELD, Source::Stick(Dir::Left))),

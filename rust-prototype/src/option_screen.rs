@@ -48,6 +48,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         // TEAM
         row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
         row(KeyCode::F15, "MOVE MEMORY", "ON: on a POKéMON's MOVES page, A can make it remember any move it has known or could know by its level, or forget one. OFF: neither."),
+        // FV-2: the Alolan forms (and their traders in the POKéMON CENTERs), or FireRed's Kanto kinds alone.
+        row(KeyCode::F32, "REGIONAL FORMS", "ON: as in the newest games, some POKéMON have an ALOLAN form, found with traders in the POKéMON CENTERs. OFF: as in FireRed, none; the ones you have keep working."),
         // THE FIELD. BL-3217: FireRed's poison on the field (every fifth step, with its sound and mosaic), or none.
         row(KeyCode::F28, "POISON IN THE FIELD", "ON: as in FireRed, a poisoned POKéMON loses 1 HP every few steps, with a sound and a screen flicker, and may faint. OFF: walking never hurts."),
         // SAVING
@@ -117,7 +119,7 @@ pub(super) const RULES_SHOWN: usize = 5;
 pub(super) const SECTIONS: [(&str, &[&str]); 5] = [
     ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES"]),
     ("CATCHING", &["CATCH FORMULA", "NICKNAME AFTER A CATCH", "FREE PREMIER BALL"]),
-    ("TEAM", &["BOXES FROM THE MENU", "MOVE MEMORY"]),
+    ("TEAM", &["BOXES FROM THE MENU", "MOVE MEMORY", "REGIONAL FORMS"]),
     ("THE FIELD", &["POISON IN THE FIELD"]),
     ("SAVING", &["AUTOSAVE"]),
 ];
@@ -138,6 +140,7 @@ fn rule_value(label: &str, r: firered_native_prototype::core::Rules) -> Option<b
         "POISON IN THE FIELD" => r.poison_in_field(),
         "NICKNAME AFTER A CATCH" => r.nickname_after_catch(),
         "FREE PREMIER BALL" => r.premier_ball_bonus(),
+        "REGIONAL FORMS" => r.regional_forms(),
         _ => return None,
     })
 }
@@ -356,6 +359,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "POISON IN THE FIELD" => Some(on_off(rules.poison_in_field())),
         "NICKNAME AFTER A CATCH" => Some(on_off(rules.nickname_after_catch())),
         "FREE PREMIER BALL" => Some(on_off(rules.premier_ball_bonus())),
+        "REGIONAL FORMS" => Some(on_off(rules.regional_forms())),
         _ => None,
     }
 }
@@ -610,21 +614,21 @@ mod tests {
         assert_eq!(s.rows[1], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
         assert!(!s.rows.iter().any(|r| r.0 == "WILD ENCOUNTERS"));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 3 to 13, AUTOSAVE the last: BL-3218, NICKNAME AFTER A CATCH CT-3): up from its first row wraps to its last; PRESET shows the
+        // RULES (rows 3 to 14, AUTOSAVE the last: BL-3218, NICKNAME AFTER A CATCH CT-3, REGIONAL FORMS FV-2): up from its first row wraps to its last; PRESET shows the
         // preset's name.
-        assert_eq!(step(3, -1), 13);
-        assert_eq!(step(13, 1), 3);
+        assert_eq!(step(3, -1), 14);
+        assert_eq!(step(14, 1), 3);
         assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("AUTOSAVE"));
         let find = |s: &Shown, l: &str| s.rows.iter().find(|r| r.0 == l).cloned().unwrap_or_default();
         // ABILITIES shows MODERN or FIRERED, not ON or OFF (AB-1).
         let modern = |at: usize| shown(at, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
         assert_eq!(find(&modern(10), "ABILITIES"), ("ABILITIES".to_string(), "MODERN".to_string(), false));
         // POISON IN THE FIELD shows ON or OFF: OFF in Modern, ON in FireRed original (BL-3217).
-        assert_eq!(find(&modern(12), "POISON IN THE FIELD"), ("POISON IN THE FIELD".to_string(), "OFF".to_string(), true));
+        assert_eq!(find(&modern(13), "POISON IN THE FIELD"), ("POISON IN THE FIELD".to_string(), "OFF".to_string(), true));
         let pfirst = shown(3, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(pfirst.rows[0], ("PRESET".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(pfirst.rows[1].1, "OFF");
-        let plast = shown(13, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        let plast = shown(14, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         let catching = shown(7, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(find(&catching, "CATCH FORMULA"), ("CATCH FORMULA".to_string(), "FIRERED".to_string(), true));
         assert_eq!(find(&plast, "AUTOSAVE"), ("AUTOSAVE".to_string(), "OFF".to_string(), true));
@@ -652,7 +656,9 @@ mod tests {
         assert!(!first.more_above);
         assert_eq!(first.hidden_mark(), (advanced > ROWS_SHOWN).then_some("More below"));
         assert_eq!(shown(0, |_| true, |_| None, false, &Pad::default()).hidden_mark(), None);
-        // RULES has 8 rules where 5 are shown under PRESET: its last row hides the first three, its first row the last three.
+        // RULES has 11 rules where 5 are shown under PRESET: its last row hides the first six, its first row the last six.
+        assert_eq!(find(&modern(12), "REGIONAL FORMS"), ("REGIONAL FORMS".to_string(), "ON".to_string(), true));
+        assert_eq!(special_value("REGIONAL FORMS", false, 1, true, firered_native_prototype::core::Rules::firered()).as_deref(), Some("OFF"));
         assert!(plast.more_above && !plast.more_below && plast.hidden_mark() == Some("More above"));
         assert!(!pfirst.more_above && pfirst.more_below);
         let both = Shown { more_above: true, more_below: true, ..Default::default() };

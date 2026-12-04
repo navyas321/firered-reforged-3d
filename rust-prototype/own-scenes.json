@@ -21,7 +21,12 @@
     {"name": "VAR_TEMP_1", "number": "0x4001", "access": "scratch"},
     {"name": "VAR_RESULT", "number": "0x800D", "access": "scratch"},
     {"name": "LOCALID_PLAYER", "number": "255", "access": "constant"},
-    {"name": "NPC_TEXT_COLOR_MALE", "number": "0", "access": "constant"}
+    {"name": "NPC_TEXT_COLOR_MALE", "number": "0", "access": "constant"},
+    {"name": "VAR_0x8004", "number": "0x8004", "access": "scratch"},
+    {"name": "VAR_0x8007", "number": "0x8007", "access": "scratch"},
+    {"name": "VAR_0x8008", "number": "0x8008", "access": "scratch"},
+    {"name": "VAR_0x8009", "number": "0x8009", "access": "scratch"},
+    {"name": "PARTY_SIZE", "number": "6", "access": "constant"}
   ],
   "people": [
     {
@@ -59,6 +64,206 @@
       "script": "OwnScene_VermilionCity_WomanSquirtle",
       "built": true,
       "why": "Gift starter D-457 ST-6: SQUIRTLE, level 16, once the THUNDERBADGE is held, on the open square below the Pokemon Center (built in 0.13.0, T-9, with Vermilion's story)."
+    },
+    {
+      "id": "ALOLAN_TRADER_RATTATA",
+      "map": "cerulean_center",
+      "at": [
+        1,
+        5
+      ],
+      "facing": "east",
+      "kind": "OBJ_EVENT_GFX_LASS",
+      "local_id": 210,
+      "when": [
+        {
+          "rule": "regional_forms",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_AlolanTrade_Rattata",
+      "built": true,
+      "why": "FV-3: trades a Kanto RATTATA for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 9). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+    },
+    {
+      "id": "ALOLAN_TRADER_GEODUDE",
+      "map": "cerulean_center",
+      "at": [
+        1,
+        7
+      ],
+      "facing": "east",
+      "kind": "OBJ_EVENT_GFX_BOY",
+      "local_id": 211,
+      "when": [
+        {
+          "rule": "regional_forms",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_AlolanTrade_Geodude",
+      "built": true,
+      "why": "FV-3: trades a Kanto GEODUDE for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 10). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+    },
+    {
+      "id": "ALOLAN_TRADER_DIGLETT",
+      "map": "vermilion_center",
+      "at": [
+        1,
+        5
+      ],
+      "facing": "east",
+      "kind": "OBJ_EVENT_GFX_WOMAN_1",
+      "local_id": 212,
+      "when": [
+        {
+          "rule": "regional_forms",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_AlolanTrade_Diglett",
+      "built": true,
+      "why": "FV-3: trades a Kanto DIGLETT for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 11). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+    },
+    {
+      "id": "ALOLAN_TRADER_SANDSHREW",
+      "map": "vermilion_center",
+      "at": [
+        1,
+        7
+      ],
+      "facing": "east",
+      "kind": "OBJ_EVENT_GFX_ROCKER",
+      "local_id": 213,
+      "when": [
+        {
+          "rule": "regional_forms",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_AlolanTrade_Sandshrew",
+      "built": true,
+      "why": "FV-3: trades a Kanto SANDSHREW for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 12). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+    },
+    {
+      "id": "ALOLAN_TRADER_VULPIX",
+      "map": "route10_center",
+      "at": [
+        1,
+        5
+      ],
+      "facing": "east",
+      "kind": "OBJ_EVENT_GFX_COOLTRAINER_F",
+      "local_id": 214,
+      "when": [
+        {
+          "rule": "regional_forms",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_AlolanTrade_Vulpix",
+      "built": true,
+      "why": "FV-3: trades a Kanto VULPIX for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 13). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+    },
+    {
+      "id": "ALOLAN_TRADER_RAICHU",
+      "map": "lavender_center",
+      "at": [
+        1,
+        5
+      ],
+      "facing": "east",
+      "kind": "OBJ_EVENT_GFX_GENTLEMAN",
+      "local_id": 215,
+      "when": [
+        {
+          "rule": "regional_forms",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_AlolanTrade_Raichu",
+      "built": true,
+      "why": "FV-3: trades a Kanto RAICHU for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 14). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+    },
+    {
+      "id": "ALOLAN_TRADER_MAROWAK",
+      "map": "lavender_center",
+      "at": [
+        1,
+        7
+      ],
+      "facing": "east",
+      "kind": "OBJ_EVENT_GFX_HIKER",
+      "local_id": 216,
+      "when": [
+        {
+          "rule": "regional_forms",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_AlolanTrade_Marowak",
+      "built": true,
+      "why": "FV-3: trades a Kanto MAROWAK for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 15). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+    },
+    {
+      "id": "ALOLAN_TRADER_MEOWTH",
+      "map": "celadon_center",
+      "at": [
+        1,
+        5
+      ],
+      "facing": "east",
+      "kind": "OBJ_EVENT_GFX_BALDING_MAN",
+      "local_id": 217,
+      "when": [
+        {
+          "rule": "regional_forms",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_AlolanTrade_Meowth",
+      "built": true,
+      "why": "FV-3: trades a Kanto MEOWTH for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 16). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+    },
+    {
+      "id": "ALOLAN_TRADER_GRIMER",
+      "map": "celadon_center",
+      "at": [
+        1,
+        7
+      ],
+      "facing": "east",
+      "kind": "OBJ_EVENT_GFX_FAT_MAN",
+      "local_id": 218,
+      "when": [
+        {
+          "rule": "regional_forms",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_AlolanTrade_Grimer",
+      "built": true,
+      "why": "FV-3: trades a Kanto GRIMER for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 17). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+    },
+    {
+      "id": "ALOLAN_TRADER_EXEGGUTOR",
+      "map": "fuchsia_center",
+      "at": [
+        1,
+        5
+      ],
+      "facing": "east",
+      "kind": "OBJ_EVENT_GFX_MAN",
+      "local_id": 219,
+      "when": [
+        {
+          "rule": "regional_forms",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_AlolanTrade_Exeggutor",
+      "built": true,
+      "why": "FV-3: trades a Kanto EXEGGUTOR for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 18). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
     }
   ],
   "scripts": [
@@ -321,6 +526,30 @@
         "end"
       ]
     },
+    {"label": "OwnScene_AlolanTrade_Rattata", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_ALOLAN_TRADE_RATTATA, OwnScene_AlolanTrade_Done", "setvar VAR_0x8007, 0", "setvar VAR_0x8008, 9", "call OwnScene_AlolanTrade", "goto_if_eq VAR_0x8007, 1, OwnScene_AlolanTrade_Rattata_Traded", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Rattata_Traded", "commands": ["setflag FLAG_GAME_ALOLAN_TRADE_RATTATA", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Geodude", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_ALOLAN_TRADE_GEODUDE, OwnScene_AlolanTrade_Done", "setvar VAR_0x8007, 0", "setvar VAR_0x8008, 10", "call OwnScene_AlolanTrade", "goto_if_eq VAR_0x8007, 1, OwnScene_AlolanTrade_Geodude_Traded", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Geodude_Traded", "commands": ["setflag FLAG_GAME_ALOLAN_TRADE_GEODUDE", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Diglett", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_ALOLAN_TRADE_DIGLETT, OwnScene_AlolanTrade_Done", "setvar VAR_0x8007, 0", "setvar VAR_0x8008, 11", "call OwnScene_AlolanTrade", "goto_if_eq VAR_0x8007, 1, OwnScene_AlolanTrade_Diglett_Traded", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Diglett_Traded", "commands": ["setflag FLAG_GAME_ALOLAN_TRADE_DIGLETT", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Sandshrew", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_ALOLAN_TRADE_SANDSHREW, OwnScene_AlolanTrade_Done", "setvar VAR_0x8007, 0", "setvar VAR_0x8008, 12", "call OwnScene_AlolanTrade", "goto_if_eq VAR_0x8007, 1, OwnScene_AlolanTrade_Sandshrew_Traded", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Sandshrew_Traded", "commands": ["setflag FLAG_GAME_ALOLAN_TRADE_SANDSHREW", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Vulpix", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_ALOLAN_TRADE_VULPIX, OwnScene_AlolanTrade_Done", "setvar VAR_0x8007, 0", "setvar VAR_0x8008, 13", "call OwnScene_AlolanTrade", "goto_if_eq VAR_0x8007, 1, OwnScene_AlolanTrade_Vulpix_Traded", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Vulpix_Traded", "commands": ["setflag FLAG_GAME_ALOLAN_TRADE_VULPIX", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Raichu", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_ALOLAN_TRADE_RAICHU, OwnScene_AlolanTrade_Done", "setvar VAR_0x8007, 0", "setvar VAR_0x8008, 14", "call OwnScene_AlolanTrade", "goto_if_eq VAR_0x8007, 1, OwnScene_AlolanTrade_Raichu_Traded", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Raichu_Traded", "commands": ["setflag FLAG_GAME_ALOLAN_TRADE_RAICHU", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Marowak", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_ALOLAN_TRADE_MAROWAK, OwnScene_AlolanTrade_Done", "setvar VAR_0x8007, 0", "setvar VAR_0x8008, 15", "call OwnScene_AlolanTrade", "goto_if_eq VAR_0x8007, 1, OwnScene_AlolanTrade_Marowak_Traded", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Marowak_Traded", "commands": ["setflag FLAG_GAME_ALOLAN_TRADE_MAROWAK", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Meowth", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_ALOLAN_TRADE_MEOWTH, OwnScene_AlolanTrade_Done", "setvar VAR_0x8007, 0", "setvar VAR_0x8008, 16", "call OwnScene_AlolanTrade", "goto_if_eq VAR_0x8007, 1, OwnScene_AlolanTrade_Meowth_Traded", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Meowth_Traded", "commands": ["setflag FLAG_GAME_ALOLAN_TRADE_MEOWTH", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Grimer", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_ALOLAN_TRADE_GRIMER, OwnScene_AlolanTrade_Done", "setvar VAR_0x8007, 0", "setvar VAR_0x8008, 17", "call OwnScene_AlolanTrade", "goto_if_eq VAR_0x8007, 1, OwnScene_AlolanTrade_Grimer_Traded", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Grimer_Traded", "commands": ["setflag FLAG_GAME_ALOLAN_TRADE_GRIMER", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Exeggutor", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_ALOLAN_TRADE_EXEGGUTOR, OwnScene_AlolanTrade_Done", "setvar VAR_0x8007, 0", "setvar VAR_0x8008, 18", "call OwnScene_AlolanTrade", "goto_if_eq VAR_0x8007, 1, OwnScene_AlolanTrade_Exeggutor_Traded", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Exeggutor_Traded", "commands": ["setflag FLAG_GAME_ALOLAN_TRADE_EXEGGUTOR", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade", "commands": ["call EventScript_GetInGameTradeSpeciesInfo", "msgbox OwnScene_Text_AlolanTradeOffer, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_AlolanTrade_Decline", "call EventScript_ChooseMonForInGameTrade", "goto_if_ge VAR_0x8004, PARTY_SIZE, OwnScene_AlolanTrade_Decline", "call EventScript_GetInGameTradeSpecies", "goto_if_ne VAR_RESULT, VAR_0x8009, OwnScene_AlolanTrade_NotRequested", "call EventScript_DoInGameTrade", "setvar VAR_0x8007, 1", "msgbox Trade_Text_HeyThanks", "return"]},
+    {"label": "OwnScene_AlolanTrade_Done", "commands": ["msgbox OwnScene_Text_AlolanTradeDone", "release", "end"]},
+    {"label": "OwnScene_AlolanTrade_Decline", "commands": ["msgbox Trade_Text_AwwOhWell", "return"]},
+    {"label": "OwnScene_AlolanTrade_NotRequested", "commands": ["bufferspeciesname STR_VAR_1, VAR_0x8009", "msgbox Trade_Text_WhatThatsNoMon", "return"]},
     {
       "label": "OwnScene_Route25_Bill_AfterTicket",
       "commands": [
@@ -389,6 +618,8 @@
     {"label": "OwnScene_Text_VermilionWomanDeclined", "line": "Oh, all right. Come back if you\\nchange your mind."},
     {"label": "OwnScene_Text_VermilionWomanGiven", "line": "SQUIRTLE loves the water.\\nPlease be kind to it!"},
     {"label": "OwnScene_Text_VermilionWomanOwnKind", "line": "You have a SQUIRTLE, too!\\nRaise it well."},
+    {"label": "OwnScene_Text_AlolanTradeDone", "line": "Thanks again for the trade!\nTake good care of it."},
+    {"label": "OwnScene_Text_AlolanTradeOffer", "line": "Will you trade a {STR_VAR_1} from Kanto\\nfor my {STR_VAR_2} from Alola?"},
     {"label": "OwnScene_Text_BillLinkingCord", "line": "BILL: One more thing, bud!\\nTake this LINKING CORD.\\pIt makes a POKéMON that evolves\\nby trade evolve without one.\\pUse it from your BAG on a\\nPOKéMON of that kind."},
     {"label": "OwnScene_Text_ReceivedLinkingCord", "line": "{PLAYER} received the\\nLINKING CORD from BILL."}
   ],

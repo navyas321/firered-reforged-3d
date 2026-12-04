@@ -27,7 +27,7 @@ pub enum Step {
 /// order, without those it already knows.
 pub fn new_moves(data: &Data, mon: &Pokemon, from: u8) -> Vec<(u16, u16)> {
     // MA-W (MM-13): the rules' list (Let's Go's for kinds 1 to 151 under MODERN BATTLES, else FireRed's).
-    data.level_up_moves(mon.species)
+    data.level_up_moves_of(mon.species, mon.form)
         .iter()
         .filter(|&&[level, m]| level > u16::from(from) && level <= u16::from(mon.level) && m != 0 && !mon.moves.contains(&m))
         .map(|&[level, m]| (level, m))
@@ -160,7 +160,7 @@ pub fn answer(data: &Data, mon: &mut Pokemon, move_id: u16, forget: Option<usize
 pub fn rememberable(data: &Data, mon: &Pokemon) -> Vec<u16> {
     let mut out: Vec<u16> = Vec::new();
     // MA-W (section 4): the rules' list, so a Modern move due at a level already passed is offered here.
-    let learnset = data.level_up_moves(mon.species);
+    let learnset = data.level_up_moves_of(mon.species, mon.form);
     let candidates = learnset
         .iter()
         .filter(|[level, _]| *level <= u16::from(mon.level))

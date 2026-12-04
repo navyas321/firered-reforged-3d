@@ -34,6 +34,9 @@ pub(super) struct Shown {
     pub prompts: Vec<(String, String)>,
     /// 0 the list, 1 FOUND HERE.
     pub tab: usize,
+    /// FV-8: the form shown of the kind highlighted (0 the Kanto form), and how many forms of it are known (1 when the page has none to switch to).
+    pub form: u8,
+    pub forms: usize,
     /// FOUND HERE: the place, then each kind met there: name, levels, caught. `None`: no wild Pokémon here.
     pub place: String,
     pub here: Option<Vec<(String, String, bool)>>,
@@ -48,6 +51,8 @@ pub(super) struct PokedexScreen {
     pub just_closed: bool,
     pub cursor: usize,
     pub tab: usize,
+    /// FV-8: the form shown of the highlighted kind (X, or Y on a controller, switches it); back to the Kanto form when the cursor moves.
+    pub form: u8,
     /// The highlighted kind's model key while it is caught (dex_model.rs draws it live).
     pub model_key: Option<String>,
     pub root: Option<Entity>,
@@ -73,7 +78,11 @@ pub(super) fn dex_list(data: &Data, national: bool) -> Vec<(u16, u16)> {
 /// FireRed (USA)'s height and weight lines from the data's decimetres and hectograms (pokedex.c
 /// PrintMonHeight / PrintMonWeight): feet and inches, pounds to one decimal.
 pub(super) fn height_weight(data: &Data, species: u16) -> (String, String) {
-    let Some(s) = data.species.get(&species) else { return ("?'??\"".into(), "????.? lbs.".into()) };
+    height_weight_of(data, species, 0)
+}
+/// `height_weight` for a kind's form.
+pub(super) fn height_weight_of(data: &Data, species: u16, form: u8) -> (String, String) {
+    let Some(s) = data.kind_row(species, form) else { return ("?'??\"".into(), "????.? lbs.".into()) };
     let (dm, hg) = (u32::from(s.height_dm), u32::from(s.weight_hg));
     // pokedex.c: inches = height * 10000 / 254 and pounds = weight * 100000 / 4536, rounded at the last digit.
     let round = |v: u32| if v % 10 >= 5 { v / 10 + 1 } else { v / 10 };
@@ -124,6 +133,16 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
     if dex.tab != 0 {
         return;
     }
+    // FV-8: X (Y on a controller) shows the kind's next form it has seen; the Kanto form comes round again.
+    if keys.just_pressed(KeyCode::KeyX) {
+        let list = dex_list(&session.data, session.state.national_pokedex_enabled());
+        if let Some((_, id)) = list.get(dex.cursor.min(list.len().saturating_sub(1))) {
+            let shown = forms_shown(&session, *id);
+            let at = shown.iter().position(|f| *f == dex.form).unwrap_or(0);
+            dex.form = shown[(at + 1) % shown.len()];
+        }
+        return;
+    }
     if keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::KeyA) {
         steps -= ROWS as i32;
     }
@@ -134,7 +153,16 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
         // A single fresh step wraps; a held key or a page stops at either end.
         let next = dex.cursor as i32 + steps;
         dex.cursor = if fresh && steps.abs() == 1 { next.rem_euclid(len as i32) as usize } else { next.clamp(0, len as i32 - 1) as usize };
+        dex.form = 0;
     }
+}
+
+/// FV-8: the forms of `species` the page can show: the Kanto form, then each other form seen (a form shows only when the
+/// REGIONAL FORMS rule is on or it has been seen: the ones seen stay, FV-6f).
+pub(super) fn forms_shown(session: &persistence::Session, species: u16) -> Vec<u8> {
+    let mut forms = vec![0];
+    forms.extend(session.state.pokedex.forms_seen(species).into_iter().filter(|f| session.data.forms.has(species, *f)));
+    forms
 }
 
 /// What the screen shows now.
@@ -157,11 +185,13 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
         .collect();
     let (number, id) = list.get(cursor).copied().unwrap_or((0, 0));
     let (seen, caught) = (st.pokedex.seen(id), st.pokedex.caught(id));
+    let known = forms_shown(session, id);
+    let form = if known.contains(&dex.form) { dex.form } else { 0 };
     let panel = if seen || caught {
-        let (h, w) = height_weight(data, id);
+        let (h, w) = height_weight_of(data, id, form);
         let category = data.text.dex_categories.get(&number.to_string()).cloned().unwrap_or_default();
         vec![
-            name(id),
+            firered_native_prototype::forms::full_name(&name(id), form),
             format!("{category} POKéMON"),
             format!("HT {h}"),
             format!("WT {w}"),
@@ -176,6 +206,9 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
     if dex.tab == 0 {
         prompts.push(p(if pad_ui { pad.name(Gb::DPadLeft) } else { "Left / Right" }, "PAGE"));
     }
+    if dex.tab == 0 && known.len() > 1 {
+        prompts.push(p(if pad_ui { pad.name(Gb::North) } else { "X" }, "FORM"));
+    }
     prompts.push(p(&tab_keys, if dex.tab == 0 { "FOUND HERE" } else { "LIST" }));
     prompts.push(p(if pad_ui { pad.name(Gb::East) } else { super::prompt_keys::BACK }, "BACK"));
     Shown {
@@ -186,6 +219,8 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
         panel,
         prompts,
         tab: dex.tab,
+        form,
+        forms: known.len(),
         place: place.to_string(),
         here: found_here(data, st, map, land),
     }
@@ -218,7 +253,7 @@ pub(super) fn draw(
     let shown = shown(dex, &session, pad.shows_pad(), &pad, (&place, &map, land));
     // The highlighted kind, when caught: its live model (BL-3025 point 5) once it is framed.
     let highlighted = dex_list(&session.data, session.state.national_pokedex_enabled()).iter().find(|(n, _)| *n == shown.cursor_number).map(|(_, id)| *id);
-    dex.model_key = highlighted.filter(|id| session.state.pokedex.caught(*id)).map(|id| super::models::species_key(&session.data, id));
+    dex.model_key = highlighted.filter(|id| session.state.pokedex.caught(*id)).map(|id| super::models::species_form_key(&session.data, id, shown.form));
     let model = dex.model_key.as_deref().and_then(|k| live.picture(k));
     let state = format!("{shown:?} {} {}", portraits.done, model.is_some());
     if dex.drawn.as_ref() == Some(&state) {
@@ -233,7 +268,7 @@ pub(super) fn draw(
     let data = &session.data;
     let list = dex_list(data, session.state.national_pokedex_enabled());
     let highlighted = list.iter().find(|(n, _)| *n == shown.cursor_number).map(|(_, id)| *id);
-    let picture = model.or_else(|| highlighted.filter(|_| shown.panel.len() > 1).map(|id| portraits.of_kind(&server, &super::models::species_key(data, id))));
+    let picture = model.or_else(|| highlighted.filter(|_| shown.panel.len() > 1).map(|id| portraits.of_kind(&server, &super::models::species_form_key(data, id, shown.form))));
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
