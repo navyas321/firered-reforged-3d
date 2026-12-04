@@ -914,7 +914,7 @@ def usual_lowest(groups, bones, bind, ibm, skin_list, clip):
 
 
 def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
-            stand=False, battle_clips=None):
+            stand=False, battle_clips=None, shiny=False):
     """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
     its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
     STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
@@ -931,9 +931,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     if not os.path.isdir(texdir):
         for _, d in files:
             if d[:4] == b'BNTX': bntx.export(d, texdir)
-    # Pokemon packs hold the normal and the shiny (_rare) model: take the normal one.
+    # Pokemon packs hold the normal and the shiny (_rare) model: take the normal one (shiny=True: the shiny one).
     cands = [gfbmdl.load(d) for _, d in files if d[:4] == b'\x20\x00\x00\x00']
-    m = min(cands, key=lambda c: (sum('_rare' in n for n in c['textures']), -len(c['meshes'])))
+    m = min(cands, key=lambda c: ((-1 if shiny else 1) * sum('_rare' in n for n in c['textures']), -len(c['meshes'])))
     anims = []
     for i, (_, d) in enumerate(files):
         if d[:4] == b'\x04\x00\x00\x00' and gfbanm.is_gfbanm(d):
