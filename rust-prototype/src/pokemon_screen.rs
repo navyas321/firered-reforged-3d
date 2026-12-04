@@ -84,13 +84,14 @@ fn nature(data: &Data, m: &Pokemon) -> String {
     data.text.nature_names.get((m.personality % 25) as usize).cloned().unwrap_or_default()
 }
 
-/// INFO's facts as label and value (BL-3025 point 1): number, kind, trainer, ID and nature.
+/// INFO's facts as label and value (BL-3025 point 1): kind with its number, ball, trainer, ID, nature and item (six, so the rows stay even).
 /// `player`: the save's name, the original trainer of the player's own Pokémon (all of them today).
 fn info_pairs(data: &Data, m: &Pokemon, player: &str) -> Vec<(String, String)> {
     let dex = data.species.get(&m.species).map_or(0, |s| s.dex);
     vec![
-        ("No.".into(), format!("{dex:03}")),
-        ("KIND".into(), team_screen::species_name(data, m.species)),
+        ("KIND".into(), format!("No.{dex:03} {}", team_screen::species_name(data, m.species))),
+        // The ball it was caught in (MON_DATA_POKEBALL, which the summary page shows as the ball's own picture; here as its name).
+        ("BALL".into(), firered_native_prototype::held_items::item_name(data, m.poke_ball)),
         ("OT".into(), m.ot_name_or(player).into()),
         ("IDNo.".into(), format!("{:05}", m.ot_id & 0xFFFF)),
         ("NATURE".into(), nature(data, m).to_uppercase()),
@@ -408,6 +409,7 @@ pub(super) fn draw(
                     Some(tutor) => Some(if data.can_learn_tutor(p.species, tutor) { "ABLE" } else { "NOT ABLE" }),
                     None => (lead == Some(i) && party.len() > 1).then_some("FIRST"),
                 },
+                held: firered_native_prototype::held_items::mark(data, p.held_item),
             };
             let state = if team.picked == Some(i) {
                 CardState::PickedUp

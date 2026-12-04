@@ -67,6 +67,27 @@ pub fn is_mail(data: &Data, item: u16) -> bool {
     data.items.get(&item).and_then(|i| i.fields.get("type")).and_then(serde_json::Value::as_str) == Some("ITEM_TYPE_MAIL")
 }
 
+/// What the party menu's card shows beside a Pokemon's picture (party_menu.c UpdatePartyMonHeldItemSprite: no icon for no item, the
+/// mail's icon for a MAIL, the item icon for any other).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mark {
+    #[default]
+    None,
+    Item,
+    Mail,
+}
+
+/// The icon a held `item` gets on its party card.
+pub fn mark(data: &Data, item: u16) -> Mark {
+    if item == 0 {
+        Mark::None
+    } else if is_mail(data, item) {
+        Mark::Mail
+    } else {
+        Mark::Item
+    }
+}
+
 /// What may be done with an item that is offered to a Pokemon: item_menu.c 1612-1626 (Task_ItemMenuAction_Give): a MAIL cannot be written
 /// here, a key item (importance not 0) cannot be held, any other can.
 pub fn offer(data: &Data, item: u16) -> Offer {
@@ -166,6 +187,22 @@ mod tests {
         let State { bag, events, .. } = state;
         assert!(bag.add(data, events, id, n));
         id
+    }
+
+    /// UpdatePartyMonHeldItemSprite: a card has no icon without an item, the MAIL icon for a MAIL, the item icon for anything else; a Pokemon
+    /// the game puts an item on (GIVE) shows its icon, and TAKE clears it.
+    #[test]
+    fn a_party_card_shows_the_held_items_icon() {
+        let (data, mut state) = game();
+        assert_eq!(mark(&data, 0), Mark::None);
+        assert_eq!(mark(&data, data.ids["ITEM_RETRO_MAIL"]), Mark::Mail);
+        assert_eq!(mark(&data, data.ids["ITEM_KINGS_ROCK"]), Mark::Item);
+        let rock = stock(&data, &mut state, "ITEM_KINGS_ROCK", 1);
+        assert_eq!(mark(&data, state.party[0].held_item), Mark::None);
+        assert!(give(&data, &mut state, 0, rock));
+        assert_eq!(mark(&data, state.party[0].held_item), Mark::Item);
+        take(&data, &mut state, 0);
+        assert_eq!(mark(&data, state.party[0].held_item), Mark::None);
     }
 
     /// FireRed's rules: a key item and a MAIL are not given; GIVE moves one from the BAG, TAKE puts it back; a holder is switched,

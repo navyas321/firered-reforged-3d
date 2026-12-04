@@ -254,6 +254,9 @@ pub const SHADOW_PICKED: Shadow = (11., 24., SHADOW_DARK);
 pub const CARD_W: f32 = 420.;
 pub const CARD_H: f32 = 78.;
 pub const CARD_DISC: f32 = 62.;
+/// The held item's icon on a card: a small disc at the picture's lower right, and how far in from the disc's edge it sits.
+pub const HELD_ICON: f32 = 22.;
+pub const HELD_ICON_INSET: f32 = -2.;
 pub const MENU_W: f32 = 340.;
 pub const MENU_H: f32 = 62.;
 pub const MENU_ICON: f32 = 44.;

@@ -82,10 +82,31 @@ impl TownMap {
             None => Kind::Route,
         }
     }
+    /// CreateFlyIcons (region_map.c 3558-3575): on the FLY map an icon sits on every cell whose section is a town visited, row by row.
+    /// The wall map has none (MAPPERM_HAS_FLY_DESTINATIONS is FALSE there).
+    pub fn fly_icons(&self, fly: bool, flag: impl Fn(u16) -> bool) -> Vec<(i32, i32)> {
+        if !fly {
+            return Vec::new();
+        }
+        let mut cells = Vec::new();
+        for (y, row) in self.grid.iter().enumerate() {
+            for (x, section) in row.iter().enumerate() {
+                if self.kind(section, true, &flag) == Kind::Visited {
+                    cells.push((x as i32, y as i32));
+                }
+            }
+        }
+        cells
+    }
     /// The first cell (row by row) of a section.
     pub fn cell_of(&self, section: &str) -> Option<(i32, i32)> {
         self.grid.iter().enumerate().find_map(|(y, row)| row.iter().position(|s| s == section).map(|x| (x as i32, y as i32)))
     }
+}
+
+/// sAnim_FlyIcon (region_map.c 784-788): picture 0 for 30 frames, picture 1 (tile 4) for 60, then again; `frames` counts 60ths of a second.
+pub fn fly_icon_frame(frames: u32) -> usize {
+    usize::from(frames % 90 >= 30)
 }
 
 /// Overworld_MapTypeAllowsTeleportAndFly: a route, a town, a city or an ocean route. An import with no map types reads its
@@ -162,6 +183,18 @@ mod tests {
         assert_eq!(t.section(4, 11), "MAPSEC_PALLET_TOWN");
         assert_eq!(t.visited_flag["MAPSEC_PALLET_TOWN"], 0x890);
         assert!(allows_fly(&world, "pallet") && !allows_fly(&world, "home"));
+    }
+
+    /// CreateFlyIcons: the FLY map puts an icon on each cell of a visited town, the wall map none; the icon blinks 30 frames, then 60.
+    #[test]
+    fn the_fly_map_has_an_icon_on_every_visited_town_cell() {
+        let m = map();
+        let visited = |f: u16| f == 0x890;
+        assert_eq!(m.fly_icons(true, visited), vec![(1, 0)]);
+        assert!(m.fly_icons(false, visited).is_empty());
+        assert!(m.fly_icons(true, |_| false).is_empty());
+        assert_eq!(m.fly_icons(true, |_| true), vec![(1, 0), (0, 1)]);
+        assert_eq!((fly_icon_frame(0), fly_icon_frame(29), fly_icon_frame(30), fly_icon_frame(89), fly_icon_frame(90)), (0, 0, 1, 1, 0));
     }
 
     /// FLY lands at the heal location's own cell (heal_locations.json: Pallet Town (6, 8)); a town not visited is refused.
