@@ -148,6 +148,21 @@ pub const MB_COUNTER: u16 = 0x80;
 pub const MB_PC: u16 = 0x83;
 /// A signpost (metatile_behaviors.h MB_SIGNPOST): a blocked cell that shows a sign (BL-3264, `world_fill::bare_signposts`).
 pub const MB_SIGNPOST: u16 = 0x84;
+/// The Rocket Hideout's spinner floor (metatile_behaviors.h MB_SPIN_RIGHT .. MB_SPIN_DOWN, MB_STOP_SPINNING).
+pub const MB_SPIN_RIGHT: u16 = 0x54;
+pub const MB_STOP_SPINNING: u16 = 0x58;
+/// The way a spinner tile pushes the player (MetatileBehavior_IsSpinRight, _Left, _Up, _Down); None for any other tile.
+pub fn spin_direction(behavior: u16) -> Option<Cell> {
+    match behavior {
+        0x54 => Some(EAST),
+        0x55 => Some(WEST),
+        0x56 => Some(NORTH),
+        0x57 => Some(SOUTH),
+        _ => None,
+    }
+}
+/// The four poses of RED's spin, in the order the spin animation turns him (sAnim_SpinSouth: south, east, north, west).
+const SPIN_POSES: [Cell; 4] = [SOUTH, EAST, NORTH, WEST];
 
 /// How a way through inside a building is marked (BL-3015, design BL-2859 V-2): FireRed's own warp tiles
 /// (metatile_behaviors.h), drawn by the game because today's rooms only paint them on the floor.
@@ -848,6 +863,11 @@ pub struct Game {
     pub mount: Option<riding::Mount>,
     /// Where the free-moving player's body is while that controller drives (None in grid movement: the cell's centre).
     pub body: Option<[f32; 2]>,
+    /// The way the spinner floor is carrying the player (FireRed's PLAYER_AVATAR_FLAG_FORCED with its lastSpinTile): set when a
+    /// step ends on a spinner tile, kept over the plain floor between, ended by a stopping tile or a wall.
+    spin: Option<Cell>,
+    /// A spin step began since the field last asked: it plays the spin's sound (PlaySpinSound).
+    pub spun: bool,
     turn_ticks: u8,
     continuous: bool,
     pending_potion: bool,
@@ -872,6 +892,8 @@ impl Game {
         let position = world.map(id).spawn;
         Self {
             escape_warp: None,
+            spin: None,
+            spun: false,
             map: id.into(),
             position,
             facing: SOUTH,
@@ -941,6 +963,10 @@ impl Game {
         }
         if self.turn_ticks > 0 {
             self.turn_ticks -= 1;
+            return;
+        }
+        // The spinner floor carries him on: no key is read while it does (TryUpdatePlayerSpinDirection comes before the keypad).
+        if self.spin_step(world) {
             return;
         }
         if input.interact {
@@ -1035,15 +1061,12 @@ impl Game {
         }
     }
     fn arrive(&mut self, world: &World) {
-        if let Some(w) = world
-            .map(&self.map)
-            .warps
-            .iter()
-            .find(|w| w.at == self.position)
-        {
-            self.update_escape_warp(world, &w.map);
-            self.map = w.map.clone();
-            self.position = w.to;
+        let ordinary = world.map(&self.map).warps.iter().find(|w| w.at == self.position).map(|w| (w.map.clone(), w.to));
+        if let Some((to_map, to)) = ordinary {
+            self.update_escape_warp(world, &to_map);
+            self.map = to_map;
+            self.position = to;
+            self.spin = None;
             self.warps = self.warps.wrapping_add(1);
             // Clear door thresholds; stair destinations stay on the original warp coordinate.
             let m = world.map(&self.map);
@@ -1063,7 +1086,64 @@ impl Game {
             }
             self.update_elevation(world);
             self.continuous = false;
+        } else {
+            self.entered_cell(world);
         }
+    }
+    /// A step has ended on this cell. A spinner tile starts the spin the way it points, a stopping tile ends it, and any other
+    /// floor leaves it as it is (TryUpdatePlayerSpinDirection: lastSpinTile is only replaced by another spinner tile).
+    pub fn entered_cell(&mut self, world: &World) {
+        let behavior = world.map(&self.map).behavior(self.position);
+        if let Some(d) = spin_direction(behavior) {
+            self.spin = Some(d);
+        } else if behavior == MB_STOP_SPINNING {
+            self.spin = None;
+        }
+    }
+    /// Whether the spinner floor is carrying the player on.
+    pub fn spinning(&self) -> bool {
+        self.spin.is_some()
+    }
+    /// The pose RED has in the spin step under way (sAnim_Spin*: four poses, two ticks each, counter-clockwise from above),
+    /// None when no spin step is.
+    pub fn spin_facing(&self) -> Option<Cell> {
+        let (m, d) = (self.motion.as_ref()?, self.spin?);
+        let start = match d {
+            // The animations begin on the way he goes for south and north, and on the opposite pose for east and west
+            // (sAnim_SpinWest starts facing east, sAnim_SpinEast facing west).
+            WEST => EAST,
+            EAST => WEST,
+            other => other,
+        };
+        let at = SPIN_POSES.iter().position(|p| *p == start)?;
+        Some(SPIN_POSES[(at + usize::from(m.ticks / 2)) % SPIN_POSES.len()])
+    }
+    /// ForcedMovement_SpinRight .. Down (field_player_avatar.c): while the spinner floor carries him, the player takes his next step
+    /// the way it points, at the run's pace (MOVE_SPEED_FAST_1), whatever key is held. A wall, a person or a ledge ahead ends it
+    /// (DoForcedMovement: ForcedMovement_None) and his keys are read again. A script or words on screen stop it where he stands.
+    /// Returns whether a step began.
+    pub fn spin_step(&mut self, world: &World) -> bool {
+        let Some(d) = self.spin else {
+            return false;
+        };
+        if self.motion.is_some() {
+            return false;
+        }
+        if self.script_locked || self.dialogue.is_some() {
+            self.spin = None;
+            return false;
+        }
+        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        let ahead = world.destination(&self.map, self.position.offset(d));
+        let Some((target, to)) = ahead.filter(|_| self.last_collision == Collision::None) else {
+            self.spin = None;
+            return false;
+        };
+        self.facing = d;
+        self.continuous = true;
+        self.spun = true;
+        self.motion = Some(Motion { from: self.position, to, target_map: target, ticks: 0, duration: 8, jump: false });
+        true
     }
     /// UpdateEscapeWarp (overworld.c 639-649, called at every map warp, field_control_avatar.c 980): from an outdoor map into
     /// one that is not (and not out of VIRIDIAN FOREST), the escape warp is the warp's own cell, one cell south of it unless
@@ -1827,5 +1907,74 @@ mod tests {
         assert_eq!(camera_direction(0, 0, 1., true), None);
         let d = camera_direction(1, -1, 0., false).unwrap();
         assert!([NORTH, SOUTH, EAST, WEST].contains(&d));
+    }
+
+    /// R-5: the Rocket Hideout's spinner floor from the data. RED comes down B1F's stairs and, pressing only the four keys through
+    /// the game's own step (Game::tick: the spin, the slide over plain floor, the stopping tiles, the walls), finds the way down
+    /// on B2F and then on B3F. The tile counts are the data's (B2F 42 arrows and 12 stops, B3F 16 and 6).
+    #[test]
+    fn the_hideouts_spinners_are_solved_from_the_data() {
+        let world = world();
+        let count = |id: &str| {
+            let m = world.map(id);
+            let arrows = m.behaviors.iter().filter(|b| (0x54..=0x57).contains(*b)).count();
+            (arrows, m.behaviors.iter().filter(|b| **b == MB_STOP_SPINNING).count())
+        };
+        assert_eq!((count("rocket_hideout_b2f"), count("rocket_hideout_b3f")), ((42, 12), (16, 6)));
+        // One key press, settled: the step, and every step the spinner floor adds, until he is his own again.
+        fn press(world: &World, game: &Game, d: Cell) -> Option<Game> {
+            let mut g = game.clone();
+            g.facing = d;
+            g.continuous = true;
+            g.tick(world, Input { direction: Some(d), run: false, interact: false });
+            let mut ticks = 0;
+            while g.motion.is_some() || g.spin.is_some() {
+                g.tick(world, Input::default());
+                ticks += 1;
+                assert!(ticks < 4000, "the spinner floor never lets him go from {:?} {:?}", game.map, game.position);
+            }
+            (g.map != game.map || g.position != game.position).then_some(g)
+        }
+        // The shortest run of key presses from `start` to a way onto `goal`; the other ways on are not taken.
+        fn solve(world: &World, start: &Game, goal: &str) -> (Game, Vec<Cell>, usize) {
+            let mut seen: HashMap<(String, Cell), ()> = HashMap::new();
+            seen.insert((start.map.clone(), start.position), ());
+            let mut queue = std::collections::VecDeque::from([(start.clone(), Vec::<Cell>::new())]);
+            while let Some((game, path)) = queue.pop_front() {
+                for d in [NORTH, SOUTH, EAST, WEST] {
+                    let Some(next) = press(world, &game, d) else { continue };
+                    let mut path = path.clone();
+                    path.push(d);
+                    if next.map == goal {
+                        // The presses that carried him further than one cell: the spinner floor at work.
+                        let mut g = start.clone();
+                        let mut slid = 0;
+                        for d in &path {
+                            let before = g.position;
+                            g = press(world, &g, *d).unwrap();
+                            if g.map == start.map && (g.position.0 - before.0).abs() + (g.position.1 - before.1).abs() > 1 {
+                                slid += 1;
+                            }
+                        }
+                        return (next, path, slid);
+                    }
+                    if next.map == game.map && seen.insert((next.map.clone(), next.position), ()).is_none() {
+                        queue.push_back((next, path));
+                    }
+                }
+            }
+            panic!("no way from {} {:?} to {goal} in {} places", start.map, start.position, seen.len());
+        }
+        let mut game = Game::new(&world, "rocket_hideout_b1f");
+        game.position = world.map("rocket_hideout_b1f").warps.iter().find(|w| w.map == "rocket_hideout_b2f").unwrap().at;
+        game.arrive(&world);
+        assert_eq!(game.map, "rocket_hideout_b2f");
+        let (b3f, path, slid) = solve(&world, &game, "rocket_hideout_b3f");
+        eprintln!("B2F: {} presses, {slid} slid more than a cell", path.len());
+        assert!(slid > 0, "B2F is solved without the spinner floor");
+        let (b4f, path, slid) = solve(&world, &b3f, "rocket_hideout_b4f");
+        eprintln!("B3F: {} presses, {slid} slid more than a cell", path.len());
+        assert!(slid > 0, "B3F is solved without the spinner floor");
+        assert_eq!(b4f.map, "rocket_hideout_b4f");
     }
 }

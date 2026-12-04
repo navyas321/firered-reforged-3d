@@ -2131,6 +2131,10 @@ pub(super) fn update(
     if ship_horn {
         sound.sounds.effect_number(firered_native_prototype::ss_anne_scene::SE_SS_ANNE_HORN);
     }
+    // PlaySpinSound: each step the spinner floor carries him.
+    if std::mem::take(&mut simulation.game.spun) {
+        sound.sounds.effect("SE_M_RAZOR_WIND2");
+    }
     if let Some(Host::WildBattle) = field.waiting.clone() {
         if battle.active {
             return;

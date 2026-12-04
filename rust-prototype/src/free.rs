@@ -598,6 +598,12 @@ impl Controller {
     ) {
         self.moving = false;
         self.pace = 0.;
+        // The spinner floor carries him on (Game::spin_step): the next spin step starts from where his body is.
+        if game.motion.is_none() && !interact && game.spin_step(world) {
+            self.jump_from = self.position;
+            self.moving = true;
+            return;
+        }
         if game.motion.is_some() {
             game.tick(world, Input::default());
             if let Some(m) = &game.motion {
@@ -606,7 +612,11 @@ impl Controller {
                     self.jump_from[0] + (m.to.0 as f32 - self.jump_from[0]) * t,
                     self.jump_from[1] + (m.to.1 as f32 - self.jump_from[1]) * t,
                 ];
-                self.height = (t * std::f32::consts::PI).sin() * 0.6;
+                self.height = crate::jump_rise(m.jump, t);
+                // The spin turns him through its four poses on the way (game.spin_facing).
+                if let Some(pose) = game.spin_facing() {
+                    self.yaw = (pose.0 as f32).atan2(pose.1 as f32);
+                }
             } else {
                 self.position = [game.position.0 as f32, game.position.1 as f32];
                 self.height = 0.;
@@ -729,8 +739,13 @@ impl Controller {
                         game.map = id;
                     }
                     self.position = next;
+                    let entered = game.position != q;
                     game.position = q;
                     game.update_elevation(world);
+                    // A step on to a spinner tile or a stopping tile begins or ends the spin (Game::entered_cell).
+                    if entered {
+                        game.entered_cell(world);
+                    }
                 }
             }
             self.moving |= distance(before, self.position) > 0.00001;
