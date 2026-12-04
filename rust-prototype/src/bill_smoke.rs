@@ -28,8 +28,8 @@ const BY_BILL: Cell = Cell(7, 7);
 const BELOW_DOOR: Cell = Cell(51, 5);
 /// Cerulean City: the cell north of the one the S.S. TICKET frees (FireRed puts SLOWBRO and the girl on (26, 31) and (27, 31) without it).
 const CERULEAN_NORTH: Cell = Cell(26, 30);
-/// FLAG_TEMP_13 (include/constants/flags.h: 0x13), which hides the CUT tree at (26, 32) once it is cut.
-const CUT_TREE_FLAG: u16 = 0x13;
+/// Below Cerulean's wall (the only gap in it holds a CUT tree) the road to Route 5: the player is set down there to walk on.
+const CERULEAN_SOUTH: Cell = Cell(30, 36);
 const BLOCKED: [Cell; 2] = [Cell(26, 31), Cell(27, 31)];
 /// The two people (the map's own local ids).
 const BILL_MAN: u16 = 1;
@@ -132,7 +132,7 @@ pub(super) fn drive(
     };
     if sm.t > STAGE_FRAMES {
         let stage = sm.stage;
-        sm.check("each part finishes in time", false, format!("stopped in {stage:?}: waiting {} {:?}", field.waiting_on(), sm.lines.last()));
+        sm.check("each part finishes in time", false, format!("stopped in {stage:?} on {} at {:?}: waiting {} {:?}", s.game.map, s.game.position, field.waiting_on(), sm.lines.last()));
         finish(sm, &path, &session, &mut exit);
         return;
     }
@@ -285,8 +285,6 @@ pub(super) fn drive(
         // With the ticket: Cerulean City's south way, then Route 5, where the end line is said once.
         Stage::South => {
             if sm.t == 20 {
-                // The way south is the gap at (26, 32), where the CUT tree stands: the player has cut it (FLAG_TEMP_13).
-                session.state.events.flag_set(CUT_TREE_FLAG);
                 s.place("cerulean", CERULEAN_NORTH, Some(SOUTH));
             }
             if sm.t == 400 {
@@ -298,7 +296,10 @@ pub(super) fn drive(
             if ready && reading && s.game.map != "route5" {
                 press(sm, &mut keys);
             }
-            if sm.t > 400 && s.game.map == "cerulean" {
+            if sm.t == 401 {
+                s.place("cerulean", CERULEAN_SOUTH, Some(SOUTH));
+            }
+            if sm.t > 401 && s.game.map == "cerulean" {
                 keys.press(super::story_smoke::arrow(SOUTH, &prefs));
             } else {
                 keys.release(super::story_smoke::arrow(SOUTH, &prefs));
