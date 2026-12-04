@@ -116,6 +116,9 @@ pub(super) struct LooksSmoke {
     /// `--battle-looks-when tint|shake|backdrop|wash|hit`: a picture run takes ONE still of each look, at the first frame its screen
     /// task shows (a whole-view flash, a shake, the dimmed backdrop, a colour wash on a Pokemon) or at its hit.
     when: String,
+    /// `--battle-looks-late`: the one still of `--battle-looks-when hit` is taken a little after the hit (a library emitter made at
+    /// the hit has drawn nothing yet at the hit itself).
+    late: bool,
     /// `--battle-looks-double`: the battle is a double battle (four battlers); the user is battler 0 (or `--battle-looks-user`).
     double: bool,
     /// Real milliseconds of every frame while a look played: the frame-time counts of a run (DENSE PARTICLES on or off).
@@ -166,6 +169,7 @@ impl LooksSmoke {
             user: after("--battle-looks-user").and_then(|s| s.parse().ok()),
             when: after("--battle-looks-when").unwrap_or_default(),
             double: args.iter().any(|a| a == "--battle-looks-double"),
+            late: args.iter().any(|a| a == "--battle-looks-late"),
             ..default()
         }
     }
@@ -591,7 +595,7 @@ pub(super) fn drive(
                     let u = (l.t / l.length).clamp(0., 1.);
                     let hit = l.hit_secs / l.length;
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
-                    let plan: &[f32] = if sm.sheet || sm.when == "hit" { &[0.0] } else { &STILLS };
+                    let plan: &[f32] = if sm.late { &[-1.0] } else if sm.sheet || sm.when == "hit" { &[0.0] } else { &STILLS };
                     // `--battle-looks-when`: the one still is taken when the asked screen task shows (or, if it never does, near the end).
                     let fx = &director.player.screen_fx;
                     let shaking = fx.camera != [0.; 3] || fx.ground != [0.; 3] || director.player.mon_pose.iter().any(|p| p.offset.iter().any(|v| v.abs() > 0.05));
