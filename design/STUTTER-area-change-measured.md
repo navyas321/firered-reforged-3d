@@ -34,3 +34,25 @@ Remaining crossing cost: scene entities still spawned in the crossing frame for 
 border fill and RED/NPC models rebuilt per crossing. Next: pre-make those over frames before the border (D-34 warm) and
 spread `rebuild`. Camera inside a plant: the bush in the owner's photo was not reproduced in the route pictures
 (Route 2 looked fine); not touched.
+
+## Second try: the parts of a crossing (one busy run, two runs at once, so noisier: average 14.5 ms)
+
+Per crossing into a map (typical Pallet<->Route 1 / Route 1->Viridian), from the `[S1]` line and the frame log:
+
+| part | ms |
+|---|---|
+| ring scenes queued in the crossing frame (SW-3) | 0.0 (0 spawned: the pre-made scenes work) |
+| map geometry made | 0.6-1.3 |
+| border fill | 4.4-6.4 |
+| rebuild system and its applied commands (frame log) | 8-12 (up to 26 under load) |
+| scene spawner (SpawnScene) | 21-30 (up to 42) |
+| the rest of the frame (render/present) | 2-5 |
+
+Findings:
+- The cost is not the maps' geometry (about 1 ms) and not the ring scenes (none spawned at the border). It is the scene spawner
+  instantiating glTF scenes that `rebuild` spawns anyway: everything tagged 0 (the border fill's pieces, the player and
+  the people's models, kit pieces) is despawned and spawned again at every border.
+- Spreading new maps over frames (tried, committed, reverted) gains nothing: geometry is 1 ms.
+- Left for 0.17.0: keep the tag-0 pieces (player, people, border fill) across a border, moving them, instead of despawn and
+  respawn; or build the border fill ahead in the ring. A measurement of which of those two is the 21-30 ms needs the scene
+  spawner split by spawner (add the counts of scene roots per section to the log first).
