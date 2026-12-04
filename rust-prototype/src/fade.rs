@@ -34,6 +34,10 @@ pub(super) struct Fade {
 }
 
 impl Fade {
+    /// No fade is on the screen (its darkness was removed).
+    pub fn lifted(&self) -> bool {
+        self.root.is_none()
+    }
     /// The darkness now, 0 to 1 (0 when no fade is running).
     pub fn alpha(&self) -> f32 {
         match (self.root, self.lift) {
