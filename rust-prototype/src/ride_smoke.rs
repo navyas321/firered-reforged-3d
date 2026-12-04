@@ -315,17 +315,25 @@ pub(super) fn drive(
             }
         }
         Step::UseBicycle => {
-            // ENTER, down twice to the BAG, A; E until the pocket with the BICYCLE; A on it, A on USE.
+            // ENTER, down to the row that reads BAG (by its name: the rows depend on the POKéDEX and the menu keeps its last row), A;
+            // E until the pocket with the BICYCLE; A on it, A on USE.
             let on_bicycle = bag_screen::items(&session, bag.pocket).iter().any(|(id, _)| *id == session.data.ids["ITEM_BICYCLE"]);
-            let opening: Vec<KeyCode> = vec![KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowDown, KeyCode::Space];
             if !beat {
                 return;
             }
+            let has_team = !session.state.party.is_empty();
+            let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
             match sm.sub {
-                0..=3 => {
-                    keys.press(opening[sm.sub as usize]);
-                    sm.sub += 1;
+                0 => {
+                    keys.press(KeyCode::Enter);
+                    sm.sub = 1;
                 }
+                1 if !menu.open => keys.press(KeyCode::Enter),
+                1 if menu.current(has_team, has_dex) == Some(super::start_menu::Entry::Bag) => {
+                    keys.press(KeyCode::Space);
+                    sm.sub = 4;
+                }
+                1 => keys.press(KeyCode::ArrowDown),
                 4..=60 if !on_bicycle => {
                     keys.press(KeyCode::KeyE);
                     sm.sub += 1;
