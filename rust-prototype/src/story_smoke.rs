@@ -503,6 +503,10 @@ fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, k
         // On the way to the map: to the cell the person is talked to from when it was found on the map (the way may cross
         // other maps by ladders, and a way to "anywhere on the map" can end in a room cut off from them), else to the map.
         let to = sm.talk_spot.map(|(spot, _)| spot);
+        if sm.act_t % 600 == 1 {
+            let way = route(&s.world, at, map, to).or_else(|| route(&s.world, at, map, None));
+            sm.note(format!("on the way to {map} from {:?} on {}: first steps {:?}", at.cell, s.game.map, way.as_ref().map(|w| w.iter().take(8).collect::<Vec<_>>())));
+        }
         if let Some(d) = route(&s.world, at, map, to).or_else(|| route(&s.world, at, map, None)).and_then(|way| way.first().copied()) {
             keys.press(arrow(d, p));
         }
