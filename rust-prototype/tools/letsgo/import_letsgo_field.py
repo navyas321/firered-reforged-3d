@@ -77,6 +77,9 @@ def world():
     return register_areas.world()
 
 
+FILL_KINDS = ('tree', 'sign', 'fence')      # the kinds of thing area_rules.fill takes from another model (and 'rock', from its boulders)
+
+
 def plan():
     """{map id: [table rows]} in the table's order (the design's)."""
     out = {}
@@ -1149,7 +1152,9 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         things_by_model.append((md['row']['model'], kept))
         rocks_by_model.append((md['row']['model'], area_rules.boulders(aparts)))
         if not md['cave']:        # MC-8: a cave's things are never a fill for another map (Route 4's file changed when they were)
-            kept_by_model[md['row']['model']] = (md['area'], kept, area_rules.boulders(aparts))
+            # Only the kinds a fill takes (area_rules.fill: trees, signs, fences; rocks come from the boulders): a building's or a prop's
+            # parts and triangles were most of what the whole run kept (5 GB by Mt. Moon, 6 GB by Cerulean).
+            kept_by_model[md['row']['model']] = (md['area'], [t for t in kept if t['kind'] in FILL_KINDS], area_rules.boulders(aparts))
         kept_trees += [[round(t['centre'][0], 2), round(t['centre'][1], 2)] for t in kept if t['kind'] == 'tree']
         skip = gone | culled | placed
         # The heights the geometry moves by: FireRed's ground against the model's own, or the seam's offset.
@@ -1453,7 +1458,14 @@ def main(romfs, out, work, only=None, log=print):
         wanted = [k for k in order if not want or k in want]
         later = set(wanted[wanted.index(mid) + 1:])   # made after this one in this run: levelled to this map
         manifest[mid] = import_map(mid, rows, maps, models, out, made, kept_by_model, log, later)
-        gc.collect()      # a map's big lists hold reference cycles: freed here, the whole run peaked at 5.4 GB by its fourth map without it (3.5 GB with)
+        # The models of an area folder no later map draws are never read again: drop them (their parts and triangles were most of the
+        # run's memory, which grew with every area folder and peaked over 6 GB by Cerulean). What a model keeps standing is in kept_by_model.
+        later_areas = {r['area'] for k in wanted[wanted.index(mid) + 1:] for r in plan()[k]}
+        for key in [k for k in models.cache if k[0] not in later_areas]:
+            del models.cache[key]
+        for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
+            cache.clear()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped)
+        gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
         log(f'{mid}: {time.time() - t0:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
 
