@@ -435,6 +435,9 @@ pub fn plan(map: &Map) -> Plan {
             || matches!(name(c), Some("void" | "wall" | "exit opening"))
             || class(c) == Some(Class::Wall)
             || (name(c) == Some("doorway") && blocked(c))
+            // RC-28: a mat's blocked half (the S.S. ANNE's 3F corridor has its red mat at the map's edge with the frame on the
+            // edge cell: FireRed blocks it) is the wall it stands in.
+            || (name(c) == Some("exit mat") && blocked(c))
     };
     // FireRed draws a tall piece's top in the wall row above it (finding 1); in three dimensions that cell is
     // wall and the piece stands on its own cell (FA-6).
@@ -935,6 +938,8 @@ mod tests {
                 "PewterCity_Museum_2F",
                 "PewterCity_PokemonCenter_1F",
                 "PewterCity_PokemonCenter_2F",
+                "Route11_EastEntrance_1F",
+                "Route11_EastEntrance_2F",
                 "Route22_NorthEntrance",
                 "Route25_SeaCottage",
                 "Route2_EastBuilding",
@@ -943,6 +948,43 @@ mod tests {
                 "Route2_ViridianForest_SouthEntrance",
                 "Route4_PokemonCenter_1F",
                 "Route4_PokemonCenter_2F",
+                "Route5_PokemonDayCare",
+                "Route5_SouthEntrance",
+                "Route6_NorthEntrance",
+                "SSAnne_1F_Corridor",
+                "SSAnne_1F_Room1",
+                "SSAnne_1F_Room2",
+                "SSAnne_1F_Room3",
+                "SSAnne_1F_Room4",
+                "SSAnne_1F_Room5",
+                "SSAnne_1F_Room6",
+                "SSAnne_1F_Room7",
+                "SSAnne_2F_Corridor",
+                "SSAnne_2F_Room1",
+                "SSAnne_2F_Room2",
+                "SSAnne_2F_Room3",
+                "SSAnne_2F_Room4",
+                "SSAnne_2F_Room5",
+                "SSAnne_2F_Room6",
+                "SSAnne_3F_Corridor",
+                "SSAnne_B1F_Corridor",
+                "SSAnne_B1F_Room1",
+                "SSAnne_B1F_Room2",
+                "SSAnne_B1F_Room3",
+                "SSAnne_B1F_Room4",
+                "SSAnne_B1F_Room5",
+                "SSAnne_CaptainsOffice",
+                "SSAnne_Kitchen",
+                "UndergroundPath_NorthEntrance",
+                "UndergroundPath_NorthSouthTunnel",
+                "UndergroundPath_SouthEntrance",
+                "VermilionCity_Gym",
+                "VermilionCity_House1",
+                "VermilionCity_House2",
+                "VermilionCity_House3",
+                "VermilionCity_Mart",
+                "VermilionCity_PokemonCenter_1F",
+                "VermilionCity_PokemonFanClub",
                 "ViridianCity_Gym",
                 "ViridianCity_House",
                 "ViridianCity_Mart",

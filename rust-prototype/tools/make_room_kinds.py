@@ -16,7 +16,8 @@ import re
 import sys
 
 # The released stretch (FA-15): the indoor maps of these places.
-RELEASED = ("PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_", "CeruleanCity_", "Route25_")
+RELEASED = ("PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_", "CeruleanCity_", "Route25_",
+            "VermilionCity_", "Route5_", "Route6_", "Route11_", "UndergroundPath_", "SSAnne_")
 PRIMARY_COUNT = 0x280
 
 # What each kind is. "structure": built from the grid (walls, floor, ways through); "wall": hung flat on
@@ -25,7 +26,7 @@ PRIMARY_COUNT = 0x280
 # names that are this kind, best first (research/furniture-facts.md sections 3 and 5; FA-9, RC-4).
 STRUCTURE = ["void", "wall", "floor", "exit mat", "exit opening", "doorway", "stairs", "stairs up",
              "stairs down", "escalator up", "escalator down", "elevator door", "sea", "pool", "pier",
-             "ship hull", "spin arrow", "stop pad", "warp pad", "hole", "gate", "electric barrier", "railing"]
+             "ship hull", "spin arrow", "stop pad", "warp pad", "hole", "gate", "railing"]
 WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map", "picture", "board"],
         "notice": ["calendar", "board", "pamphlet", "picture"], "poster": ["picture", "board", "poster"],
         "blackboard": ["board", "blackboard"], "monitor": ["tv", "monitor"],
@@ -47,7 +48,7 @@ PIECE = {
     "fountain": ["fountain"], "bicycle": ["bike"], "tree": ["tree", "plant"], "machine": ["machine", "machinery"],
     "network machine": ["machine", "machinery"], "generator": ["machine", "machinery"], "quiz machine": ["machine"],
     "record machine": ["machine"], "slot machine": ["machine"], "teleporter": ["machine"], "lamp post": ["lamp"],
-    "rubble": ["rock"], "truck": ["truck"], "cable": ["cable"], "wall computer": ["pc", "machine"],
+    "rubble": ["rock"], "pillar": ["pillar"], "electric barrier": [], "truck": ["truck"], "cable": ["cable"], "wall computer": ["pc", "machine"],
 }
 STAND = {"bed"}
 PARTS = {"counter": {"center": ["fb2558fe88db4a06964ca92fd6"]}}
@@ -76,6 +77,16 @@ WALKABLE = [
 
 CERULEAN_UNCLEAR = {("CeruleanGym", (0x294,)): "picture", ("BikeShop", (0x28b,)): "boxes",
                     ("BurgledHouse", (0x2ae, 0x2af, 0x2b0)): "plant"}
+
+# RC-28 (Vermilion City, the S.S. ANNE, Routes 5, 6, 11): the "unclear" metatiles of these rooms are named from FireRed's
+# pictures of them (research/furniture-work/rooms/SSAnne_*.png and the others) by the builder, for the planning session
+# to confirm: the cabins' striped and green bands are the wall itself (a printed wall, not a blind or a rug), the
+# deck's white domes are round tables on a stand, the captain's grey box is his armchair, the Day Care's white box
+# on the wall is a machine, the glass panels of the gates' upper floors are windows, and the Gym's two grey ribbed
+# columns beside the back panel are pillars (Let's Go's Gym has a part of that name).
+VERMILION_UNCLEAR = {("GenericBuilding2", (0x2a8, 0x2a9)): "window", ("SSAnne", (0x291,)): "wall",
+                     ("SSAnne", (0x292,)): "wall", ("SSAnne", (0x304,)): "chair", ("SSAnne", (0x377,)): "table",
+                     ("FanClubDaycare", (0x2e0,)): "machine", ("VermilionGym", (0x2a0, 0x2a8)): "pillar"}
 
 
 def snake(name):
@@ -133,6 +144,9 @@ def make(names, root):
         if kind == "unclear" and (ts, tuple(ids)) in CERULEAN_UNCLEAR:
             kind = CERULEAN_UNCLEAR[(ts, tuple(ids))]
             note = "RC-27: " + note
+        if kind == "unclear" and (ts, tuple(ids)) in VERMILION_UNCLEAR:
+            kind = VERMILION_UNCLEAR[(ts, tuple(ids))]
+            note = "RC-28: " + note
         if ts not in used:
             continue
         folder = sets[ts][0]
@@ -171,6 +185,9 @@ def make(names, root):
         kinds[kind]["plain"] = rooms
     for kind in REPEAT:
         kinds[kind]["repeat"] = True
+    # RC-28: Let's Go's Vermilion Gym has no beam (its barrier is an effect): the importer makes the piece by rule, a beam on each
+    # row of FireRed's cells. A blocked cell is covered by it (FA-1); opened by the switches, the cells are floor again.
+    kinds["electric barrier"]["made"] = "beam"
     # FireRed's spin and stop tiles are Let's Go's own panels where the room has them (a material of this name).
     kinds["spin arrow"]["panel"] = "panel_green01_02"
     kinds["stop pad"]["panel"] = "panel_yellow01_01"

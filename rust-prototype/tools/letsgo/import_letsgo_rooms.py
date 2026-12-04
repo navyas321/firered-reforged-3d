@@ -40,7 +40,7 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 11
+RECIPE = 12
 UNIT = 100.0          # Let's Go units to a cell
 # 0.12.0: a piece of a twin part this near its mirror plane (Let's Go units) is a tube joining the twins, not part of either.
 TWIN_JOIN = 60.0
@@ -1404,6 +1404,47 @@ def floor_texture(model, texdir):
     return t, (round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0)
 
 
+def beam_piece(out, w, d):
+    """RC-28: the Vermilion Gym's barrier is two glowing beams between its posts, and Let's Go's model of the Gym has none (its
+    barrier is an effect, not a part): the piece is made here by rule, one thin beam along each row of FireRed's cells, as wide as
+    the cells less a post's reach, at the height of a hand. `w`, `d` are the plan's width and depth in cells; the piece is
+    centred on its cells, floor at y = 0, one cell to a metre (as every piece of the rooms). Returns its size and y range."""
+    g = gf2glb.GLB()
+    pos, nr, idx = [], [], []
+    half, thick, height = max(w - 0.3, 0.2) / 2, 0.05, 0.95
+    for row in range(max(int(round(d)), 1)):
+        cz = row + 0.5 - d / 2
+        lo, hi = (-half, height - thick, cz - thick), (half, height + thick, cz + thick)
+        for axis, sign in ((0, -1), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)):
+            n = [0.0, 0.0, 0.0]
+            n[axis] = float(sign)
+            a, b = [i for i in range(3) if i != axis]
+            face = lo[axis] if sign < 0 else hi[axis]
+            corners = []
+            for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                p = [0.0, 0.0, 0.0]
+                p[axis], p[a], p[b] = face, (lo[a], hi[a])[u], (lo[b], hi[b])[v]
+                corners.append(tuple(p))
+            base = len(pos)
+            pos += corners
+            nr += [tuple(n)] * 4
+            order = (0, 1, 2, 0, 2, 3) if sign > 0 else (0, 2, 1, 0, 3, 2)
+            idx += [base + i for i in order]
+    mid = g.material("beam", None, False, True, (0.55, 0.95, 1.0, 1.0))
+    g.j["materials"][mid]["emissiveFactor"] = [0.45, 0.9, 1.0]
+    g.j["meshes"].append(dict(name=os.path.basename(out)[:-4], primitives=[dict(
+        attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True), NORMAL=g.acc(nr, "VEC3")),
+        indices=g.acc(idx, "SCALAR", comp=5125, target=34963), material=mid)]))
+    g.j["nodes"].append(dict(name=os.path.basename(out)[:-4], mesh=0))
+    g.j["scenes"][0]["nodes"] = [0]
+    for k in ("textures", "images"):
+        if not g.j[k]:
+            del g.j[k]
+    g.save(out)
+    ys = [p[1] for p in pos]
+    return [round(2 * half, 3), round(max(ys) - min(ys), 3), round(max(p[2] for p in pos) - min(p[2] for p in pos), 3)], [round(min(ys), 3), round(max(ys), 3)]
+
+
 def import_rooms(romfs, out, proto=PROTO, log=print):
     rooms_data = load_json(os.path.join(proto, "rooms.json"))
     plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
@@ -1441,6 +1482,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     left = []
     for room in rooms_data["rooms"]:
         name = room["map"]
+        if room.get("status"):
+            log(f"rooms: {name}: not built (status): {room['status']}")
+            continue
         fr = world.get(name)
         if fr is None:
             log(f"rooms: {name}: not in the game's world import; not built")
@@ -1516,11 +1560,15 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                         break
         stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
         chosen = {}
+        made_here = {}
         left_why = None
         for kind, want in sorted(kinds.items()):
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
             info = table["kinds"][kind]
             if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
+                continue
+            if info.get("made") == "beam":
+                made_here[kind] = want
                 continue
             stairs = info["class"] == "structure"
             words = list(STAIR_WORDS) if stairs else info["letsgo"]
@@ -1760,6 +1808,14 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             lowered = lowest if info["class"] in ("piece", "cushion", "cover") and not stairs and FLOAT_TOLERANCE < lowest < ON_WALL else 0.0
             chosen[kind] = dict(hand=hand[0] if hand else None, mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
                                 part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=lowered, want=want)
+        for kind, want in sorted(made_here.items()):
+            bw, bd = want_of.get(kind, want[:2])
+            file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
+            size, ys = beam_piece(os.path.join(dest, file), bw, bd)
+            entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:beam", "found": "made by rule (RC-28): Let's Go's Gym has no beam part",
+                                     "size": size, "y": ys, "side": sides.get(kind, "south"),
+                                     "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
+            log(f"rooms: {name}: {kind} <- made:beam ({bw} x {bd} cells)")
         # RC-13: the kinds drawn as one piece with another.
         joins = {k: ch["joins"] for k, ch in chosen.items() if ch["joins"] and ch["joins"] in chosen}
         # RC-13a: a base is never drawn twice: two parts on one base whose pieces are not one go with the larger part;
