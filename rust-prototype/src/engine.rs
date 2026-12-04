@@ -892,7 +892,7 @@ fn args_built(op: &str, args: &[String]) -> bool {
         "setbyte" if a(0) == "gBattleOutcome" => a(1) == "B_OUTCOME_PLAYER_TELEPORTED",
         "setbyte" if a(0) == "gMoveResultFlags" => a(1).parse::<u8>().is_ok(),
         "setbyte" => matches!(a(0), "gBattlerTarget" | "sDMG_MULTIPLIER" | "sB_ANIM_TURN" | "sB_ANIM_TARGETS_HIT" | "sSTAT_ANIM_PLAYED" | "gBattleCommunication" | "sBATTLER")
-            || (a(0) == "sTWOTURN_STRINGID" && twoturn_value(a(1)).is_some()) || (a(0) == "sMULTIHIT_EFFECT" && (a(1) == "0" || effect_byte(a(1)).is_some())),
+            || (a(0) == "sTWOTURN_STRINGID" && twoturn_value(a(1)).is_some()) || (a(0) == "sMULTIHIT_EFFECT" && (a(1) == "0" || a(1) == "cEFFECT_CHOOSER" || effect_byte(a(1)).is_some())),
         "jumpifbyte" => {
             compare(a(0), 0, 0).is_some()
                 && ((a(1) == "cMULTISTRING_CHOOSER" && chooser_value(a(2)).is_some())
@@ -2319,10 +2319,12 @@ pub fn run_move_at(b: &mut Battle, data: &BattleData, actor: usize, slot: usize,
             _ => false,
         };
     }
-    // PARENTAL BOND (MODERN's row): a plain single-target damaging move (EFFECT_HIT's script) hits twice.
-    if b.modern_abilities && b.mons[actor].ability == 185 && !r.spread_modern && script == "BattleScript_EffectHit" && r.mv.power > 0 {
-        if let Some(&p) = data.labels.get("BattleScript_ModernParentalHit") {
-            (r.pc, r.parental) = (p, true);
+    // PARENTAL BOND (MODERN's row): a damaging single-target move hits twice, where its script comes to BattleScript_EffectHit
+    // (EFFECT_HIT's own and every effect that sets its mark and goes there: `jump` takes it to the bond's script).
+    if b.modern_abilities && b.mons[actor].ability == 185 && !r.spread_modern && r.mv.power > 0 && data.labels.contains_key("BattleScript_ModernParentalHit") {
+        r.parental = true;
+        if script == "BattleScript_EffectHit" {
+            r.pc = data.labels["BattleScript_ModernParentalHit"];
         }
     }
     r.bypass_sub = data.moves.get(&r.move_id).is_some_and(|m| m.bypass_substitute);
@@ -2987,6 +2989,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
         }
         let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
         let jump = |r: &mut Run, label: &str| -> Result<(), String> {
+            let label = if r.parental && r.hits_left == 0 && label == "BattleScript_EffectHit" { "BattleScript_ModernParentalHit" } else { label };
             r.pc = *data.labels.get(label).ok_or_else(|| format!("no label {label}"))?;
             Ok(())
         };
@@ -3320,6 +3323,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         r.scr = r.scr_counter as usize;
                     }
                 }
+                // PARENTAL BOND's script: each hit carries the effect the move set before it came to BattleScript_EffectHit.
+                "sMULTIHIT_EFFECT" if arg(1) == "cEFFECT_CHOOSER" => r.multihit_effect = r.effect,
                 "sMULTIHIT_EFFECT" => r.multihit_effect = if arg(1) == "0" { 0 } else { effect_byte(arg(1)).ok_or_else(|| format!("{}: {}", r.move_id, arg(1)))? },
                 other => return Err(format!("{}: setbyte {other} is not built yet", r.move_id)),
             },

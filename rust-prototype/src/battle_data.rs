@@ -239,7 +239,7 @@ impl BattleData {
             ("ppreduce", &[]),
             ("setmultihitcounter", &["2"]),
             ("initmultihitstring", &[]),
-            ("setbyte", &["sMULTIHIT_EFFECT", "0"]),
+            ("setbyte", &["sMULTIHIT_EFFECT", "cEFFECT_CHOOSER"]),
             ("goto", &["BattleScript_MultiHitLoop"]),
         ]);
         script(&mut out, "BattleScript_ModernForceOut", &[
