@@ -127,6 +127,11 @@ def door_node(path):
     return None
 
 
+def is_soft_card(name):
+    """A light card (bm_comlight) is blended by its vertex alpha: as a cut-out its soft edge became a pale hard rectangle."""
+    return bool(re.search(r'^bm_comlight', (name or '').lower()))
+
+
 def door_kind(name):
     """The kind of a door node name or of a FireRed map an entry leads to: house, pc, shop, gym, museum, gate, cave."""
     n = (name or '').lower()

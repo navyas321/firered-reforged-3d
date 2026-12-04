@@ -201,7 +201,7 @@ def risers(fm, hj):
 AREAS = [('Pallet Town', ['pallet']), ('Route 1', ['route1']), ('Viridian City', ['viridian']), ('Route 22', ['route22']),
          ('Route 2', ['route2']), ('Viridian Forest', ['viridian_forest']), ('Pewter City', ['pewter']),
          ('Route 3', ['route3']), ('Mt. Moon', ['mt_moon_1f', 'mt_moon_b1f', 'mt_moon_b2f']), ('Route 4', ['route4']),
-         ('Route 24 and Route 25', ['route24', 'route25']), ('The rest of Kanto', ['cerulean'])]
+         ('Cerulean City', ['cerulean']), ('Route 24 and Route 25', ['route24', 'route25']), ('The rest of Kanto', [])]
 
 
 def readme_rows():
