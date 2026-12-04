@@ -181,6 +181,9 @@ pub struct Data {
     /// gSpeciesNames (species_names.h) by species: the names FireRed's own texts say ("MR. MIME").
     #[serde(default)]
     pub species_labels: HashMap<u16, String>,
+    /// The FAME CHECKER's sixteen people, their facts and the scripts that unlock them (fame_checker.rs; tools/import_fame.py).
+    #[serde(default)]
+    pub fame: crate::fame_checker::FameData,
     /// Every list a script asks (script_menu.c's multichoice sets and field_specials.c's ListMenu lists), rows as FireRed's
     /// build shows them: tools/import_core.py, choice_list.rs.
     #[serde(default)]
@@ -1433,6 +1436,10 @@ pub struct State {
     /// way to earn it and needs two players, so it stays what it was: 0. Absent in an older save.
     #[serde(default)]
     pub berry_powder: u32,
+    /// gSaveBlock1Ptr->fameChecker (fame_checker.rs): what the FAME CHECKER holds of each of sixteen people. Absent in a save made
+    /// before the FAME CHECKER was built: `fame_checker::catch_up_save` gives it what the save's story flags say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fame_checker: Option<crate::fame_checker::FameChecker>,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1980,6 +1987,8 @@ impl State {
             registered_item: 0,
             coins: 0,
             berry_powder: 0,
+            // NewGameInitData: ResetFameChecker.
+            fame_checker: Some(crate::fame_checker::FameChecker::new()),
             pc_box_to_send_mon: 0,
         }
     }

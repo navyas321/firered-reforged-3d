@@ -115,12 +115,13 @@ pub(super) fn update(
     time: Res<Time<Real>>,
     (mut roots, children, meshes, globals): (Query<(&mut Character, &InheritedVisibility)>, Query<&Children>, Query<(&Aabb, &GlobalTransform)>, Query<&GlobalTransform>),
     mut transforms: Query<(&mut Transform, Option<&mut Projection>)>,
-    (field, session, screen): (Res<super::field_screen::Field>, Res<super::persistence::Session>, Res<super::battle_screen::Screen>),
+    (field, session, screen, fame): (Res<super::field_screen::Field>, Res<super::persistence::Session>, Res<super::battle_screen::Screen>, Res<super::fame_screen::FameScreen>),
 ) {
     // The POKéDEX's highlighted kind while it is open; else the Pokémon a script shows (S-4's choosing scene, mon_pic).
     // The kind's page after a first catch (after_catch.rs) shows its model too, while it is open.
     let caught_page = screen.after.as_ref().filter(|f| f.stage == super::battle_director::FlowStage::Dex).map(|f| f.key.clone());
-    let shown = if dex.open { dex.model_key.clone() } else { caught_page.or_else(|| super::mon_pic::shown_key(&field, &session)) };
+    // The FAME CHECKER's person (fame_screen.rs) stands in the same disc while that screen is open.
+    let shown = if dex.open { dex.model_key.clone() } else if fame.open { fame.model_key.clone() } else { caught_page.or_else(|| super::mon_pic::shown_key(&field, &session)) };
     let want = shown.filter(|k| catalog.as_ref().is_some_and(|cat| cat.has(k)));
     if want != m.key {
         m.clear(&mut c);
