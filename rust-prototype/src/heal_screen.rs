@@ -19,8 +19,9 @@ const ROW_IN_VIEW: f32 = 2.;
 const POP: f32 = 6.;
 /// How far above the machine's top a Let's Go ball stands (a hair, so it never sinks into it).
 const LIFT: f32 = 0.004;
-/// Where the top of the machine lies when it is only FireRed's picture on the floor (a Center not drawn from Let's Go's things).
-const FLAT_TOP: f32 = 0.03;
+/// Where the top of the machine lies in a Center drawn as FireRed's blocks (its machine cells are solid blocks there, as every
+/// solid cell of such a room is): the top of that block, never the floor beneath it.
+const FLAT_TOP: f32 = firered_native_prototype::rooms::BLOCK_TOP;
 /// The warm colour of the glow.
 const WARM: [f32; 3] = [1.0, 0.86, 0.35];
 
