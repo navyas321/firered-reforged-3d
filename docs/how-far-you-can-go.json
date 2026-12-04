@@ -122,7 +122,7 @@
   {
     "area": "Route 5 and Route 6",
     "buildings": "Yes",
-    "lets_go_scenery": "Not yet",
+    "lets_go_scenery": "Yes",
     "rooms_built": "4 of 6",
     "state": "Partly done",
     "story": "The Rocket behind the robbed house and the Underground Path",
@@ -132,7 +132,7 @@
   {
     "area": "Vermilion City",
     "buildings": "Yes, with a Pokémon Center and Mart",
-    "lets_go_scenery": "Not yet",
+    "lets_go_scenery": "Yes",
     "rooms_built": "31 of 33",
     "state": "Partly done",
     "story": "The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE",
@@ -142,7 +142,7 @@
   {
     "area": "The rest of Kanto",
     "buildings": "Yes, with a Pokémon Center and Mart",
-    "lets_go_scenery": "Not yet",
+    "lets_go_scenery": "In part",
     "rooms_built": "2 of 69",
     "state": "Partly done",
     "story": "Not yet",
