@@ -956,6 +956,9 @@ pub(super) fn drive(
             }
         }
         Act::Cans => {
+            if sm.act_t % 600 == 1 {
+                sm.note(format!("gym switches: temp vars {:?} {:?}, flag temp1 {}, both {}", session.state.events.var_get(0x4000), session.state.events.var_get(0x4001), session.state.events.flag_get(1), session.state.events.flag_get(0x264)));
+            }
             if cans(sm, &s, &at, &mut keys, &p) {
                 next(sm);
             }
