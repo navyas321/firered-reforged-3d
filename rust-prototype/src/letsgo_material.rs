@@ -551,19 +551,7 @@ pub(super) fn fade(
     mut buffers: ResMut<Assets<bevy::render::storage::ShaderStorageBuffer>>,
     mut strength: Local<f32>,
     mut last: Local<Option<FadeParams>>,
-    mut field: ResMut<Assets<FieldMaterial>>,
-    mut rebind: Local<u8>,
 ) {
-    // A storage buffer written again is a new buffer on the GPU, and a material's bind group keeps the one it was made with until the
-    // material itself changes: after the battle's clearing volume is written (it holds for the whole battle), every field material is
-    // touched once, a few frames on (the buffer is ready by then), so they bind it. (The fade's own line changes every frame and is not
-    // touched: it follows the camera as it can.)
-    if *rebind > 0 {
-        *rebind -= 1;
-        if *rebind == 1 {
-            for (_, _) in field.iter_mut() {}
-        }
-    }
     // (A battle on the world keeps the field's fade: what stands between the camera and RED thins out, BS-8.)
     let in_battle = battle.active && !super::battle_stage::world_battle();
     let outdoors = p.letsgo_scenery && p.third_person && !in_battle && !s.world.map(&s.game.map).indoor;
@@ -599,11 +587,29 @@ pub(super) fn fade(
         return;
     }
     if last.is_none_or(|l| l.c != want.c || l.d != want.d) {
-        *rebind = 4;
+        REBIND.store(4, std::sync::atomic::Ordering::Relaxed);
     }
     *last = Some(want);
     if let Some(buf) = buffers.get_mut(&buffer.0) {
         buf.set_data(want);
+    }
+}
+
+/// Frames left before the field materials are touched once (set by `fade` when a battle's clearing volume is written).
+static REBIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// A storage buffer written again is a new buffer on the GPU, and a material's bind group keeps the one it was made with until the
+/// material itself changes: after the battle's clearing volume is written (it holds for the whole battle), every field material is
+/// touched once, a few frames on (the buffer is ready by then), so they bind it. (The fade's own line changes every frame and is not
+/// touched: it follows the camera as it can; `fade` itself reaches no material.)
+pub(super) fn rebind(mut field: ResMut<Assets<FieldMaterial>>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let left = REBIND.load(Relaxed);
+    if left > 0 {
+        REBIND.store(left - 1, Relaxed);
+        if left == 1 {
+            for (_, _) in field.iter_mut() {}
+        }
     }
 }
 
