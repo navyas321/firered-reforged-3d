@@ -52,6 +52,7 @@ fn story(area: &str) -> &'static str {
         "Route 5 and Route 6" => "The Rocket behind the robbed house and the Underground Path",
         "Vermilion City" => "The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE",
         "Route 24 and Route 25" => "NUGGET BRIDGE and BILL",
+        "The rest of Kanto" => "The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE",
         "Route 1" | "Route 2" | "Route 3" | "Route 4" => "Yes",
         _ => "Not yet",
     }
