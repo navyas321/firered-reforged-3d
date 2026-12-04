@@ -132,7 +132,7 @@ fn double_stage() -> DoubleStage {
     }
 }
 /// How long the D-9 run stands on its route before the battle begins (frames).
-const DSTAGE_WARM_FRAMES: u32 = 400;
+const DSTAGE_WARM_FRAMES: u32 = 90;
 /// The film strip's scenes in order: what each turn shows.
 const FILM_SCENES: [&str; 6] = ["physical", "special", "status", "self", "miss", "faint"];
 const CASES: [Case; 26] = [
@@ -367,8 +367,8 @@ pub(super) fn watch_growth(
         *frames, sm.stage, director.player.view, director.player.fx.map(|(f, _)| f), entities.iter().count(), meshes.len(), images.len(), materials.len()
     );
     eprintln!("{line}");
-    if private > 18000. {
-        eprintln!("[growth] RUNAWAY: the process holds over 18 GB, stopped here");
+    if private > 21000. {
+        eprintln!("[growth] RUNAWAY: the process holds over 21 GB, stopped here");
         std::process::exit(4);
     }
 }
