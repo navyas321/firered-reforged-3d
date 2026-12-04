@@ -31,6 +31,9 @@ pub(super) struct Shown {
     pub hint: Option<String>,
     /// The lift's current-floor window (DrawElevatorCurrentFloorWindow): the floor it names, at the top right as FireRed's is.
     pub floor: Option<String>,
+    /// The money box and the coins box a script has up (showmoneybox, showcoinsbox), with what they hold.
+    pub money: Option<u32>,
+    pub coins: Option<u16>,
 }
 
 #[derive(Resource, Default)]
@@ -145,6 +148,8 @@ pub(super) fn draw(
             .filter(|_| visible && free && !p.field_scripts && time.elapsed_secs() - hud.entered < HINT_SECS)
             .map(str::to_string),
         floor: field.lift_floor.filter(|_| !screen_over).map(str::to_string),
+        money: field.money_box.then_some(session.state.money).filter(|_| !screen_over),
+        coins: field.coins_box.then_some(session.state.coins).filter(|_| !screen_over),
     };
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let state = format!("{shown:?}");
@@ -156,7 +161,7 @@ pub(super) fn draw(
     }
     hud.drawn = Some(state);
     hud.shown = shown.clone();
-    if !shown.visible && shown.prompts.is_empty() && shown.floor.is_none() {
+    if !shown.visible && shown.prompts.is_empty() && shown.floor.is_none() && shown.money.is_none() && shown.coins.is_none() {
         return;
     }
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
@@ -173,6 +178,25 @@ pub(super) fn draw(
             if let Some(floor) = &shown.floor {
                 root.spawn(Node { position_type: PositionType::Absolute, right: px(t::MARGIN), top: px(t::FIELD_CHIP_TOP), ..default() })
                     .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &format!("Now on: {floor}"), None));
+            }
+            // The boxes a script put up, one under the other below the place chip: the money box, then the coins box.
+            if shown.money.is_some() || shown.coins.is_some() {
+                root.spawn(Node {
+                    position_type: PositionType::Absolute,
+                    left: px(t::MARGIN),
+                    top: px(t::FIELD_CHIP_TOP + t::CHIP_H + 8.),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(8.),
+                    ..default()
+                })
+                .with_children(|x| {
+                    if let Some(m) = shown.money {
+                        parts::info_chip(x, &kit, Icon::Coin, &firered_native_prototype::money(m), None);
+                    }
+                    if let Some(c) = shown.coins {
+                        parts::info_chip(x, &kit, Icon::Coin, &format!("{c} COINS"), None);
+                    }
+                });
             }
             if let Some(h) = &shown.hint {
                 parts::help_line(root, &kit, h);

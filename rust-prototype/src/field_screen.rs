@@ -142,6 +142,10 @@ pub(super) struct Field {
     /// The frames of the ride that have gone (the shake's count), and the floor the current-floor window names while it is up.
     pub(super) elevator_elapsed: u32,
     pub(super) lift_floor: Option<&'static str>,
+    /// The coins box is up (showcoinsbox until hidecoinsbox): field_hud.rs draws it with the money box.
+    pub(super) coins_box: bool,
+    /// The slot machine being played (slot_screen.rs), while a `playslotmachine` waits.
+    pub(super) slots: Option<firered_native_prototype::slots::Game>,
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
     /// draws it. A script's own state: `stop` clears it, however the script ends.
     exhibit: Option<String>,
@@ -298,6 +302,8 @@ impl Field {
             elevator_frames: 0,
             elevator_elapsed: 0,
             lift_floor: None,
+            coins_box: false,
+            slots: None,
             exhibit: None,
             sighting: None,
             encounter: None,
@@ -402,6 +408,8 @@ impl Field {
         self.elevator_frames = 0;
         self.elevator_elapsed = 0;
         self.lift_floor = None;
+        self.coins_box = false;
+        self.slots = None;
         self.sighting = None;
         self.mon_pic = None;
         self.waiting = None;
@@ -2788,6 +2796,11 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
+                Host::PlaySlotMachine(_) => {
+                    if field.slots.is_some() {
+                        return Ok(());
+                    }
+                }
                 _ => return Err("Unimplemented field wait adapter".into()),
             }
             field.waiting = None;
@@ -3052,6 +3065,13 @@ pub(super) fn update(
                     }
                     Host::HideMonPic => field.mon_pic = None,
                     Host::MoneyBox(shown) => field.money_box = shown,
+                    Host::CoinsBox(shown) => field.coins_box = shown,
+                    // The slot machine: played on its own screen (slot_screen.rs) until the player leaves it.
+                    Host::PlaySlotMachine(machine) => {
+                        field.slots = Some(firered_native_prototype::slots::Game::new(usize::from(machine)));
+                        field.waiting = Some(Host::PlaySlotMachine(machine));
+                        return Ok(());
+                    }
                     Host::SetMetatile { x, y, metatile, impassable } => {
                         let here = simulation.game.map.clone();
                         if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {

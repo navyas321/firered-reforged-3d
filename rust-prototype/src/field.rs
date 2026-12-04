@@ -61,7 +61,9 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 12] = [
+pub const VM_SPECIALS: [&str; 14] = [
+    "CheckAddCoins",
+    "GetRandomSlotMachineId",
     "Script_HasTrainerBeenFought",
     "GetProfOaksRatingMessage",
     "HasAllMons",
@@ -209,6 +211,11 @@ pub enum Host {
     DoWildBattle,
     /// The money box (showmoneybox, updatemoneybox: shown; hidemoneybox: hidden), scrcmd.c ScrCmd_*moneybox.
     MoneyBox(bool),
+    /// The coins box (showcoinsbox, updatecoinsbox: shown; hidecoinsbox: hidden), scrcmd.c ScrCmd_*coinsbox.
+    CoinsBox(bool),
+    /// `playslotmachine`: the machine of this number (0 to 5, sSlotMachineIndices' lucky draw) is played on its own screen
+    /// (slots.rs); the script goes on when the player leaves it.
+    PlaySlotMachine(u8),
     /// The shop (pokemart): the address of its item list, .2byte item ids ending with ITEM_NONE.
     Pokemart(u32),
     /// `special StartOldManTutorialBattle` and the `waitstate` after it: the old man's lesson plays as a battle (scripted_battle.rs);
@@ -843,6 +850,38 @@ impl Vm {
             }
             // ScrCmd_hidemoneybox reads nothing; the macro's two 0 bytes after it run as two nops (opcode 0).
             "hidemoneybox" => return Ok(Some(Host::MoneyBox(false))),
+            // scrcmd.c 1859-1885: the coins box (the COIN CASE's COINS, drawn by the field); its place is the original's tile, which
+            // the game's own boxes do not need, so the two bytes are read and the box is shown or hidden.
+            "showcoinsbox" | "updatecoinsbox" => {
+                let (_x, _y) = (self.byte(data)?, self.byte(data)?);
+                return Ok(Some(Host::CoinsBox(true)));
+            }
+            "hidecoinsbox" => {
+                let (_x, _y) = (self.byte(data)?, self.byte(data)?);
+                return Ok(Some(Host::CoinsBox(false)));
+            }
+            // scrcmd.c 2197-2223 (coins.c): checkcoins puts the coins in the variable it names (as written, not through VarGet);
+            // addcoins and removecoins answer in VAR_RESULT, FALSE when it worked and TRUE when it did not.
+            "checkcoins" => {
+                let id = self.half(data)?;
+                let coins = state.coins;
+                Self::write(state, id, coins)?;
+            }
+            "addcoins" => {
+                let amount = self.value(data, state)?;
+                let added = state.add_coins(amount);
+                Self::result(state, u16::from(!added))?;
+            }
+            "removecoins" => {
+                let amount = self.value(data, state)?;
+                let taken = state.remove_coins(amount);
+                Self::result(state, u16::from(!taken))?;
+            }
+            // scrcmd.c 1979-1986: the machine's number through VarGet; the player plays it on its own screen.
+            "playslotmachine" => {
+                let machine = self.value(data, state)? as u8;
+                return Ok(Some(Host::PlaySlotMachine(machine)));
+            }
             "pokemart" => return Ok(Some(Host::Pokemart(self.word(data)?))),
             // scrcmd.c ScrCmd_setmetatile: x, y, the metatile and whether it blocks, each through VarGet.
             // ScrCmd_getplayerxy (scrcmd.c 867-875): two variables read as they are written (GetVarPointer, not VarGet), the
@@ -957,6 +996,19 @@ impl Vm {
                     // suspended one its input again. Both are the field's list (choice_list.rs), asked as any list is.
                     "ListMenu" => return Ok(Some(Host::Choice(Request::ListMenu { id: state.events.var_get(crate::choice_list::VAR_0X8004)? }))),
                     "ReturnToListMenu" => return Ok(Some(Host::Choice(Request::ReturnToListMenu))),
+                    // CheckAddCoins (field_specials.c 719-725): FALSE when the coins in VAR_RESULT (checkcoins just put them
+                    // there) and the amount in VAR_0x8006 together pass 9999, else TRUE.
+                    "CheckAddCoins" => {
+                        let (held, more) = (u32::from(state.events.var_get(0x800d)?), u32::from(state.events.var_get(0x8006)?));
+                        state.events.var_set(result, u16::from(held + more <= u32::from(crate::core::MAX_COINS)))?;
+                        return Ok(None);
+                    }
+                    // GetRandomSlotMachineId (field_specials.c 387-391): one of the 22 entries of sSlotMachineIndices by Random().
+                    "GetRandomSlotMachineId" => {
+                        let at = usize::from(state.rng.next16()) % crate::slots::MACHINE_INDICES.len();
+                        state.events.var_set(result, u16::from(crate::slots::MACHINE_INDICES[at]))?;
+                        return Ok(None);
+                    }
                     // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
                     "CalculatePlayerPartyCount" => {
                         state.events.var_set(result, state.party.len() as u16)?;
@@ -1901,6 +1953,106 @@ mod tests {
         assert!(tms > 0, "a TM ball says its move");
         assert_eq!((balls, story_balls), (79, 8), "the 87 balls");
         assert_eq!((hidden, underfoot, coins), (77, 4, 12), "the 93 hidden items");
+    }
+
+    /// The Game Corner's coin spots (the 12 hidden items whose item is ITEM_NONE), each through FireRed's own script
+    /// (EventScript_HiddenItemScript's coin branch): with the COIN CASE the coins are added, the spot's flag is set and the two
+    /// lines are said; without it the coins are found and left ("nothing to put them in"), flag clear; with a case that has no room
+    /// for them the coins stay where they were and the case is full.
+    #[test]
+    fn every_coin_spot_gives_its_coins_to_the_coin_case_and_only_to_it() {
+        let (field, core, actor_data) = (Data::source(), CoreData::source(), crate::actors::Data::source());
+        let label = |n: &str| field.labels[n];
+        let (found, put, nothing, full) = (label("Text_FoundXCoins"), label("Text_PutCoinsAwayInCoinCase"), label("Text_NothingToPutThemIn"), label("Text_CoinCaseIsFull"));
+        const FLAG_GOT_COIN_CASE: u16 = 0x243;
+        let mut spots = 0;
+        let mut cannot = Vec::new();
+        for (map, m) in &actor_data.maps {
+            for h in m.hidden.iter().filter(|h| h.item == "ITEM_NONE" && !h.underfoot) {
+                spots += 1;
+                // With the case.
+                let mut state = State::new(&core, 42, 1234);
+                state.events.flag_set(FLAG_GOT_COIN_CASE);
+                state.coins = 5;
+                match find_hidden(&field, &core, &mut state, h) {
+                    Ok((shown, strings)) => {
+                        let ok = shown == [found, put] && state.coins == 5 + h.quantity && state.events.flag_get(h.flag) && strings[1] == "COINS" && strings[0] == h.quantity.to_string();
+                        if !ok {
+                            cannot.push(format!("{map} with the case at {:?}: shown {shown:?} coins {}", h.at, state.coins));
+                        }
+                    }
+                    Err(e) => cannot.push(format!("{map} {:?}: {e}", h.at)),
+                }
+                // Without it.
+                let mut state = State::new(&core, 42, 1234);
+                match find_hidden(&field, &core, &mut state, h) {
+                    Ok((shown, _)) if shown == [found, nothing] && state.coins == 0 && !state.events.flag_get(h.flag) => {}
+                    other => cannot.push(format!("{map} without the case at {:?}: {other:?}", h.at)),
+                }
+                // A case with no room for them.
+                let mut state = State::new(&core, 42, 1234);
+                state.events.flag_set(FLAG_GOT_COIN_CASE);
+                state.coins = 9999;
+                match find_hidden(&field, &core, &mut state, h) {
+                    Ok((shown, _)) if shown == [found, full] && state.coins == 9999 && !state.events.flag_get(h.flag) => {}
+                    other => cannot.push(format!("{map} with a full case at {:?}: {other:?}", h.at)),
+                }
+            }
+        }
+        assert_eq!(cannot, Vec::<String>::new());
+        assert_eq!(spots, 12, "the Game Corner's twelve");
+    }
+
+    /// The counter and the prize clerks through FireRed's own scripts: 50 COINS cost 1000 and are refused for a case too full or a
+    /// purse too light; a TM prize takes its coins and gives the TM, and is refused for too few; a Pokemon prize (ABRA, 180) is
+    /// given at level 9 and takes its coins.
+    #[test]
+    fn the_counter_and_the_prize_clerks_trade_coins_as_firered_does() {
+        let (field, core) = (Data::source(), CoreData::source());
+        let run = |state: &mut State, label: &str| {
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut shown = Vec::new();
+            for _ in 0..256 {
+                match vm.run(&field, &core, state, 64).unwrap() {
+                    Step::End => return shown,
+                    Step::Host(Host::Message(a)) => shown.push(a),
+                    _ => {}
+                }
+            }
+            panic!("{label} did not end");
+        };
+        let label = |n: &str| field.labels[n];
+        let mut state = State::new(&core, 42, 1234);
+        state.money = 3000;
+        let shown = run(&mut state, "CeladonCity_GameCorner_EventScript_Buy50Coins");
+        assert_eq!((state.coins, state.money), (50, 2000));
+        assert!(shown.contains(&label("CeladonCity_GameCorner_Text_HereAreYourCoins")));
+        // Too little money: nothing changes. A case with no room for 50: nothing changes.
+        state.money = 500;
+        run(&mut state, "CeladonCity_GameCorner_EventScript_Buy50Coins");
+        assert_eq!((state.coins, state.money), (50, 500));
+        state.money = 5000;
+        state.coins = 9960;
+        run(&mut state, "CeladonCity_GameCorner_EventScript_Buy50Coins");
+        assert_eq!((state.coins, state.money), (9960, 5000));
+        // A TM prize: TM24 for 4000.
+        let tm24 = core.ids["ITEM_TM24"];
+        state.coins = 5000;
+        state.events.var_set(0x4001, tm24).unwrap();
+        state.events.var_set(0x4002, 4000).unwrap();
+        run(&mut state, "CeladonCity_GameCorner_PrizeRoom_EventScript_TryGivePrize");
+        assert_eq!(state.coins, 1000);
+        assert!(state.bag.has(&core, tm24, 1));
+        let shown = run(&mut state, "CeladonCity_GameCorner_PrizeRoom_EventScript_TryGivePrize");
+        assert_eq!(state.coins, 1000, "1000 coins are not 4000");
+        assert!(shown.contains(&label("CeladonCity_GameCorner_PrizeRoom_Text_NeedMoreCoins")));
+        // A Pokemon prize: ABRA, level 9, 180 coins.
+        state.coins = 200;
+        state.events.var_set(0x4001, core.ids["SPECIES_ABRA"]).unwrap();
+        state.events.var_set(0x4002, 180).unwrap();
+        run(&mut state, "CeladonCity_GameCorner_PrizeRoom_EventScript_GiveAbra");
+        assert_eq!(state.coins, 20);
+        assert_eq!((state.party.len(), state.party[0].species, state.party[0].level), (1, core.ids["SPECIES_ABRA"], 9));
     }
 
     /// S-7: with no room in the BAG the ball stays and its flag stays clear, FireRed's two lines said ("Obtained the

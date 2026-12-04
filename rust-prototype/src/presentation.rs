@@ -1974,6 +1974,21 @@ fn spawn_spin_marks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     arrows.spawn(c, meshes, a.colors[GOLD].clone());
     pads.spawn(c, meshes, a.colors[RED].clone());
 }
+/// The Game Corner's machines (slots::machines): our own stand-in, a box with a lit screen on the side the player uses it from, a
+/// coin tray under it and a lamp on top, on every cell FireRed's bg events make a slot machine, until the 0.16.0 look.
+fn spawn_slot_machines(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map) {
+    for (at, toward) in firered_native_prototype::slots::machines(&m.signs) {
+        let (x, z) = (at.0 as f32, at.1 as f32);
+        let (tx, tz) = (toward.0 as f32, toward.1 as f32);
+        // The face's thin side is along the way the machine faces.
+        let (thin_x, thin_z) = if toward.0 != 0 { (0.06, 0.6) } else { (0.6, 0.06) };
+        block(c, a, Vec3::new(x, 0.55, z), Vec3::new(0.86, 1.1, 0.86), RED);
+        block(c, a, Vec3::new(x, 0.08, z), Vec3::new(0.92, 0.16, 0.92), DARK);
+        block(c, a, Vec3::new(x + tx * 0.44, 0.82, z + tz * 0.44), Vec3::new(thin_x, 0.36, thin_z), GLASS);
+        block(c, a, Vec3::new(x + tx * 0.46, 0.4, z + tz * 0.46), Vec3::new(if toward.0 != 0 { 0.12 } else { 0.4 }, 0.1, if toward.0 != 0 { 0.4 } else { 0.12 }), GOLD);
+        block(c, a, Vec3::new(x, 1.16, z), Vec3::new(0.5, 0.1, 0.5), GOLD);
+    }
+}
 /// Quads gathered into one mesh, their texture laid in world space (`per` cells to a repeat).
 #[derive(Default)]
 struct Quads {
@@ -2697,6 +2712,7 @@ pub(super) fn rebuild(
                     spawn_spin_marks(&mut c, &a, &mut meshes, map);
                 }
             }
+            spawn_slot_machines(&mut c, &a, map);
             let kit_on = kit.ready && preferences.letsgo_scenery && !map.indoor;
             // W2, a map dressed with the kit alone: what blocked cells nothing shows (the same rule as below), and
             // a lip along the top of each south ledge's block (BL-3101, BL-3102).

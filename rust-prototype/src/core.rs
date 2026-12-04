@@ -1234,6 +1234,8 @@ impl Events {
         Ok(true)
     }
 }
+/// MAX_COINS (constants/coins.h): the COIN CASE holds up to 9999.
+pub const MAX_COINS: u16 = 9999;
 /// NUM_TEMP_FLAGS and NUM_TEMP_VARS (event_data.c 11-14; constants/flags.h 10-, vars.h 7-): flags 0x00 to 0x1F, vars 0x4000 to 0x400F.
 const TEMP_FLAGS: usize = 0x20;
 const TEMP_VARS: usize = 0x10;
@@ -1310,6 +1312,9 @@ pub struct State {
     /// gSaveBlock1Ptr->registeredItem (item_menu.c): the key item the BAG's REGISTER put on SELECT; 0 none. Absent in an older save.
     #[serde(default)]
     pub registered_item: u16,
+    /// gSaveBlock1Ptr->coins (coins.c; the Game Corner's COINS). Absent in a save made before the Game Corner: 0 coins.
+    #[serde(default)]
+    pub coins: u16,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1663,6 +1668,25 @@ impl State {
     pub fn remove_money(&mut self, amount: u32) {
         self.money = self.money.saturating_sub(amount);
     }
+    /// AddCoins (coins.c 21-37): FALSE, and nothing added, when the case already holds MAX_COINS; else the amount is added
+    /// and the total stops at MAX_COINS. The sum is a 16 bit one as FireRed's `coins += toAdd` is (its overflow check compares
+    /// ints, so it never sees a wrap): no script adds enough for it to matter.
+    pub fn add_coins(&mut self, amount: u16) -> bool {
+        if self.coins >= MAX_COINS {
+            return false;
+        }
+        self.coins = self.coins.wrapping_add(amount).min(MAX_COINS);
+        true
+    }
+    /// RemoveCoins (coins.c 39-47): TRUE and the coins taken when the case holds at least that many; else FALSE and no change.
+    pub fn remove_coins(&mut self, amount: u16) -> bool {
+        if self.coins >= amount {
+            self.coins -= amount;
+            true
+        } else {
+            false
+        }
+    }
     /// field_specials.c RunMassageCooldownStepCounter, run on every step the player takes (field_control_avatar.c
     /// :220): Daisy's grooming cooldown (VAR_MASSAGE_COOLDOWN_STEP_COUNTER, 0x4025) counts up to 500.
     pub fn massage_step(&mut self) -> Result<(), String> {
@@ -1802,6 +1826,7 @@ impl State {
             pc_items: starting_pc_items(),
             saved_music: 0,
             registered_item: 0,
+            coins: 0,
             pc_box_to_send_mon: 0,
         }
     }
@@ -2340,6 +2365,27 @@ mod repel_tests {
         let loaded: Rules = serde_json::from_value(saved).unwrap();
         assert_eq!(loaded.catch_formula, None);
     }
+    /// The COIN CASE's coins are saved, and a save made before the Game Corner (no `coins` in it) loads with none; AddCoins stops at
+    /// 9999 and refuses a full case, RemoveCoins refuses more than the case holds.
+    #[test]
+    fn coins_are_saved_an_older_save_loads_with_none_and_the_case_stops_at_9999() {
+        let data = Data::source();
+        let mut state = State::new(&data, 1, 2);
+        assert_eq!(state.coins, 0);
+        assert!(state.add_coins(9990));
+        assert!(state.add_coins(50), "room for some: the total stops at the top");
+        assert_eq!(state.coins, super::MAX_COINS);
+        assert!(!state.add_coins(1), "a full case takes nothing");
+        assert!(state.remove_coins(9999) && state.coins == 0);
+        assert!(!state.remove_coins(1) && state.coins == 0);
+        state.coins = 123;
+        let mut json: serde_json::Value = serde_json::to_value(&state).unwrap();
+        assert_eq!(json["coins"], 123);
+        json.as_object_mut().unwrap().remove("coins");
+        let old: State = serde_json::from_value(json).unwrap();
+        assert_eq!(old.coins, 0, "an older save has no coins");
+    }
+
     #[test]
     fn whiteout_uses_badges_top_level_money_cap_and_heals() {
         let data = Data::source();

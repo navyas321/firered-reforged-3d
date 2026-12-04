@@ -109,11 +109,6 @@ NOT_YET_GROUPS = {
         'RockSmashWildEncounter': 'EventScript_FldEffRockSmash (data/scripts/field_moves.inc), started by the engine for a smashed rock: the wild encounter roll',
         'movement:rock_smash_break': 'EventScript_FldEffRockSmash / EventScript_RockSmash: the rock breaking (MOVEMENT_ACTION_ROCK_SMASH_BREAK)',
     },
-    'Game Corner coins': {
-        'checkcoins': 'EventScript_HiddenItemScript (the engine starts it for a hidden item): the branch that finds coins',
-        'CheckAddCoins': 'EventScript_HiddenItemScript: room for the coins',
-        'addcoins': 'EventScript_HiddenItemScript: the coins given',
-    },
     'the PCs (the engine script EventScript_PC)': {
     },
     'Seagallop (the Sevii ferry)': {

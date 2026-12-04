@@ -128,6 +128,10 @@ fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fish
         itemfinder.begin();
         return None;
     }
+    if session.data.ids.get("ITEM_COIN_CASE") == Some(&item) {
+        sim.game.dialogue = Some((String::new(), vec![bag_screen::coin_case_line(session.state.coins)], 0));
+        return None;
+    }
     let line = match fishing_scene::rod_use(&session.data, &sim.world, &sim.game, item, fishing.busy() || roamers.touched()) {
         Some(fishing_scene::RodUse::Cast(rod)) => {
             fishing.start = Some(rod);
