@@ -27,7 +27,9 @@ const BY_BILL: Cell = Cell(7, 7);
 /// Route 25's door to the cottage is the cell (51, 4): the player stands below it and walks north onto it.
 const BELOW_DOOR: Cell = Cell(51, 5);
 /// Cerulean City: the cell north of the one the S.S. TICKET frees (FireRed puts SLOWBRO and the girl on (26, 31) and (27, 31) without it).
-const CERULEAN_NORTH: Cell = Cell(27, 30);
+const CERULEAN_NORTH: Cell = Cell(26, 30);
+/// FLAG_TEMP_13 (include/constants/flags.h: 0x13), which hides the CUT tree at (26, 32) once it is cut.
+const CUT_TREE_FLAG: u16 = 0x13;
 const BLOCKED: [Cell; 2] = [Cell(26, 31), Cell(27, 31)];
 /// The two people (the map's own local ids).
 const BILL_MAN: u16 = 1;
@@ -283,6 +285,8 @@ pub(super) fn drive(
         // With the ticket: Cerulean City's south way, then Route 5, where the end line is said once.
         Stage::South => {
             if sm.t == 20 {
+                // The way south is the gap at (26, 32), where the CUT tree stands: the player has cut it (FLAG_TEMP_13).
+                session.state.events.flag_set(CUT_TREE_FLAG);
                 s.place("cerulean", CERULEAN_NORTH, Some(SOUTH));
             }
             if sm.t == 400 {
