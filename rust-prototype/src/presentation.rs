@@ -2747,9 +2747,6 @@ pub(super) fn keep_scenes(
 #[derive(Resource, Default)]
 pub(super) struct RingScenes {
     pub list: Vec<(String, Vec3)>,
-    /// A border brought more than one new map into view and `rebuild` made only the nearest: the rest follow, a map a frame
-    /// (SW-3, nothing built in one frame), and the next `rebuild` treats the frame as the same crossing.
-    pub deferred: bool,
 }
 /// SW-3: makes the Let's Go scenes of the ring's maps ready, hidden, one map a frame, once their files have loaded (a scene's
 /// entities are made in the frame it is spawned: all the ring's at the border was the hitch). Runs after `rebuild`, which
@@ -2813,9 +2810,6 @@ pub(super) fn rebuild(
     // rebuild (a door, a setting, a new game) makes everything again, as before.
     let settings = (preferences.letsgo_scenery, preferences.source_art);
     let crossing = !inside && shift.1 != m.id && maps.iter().any(|(id, _)| *id == shift.1) && *last_settings == Some(settings);
-    let crossing = crossing || (ring.deferred && !inside && shift.1 == m.id && *last_settings == Some(settings));
-    ring.deferred = false;
-    let mut made_new = 0;
     *last_settings = Some(settings);
     if let Some((_, back)) = maps.iter().find(|(id, _)| *id == shift.1) {
         shift.0 = *back;   // where the previous map now sits; camera and models carry over
@@ -2861,13 +2855,6 @@ pub(super) fn rebuild(
     let started = std::time::Instant::now();
     let (mut t_scene, mut t_geo, mut made_scenes) = (0f32, 0f32, 0usize);
     for (id, o) in &maps {
-        if crossing && !drawn.contains(&map_tag(id)) {
-            if made_new >= 1 {
-                ring.deferred = true;
-                continue;
-            }
-            made_new += 1;
-        }
         let t0 = std::time::Instant::now();
         let map = s.world.map(id);
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
@@ -2961,9 +2948,6 @@ pub(super) fn rebuild(
             TAG.with(|t| t.set(0));
         }
         t_geo += t1.elapsed().as_secs_f32() * 1000.;
-    }
-    if ring.deferred {
-        s.dirty = true;
     }
     let t2 = std::time::Instant::now();
     if !inside {
