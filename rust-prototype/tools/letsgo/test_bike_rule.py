@@ -81,6 +81,27 @@ def made_up_bicycle(turn=0.0, at=(500.0, 0.0, 300.0)):
     return np.stack([X, P[:, 1], Z], axis=1), np.array(b.T)
 
 
+def test_a_stay_inside_the_wheel_or_near_the_crank_stays_with_the_frame():
+    # A chain stay from the rear hub to the crank's axle lies inside the rear disc and inside the crank's reach: one bar, not
+    # round about the axle, so it is frame and neither turns with the wheel nor with the crank.
+    for turn in (0.0, 1.1):
+        P, T = made_up_bicycle(turn)
+        n0 = len(P)
+        b = Builder()
+        b.box((-8, 29, -45), (-6, 31, -17), 'stay')
+        shift = np.array([500.0, 0.0, 300.0])
+        c, s = math.cos(turn), math.sin(turn)
+        B = np.array(b.P, dtype=float)
+        B = np.stack([B[:, 0] * c + B[:, 2] * s, B[:, 1], -B[:, 0] * s + B[:, 2] * c], axis=1) + shift
+        P2 = np.concatenate([P, B])
+        T2 = np.concatenate([T, np.array(b.T) + n0])
+        parts = bike_rule.read_parts(P2, T2)
+        k = [i for i, sh in enumerate(parts.shells) if n0 in sh][0]
+        assert parts.role[k] == 'frame', (turn, parts.role[k])
+        roles = [parts.role[i] for i in range(len(parts.shells))]
+        assert roles.count('wheel_rear') == 9 and roles.count('crank') == 3, roles
+
+
 def test_the_parts_of_a_bicycle_are_found_wherever_it_stands_and_whichever_way_it_faces():
     for turn in (0.0, 0.6, 2.0, -1.3):
         P, T = made_up_bicycle(turn)

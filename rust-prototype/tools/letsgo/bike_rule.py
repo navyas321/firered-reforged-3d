@@ -49,9 +49,9 @@ IDLE_LEFT_PEDAL = math.pi / 2
 MAX_LEAN = math.radians(60)
 # How far of the full stretch a limb is asked to reach (never fully straight).
 REACH = 0.97
-# The hands hold the handlebar in this band of its half-width (a share of the widest, from the middle): where a rider's
-# hands are, not at the very ends.
-GRIP_BAND = (0.3, 0.6)
+# The hands hold the handlebar toward its ends, the palm on the bar (a share of the widest, from the middle): the outer part of
+# the bar's tube, where the arms still reach (the very tips are past the reach of a rider leaning at most MAX_LEAN).
+GRIP_BAND = (0.6, 0.9)
 # He sits this far forward of the middle of the saddle's top, centimetres; and sinks into it by up to this much (the cushion
 # gives) where his legs would not reach the lowest pedal otherwise, with the legs never quite straight.
 SIT_FORWARD = 5.0
@@ -60,6 +60,9 @@ LEG_REACH = 0.99
 
 CONTACT = 1.5        # a vertex this near the lowest point stands on the ground
 WHEELBASE_GAP = 10   # contact points further apart than this are two wheels
+HUB_NEAR = 3.0       # a shell whose middle is this near the axle is of the wheel (the hub, a full ring)
+TWIN_TOL = 1.0       # twins have radii and sideways places equal within this
+CRANK_MARGIN = 2.5   # the crank's shells lie within the arm's length plus this of the axle, seen from the side (a stay is longer)
 RIM = 0.8            # a shell inside the wheel's disc by this much is of the wheel
 SIDE_LOW = 0.5       # the crank's sides are the shells lower than this share of the height ...
 SIDE_FAR = 5.0       # ... and further from the middle plane than this ...
@@ -209,8 +212,19 @@ def read_parts(P, tris):
         top = max(counts.values())
         R = max(r for r, c in counts.items() if c >= 0.9 * top)
         hubs.append((uc, R))
-        for k, sh in enumerate(shells):
-            if np.all(np.hypot(U[sh] - uc, Y[sh] - R) <= R + RIM):
+        inside = [k for k, sh in enumerate(shells) if np.all(np.hypot(U[sh] - uc, Y[sh] - R) <= R + RIM)]
+        # Only what is round about the axle turns with the wheel: a shell at the hub, or one that has a twin (the same radii
+        # and the same sideways places) turned round the axle. A stay or a stand inside the disc is one bar: it stays frame.
+        sig = {}
+        for k in inside:
+            sh = shells[k]
+            sig[k] = (np.sort(np.hypot(U[sh] - uc, Y[sh] - R)), np.sort(Sd[sh]))
+        for k in inside:
+            sh = shells[k]
+            at_hub = float(np.hypot(U[sh].mean() - uc, Y[sh].mean() - R)) <= HUB_NEAR
+            twin = any(j != k and len(sig[j][0]) == len(sig[k][0]) and np.abs(sig[j][0] - sig[k][0]).max() <= TWIN_TOL
+                       and np.abs(sig[j][1] - sig[k][1]).max() <= TWIN_TOL for j in inside)
+            if at_hub or twin:
                 wheel_of[k] = ci
     for ci in range(2):
         if sum(1 for v in wheel_of.values() if v == ci) < 3:
@@ -251,7 +265,12 @@ def read_parts(P, tris):
         ends = high[((Sl[high] * sg) >= GRIP_BAND[0] * widest) & ((Sl[high] * sg) <= GRIP_BAND[1] * widest)]
         if len(ends) == 0:
             raise BikeNotFound('the handlebar has no %s grip' % name)
-        grips[name] = (float(Sl[ends].mean()), float(Y[ends].mean()), float(Uf[ends].mean()))
+        grips[name] = (float(Sl[ends].mean()), float((Y[ends].min() + Y[ends].max()) / 2), float((Uf[ends].min() + Uf[ends].max()) / 2))
+    # The two hands are one distance out, the same height and depth (the bar is one bar).
+    gx = (grips['left'][0] - grips['right'][0]) / 2
+    gy = (grips['left'][1] + grips['right'][1]) / 2
+    gz = (grips['left'][2] + grips['right'][2]) / 2
+    grips = {'left': (gx, gy, gz), 'right': (-gx, gy, gz)}
     # The crank: the sides low on the frame, one each side, hold the pedals.
     side_shells = [k for k in free if Y[shells[k]].mean() < SIDE_LOW * height and abs(Sl[shells[k]].mean()) > SIDE_FAR]
     if len(side_shells) < 2:
@@ -275,8 +294,8 @@ def read_parts(P, tris):
     if arm < 2.0 or abs(arm - arm_r) > 0.15 * arm:
         raise BikeNotFound('the two pedals are not opposite each other round one axle')
     # The crank is everything inside the pedals' reach round the axle (the frame's tubes run out of it).
-    reach = max(float(np.linalg.norm(Q[np.concatenate([shells[k] for k in ks])] - np.array([B[0], B[1], B[2]]), axis=1).max()) for ks in pedal_k.values())
-    crank_k = [k for k in free if np.all(np.linalg.norm(Q[shells[k]] - np.array([0.0, B[1], B[2]]), axis=1) <= reach + 1.0)]
+    reach = (arm + arm_r) / 2 + CRANK_MARGIN
+    crank_k = [k for k in free if np.all(np.hypot(Q[shells[k]][:, 1] - B[1], Q[shells[k]][:, 2] - B[2]) <= reach)]
     roles = ['frame'] * len(shells)
     for k, ci in wheel_of.items():
         roles[k] = 'wheel_front' if ci == front else 'wheel_rear'
