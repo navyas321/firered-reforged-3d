@@ -1345,13 +1345,9 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
         .with_inserted_indices(Indices::U32(idx));
     c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::from_translation(origin()), NotShadowCaster));
 }
-fn skip(what: &str) -> bool {
-    std::env::var("FR3D_SKIP").is_ok_and(|v| v.split(',').any(|s| s == what))
-}
+/// The least fall across a ledge, in tiles, for which a lip is drawn on the drawn ground.
+const LIP_MIN_DROP: f32 = 0.2;
 fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>) {
-    if skip("floor") {
-        return;
-    }
     /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
     const DEPTH: f32 = 2.5;
     /// Under ground the game draws itself: how far under its lowest corner in each tile.
@@ -1528,8 +1524,10 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
 /// whichever way it drops (read from the cell's behaviour code), from the run's first cell to its last, on the high
 /// side just above the drop, so a ledge reads from above and from every side. `front`: how far toward the drop from
 /// the run's centre line the drop is (half a tile where the ground itself steps down; the ridge's jump edge on a map
-/// dressed with the kit alone); `inset`: how far short of a run's ends the lip stops (where a ridge slopes down).
-fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, front: f32, inset: f32) {
+/// dressed with the kit alone); `inset`: how far short of a run's ends the lip stops (where a ridge slopes down);
+/// `min_drop`: the lip is drawn only where the ground really falls at least this far across the ledge (a ledge
+/// FireRed has and the drawn ground has no face under stays without a lip).
+fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, front: f32, inset: f32, min_drop: f32) {
     const R: f32 = 0.09;
     const RING: usize = 7;
     const STEP: f32 = 0.125;
@@ -1550,10 +1548,13 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         let mirrored = run.along().0 * run.drop.1 - run.along().1 * run.drop.0 < 0;
         let n = ((u1 - u0) / STEP).round().max(1.) as usize;
         let first = pos.len() as u32;
+        let mut shown = Vec::with_capacity(n + 1);
         for k in 0..=n {
             let u = u0 + (u1 - u0) * k as f32 / n as f32;
             let back = at(u, edge - 0.2);
             let y = top(back.x, back.z);
+            let low = at(u, edge + 0.3);
+            shown.push(min_drop <= 0. || y - top(low.x, low.z) >= min_drop);
             // Half a ring from over the drop round the top to over the high ground.
             for r in 0..RING {
                 let t = std::f32::consts::PI * r as f32 / (RING - 1) as f32;
@@ -1565,6 +1566,9 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             }
         }
         for k in 0..n as u32 {
+            if !(shown[k as usize] && shown[k as usize + 1]) {
+                continue;
+            }
             for r in 0..(RING - 1) as u32 {
                 let a0 = first + k * RING as u32 + r;
                 let b0 = a0 + RING as u32;
@@ -2628,7 +2632,7 @@ pub(super) fn rebuild(
             if kit_on && !lg {
                 use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
                 spawn_fillers(&mut c, &a, map, None, true, &bodies, &[]);
-                spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END);
+                spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.);
             }
             // The kit's door table, on every map dressed with kit pieces (BL-3104).
             if kit_on && (!lg || overlay) {
@@ -2660,14 +2664,14 @@ pub(super) fn rebuild(
                 }
                 // (a map made before the new importer keeps its old rule: lips only on its own ground)
                 if let Some(g) = ground.filter(|g| own || g.walked_ground) {
-                    spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0.);
+                    spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0., LIP_MIN_DROP);
                 }
             }
             ORIGIN.with(|v| v.set(Vec3::ZERO));
             TAG.with(|t| t.set(0));
         }
     }
-    if !inside && !skip("border") {
+    if !inside {
         spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit);
     }
     match rooms.look(m).filter(|_| preferences.letsgo_scenery) {

@@ -259,11 +259,13 @@ def parts_beyond(parts, inside):
     return {p['key'] for p in parts if p['kind'] not in KEEP_BEYOND and not inside(p['centre'])}
 
 
-def things(parts):
+def things(parts, by_cell=False):
     """Things that stand and can be taken away whole. A tree is its trunk (parts of a `miki` material within
     TREE_REACH of each other) with the other tree parts whose middle lies within TRUNK_REACH of it, nearest trunk
     first (terrain.tree_filter's rule); a tree part with no trunk near is a tree with the parts whose middles lie in
-    each other's boxes (crossed cards). A prop, a fence or a sign is each part."""
+    each other's boxes (crossed cards). A prop, a fence or a sign is each part. `by_cell` (R24, Routes 24 and 25): the loose
+    cards whose middles lie in one cell are ONE thing, so a hedge of hundreds of cards is kept or taken away a cell at a
+    time, whole, and not card by card (which left a hedge torn along the edge of a cell FireRed walks on)."""
     # A tree's shadow on the ground (walk-through, SF-7) belongs to its tree: it goes when the tree goes.
     shadow = lambda p: p['kind'] == 'walk' and all('shadow' in (n or '').lower() for n, _ in p['tris'])
     trees = [p for p in parts if p['kind'] == 'tree' or shadow(p)]
@@ -311,6 +313,10 @@ def things(parts):
                 for j in lgrid.get((int(cx) + dx, int(cz) + dz), []):
                     if i < j and inbox(trees[i]['centre'], trees[j]['bbox']) and inbox(trees[j]['centre'], trees[i]['bbox']):
                         join(i, j)
+    if by_cell:
+        first = {}
+        for i in loose:
+            join(first.setdefault(cell_of(*trees[i]['centre']), i), i)
     out = {}
     for i, p in enumerate(trees):
         out.setdefault(('tree', find(i)), []).append(p)
@@ -348,7 +354,7 @@ def prop_off_ground(t, ground, lift=None):
     return d if abs(d) > PROP_ON_GROUND else None
 
 
-def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None):
+def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=False):
     """SF-5: every thing standing on a cell one walks on is taken away: a tree or prop whose middle stands on such a
     cell; then (WR-4) the things whose triangles cover half or more of such a cell, the worst first, until none does;
     a fence with no FireRed fence run to be fitted onto (world_fit.best_run) is a fence FireRed does not have; a
@@ -356,7 +362,7 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None):
     `keep`: part keys never taken (buildings placed on their entries). Returns (dropped part keys, kept things)."""
     runs = world_fit.fence_runs(fm)
     keep = set(keep)
-    all_things = [t for t in things(parts) if not any(p['key'] in keep for p in t['parts'])]
+    all_things = [t for t in things(parts, by_cell) if not any(p['key'] in keep for p in t['parts'])]
     gone = []
     rest = []
     for t in all_things:
