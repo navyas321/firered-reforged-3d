@@ -27,6 +27,9 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
   the models' area folders (`sea_*`, `river_*`), with no clip typed by hand.
 - SF-10: a cave (a map no connection joins whose model has no tree) has walls, never ground, and no wall on a cell
   one walks on; the manifest marks it `cave` (no sky).
+- MC-10: a cave's terraces are kept where FireRed has rock stairs (behaviour 0x2A) or a one-way wall (MB_IMPASSABLE_*) between two levels
+  (those cells are never levelled across); the rest is levelled as every area is (S-31), and the floor and its walls are bent to the
+  levelled ground vertex by vertex, never taken away, so the game fills no hole on a cell one walks on.
 - Ground: a map with ledge cells its model's ground does not step down at (under half of them) has FireRed's own
   ground (D-184, LS-3b), met to the maps beside it (WR-7), and is dressed by the game (`overlay`); others keep the
   model's own ground, whose holes the game fills (BL-3103).
@@ -60,15 +63,12 @@ MAPS = {
     'route2': dict(),
     'mt_moon_1f': dict(),
     'mt_moon_b1f': dict(),
+    'mt_moon_b2f': dict(),
 }
 
 # Drawn by the game but not yet fitted for a release: the README's column names only the maps of MAPS (tests/readme_facts.rs).
-# A map moves from here to MAPS when its scenery is checked and shipped.
-UPCOMING = {
-    # Mt. Moon B2F: Let's Go's floor there is terraced (0.0, 1.0, 2.0) under FireRed's one flat level, so the cave
-    # rules leave 530 cells on the game's own fill and a step of 0.45; it waits for a rule that levels it (design MC-2).
-    'mt_moon_b2f': dict(),
-}
+# A map moves from here to MAPS when its scenery is checked and shipped. (Empty: Mt. Moon B2F moved to MAPS with recipe 16.)
+UPCOMING = {}
 
 
 def world():
@@ -223,11 +223,51 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print):
     return eased
 
 
-def ledge_touch(tiles):
-    """The cells beside a ledge cell: the ledge's own lip and the taper of its drop (ledge_ground) are made there, so they are part of the
-    ledge and no riser between ground FireRed puts on one level."""
+STAIRS = 0x2A      # CE-4: FireRed's rock stairs (a behavior): a rise between two levels, like a ledge, never levelled across
+
+
+def stairs_cells(fm):
+    """CE-4: the cells with FireRed's rock stairs behavior (0x2A)."""
+    behaviors = fm.get('behaviors')
+    if not behaviors:
+        return set()
+    w = len(fm['tiles'][0])
+    return {(i % w, i // w) for i, b in enumerate(behaviors) if b == STAIRS}
+
+
+# FireRed's one-way walls (MB_IMPASSABLE_*, lib.rs directional_block): the behaviours that block a step in each direction.
+BLOCKS_STEP = {(1, 0): (0x30, 0x34, 0x36), (-1, 0): (0x31, 0x35, 0x37), (0, -1): (0x32, 0x34, 0x35), (0, 1): (0x33, 0x36, 0x37)}
+
+
+def no_step_pairs(fm):
+    """MC-10: the pairs of side-by-side cells between which FireRed never lets a step be made (either cell's behaviour
+    blocks it, MB_IMPASSABLE_*: the edge of a rock terrace drawn as a wall): {frozenset({a, b})}. Two such cells may stand
+    on two levels with no step between them: the walk never crosses it, so the levelling never joins them."""
+    behaviors = fm.get('behaviors')
+    if not behaviors:
+        return set()
+    tiles = fm['tiles']
     H, W = len(tiles), len(tiles[0])
-    return {(x + dx, z + dz) for z in range(H) for x in range(W) if tiles[z][x] == 'L' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+    out = set()
+    for z in range(H):
+        for x in range(W):
+            for (dx, dz), mine in BLOCKS_STEP.items():
+                x2, z2 = x + dx, z + dz
+                if 0 <= x2 < W and 0 <= z2 < H and (behaviors[z * W + x] in mine or behaviors[z2 * W + x2] in BLOCKS_STEP[(-dx, -dz)]):
+                    out.add(frozenset(((x, z), (x2, z2))))
+    return out
+
+
+def ledge_touch(tiles, stairs=()):
+    """The cells beside a ledge cell: the ledge's own lip and the taper of its drop (ledge_ground) are made there, so they are part of the
+    ledge and no riser between ground FireRed puts on one level. CE-4: rock stairs (`stairs`, stairs_cells) count as a ledge: their
+    cells and the four neighbours of each are part of the rise."""
+    H, W = len(tiles), len(tiles[0])
+    near = {(x + dx, z + dz) for z in range(H) for x in range(W) if tiles[z][x] == 'L' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+    for x, z in stairs:
+        near.add((x, z))
+        near.update((x + dx, z + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+    return near
 
 
 def riser_pairs(fm, grid, res, cap=RISER_LIMIT):
@@ -236,15 +276,16 @@ def riser_pairs(fm, grid, res, cap=RISER_LIMIT):
     Returns [((x, z), (x2, z2), height difference)]; the import proof counts it per area and it must be 0."""
     tiles = fm['tiles']
     H, W = len(tiles), len(tiles[0])
-    touch = ledge_touch(tiles)
+    touch = ledge_touch(tiles, stairs_cells(fm))
     on = lambda x, z: tiles[z][x] not in 'XWL' and (x, z) not in touch
+    apart = no_step_pairs(fm)       # MC-10
     found = []
     for z in range(H):
         for x in range(W):
             if not on(x, z):
                 continue
             for x2, z2 in ((x + 1, z), (x, z + 1)):
-                if x2 < W and z2 < H and on(x2, z2):
+                if x2 < W and z2 < H and on(x2, z2) and frozenset(((x, z), (x2, z2))) not in apart:
                     d = abs(terrain.sample(res, grid, x, z) - terrain.sample(res, grid, x2, z2))
                     if d > cap + 0.005:
                         found.append(((x, z), (x2, z2), round(d, 3)))
@@ -275,10 +316,11 @@ def _level_once(fm, grid, res, cap, log, free=()):
     picture. Changes `grid` in place; returns the cells moved."""
     tiles = fm['tiles']
     H, W = len(tiles), len(tiles[0])
-    touch = ledge_touch(tiles)
+    touch = ledge_touch(tiles, stairs_cells(fm))
     on = lambda x, z: tiles[z][x] not in 'XWL' and (x, z) not in touch
+    apart = no_step_pairs(fm)       # MC-10
     pairs = [((x, z), n) for z in range(H) for x in range(W) if on(x, z)
-             for n in ((x + 1, z), (x, z + 1)) if n[0] < W and n[1] < H and on(*n)]
+             for n in ((x + 1, z), (x, z + 1)) if n[0] < W and n[1] < H and on(*n) and frozenset(((x, z), n)) not in apart]
     base = {(x, z): terrain.sample(res, grid, x, z) for z in range(H) for x in range(W) if on(x, z)}
     t = dict(base)
     sides = {c['direction'] for c in fm['connections']}      # only a border another map meets is held
@@ -737,6 +779,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     log(f'{mid}: {len(md_list)} model(s); ledge cells {n_ledges}, of them {flat} the model does not step at -> '
         f'{"FireRed" if firered else "the model"}\'s ground')
     reshaped = None     # the samples where the ground the game stands on differs from the model's own, bar one level
+    bent = False        # MC-10: a cave's floor levelled: its own triangles are bent to the new ground, never taken away
     map_offset = 0.0
     if firered:
         res, new = terrain.firered_ground(fm['tiles'], 0.0, 8)  # 8 per tile: steep terrace faces
@@ -762,7 +805,11 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         ledge_ground(fm, grid, res, log)
         level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
         diff = [[abs(a - b) > 0.004 for a, b in zip(ra, rb)] for ra, rb in zip(grid, level)]
-        if any(any(r) for r in diff):
+        if any(any(r) for r in diff) and cave:
+            # MC-10: a cave's levelled floor is the model's own floor bent to it (convert's `bend`): its triangles and its walls' feet
+            # follow the levelled ground vertex by vertex, so none is taken away and the game fills no hole.
+            bent = True
+        elif any(any(r) for r in diff):
             H_, W_ = len(diff), len(diff[0])
             reshaped = [[any(diff[jj][ii] for jj in range(max(0, j - 1), min(H_, j + 2)) for ii in range(max(0, i - 1), min(W_, i + 2)))
                          for i in range(W_)] for j in range(H_)]
@@ -918,13 +965,13 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         if firered:
             lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: (
                 terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz)) / s
-        elif md['offset'] or map_offset or reshaped is not None:
+        elif md['offset'] or map_offset or reshaped is not None or bent:
             lift = lambda x, z, o=md['offset'] + map_offset: o / s
         else:
             lift = None
-        # What stands on ground reshaped beyond one level moves with it (the ground itself is taken away there).
+        # What stands on ground reshaped beyond one level moves with it (the ground itself is taken away there, or bent: MC-10).
         thing_lift = None
-        if reshaped is not None:
+        if reshaped is not None or bent:
             thing_lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset: (
                 terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
         floor_keys = terrain.floor_face_keys(m) if md['cave'] else set()
@@ -961,7 +1008,9 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         seat_keys = {(p['group'], p['first']) for p in rec['wparts'] if world_fit.is_sign(p, md['cave'])}
         info = gf2glb.convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
                               flat=flat, seat=seat, seat_keys=seat_keys, soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
-                              thing_lift=thing_lift, is_ground=(lambda n, cave=md['cave']: terrain.is_ground(n, cave)) if thing_lift else None)
+                              thing_lift=thing_lift, bend=bent,
+                              is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
+                                         (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None)
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)

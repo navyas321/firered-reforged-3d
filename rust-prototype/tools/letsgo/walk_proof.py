@@ -74,7 +74,9 @@ def ways(fm, maps):
 
 
 def shortest(fm, start, goal):
+    import import_letsgo_field
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    apart = import_letsgo_field.no_step_pairs(fm)       # MC-10: the game never lets one step across a one-way wall
     prev = {start: None}
     queue = collections.deque([start])
     while queue:
@@ -83,6 +85,8 @@ def shortest(fm, start, goal):
             break
         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             n = (c[0] + dx, c[1] + dz)
+            if frozenset((c, n)) in apart:
+                continue
             if n not in prev and 0 <= n[0] < w and 0 <= n[1] < h and (n == goal or fm['tiles'][n[1]][n[0]] not in 'XW'):
                 prev[n] = c
                 queue.append(n)

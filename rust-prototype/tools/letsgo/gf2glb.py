@@ -507,8 +507,14 @@ def apply_shift(pos, comps, gi, shift, seat=None, seat_keys=None):
     return moved
 
 
+def bent_positions(pos, owner, dy, bent, thing_lift):
+    """MC-10: the vertices `pos` [(x, y, z)] moved: each by its part's `dy[owner[v]]`, and a vertex of a part in `bent` (a part made
+    only of floor and wall) further by thing_lift(x, z) where it stands, so a levelled floor is the model's own floor bent to it."""
+    return [(x, y + dy[owner[v]] + (thing_lift(x, z) if owner[v] in bent else 0.0), z) for v, (x, y, z) in enumerate(pos)]
+
+
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, seat=None, seat_keys=None, soft=None, leave_out=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=False):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -521,6 +527,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     thing_lift, is_ground: with both, an object that is not ground (a tree, a rock, a building: some material of it
     is not `is_ground(name)`) moves further by thing_lift(x, z) at its middle, where the ground itself was reshaped
     (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
+    bend: with thing_lift and is_ground, the parts made only of materials `is_ground` accepts (a cave's floor and walls) are bent
+    vertex by vertex by thing_lift, not dropped and not moved whole (MC-10: no hole for the game to fill where the floor is levelled).
     leave_out(material): True for a material that is not drawn at all (MC-5: a cave's rock-edge cards).
     soft(name): True for a material that is blended by its vertex alpha, not cut out (MC-5: a cave's light cards).
     root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates."""
@@ -578,6 +586,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     sz += pos[v][2]
                 sums[ci] = (sx, sz, len(comp))
             dy = {r: lift(sx / k, sz / k) for r, (sx, sz, k) in sums.items()}
+            bent = set()
             if thing_lift is not None and is_ground is not None:
                 solid = set()
                 for poly in mesh['polys']:
@@ -586,7 +595,11 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 for r in solid:
                     sx, sz, k = sums[r]
                     dy[r] += thing_lift(sx / k, sz / k)
-            pos = [(x, y + dy[owner[v]], z) for v, (x, y, z) in enumerate(pos)]
+                if bend:
+                    bent = set(range(len(comps))) - solid
+            # MC-10: with `bend`, a part made only of floor and wall (every material `is_ground` accepts) is not moved as one: each of its
+            # vertices moves by thing_lift where it stands, so the floor follows the levelled ground and its walls' feet follow the floor.
+            pos = bent_positions(pos, owner, dy, bent, thing_lift)
         nrm = []
         for v in cols.get(1, [(0, 1, 0)] * n):
             l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) or 1
