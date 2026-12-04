@@ -10,6 +10,48 @@ use std::collections::{HashMap, HashSet};
 /// FireRed's land slot odds (wild_encounter.c ChooseWildMonIndex_Land): 20/20/10/10/10/10/5/5/4/4/1/1.
 const SLOT_ENDS: [u32; 12] = [20, 40, 50, 60, 70, 80, 85, 90, 94, 98, 99, 100];
 
+/// Let's Go's own spawn numbers for one map (D-513): how many wild Pokemon it lets out at once and the most seconds one
+/// stays. Read from `assets/letsgo/spawns.json`, which Setup's Let's Go import writes on the player's PC
+/// (tools/letsgo/import_letsgo_spawns.py); a map without a rule keeps the numbers below.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpawnRule {
+    pub max_out: usize,
+    pub stay_secs: f32,
+}
+
+#[derive(serde::Deserialize)]
+struct RuleRow {
+    max_out: usize,
+    stay_secs: f32,
+}
+
+#[derive(serde::Deserialize)]
+struct RuleFile {
+    maps: HashMap<String, RuleRow>,
+}
+
+/// The rules of every map that has one.
+#[derive(Clone, Debug, Default)]
+pub struct SpawnRules(HashMap<String, SpawnRule>);
+
+impl SpawnRules {
+    /// Reads the importer's file. A row with a count or a stay of zero is no rule (nothing divides by it).
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let file: RuleFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let rows = file.maps.into_iter().filter(|(_, r)| r.max_out > 0 && r.stay_secs >= 1.0);
+        Ok(Self(rows.map(|(m, r)| (m, SpawnRule { max_out: r.max_out, stay_secs: r.stay_secs })).collect()))
+    }
+
+    /// The rules of the assets folder (`letsgo/spawns.json` in it); none when the file is missing or unreadable.
+    pub fn load(assets: &std::path::Path) -> Self {
+        std::fs::read_to_string(assets.join("letsgo").join("spawns.json")).ok().and_then(|t| Self::parse(&t).ok()).unwrap_or_default()
+    }
+
+    pub fn get(&self, map: &str) -> Option<SpawnRule> {
+        self.0.get(map).copied()
+    }
+}
+
 /// Tiles around the player in which roaming Pokémon live (Chebyshev distance).
 pub const ACTIVE_RADIUS: i32 = 12;
 /// Never more than this many out around the player, whatever the grass (BL-3220; 10 until D-460).
@@ -160,15 +202,35 @@ fn held(cells: usize, rate: u8) -> usize {
 
 /// How many one patch of eligible ground holds (D-460).
 pub fn patch_budget(size: usize, rate: u8) -> usize {
-    held(size, rate)
+    patch_budget_with(size, rate, None)
+}
+
+/// `cells` tiles of grass under Let's Go's count: as many as the map's count, never more than one for every
+/// [`CELLS_PER_MAX`] cells (and one in any grass).
+fn held_by(cells: usize, rule: SpawnRule) -> usize {
+    if cells == 0 {
+        return 0;
+    }
+    (cells / CELLS_PER_MAX).max(1).min(rule.max_out)
+}
+
+/// [`patch_budget`] where the map may have Let's Go's numbers.
+pub fn patch_budget_with(size: usize, rate: u8, rule: Option<SpawnRule>) -> usize {
+    rule.map_or_else(|| held(size, rate), |r| held_by(size, r))
 }
 
 /// How many wild Pokemon are out around the player: `patches` gives each patch's whole size and how many of its
 /// cells lie within the active area. The cells within the area are summed and held as one patch's are ([`held`]),
 /// never above [`MAX_OUT`].
 pub fn area_budget(patches: impl IntoIterator<Item = (usize, usize)>, rate: u8) -> usize {
+    area_budget_with(patches, rate, None)
+}
+
+/// [`area_budget`] where the map may have Let's Go's numbers: its count replaces [`MAX_OUT`] and the grass's own
+/// share of it (D-513).
+pub fn area_budget_with(patches: impl IntoIterator<Item = (usize, usize)>, rate: u8, rule: Option<SpawnRule>) -> usize {
     let cells: usize = patches.into_iter().map(|(_, within)| within).sum();
-    held(cells, rate).min(MAX_OUT)
+    rule.map_or_else(|| held(cells, rate).min(MAX_OUT), |r| held_by(cells, r))
 }
 
 fn chebyshev(a: Cell, b: Cell) -> i32 {
@@ -325,6 +387,8 @@ pub struct RoamCtx<'a> {
     pub repel_lead_level: Option<u8>,
     /// The step path's rate modifiers as a factor on the refill interval (1.0 = none).
     pub rate_factor: f32,
+    /// Let's Go's own numbers for this map, where it has them (D-513).
+    pub spawn: Option<SpawnRule>,
     /// How a kind gets around (walk / hop at a speed, or static).
     pub movement_of: &'a dyn Fn(&str) -> Movement,
     /// Tiles taken by moving NPCs (the static ones are already not walkable).
@@ -447,12 +511,40 @@ impl RoamState {
             self.first_fill(ctx, &mut events);
             self.refill -= dt;
             if self.refill <= 0. {
-                let rate = Self::rate(ctx);
-                self.refill = refill_interval(rate, ctx.rate_factor);
-                self.spawn(ctx, None, &mut events);
+                if ctx.spawn.is_some() && self.in_active_area(ctx) >= self.budget(ctx) && self.retire_oldest(ctx) {
+                    // Let's Go keeps its count by sending the oldest away when it spawns another: the new one
+                    // follows as the old one has left.
+                    self.refill = LEAVE + 0.05;
+                } else {
+                    self.refill = match ctx.spawn {
+                        Some(r) => (r.stay_secs / r.max_out as f32).max(1.) * ctx.rate_factor,
+                        None => refill_interval(Self::rate(ctx), ctx.rate_factor),
+                    };
+                    self.spawn(ctx, None, &mut events);
+                }
             }
         }
         events
+    }
+
+    /// The oldest roaming Pokemon in the active area that is neither coming nor going nor touched starts to leave.
+    fn retire_oldest(&mut self, ctx: &RoamCtx) -> bool {
+        let contact = self.contact;
+        let oldest = self
+            .roamers
+            .iter_mut()
+            .filter(|r| {
+                chebyshev(r.cell, ctx.player_cell) <= ACTIVE_RADIUS && !matches!(r.phase, Phase::Leaving | Phase::Emerging) && contact != Some(r.id)
+            })
+            .max_by(|a, b| a.age.total_cmp(&b.age));
+        match oldest {
+            Some(r) => {
+                r.phase = Phase::Leaving;
+                r.timer = 0.;
+                true
+            }
+            None => false,
+        }
     }
 
     fn occupied(&self, c: Cell, except: u32) -> bool {
@@ -678,7 +770,7 @@ impl RoamState {
                 within[p] += 1;
             }
         }
-        area_budget(self.grounds.sizes.iter().copied().zip(within), Self::rate(ctx))
+        area_budget_with(self.grounds.sizes.iter().copied().zip(within), Self::rate(ctx), ctx.spawn)
     }
 
     fn in_active_area(&self, ctx: &RoamCtx) -> usize {
@@ -705,10 +797,13 @@ impl RoamState {
         near.sort_unstable();
         let rate = Self::rate(ctx);
         let new_cells = near.iter().map(|p| (self.grounds.sizes[*p], within[p]));
-        let mut want = area_budget(new_cells, rate).div_ceil(2);
+        // Let's Go fills the count; without its numbers half of it at once, as before.
+        let whole = area_budget_with(new_cells, rate, ctx.spawn);
+        let mut want = if ctx.spawn.is_some() { whole } else { whole.div_ceil(2) };
         for p in &near {
             self.filled.insert(*p);
         }
+        let first_new = self.next_id;
         // One spawn per turn over the new patches, so a large patch cannot take everything.
         while want > 0 {
             let before = self.roamers.len();
@@ -720,6 +815,14 @@ impl RoamState {
             }
             if self.roamers.len() == before {
                 break;
+            }
+        }
+        // Let's Go's count builds up over time, one arrival after another: the ones that came at once leave one after
+        // another too, a refill interval apart, not all at the end of one stay (a whole count gone together).
+        if let Some(rule) = ctx.spawn {
+            let interval = (rule.stay_secs / rule.max_out as f32).max(1.);
+            for (k, r) in self.roamers.iter_mut().filter(|r| r.id >= first_new).enumerate() {
+                r.age = (k as f32 * interval).min(rule.stay_secs * 0.9);
             }
         }
     }
@@ -745,7 +848,7 @@ impl RoamState {
                     && !held_off
                     && !(ctx.blocked)(c)
                     && c != ctx.player_cell
-                    && self.in_patch(p) < patch_budget(self.grounds.sizes[p], Self::rate(ctx))
+                    && self.in_patch(p) < patch_budget_with(self.grounds.sizes[p], Self::rate(ctx), ctx.spawn)
                 {
                     candidates.push(c);
                 }
@@ -771,7 +874,10 @@ impl RoamState {
         }
         let id = self.next_id;
         self.next_id += 1;
-        let lifetime = self.rng.range(LIFETIME.0, LIFETIME.1);
+        let lifetime = match ctx.spawn {
+            Some(r) => r.stay_secs,
+            None => self.rng.range(LIFETIME.0, LIFETIME.1),
+        };
         let movement = (ctx.movement_of)(&species);
         self.roamers.push(Roamer {
             id,
@@ -886,6 +992,7 @@ mod tests {
                 can_battle: true,
                 repel_lead_level: None,
                 rate_factor: 1.,
+                spawn: None,
                 movement_of: movement,
                 blocked,
                 ready: &|_| true,
@@ -1037,6 +1144,7 @@ mod tests {
             can_battle,
             repel_lead_level: None,
             rate_factor: 1.,
+            spawn: None,
             movement_of: &walk,
             blocked: &nobody,
             ready: &|_| true,
@@ -1112,6 +1220,7 @@ mod tests {
             can_battle: true,
             repel_lead_level: None,
             rate_factor: 1.,
+            spawn: None,
             movement_of: &|_: &str| Movement::Static,
             blocked: &nobody,
             ready: &|_| true,
@@ -1160,6 +1269,7 @@ mod tests {
             can_battle: false,
             repel_lead_level: None,
             rate_factor: 1.,
+            spawn: None,
             movement_of: &walk,
             blocked: &nobody,
             ready: &|_| true,
@@ -1229,6 +1339,7 @@ mod tests {
             can_battle: false, // no spawns: only the placed Pokémon
             repel_lead_level: None,
             rate_factor: 1.,
+            spawn: None,
             movement_of: &walk,
             blocked: &nobody,
             ready: &|_| true,
@@ -1796,5 +1907,71 @@ mod tests {
             g.holds.len(),
             &sizes[..sizes.len().min(12)]
         );
+    }
+
+    // D-513, the real path: the importer's file in an assets folder -> the loader -> the rules the game gives each tick
+    // -> Viridian Forest's big patch. The numbers here are the file's (made up for the test, above the old ceiling of 16).
+    fn forest_with_file(max_out: usize, stay: f32) -> (World, SpawnRules) {
+        let dir = std::env::temp_dir().join(format!("fr3d-spawns-test-{}-{max_out}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let text = format!(r#"{{"source": "t", "maps": {{"viridian_forest": {{"zone": "z", "max_out": {max_out}, "stay_secs": {stay}}}, "route1": {{"zone": "r", "max_out": 0, "stay_secs": 0}}}}}}"#);
+        std::fs::write(dir.join("letsgo").join("spawns.json"), text).unwrap();
+        let rules = SpawnRules::load(&dir);
+        std::fs::remove_file(dir.join("letsgo").join("spawns.json")).unwrap();
+        (world(), rules)
+    }
+
+    #[test]
+    fn viridian_forest_shows_the_files_count_out_at_once_and_keeps_it() {
+        let (_, rules) = forest_with_file(22, 60.);
+        assert_eq!(rules.get("viridian_forest"), Some(SpawnRule { max_out: 22, stay_secs: 60. }));
+        assert_eq!(rules.get("route1"), None, "a row of zeros is no rule");
+        assert_eq!(rules.get("route2"), None);
+        let f = Fixture::new();
+        let map = f.world.map("viridian_forest");
+        let player = stand(map);
+        let mut ctx = f.ctx("viridian_forest", player, &walk, &nobody);
+        ctx.spawn = rules.get("viridian_forest");
+        let mut st = RoamState::new(5);
+        let mut peak = 0;
+        for _ in 0..60 * 20 {
+            for e in st.tick(DT, &ctx) {
+                if let RoamEvent::Contact(id) = e {
+                    st.battle_finished(id);
+                }
+            }
+            peak = peak.max(st.in_active_area(&ctx));
+        }
+        assert_eq!(peak, 22, "the file's count is out at once in the big patch (the old ceiling was {MAX_OUT})");
+        // Over five stays: the count is kept (the oldest is sent away for each new one) and none outlives its stay.
+        let (mut sum, mut seen) = (0usize, 0usize);
+        for t in 0..60 * 300 {
+            for e in st.tick(DT, &ctx) {
+                if let RoamEvent::Contact(id) = e {
+                    st.battle_finished(id);
+                }
+            }
+            if t > 60 * 30 {
+                sum += st.roamers.iter().filter(|r| chebyshev(r.cell, player) <= ACTIVE_RADIUS && r.phase != Phase::Leaving).count();
+                seen += 1;
+            }
+            assert!(st.roamers.iter().all(|r| r.age <= 60. + LEAVE + 0.1), "one stayed past the file's seconds");
+        }
+        // Ones wander out of the area and are replaced one by one, so the count dips; on average it stays close to the file's.
+        let mean = sum as f32 / seen as f32;
+        assert!(mean >= 19., "the count is not kept: it averaged {mean}");
+    }
+
+    #[test]
+    fn a_map_without_a_rule_keeps_todays_numbers() {
+        let f = Fixture::new();
+        let map = f.world.map("route1");
+        let player = stand(map);
+        let ctx = f.ctx("route1", player, &walk, &nobody);
+        assert!(ctx.spawn.is_none());
+        assert_eq!(area_budget_with([(60, 60)], 21, None), 7);
+        assert_eq!(patch_budget_with(30, 21, None), patch_budget(30, 21));
+        assert_eq!(area_budget_with([(60, 60)], 21, Some(SpawnRule { max_out: 10, stay_secs: 150. })), 10);
+        assert_eq!(area_budget_with([(9, 9)], 21, Some(SpawnRule { max_out: 10, stay_secs: 150. })), 3, "never one for fewer than three cells");
     }
 }

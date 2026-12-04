@@ -505,8 +505,10 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
                 say(team, pages);
             }
         }
-        (Mode::Teach(mv, c), Press::Up) if team.teaching.is_some() => team.mode = Mode::Teach(mv, step(c, 4, true)),
-        (Mode::Teach(mv, c), Press::Down) if team.teaching.is_some() => team.mode = Mode::Teach(mv, step(c, 4, false)),
+        (Mode::Teach(mv, c), Press::Up) if team.teaching.is_some() => team.mode = Mode::Teach(mv, step(c, 5, true)),
+        (Mode::Teach(mv, c), Press::Down) if team.teaching.is_some() => team.mode = Mode::Teach(mv, step(c, 5, false)),
+        // The NEW card (the fifth) is "do not learn": A on it is B.
+        (Mode::Teach(_, 4), Press::Confirm) if team.teaching.is_some() => team.mode = Mode::TeachStop(true),
         (Mode::Teach(_, c), Press::Confirm) if team.teaching.is_some() => {
             let Some((slot, _, _)) = team.teaching else { return Then::Stay };
             let Some(old) = state.party.get(slot).map(|m| m.moves[c]).filter(|m| *m != 0) else { return Then::Stay };
@@ -521,8 +523,9 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
             }
         }
         (Mode::Teach(..), Press::Back | Press::Close) if team.teaching.is_some() => team.mode = Mode::TeachStop(true),
-        (Mode::Teach(mv, c), Press::Up) => team.mode = Mode::Teach(mv, step(c, 4, true)),
-        (Mode::Teach(mv, c), Press::Down) => team.mode = Mode::Teach(mv, step(c, 4, false)),
+        (Mode::Teach(mv, c), Press::Up) => team.mode = Mode::Teach(mv, step(c, 5, true)),
+        (Mode::Teach(mv, c), Press::Down) => team.mode = Mode::Teach(mv, step(c, 5, false)),
+        (Mode::Teach(_, 4), Press::Confirm) => forget(team, state, data, runnable, None),
         (Mode::Teach(..), Press::Confirm) => {
             let Mode::Teach(_, c) = team.mode else { return Then::Stay };
             forget(team, state, data, runnable, Some(c));

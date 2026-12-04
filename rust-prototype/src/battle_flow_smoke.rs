@@ -229,6 +229,7 @@ pub(super) struct BattleFlowSmoke {
     timed_case: Option<usize>,
     case_began: u32,
     stage_frames: u32,
+    said_at: u64,
     /// The failed catch or run has shown its line; now leave by running.
     then_run: bool,
     shots: Vec<String>,
@@ -662,6 +663,11 @@ pub(super) fn drive(
             }
         }
     }
+    // Where the run stands every ten seconds or so, so a run that stops names the step it stood at (the errors log).
+    if sm.frames % 600 == 0 || sm.frames == 1 || sm.frames == 30 || sm.frames % 10 == 0 && clocks.0.elapsed_secs() as u64 / 10 != sm.said_at {
+        sm.said_at = clocks.0.elapsed_secs() as u64 / 10;
+        eprintln!("[battle-flow] {:.1}s frame {} stage {:?} case {} battle active {} waiting for a button {} last line {:?}", clocks.0.elapsed_secs(), sm.frames, sm.stage, tag, battle.active, director.waiting_for_button(), director.player.shown.last());
+    }
     match sm.stage {
         Stage::Starter => {
             if session.state.party.is_empty() {
@@ -775,6 +781,15 @@ pub(super) fn drive(
                             // The chooser shows the badges: the second one poisoned, the third fainted (BL-3224).
                             if let Some(m) = state.party.get_mut(1) {
                                 m.status = 1 << 3;
+                            }
+                            // A full team of six (the switch screen's six equal cards, the buttons for the ones that can be sent in).
+                            while state.party.len() < 6 {
+                                match firered_native_prototype::encounter::create_land_mon(data, state, "RATTATA", 3) {
+                                    Ok(m) => {
+                                        let _ = state.give_mon(data, m);
+                                    }
+                                    Err(_) => break,
+                                }
                             }
                         }
                     }
@@ -1252,9 +1267,10 @@ pub(super) fn drive(
             if case == Case::Status && sm.sub >= 1 {
                 shot(&mut c, sm, format!("{tag}-badge"));
             }
-            // "Forget which move?" (BL-2967), one key every ten frames.
+            // "Forget which move?" (BL-2967), one key every ten frames. The question is the first line of the text; the focused
+            // card's detail and the NEW card's follow it (0.16.1), so the question is looked for in any line.
             if !battle.learn.is_empty() {
-                if log.iter().any(|l| l.0.lines().last().is_some_and(|line| line.starts_with("Forget which move for "))) {
+                if log.iter().any(|l| l.0.lines().any(|line| line.starts_with("Forget which move for "))) {
                     sm.forget_asked = true;
                 }
                 shot(&mut c, sm, format!("{tag}-forget"));

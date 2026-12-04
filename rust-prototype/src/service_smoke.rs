@@ -229,7 +229,10 @@ pub(super) fn drive(
                 return;
             }
             session.state.respawn = 1;
-            s.place("viridian_center", Cell(7, 4), Some(Cell(0, -1)));
+            // `--service-smoke-map <map>` stands the run at another Center's counter (the nurse is at (7, 2) in Viridian's and Pewter's).
+            let args: Vec<String> = std::env::args().collect();
+            let center = args.iter().position(|a| a == "--service-smoke-map").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| "viridian_center".into());
+            s.place(&center, Cell(7, 4), Some(Cell(0, -1)));
             // A team of three, each caught in another ball: POKe BALL, GREAT BALL, ULTRA BALL (item numbers 4, 3, 2).
             let first = session.state.party[0].clone();
             session.state.party.truncate(1);

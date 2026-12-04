@@ -263,7 +263,25 @@ pub(super) fn switch_targets(screen: &Screen, session: &super::persistence::Sess
         .map(|(i, _)| i)
         .collect()
 }
+/// The team slots that have a direct controller button in the chooser, in list order (the nth gets `SEND_BUTTONS[n]`): the
+/// Pokemon that can be sent in (not in battle, not fainted, not an egg), or for an item's target every slot. A slot that cannot
+/// be sent in has no button, and the buttons go to the ones that can, so none is left over while a Pokemon waits for one.
+pub(super) fn direct_slots(screen: &Screen, session: &super::persistence::Session, item: bool) -> Vec<usize> {
+    (0..session.state.party.len()).filter(|&slot| item || screen.sendable(slot, session)).collect()
+}
 impl Screen {
+    /// Whether the player's Pokemon in this team slot is in the battle now (both of a double battle's).
+    pub(super) fn is_out(&self, slot: usize) -> bool {
+        if self.battle.double {
+            self.battle.battlers().any(|b| firered_native_prototype::battle::side_of(b) == 0 && self.battle.party_active[b] == slot)
+        } else {
+            slot == self.party_slot
+        }
+    }
+    /// Whether the chooser can send this slot in: there, not in battle, not fainted, able to battle (an egg is not).
+    pub(super) fn sendable(&self, slot: usize, session: &super::persistence::Session) -> bool {
+        session.state.party.get(slot).is_some_and(|m| m.hp > 0 && !self.is_out(slot) && firered_native_prototype::battle::Mon::from_pokemon(&self.data, &session.data, m).is_ok())
+    }
     /// The pictures the foe's trainer is drawn from, in order: the person the battle is with, then the trainer's own picture.
     pub fn foe_specs(&self) -> Vec<&str> {
         [self.trainer_graphics.as_deref(), self.trainer_pic.as_deref()].into_iter().flatten().collect()
@@ -1220,10 +1238,9 @@ pub(super) struct ActionRow;
 fn battle_button(row: &mut ChildSpawnerCommands, action: Action, label: &str) {
     battle_button_high(row, action, label, super::ui_tokens::BATTLE_BUTTON_HEIGHT);
 }
-/// The height of a button in the team chooser's column, the gap between them, and the lead's, which stands as high as the five.
+/// The height of a card in the team chooser and the gap between them: all six alike.
 const SLOT_H: f32 = 44.;
 const SLOT_GAP: f32 = 8.;
-const LEAD_H: f32 = 5. * SLOT_H + 4. * SLOT_GAP;
 fn battle_button_high(row: &mut ChildSpawnerCommands, action: Action, label: &str, height: f32) {
     use super::ui_tokens as t;
     row.spawn((
@@ -1330,15 +1347,16 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
             }
         });
         // The team chooser (D-42): one button per slot, in two rows of three.
-        // FireRed's party menu (BL-3266): the lead large on the left, the other five in a column on the right.
+        // Six equal cards, two columns of three, as the arrows step them (`SLOT_SHAPE`, across then down): slots 0, 2, 4 on the left
+        // and 1, 3, 5 on the right. A slot with no Pokemon is an empty card of the same size, so the grid stays even.
         panel.spawn((SlotRow, Node { display: Display::None, column_gap: px(SLOT_GAP), ..default() })).with_children(|row| {
-            row.spawn(Node { flex_grow: 1., flex_basis: px(0), min_width: px(0), flex_direction: FlexDirection::Column, ..default() })
-                .with_children(|lead| battle_button_high(lead, Action::Slot(0), "", LEAD_H));
-            row.spawn(Node { flex_grow: 1., flex_basis: px(0), min_width: px(0), flex_direction: FlexDirection::Column, row_gap: px(SLOT_GAP), ..default() }).with_children(|column| {
-                for slot in 1..6 {
-                    battle_button_high(column, Action::Slot(slot), "", SLOT_H);
-                }
-            });
+            for first in 0..2 {
+                row.spawn(Node { flex_grow: 1., flex_basis: px(0), min_width: px(0), flex_direction: FlexDirection::Column, row_gap: px(SLOT_GAP), ..default() }).with_children(|column| {
+                    for slot in (first..6).step_by(2) {
+                        battle_button_high(column, Action::Slot(slot), "", SLOT_H);
+                    }
+                });
+            }
         });
         // The BAG (0.10.0 S-7): one page of its list, then BACK.
         panel.spawn((BagRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
@@ -1458,6 +1476,10 @@ pub(super) fn controls(
         const DIGITS: [KeyCode; 6] =
             [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
         let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
+        // A controller's direct button names the nth Pokemon the chooser has a button for.
+        if let Some(n) = super::gamepad::SEND_JUMP.iter().position(|k| keys.just_pressed(*k)) {
+            chosen = direct_slots(&screen, &session, team.item.is_some()).get(n).copied();
+        }
         // The stats are shown until the next press (BL-3266): that press only closes them.
         if screen.summary_of.is_some() && !keys.pressed(KeyCode::KeyI) && keys.get_just_pressed().next().is_some() {
             screen.summary_of = None;
@@ -1600,6 +1622,7 @@ fn battle_key(keys: &ButtonInput<KeyCode>, screen: &Screen) -> Option<Action> {
 /// against a wild Pokémon, the team in a world battle, and Restart and Return only in the rival's own
 /// battle. A button without it is not drawn at all (0.6.1: no "-" pills).
 pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, integrated: bool, party: usize, mega: bool) -> bool {
+    let _ = party;
     match action {
         Action::Move(slot) => slot < own_moves,
         // CT-5: a ball may be thrown at a trainer's Pokemon too, as FireRed's BAG lets it (the battle says why it is no use: "The TRAINER
@@ -1610,8 +1633,8 @@ pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, int
         Action::Mega => mega,
         Action::Team => integrated,
         Action::Reset | Action::Close => !integrated,
-        // The chooser has a button for each Pokémon in the team, and no empty ones.
-        Action::Slot(slot) => slot < party,
+        // The chooser always has its six cards; the ones with no Pokémon are drawn empty, so the grid stays even.
+        Action::Slot(slot) => slot < 6,
         Action::Forget(_) => true,
         Action::UseNext(_) => integrated,
         Action::Bag | Action::BagItem(_) | Action::BagBack => integrated,
@@ -1957,7 +1980,7 @@ pub(super) fn draw(
             // A world battle returns by itself and cannot restart: no Return or Restart button.
             let shown = match action {
                 Action::Close | Action::Reset => false,
-                Action::Slot(slot) => up && *slot < party,
+                Action::Slot(_) => up,
                 Action::Forget(_) => up && (learning.is_some() || moving.is_some()),
                 Action::UseNext(_) => up && asking.is_some(),
                 Action::BagItem(i) => up && bagging.is_some() && bag_start + *i < bag_list.len(),
@@ -2001,7 +2024,8 @@ pub(super) fn draw(
                 }
             }
             if let (Action::Forget(choice), Some(ask)) = (action, &learning) {
-                let c = if *choice == ask.cursor { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
+                let (plain, picked) = if *choice == 4 { (super::ui_tokens::BATTLE_BUTTON_NEW, super::ui_tokens::BATTLE_BUTTON_NEW_PICKED) } else { (super::ui_tokens::BATTLE_BUTTON, super::ui_tokens::BATTLE_BUTTON_PICKED) };
+                let c = if *choice == ask.cursor { picked } else { plain };
                 if bg.0 != c {
                     bg.0 = c;
                 }
@@ -2123,7 +2147,16 @@ pub(super) fn draw(
     // which cannot be undone, is made; FireRed's own question names it too, "Delete a move to make room for MOVE?").
     let forget = learning.as_ref().map(|ask| {
         let help = if ui { format!("{} + {}: Choose   or a move's own button twice", LEARN_SHAPE.keys(true), n(Gb::South)) } else { format!("1-5, or {} + Space: Choose", LEARN_SHAPE.keys(false)) };
-        format!("{}   {help}", forget_question(&firered_native_prototype::learn::move_label(&session.data, ask.move_id)))
+        let mut text = format!("{}   {help}", forget_question(&firered_native_prototype::learn::move_label(&session.data, ask.move_id)));
+        // The focused card's POWER, ACCURACY and line, and the move being learned (the NEW card) beside it.
+        if let Some(m) = session.state.party.get(ask.slot) {
+            for (i, card) in super::pokemon_screen::forget_cards(&session.data, m, ask.move_id).iter().enumerate() {
+                if i == ask.cursor || card.new {
+                    text.push_str(&format!("\n{}", card.detail));
+                }
+            }
+        }
+        text
     });
     let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(&session.data, w), "", "");
     let restoring = moving.as_ref().map(|m| {
@@ -2280,19 +2313,26 @@ pub(super) fn draw(
                 // A status or a faint is the badge beside the row's words (below), not a word.
                 let health = format!("HP {}/{}", m.hp, m.stats[0]);
                 // The one in battle and fainted ones cannot be picked (an item can go to any of them).
-                if picking.as_ref().is_some_and(|t| t.item.is_some()) {
+                let item = picking.as_ref().is_some_and(|t| t.item.is_some());
+                if item {
                     if picking.as_ref().is_some_and(|t| t.cursor == slot) {
                         c = super::ui_tokens::ON_ACCENT;
                     }
-                } else if m.hp == 0 || slot == screen.party_slot {
+                } else if m.hp == 0 || screen.is_out(slot) {
                     c = grey;
                 } else if picking.as_ref().is_some_and(|t| t.cursor == slot) {
                     c = super::ui_tokens::ON_ACCENT;
                 }
                 // On a controller each Pokémon has its own direct button (CB-3).
                 // LT is the stats button (held with a Pokemon's button), so the fifth has no direct button of its own.
-                let key = if ui { super::gamepad::CHOICE_BUTTONS.get(slot).filter(|b| **b != super::gamepad::STATS_BUTTON).map(|b| n(*b).to_string()).unwrap_or_default() } else { (slot + 1).to_string() };
-                (key, format!("{}  Lv {}  {health}", party_name(&session, slot), m.level))
+                // The Pokemon in battle has no button (it is marked, not offered); the others take X, Y, LB, RB, RT in list order.
+                let key = if ui {
+                    direct_slots(&screen, &session, item).iter().position(|s| *s == slot).and_then(|i| super::gamepad::SEND_BUTTONS.get(i)).map(|b| n(*b).to_string()).unwrap_or_default()
+                } else {
+                    (slot + 1).to_string()
+                };
+                let mark = if !item && screen.is_out(slot) { "IN BATTLE  " } else { "" };
+                (key, format!("{mark}{}  Lv {}  {health}", party_name(&session, slot), m.level))
             }
             Action::UseNext(yes) => {
                 if asking.as_ref().is_some_and(|u| u.cursor == usize::from(!yes)) {
@@ -2325,13 +2365,10 @@ pub(super) fn draw(
                 if learning.as_ref().is_some_and(|a| a.cursor == choice) {
                     c = super::ui_tokens::ON_ACCENT;
                 }
-                let words = match (&learning, choice) {
-                    (Some(_), 4) => CHOICES[5].to_string(),
-                    (Some(ask), _) => session.state.party.get(ask.slot).map_or_else(String::new, |m| {
-                        let id = m.moves[choice];
-                        if id == 0 { "-".into() } else { firered_native_prototype::learn::move_label(&session.data, id) }
-                    }),
-                    (None, _) => String::new(),
+                // The four known moves and the NEW one, each with its type and PP (`forget_cards`, shared with the team screen).
+                let words = match &learning {
+                    Some(ask) => session.state.party.get(ask.slot).and_then(|m| super::pokemon_screen::forget_cards(&session.data, m, ask.move_id).get(choice).map(|c| c.words())).unwrap_or_default(),
+                    None => String::new(),
                 };
                 // On a controller: X, Y, LB, RB highlight a move; B is "Do not learn" (CB-4).
                 let key = if words.is_empty() || words == "-" {
@@ -3101,6 +3138,58 @@ mod tests {
         }
     }
 
+    /// The switch screen's direct buttons (the owner's 0.15.0 photo: CHARMELEON in battle carried X, and MANKEY had none): the Pokemon in
+    /// battle has no button, and X, Y, LB, RB, RT go to the ones that can be sent in, in list order, with a fainted slot skipped.
+    /// Starts at the controller's button, through the context's own mapping, and ends at the Pokemon the press sends in.
+    #[test]
+    fn every_pokemon_that_can_be_sent_in_has_a_button_and_the_one_in_battle_has_none() {
+        use super::super::gamepad::{button_keys, Ctx, SEND_BUTTONS};
+        let mut s = session(Some(0));
+        let twin = s.state.party[0].clone();
+        s.state.party.extend(std::iter::repeat(twin).take(5));
+        for (fainted, want) in [(None, [1, 2, 3, 4, 5]), (Some(2), [1, 3, 4, 5, usize::MAX])] {
+            s.state.party.iter_mut().for_each(|m| m.hp = 20);
+            if let Some(f) = fainted {
+                s.state.party[f].hp = 0;
+            }
+            let mut screen = super::Screen::new(true);
+            screen.integrated = true;
+            screen.battle = firered_native_prototype::battle::Battle::new(&screen.data, 5);
+            screen.battle.begin().unwrap();
+            screen.act(Action::Team, &mut s);
+            let direct = super::direct_slots(&screen, &s, false);
+            assert!(!direct.contains(&0), "the Pokemon in battle has no button");
+            for (i, button) in SEND_BUTTONS.iter().enumerate() {
+                let pressed = button_keys(Ctx::BattleSend, *button);
+                let n = super::super::gamepad::SEND_JUMP.iter().position(|k| *k == pressed[0]).unwrap();
+                assert_eq!(direct.get(n).copied().unwrap_or(usize::MAX), want[i], "button {i}, fainted {fainted:?}");
+            }
+        }
+    }
+
+    /// The owner's 0.15.0 photo of the level-up move screen ("still doesn't show the move being learned"): a level-up into a fifth move
+    /// asks, and the question's five cards are the four known moves and the NEW one, each with its type and PP, the NEW one marked,
+    /// with the power, accuracy and line of the focused card and of the new move. Starts at the level-up's own steps.
+    #[test]
+    fn a_level_up_into_a_fifth_move_shows_the_new_move_as_a_marked_card_with_its_info() {
+        use firered_native_prototype::learn::Step;
+        let mut s = session(Some(0));
+        let id = |k: &str| s.data.ids[k];
+        let (known, new) = ([id("MOVE_TACKLE"), id("MOVE_GROWL"), id("MOVE_LEECH_SEED"), id("MOVE_VINE_WHIP")], id("MOVE_WING_ATTACK"));
+        s.state.party[0].moves = known;
+        let mut asks = std::collections::VecDeque::new();
+        let name = super::party_name(&s, 0);
+        super::learn_lines(&s.data, 0, &name, &[Step::Ask { move_id: new }], &mut asks);
+        let ask = asks.front().expect("the level-up asks");
+        let cards = super::super::pokemon_screen::forget_cards(&s.data, &s.state.party[0], ask.move_id);
+        assert_eq!(cards.len(), 5, "four known moves and the new one");
+        assert!(cards[4].new && cards[..4].iter().all(|c| !c.new));
+        assert!(cards[4].name.starts_with("NEW") && cards[4].name.contains("WING ATTACK"), "{:?}", cards[4]);
+        assert!(cards[4].count.contains("FLYING") && cards[4].count.contains("PP 35"), "{:?}", cards[4]);
+        assert!(cards[4].detail.contains("POWER 60") && cards[4].detail.contains("ACCURACY 100"), "{:?}", cards[4]);
+        assert!(cards[..4].iter().all(|c| c.count.contains("PP ") && c.detail.contains("POWER")), "every card has its PP and info");
+    }
+
     /// BL-3113 (D-296 RB-1, RB-2): the "Rival battle" opens with the player's own starter against the lab rival FireRed
     /// pairs with it, and its first line names both; RESTART builds the same pairing; nothing in the save changes.
     #[test]
@@ -3181,8 +3270,8 @@ mod tests {
         let rival = |a| button_exists(a, 2, false, false, 1, false);
         assert!(rival(Action::Reset) && rival(Action::Close));
         assert!(!rival(Action::Catch) && !rival(Action::Run) && !rival(Action::Team));
-        // The chooser has one button for each Pokémon in the team; the learning prompt always its five.
-        assert!(wild(Action::Slot(2)) && !wild(Action::Slot(3)) && trainer(Action::Slot(5)));
+        // The chooser always has six cards (the empty ones are drawn empty); the learning prompt always its five.
+        assert!(wild(Action::Slot(2)) && wild(Action::Slot(5)) && !wild(Action::Slot(6)) && trainer(Action::Slot(5)));
         assert!(wild(Action::Forget(4)));
     }
 
