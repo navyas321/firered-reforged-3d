@@ -36,8 +36,8 @@ def test_the_table_has_every_model_placed():
         assert len(r['root']) == 2 and r['how'] and len(r['band']) == 4, r
         assert r['how'] in ('released', 'registration') or r['how'].startswith('chain from '), r
     # Ten areas: Pallet Town to Route 4, Mt. Moon's three floors each a map; Cerulean City (CE-1) the thirteenth map, Route 24 and Route 25 the fourteenth and fifteenth;
-    # Diglett's Cave's north entrance and B1F (V-4) the sixteenth and seventeenth (its south entrance stays on its stand-in).
-    assert len({r['map'] for r in t['models']}) == 17
+    # Diglett's Cave's three floors (V-4, and the south entrance's own piece) the sixteenth to eighteenth.
+    assert len({r['map'] for r in t['models']}) == 18
 
 
 def test_compare_is_within_a_quarter_cell():
