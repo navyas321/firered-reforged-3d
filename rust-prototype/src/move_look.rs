@@ -24,7 +24,7 @@
 use super::move_kit::{self, Kit, Materials};
 use super::*;
 use super::{battle_director, battle_screen, battle_stage, models};
-use firered_native_prototype::move_looks::{self, Emitter, Part, Piece, Place, Plane, Shape, Side};
+use firered_native_prototype::move_looks::{self, Aim, Emitter, Part, Piece, Place, Plane, Shape, Side};
 use std::collections::HashMap;
 
 /// The frame's height as a part of the distance from the battle's camera (2 tan of half its 42 degrees), and the floor of a part's
@@ -288,7 +288,7 @@ pub(super) fn body_offsets(row: &move_looks::Row, at_self: bool, user: Vec3, tar
 
 /// Makes every piece of a row as an entity (hidden, wearing the clear material, until it is drawn): a mesh part and its copies,
 /// an emitter's particles. No material is made. Returns how many.
-pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, clear: &Handle<StandardMaterial>, parts: &[Piece]) -> usize {
+pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, clear: &Handle<StandardMaterial>, parts: &[Piece], dense_on: bool) -> usize {
     let mut made = 0;
     for (i, piece) in parts.iter().enumerate() {
         let (count, mesh) = match piece {
@@ -304,7 +304,7 @@ pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, clear: &Handle<StandardM
                 (m.count.max(1), mesh)
             }
             Piece::Emitter(e) => {
-                if e.dense && move_kit::dense_or_own(e) == move_kit::Emitting::Dense {
+                if move_kit::dense_or_own(e, dense_on) == move_kit::Emitting::Dense {
                     continue;
                 }
                 (e.count, kit.quad.clone())
@@ -341,6 +341,76 @@ pub(super) struct DrawLocal {
     last: [f32; 4],
     seen: std::collections::HashSet<(String, bool)>,
     off: Option<bool>,
+    /// The library's emitters of the look being drawn (DENSE PARTICLES on): one a `dense` emitter piece, made when its time comes.
+    dense: Vec<DenseLive>,
+}
+
+/// One library emitter a look has made: hung on a free anchor that follows the piece's path.
+struct DenseLive {
+    piece: usize,
+    anchor: Entity,
+    emitter: Entity,
+    /// Its time is over: its spawner was stopped and its particles finish on their own (dense::end_dense).
+    ended: bool,
+}
+
+/// The anchor a library emitter hangs on while its piece is alive: it moves along the piece's path, the emitter is its child.
+#[derive(Component)]
+pub(super) struct LookDense;
+
+/// What a `dense` emitter piece asks of the library: the kit's own numbers (count over its time, life, speed, spread, gravity, size,
+/// colours, picture) turned into the library's, with many small particles where the kit draws a few quads. `secs` is the look's
+/// length, `height` the metres of the Pokemon the piece is measured on.
+fn dense_spec_of(e: &Emitter, ramp: &[[f32; 3]; 3], height: f32, secs: f32, way: Vec3, picture: Handle<Image>) -> dense::DenseSpec {
+    use dense::{DenseKind, DenseSpec};
+    let kind = match e.dense_kind.as_str() {
+        "fire" => DenseKind::Fire,
+        "smoke" => DenseKind::Smoke,
+        "spray" => DenseKind::Spray,
+        _ => DenseKind::Sparks,
+    };
+    let mut spec = DenseSpec::of(kind);
+    let ramp = e.ramp.map_or(*ramp, |r| r.map(|c| [f32::from(c[0]) / 255., f32::from(c[1]) / 255., f32::from(c[2]) / 255.]));
+    let glow = if e.blend == "alpha" { 1. } else { 1.6 };
+    let mid = (e.alpha[0] + e.alpha[1]) * 0.5;
+    let col = |c: [f32; 3], a: f32| Vec4::new(c[0] * glow, c[1] * glow, c[2] * glow, a.clamp(0., 1.));
+    spec.colors = vec![(0., col(ramp[0], e.alpha[0])), (0.5, col(ramp[1], mid)), (1., col(ramp[2], e.alpha[1]))];
+    let window = ((e.t1 - e.t0) * secs).max(0.05);
+    spec.life = (e.life * secs).clamp(0.2, 2.5);
+    // A few dozen kit quads become hundreds of small particles a second (the library caps what fits in one emitter).
+    spec.rate = e.count as f32 / window * DENSE_PER_QUAD;
+    spec.size = ((e.size[0] * height * 0.6).max(0.02), (e.size[1] * height * 0.6).max(0.01));
+    spec.speed = e.speed * height;
+    spec.spread = match e.aim {
+        Aim::Out => std::f32::consts::PI,
+        _ => e.spread.to_radians(),
+    };
+    spec.gravity = e.gravity * height;
+    spec.additive = e.blend != "alpha";
+    spec.picture = Some(picture);
+    spec.direction = match e.aim {
+        Aim::Path if way.length() > 0.01 => way.normalize(),
+        Aim::Down => -Vec3::Y,
+        _ => Vec3::Y,
+    };
+    spec
+}
+
+/// How many library particles stand for one of the kit's quads.
+const DENSE_PER_QUAD: f32 = 6.;
+
+/// A look's library emitters, at the end of the look (they finish on their own) or when it is cut (they go at once).
+fn finish_dense(c: &mut Commands, live: &mut Vec<DenseLive>, cut: bool) {
+    for d in live.drain(..) {
+        if cut {
+            dense::cut_dense(c, d.emitter);
+        } else if !d.ended {
+            dense::end_dense(c, d.emitter);
+        }
+        if !d.ended {
+            c.entity(d.anchor).despawn();
+        }
+    }
 }
 
 /// Draws this frame's look: the pieces are made when a look begins and taken off when it ends, is cut, or the battle's screen goes.
@@ -360,9 +430,12 @@ pub(super) fn draw(
     (kit, mut mats, mut assets): (Res<Kit>, ResMut<Materials>, ResMut<Assets<StandardMaterial>>),
     mut stats: ResMut<DrawStats>,
     mut mine: Local<DrawLocal>,
+    mut dense: dense::Dense,
+    mut anchors: Query<&mut Transform, (With<LookDense>, Without<LookPart>)>,
 ) {
     let began = std::time::Instant::now();
-    let DrawLocal { live, last, seen, off } = &mut *mine;
+    let DrawLocal { live, last, seen, off, dense: live_dense } = &mut *mine;
+    let dense_on = dense.on();
     // `--battle-looks-kit-off` (the hidden run's control: the same frames with no piece drawn at all).
     let kit_off = *off.get_or_insert_with(|| std::env::args().any(|a| a == "--battle-looks-kit-off"));
     let look = director.player.look.clone().filter(|_| screen.active && !kit_off);
@@ -374,6 +447,8 @@ pub(super) fn draw(
         if live.take().is_some() || !ids.is_empty() {
             clear_pieces(&mut c, &ids);
         }
+        // The library's emitters: a look that ended lets its particles finish, one that was cut (or the screen gone) takes them.
+        finish_dense(&mut c, live_dense, !screen.active);
         return;
     };
     let layout = battle_stage::Layout::of(&screen);
@@ -398,8 +473,9 @@ pub(super) fn draw(
     // A new look: the last one's pieces go, this one's are made.
     if *live != Some(look.serial) {
         clear_pieces(&mut c, &ids);
+        finish_dense(&mut c, live_dense, false);
         *live = Some(look.serial);
-        spawn_pieces(&mut c, &kit, &mats.clear, &row.parts);
+        spawn_pieces(&mut c, &kit, &mats.clear, &row.parts, dense_on);
         stats.spawned = true;
         stats.recipe = row.recipe.clone();
         stats.charging = look.charging;
@@ -468,6 +544,47 @@ pub(super) fn draw(
             None => {
                 if *vis != Visibility::Hidden {
                     *vis = Visibility::Hidden;
+                }
+            }
+        }
+    }
+    // The library's emitters of the `dense` pieces: made when a piece's time comes, carried along its path, ended when its time is over.
+    if dense_on {
+        for (i, piece) in row.parts.iter().enumerate() {
+            let Piece::Emitter(e) = piece else { continue };
+            if move_kit::dense_or_own(e, dense_on) != move_kit::Emitting::Dense {
+                continue;
+            }
+            let (from, to) = (at(e.from), at(e.to));
+            let have = live_dense.iter().position(|d| d.piece == i);
+            if u >= e.t0 && u <= e.t1 {
+                let prog = if e.t1 > e.t0 { ((u - e.t0) / (e.t1 - e.t0)).clamp(0., 1.) } else { 0. };
+                let place = move_kit::path_point(e.path, e.bend, from, to, prog);
+                match have {
+                    Some(k) => {
+                        if !live_dense[k].ended {
+                            if let Ok(mut t) = anchors.get_mut(live_dense[k].anchor) {
+                                t.translation = place;
+                            }
+                        }
+                    }
+                    None => {
+                        let spec = dense_spec_of(e, &ramp, height_of(e.on), secs, to - from, kit.picture(&e.picture));
+                        let anchor = c.spawn((LookDense, Transform::from_translation(place), GlobalTransform::default(), Visibility::Inherited)).id();
+                        if let Some(emitter) = dense.spawn(&mut c, &spec, anchor) {
+                            live_dense.push(DenseLive { piece: i, anchor, emitter, ended: false });
+                        } else {
+                            c.entity(anchor).despawn();
+                        }
+                    }
+                }
+            } else if u > e.t1 {
+                if let Some(k) = have {
+                    if !live_dense[k].ended {
+                        live_dense[k].ended = true;
+                        dense::end_dense(&mut c, live_dense[k].emitter);
+                        c.entity(live_dense[k].anchor).despawn();
+                    }
                 }
             }
         }
@@ -605,6 +722,78 @@ mod tests {
 mod spawn_tests {
     use super::*;
 
+    /// A world with what `draw` needs: the kit, the shared materials, the battle on screen, the library's resources (DENSE PARTICLES off).
+    fn rig() -> bevy::ecs::world::World {
+        let mut world = bevy::ecs::world::World::new();
+        world.insert_resource(Assets::<Mesh>::default());
+        world.insert_resource(Assets::<Image>::default());
+        world.insert_resource(Assets::<StandardMaterial>::default());
+        {
+            let mut meshes = world.remove_resource::<Assets<Mesh>>().unwrap();
+            let mut images = world.remove_resource::<Assets<Image>>().unwrap();
+            let mut assets = world.remove_resource::<Assets<StandardMaterial>>().unwrap();
+            let kit = Kit::new(&mut meshes, &mut images);
+            world.insert_resource(Materials::new(&mut assets));
+            world.insert_resource(DrawStats::default());
+            world.insert_resource(kit);
+            world.insert_resource(meshes);
+            world.insert_resource(images);
+            world.insert_resource(assets);
+        }
+        world.insert_resource(battle_screen::Screen::new(true));
+        world.insert_resource(battle_director::Director::default());
+        world.insert_resource(Assets::<bevy_hanabi::EffectAsset>::default());
+        world.init_resource::<dense::DenseSettings>();
+        world.init_resource::<dense::DenseKit>();
+        world
+    }
+
+    /// DENSE PARTICLES on: the library draws a row's `dense` emitters (one emitter each, made when its time comes, no quad of the kit's
+    /// for it), they finish by themselves when their time is over, and a cut takes them at once. Off, the kit draws them all.
+    #[test]
+    fn with_dense_particles_on_the_library_draws_the_dense_emitters_and_off_the_kit_does() {
+        let mut world = rig();
+        let mut schedule = Schedule::default();
+        schedule.add_systems((body, draw).chain());
+        let quads = |world: &mut bevy::ecs::world::World| world.query::<&LookPart>().iter(world).count();
+        let anchors = |world: &mut bevy::ecs::world::World| world.query::<&LookDense>().iter(world).count();
+        let finishing = |world: &mut bevy::ecs::world::World| world.query::<&dense::DenseEnding>().iter(world).count();
+        let look = |serial: u32, t: f32| battle_director::Look { serial, side: 0, target: 1, move_id: "MOVE_EMBER".into(), at_self: false, charging: false, t, length: 1., turn: 0, row_length: 1., hit_secs: 0. };
+        let row = move_looks::looks().row("MOVE_EMBER").unwrap();
+        let all: usize = row.parts.iter().map(|p| match p { Piece::Mesh(m) => m.count.max(1) as usize, Piece::Emitter(e) => e.count as usize }).sum();
+        let dense_quads: usize = row.parts.iter().map(|p| match p { Piece::Emitter(e) if e.dense => e.count as usize, _ => 0 }).sum();
+        assert!(dense_quads > 0, "EMBER has dense emitters");
+        // Off: the kit draws every emitter, the library none.
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(1, 0.2));
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        assert_eq!((quads(&mut world), anchors(&mut world)), (all, 0));
+        world.resource_mut::<battle_director::Director>().player.look = None;
+        schedule.run(&mut world);
+        // On: the dense emitters have no quads, and the first one (its time is 0.08 to 0.66) is alive at 0.2.
+        world.insert_resource(dense::DenseSettings { enabled: true, usable: true });
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(2, 0.2));
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        assert_eq!((quads(&mut world), anchors(&mut world)), (all - dense_quads, 1));
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(2, 0.5));
+        schedule.run(&mut world);
+        assert_eq!(anchors(&mut world), 2, "the second one's time (0.4 to 0.85) has come, the first is still alive");
+        // Their time is over: both let go of the look and finish by themselves.
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(2, 0.9));
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        assert_eq!((anchors(&mut world), finishing(&mut world)), (0, 2));
+        // A look cut with its screen gone takes a live emitter at once, none is left finishing.
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(3, 0.2));
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        assert_eq!(anchors(&mut world), 1);
+        world.resource_mut::<battle_screen::Screen>().active = false;
+        schedule.run(&mut world);
+        assert_eq!((quads(&mut world), anchors(&mut world), world.query::<&dense::DenseEmitter>().iter(&world).count()), (0, 0, 2));
+    }
+
     /// After a battle's start made the warm-up's set, no move's look (its own turn or its charge turn) makes a material at any
     /// moment of any piece's life: every row, drawn by the game's own two piece drawers at moments that fall between the steps.
     #[test]
@@ -640,7 +829,7 @@ mod spawn_tests {
                             }
                             Piece::Mesh(part) => {
                                 let lp = LookPart { piece: i, copy: 0 };
-                                draw_mesh(part, &lp, at, &row, (Vec3::ZERO, Vec3::X), (Vec3::ZERO, 1.), &|_| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets));
+                                draw_mesh(part, &lp, at, &row, &|p| if p == Place::Start { Vec3::ZERO } else { Vec3::X }, (Vec3::ZERO, 1.), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets));
                             }
                         }
                         assert_eq!(mats.made, warmed, "{id} (charging {charging}), piece {i}, at {at} of its life");
@@ -674,24 +863,7 @@ mod spawn_tests {
     /// look makes a material (they are shared).
     #[test]
     fn the_pieces_of_a_look_are_made_replaced_and_left_none_when_it_ends_is_cut_or_the_screen_goes() {
-        let mut world = bevy::ecs::world::World::new();
-        world.insert_resource(Assets::<Mesh>::default());
-        world.insert_resource(Assets::<Image>::default());
-        world.insert_resource(Assets::<StandardMaterial>::default());
-        {
-            let mut meshes = world.remove_resource::<Assets<Mesh>>().unwrap();
-            let mut images = world.remove_resource::<Assets<Image>>().unwrap();
-            let mut assets = world.remove_resource::<Assets<StandardMaterial>>().unwrap();
-            let kit = Kit::new(&mut meshes, &mut images);
-            world.insert_resource(Materials::new(&mut assets));
-            world.insert_resource(DrawStats::default());
-            world.insert_resource(kit);
-            world.insert_resource(meshes);
-            world.insert_resource(images);
-            world.insert_resource(assets);
-        }
-        world.insert_resource(battle_screen::Screen::new(true));
-        world.insert_resource(battle_director::Director::default());
+        let mut world = rig();
         let mut schedule = Schedule::default();
         schedule.add_systems((body, draw).chain());
         let pieces = |world: &mut bevy::ecs::world::World| world.query::<&LookPart>().iter(world).count();

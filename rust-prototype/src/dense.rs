@@ -275,6 +275,10 @@ pub struct Dense<'w> {
 }
 
 impl Dense<'_> {
+    /// The row is on and this GPU can run the library: the kit leaves its `dense` emitters to it.
+    pub fn on(&self) -> bool {
+        self.settings.enabled && self.settings.usable
+    }
     /// This GPU can run the library (whatever the row says).
     pub fn usable(&self) -> bool {
         self.settings.usable

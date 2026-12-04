@@ -406,7 +406,7 @@ mod tests {
         let charge = run(&mut p, event(0, "MOVE_DIG", true, 0));
         assert!(charge.iter().any(|s| s.1.offset[1] < -0.05 && s.1.visible > 0.5), "it sinks first: {} samples, every 8th (t, y, visible) {:?}", charge.len(), charge.iter().step_by(8).map(|s| (s.0, s.1.offset[1], s.1.visible)).collect::<Vec<_>>());
         assert!(charge.iter().any(|s| s.1.visible < 0.5), "it is gone in its look");
-        assert_eq!(p.held_gone, [true, false]);
+        assert_eq!(p.held_gone, [true, false, false, false]);
         assert_eq!(p.mon_pose[0], move_tasks::Pose::GONE, "and it is still gone between the turns");
         // The foe's own look goes by: the digger is still gone through it.
         let foe = run(&mut p, event(1, "MOVE_TACKLE", false, 0));
@@ -414,7 +414,7 @@ mod tests {
         // The release turn: it comes back up and is exactly at rest when the look is over.
         let release = run(&mut p, event(0, "MOVE_DIG", false, 1));
         assert!(release.first().is_some_and(|s| s.1.visible < 0.5) && release.iter().any(|s| s.1.visible > 0.5), "back during its release");
-        assert_eq!(p.held_gone, [false, false]);
+        assert_eq!(p.held_gone, [false; 4]);
         assert_eq!(p.mon_pose, [move_tasks::Pose::REST; move_tasks::SIDES]);
         assert_eq!(p.screen_fx, battle_director::ScreenFx::default());
         // A charge cut short by the battle's end (the player is begun again) leaves nobody hidden.
@@ -431,10 +431,10 @@ mod tests {
         p.begin(vec![Beat::Choose]);
         drive(&mut p, true, [1.; move_tasks::SIDES], m(), &mut last);
         assert_eq!(p.mon_pose, [move_tasks::Pose::REST; move_tasks::SIDES], "cut: shown again");
-        assert_eq!(p.held_gone, [false, false]);
+        assert_eq!(p.held_gone, [false; 4]);
         // A faint (or a switch) while it is held ends the hold.
         p.step(0.01, false, false);
-        p.held_gone = [true, false];
+        p.held_gone = [true, false, false, false];
         p.chosen(vec![Beat::Act(battle_director::Act::Faint { side: 0 })]);
         p.step(1. / 60., false, false);
         drive(&mut p, true, [1.; move_tasks::SIDES], m(), &mut last);

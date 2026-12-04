@@ -4,8 +4,9 @@
 //! and gone the moment it ends), the projectile mover (straight, an arc, or homing: it closes on a joint that is read every frame),
 //! and the colour of a type along its ramp. move_look.rs puts the pieces on the stage.
 //!
-//! THE SEAM for step L7's particle library: [`dense_or_own`]. An emitter marked `dense` in a row is asked of it; today it always
-//! answers the kit's own emitter, and L7 changes that one function's body. Nothing else of the library is here.
+//! THE SEAM for step L7's particle library: [`dense_or_own`]. An emitter marked `dense` in a row is asked of it: with DENSE PARTICLES
+//! on (and a GPU that can run the library) the library's emitter (dense.rs, wired in move_look.rs) draws it and the kit makes no
+//! entities for it; with the row off the kit's own emitter draws it, as before. Nothing else of the library is here.
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -22,10 +23,10 @@ pub(super) enum Emitting {
     Dense,
 }
 
-/// L7's seam, the ONE function: who draws this emitter. A row's `dense` flag asks for the library's; today the answer is always the
-/// kit's own.
-pub(super) fn dense_or_own(_e: &Emitter) -> Emitting {
-    Emitting::Own
+/// L7's seam, the ONE function: who draws this emitter. A row's `dense` flag asks for the library's; the answer is the library's
+/// only when the player has the row on and the GPU can run it (`dense_on`), else the kit's own.
+pub(super) fn dense_or_own(e: &Emitter, dense_on: bool) -> Emitting {
+    if e.dense && dense_on { Emitting::Dense } else { Emitting::Own }
 }
 
 /// The kit's own plain pictures, by name, and the frames of each one's sheet.
