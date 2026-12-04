@@ -385,6 +385,29 @@
    "sharpness": 0.183
   },
   {
+   "map": "digletts_cave_south_entrance",
+   "area": "r011d01",
+   "model": "r011d0103_00",
+   "root": [
+    -215.5,
+    -0.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    10,
+    0,
+    8
+   ],
+   "cave": true,
+   "score": 0.98,
+   "registration": [
+    -215.5,
+    -0.75
+   ],
+   "sharpness": 0.386
+  },
+  {
    "map": "route4",
    "area": "area03",
    "model": "road004_1_00",
