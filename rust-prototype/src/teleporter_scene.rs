@@ -598,6 +598,57 @@ mod tests {
         let later = rig.run("Route25_SeaCottage_EventScript_Bill", true);
         assert_eq!(later.said, [text(&rig, "CheckOutRareMonsOnPC")]);
     }
+    /// 0.16.0 (A-78): BILL gives the LINKING CORD (a key item) in the same talk as the S.S. TICKET, once; a save that is past BILL (the
+    /// ticket held, the cord not given) gets it on the next talk to him, from the scene's own flag; with no room in KEY ITEMS he says so
+    /// and the cord waits.
+    #[test]
+    fn bill_gives_the_linking_cord_with_the_ticket_and_a_save_past_him_gets_it_on_the_next_talk() {
+        let mut rig = cottage();
+        let (cord, ticket) = (rig.core.ids["ITEM_LINKING_CORD"], rig.core.ids["ITEM_SS_TICKET"]);
+        let own = |rig: &Rig, label: &str| rig.field.labels[&format!("OwnScene_Text_{label}")];
+        let firered = |rig: &Rig, label: &str| rig.field.labels[&format!("Route25_SeaCottage_Text_{label}")];
+        let given = firered_native_prototype_flag();
+        rig.run("Route25_SeaCottage_EventScript_Bill", true);
+        rig.run("Route25_SeaCottage_EventScript_Computer", false);
+        assert!(!rig.state.bag.has(&rig.core, cord, 1) && !rig.state.events.flag_get(given));
+        // The ticket and, in the same talk, the cord; then his word about the S.S. ANNE.
+        let talk = rig.run("Route25_SeaCottage_EventScript_Bill", true);
+        let said = &talk.said;
+        let at = |address: u32| said.iter().position(|a| *a == address).unwrap_or_else(|| panic!("{address} not said: {said:?}"));
+        assert!(at(firered(&rig, "ReceivedSSTicketFromBill")) < at(own(&rig, "BillLinkingCord")), "the ticket first");
+        assert!(at(own(&rig, "BillLinkingCord")) < at(own(&rig, "ReceivedLinkingCord")));
+        assert_eq!(said.last(), Some(&firered(&rig, "SSAnnePartyYouGoInstead")));
+        assert!(rig.state.bag.has(&rig.core, ticket, 1) && rig.state.bag.has(&rig.core, cord, 1) && rig.state.events.flag_get(given));
+        assert_eq!(rig.core.pocket(cord), Some(1), "KEY ITEMS");
+        // Once: talking again, and on a later visit, he gives no second.
+        assert_eq!(rig.run("Route25_SeaCottage_EventScript_Bill", true).said, [firered(&rig, "SSAnnePartyYouGoInstead")]);
+        rig.reenter();
+        assert_eq!(rig.run("Route25_SeaCottage_EventScript_Bill", true).said, [firered(&rig, "CheckOutRareMonsOnPC")]);
+        assert_eq!(rig.state.bag.pockets[1].iter().filter(|s| s.item == cord).map(|s| s.quantity).sum::<u16>(), 1);
+        // A save past BILL (before the cord existed): the ticket held, the flag clear, the next visit to his PC; no room: he says so.
+        rig.state.bag.remove(&rig.core, cord, 1);
+        rig.state.events.flag_clear(given);
+        rig.reenter();
+        let full: Vec<u16> = rig.core.items.keys().copied().filter(|&i| i != 0 && i != cord && rig.core.pocket(i) == Some(1)).collect();
+        let kept = rig.state.bag.pockets[1].clone();
+        for f in full {
+            let State { bag, events, .. } = &mut rig.state;
+            bag.add(&rig.core, events, f, 1);
+        }
+        let no_room = rig.run("Route25_SeaCottage_EventScript_Bill", true);
+        assert_eq!(no_room.said, [firered(&rig, "YouveGotTooMuchStuff")]);
+        assert!(!rig.state.bag.has(&rig.core, cord, 1) && !rig.state.events.flag_get(given), "the cord waits");
+        rig.state.bag.pockets[1] = kept;
+        let late = rig.run("Route25_SeaCottage_EventScript_Bill", true);
+        // His words, the cord's receipt (and the standard "put away in the pocket" line after it), and then what he said before.
+        assert_eq!(late.said[..2], [own(&rig, "BillLinkingCord"), own(&rig, "ReceivedLinkingCord")]);
+        assert_eq!(late.said.last(), Some(&firered(&rig, "CheckOutRareMonsOnPC")));
+        assert!(rig.state.bag.has(&rig.core, cord, 1) && rig.state.events.flag_get(given));
+    }
+    fn firered_native_prototype_flag() -> u16 {
+        crate::game_flags::id("FLAG_GAME_LINKING_CORD_FROM_BILL")
+    }
+
     /// FireRed's NO: "No, please, chief" is said and the script goes on as if the player had said yes (DeclineHelpBill just
     /// returns); and the other walk, with the player facing SOUTH: right, up, up, left, then up into the machine (north:
     /// up, up).

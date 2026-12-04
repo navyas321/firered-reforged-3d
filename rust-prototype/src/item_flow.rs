@@ -9,6 +9,7 @@
 //! CANDY shows), which this game says in one line.
 use super::team_screen::{Mode, Press, Team};
 use firered_native_prototype::core::{Data, Pokemon, State};
+use firered_native_prototype::held_items as hi;
 use firered_native_prototype::item_use as iu;
 use firered_native_prototype::learn;
 use firered_native_prototype::list_move::answer;
@@ -43,8 +44,98 @@ pub(super) fn begin(team: &mut Team, state: &mut State, data: &Data, item: u16) 
     }
 }
 
+/// GIVE from the BAG (item_menu.c Task_ItemMenuAction_Give): the chooser opens, "Give to which POKéMON?" (`hi::GIVE_TO_WHICH`).
+pub(super) fn begin_give(team: &mut Team, state: &mut State, data: &Data, item: u16) {
+    team.open_for_item(item);
+    team.give = true;
+    if let Some(first) = state.party.iter().position(|m| m.species != 0) {
+        team.cursor = first;
+    }
+    let _ = data;
+}
+
+/// GIVE from a card's ITEM menu (party_menu.c CursorCB_Give -> the BAG picks -> CB2_GiveHoldItem): the item is chosen and the card is
+/// `slot`, so it is given at once; when it is done the party list is back (`finish`).
+pub(super) fn give_chosen(team: &mut Team, state: &mut State, data: &Data, item: u16, slot: usize) {
+    team.open_for_item(item);
+    team.give = true;
+    team.from_party = true;
+    team.cursor = slot;
+    give_begin(team, state, data, slot);
+}
+
+/// Task_GiveHoldItem (party_menu.c 3459): a Pokemon holding nothing is given it; one that holds something is asked whether to switch.
+fn give_begin(team: &mut Team, state: &mut State, data: &Data, slot: usize) {
+    let Some(item) = team.item else { return };
+    let Some(mon) = state.party.get(slot) else { return };
+    let name = name_of(data, mon);
+    match hi::held(state, slot) {
+        None => {
+            if hi::give(data, state, slot, item) {
+                say(team, vec![hi::gave_line(&name, &hi::item_name(data, item))]);
+            } else {
+                say(team, vec![iu::wont_have_effect(data)]);
+            }
+        }
+        Some(old) => {
+            let [first, _] = hi::already_pages(&name, &hi::item_name(data, old));
+            team.after_note = Some(Mode::SwitchAsk(true));
+            say(team, vec![first]);
+        }
+    }
+}
+
+/// YES to "Would you like to switch the two items?" (Task_HandleSwitchItemsYesNoInput).
+fn switch_items(team: &mut Team, state: &mut State, data: &Data) {
+    let (Some(item), slot) = (team.item, team.cursor) else { return };
+    team.mode = Mode::UseItem;
+    match hi::switch(data, state, slot, item) {
+        Some(hi::Switch::Switched(old)) => say(team, vec![hi::switched_line(&hi::item_name(data, item), &hi::item_name(data, old))]),
+        Some(hi::Switch::BagFull(old)) => say(team, vec![hi::bag_full_line(&hi::pocket_word(data, old))]),
+        None => say(team, vec![iu::wont_have_effect(data)]),
+    }
+}
+
+/// The LINKING CORD on a Pokemon (item_use.c FieldUseFunc_EvoItem; pokemon.c GetEvolutionTargetSpecies EVO_MODE_TRADE): a kind that
+/// evolves by a trade evolves, one that needs a held item only while it holds it (the item goes); a kind past the first 151 waits for the
+/// National POKéDEX; else "It won't have any effect." The cord is a key item and is never used up.
+fn cord_begin(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, slot: usize) -> Then {
+    match iu::trade_evolution(data, &state.party[slot]) {
+        Some((into, uses_item)) if !iu::evolution_gated(data, into, state.national_pokedex_enabled()) => {
+            if uses_item {
+                state.party[slot].held_item = 0;
+            }
+            team.evolve = Some((slot, into));
+            team.note = None;
+            finish_note(team, state, data, runnable)
+        }
+        _ => {
+            say(team, vec![iu::wont_have_effect(data)]);
+            Then::Stay
+        }
+    }
+}
+
+/// What the screen does when the item is done: the BAG comes back, or, for a GIVE begun on a card's ITEM menu, the party list does.
+fn finish(team: &mut Team) -> Then {
+    if team.from_party {
+        team.item = None;
+        team.give = false;
+        team.from_party = false;
+        team.mode = Mode::List;
+        team.note = None;
+        team.pages.clear();
+        team.after_note = None;
+        return Then::Stay;
+    }
+    leave(team);
+    Then::Left
+}
+
 /// The screen shuts and the BAG comes back (Task_ClosePartyMenu with the bag as its exit callback).
 fn leave(team: &mut Team) {
+    team.give = false;
+    team.from_party = false;
     team.open = false;
     team.just_closed = true;
     team.item = None;
@@ -88,8 +179,7 @@ fn finish_note(team: &mut Team, state: &mut State, data: &Data, runnable: &Runna
         leave(team);
         return Then::Evolve(slot, into);
     }
-    leave(team);
-    Then::Left
+    finish(team)
 }
 
 /// Item used up (RemoveBagItem), except a flute, which is used again (party_menu.c 4505-4513).
@@ -118,8 +208,7 @@ fn use_plain(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnabl
     // An evolution stone: the item is used up when the scene starts (CB2_UseEvolutionStone), the scene follows the screen.
     if let Some(into) = out.evolve_into {
         // The kinds past the first 151 wait for the National POKéDEX (MonCanEvolve, party_menu.c 5318).
-        let national = data.species.get(&into).map_or(0, |s| s.dex);
-        if national > iu::KANTO_DEX_COUNT && !state.national_pokedex_enabled() {
+        if iu::evolution_gated(data, into, state.national_pokedex_enabled()) {
             say(team, wont());
             return Then::Stay;
         }
@@ -187,6 +276,15 @@ fn choose_mon(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnab
     let Some(item) = team.item else { return Then::Stay };
     if state.party.get(slot).is_none_or(|m| m.species == 0) {
         return Then::Stay;
+    }
+    // GIVE: a held item, not a use.
+    if team.give {
+        give_begin(team, state, data, slot);
+        return Then::Stay;
+    }
+    // The LINKING CORD (key item): trade evolutions, now.
+    if data.ids.get("ITEM_LINKING_CORD") == Some(&item) {
+        return cord_begin(team, state, data, runnable, slot);
     }
     // A move tutor's lesson (TryTutorSelectedMon): the tutor's move, taught as a TM's is.
     if let Some(tutor) = team.tutor {
@@ -369,10 +467,12 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
             let slot = team.cursor;
             return choose_mon(team, state, data, runnable, slot);
         }
-        (Mode::UseItem, Press::Back | Press::Close) | (Mode::UseMove(_), Press::Close) => {
-            leave(team);
-            return Then::Left;
-        }
+        (Mode::UseItem, Press::Back | Press::Close) | (Mode::UseMove(_), Press::Close) => return finish(team),
+        // "Would you like to switch the two items?": YES and NO side by side; NO or B keeps both as they were.
+        (Mode::SwitchAsk(_), Press::Up | Press::Down) => {}
+        (Mode::SwitchAsk(y), Press::Left | Press::Right | Press::Prev | Press::Next) => team.mode = Mode::SwitchAsk(row_toggle(y, press)),
+        (Mode::SwitchAsk(true), Press::Confirm) => switch_items(team, state, data),
+        (Mode::SwitchAsk(_), Press::Confirm | Press::Back | Press::Close) => return finish(team),
         (Mode::UseMove(c), Press::Up) => team.mode = Mode::UseMove(step(c, moves, true)),
         (Mode::UseMove(c), Press::Down) => team.mode = Mode::UseMove(step(c, moves, false)),
         (Mode::UseMove(c), Press::Confirm) => return choose_move(team, state, data, runnable, c),
@@ -459,6 +559,114 @@ mod tests {
     }
     fn lines(team: &Team) -> Vec<String> {
         std::iter::once(team.note.clone()).flatten().chain(team.pages.iter().cloned()).collect()
+    }
+
+    fn mon_of(data: &Data, name: &str, level: u8) -> Pokemon {
+        let mut rng = firered_native_prototype::core::Rng { state: 9, calls: 0 };
+        let mut m = Pokemon::create(data, &mut rng, data.ids[name], level, 15, Some(0x2222), firered_native_prototype::core::OtId::Player, 1).unwrap();
+        m.hp = m.stats[0];
+        m
+    }
+
+    /// 0.16.0 held items, through the real path: GIVE from the BAG takes one from the bag and FireRed says so; a second GIVE asks to
+    /// switch and YES brings the first back to the bag; TAKE puts the held one back, and says FireRed's lines.
+    #[test]
+    fn give_takes_from_the_bag_and_take_puts_it_back() {
+        let (data, mut state, run) = setup();
+        let potion = give(&mut state, &data, "ITEM_POTION", 2);
+        let antidote = give(&mut state, &data, "ITEM_ANTIDOTE", 1);
+        let count = |state: &State, id: u16| (0..=9).rev().find(|n| state.bag.has(&data, id, *n)).unwrap_or(0);
+        let mut team = Team::default();
+        begin_give(&mut team, &mut state, &data, potion);
+        assert!(team.give && team.mode == Mode::UseItem);
+        // PIDGEY (the second): "was given the POTION to hold"; the bag has one less.
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
+        assert_eq!(lines(&team), vec!["PIDGEY was given the\nPOTION to hold.".to_string()]);
+        assert_eq!((state.party[1].held_item, count(&state, potion)), (potion, 1));
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Left);
+        assert!(!team.open && !team.give);
+        // A second item for the same Pokemon: "already holding", then the question; NO keeps both as they were.
+        begin_give(&mut team, &mut state, &data, antidote);
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(lines(&team), vec!["PIDGEY is already holding\none POTION.".to_string()]);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(team.mode, Mode::SwitchAsk(true));
+        press(&mut team, Press::Right, &mut state, &data, &run);
+        assert_eq!(team.mode, Mode::SwitchAsk(false));
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Left);
+        assert_eq!((state.party[1].held_item, count(&state, antidote)), (potion, 1));
+        // YES: the ANTIDOTE is held and the POTION is back in the bag.
+        begin_give(&mut team, &mut state, &data, antidote);
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(lines(&team), vec!["The POTION was taken and\nreplaced with the ANTIDOTE.".to_string()]);
+        assert_eq!((state.party[1].held_item, count(&state, antidote), count(&state, potion)), (antidote, 0, 2));
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        // TAKE: the ANTIDOTE is back in the bag and FireRed says so; the Pokemon holds nothing, and says so the next time.
+        assert_eq!(hi::take(&data, &mut state, 1), hi::Take::Took(antidote));
+        assert_eq!((state.party[1].held_item, count(&state, antidote)), (0, 1));
+        assert_eq!(hi::took_line("PIDGEY", "ANTIDOTE"), "Received the ANTIDOTE\nfrom PIDGEY.");
+        assert_eq!(hi::take(&data, &mut state, 1), hi::Take::NotHolding);
+        assert_eq!(hi::not_holding_line("PIDGEY"), "PIDGEY isn't holding\nanything.");
+        // A key item can't be held; a mail is refused for the easy-chat screen.
+        assert_eq!(hi::offer(&data, data.ids["ITEM_LINKING_CORD"]), hi::Offer::CantBeHeld);
+    }
+
+    /// 0.16.0 the LINKING CORD, through the real path: it evolves KADABRA at once and is not used up.
+    #[test]
+    fn the_linking_cord_evolves_kadabra_and_is_kept() {
+        let (data, mut state, run) = setup();
+        let cord = give(&mut state, &data, "ITEM_LINKING_CORD", 1);
+        state.party = vec![mon_of(&data, "SPECIES_CHARMANDER", 8), mon_of(&data, "SPECIES_KADABRA", 30)];
+        let mut team = Team::default();
+        // CHARMANDER does not evolve by a trade: "It won't have any effect."
+        begin(&mut team, &mut state, &data, cord);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
+        assert_eq!(lines(&team), vec![iu::wont_have_effect(&data)]);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Left);
+        // KADABRA: the evolution scene starts into ALAKAZAM.
+        begin(&mut team, &mut state, &data, cord);
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Evolve(1, data.ids["SPECIES_ALAKAZAM"]));
+        assert!(state.bag.has(&data, cord, 1), "a key item is never used up");
+    }
+
+    /// 0.16.0 the LINKING CORD and the National POKéDEX: a kind past the first 151 (ONIX holding a METAL COAT, into STEELIX) is refused
+    /// before the National POKéDEX is on, with its item kept; after it, it evolves and the item goes. An EVERSTONE holds an evolution back.
+    #[test]
+    fn the_linking_cord_refuses_a_kind_past_151_before_the_national_pokedex() {
+        let (data, mut state, run) = setup();
+        let cord = give(&mut state, &data, "ITEM_LINKING_CORD", 1);
+        let (coat, stone) = (data.ids["ITEM_METAL_COAT"], data.ids["ITEM_EVERSTONE"]);
+        let mut onix = mon_of(&data, "SPECIES_ONIX", 30);
+        // Without its item ONIX does not evolve at all.
+        state.party = vec![onix.clone()];
+        assert_eq!(iu::trade_evolution(&data, &state.party[0]), None);
+        onix.held_item = coat;
+        state.party = vec![onix];
+        let steelix = data.ids["SPECIES_STEELIX"];
+        assert_eq!(iu::trade_evolution(&data, &state.party[0]), Some((steelix, true)));
+        assert!(iu::evolution_gated(&data, steelix, false) && !iu::evolution_gated(&data, steelix, true));
+        assert!(!state.national_pokedex_enabled());
+        let mut team = Team::default();
+        begin(&mut team, &mut state, &data, cord);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
+        assert_eq!(lines(&team), vec![iu::wont_have_effect(&data)]);
+        assert_eq!((state.party[0].held_item, state.party[0].species), (coat, data.ids["SPECIES_ONIX"]), "refused: the item is kept");
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Left);
+        // An EVERSTONE: no evolution even with the National POKéDEX on.
+        state.enable_national_pokedex().unwrap();
+        state.party[0].held_item = stone;
+        assert_eq!(iu::trade_evolution(&data, &state.party[0]), None);
+        state.party[0].held_item = coat;
+        begin(&mut team, &mut state, &data, cord);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Evolve(0, steelix));
+        assert_eq!(state.party[0].held_item, 0, "the METAL COAT goes with the evolution");
+        assert!(state.bag.has(&data, cord, 1));
     }
 
     #[test]

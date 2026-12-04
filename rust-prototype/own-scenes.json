@@ -13,6 +13,8 @@
     {"name": "SPECIES_CHARMANDER", "number": "4", "access": "constant"},
     {"name": "SPECIES_SQUIRTLE", "number": "7", "access": "constant"},
     {"name": "MUS_LEVEL_UP", "number": "257", "access": "constant"},
+    {"name": "MUS_OBTAIN_KEY_ITEM", "number": "318", "access": "constant"},
+    {"name": "ITEM_LINKING_CORD", "number": "375", "access": "constant"},
     {"name": "FLAG_BADGE02_GET", "number": "0x821", "access": "read"},
     {"name": "FLAG_BADGE03_GET", "number": "0x822", "access": "read"},
     {"name": "VAR_STARTER_MON", "number": "0x4031", "access": "read"},
@@ -318,6 +320,57 @@
         "release",
         "end"
       ]
+    },
+    {
+      "label": "OwnScene_Route25_Bill_AfterTicket",
+      "commands": [
+        "goto_if_set FLAG_GAME_LINKING_CORD_FROM_BILL, OwnScene_Route25_Bill_SSAnne",
+        "call OwnScene_Route25_Bill_GiveCord",
+        "goto OwnScene_Route25_Bill_SSAnne"
+      ]
+    },
+    {
+      "label": "OwnScene_Route25_Bill_SSAnne",
+      "commands": [
+        "msgbox Route25_SeaCottage_Text_SSAnnePartyYouGoInstead",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_Route25_Bill_AtPC",
+      "commands": [
+        "goto_if_set FLAG_GAME_LINKING_CORD_FROM_BILL, OwnScene_Route25_Bill_CheckPC",
+        "call OwnScene_Route25_Bill_GiveCord",
+        "goto OwnScene_Route25_Bill_CheckPC"
+      ]
+    },
+    {
+      "label": "OwnScene_Route25_Bill_CheckPC",
+      "commands": [
+        "msgbox Route25_SeaCottage_Text_CheckOutRareMonsOnPC",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_Route25_Bill_GiveCord",
+      "commands": [
+        "checkitemspace ITEM_LINKING_CORD, 1",
+        "goto_if_eq VAR_RESULT, FALSE, OwnScene_Route25_Bill_NoRoomForCord",
+        "msgbox OwnScene_Text_BillLinkingCord",
+        "giveitem_msg OwnScene_Text_ReceivedLinkingCord, ITEM_LINKING_CORD, 1, MUS_OBTAIN_KEY_ITEM",
+        "setflag FLAG_GAME_LINKING_CORD_FROM_BILL",
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Route25_Bill_NoRoomForCord",
+      "commands": [
+        "msgbox Route25_SeaCottage_Text_YouveGotTooMuchStuff",
+        "release",
+        "end"
+      ]
     }
   ],
   "texts": [
@@ -335,6 +388,12 @@
     {"label": "OwnScene_Text_ObtainedSquirtle", "line": "{PLAYER} obtained a SQUIRTLE!"},
     {"label": "OwnScene_Text_VermilionWomanDeclined", "line": "Oh, all right. Come back if you\\nchange your mind."},
     {"label": "OwnScene_Text_VermilionWomanGiven", "line": "SQUIRTLE loves the water.\\nPlease be kind to it!"},
-    {"label": "OwnScene_Text_VermilionWomanOwnKind", "line": "You have a SQUIRTLE, too!\\nRaise it well."}
+    {"label": "OwnScene_Text_VermilionWomanOwnKind", "line": "You have a SQUIRTLE, too!\\nRaise it well."},
+    {"label": "OwnScene_Text_BillLinkingCord", "line": "BILL: One more thing, bud!\\nTake this LINKING CORD.\\pIt makes a POKéMON that evolves\\nby trade evolve without one.\\pUse it from your BAG on a\\nPOKéMON of that kind."},
+    {"label": "OwnScene_Text_ReceivedLinkingCord", "line": "{PLAYER} received the\\nLINKING CORD from BILL."}
+  ],
+  "hooks": [
+    {"label": "Route25_SeaCottage_EventScript_BillGoToSSAnne", "to": "OwnScene_Route25_Bill_AfterTicket"},
+    {"label": "Route25_SeaCottage_EventScript_BillGoLookAtPC", "to": "OwnScene_Route25_Bill_AtPC"}
   ]
 }
