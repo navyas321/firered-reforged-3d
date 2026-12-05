@@ -363,7 +363,7 @@ mod tests {
             total += objects;
         }
         println!("THINGS: {total} objects");
-        assert_eq!(total, 145, "the things on the maps: 87 balls, 33 cut trees, 15 rocks, 2 + 2 + 2 + 1 + 1 + 1 + 1 of the rest");
+        assert_eq!(total, 196, "the things on the maps: 123 balls, 33 cut trees, 15 boulders, 15 rocks, 2 + 3 + 2 + 1 + 1 + 1 of the rest");
         // A Pokemon placed in the world is not a person; a graphic with no row is not one; people are.
         for pokemon in ["SNORLAX", "CLEFAIRY", "PIKACHU"] {
             assert!(!t.is_person(&format!("{PREFIX}{pokemon}")), "{pokemon}");

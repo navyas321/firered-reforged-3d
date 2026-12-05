@@ -78,6 +78,9 @@ MAP_SONGS+=[272,276,302,305,315,316,342]
 # Recipe 9: MUS_CYCLING (282), the song riding plays where FireRed's Overworld_MusicCanOverrideMapMusic allows it (music.rs BIKE_SONG,
 # RD-5). Like the scene songs below it takes the real file's own length: any length over a second is believable.
 MAP_SONGS+=[282]
+# Recipe 10: the songs of Silph Co. (MUS_SILPH, 307) and Cinnabar Island with its Lab (MUS_CINNABAR, 279), the maps of stretches 6 and 7
+# (music.rs MAP_SONGS names them).
+MAP_SONGS+=[279,307]
 # Recipe 8's scene songs include jingles shorter than a map's loop (MUS_JIGGLYPUFF is a few seconds): any length over a
 # second is believable for them; 10 s stopped Setup's music on the player's own file (0.11.0). script_songs.py reads the
 # MAP_SONGS lines above as written, so they stay plain lists.
