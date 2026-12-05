@@ -259,6 +259,9 @@ TILESETS = {
 }
 assert subprocess.check_output(['git','-C',str(REF),'rev-parse','HEAD'], text=True).strip() == REV
 layouts = {x['id']:x for x in json.loads((REF/'data/layouts/layouts.json').read_text())['layouts'] if 'id' in x}
+# FireRed's LAYOUT_ constants number the table from 1 (tools/import_field.py writes constants/layouts.h the same way): the number a
+# script's `setmaplayoutindex` carries.
+layout_numbers = {x['id']:i for i,x in enumerate(json.loads((REF/'data/layouts/layouts.json').read_text())['layouts'],1) if 'id' in x}
 # Each map's own song by its number (U1, MUSIC-U0-what-the-file-holds.md): always by number, never by
 # FireRed's name for it (its "Fuchsia" song is Cerulean City's).
 SONGS = {m.group(1): int(m.group(2)) for m in re.finditer(r'#define\s+(MUS_\w+)\s+(\d+)', (REF/'include/constants/songs.h').read_text())}
@@ -354,7 +357,7 @@ def second_layouts(name,original):
         assert lid.startswith(original['layout']+'_'),(name,lid)
         other=layouts[lid]
         assert all(other[k]==first[k] for k in ('width','height','primary_tileset','secondary_tileset')),(name,lid)
-        out.append(dict(name=lid[len(original['layout'])+1:].lower(),**decode_layout(other)))
+        out.append(dict(name=lid[len(original['layout'])+1:].lower(),id=layout_numbers[lid],**decode_layout(other)))
     return out
 maps=[]; originals={}
 for name,id in NAMES.items():

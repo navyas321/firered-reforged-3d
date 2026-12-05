@@ -340,6 +340,9 @@ pub struct HiddenItem {
 #[derive(Clone, Debug, Deserialize)]
 pub struct AltLayout {
     pub name: String,
+    /// FireRed's LAYOUT_ number (the table counted from 1): what a script's `setmaplayoutindex` carries. 0 in an import from before it.
+    #[serde(default)]
+    pub id: u16,
     pub tiles: Vec<String>,
     pub cells: Vec<u16>,
     pub behaviors: Vec<u16>,
@@ -552,6 +555,9 @@ impl World {
 pub fn surfable_behavior(b: u16) -> bool {
     matches!(b, 0x10 | 0x11 | 0x12 | 0x13 | 0x15 | 0x1A | 0x1B | 0x50..=0x53)
 }
+/// MB_FALL_WARP (metatile_behaviors.h): a hole. A player who steps on it falls to the map its warp leads to (EventScript_DoFallWarp), and a
+/// boulder pushed onto it falls through (HandleBoulderFallThroughHole).
+pub const MB_FALL_WARP: u16 = 0x66;
 /// MB_WATERFALL: surfable, but never fished (CanFish refuses it first).
 pub const MB_WATERFALL: u16 = 0x13;
 
@@ -687,6 +693,18 @@ impl Map {
                 row.replace_range(at..at + old.len_utf8(), &letter.to_string());
             }
         }
+    }
+    /// setmaplayoutindex (scrcmd.c ScrCmd_setmaplayoutindex, overworld.c SetCurrentMapLayout): the map's cells, behaviours, terrains and
+    /// letters are the layout of that number's (the Seafoam Islands' stopped currents); the people, warps and signs stay. False, and
+    /// nothing changes, when the map has no second layout of that number.
+    pub fn set_layout(&mut self, layout_id: u16) -> bool {
+        let Some(alt) = self.alt_layouts.iter().find(|a| a.id == layout_id).cloned() else { return false };
+        self.cells = alt.cells;
+        self.behaviors = alt.behaviors;
+        self.terrains = alt.terrains;
+        self.encounter_types = alt.encounter_types;
+        self.tiles = alt.tiles;
+        true
     }
     pub fn terrain_walkable(&self, p: Cell) -> bool {
         self.in_bounds(p) && ((self.cell(p) >> 10) & 3) == 0
@@ -936,6 +954,9 @@ pub struct Game {
     /// way into a lift (the cell the player stood on, SetupWarp: the floor he came from) and by the lift's script
     /// (`setdynamicwarp`: the floor he chose). The save keeps it (core::State::dynamic_warp).
     pub dynamic_warp: Option<(String, Cell)>,
+    /// The last warp the player took was a fall through a hole (the cell he stepped on has MB_FALL_WARP, 0x66): the field reads it once
+    /// when the map is made (FieldCB_FallWarpExit: landing on the water of the Seafoam Islands' B3F or B4F sets VAR_TEMP_1).
+    pub fell: bool,
     /// The way the spinner floor is carrying the player (FireRed's PLAYER_AVATAR_FLAG_FORCED with its lastSpinTile): set when a
     /// step ends on a spinner tile, kept over the plain floor between, ended by a stopping tile or a wall.
     spin: Option<Cell>,
@@ -973,6 +994,7 @@ impl Game {
         Self {
             escape_warp: None,
             dynamic_warp: None,
+            fell: false,
             spin: None,
             spun: false,
             map: id.into(),
@@ -1174,6 +1196,7 @@ impl Game {
                 self.dynamic_warp = Some((self.map.clone(), self.position));
             }
             self.update_escape_warp(world, &to_map);
+            self.fell = here.behavior(self.position) == MB_FALL_WARP;
             self.map = to_map;
             self.position = to;
             self.spin = None;

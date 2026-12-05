@@ -851,6 +851,23 @@ impl Actors {
         a.walk.step = Some(Stride { from: at, to, remaining: frames, duration: frames });
         true
     }
+    /// HandleBoulderFallThroughHole (field_control_avatar.c 1066-1074): a boulder that has come to rest on a hole (MB_FALL_WARP) falls
+    /// through: the object is removed from the room (RemoveObjectEventByLocalIdAndMap: its own hiding flag is not touched, so it is
+    /// back when the room is entered again) and the flag its template names in its trainer-type field (GetBoulderRevealFlagByLocalIdAndMap)
+    /// is cleared, which is what shows the boulder of the room below. The flags to clear, one for each boulder that fell.
+    pub fn boulders_through_holes(&mut self, world: &World) -> Vec<u16> {
+        let Some(m) = world.maps.iter().find(|m| m.id == self.map) else { return Vec::new() };
+        let mut reveal = Vec::new();
+        for a in &mut self.actors {
+            if a.present && a.task.is_none() && a.walk.step.is_none() && a.object.script == "EventScript_StrengthBoulder" && m.behavior(a.at) == crate::MB_FALL_WARP {
+                a.present = false;
+                if a.object.trainer_type != 0 {
+                    reveal.push(u16::from(a.object.trainer_type));
+                }
+            }
+        }
+        reveal
+    }
     /// How many frames of its cut (MOVEMENT_ACTION_CUT_TREE) the object has played, None when it is not being cut.
     pub fn cut_frames(&self, id: u16) -> Option<u16> {
         let a = self.actors.iter().find(|a| a.object.local_id == id && a.present)?;

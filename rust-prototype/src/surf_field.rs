@@ -30,7 +30,7 @@ pub(super) fn begin(field: &mut field_screen::Field, s: &mut Simulation, data: &
 
 pub(super) fn drive(
     mut s: ResMut<Simulation>,
-    session: Res<persistence::Session>,
+    mut session: ResMut<persistence::Session>,
     mut field: ResMut<field_screen::Field>,
     catalog: Res<models::Catalog>,
     battle: Res<battle_screen::Screen>,
@@ -44,6 +44,12 @@ pub(super) fn drive(
         } else {
             s.game.pushing = 0;
         }
+    }
+    // A boulder that has come to rest on a hole falls through (HandleBoulderFallThroughHole): the room below shows its own.
+    for flag in field.actors.boulders_through_holes(&s.world) {
+        session.state.events.flag_clear(flag);
+        sound.sounds.effect("SE_FALL");
+        s.dirty = true;
     }
     // A at the water.
     if let Some(ask) = s.game.pending_surf.take() {

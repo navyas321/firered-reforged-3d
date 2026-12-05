@@ -545,9 +545,13 @@ impl Field {
             // Vermilion Gym's beams are on at every entry until the script's flags say otherwise.
             if let Some(pristine) = self.fixture.as_ref().and_then(|w| w.maps.iter().find(|m| m.id == map)) {
                 if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == map) {
-                    if m.cells != pristine.cells || m.tiles != pristine.tiles {
+                    // (A second layout, setmaplayoutindex, changes the behaviours and the terrains too: the stopped currents of B3F and B4F.)
+                    if m.cells != pristine.cells || m.tiles != pristine.tiles || m.behaviors != pristine.behaviors || m.terrains != pristine.terrains {
                         m.cells.clone_from(&pristine.cells);
                         m.tiles.clone_from(&pristine.tiles);
+                        m.behaviors.clone_from(&pristine.behaviors);
+                        m.terrains.clone_from(&pristine.terrains);
+                        m.encounter_types.clone_from(&pristine.encounter_types);
                     }
                 }
             }
@@ -564,6 +568,15 @@ impl Field {
             self.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
             self.blocked.clear();
             self.coord_cell = None;
+            // FieldCB_FallWarpExit (field_effect.c 1283): a player who fell through a hole onto water in the Seafoam Islands' B3F or B4F is on
+            // the current: VAR_TEMP_1 is 1, which the two maps' OnFrame tables answer (the current carries him on unless both of its boulders
+            // are in place). The map load above cleared the temporary variables, so it is set after it.
+            if std::mem::take(&mut simulation.game.fell)
+                && matches!(map.as_str(), "seafoam_islands_b3f" | "seafoam_islands_b4f")
+                && firered_native_prototype::surfable_behavior(simulation.world.map(&map).behavior(simulation.game.position))
+            {
+                session.state.events.var_set(0x4001, 1)?;
+            }
             // FireRed gives the player no step before the map's entry scripts and its OnFrame scenes have run: a way
             // through ends with the player held (not a step while the screen is dark), so a scripted walk starts
             // where the player came in and ends on FireRed's cell.
@@ -3602,6 +3615,16 @@ pub(super) fn update(
                             simulation.dirty = true;
                         }
                     }
+                    // setmaplayoutindex: the Seafoam Islands' B3F and B4F take the layout their stopped current leaves (their OnTransition
+                    // runs at every entry, as FireRed's does, after the map was made from its first layout).
+                    Host::SetMapLayout(layout) => {
+                        let here = simulation.game.map.clone();
+                        if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
+                            if m.set_layout(layout) {
+                                simulation.dirty = true;
+                            }
+                        }
+                    }
                     // The clerk's shop (S-6, BL-2964 E3, E-3, E-4): a Story game opens FireRed's shop on the list the command
                     // names, whichever mart it is, and the script goes on when the shop closes. Free play keeps the clerk's
                     // free top-up (Service::Balls) as it was, said and waited for as the shop would be.
@@ -4055,6 +4078,41 @@ pub(super) fn update(
                             };
                             begin_wild_battle_as("MAROWAK", level, slot, ghost, made, &mut field, &mut simulation, &mut session, &mut battle)?;
                             return Ok(());
+                        }
+                        // StartLegendaryBattle (battle_setup.c 349-378): the Pokemon `setwildbattle` made (ARTICUNO, ZAPDOS and MOLTRES at level 50;
+                        // the script has set FLAG_SYS_SPECIAL_WILD_BATTLE, so the map's OnResume removes it when it is caught) is fought with the first
+                        // able Pokemon of the team, the script's `waitstate` holds until the battle is over, and its outcome is kept for
+                        // `GetBattleOutcome`. (BATTLE_TYPE_LEGENDARY's blur transition and MUS_VS_LEGEND are not built: the wild battle's own.)
+                        "StartLegendaryBattle" => {
+                            let (species, level, item) = field.vm.as_ref().and_then(|vm| vm.wild).ok_or("StartLegendaryBattle with no setwildbattle before it")?;
+                            let slot = session.state.party.iter().position(|p| p.hp > 0).ok_or("No able Pokemon for the battle")?;
+                            let name = session.data.species_label(species);
+                            let mut made = {
+                                let Session { data, state, .. } = &mut *session;
+                                firered_native_prototype::core::Pokemon::create(data, &mut state.rng, species, level, 32, None, firered_native_prototype::core::OtId::Player, state.trainer_id)?
+                            };
+                            if item != 0 {
+                                made.held_item = item;
+                            }
+                            begin_wild_battle_as(&name, level, slot, Ghost::None, Some(made), &mut field, &mut simulation, &mut session, &mut battle)?;
+                            return Ok(());
+                        }
+                        // ForcePlayerToStartSurfing (field_specials.c 1513): the avatar is SURFING (SetPlayerAvatarTransitionFlags) with FH-17's
+                        // Pokemon under him; the Seafoam Islands' B4F does it for a player who came down the current from B3F.
+                        "ForcePlayerToStartSurfing" => {
+                            if simulation.game.surf.is_none() {
+                                let who = firered_native_prototype::field_move::pick(&session.data, &session.state, firered_native_prototype::field_move::SURF, None, &|_| true);
+                                simulation.game.surf = who.and_then(|who| firered_native_prototype::surf::Surfer::of(who, &session.state.party));
+                                simulation.game.mount = None;
+                            }
+                        }
+                        // SeafoamIslandsB4F_CurrentDumpsPlayerOnLand (field_player_avatar.c 1603): CreateStopSurfingTask(DIR_NORTH): the jump north
+                        // onto the land at the end of the current. Where the land is not north of him he is simply on foot (no Pokemon under him).
+                        "SeafoamIslandsB4F_CurrentDumpsPlayerOnLand" => {
+                            let sim = &mut *simulation;
+                            if !sim.game.stop_surfing(&sim.world, firered_native_prototype::NORTH) {
+                                sim.game.surf = None;
+                            }
                         }
                         // ShowTownMap (field_specials.c 182-186): the wall map's screen; the script's `waitstate` holds until it is closed.
                         "ShowTownMap" => {
