@@ -178,6 +178,16 @@ def test_a_foot_carried_forward_along_the_ground_is_never_planted():
         assert S.measure_glb(p)['stride_speed'][1] == 0.0
 
 
+def test_a_loop_of_two_steps_keeps_both_stances():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'two.glb')
+        make_glb(p, [(0.0, 0.0, 0.25), (0.25, 0.0, -0.25), (0.3, 0.1, -0.25), (0.45, 0.1, 0.25), (0.5, 0.0, 0.25),
+                     (0.75, 0.0, -0.25), (0.8, 0.1, -0.25), (0.95, 0.1, 0.25), (1.0, 0.0, 0.25)])
+        dur, _, paths = S.Rig(p).foot_paths('Walk')
+        stance = next(iter(S.foot_stances(paths, dur).values()))
+        assert len(S.stance_runs(stance)) == 2 and stance.sum() >= 0.4 * S.SAMPLES
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):

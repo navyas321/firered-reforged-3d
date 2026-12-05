@@ -154,7 +154,8 @@ def rows_for(models_dir, entry, step, S, bound=DEFAULT_BOUND_CM):
             gains = S.gains_of_knots(warp['knots']) if warp else S.np.ones(S.SAMPLES)
             if plan:
                 held, rep = S.planted_paths(paths, rig, clip, plan, dur, pace, game_rate, gains)
-                row['slide_ik'] = round(S.slide_cm_warped(held, dur, pace, game_rate, gains), 2)
+                held_cm = S.slide_cm_warped(held, dur, pace, game_rate, gains)
+                row['slide_ik'] = round(held_cm, 2) if held_cm is not None else row['slide_after']
                 row['ik_legs'], row['ik_short'], row['ik_stretch_pct'], row['ik_flip_deg'] = len(plan), rep['short'], round(100 * rep['stretch'], 1), round(rep['flip_deg'], 1)
         ideal = pace / stride
         row['ideal_rate'] = round(ideal, 3)

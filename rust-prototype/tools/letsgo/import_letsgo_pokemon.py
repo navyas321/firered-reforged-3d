@@ -286,6 +286,7 @@ def main(romfs, only=None):
             # measured from the made clips (stride_speed.py); a flier or a crawler has none and keeps clip_speed.
             entry.pop('stride_speed', None)
             entry.pop('plant_start_s', None)
+            entry.pop('clip_warp', None)   # a curve made by an older stance rule is never kept
             entry.update(stride_speed.import_fields(dst, key))
             # Riding (RD-1, RD-4, RD-6): the speed the ride walk goes at (metres a second at the size drawn: the Origin's travel
             # in the clip, Let's Go's own) and the size factor a rider is drawn at beside it (the model's own scale over the

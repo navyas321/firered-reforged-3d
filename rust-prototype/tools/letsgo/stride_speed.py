@@ -16,8 +16,8 @@ is in the stance when ALL of these hold:
   vertical  the sole's vertical speed is at most STANCE_VY_FRAC of the foot's greatest vertical speed (it is neither rising nor falling);
   phase     the sole is not being carried FORWARD (its backward speed is at least -STANCE_BACK_SLACK of the stance's own median speed):
             a swing foot that skims the ground is low and level too, but it travels forward, so it is not planted.
-Of the frames that pass, the one longest run of the cycle is the stance (one stance per foot per cycle, between STANCE_MIN_FRAC and
-STANCE_MAX_FRAC of it; a gap of STANCE_GAP frames or less inside it is closed). Slide is measured over the stance only: a sole point is
+Of the frames that pass, every run of between STANCE_MIN_FRAC and STANCE_MAX_FRAC of the cycle is a stance (a loop of two steps has two;
+a gap of STANCE_GAP frames or less inside a run is closed; the height vote is among the sole points that reach the ground). Slide is measured over the stance only: a sole point is
 planted on a frame when its foot is in the stance and the point is near the foot's lowest. Before 0.17.1 height alone decided, so a
 skimming swing counted as planted and its forward travel was added to the slide.
 
@@ -241,7 +241,7 @@ MIN_STRIDE = 0.1       # m/s: below this the 'planted' feet are in fact shufflin
 MIN_FOOT_LIFT_M = 0.005  # a foot that never rises or falls is not a foot (a camera target named ...Foot)
 STANCE_VY_FRAC = 0.25    # stance: the sole's vertical speed is within this share of the foot's greatest vertical speed
 STANCE_BACK_SLACK = 0.1  # stance: the sole is not carried forward faster than this share of the stance's own backward speed
-STANCE_MIN_FRAC = 0.1    # a stance lasts at least this share of the cycle ...
+STANCE_MIN_FRAC = 0.05   # a stance lasts at least this share of the cycle (a run's stance is 7 to 15 frames of 120) ...
 STANCE_MAX_FRAC = 0.9    # ... and at most this (a foot planted all the time never walks)
 STANCE_GAP = 2           # a gap of this many frames or fewer inside a stance (a noisy frame) is closed
 
@@ -263,7 +263,12 @@ def foot_stance(sole_heights, sole_mean, dur):
     y = sole_mean[:, 1]
     vy = (np.roll(y, -1) - np.roll(y, 1)) / (2 * dt)
     level = np.abs(vy) <= STANCE_VY_FRAC * max(float(np.abs(vy).max()), 1e-9)
-    down = np.mean(sole_heights <= low + PLANT_TOL_M, axis=0) >= 0.5
+    # the height vote is taken among the sole points that reach the ground at all (a sloped or clawed sole has points that never do)
+    near = sole_heights <= low + PLANT_TOL_M
+    reach = (near.sum(axis=1) >= 3) & (near.sum(axis=1) <= 0.9 * n)
+    if not reach.any():
+        return None
+    down = np.mean(near[reach], axis=0) >= 0.5
     back = _back_speed(sole_mean, dur)
     cand = down & level
     going_back = back[cand & (back > 0)]
@@ -273,15 +278,11 @@ def foot_stance(sole_heights, sole_mean, dur):
     for first, length in stance_runs(~cand):   # close a stray frame or two inside a stance
         if length <= STANCE_GAP and not cand.all():
             cand[(first + np.arange(length)) % n] = True
-    runs = stance_runs(cand)
-    if not runs:
-        return None
-    first, length = max(runs, key=lambda r: r[1])
-    if not (STANCE_MIN_FRAC * n <= length <= STANCE_MAX_FRAC * n):
-        return None
     mask = np.zeros(n, dtype=bool)
-    mask[(first + np.arange(length)) % n] = True
-    return mask
+    for first, length in stance_runs(cand):   # every run inside the limits is a stance (a loop of two steps has two)
+        if STANCE_MIN_FRAC * n <= length <= STANCE_MAX_FRAC * n:
+            mask[(first + np.arange(length)) % n] = True
+    return mask if mask.any() else None
 
 
 def foot_stances(paths, dur):
