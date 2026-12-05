@@ -725,5 +725,126 @@
     0.412
    ]
   }
+ ],
+ "pending": [
+  {
+   "map": "route9",
+   "area": "area04",
+   "model": "road009_00"
+  },
+  {
+   "map": "route10",
+   "area": "area04",
+   "model": "road010_2_00"
+  },
+  {
+   "map": "route10",
+   "area": "area08",
+   "model": "road010_1_00"
+  },
+  {
+   "map": "lavender",
+   "area": "area08",
+   "model": "town005_00"
+  },
+  {
+   "map": "route8",
+   "area": "area08",
+   "model": "road008_00"
+  },
+  {
+   "map": "route7",
+   "area": "area06",
+   "model": "road007_00"
+  },
+  {
+   "map": "celadon",
+   "area": "area06",
+   "model": "town007_00"
+  },
+  {
+   "map": "route16",
+   "area": "area06",
+   "model": "road016_2_00"
+  },
+  {
+   "map": "route16",
+   "area": "area05",
+   "model": "road016_1_00"
+  },
+  {
+   "map": "route17",
+   "area": "area05",
+   "model": "road017_00"
+  },
+  {
+   "map": "route18",
+   "area": "area05",
+   "model": "road018_1_00"
+  },
+  {
+   "map": "route18",
+   "area": "area02",
+   "model": "road018_2_00"
+  },
+  {
+   "map": "fuchsia",
+   "area": "area02",
+   "model": "town008_00"
+  },
+  {
+   "map": "route15",
+   "area": "area02",
+   "model": "road015_2_00"
+  },
+  {
+   "map": "route15",
+   "area": "area08",
+   "model": "road015_1_00"
+  },
+  {
+   "map": "route14",
+   "area": "area08",
+   "model": "road014_00"
+  },
+  {
+   "map": "route13",
+   "area": "area08",
+   "model": "road013_00"
+  },
+  {
+   "map": "route12",
+   "area": "area08",
+   "model": "road012_00"
+  },
+  {
+   "map": "route12",
+   "area": "area08",
+   "model": "road012_2_00"
+  },
+  {
+   "map": "route12",
+   "area": "area08",
+   "model": "road012_3_00"
+  }
+ ],
+ "pending_note": "0.18.0 (look of stretches 4 and 5): rows named from the folders of a Let's Go RomFS (bin/archive/field/<area>/) but not yet placed: `python register_areas.py <RomFS root>` gives each its root, band and score beside the rows above (which it never moves) and moves them to `models`. The town numbers are read from which roads share a folder, not from a file: town005 (Lavender: roads 8, 10, 12 to 15 in area08), town007 (Celadon: roads 7 and 16 in area06) and town008 (Fuchsia: roads 15, 18 and 19 in area02); a low score or sharpness for one of them says the number is another town's.",
+ "todo": [
+  {
+   "map": "safari_zone_center",
+   "why": "TODO (the import run fills it in): Let's Go has no Safari Zone, so no model of its is known by name. Candidates to try in the run: field/gogo_park/gogo_park_00 (the Go Park) and field/safari.gfpak. Until a row is written the map keeps its stand-in look; it is in MAPS so the importer takes it up as soon as the table has its row."
+  },
+  {
+   "map": "safari_zone_east",
+   "why": "TODO (the import run fills it in): Let's Go has no Safari Zone, so no model of its is known by name. Candidates to try in the run: field/gogo_park/gogo_park_00 (the Go Park) and field/safari.gfpak. Until a row is written the map keeps its stand-in look; it is in MAPS so the importer takes it up as soon as the table has its row."
+  },
+  {
+   "map": "safari_zone_north",
+   "why": "TODO (the import run fills it in): Let's Go has no Safari Zone, so no model of its is known by name. Candidates to try in the run: field/gogo_park/gogo_park_00 (the Go Park) and field/safari.gfpak. Until a row is written the map keeps its stand-in look; it is in MAPS so the importer takes it up as soon as the table has its row."
+  },
+  {
+   "map": "safari_zone_west",
+   "why": "TODO (the import run fills it in): Let's Go has no Safari Zone, so no model of its is known by name. Candidates to try in the run: field/gogo_park/gogo_park_00 (the Go Park) and field/safari.gfpak. Until a row is written the map keeps its stand-in look; it is in MAPS so the importer takes it up as soon as the table has its row."
+  }
  ]
 }

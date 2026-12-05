@@ -125,6 +125,65 @@ def test_vermilion_and_its_routes_are_placed_in_their_own_frames():
     assert not any(r['model'] == 't006r0301_00' for r in t['models'])
 
 
+def test_the_stretch_4_and_5_rows_wait_in_pending_and_are_all_known_maps():
+    """S45 (0.18.0): the outdoor maps of Celadon, Lavender, Rock Tunnel's outside, Routes 7 to 10 and 12 to 18, Fuchsia and the Safari Zone are in
+    the field importer's MAPS; the rows with a model named from the RomFS folders are `pending` (no root yet: register_areas.py places them beside
+    the shipped rows and moves them to `models`), the maps no model is known for are in `todo`. A map is in exactly one of the three places."""
+    import import_letsgo_field as f
+    t = table()
+    placed = {r['map'] for r in t['models']}
+    pending = {r['map'] for r in t.get('pending', [])}
+    todo = {r['map'] for r in t.get('todo', [])}
+    assert not (placed & pending) and not (placed & todo) and not (pending & todo)
+    for r in t.get('pending', []):
+        assert set(r) == {'map', 'area', 'model'} and r['area'].startswith('area') and r['model'].endswith('_00'), r
+    assert pending | todo == set(f.S45_MAPS)
+    assert set(f.S45_MAPS) <= set(f.MAPS) and not set(f.S45_MAPS) & set(f.V1_MAPS)
+    for r in t.get('todo', []):
+        assert 'TODO' in r['why'], r
+    models = [(r['area'], r['model']) for r in t.get('pending', [])]
+    assert len(models) == len(set(models))
+    # the older maps' stand-ins never come from a later generation (their files stay what they were)
+    assert [f.map_generation(m) for m in ('pallet', 'route11', 'route12')] == [0, 1, 2]
+
+
+def test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone():
+    """S45: register(..., fixed=table rows) places only the new rows: a frame holding a placed row is anchored on it (route a is placed, route b chains
+    from it, settled); a frame with none is anchored on its sharpest new row and the rest chain from that; a new row no chain reaches is anchored
+    on its own, the sharpest of such. Nothing is read from a RomFS: the file readers and the scoring are stood in for."""
+    import types
+    maps = dict(a=dict(id='a', tiles=['..'] * 4, connections=[dict(map='b', direction='right', offset=0)]),
+                b=dict(id='b', tiles=['....'] * 4, connections=[dict(map='a', direction='left', offset=0)]),
+                c=dict(id='c', tiles=['..'] * 4, connections=[dict(map='d', direction='down', offset=0)]),
+                d=dict(id='d', tiles=['..'] * 4, connections=[dict(map='c', direction='up', offset=0)]),
+                e=dict(id='e', tiles=['..'] * 4, connections=[]))
+    saved = {k: getattr(register_areas, k) for k in ('world', 'load_model', 'is_cave', 'raster', 'search', 'sharpness', 'settle', 'score', 'bands')}
+    sharp = {'road_c': 0.1, 'road_d': 0.4, 'road_e': 0.2, 'road_b': 0.9}
+    try:
+        register_areas.world = lambda: maps
+        register_areas.load_model = lambda romfs, area, name: name
+        register_areas.is_cave = lambda fm, m: False
+        register_areas.raster = lambda m, cave: m
+        register_areas.search = lambda r, fm, cave: (0.5, 7.0, 8.0)
+        register_areas.sharpness = lambda r, fm, root, cave: sharp[r]
+        register_areas.settle = lambda r, fm, start, cave, reach=3.0: (start[0] + 0.5, start[1])
+        register_areas.score = lambda r, fm, root, cave, region=None: 0.5
+        register_areas.bands = lambda fm, models: [[0, 1, 0, 1] for _ in models]
+        placed = [dict(map='a', area='area01', model='road_a', root=[10.0, 20.0], how='released', band=[0, 2, 0, 4], cave=False, score=0.4, registration=[10.0, 20.0], sharpness=0.1)]
+        new = [dict(map=m, area=a, model='road_' + m) for m, a in (('b', 'area01'), ('c', 'area02'), ('d', 'area02'), ('e', 'area03'))]
+        out = {r['map']: r for r in register_areas.register(None, new, log=lambda *x: None, fixed=placed)}
+    finally:
+        for k, v in saved.items():
+            setattr(register_areas, k, v)
+    assert list(out) == ['b', 'c', 'd', 'e'], 'only the new rows come back'
+    assert out['b']['how'] == 'chain from a, settled' and out['b']['chain_start'] == [8.0, 20.0]
+    assert out['b']['root'] == [8.5, 20.0]
+    # a frame of new rows only: d is the sharpest (0.4 against 0.1), so c chains from d
+    assert out['d']['how'] == 'registration' and out['d']['root'] == [7.0, 8.0]
+    assert out['c']['how'] == 'chain from d, settled'
+    assert out['e']['how'] == 'registration'
+
+
 def test_the_tool_gives_the_table():
     world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
     if not ROMFS or not os.path.isdir(ROMFS) or not os.path.exists(world):
@@ -145,5 +204,7 @@ if __name__ == '__main__':
     test_cerulean_chains_from_route4_in_the_area04_frame()
     test_route24_and_route25_chain_from_cerulean_in_the_same_frame()
     test_vermilion_and_its_routes_are_placed_in_their_own_frames()
+    test_the_stretch_4_and_5_rows_wait_in_pending_and_are_all_known_maps()
+    test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone()
     test_the_tool_gives_the_table()
     print('ok')
