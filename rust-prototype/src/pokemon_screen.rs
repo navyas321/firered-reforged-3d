@@ -806,7 +806,7 @@ pub(super) fn draw(
                                             }
                                             r.spawn(kit.text(t::ROW_NAME, move_name(data, id), t::INK));
                                             r.spawn(Node { flex_grow: 1., ..default() });
-                                            r.spawn(kit.text(t::NUMBER, format!("PP {}/{}", m.pp[slot], max_pp(data, m, slot)), t::INK));
+                                            r.spawn(kit.text(t::NUMBER, format!("PP {}/{}", m.pp[slot], max_pp(data, m, slot)), t::pp_colour(t::pp_state(m.pp[slot], max_pp(data, m, slot)), false, t::INK)));
                                         });
                                     }
                                 }
@@ -830,7 +830,7 @@ pub(super) fn draw(
                                             }
                                             r.spawn(kit.text(t::ROW_NAME, move_name(data, id), t::INK));
                                             r.spawn(Node { flex_grow: 1., ..default() });
-                                            r.spawn(kit.text(t::NUMBER, format!("PP {}/{}", m.pp[*slot], max_pp(data, m, *slot)), t::INK));
+                                            r.spawn(kit.text(t::NUMBER, format!("PP {}/{}", m.pp[*slot], max_pp(data, m, *slot)), t::pp_colour(t::pp_state(m.pp[*slot], max_pp(data, m, *slot)), false, t::INK)));
                                         });
                                     }
                                     if let [numbers, line] = &lines[slots.len().min(lines.len())..] {

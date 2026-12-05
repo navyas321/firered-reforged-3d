@@ -1084,6 +1084,26 @@ pub(super) struct Log;
 /// The box around the battle text: it carries the fill and the padding (0.6.1).
 #[derive(Component)]
 pub(super) struct LogBox;
+/// FireRed's battle text box always holds two lines: the box is this tall (two lines of BATTLE_LINE at its line height) whether the
+/// message has one line or two, so the panel does not jump when a message goes from one to the other. A rare third line grows it.
+pub(super) fn log_box_height(lines: usize) -> f32 {
+    lines.max(2) as f32 * super::ui_tokens::BATTLE_LINE.size * super::ui_tokens::DIALOGUE_LINE
+}
+/// Seconds the box takes to grow for a third line and to ease back.
+const LOG_BOX_EASE: f32 = 0.12;
+/// Eases the box's height to the lines the message really has (never under two): the text is laid out at its own line height, so its
+/// laid-out height is the number of lines.
+pub(super) fn log_box_fit(time: Res<Time<Real>>, log: Query<&ComputedNode, With<Log>>, mut boxes: Query<&mut Node, With<LogBox>>) {
+    let (Ok(text), Ok(mut node)) = (log.single(), boxes.single_mut()) else { return };
+    let line = super::ui_tokens::BATTLE_LINE.size * super::ui_tokens::DIALOGUE_LINE;
+    let lines = ((text.size().y * text.inverse_scale_factor() / line) - 0.01).ceil().max(0.) as usize;
+    let want = log_box_height(lines);
+    let now = if let Val::Px(h) = node.height { h } else { want };
+    let next = if (want - now).abs() < 0.25 { want } else { now + (want - now) * (time.delta_secs() / LOG_BOX_EASE).min(1.) };
+    if Val::Px(next) != node.height {
+        node.height = px(next);
+    }
+}
 #[derive(Component)]
 /// A battle box's text: (battler, false) the name and level line, (battler, true) your own Pokemon's HP line. The battler is
 /// FireRed's number: 0 the player's left, 1 the foe's left, 2 the player's right, 3 the foe's right (R-2 S-1).
@@ -1114,6 +1134,9 @@ const EXP_BARS: usize = 4;
 pub(super) struct MonImage(pub(super) usize);
 #[derive(Component)]
 pub(super) struct ButtonLabel(Action);
+/// The PP part of a move button ("  PP 33/35"): a span of the button's one line of text, smaller than the name and coloured by FireRed's state.
+#[derive(Component)]
+pub(super) struct PpSpan(Action);
 /// The key or controller button a battle button answers to, drawn as a glyph at its start (0.6.1): round
 /// for one letter, a pill for a longer name. Not drawn when the button has no key of its own.
 #[derive(Component)]
@@ -1199,17 +1222,42 @@ pub(super) fn card_shown(battle: &Battle, battler: usize, playing: bool) -> bool
 }
 /// Each card's display and outline (R-2 D-8): the places in use show their card, the battler choosing has its card outlined, and the
 /// card the target marker is on has the marker's outline.
+/// Seconds a fainted Pokemon's card takes to slide out, and to slide back in with the next send-out.
+const CARD_SLIDE: f32 = 0.2;
+/// Where a card's slide has got to (0 on screen, 1 gone), moved by the time the card is gone for, eased: FireRed's healthbox goes when the
+/// fainted Pokemon's sprite has left the screen (FreeMonSpriteAfterFaintAnim: SetHealthboxSpriteInvisible) and comes back with the next
+/// send-out (SetHealthboxSpriteVisible), never staying up with an empty bar.
+pub(super) fn card_slide(now: f32, gone: bool, dt: f32) -> f32 {
+    (now + if gone { dt } else { -dt } / CARD_SLIDE).clamp(0., 1.)
+}
 pub(super) fn cards(
     screen: Res<Screen>,
     director: Res<super::battle_director::Director>,
-    mut cards: Query<(&CardPart, &mut Node, &mut Outline)>,
+    time: Res<Time<Real>>,
+    mut slide: Local<[f32; 4]>,
+    mut cards: Query<(&CardPart, &mut Node, &mut Outline, &mut UiTransform, &mut Visibility)>,
 ) {
     if !screen.active {
+        *slide = [0.; 4];
         return;
     }
     let (actor, marked) = (screen.acting(), screen.marked());
-    for (part, mut node, mut outline) in &mut cards {
+    for (part, mut node, mut outline, mut moved, mut visibility) in &mut cards {
         let CardPart::Card(b) = *part else { continue };
+        // The card of a Pokemon that has fainted and is gone from the stage slides out toward its side's edge (the foe's to the left, yours
+        // to the right), stays out of sight (its place kept, nothing around it moves) until the next send-out, and slides back in.
+        let gone = director.player.gone.get(b).copied().unwrap_or(false);
+        let share = card_slide(slide[b], gone, time.delta_secs());
+        slide[b] = share;
+        let eased = share * share * (3. - 2. * share);
+        let away = Val2::percent(if b % 2 == 1 { -110. } else { 110. } * eased, 0.);
+        if moved.translation != away {
+            moved.translation = away;
+        }
+        let seen = if share >= 1. { Visibility::Hidden } else { Visibility::Inherited };
+        if *visibility != seen {
+            *visibility = seen;
+        }
         // (The director plays a turn while it is directing and the buttons are not up.)
         let playing = director.directing() && !director.choosing();
         let display = if card_shown(&screen.battle, b, playing) { Display::Flex } else { Display::None };
@@ -1368,7 +1416,8 @@ fn battle_button_high(row: &mut ChildSpawnerCommands, action: Action, label: &st
                 BorderRadius::all(px(t::GLYPH / 2.)),
             ))
             .with_child((KeyText(action), Text::new(""), TextFont { font_size: 14., ..default() }, TextColor(t::INK)));
-        button.spawn((ButtonLabel(action), ButtonSpoken::default(), Text::new(label), TextFont { font_size: if card { FORGET_CARD_FONT } else { 18. }, ..default() }, TextColor(super::ui_tokens::BATTLE_INK)));
+        button.spawn((ButtonLabel(action), ButtonSpoken::default(), Text::new(label), TextFont { font_size: if card { FORGET_CARD_FONT } else { 18. }, ..default() }, TextColor(super::ui_tokens::BATTLE_INK)))
+            .with_child((PpSpan(action), TextSpan::new(""), TextFont { font_size: 18. * super::ui_tokens::BATTLE_PP_SCALE, ..default() }, TextColor(super::ui_tokens::BATTLE_INK)));
         // The NEW card's tag, over its top edge.
         if action == Action::Forget(4) {
             button
@@ -1437,8 +1486,8 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
             }
         });
         panel.spawn((Status,Text::new(""),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::BATTLE_INK_SOFT)));
-        panel.spawn((LogBox,Node{flex_grow:1.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)))).with_children(|b| {
-            b.spawn((Log,Text::new(""),TextFont{font_size:super::ui_tokens::BATTLE_LINE.size,..default()},TextColor(super::ui_tokens::BATTLE_INK_LOG)));
+        panel.spawn((LogBox,Node{height:px(log_box_height(2)),flex_shrink:0.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)))).with_children(|b| {
+            b.spawn((Log,Text::new(""),TextFont{font_size:super::ui_tokens::BATTLE_LINE.size,..default()}.with_line_height(bevy::text::LineHeight::RelativeToFont(super::ui_tokens::DIALOGUE_LINE)),TextColor(super::ui_tokens::BATTLE_INK_LOG)));
         });
         // "Forget which move?"'s compare panel (BL-3290): FORGET and LEARN, two columns of the same parts, the words filled by `forget_panel`.
         panel
@@ -1968,10 +2017,10 @@ pub(super) fn grid_columns(rows: &[Vec<Cell>; 2]) -> usize {
 /// The font size every label of the bar uses (one size for all cells): FireRed-sized 18 while the longest label fits its cell,
 /// stepping down a point at a time until it does (never under 10). A label's width is its characters' at 0.6 of the size, plus
 /// the key's glyph and the padding of its button.
-pub(super) fn label_size(cell_width: f32, longest_chars: usize) -> f32 {
+pub(super) fn label_size(cell_width: f32, longest_chars: f32) -> f32 {
     use super::ui_tokens as t;
     let room = cell_width - 2. * t::BATTLE_BUTTON_PAD - t::GLYPH - t::BATTLE_BUTTON_GAP;
-    (10..=18).rev().map(|s| s as f32).find(|s| longest_chars as f32 * s * 0.6 <= room).unwrap_or(10.)
+    (10..=18).rev().map(|s| s as f32).find(|s| longest_chars * s * 0.6 <= room).unwrap_or(10.)
 }
 #[derive(Component)]
 pub(super) struct BarRow(usize);
@@ -1984,7 +2033,8 @@ pub(super) fn fit_command_bar(
     mut rows: Query<(&BarRow, &mut Node, &ComputedNode), (Without<BallCell>, Without<Button>)>,
     mut balls: Query<&mut Node, (With<BallCell>, Without<BarRow>, Without<Button>)>,
     mut buttons: Query<(&Action, &mut Node), (With<Button>, Without<BarRow>, Without<BallCell>)>,
-    mut labels: Query<(&ButtonLabel, &Text, &mut TextFont)>,
+    mut labels: Query<(&ButtonLabel, &Text, &mut TextFont), Without<PpSpan>>,
+    mut spans: Query<(&PpSpan, &TextSpan, &mut TextFont), Without<ButtonLabel>>,
 ) {
     if !screen.active {
         return;
@@ -2024,10 +2074,12 @@ pub(super) fn fit_command_bar(
             node.display = want;
         }
     }
-    let mut longest = 0;
+    // The longest button's text in characters of the name's size: the PP part counts at its smaller size.
+    let mut longest = 0_f32;
     for (label, text, _) in &labels {
         if holds(&cells, &label.0) && label.0 != Action::BallPrev && label.0 != Action::BallNext {
-            longest = longest.max(text.0.chars().count());
+            let pp = spans.iter().find(|(s, _, _)| s.0 == label.0).map_or(0, |(_, t, _)| t.0.chars().count());
+            longest = longest.max(text.0.chars().count() as f32 + pp as f32 * super::ui_tokens::BATTLE_PP_SCALE);
         }
     }
     if width > 0. {
@@ -2036,6 +2088,12 @@ pub(super) fn fit_command_bar(
         for (label, _, mut font) in &mut labels {
             if holds(&BAR_CELLS.map(|r| r.to_vec()), &label.0) && font.font_size != size {
                 font.font_size = size;
+            }
+        }
+        for (span, _, mut font) in &mut spans {
+            let want = size * super::ui_tokens::BATTLE_PP_SCALE;
+            if holds(&BAR_CELLS.map(|r| r.to_vec()), &span.0) && font.font_size != want {
+                font.font_size = want;
             }
         }
     }
@@ -2110,10 +2168,12 @@ pub(super) fn draw(
         Query<(&KeyCap, &mut Node), (Without<Button>, Without<Panel>, Without<HpBar>, Without<SlotRow>, Without<ActionRow>, Without<LearnRow>, Without<BagRow>, Without<NextRow>)>,
         // The status badges (BL-3224): the slots, and what each shows now.
         (Commands, Res<super::ui_tokens::Fonts>, Local<[Option<Option<&'static str>>; CHOOSER_BADGES + 6]>, Query<(Entity, &BadgeSlot)>),
+        Query<(&PpSpan, &mut TextSpan, &mut TextColor), Without<ButtonLabel>>,
     ),
     mut buttons: Query<
         (&ButtonLabel, &mut Text, &mut TextColor, &mut ButtonSpoken),
         (
+            Without<PpSpan>,
             Without<MonLabel>,
             Without<Log>,
             Without<Status>,
@@ -2144,7 +2204,7 @@ pub(super) fn draw(
         ),
     >,
 ) {
-    let (director, mut played, mut button_vis, session, mut rows, mut key_texts, mut key_caps, (mut commands, fonts, mut badge_shown, badge_slots)) = directed;
+    let (director, mut played, mut button_vis, session, mut rows, mut key_texts, mut key_caps, (mut commands, fonts, mut badge_shown, badge_slots), mut spans) = directed;
     // The team chooser (D-42), shown while the buttons are up.
     let picking = if screen.integrated && director.choosing() { screen.team.clone() } else { None };
     // "Forget which move?" (BL-2967), shown while the buttons are up.
@@ -2661,7 +2721,8 @@ pub(super) fn draw(
                 if slot < m.moves.len() {
                     let move_name = battle_move_label(&m.moves[slot]);
                     let key = if ui { n(super::gamepad::MOVE_BUTTONS[slot]).to_string() } else { (slot + 1).to_string() };
-                    (key, format!("{}  PP {}", move_name, m.pp[slot]))
+                    // The PP (a span of the same line) is set below, by FireRed's state.
+                    (key, move_name)
                 } else {
                     none()
                 }
@@ -2687,7 +2748,41 @@ pub(super) fn draw(
             }
             Action::Close => ((if ui { n(Gb::Select) } else { "Esc" }).to_string(), CHOICES[4].into()),
         };
+        // A move's button: the PP is its own coloured span, "  PP 33/35" (current and full, with the PP Ups).
+        let pp = match label.0 {
+            Action::Move(slot) if screen.battle.safari.is_none() && slot < screen.battle.mons[screen.chooser()].moves.len() => {
+                let m = &screen.battle.mons[screen.chooser()];
+                let max = screen.data.moves.get(&m.moves[slot]).map_or(0, |mv| {
+                    let base = u16::from(mv.pp);
+                    (base + base * 20 * u16::from((m.pp_bonuses >> (2 * slot)) & 3) / 100) as u8
+                });
+                Some((format!("  PP {}/{}", m.pp[slot], max), super::ui_tokens::pp_colour(super::ui_tokens::pp_state(m.pp[slot], max), true, c)))
+            }
+            _ => None,
+        };
         let said = if key.is_empty() { words.clone() } else { format!("{key}  {words}") };
+        let said = match &pp {
+            Some((span, _)) => format!("{said}{span}"),
+            None => said,
+        };
+        if let Some((span_text, span_colour)) = pp.as_ref().or(None) {
+            for (span, mut s, mut sc) in &mut spans {
+                if span.0 == label.0 {
+                    if s.0 != *span_text {
+                        s.0 = span_text.clone();
+                    }
+                    if sc.0 != *span_colour {
+                        sc.0 = *span_colour;
+                    }
+                }
+            }
+        } else {
+            for (span, mut s, _) in &mut spans {
+                if span.0 == label.0 && !s.0.is_empty() {
+                    s.0.clear();
+                }
+            }
+        }
         if text.0 != words {
             text.0 = words;
         }
@@ -2814,6 +2909,61 @@ pub(super) fn replay(
 
 #[cfg(test)]
 mod tests {
+    /// The owner's find: the battle's text box jumped when a message went from one line to two. FireRed's box holds two lines: at 16:9
+    /// (1280x720) and 16:10 (1280x800) the box is the same height for a one-line and a two-line message, and a third line grows it by an
+    /// ease (not a jump) that goes back when the message does.
+    /// A card goes when the fainted Pokemon is gone (FireRed's FreeMonSpriteAfterFaintAnim hides its healthbox) and not before, slides out
+    /// in 0.2 s, stays out until the next send-out clears `gone`, and slides back in; no step is a jump.
+    #[test]
+    fn a_fainted_pokemons_card_slides_out_and_stays_out_until_the_next_send_out() {
+        let mut share = 0.;
+        let mut seen = Vec::new();
+        for _ in 0..30 {
+            share = super::card_slide(share, true, 1. / 60.);
+            seen.push(share);
+        }
+        assert!(seen.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] <= 0.1), "no pop: {seen:?}");
+        assert_eq!(share, 1., "out after 0.2 s, and it stays out while the Pokemon is gone");
+        assert_eq!(super::card_slide(share, true, 5.), 1.);
+        assert_eq!(super::card_slide(0., false, 1. / 60.), 0., "a card on screen stays");
+        let back = super::card_slide(share, false, 1. / 60.);
+        assert!(back < 1. && back > 0.8, "the next send-out brings it back by an ease: {back}");
+        assert_eq!(super::card_slide(back, false, 5.), 0.);
+    }
+
+    #[test]
+    fn the_battle_text_box_is_as_tall_for_one_line_as_for_two() {
+        use super::*;
+        use bevy::ecs::system::RunSystemOnce;
+        let line = super::super::ui_tokens::BATTLE_LINE.size * super::super::ui_tokens::DIALOGUE_LINE;
+        for (w, h) in [(1280., 720.), (1280., 800.)] {
+            let scale = super::super::display::ui_scale(w, h);
+            let mut world = World::new();
+            let mut time = Time::<Real>::default();
+            time.advance_by(std::time::Duration::from_millis(500));
+            world.insert_resource(time);
+            let boxed = world.spawn((LogBox, Node { height: px(log_box_height(2)), ..default() })).id();
+            let log = world.spawn((Log, ComputedNode { size: Vec2::new(300., line) * scale, inverse_scale_factor: 1. / scale, ..default() })).id();
+            let height = |world: &mut World| {
+                world.run_system_once(log_box_fit).unwrap();
+                world.get::<Node>(boxed).unwrap().height
+            };
+            let one = height(&mut world);
+            world.get_mut::<ComputedNode>(log).unwrap().size.y = 2. * line * scale;
+            let two = height(&mut world);
+            assert_eq!(one, two, "{w}x{h}: one line and two lines make the same box");
+            assert_eq!(one, px(2. * line));
+            // A third line eases the box taller, one step of 0.12 s reaching it, and back again.
+            world.get_mut::<ComputedNode>(log).unwrap().size.y = 3. * line * scale;
+            world.resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(60));
+            let Val::Px(three) = height(&mut world) else { panic!() };
+            assert!(three > 2. * line && three <= 3. * line + 0.01, "{w}x{h}: the third line grows the box: {three}");
+            world.get_mut::<ComputedNode>(log).unwrap().size.y = line * scale;
+            world.resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(60));
+            let Val::Px(back) = height(&mut world) else { panic!() };
+            assert!(back < three && back >= 2. * line - 0.01, "{w}x{h}: it eases back toward two lines: {back}");
+        }
+    }
     /// CM-1: FireRed's conditions: wild, not a lesson, and the kind caught; a trainer's Pokemon of a caught kind has none.
     #[test]
     fn the_caught_mark_follows_firereds_conditions() {
@@ -3105,7 +3255,7 @@ mod tests {
     fn the_bar_s_labels_step_down_together_so_the_longest_never_spills() {
         use crate::ui_tokens as t;
         let data = firered_native_prototype::core::Data::source();
-        let longest = data.text.move_names.values().map(|n| n.chars().count()).max().unwrap().max("STOMPING TANTRUM".len()) + "1  PP 35".len();
+        let longest = (data.text.move_names.values().map(|n| n.chars().count()).max().unwrap().max("STOMPING TANTRUM".len()) as f32) + "  PP 35/35".len() as f32 * super::super::ui_tokens::BATTLE_PP_SCALE;
         let cell = |window: f32| (window - 2. * 20. - 10. * 3.) / 4.;
         let (wide, narrow) = (label_size(cell(1280.), longest), label_size(cell(960.), longest));
         assert!(narrow <= wide && wide <= 18. && narrow >= 10., "{narrow} and {wide}");
