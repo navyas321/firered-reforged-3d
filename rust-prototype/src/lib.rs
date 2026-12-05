@@ -1076,6 +1076,24 @@ pub struct Game {
     continuous: bool,
     pending_potion: bool,
 }
+/// The cell a warp puts the player on, and the way he then faces if the warp's cell moved him: a door and FireRed's down-left stair landing
+/// both put him on the room-side cell to the south, an up stair or an arrow warp's tile on the cell to the north; the rest leave him on the
+/// warp's own cell. Where a warp ends is one rule, for the step (`Game::arrive`) and for the landing question (flight::can_land).
+pub fn arrival_cell(world: &World, map: &str, to: Cell) -> (Cell, Option<Cell>) {
+    let m = world.map(map);
+    let d = if [0x69, 0x6f].contains(&m.behavior(to)) {
+        Some(SOUTH)
+    } else if [0x65, 0x67].contains(&m.behavior(to)) {
+        Some(NORTH)
+    } else {
+        None
+    };
+    match d {
+        Some(d) if m.terrain_walkable(to.offset(d)) => (to.offset(d), Some(d)),
+        _ => (to, None),
+    }
+}
+
 impl Game {
     /// A new game, Story or Free play, where FireRed starts one (design BL-2859 V-8, 0.9.0 C-2): the map and tile of
     /// new_game.c WarpToPlayersRoom as the intro import holds them (the one source), facing south (overworld.c
@@ -1347,20 +1365,10 @@ impl Game {
             self.spin = None;
             self.warps = self.warps.wrapping_add(1);
             // Clear door thresholds; stair destinations stay on the original warp coordinate.
-            let m = world.map(&self.map);
-            let d = if [0x69, 0x6f].contains(&m.behavior(self.position)) {
-                // A door and FireRed's down-left stair landing both put the player on the room-side cell to the south.
-                Some(SOUTH)
-            } else if [0x65, 0x67].contains(&m.behavior(self.position)) {
-                Some(NORTH)
-            } else {
-                None
-            };
-            if let Some(d) = d {
-                if m.terrain_walkable(self.position.offset(d)) {
-                    self.position = self.position.offset(d);
-                    self.facing = d;
-                }
+            let (cell, facing) = arrival_cell(world, &self.map, self.position);
+            self.position = cell;
+            if let Some(d) = facing {
+                self.facing = d;
             }
             self.update_elevation(world);
             self.continuous = false;
