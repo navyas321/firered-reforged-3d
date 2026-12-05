@@ -35,8 +35,8 @@ def run_sheet(exe, out, foe):
     for p in exe.parent.glob('looks-*-1-1.png'):
         shutil.move(str(p), out / p.name)
         n += 1
-    if n < 354:
-        sys.exit(f'{exe}: only {n} pictures for 354 moves')
+    if n < 536:
+        sys.exit(f'{exe}: only {n} pictures for 536 moves')
 
 
 def still(folder, mid, foe):

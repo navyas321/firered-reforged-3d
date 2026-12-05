@@ -42,7 +42,7 @@ def run(exe, mid, foe, scenes, times, out):
     cmd = [str(exe), '--battle-looks-pictures', mid, '--battle-looks-foe', foe, '--battle-looks-scenes', scenes,
            '--battle-looks-times', ','.join(str(t) for t in times)]
     subprocess.run(cmd, cwd=exe.parent, check=True, timeout=3600)
-    got = sorted(exe.parent.glob(f'looks-{mid.removeprefix("MOVE_").lower()}-*.png'))
+    got = sorted(exe.parent.glob(f'looks-{mid.removeprefix("MOVE_").lower()}-*.png'), key=lambda p: int(p.stem.rsplit('-', 1)[1]))
     if len(got) < FRAMES:
         sys.exit(f'{mid} {scenes}: only {len(got)} pictures for {FRAMES} moments')
     folder = out / scenes
