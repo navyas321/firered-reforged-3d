@@ -21,18 +21,23 @@ $playtest = Join-Path $tools 'playtest.ps1'
 { "legs": [
   { "id": "K01", "start": "NEW GAME", "after": "", "end": "B2", "proofs": ["FLAG_ONE"], "makes": { "flags": ["FLAG_ONE"] } },
   { "id": "K02", "start": "K01", "after": "B2", "end": "C2", "proofs": ["FLAG_TWO"], "makes": { "flags": ["FLAG_TWO"] } },
-  { "id": "K03", "start": "K02", "after": "C2", "end": "D1", "proofs": [], "makes": { "flags": [] } }
+  { "id": "K03", "start": "K02", "after": "C2", "end": "D1", "proofs": [], "makes": { "flags": [] } },
+  { "id": "K04", "start": "NEW GAME", "after": "", "end": "E1", "proofs": [], "written": false, "makes": { "flags": [] } }
 ], "checks": [ { "id": "C01", "end": "x" } ] }
 '@ | Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\playtest-route.json')
 $stub = Join-Path $top 'stand-in.ps1'
 @'
-$leg = $env:FR3D_STORY_LEG_ID
+$leg = $env:FR3D_STORY_LEG
 $dir = (Get-Location).Path
 $commit = $env:FR3D_TEST_COMMIT
 $started = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 if ($args -contains '--make-state') {
     $i = [array]::IndexOf($args, '--make-state')
-    $out = $args[$i + 3]
+    # The route form: --make-state <route file>#<leg> --out <path> [--from <state>] [--skipped-leg L --bug ID]
+    $out = $args[[array]::IndexOf($args, '--out') + 1]
+    if (-not ($args[$i + 1] -match 'playtest-route\.json#K\d+$')) { exit 1 }
+    $env0 = if ($env:FR3D_STORY_LEG) { $env:FR3D_STORY_LEG } else { '' }
+    Set-Content -Encoding ascii (Join-Path (Get-Location).Path 'make-args.txt') ($args -join ' ')
     Set-Content -Encoding ascii $out '{"made":true}'
     Set-Content -Encoding ascii ($out + '.made.json') '{"made_by":"state-maker"}'
     exit 0
@@ -50,7 +55,7 @@ $stopped = $null
 $passed = $true
 if ($leg -eq 'K02' -and $env:FR3D_TEST_K02 -ne 'good') {
     $beats | Select-Object -First 1 | ForEach-Object { $reached = @() }
-    Set-Content -Encoding ascii (Join-Path $dir 'story-fault.json') '{"kind":"stuck","text":"nothing changed for 7200 frames","map":"m1","cell":[1,2],"script_label":"M1_EventScript_X","beat":"C1","act":"Talk"}'
+    Set-Content -Encoding ascii (Join-Path $dir 'story-fault.json') '{"kind":"stuck","text":"nothing changed for 7200 frames","map":"m1","cell":[1,2],"script_label":"M1_EventScript_X","beat":"C1","act":3,"act_text":"Talk","signature":"stuck|m1|OWN_SIG"}'
     $stopped = 'C1: not reached in 57600 frames'
     $passed = $false
 } else {
@@ -58,6 +63,7 @@ if ($leg -eq 'K02' -and $env:FR3D_TEST_K02 -ne 'good') {
         $reached += [ordered]@{ beat = $beats[$n]; frame = 100 + $n; map = 'm1' }
         Set-Content -Encoding ascii (Join-Path $dir ('story-state-{0:D2}.json' -f ($n + 1))) '{"state":true}'
     }
+    if ($leg -eq 'K01') { Set-Content -Encoding ascii (Join-Path $dir 'story-spikes.json') '[{"map":"m1","ms":900,"frame":12,"cell":[1,1],"beat":"B1"}]' }
 }
 $json = [ordered]@{ passed = $passed; picture_run = $false; leg = $false; beats = $beats; reached = $reached; stopped_at = $stopped; pictures = @(); frames = 500; error = $null; log = @('a line'); commit = $commit; started = $started }
 (ConvertTo-Json -InputObject $json -Depth 6) | Set-Content -Encoding ascii (Join-Path $dir 'story-smoke-result.json')
@@ -68,12 +74,13 @@ $env:FR3D_PC_LOCK = Join-Path $top 'pc-heavy.lock'
 $env:FR3D_PLAYTEST_STANDIN = $stub
 $env:FR3D_TEST_COMMIT = 'test-build-1'
 $wrong = @()
+$script:stamp = 'test-build-1'
 function Check([bool]$Ok, [string]$Said) { if (-not $Ok) { $script:wrong += $Said; Write-Output "WRONG: $Said" } else { Write-Output "ok: $Said" } }
 function Run-Playtest([string[]]$Args2) {
     # A child process, as the planner starts it: the runner's own parameters bind as they do from a command line.
     $shell = (Get-Command powershell.exe).Source
     $ErrorActionPreference = "Continue"
-    $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $playtest @Args2 -Wt $wt -Commit 'test-build-1' 2>&1 | Out-String
+    $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $playtest @Args2 -Wt $wt -Commit $script:stamp 2>&1 | Out-String
     Write-Host ("  [playtest " + ($Args2 -join " ") + "]"); Write-Host (($out -split "`n" | ForEach-Object { "    " + $_.TrimEnd() }) -join "`n")
     return $out
 }
@@ -84,7 +91,7 @@ try {
     $t = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k1 = @($t.rows) | Where-Object { $_.id -eq 'K01' }
     Check ($k1.state -eq 'reached') "round 1: K01 is reached (row says $($k1.state))"
-    Check (@($t.rows).Count -eq 4) 'the table holds the 3 legs and the 1 check of the route'
+    Check (@($t.rows).Count -eq 5) 'the table holds the 4 legs and the 1 check of the route'
     $died = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'game-died' })
     Check ($died.Count -eq 1 -and [int]$died[0].count -eq 1) "round 1: one game-died record, count 1 ($($died.Count) found)"
     Check ($died.Count -eq 1 -and $died[0].signature -like 'game-died|timeout|*') "the game-died signature is the kind, the end and the beat ($($died[0].signature))"
@@ -99,6 +106,11 @@ try {
     Check ($files.Count -eq 1 -and [int]$died2.count -eq 2 -and @($died2.seen).Count -eq 2) "round 2: the same game-died file, count 2, two seen rows (count $($died2.count))"
     $assets2 = Read-Rec 'open' $assets[0].id
     Check ([int]$assets2.count -eq 1) 'a leg that did not run again adds no row to the missing-asset record'
+    $spikeRec = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | Where-Object { (Get-Content -Raw $_.FullName) -match '"signature":\s*"spike\|m1"' })
+    Check ($spikeRec.Count -eq 1) 'story-spikes.json is read: one spike record for map m1'
+    $t0 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k4 = @($t0.rows) | Where-Object { $_.id -eq 'K04' }
+    Check ($k4.state -eq 'not-run' -and [int]$k4.runs -eq 0) 'a leg whose route row says written false is never played'
 
     # Round 3: K02 gets K01's end state and the stand-in writes a stuck fault; the skip makes the state after K02.
     $o3 = Run-Playtest @('-Round', '-Only', 'K02')
@@ -106,11 +118,14 @@ try {
     $k2 = @($t.rows) | Where-Object { $_.id -eq 'K02' }
     Check ($k2.state -eq 'bug' -and $k2.bug -like 'BUG-*') "round 3: K02 ends in a bug record (row $($k2.state) $($k2.bug))"
     $stuck = Read-Rec 'open' $k2.bug
-    Check ($stuck.signature -eq 'stuck|m1|M1_EventScript_X' -and $stuck.beat -eq 'C1' -and $stuck.next_beat -eq 'C2' -and $stuck.leg -eq 'K02') "the stuck record has its signature, beat, next beat and leg ($($stuck.signature))"
+    Check ($stuck.signature -eq 'stuck|m1|OWN_SIG' -and $stuck.beat -eq 'C1' -and $stuck.next_beat -eq 'C2' -and $stuck.leg -eq 'K02') "the stuck record has its signature, beat, next beat and leg ($($stuck.signature))"
     Check ((Test-Path ([string]$stuck.state_before)) -and $stuck.start_made -eq $false -and $stuck.after -eq 'B2') 'the record keeps the leg''s start state beside it'
     $env0 = Get-Content -Raw (Join-Path (Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Directory | Select-Object -First 1).FullName 'K02_1\story-env.txt')
     Check ($env0 -match 'from=.*K01\.end\.json;after=B2;stop=C2;bt=1') "the game was given K01's end state, the beat it stands after, the end beat and a backtrace ($env0)"
     Check ($k2.end_made -eq $true -and (Test-Path ([string]$k2.end_state))) 'the skip made the state after K02 (made.json beside it)'
+    $mk = Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Recurse -Filter 'make-args.txt' | Select-Object -First 1
+    Check ($mk -and (Get-Content -Raw $mk.FullName) -match '--make-state .*playtest-route\.json#K02 --out .* --from .* --skipped-leg K02 --bug BUG-') 'the skip calls the state-maker with route#leg, --out, --from, --skipped-leg and --bug (no recipe file)'
+    Check (-not (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR 'states\K02.recipe.json'))) 'no separate recipe file is written'
     $k3 = @($t.rows) | Where-Object { $_.id -eq 'K03' }
     Check ($k3.start_made -eq $true -and $k3.start_after -eq 'C2' -and $k3.state -eq 'not-run') 'K03 starts from the made state, marked made, after C2'
 
@@ -125,6 +140,7 @@ try {
     # Prove: the same fault comes back (a seen row, no second file), then it is gone (fixed).
     $p1 = Run-Playtest @('-Prove', '-Id', $k2.bug, '-Exe', $stub)
     $again = Read-Rec 'taken' $k2.bug
+    Check (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR "waiting\$($k2.bug).json.notfixed")) 'a NOT FIXED verdict moves the waiting file aside'
     Check ([int]$again.count -eq 2 -and @($again.seen).Count -eq 2 -and $p1 -match 'NOT FIXED') "-Prove: the same signature comes back, a seen row, not fixed ($($p1.Trim().Split([char]10)[-1]))"
     $env:FR3D_TEST_K02 = 'good'
     $p2 = Run-Playtest @('-Prove', '-Id', $k2.bug, '-Exe', $stub, '-Pr', '999')
@@ -135,8 +151,19 @@ try {
     $k3 = @($t.rows) | Where-Object { $_.id -eq 'K03' }
     Check ($k2.state -eq 'reached' -and $k2.end_made -eq $false) 'K02 is reached from its real start after the fix'
     Check ($k3.start_made -eq $false -and $k3.state -eq 'not-run') 'K03 now starts from the real state, not the made one'
+    # A fault outside the game twice in a row (a dirty build) holds the row; -Release -Leg frees it.
+    $script:stamp = 'x-dirty-1'
+    $h1 = Run-Playtest @('-Round', '-Only', 'K03')
+    $h2 = Run-Playtest @('-Round', '-Only', 'K03')
+    $script:stamp = 'test-build-1'
+    $tH = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k3h = @($tH.rows) | Where-Object { $_.id -eq 'K03' }
+    Check ($h1 -match 'NOT A RESULT' -and $h2 -match 'HELD' -and $k3h.state -eq 'held') "the same outside fault twice holds the row ($($k3h.state))"
+    $h3 = Run-Playtest @('-Release', '-Leg', 'K03')
+    $tH2 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    Check ((@($tH2.rows) | Where-Object { $_.id -eq 'K03' }).state -eq 'not-run') '-Release -Leg frees a held row'
     $notes = Run-Playtest @('-Notes')
-    Check ($notes -match '3 legs and 1 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
+    Check ($notes -match '4 legs and 1 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
 } finally {
     $env:FR3D_PLAYTEST_STANDIN = $null
     $env:FR3D_TEST_K02 = $null
