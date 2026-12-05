@@ -648,7 +648,8 @@ pub(super) fn drive(
                 sm.parts_max = sm.parts_max.max(parts.iter().count() + usize::from(director.player.screen_fx.stripe.as_ref().is_some_and(|s| s.alpha > 0.)));
                 if sm.pictures {
                     // Both models in frame: the pictures are all taken from the main view.
-                    force_main = true;
+                    // `--battle-looks-own-view`: the stills keep the camera the director gives the look (the attacker's side), not the wide shot.
+                    force_main = !std::env::args().any(|a| a == "--battle-looks-own-view");
                     let u = (l.t / l.length).clamp(0., 1.);
                     let hit = l.hit_secs / l.length;
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
