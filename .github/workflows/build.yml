@@ -485,6 +485,10 @@ jobs:
         if: ${{ steps.version.outputs.tools == 'true' }}
         run: ./tools/test-pc-lock.ps1
 
+      - name: Play test runner and its queue (0.18.0; a stand-in program plays the game, no GPU)
+        if: ${{ steps.version.outputs.tools == 'true' }}
+        run: ./tools/test-playtest.ps1
+
       - name: Release picture page and import work list (LG-22; generated pictures, no game)
         run: |
           python tools/test_release_page.py
