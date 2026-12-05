@@ -87,6 +87,8 @@ pub(super) enum Beat {
     Click,
     /// Starts something on the stage (no time of its own).
     Act(Act),
+    /// A critical hit, a faint or the hit that ends a battle (MO-22): its hold and camera, under BATTLE SCENES FULL. No time of its own.
+    Moment(MomentKind),
     /// A move's look (ML-5): the attacker's clip plays and the move's parts are drawn for the length of the move's row
     /// (move_looks.rs); `plays` false (a move with no effect) shows nothing but its line. The target's hurt, the camera's
     /// shake and the bar stay the engine's own HitAnimation and HealthBarUpdate that follow it.
@@ -403,7 +405,7 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
 impl Beat {
     /// Takes no time: the player applies it and goes on to the next at once.
     fn instant(&self) -> bool {
-        matches!(self, Beat::Act(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::View(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
+        matches!(self, Beat::Act(_) | Beat::Moment(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::View(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
     }
 }
 
@@ -413,6 +415,59 @@ const LEVEL_UP_FRAMES: u32 = 16;
 /// The Mega Evolution scene's sounds that come before the break, as a part of the scene's length (MG-10): the stones glow as it
 /// begins, the sphere of light closes round the Pokemon. FireRed's own effects, as nothing of Let's Go's is played here.
 const MEGA_SOUNDS: [(f32, &str); 2] = [(0., "stat.up"), (0.12, "ghost.teleport")];
+
+/// A moment that is no move's (MO-18): a critical hit, a faint, the hit that ends a battle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MomentKind {
+    Crit,
+    Faint,
+    Ending,
+}
+
+/// The shots the camera takes now (MO-20): how much of each of [the user, wide, the target] and how each is changed (`big_moments::style_mods`),
+/// everything scaled by `amount` (a moment eases in and out; a big move's is 1), the side that moves and the side it moves at.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Shot {
+    pub weights: [f32; 3],
+    pub mods: [firered_native_prototype::big_moments::ShotMod; 3],
+    pub amount: f32,
+    pub side: usize,
+    pub target: usize,
+}
+
+/// What a hit asks the stage to leave on the ground (MO-21, BS-7): the marks (name, scale) at the Pokemon of `side`; `serial` counts up.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct MarkEvent {
+    pub serial: u32,
+    pub marks: Vec<(String, f32)>,
+    pub side: usize,
+    pub kind: String,
+}
+
+/// The staging of the look playing (BATTLE SCENES FULL): its big-move table row if it is one, its step, and whether its hit has been
+/// reached (the hold, the mark).
+#[derive(Clone, Debug, PartialEq)]
+struct BigRun {
+    serial: u32,
+    mv: Option<firered_native_prototype::big_moments::BigMove>,
+    windup: f32,
+    step: u8,
+    kind: String,
+    side: usize,
+    target: usize,
+    turn: u8,
+    charging: bool,
+    armed: bool,
+}
+
+/// A critical hit, a faint or the hit that ends a battle playing (MO-22): `t` of `secs`, on `side`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MomentRun {
+    kind: MomentKind,
+    t: f32,
+    secs: f32,
+    side: usize,
+}
 
 /// The look playing: which move, who and at whom, and how far in (seconds at 1x, whatever the game's speed) of how long.
 #[derive(Clone, Debug, PartialEq)]
@@ -791,6 +846,8 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
     // A catch has its own song; the experience it gives (Modern) does not start the victory music over it.
     let caught_turn = events.iter().any(|e| matches!(e, ShowEvent::BallClick));
     let mut drop_wait = false;
+    // The hit that ends the battle is the turn's last (MO-22).
+    let last_hit = if over { events.iter().rposition(|e| matches!(e, ShowEvent::HitAnimation { plays: true, .. })) } else { None };
     for (i, e) in events.iter().enumerate() {
         beats.extend(event_sounds(e));
         beats.extend(status_look_of(e));
@@ -804,6 +861,9 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                     // The victory music at the defeat line; the camera cuts to the trainer after the line is printed (see below).
                     Some("STRINGID_PLAYERDEFEATEDTRAINER1") => beats.push(Beat::WinMusic { wild: false }),
                     _ => {}
+                }
+                if id.as_deref() == Some("STRINGID_CRITICALHIT") {
+                    beats.push(Beat::Moment(MomentKind::Crit));
                 }
                 // A line whose FireRed string waits for a button waits for it here (from the string's own text).
                 let waits = id.as_deref().is_some_and(firered_native_prototype::engine::waits_for_button);
@@ -847,7 +907,12 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             ShowEvent::WaitAnimation if std::mem::take(&mut drop_wait) => {}
             ShowEvent::AwayChanged { side, away } => beats.push(Beat::Away { side: usize::from(*side), away: *away }),
             ShowEvent::WaitAnimation | ShowEvent::WaitState => beats.push(Beat::WaitAct),
-            ShowEvent::HitAnimation { side, plays: true } => beats.push(Beat::Act(Act::Hit { side: usize::from(*side) })),
+            ShowEvent::HitAnimation { side, plays: true } => {
+                if last_hit == Some(i) {
+                    beats.push(Beat::Moment(MomentKind::Ending));
+                }
+                beats.push(Beat::Act(Act::Hit { side: usize::from(*side) }));
+            }
             ShowEvent::HitAnimation { .. } => {}
             ShowEvent::HealthBarUpdate { side, from, to, max, plays: true } => {
                 beats.push(Beat::Bar { side: usize::from(*side), from: *from, to: *to, max: *max });
@@ -1131,6 +1196,19 @@ pub(super) struct Player {
     /// The scenes play (the game's character animation, on the 3D stage; the game sets it every frame): off, a Mega Evolution's model
     /// changes at once and its scene is not shown (MG-10).
     pub scenes: bool,
+    /// BATTLE SCENES (MO-26), set by the game every frame from the rule: FULL, PLAIN or OFF.
+    pub battle_scenes: firered_native_prototype::big_moments::Scenes,
+    /// The hold and the half speed after it (MO-22): `step` gives the picture's clock through it.
+    pub clock: firered_native_prototype::big_moments::Clock,
+    /// The camera's shots of the big move or moment playing (MO-20), None for the battle's own views.
+    pub shot: Option<Shot>,
+    /// The last hit's marks for the ground (MO-21).
+    pub mark: Option<MarkEvent>,
+    mark_serial: u32,
+    big: Option<BigRun>,
+    moment: Option<MomentRun>,
+    /// The side the last hit landed on (a critical hit's line follows its hit).
+    last_hit: usize,
     /// The forms worn since the game last took them: their keys (no shiny suffix), for the POKéDEX's second look (MG-14).
     pub looks_seen: Vec<String>,
     /// Where each side's Pokemon is away from its spot (ML-15: the user's lunge or step, the target's push), set by move_look.rs
@@ -1470,11 +1548,54 @@ impl Player {
             self.come_out(battlers, total);
         }
     }
+    /// Asks the stage to leave marks on the ground at `side` (MO-21): counted up so the stage sees each once.
+    fn leave_marks(&mut self, marks: Vec<(String, f32)>, side: usize, kind: String) {
+        if marks.is_empty() {
+            return;
+        }
+        self.mark_serial = self.mark_serial.wrapping_add(1);
+        self.mark = Some(MarkEvent { serial: self.mark_serial, marks, side, kind });
+    }
+    /// The camera's shots of this frame (MO-20): a big move's three, or a moment's one, scaled by how far the moment has come.
+    fn update_shot(&mut self) {
+        use firered_native_prototype::big_moments::{self, Pick, ShotMod};
+        self.shot = None;
+        if self.battle_scenes != big_moments::Scenes::Full {
+            return;
+        }
+        let ease = big_moments::ease_secs();
+        if let (Some(b), Some(l)) = (self.big.as_ref(), self.look.as_ref()) {
+            if let Some(mv) = b.mv.as_ref().filter(|_| b.serial == l.serial) {
+                let weights = big_moments::shot_weights(l.t, b.windup, l.hit_secs, l.length, ease);
+                let mods = big_moments::style_mods(&mv.style, b.turn, mv.face);
+                self.shot = Some(Shot { weights, mods, amount: 1., side: b.side, target: b.target });
+                return;
+            }
+        }
+        if let Some(m) = self.moment {
+            let k = big_moments::moment_weight(m.t, m.secs, ease);
+            let (side, target) = (m.side ^ 1, m.side);
+            let wide = ShotMod { pick: Pick::Wide, back: 0., up: 0., tilt: 0. };
+            let (weights, mods, amount) = match m.kind {
+                // 10 percent push in on the target.
+                MomentKind::Crit => ([0., 1. - k, k], [wide, wide, ShotMod { pick: Pick::Side, back: -big_moments::moment("crit").map_or(0.1, |c| c.push), up: 0., tilt: 0. }], 1.),
+                // Holds on the target.
+                MomentKind::Ending => ([0., 1. - k, k], [wide, wide, ShotMod { pick: Pick::Side, back: -0.15, up: 0., tilt: 0. }], 1.),
+                // Wide and a little low.
+                MomentKind::Faint => ([0., 1., 0.], [wide, ShotMod { pick: Pick::Wide, back: 0., up: -0.3, tilt: 0. }, wide], k),
+            };
+            self.shot = Some(Shot { weights, mods, amount, side, target });
+        }
+    }
     fn apply(&mut self, beat: Beat) {
         match beat {
             // ML-5: the look begins: the attacker's clip (what Act::Attack asks of the stage), the move's own sounds and the look's
             // own clock, which runs on whatever beat is playing (the engine's hit starts at its hit frame, not at the look's end).
             Beat::MoveLook { side, target, move_id, class, at_self, plays: true, charging, turn } => {
+                // BATTLE SCENES OFF (MO-26): no move look at all, as FireRed's BATTLE SCENE OFF; the hit and the bar are the engine's own.
+                if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Off {
+                    return;
+                }
                 // The view the battle had comes back when the look ends or is cut (one rule, at the end of a step).
                 if self.look_view.is_none() {
                     self.look_view = Some(self.view);
@@ -1497,11 +1618,49 @@ impl Player {
                     _ => 0.,
                 };
                 self.start_cues(&move_id, turn, side, if at_self { side } else { target }, delay);
-                let row_length = firered_native_prototype::move_looks::length_secs(&move_id, charging);
+                use firered_native_prototype::big_moments::{self, Scenes};
+                // PLAIN (MO-26) plays the look at its own length: the step's wind-up and aftermath are taken out again.
+                let plain = self.battle_scenes == Scenes::Plain;
+                let row_length = match row.as_ref() {
+                    Some(r) if plain && !charging => r.plain_length_secs(),
+                    _ => firered_native_prototype::move_looks::length_secs(&move_id, charging),
+                };
                 let fire_red = firered_native_prototype::move_tasks::turn_secs(&move_id, firered_native_prototype::move_tasks::turn_index(&move_id, turn));
                 let length = row_length.max(fire_red).min(firered_native_prototype::move_looks::MAX_LOOK_SECS);
-                let hit_secs = row.map_or(0., |r| r.hit_secs()).min(length);
+                let hit_secs = row.as_ref().map_or(0., |r| if plain && !charging { r.plain_hit_secs() } else { r.hit_secs() }).min(length);
+                // FULL: the big moment's staging (the hold at the hit, the three shots, the mark) is kept for the look's serial.
+                self.big = None;
+                if self.battle_scenes == Scenes::Full && !firered_native_prototype::move_looks::is_stat_look(&move_id) {
+                    if let Some(r) = row.as_ref() {
+                        let mv = big_moments::big(&move_id).cloned();
+                        if mv.is_some() || r.step >= 2 {
+                            self.big = Some(BigRun { serial: self.look_serial, mv, windup: r.windup, step: r.step, kind: r.kind.clone(), side, target: if at_self { side } else { target }, turn, charging, armed: false });
+                        }
+                    }
+                }
                 self.look = Some(Look { serial: self.look_serial, side, target, move_id, at_self, charging, turn, t: 0., length, row_length, hit_secs, delay });
+            }
+            // A critical hit or the hit that ends the battle (MO-22): the hold, a push in on the target and a ring of dust (FULL only).
+            Beat::Moment(kind) => {
+                use firered_native_prototype::big_moments;
+                if self.battle_scenes != big_moments::Scenes::Full {
+                    return;
+                }
+                let side = self.last_hit;
+                match kind {
+                    MomentKind::Crit => {
+                        let m = big_moments::moment("crit").expect("move-big.json has the critical hit");
+                        self.clock.arm(m.hold, 0.);
+                        self.moment = Some(MomentRun { kind, t: 0., secs: m.added.max(0.2), side });
+                        self.leave_marks(vec![(m.mark.clone(), 1.0)], side, String::new());
+                    }
+                    MomentKind::Ending => {
+                        let m = big_moments::moment("ending").expect("move-big.json has the ending hit");
+                        self.clock.arm(m.hold, m.slow_secs);
+                        self.moment = Some(MomentRun { kind, t: 0., secs: m.added.max(0.3), side });
+                    }
+                    MomentKind::Faint => {}
+                }
             }
             Beat::Away { side, away } => self.held_gone[side] = away,
             Beat::Act(act) => {
@@ -1515,13 +1674,19 @@ impl Player {
                 }
                 match &act {
                     Act::Attack { side, .. } => self.view = Some(View::Side(*side)),
-                    Act::Hit { .. } => {
+                    Act::Hit { side } => {
                         self.view = Some(View::Main);
                         self.shake_serial = self.shake_serial.wrapping_add(1);
+                        self.last_hit = *side;
                     }
                     Act::Faint { side } => {
                         self.view = Some(View::Main);
                         self.held_gone[*side] = false;
+                        // MO-21, MO-22: wide and a little low, dust where it falls; no hold.
+                        if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full {
+                            self.moment = Some(MomentRun { kind: MomentKind::Faint, t: 0., secs: 0.9, side: *side });
+                            self.leave_marks(vec![("dust".to_string(), 1.0)], *side, String::new());
+                        }
                     }
                 }
                 self.act = Some(act);
@@ -1625,16 +1790,19 @@ impl Player {
     /// from outside (`chosen`).
     pub fn step(&mut self, dt: f32, confirm: bool, held: bool) -> Option<Cue> {
         let mut cue = None;
+        // MO-22: a hold stands the picture still and the half speed after it slows it; the sounds keep the real clock (`real`).
+        let real = dt;
+        let dt = self.clock.tick(dt);
         // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster, and a press
         // passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
         let _ = held;
         for (left, ask) in std::mem::take(&mut self.later) {
             // A sound due within a thousandth of a second of this step is due in it: sixtieths added up one step at a time
             // must not land a frame late (a move's cues are counted in frames, ML-6).
-            if left - dt <= 1e-3 {
+            if left - real <= 1e-3 {
                 self.sounds.push(ask);
             } else {
-                self.later.push((left - dt, ask));
+                self.later.push((left - real, ask));
             }
         }
         // The look's own clock runs on whatever beat is playing; the sounds' `later` counts the same game seconds.
@@ -1648,6 +1816,29 @@ impl Player {
                 self.look = None;
             }
         }
+        // MO-21, MO-22: the look's hit is reached: the hold begins and the hit's marks go on the ground, once.
+        let reached = match (self.big.as_ref(), self.look.as_ref()) {
+            (Some(b), Some(l)) => !b.armed && b.serial == l.serial && l.delay <= 0. && l.t >= l.hit_secs && !b.charging,
+            _ => false,
+        };
+        if reached {
+            let b = self.big.as_mut().expect("reached says there is one");
+            b.armed = true;
+            let (hold, mark, marks_side, step, kind, own) = (b.mv.as_ref().map_or(0, |m| m.hold), b.mv.as_ref().map(|m| m.mark.clone()), b.target, b.step, b.kind.clone(), b.mv.is_some());
+            self.clock.arm(hold, 0.);
+            let marks = firered_native_prototype::big_moments::marks_for(step, &kind, mark.as_deref().filter(|_| own));
+            self.leave_marks(marks, marks_side, kind);
+        }
+        if self.look.is_none() {
+            self.big = None;
+        }
+        if let Some(m) = self.moment.as_mut() {
+            m.t += dt;
+            if m.t > m.secs {
+                self.moment = None;
+            }
+        }
+        self.update_shot();
         if self.current.is_none() {
             // Beats that take no time are applied as they come up; the first one that takes some is the current.
             loop {
@@ -2322,6 +2513,7 @@ pub(super) fn run(
             d.player.snap(&screen.battle);
         }
         d.player.speed = f32::from(p.game_speed.max(1));
+        d.player.battle_scenes = firered_native_prototype::big_moments::Scenes::from_index(session.state.rules().battle_scenes());
         d.player.scenes = p.character_animation && super::battle_stage::enabled(&p, &stages);
         let lesson = screen.demo.as_ref().map(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson);

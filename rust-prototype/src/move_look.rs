@@ -65,6 +65,8 @@ pub(super) fn warm_set() -> &'static WarmSet {
         let mut variants: Vec<(Option<Shape>, Option<String>, bool)> = Vec::new();
         let mut keys: std::collections::HashSet<move_kit::Key> = std::collections::HashSet::new();
         let stats = move_looks::stat_rows();
+        // MO-21, MO-31: the ground marks are drawn from the same shared materials as any mesh part, so every mark of every type is in the set.
+        let mark_pieces: Vec<Piece> = firered_native_prototype::big_moments::mark_names().into_iter().filter_map(|n| firered_native_prototype::big_moments::mark_part(n, 1.0)).map(Piece::Mesh).collect();
         let mut rows: Vec<(&str, &[Piece])> = looks.moves.values().chain(stats.iter()).map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
         // The charge turn is worn by a move of any type: its parts take that move's type's colour.
         let kinds: std::collections::BTreeSet<&str> = looks.moves.values().map(|r| r.kind.as_str()).collect();
@@ -72,6 +74,7 @@ pub(super) fn warm_set() -> &'static WarmSet {
             rows.push((kind, looks.charge_turn.parts.as_slice()));
             // The Mega Evolution scene is worn in the colour of its form's first type.
             rows.push((kind, move_looks::mega_scene_parts()));
+            rows.push((kind, mark_pieces.as_slice()));
         }
         for (kind, parts) in rows {
             let ramp = move_looks::type_ramp(kind);
@@ -687,6 +690,84 @@ fn draw_mesh(
         }
     };
     Some((transform, material))
+}
+
+/// One mark on the ground (MO-21, BS-7): one flat piece, born at `born` (the clock's seconds), gone by the fade. At most six are alive (MO-30).
+#[derive(Component)]
+pub(super) struct LookMark {
+    part: Part,
+    born: f32,
+    at: Vec3,
+    tint: [f32; 3],
+}
+
+/// The marks a hit leaves (the director's `mark`, once for each): a scorch, a puddle, frost, a crack, cut grass, dust. They are the one thing
+/// of a look that outlasts it, fade within eight seconds, change nothing a player can walk on, and go with the battle.
+pub(super) fn marks(
+    mut c: Commands,
+    time: Res<Time>,
+    screen: Res<battle_screen::Screen>,
+    director: Res<battle_director::Director>,
+    (kit, mut mats, mut assets): (Res<Kit>, ResMut<Materials>, ResMut<Assets<StandardMaterial>>),
+    mut live: Query<(Entity, &LookMark, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility)>,
+    mut seen: Local<u32>,
+) {
+    use firered_native_prototype::big_moments;
+    let now = time.elapsed_secs();
+    if !screen.active {
+        for (e, ..) in &live {
+            c.entity(e).despawn();
+        }
+        *seen = director.player.mark.as_ref().map_or(*seen, |m| m.serial);
+        return;
+    }
+    if let Some(ev) = director.player.mark.as_ref().filter(|m| m.serial != *seen) {
+        *seen = ev.serial;
+        let layout = battle_stage::Layout::of(&screen);
+        let at = layout.battler(ev.side.min(layout.count() - 1));
+        let tint = move_looks::type_ramp(if ev.kind.is_empty() { "NORMAL" } else { ev.kind.as_str() })[1];
+        // MO-30: at most six alive; the oldest go first.
+        let mut alive: Vec<(f32, Entity)> = live.iter().map(|(e, m, ..)| (m.born, e)).collect();
+        alive.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let room = big_moments::most_marks().saturating_sub(ev.marks.len());
+        while alive.len() > room {
+            let (_, e) = alive.remove(0);
+            c.entity(e).despawn();
+        }
+        for (name, scale) in &ev.marks {
+            let Some(part) = big_moments::mark_part(name, *scale) else { continue };
+            c.spawn((
+                LookMark { part, born: now, at, tint },
+                Mesh3d(kit.ring.clone()),
+                MeshMaterial3d(mats.clear.clone()),
+                Transform::default(),
+                GlobalTransform::default(),
+                Visibility::Hidden,
+                bevy::light::NotShadowCaster,
+                bevy::light::NotShadowReceiver,
+            ));
+        }
+        // (They are drawn from the next frame on.)
+        return;
+    }
+    for (e, mark, mut tr, mut handle, mut vis) in &mut live {
+        let w = (now - mark.born) / big_moments::fade_secs();
+        if !(0. ..=1.).contains(&w) {
+            c.entity(e).despawn();
+            continue;
+        }
+        let w = move_kit::age_step(w);
+        let grow = mark.part.grow[0] + (mark.part.grow[1] - mark.part.grow[0]) * w;
+        let material = mats.get(&mut assets, &kit, None, 0, mark.part.additive(), mark.part.colour(mark.tint), mesh_alpha(&mark.part, w));
+        match material {
+            Some(m) => {
+                *handle = MeshMaterial3d(m);
+                *vis = Visibility::Inherited;
+            }
+            None => *vis = Visibility::Hidden,
+        }
+        *tr = Transform::from_translation(mark.at + Vec3::Y * 0.04).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)).with_scale(Vec3::splat(mark.part.r * 0.8 * grow));
+    }
 }
 
 #[cfg(test)]

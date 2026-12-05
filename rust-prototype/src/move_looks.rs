@@ -290,6 +290,12 @@ pub struct Row {
     pub marks: String,
     #[serde(default)]
     pub answer: String,
+    /// Seconds the step's wind-up (before the hit) and aftermath (after the look's script) added: both are in `hit` and `length`, and
+    /// BATTLE SCENES PLAIN takes them out again (MO-26).
+    #[serde(default)]
+    pub windup: f32,
+    #[serde(default)]
+    pub aftermath: f32,
 }
 
 /// The part of a row the charge turn replaces: a charge on the user, the user staying on its spot.
@@ -313,6 +319,14 @@ impl Row {
     }
     pub fn hit_secs(&self) -> f32 {
         self.hit as f32 / FRAMES_PER_SEC
+    }
+    /// The length under BATTLE SCENES PLAIN (MO-26): without the step's wind-up and aftermath, never under a quarter of a second.
+    pub fn plain_length_secs(&self) -> f32 {
+        (self.length_secs() - self.windup - self.aftermath).max(0.25).min(self.length_secs())
+    }
+    /// The hit under BATTLE SCENES PLAIN: the wind-up taken out.
+    pub fn plain_hit_secs(&self) -> f32 {
+        (self.hit_secs() - self.windup).clamp(0.05, self.plain_length_secs())
     }
     /// Where in the row (seconds) its effect first LEAVES the attacker: the first piece that starts at the user and goes
     /// somewhere else (a projectile, a beam, a wave). None for a row whose effect never leaves (a strike, a glow on the user).

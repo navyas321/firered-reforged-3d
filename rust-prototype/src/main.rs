@@ -1375,6 +1375,7 @@ fn main() {
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
+        .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
@@ -1819,6 +1820,12 @@ fn input(
         if pick == Some(KeyCode::Lang3) {
             let mut r = session.state.rules();
             r.badge_boost = Some(!r.badge_boost());
+            session.state.rules = Some(r);
+        }
+        // BATTLE SCENES (MO-26): FULL, PLAIN, OFF, FULL.
+        if pick == Some(KeyCode::Lang4) {
+            let mut r = session.state.rules();
+            r.battle_scenes = Some(firered_native_prototype::big_moments::Scenes::from_index(r.battle_scenes()).next().index());
             session.state.rules = Some(r);
         }
         // MEGA EVOLUTION (MG-1): stones and the KEY STONE work in battle, or do nothing.

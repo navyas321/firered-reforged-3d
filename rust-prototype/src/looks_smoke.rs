@@ -8,7 +8,7 @@
 //!
 //! `--battle-looks-pictures MOVE_A,MOVE_B` instead takes six stills of each move's look (400 px a tile once strung) at set
 //! moments of it, with the game's time slowed: `--battle-looks-foe ONIX` (the foe's kind, default CATERPIE) and
-//! `--battle-looks-user 0|1` (which side uses the move). Pictures: looks-<move>-<n>.png next to the exe.
+//! `--battle-looks-user 0|1` (which side uses the move), `--battle-looks-scenes full|plain|off` (BATTLE SCENES). Pictures: looks-<move>-<n>.png next to the exe.
 use super::{Simulation, battle_director, battle_screen, battle_stage, field_screen, models, move_look, move_screen, persistence};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -309,7 +309,13 @@ pub(super) fn drive(
                 return;
             }
             {
-                session.state.rules = Some(firered_native_prototype::core::Rules::firered());
+                let mut rules = firered_native_prototype::core::Rules::firered();
+                // `--battle-looks-scenes full|plain|off`: the O2 strips (MO-26); without it the run is FireRed's own (PLAIN).
+                let args: Vec<String> = std::env::args().collect();
+                if let Some(v) = args.iter().position(|a| a == "--battle-looks-scenes").and_then(|i| args.get(i + 1)) {
+                    rules.battle_scenes = Some(match v.as_str() { "full" => 0, "off" => 2, _ => 1 });
+                }
+                session.state.rules = Some(rules);
                 session.follow_rules();
                 let persistence::Session { data, state, .. } = &mut *session;
                 if let Some(m) = state.party.first_mut() {

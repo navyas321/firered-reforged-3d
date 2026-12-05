@@ -43,6 +43,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F33, "MEGA EVOLUTION", "ON: with the KEY STONE, a POKéMON holding its MEGA STONE can Mega Evolve once in a battle. OFF: as in FireRed, stones do nothing and nobody Mega Evolves."),
         // The Modern rows (RULES-modern-mechanics section 4): FireRed's badge boosts in battle, or none as in today's games.
         row(KeyCode::Lang3, "BADGE STAT BOOSTS", "ON: as in FireRed, the badges raise your POKéMON's stats by a tenth in battle. OFF: as in today's games, a badge boosts nothing."),
+        // MO-26 (step O2): FULL with Modern, PLAIN with FireRed original, OFF by the player's own choice.
+        row(KeyCode::Lang4, "BATTLE SCENES", "FULL: moves play with their big moments (a camera, a pause at the hit, a wind-up). PLAIN: each move plays at its own pace, nothing added. OFF: no move animation, as FireRed's BATTLE SCENE OFF."),
         // CATCHING. D-253 (CT-6a): the newest generation's catch, or FireRed's own.
         row(KeyCode::F27, "CATCH FORMULA", "MODERN: a catch is worked out as in the newest games, with critical captures. FIRERED: FireRed's own formula."),
         // CT-3: FireRed's nickname question after every catch, or none.
@@ -125,7 +127,7 @@ const RULES_GROUP: &str = "RULES";
 pub(super) const RULES_SHOWN: usize = 5;
 /// The headings of the RULES page and the rules under each, in the order the rows are in.
 pub(super) const SECTIONS: [(&str, &[&str]); 6] = [
-    ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES", "MEGA EVOLUTION", "BADGE STAT BOOSTS"]),
+    ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES", "MEGA EVOLUTION", "BADGE STAT BOOSTS", "BATTLE SCENES"]),
     ("CATCHING", &["CATCH FORMULA", "NICKNAME AFTER A CATCH", "FREE PREMIER BALL"]),
     ("BAG", &["TMS NOT USED UP", "NO BAG LIMIT", "REPEL: USE ANOTHER"]),
     ("TEAM", &["BOXES FROM THE MENU", "MOVE MEMORY", "REGIONAL FORMS"]),
@@ -155,6 +157,7 @@ fn rule_value(label: &str, r: firered_native_prototype::core::Rules) -> Option<b
         "REGIONAL FORMS" => r.regional_forms(),
         "MEGA EVOLUTION" => r.mega_evolution(),
         "BADGE STAT BOOSTS" => r.badge_boost(),
+        "BATTLE SCENES" => r.battle_scenes() == 0,
         _ => return None,
     })
 }
@@ -379,6 +382,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "REGIONAL FORMS" => Some(on_off(rules.regional_forms())),
         "MEGA EVOLUTION" => Some(on_off(rules.mega_evolution())),
         "BADGE STAT BOOSTS" => Some(on_off(rules.badge_boost())),
+        "BATTLE SCENES" => Some(firered_native_prototype::big_moments::Scenes::from_index(rules.battle_scenes()).label().into()),
         _ => None,
     }
 }
