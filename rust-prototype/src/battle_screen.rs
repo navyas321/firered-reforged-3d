@@ -216,6 +216,9 @@ pub(super) struct UseNext {
     /// The first Pokémon able to go on (the chooser's cursor), and whether it is the only one (it goes in by itself).
     pub first: usize,
     pub single: bool,
+    /// The trainer's question "Will X change POKéMON?" (BattleScript_FaintedMonTryChoose, BATTLE STYLE SHIFT): YES opens the party screen
+    /// (it may be left again), NO lets the foe's next Pokémon come in. Not "Use next POKéMON?"'s run.
+    pub shift: bool,
 }
 /// YES and NO side by side, stopping at their ends.
 const NEXT_SHAPE: Shape = firered_native_prototype::list_move::YES_NO;
