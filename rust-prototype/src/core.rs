@@ -1436,6 +1436,10 @@ pub struct State {
     /// as FireRed keeps it in EWRAM).
     #[serde(skip)]
     pub pc_box_to_send_mon: u8,
+    /// RM-4 (0.22.0): FireRed's roamers (roamer.rs): the one roaming now with its place, how many have started, the player's last
+    /// three maps. Absent in a save made before it: none has started.
+    #[serde(default)]
+    pub roamers: crate::roamer::Roamers,
     /// MP-1: the PP its Pokemon hold are counted by Modern's base PP (true) or FireRed's (false: every save made before
     /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
     #[serde(default)]
@@ -2071,6 +2075,7 @@ impl State {
             // NewGameInitData: ResetFameChecker.
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
             pc_box_to_send_mon: 0,
+            roamers: Default::default(),
         }
     }
     /// IsOtherTrainer for one of the player's Pokemon: its original trainer's number or name is not the save's.

@@ -48,6 +48,7 @@ pub mod move_looks;
 pub mod move_sounds;
 pub mod move_tasks;
 pub mod roam;
+pub mod roamer;
 pub mod shops;
 pub mod slot_art;
 pub mod slots;
