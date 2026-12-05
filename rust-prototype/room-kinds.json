@@ -4692,6 +4692,27 @@
    "note": "blue seat beside the table (Red's house 1F); walkable: a flat cushion (RC-15a)"
   },
   {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "29d",
+    "29e",
+    "29f",
+    "2a5",
+    "2a6",
+    "2a7"
+   ],
+   "kind": "wall",
+   "note": "0.17.1: the way in, shut behind the player (setmetatile)"
+  },
+  {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "28e"
+   ],
+   "kind": "doorway",
+   "note": "0.17.1: the top of the opened door (setmetatile)"
+  },
+  {
    "tileset": "secondary/pokemon_tower",
    "ids": [
     "285"

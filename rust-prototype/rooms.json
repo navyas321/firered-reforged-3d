@@ -175,6 +175,15 @@
   {"map": "PokemonTower_6F", "at": [9, 2], "piece_cells": [1, 1], "piece": "t005r03/t005r0306_00:tomb06_00#lumps0", "why": "0.18.0: a gravestone is one stone of the floor's tomb heap (one lump group, 1 cell), laid once per cell run; the heap's own groups are rows of stones"},
   {"map": "PokemonTower_7F", "at": [10, 2], "piece_cells": [1, 1], "piece": "t005r03/t005r0307_00:tomb07_00#lumps0", "why": "0.18.0: a gravestone is one stone of the floor's tomb heap (one lump group, 1 cell), laid once per cell run; the heap's own groups are rows of stones"},
   {"map": "RocketHideout_B4F", "at": [3, 0], "piece": "t007r08/t007r0803_00:vent01_03#0", "why": "0.18.0: the fourth floor's own vent part is a fence; the vent is the third floor's (same size)"},
-  {"map": "PokemonTower_7F", "at": [2, 12], "kind": "wall", "why": "0.18.0: metatile 285 is the floor's open edge everywhere but this one cell, which FireRed blocks: it is the wall's foot there"}
+  {"map": "PokemonTower_7F", "at": [2, 12], "kind": "wall", "why": "0.18.0: metatile 285 is the floor's open edge everywhere but this one cell, which FireRed blocks: it is the wall's foot there"},
+  {"map": "IndigoPlateau_PokemonCenter_1F", "at": [2, 2], "kind": "statue", "why": "0.17.1: the screen under the statue is the statue's foot: one piece of two cells (else its sign takes a board that cannot be bound and the room is not built)"},
+  {"map": "IndigoPlateau_PokemonCenter_1F", "at": [6, 2], "kind": "statue", "why": "0.17.1: the same for the second statue"},
+  {"map": "PokemonLeague_BrunosRoom", "at": [2, 2], "piece": "t010champ/t010champ03_00:champ03_pole00", "why": "0.17.1: Let's Go's Bruno room has six poles where FireRed has six boulders; the search took a rock 13 cells under the floor"},
+  {"map": "PokemonLeague_LoreleisRoom", "at": [2, 2], "piece": "t010champ/t010champ02_00:champ02_pole00", "why": "0.17.1: the room's own pole stands for the ice blocks (the search took a small statue from another building)"},
+  {"map": "PokemonLeague_AgathasRoom", "at": [2, 2], "piece": "t010champ/t010champ04_00:champ04_pole00", "why": "0.17.1: the room's own pole stands for the urns"},
+  {"map": "PokemonLeague_LancesRoom", "at": [2, 5], "piece": "t010champ/t010champ05_00:champ05_pole00", "why": "0.17.1: the room's own pole stands for the dragon statues"},
+  {"map": "PokemonLeague_ChampionsRoom", "at": [4, 15], "piece": "t010champ/t010champ06_00:stage_pillar_00", "why": "0.17.1: the whole pillar part (the lump was flat)"},
+  {"map": "IndigoPlateau_PokemonCenter_1F", "at": [17, 9], "piece": "r025r01/r025r0101_00:pc01_1", "why": "0.17.1: the Center's PC is a real computer with its desk, as the Cerulean Center's"},
+  {"map": "IndigoPlateau_PokemonCenter_2F", "at": [12, 3], "piece": "t007r06/t007r0601_00:machine#0", "why": "0.17.1: the upper floor's records machine is what Viridian's upper floor has"}
 ]
 }

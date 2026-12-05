@@ -1196,6 +1196,20 @@ def wall_measure(model, texdir):
     return (area, span, band) if area else None
 
 
+# 0.17.1 (the Champion's room): a floor picture is a tile; one whose measured repeat is wider than any shipped room's (7.2 cells) was mapped ONCE
+# over a whole stage (stage64: 109.8 cells), and shows a tenth of itself, stretched. It is tiled by its own size, 64 pixels to a cell.
+MAX_REPEAT = 8.0
+PIXELS_PER_CELL = 64.0
+
+
+def repeat_by_size(path, cells):
+    if cells is None or cells <= MAX_REPEAT:
+        return cells
+    from PIL import Image
+    with Image.open(path) as im:
+        return round(min(MAX_REPEAT, max(1.0, im.size[0] / PIXELS_PER_CELL)), 3)
+
+
 def cells_per_repeat(span, t):
     rates = sorted(span.get(t, [0.01]))
     per_unit = rates[len(rates) // 2]
@@ -1630,6 +1644,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         if not t:
             t, cells = base_texture(own, texdir, bone, level=not frozen(name)) if bone is not None else floor_texture(own, texdir)
         if t:
+            cells = repeat_by_size(os.path.join(texdir, t + ".png"), cells)
             file = f"{own.folder}_{t}.png"
             shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
             how = own.name(bone) if bone is not None else "level faces at the floor's height"

@@ -77,6 +77,10 @@ WALKABLE = [
      "green rug with a dotted border (Red's house, both floors); walkable"),
     ("GenericBuilding1", [0x296], "rug", "the rug's cell in front of Red's console, with the console's cable; walkable"),
     ("Building", [0x04b, 0x04e], "seat", "blue seat beside the table (Red's house 1F); walkable: a flat cushion (RC-15a)"),
+    # 0.17.1 (the Elite Four's rooms): the metatiles the story's scripts set (setmetatile) are named too, or the room falls back to blocks
+    # the moment the way in shuts (CloseEntry, Lance's SetEntryClosed) or the door opens (SetDoorOpen, OpenDoorLance).
+    ("PokemonLeague", [0x29d, 0x29e, 0x29f, 0x2a5, 0x2a6, 0x2a7], "wall", "0.17.1: the way in, shut behind the player (setmetatile)"),
+    ("PokemonLeague", [0x28e], "doorway", "0.17.1: the top of the opened door (setmetatile)"),
 ]
 
 

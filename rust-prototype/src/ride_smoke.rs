@@ -166,7 +166,7 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: look45_script(), min_checks: 8, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look8") {
-            return Self { result: enabled.then_some(result), script: look8_script(), min_checks: 8, ..default() };
+            return Self { result: enabled.then_some(result), script: look8_script(), min_checks: 19, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("daycare") {
             return Self { result: enabled.then_some(result), script: daycare_script(), min_checks: 4, ..default() };
@@ -348,7 +348,7 @@ fn look8_script() -> Vec<Step> {
         ("victory_road_2f", 25, 11, "ride-look8-08-victory-road-2f"),
         ("victory_road_3f", 22, 11, "ride-look8-09-victory-road-3f"),
         ("indigo_plateau", 12, 12, "ride-look8-10-indigo-plateau"),
-        ("indigo_center", 13, 10, "ride-look8-11-indigo-center"),
+        ("indigo_center", 11, 13, "ride-look8-11-indigo-center"),
         ("indigo_center_2f", 7, 5, "ride-look8-12-indigo-center-2f"),
         ("league_lorelei", 6, 7, "ride-look8-13-lorelei"),
         ("league_bruno", 6, 7, "ride-look8-14-bruno"),

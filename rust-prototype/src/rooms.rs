@@ -1234,6 +1234,22 @@ mod tests {
         assert!(p.pieces.iter().any(|q| q.kind == "boxes"), "the rest of the heap is boxes");
     }
 
+    /// 0.17.1: the story shuts the Elite Four's way in and opens the door behind the player by `setmetatile` (metatiles 29d..2a7 and 28e,
+    /// blocked): a room with those cells is still fully named, so it stays built (it fell back to blocks while they had no row).
+    #[test]
+    fn the_metatiles_a_league_script_sets_are_named() {
+        let w = world();
+        let mut m = w.maps.iter().find(|m| m.source == "PokemonLeague_LoreleisRoom").unwrap().clone();
+        assert!(built(&m));
+        let width = m.width();
+        for (i, id) in [0x29d_u16, 0x29e, 0x29f, 0x2a5, 0x2a6, 0x2a7, 0x28e].into_iter().enumerate() {
+            let at = (m.height() - 1) * width + i;
+            m.cells[at] = (m.cells[at] & !0x3ff) | id | (1 << 10);
+        }
+        assert!(plan(&m).missing.is_empty(), "every set metatile has a row: {:?}", plan(&m).missing);
+        assert!(built(&m));
+    }
+
     /// RC-11n: the importer reads the same plans the game lays (room-plans.json is current).
     #[test]
     fn room_plans_file_is_current() {
