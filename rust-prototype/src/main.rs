@@ -12,7 +12,9 @@ macro_rules! eprintln {
 mod bag_draw;
 mod boxes_screen;
 mod ride_field;
+mod follow_field;
 mod surf_field;
+mod flight_field;
 mod bag_screen;
 mod escape_scene;
 mod itemfinder_scene;
@@ -49,6 +51,7 @@ mod scripted_battle;
 mod heal_screen;
 mod pc_screen;
 mod exhibit;
+mod daynight_scene;
 mod field_hud;
 mod field_screen;
 mod legend_look;
@@ -58,6 +61,7 @@ mod menu_sounds;
 mod music;
 mod script_music;
 mod sound_device;
+mod billboard;
 mod models;
 mod files;
 mod imports;
@@ -68,6 +72,7 @@ mod story_smoke;
 mod story_smoke_boulders;
 mod story_smoke_cascade;
 mod story_smoke_flute;
+mod story_smoke_soul;
 mod story_smoke_marsh;
 mod story_smoke_thunder;
 mod story_smoke_league;
@@ -92,6 +97,8 @@ mod smoke;
 mod motion_probe;
 mod grass_smoke;
 mod roaming;
+mod shiny_sparkle;
+mod size_aura;
 mod roam_smoke;
 mod walk_stills;
 mod script_stills;
@@ -136,6 +143,7 @@ mod shop_draw;
 mod shop_screen;
 mod shop_smoke;
 mod ride_smoke;
+mod stutter_smoke;
 mod own_smoke;
 mod exhibit_smoke;
 mod smoke_report;
@@ -255,6 +263,8 @@ fn gpu_preprocessing_for_run(p: &Preferences, args: &[String]) -> bool {
 /// part was drawn and only the blended ones (sorted, batched apart) were: 142 of 151 portraits empty, the 9 drawn
 /// exactly the kinds with fire or wings. With the setting off this says the card has no GPU preprocessing, after
 /// the render plugins have read it, so each view's phases are the CPU path's own. Holds whether the setting is off.
+/// What one frame may upload of meshes and textures to the GPU (the soft limit of `RenderAssetBytesPerFrame`: an asset is never cut).
+const RENDER_ASSET_BYTES_PER_FRAME: usize = 4 << 20;
 struct CpuPreprocessingEverywhere(bool);
 impl Plugin for CpuPreprocessingEverywhere {
     fn build(&self, _: &mut App) {}
@@ -501,11 +511,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 30] = [
+const TEST_FLAGS: [&str; 31] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", "--dense-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", "--dense-smoke", "--stutter-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -588,6 +598,14 @@ fn main() {
     } else {
         PathBuf::from("assets")
     };
+    // O4 (MO-37, MO-39): a player with Let's Go has its effects manifest Setup made on this PC (assets/letsgo_effects): the rows it dresses are
+    // installed before anything draws. With FireRed alone there is no manifest and every row plays as the file has it.
+    if let Some(fx) = firered_native_prototype::letsgo_dress::read(&asset_root) {
+        let rows = firered_native_prototype::letsgo_dress::dress_all(firered_native_prototype::move_looks::looks(), &fx);
+        let (pictures, _) = firered_native_prototype::letsgo_dress::needed(&rows);
+        move_kit::set_external(pictures.iter().map(|s| format!("{}{s}", firered_native_prototype::letsgo_dress::PICTURE_PREFIX)).collect());
+        firered_native_prototype::move_looks::install_dress(rows);
+    }
     if args.iter().any(|v| v == "--check") {
         persistence::check_world(&world, &base).expect("Native field startup/integration");
         field_screen::check_walking(&world).expect("Native walking encounters/Repel integration");
@@ -649,7 +667,8 @@ fn main() {
     // Every battle ending through the director, see battle_flow_smoke (W4).
     let battle_flow = args.iter().any(|a| a == "--battle-flow-smoke");
     // 0.11.0 L1: every move's look, played in a hidden battle, see looks_smoke.
-    let battle_looks = args.iter().any(|a| a == "--battle-looks-smoke");
+    // The picture runs (`--battle-looks-pictures`, `--battle-looks-sheet`) are this smoke playing for stills: they start it too.
+    let battle_looks = args.iter().any(|a| matches!(a.as_str(), "--battle-looks-smoke" | "--battle-looks-pictures" | "--battle-looks-sheet"));
     // The Team screen end to end, see team_smoke (T7).
     let team_smoke = args.iter().any(|a| a == "--team-smoke");
     // The nurse, Mom and shop clerks with story scripts off, see service_smoke (T6).
@@ -658,6 +677,8 @@ fn main() {
     let shop_smoke = args.iter().any(|a| a == "--shop-smoke");
     // Riding in the field, played with real key events (R6), see ride_smoke.
     let ride_smoke = args.iter().any(|a| a == "--ride-smoke");
+    // The frame time of every frame over borders and doors, as the player walks them, see stutter_smoke.
+    let stutter_smoke = args.iter().any(|a| a == "--stutter-smoke");
     // 0.12.0 (own scenes): a Story game's gift from the girl in Cerulean City, see own_smoke.
     let own_smoke = args.iter().any(|a| a == "--own-smoke");
     // 0.10.5: the Pewter Museum's fossil exhibits read as a player reads them, see exhibit_smoke.
@@ -911,6 +932,17 @@ fn main() {
         // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
         prefs.third_person = bill_smoke || pc_smoke || ride_smoke || args.iter().any(|a| a == "--gym-beams");
     }
+    if stutter_smoke {
+        // The player's own way of playing: free movement, the third-person camera, every setting as a player has it, nothing
+        // that starts a battle (the walk must not be stopped).
+        prefs.path = base.join("stutter-smoke-config.ini");
+        prefs.quick_start = true;
+        prefs.third_person = true;
+        prefs.free_move = true;
+        prefs.menu = false;
+        prefs.wild_encounters = false;
+        prefs.roaming = true;
+    }
     if battle_flow || battle_looks {
         prefs.path = base.join("battle-flow-config.ini");
         prefs.quick_start = true;
@@ -1160,6 +1192,11 @@ fn main() {
         ))
         .insert_resource(ClearColor(FIELD_SKY))
         .init_resource::<presentation::WorldShift>()
+        .init_resource::<presentation::RingScenes>()
+        .init_resource::<presentation::BorderTrees>()
+        .init_resource::<presentation::TerrainAhead>()
+        .init_resource::<presentation::SceneAhead>()
+        .init_resource::<presentation::Gust>()
         .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
             focused_mode: UpdateMode::Continuous,
@@ -1284,6 +1321,10 @@ fn main() {
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
+        .add_plugins(stutter_smoke::RenderMarks)
+        // A map's Let's Go scenes load a few at a time after a crossing, and their meshes and textures each cost the frame they are put on
+        // the GPU in whole (PrepareAssets: 100 ms and more in one frame): given at most this much a frame, they wait a few frames instead.
+        .insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(RENDER_ASSET_BYTES_PER_FRAME))
         // The particle library and the OPTION row's setting (after DefaultPlugins: it reads the render device in finish).
         .add_plugins(dense::DensePlugin)
         .add_systems(Update, dense::follow_option)
@@ -1384,6 +1425,22 @@ fn main() {
         .add_systems(PreUpdate, talk_stills::drive.after(gamepad::translate))
         .add_systems(Update, talk_stills::capture.after(models::update))
         .init_resource::<exhibit::View>()
+        // Day and night (0.20.0): the clock, the hour's light on the sun, the ambient light, the haze and the dome. After the field (it
+        // says whether the player can walk) and the exhibit (its dimming); before the sky, the haze's fog and the dome are written.
+        .init_resource::<daynight_scene::DayLook>()
+        .init_resource::<daynight_scene::Walking>()
+        .init_resource::<daynight_scene::Indoors>()
+        .init_resource::<daynight_scene::LightDim>()
+        .insert_resource(daynight_scene::HourPin::from_args(&args))
+        .add_systems(
+            Update,
+            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, letsgo_material::tint_skies)
+                .chain()
+                .after(field_screen::update)
+                .after(exhibit::drive)
+                .before(presentation::effects)
+                .before(letsgo_material::sky),
+        )
         .add_systems(Update, (exhibit::track, exhibit::drive, exhibit::see_through).chain().after(field_screen::update).before(presentation::animate))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
@@ -1391,8 +1448,12 @@ fn main() {
         .add_systems(Update, move_look::warm)
         .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
+        .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
+        .add_systems(Update, size_aura::field_auras.after(roaming::update))
         .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
+        .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
+        .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
@@ -1427,6 +1488,10 @@ fn main() {
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
+        .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
+        .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
+        .add_systems(PostUpdate, (stutter_smoke::count_roots, stutter_smoke::mark_post).chain().before(bevy::transform::TransformSystems::Propagate))
+        .add_systems(Last, stutter_smoke::mark_last)
         .insert_resource(shop_smoke::ShopSmoke::new(shop_smoke, base.join("shop-smoke-result.json")))
         .add_systems(PreUpdate, shop_smoke::drive.after(gamepad::translate))
         .insert_resource(own_smoke::OwnSmoke::new(own_smoke, base.join("own-smoke-result.json")))
@@ -1468,8 +1533,13 @@ fn main() {
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, models::ride_mount.after(models::update))
+        .init_resource::<follow_field::Follow>()
+        .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
+        .add_systems(Update, follow_field::talk.after(input).before(advance))
+        .add_systems(Update, models::follower_model.after(follow_field::observe))
         .add_systems(Update, ride_field::keep.before(models::update))
         .add_systems(Update, surf_field::drive.after(advance).before(models::update))
+        .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::widen.before(presentation::rebuild), flight_field::frame_log))
         .add_systems(Update, models::fill_bases)
         .insert_resource(report::game_log().clone())
         .add_systems(Update, (report::press, report::draw))
@@ -1478,6 +1548,17 @@ fn main() {
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
+        .add_systems(Update, presentation::keep_instances.after(presentation::rebuild))
+        .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
+        .add_systems(Update, presentation::build_ahead.after(presentation::rebuild))
+        .add_systems(Update, presentation::build_ahead_scenery.after(presentation::rebuild))
+        .add_systems(Update, presentation::hide_ahead_pieces.after(presentation::build_ahead_scenery))
+        .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
+        .add_systems(Last, fade::drawn)
+        .add_systems(Update, stutter_smoke::mark_rebuild_start.before(presentation::rebuild))
+        .add_systems(Update, stutter_smoke::mark_rebuild_end.after(presentation::rebuild).before(presentation::keep_instances))
+        .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_start.before(bevy::scene::scene_spawner_system))
+        .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_end.after(bevy::scene::scene_spawner_system))
         .add_systems(Update, legend_look::update.after(presentation::animate))
         .add_systems(PreUpdate, letsgo_material::hold_textures.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
@@ -1499,7 +1580,7 @@ fn main() {
                 presentation::rebuild,
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::backdrop, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::camera, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
+                (battle_stage::update, battle_stage::backdrop, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
                 presentation::sway,
                 models::update,
                 (music::update, sound_device::output).chain(),
@@ -1816,10 +1897,50 @@ fn input(
             r.regional_forms = Some(!r.regional_forms());
             session.state.rules = Some(r);
         }
+        // WILD SIZE AND AURA (SZ-6): wild Pokemon in five sizes with an aura on the largest and smallest, or every one average.
+        if pick == Some(KeyCode::F10) {
+            let mut r = session.state.rules();
+            r.wild_size = Some(!r.wild_size());
+            session.state.rules = Some(r);
+        }
+        // DAY AND NIGHT (0.20.0, TD-1): GAME TIME, PC CLOCK, ALWAYS DAY; left goes back, right and A go on.
+        if pick == Some(KeyCode::F9) {
+            let mut r = session.state.rules();
+            r.day_night = Some(if pad.option_dir < 0 { r.day_night().previous() } else { r.day_night().next() });
+            session.state.rules = Some(r);
+        }
         // FREE PREMIER BALL (BL-3276): a PREMIER BALL thrown in for every ten POKé BALLS bought, or none.
         if pick == Some(KeyCode::F31) {
             let mut r = session.state.rules();
             r.premier_bonus = Some(!r.premier_ball_bonus());
+            session.state.rules = Some(r);
+        }
+        // The Modern rows: TMs not used up, no bag limit, a REPEL asked for again.
+        if pick == Some(KeyCode::F2) {
+            let mut r = session.state.rules();
+            r.tms_kept = Some(!r.tms_kept());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::F3) {
+            let mut r = session.state.rules();
+            r.bag_unlimited = Some(!r.bag_unlimited());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::F4) {
+            let mut r = session.state.rules();
+            r.repel_again = Some(!r.repel_again());
+            session.state.rules = Some(r);
+        }
+        // BADGE STAT BOOSTS: FireRed's tenth from the badges in battle, or none.
+        if pick == Some(KeyCode::F7) {
+            let mut r = session.state.rules();
+            r.badge_boost = Some(!r.badge_boost());
+            session.state.rules = Some(r);
+        }
+        // BATTLE SCENES (MO-26): FULL, PLAIN, OFF, FULL.
+        if pick == Some(KeyCode::Convert) {
+            let mut r = session.state.rules();
+            r.battle_scenes = Some(firered_native_prototype::big_moments::Scenes::from_index(r.battle_scenes()).next().index());
             session.state.rules = Some(r);
         }
         // MEGA EVOLUTION (MG-1): stones and the KEY STONE work in battle, or do nothing.

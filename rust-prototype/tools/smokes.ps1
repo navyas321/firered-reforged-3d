@@ -89,6 +89,9 @@ $smokes = @(
     # play (legs of 20 minutes) that starts from a saved state (FR3D_STORY_FROM and FR3D_STORY_AFTER in the environment, see
     # src/story_smoke_thunder.rs), so the full set does not start it: it runs when it is named (-Only 'story-smoke-thunder'), and
     # thunder-run\prove.ps1 plays the legs. A stop is a finding with its cause in the result's stopped_at, and the run exits 1.
+    # The frame time of every frame over borders and doors (the owner's "stutter when changing areas"): the slowest frame of each crossing
+    # against the average. A measurement of the PC as much as of the game, so the full set does not start it: it runs when named.
+    @{ Label = 'stutter-smoke'; Mode = 'stutter-smoke'; Named = $true },
     @{ Label = 'story-smoke-thunder'; Mode = 'story-smoke'; Named = $true; TimeoutSeconds = 1200 },
     # The launcher (BL-3014): a fresh folder, NEW GAME, SAVE, CONTINUE, LOAD GAME, deleting a save.
     @{ Label = 'launcher-smoke'; Mode = 'launcher-smoke' }

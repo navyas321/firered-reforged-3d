@@ -756,7 +756,7 @@ for name,id in NAMES.items():
         'league_champion': [6, 19],
         'hall_of_fame': [5, 12],
         'cerulean_cave_1f': [33, 20],
-        'cerulean_cave_2f': [33, 5],
+        'cerulean_cave_2f': [33, 4],
         'cerulean_cave_b1f': [5, 8],
         'one_island': [14, 6],
         'one_island_harbor': [8, 3],

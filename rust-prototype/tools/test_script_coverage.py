@@ -36,6 +36,9 @@ STRETCH = re.compile(r'^(Route5|UndergroundPath|Route6|VermilionCity|SSAnne|Rout
 # The Pokemon Tower (0.15.0, R-6): the decompilation's seven floors, 1F to 7F (the ghosts, the purified zone, the MAROWAK battle, the
 # three ROCKET grunts, MR. FUJI).
 TOWER = re.compile(r'^PokemonTower(_|$)')
+# Stretch 5 (0.17.0): Routes 12 to 18 with their gates and houses, Fuchsia City with its buildings, and the Safari Zone's maps (the
+# Secret House and the rest houses too): 37 of the decompilation, less the Center's Cable Club floor.
+SOUL = re.compile(r'^(Route12|Route13|Route14|Route15|Route16|Route17|Route18|FuchsiaCity|SafariZone)(_|$)')
 # Stretch 6 (0.19.0): Saffron City with its buildings (the Gym, the Dojo, the Fan Club) and Silph Co.'s eleven floors with the lift: 24 of the
 # decompilation, less the Center's Cable Club floor.
 MARSH = re.compile(r'^(SaffronCity|SilphCo)(_|$)')
@@ -63,6 +66,7 @@ NOT_IN_THE_GAME = {
     'VermilionCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
     'SaffronCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
     'Route6_UnusedHouse': 'the unused house of Route 6 (FireRed never links a door to it)',
+    'FuchsiaCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
     'CinnabarIsland_PokemonCenter_2F': "the Center's second floor (Cable Club)",
     'Route19_UnusedHouse': 'the unused house of Route 19 (FireRed never links a door to it)',
     'Route23_UnusedHouse': 'the unused house of Route 23 (FireRed never links a door to it)',
@@ -122,6 +126,12 @@ NOT_YET_GROUPS = {
     },
     'the PCs (the engine script EventScript_PC)': {
     },
+    'the Move Deleter (0.17.0, being built)': {
+    },
+    'the Safari Zone (0.17.0, being built)': {
+    },
+    'the Cycling Road (0.17.0, being built)': {
+    },
     'Seagallop (the Sevii ferry)': {
         'DoSeagallopFerryScene': 'a sailing to a place the game has no map for (Navel Rock, Birth Island): the Rainbow Pass lists them, the boat sails to Vermilion, Cinnabar and One to Seven Island',
     },
@@ -131,9 +141,7 @@ NOT_YET = {name: f'{group}: {why}' for group, names in NOT_YET_GROUPS.items() fo
 # Names the runner HAS but answers with a stand-in that is not FireRed's behaviour (facts 2.2). Each is a stub while its test
 # on the runner's source holds; the day a builder replaces it the test below fails until the name is taken off the list.
 STUB_GROUPS = {
-    'SURF, STRENGTH, DIVE (the field moves)': {
-        'dofieldeffect FLDEFF_USE_SURF': 'no surf scene (EventScript_UseSurf)',
-        'dofieldeffect FLDEFF_USE_STRENGTH': 'no strength scene (EventScript_FldEffStrength)',
+    'DIVE (the field moves)': {
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
     },
     'the PCs in the field': {
@@ -458,7 +466,7 @@ def walk_scripts(starts, archive, seen=None):
     return gaps, seen
 
 
-def coverage(pattern_list=(FIRST_PART, STRETCH, TOWER, MARSH, VOLCANO, LEAGUE, ISLES, SEVII)):
+def coverage(pattern_list=(FIRST_PART, STRETCH, TOWER, SOUL, MARSH, VOLCANO, LEAGUE, ISLES, SEVII)):
     """The walk over the covered maps and the engine's scripts. Returns a dict: maps (walked), absent (decomp maps of the
     patterns that are not in the game), starts, gaps (commands, specials, movement), uses (stand-ins reached: dofieldeffect),
     reached (every command and special reached), seen, labels, missing (events naming a label the archive lacks), engine
@@ -505,6 +513,7 @@ class Coverage(unittest.TestCase):
         first = [m for m in self.maps if FIRST_PART.match(m)]
         stretch = [m for m in self.maps if STRETCH.match(m)]
         tower = [m for m in self.maps if TOWER.match(m)]
+        soul = [m for m in self.maps if SOUL.match(m)]
         marsh = [m for m in self.maps if MARSH.match(m)]
         volcano = [m for m in self.maps if VOLCANO.match(m)]
         league = [m for m in self.maps if LEAGUE.match(m)]
@@ -513,6 +522,7 @@ class Coverage(unittest.TestCase):
         self.assertEqual(len(first), 50, "the built story's maps in the game: the first part's 37 and 0.12.0's stretch's 13 (Cerulean City, Routes 24 and 25)")
         self.assertEqual(len(stretch), 51, "the stretch to the THUNDERBADGE in the game: 53 of the decompilation, less two named in NOT_IN_THE_GAME")
         self.assertEqual(len(tower), 7, "the Pokemon Tower's floors in the game: 1F to 7F, all of the decompilation's")
+        self.assertEqual(len(soul), 36, "stretch 5 in the game: 37 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
         self.assertEqual(len(marsh), 23, "stretch 6 in the game: 24 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
         self.assertEqual(len(volcano), 21, "stretch 7 in the game: 23 of the decompilation, less the Center's Cable Club floor and Route 19's unused house named in NOT_IN_THE_GAME")
         self.assertEqual(len(league), 13, "stretch 8 in the game: 14 of the decompilation, less Route 23's unused house named in NOT_IN_THE_GAME")

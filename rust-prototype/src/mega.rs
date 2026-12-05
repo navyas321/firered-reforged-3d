@@ -21,6 +21,8 @@ pub const KEY_STONE: &str = "ITEM_KEY_STONE";
 /// The Key Stone's number in the game's item table; the stones follow it in `KEYS` order (saves hold these numbers, so
 /// a form added later takes a new number after the last and never moves one).
 pub const KEY_STONE_ITEM: u16 = 400;
+/// What a Mega Stone costs at the Indigo Plateau's seller (MG-12); the KEY STONE has no price. Half of it is what a shop would pay.
+pub const STONE_PRICE: u32 = 3000;
 
 /// The 15 Mega Evolutions of Let's Go, in the order that numbers their stones (KEY_STONE_ITEM + 1 + place).
 pub const KEYS: [&str; 15] = [
@@ -142,7 +144,7 @@ pub fn add_items(data: &mut crate::core::Data) -> Result<(), String> {
         }
         let row = serde_json::json!({
             "pocket": if key { "POCKET_KEY_ITEMS" } else { "POCKET_ITEMS" },
-            "english": name, "itemId": constant, "price": 0, "holdEffect": "HOLD_EFFECT_NONE", "holdEffectParam": 0,
+            "english": name, "itemId": constant, "price": if key { 0 } else { STONE_PRICE }, "holdEffect": "HOLD_EFFECT_NONE", "holdEffectParam": 0,
             "description_english": line, "importance": u8::from(key), "registrability": 0,
             "type": "ITEM_TYPE_BAG_MENU", "fieldUseFunc": "FieldUseFunc_OakStopsYou", "battleUsage": 0,
             "battleUseFunc": "NULL", "secondaryId": 0,
@@ -186,23 +188,24 @@ pub struct MegaState {
 pub const SHINY: &str = "_shiny";
 
 impl Mon {
-    /// FireRed's IsShinyOtIdPersonality (pokemon.c): the trainer id's two halves and the personality's two halves, exclusive-or'd,
-    /// are under 8.
+    /// SH-1: core's one shiny test (FireRed's IsShinyOtIdPersonality under the rules' odds) on this battler's own ids.
     pub fn is_shiny(&self) -> bool {
-        ((self.ot_id >> 16) ^ (self.ot_id & 0xFFFF) ^ (self.personality >> 16) ^ (self.personality & 0xFFFF)) < 8
+        crate::core::is_shiny(self.ot_id, self.personality)
     }
-    /// The model key the Pokemon wears beyond its kind's own: its Mega Evolution's (`charizard_mega_x`, with the shiny suffix for a
-    /// shiny Pokemon), None for a Pokemon that is not Mega.
+    /// The model key the Pokemon wears beyond its kind's own: its Mega Evolution's (`charizard_mega_x`), else a shiny Pokemon's
+    /// own kind (`pikachu`): each with the shiny suffix when it is shiny (SH-3), None for a Pokemon that is neither.
     pub fn form_key(&self) -> Option<String> {
+        let shiny = self.is_shiny();
         let key = match (&self.mega, self.castform) {
             (Some(key), _) => key.clone(),
             (None, look @ 1..=3) => crate::fr_forms::castform::Look::from_number(look).key().to_string(),
             // FireRed's own forms (fr_forms): an UNOWN's letter, DEOXYS's ATTACK Forme. A missing model falls back to the kind's.
             (None, _) if self.species.eq_ignore_ascii_case("unown") => crate::fr_forms::unown::key(crate::fr_forms::unown::letter(self.personality)),
             (None, _) if self.species.eq_ignore_ascii_case("deoxys") => crate::fr_forms::deoxys::KEY.to_string(),
+            (None, _) if shiny => self.kind_key(),
             (None, _) => return None,
         };
-        Some(if self.is_shiny() { format!("{key}{SHINY}") } else { key })
+        Some(if shiny { format!("{key}{SHINY}") } else { key })
     }
     /// MG-6 (Showdown formeChange, sim/pokemon.ts 1449): the stats other than HP from the form's base stats with the Pokemon's
     /// own IVs, EVs, level and nature; the types; the ability (by its number in the game's table); HP, its current value,

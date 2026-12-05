@@ -144,6 +144,10 @@ struct CountStats {
     capped: bool,
     patch_size: usize,
     stand: Option<Cell>,
+    /// `--roam-aura-close` (SZ-4): 0 looking for an XL and an XS Pokemon near each other, 1 the player placed 3 to 4 tiles from both and
+    /// the camera settling (frames waited), 2 the picture taken and its facts noted.
+    close: u8,
+    close_wait: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -310,6 +314,74 @@ fn set_stage(sm: &mut RoamSmoke, stage: Stage) {
     sm.stage_frames = 0;
 }
 
+/// `--roam-aura-close` (SZ-4): the aura as a player meets it. Finds an XL (red) and an XS (blue) Pokemon (`--roam-force-size`) near each other, stands
+/// the player on open ground 3 to 4 tiles from both, lets the field camera settle behind him and takes one picture (`<dir>/close.png`) at the
+/// game's own field camera. A fact is noted: the distances.
+fn aura_close(sm: &mut RoamSmoke, s: &mut Simulation, roamers: &roaming::Roamers, commands: &mut Commands) {
+    let map = s.game.map.clone();
+    match sm.count.close {
+        0 => {
+            let ready = |r: &roam::Roamer| !matches!(r.phase, roam::Phase::Emerging | roam::Phase::Leaving) && roamers.entity(r.id).is_some();
+            let dist = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+            let (mut reds, mut blues) = (Vec::new(), Vec::new());
+            for r in &roamers.state.roamers {
+                if ready(r) {
+                    match roamers.auras().iter().find(|(id, _)| *id == r.id).map(|(_, a)| *a) {
+                        Some(firered_native_prototype::size::Aura::Red) => reds.push(r),
+                        Some(firered_native_prototype::size::Aura::Blue) => blues.push(r),
+                        None => {}
+                    }
+                }
+            }
+            let pair = reds.iter().flat_map(|a| blues.iter().map(move |b| (*a, *b))).min_by(|(a, b), (c, d)| dist(a.pos(), b.pos()).total_cmp(&dist(c.pos(), d.pos())));
+            let Some((a, b)) = pair else { return };
+            if dist(a.pos(), b.pos()) > 6. {
+                return;
+            }
+            let m = s.world.map(&map);
+            let centre = a.pos();
+            let mut best: Option<(f32, Cell)> = None;
+            for dx in -6i32..=6 {
+                for dy in -6i32..=6 {
+                    let c = Cell(centre[0].round() as i32 + dx, centre[1].round() as i32 + dy);
+                    if !m.walkable(c) {
+                        continue;
+                    }
+                    let p = [c.0 as f32, c.1 as f32];
+                    let (da, db) = (dist(p, a.pos()), dist(p, b.pos()));
+                    if da < 3. || db < 3. || da > 4.5 || db > 4.5 {
+                        continue;
+                    }
+                    let score = (da - 3.5).abs() + (db - 3.5).abs();
+                    if best.is_none_or(|(s0, _)| score < s0) {
+                        best = Some((score, c));
+                    }
+                }
+            }
+            let Some((_, c)) = best else { return };
+            let p = [c.0 as f32, c.1 as f32];
+            sm.notes.push(format!("close: player at {:?}, XL {} tiles away, XS {} tiles away, the two {:.1} apart", c, dist(p, a.pos()), dist(p, b.pos()), dist(a.pos(), b.pos())));
+            s.place(&map, c, None);
+            sm.count.close = 1;
+            sm.count.close_wait = 0;
+        }
+        1 => {
+            sm.count.close_wait += 1;
+            if sm.count.close_wait == 120 {
+                if let Some(dir) = count_args().2.clone() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join("close.png")));
+                }
+                sm.notes.push(format!("close: picture taken, auras {:?}", roamers.auras()));
+            }
+            if sm.count.close_wait == 200 {
+                sm.count.close = 2;
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Plays the keyboard and moves the player for each stage.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drive(
@@ -323,6 +395,7 @@ pub(super) fn drive(
     time: Res<Time>,
     mut fishing: ResMut<super::fishing_scene::FishingScene>,
     (bag, menu, team): (Res<super::bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::team_screen::Team>),
+    mut commands: Commands,
 ) {
     if sm.result.is_none() || sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk | Mode::Talk) {
         return;
@@ -505,7 +578,12 @@ pub(super) fn drive(
                 keys.press(if here == top { KeyCode::ArrowDown } else { KeyCode::ArrowUp });
             }
         }
-        Stage::Count => sm.seconds += time.delta_secs(),
+        Stage::Count => {
+            sm.seconds += time.delta_secs();
+            if std::env::args().any(|a| a == "--roam-aura-close") && sm.seconds >= 6. && !battle.active {
+                aura_close(&mut sm, &mut s, &roamers, &mut commands);
+            }
+        }
         Stage::Escape => {
             sm.seconds += time.delta_secs();
             let now = sm.seconds;
@@ -976,6 +1054,7 @@ pub(super) fn check(
             c.ms.push(time.delta_secs() * 1000.);
             if !c.shot && secs >= COUNT_SETTLE_S + COUNT_S / 2. {
                 sm.count.shot = true;
+                sm.notes.push(format!("auras at the picture: {:?}", roamers.auras()));
                 if let Some(dir) = count_args().2.clone() {
                     let _ = std::fs::create_dir_all(&dir);
                     commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join("count.png")));
@@ -1153,7 +1232,7 @@ pub(super) fn check(
             }
         }
         Mode::Count => {
-            if sm.seconds >= COUNT_SETTLE_S + COUNT_S || sm.frame > COUNT_FRAME_CAP || error.is_some() {
+            if sm.seconds >= COUNT_SETTLE_S + COUNT_S || sm.count.close == 2 || sm.frame > COUNT_FRAME_CAP || error.is_some() {
                 sm.count.capped = sm.seconds < COUNT_SETTLE_S + COUNT_S;
                 finish = Some(error.is_none() && sm.count.frames > 0 && sm.bad_ground.is_empty());
             }

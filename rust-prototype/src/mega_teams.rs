@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn a_team_with_no_mega_kind_has_its_closest_pokemon_replaced_and_never_grows() {
         let data = Data::source();
-        let expected: [(u16, usize, bool, &str, u8); 17] = [
+        let expected: [(u16, usize, bool, &str, u8); 16] = [
             (348, 2, false, "KANGASKHAN", 29),
             (349, 1, false, "KANGASKHAN", 35),
             (350, 4, true, "KANGASKHAN", 50),

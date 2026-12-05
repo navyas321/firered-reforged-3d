@@ -157,6 +157,11 @@ pub(super) fn draw(
                             Portrait::Model(img) | Portrait::Battle(img) | Portrait::Item(img) => {
                                 p.spawn((ImageNode::new(img.clone()), Node { width: px(PICTURE), height: px(PICTURE), ..default() }));
                             }
+                            Portrait::Icon(img) => {
+                                // FireRed's 32 by 32 party icon (the first of its two frames), in the middle of the disc.
+                                p.spawn(Node { width: px(PICTURE), height: px(PICTURE), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() })
+                                    .with_child((parts::mon_icon_image(img.clone(), t::UNTINTED), Node { width: px(32.), height: px(32.), ..default() }));
+                            }
                             Portrait::Letter(ch) => {
                                 p.spawn(Node { width: px(PICTURE), height: px(PICTURE), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() })
                                     .with_child(kit.text(t::DETAIL_NAME, ch.to_string(), t::INK));

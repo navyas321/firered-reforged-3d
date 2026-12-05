@@ -31,6 +31,8 @@ pub fn recipes() -> Vec<Recipe> {
         .as_array()
         .into_iter()
         .flatten()
+        // A group with "enabled": false is only described (`optional_row`): never made, never given a note.
+        .filter(|r| r["enabled"].as_bool().unwrap_or(true))
         .map(|r| {
             let mut r = Recipe {
             group: r["group"].as_str().unwrap_or_default().into(),
@@ -58,6 +60,21 @@ pub fn recipes() -> Vec<Recipe> {
             r
         })
         .collect()
+}
+
+/// The row Setup shows for a group that is switched off in recipes.json: the file it takes, what it will add and what the
+/// player sees without it (the owner's rule, road item 9: every extra game is optional and says what it adds).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OptionalRow {
+    pub takes: String,
+    pub adds: String,
+    pub without: String,
+}
+
+pub fn optional_row(group: &str) -> Option<OptionalRow> {
+    let v: serde_json::Value = serde_json::from_str(RECIPES_JSON).ok()?;
+    let r = v["recipes"].as_array()?.iter().find(|r| r["group"] == group && r["enabled"] == false)?;
+    Some(OptionalRow { takes: r["takes"].as_str()?.into(), adds: r["adds"].as_str()?.into(), without: r["without"].as_str()?.into() })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -410,7 +427,7 @@ mod tests {
         }
         let st = status(&dir);
         let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.clone()).unwrap();
-        assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions and the riding motions of every Pokémon Let's Go lets you ride".into(), "Flames drawn whole, not in holes: Charmander's, Charmeleon's and Charizard's tails, Ponyta's and Rapidash's manes, Magmar and Moltres".into(), "The 15 Mega Evolutions Let's Go has (Venusaur, Charizard X and Y, Blastoise, Beedrill, Pidgeot, Alakazam, Slowbro, Gengar, Kangaskhan, Pinsir, Gyarados, Aerodactyl, Mewtwo X and Y) with their battle motions, their shiny colours and the stats, types, height and weight Let's Go lists for them, and the 18 Alolan forms (Rattata to Marowak) the same way, each beside its Kanto form".into(), "The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them".into()]));
+        assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions and the riding motions of every Pokémon Let's Go lets you ride".into(), "Flames drawn whole, not in holes: Charmander's, Charmeleon's and Charizard's tails, Ponyta's and Rapidash's manes, Magmar and Moltres".into(), "The 15 Mega Evolutions Let's Go has (Venusaur, Charizard X and Y, Blastoise, Beedrill, Pidgeot, Alakazam, Slowbro, Gengar, Kangaskhan, Pinsir, Gyarados, Aerodactyl, Mewtwo X and Y) with their battle motions, their shiny colours and the stats, types, height and weight Let's Go lists for them, and the 18 Alolan forms (Rattata to Marowak) the same way, each beside its Kanto form".into(), "The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them".into(), "Every Pokémon's shiny colours, for the rare ones you meet".into()]));
         assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into(), "The music FireRed plays when you catch a Pokémon".into(), "The music of NEW GAME's opening and the songs trainers play when they spot you (your game's music is made again, about twenty seconds)".into(), "The songs the scenes play: the rival's themes, OAK's song and the others the story asks for".into(), "The song you hear while you ride".into(), "The songs of Silph Co. and Cinnabar Island, and of the fight with a legendary Pokémon".into(), "The songs of One, Two and Three Island, Kindle Road and Mt. Ember".into(), "The songs of Route 23, Victory Road, the Indigo Plateau and the Pokémon League, and of the credits".into(), "The song of the fight with MEWTWO".into()]));
         // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
         // everyone (BL-3109, PM-11).
@@ -418,7 +435,7 @@ mod tests {
         // The rooms came after the rest of Let's Go (0.9.0): an install with Let's Go's scenery and no rooms has them at
         // recipe 0, so an update makes them; one with no Let's Go import has none to add.
         std::fs::write(dir.join("assets/letsgo/scenery.json"), b"{}").unwrap();
-        assert_eq!(of_after(&dir, "letsgo_rooms"), State::CanBeImproved(vec!["Four rooms built to FireRed's plan with Let's Go's own furniture, floor and walls: your house's two floors, a house in Viridian City and Viridian City's Pokémon Center".into(), "Six more rooms with Let's Go's furniture, floor and walls (your rival's house, Viridian City's school, Pewter City's two houses, Route 2's house and the Route 22 gate), and your first four put right: the PC with its screen, floor cushions on the floor, a low TV, plants against their wall, a mat as wide as its door".into(), "Three more rooms with Let's Go's furniture, floor and walls: Pewter City's Gym (a sand floor and its two statues whole) and the Marts of Viridian City and Pewter City (Let's Go's own shelves). A way up keeps its full height, and the ten rooms you already have keep their look".into(), "Seven more rooms with Let's Go's furniture, floor and walls: the Museum's upper floor, the three Route 2 gates and the upper floors of the Pokémon Centers. A piece goes with what it stands on, and a way up stays clear; the thirteen rooms you already have keep their look".into(), "Professor Oak's lab with Let's Go's furniture, floor and walls, its bookcases whole; the twenty rooms you already have keep their look".into(), "Viridian City's Gym with Let's Go's floor, walls and arrows (its tiles, not stripes); the twenty-one rooms you already have keep their look".into(), "Pewter City's Museum ground floor with Let's Go's counter, shelves, fossil cases and stairs, and the ground-floor Pokémon Centers' PC drawn as a real computer; the rooms you already have keep their look".into(), "Things lying on furniture rest on its real surface: the Pokémon Center's balls sit on the healing machine's tray while it heals, and Professor Oak's balls and POKéDEXes lie on his table and desk; the rooms you already have keep their look".into(), "Cerulean City's rooms with Let's Go's furniture on FireRed's floor plans: the Pokémon Center, the Mart, Misty's Gym with its pool and walkways, the Bike Shop and the five houses (the burgled one with its broken wall); the rooms you already have keep their look".into(), "Professor Oak's lab without the pile of books that hung in the air above his desk; the other rooms you already have keep their look".into(), "Let's Go's own Sea Cottage (Bill's house on Route 25) with its two machines and cable, lit and opening as the scene runs; the rooms you already have keep their look".into(), "Vermilion City's rooms and the S.S. ANNE with Let's Go's furniture on FireRed's floor plans: the Pokémon Center, the Mart, the Gym (its beams and cans where FireRed has them), the Fan Club and three houses, the gates of Routes 5, 6 and 11, the Day Care, the Underground entrances and tunnel, and all of the ship's cabins, corridors, kitchen, deck and captain's office; the rooms you already have keep their look".into()]));
+        assert_eq!(of_after(&dir, "letsgo_rooms"), State::CanBeImproved(vec!["Four rooms built to FireRed's plan with Let's Go's own furniture, floor and walls: your house's two floors, a house in Viridian City and Viridian City's Pokémon Center".into(), "Six more rooms with Let's Go's furniture, floor and walls (your rival's house, Viridian City's school, Pewter City's two houses, Route 2's house and the Route 22 gate), and your first four put right: the PC with its screen, floor cushions on the floor, a low TV, plants against their wall, a mat as wide as its door".into(), "Three more rooms with Let's Go's furniture, floor and walls: Pewter City's Gym (a sand floor and its two statues whole) and the Marts of Viridian City and Pewter City (Let's Go's own shelves). A way up keeps its full height, and the ten rooms you already have keep their look".into(), "Seven more rooms with Let's Go's furniture, floor and walls: the Museum's upper floor, the three Route 2 gates and the upper floors of the Pokémon Centers. A piece goes with what it stands on, and a way up stays clear; the thirteen rooms you already have keep their look".into(), "Professor Oak's lab with Let's Go's furniture, floor and walls, its bookcases whole; the twenty rooms you already have keep their look".into(), "Viridian City's Gym with Let's Go's floor, walls and arrows (its tiles, not stripes); the twenty-one rooms you already have keep their look".into(), "Pewter City's Museum ground floor with Let's Go's counter, shelves, fossil cases and stairs, and the ground-floor Pokémon Centers' PC drawn as a real computer; the rooms you already have keep their look".into(), "Things lying on furniture rest on its real surface: the Pokémon Center's balls sit on the healing machine's tray while it heals, and Professor Oak's balls and POKéDEXes lie on his table and desk; the rooms you already have keep their look".into(), "Cerulean City's rooms with Let's Go's furniture on FireRed's floor plans: the Pokémon Center, the Mart, Misty's Gym with its pool and walkways, the Bike Shop and the five houses (the burgled one with its broken wall); the rooms you already have keep their look".into(), "Professor Oak's lab without the pile of books that hung in the air above his desk; the other rooms you already have keep their look".into(), "Let's Go's own Sea Cottage (Bill's house on Route 25) with its two machines and cable, lit and opening as the scene runs; the rooms you already have keep their look".into(), "Vermilion City's rooms and the S.S. ANNE with Let's Go's furniture on FireRed's floor plans: the Pokémon Center, the Mart, the Gym (its beams and cans where FireRed has them), the Fan Club and three houses, the gates of Routes 5, 6 and 11, the Day Care, the Underground entrances and tunnel, and all of the ship's cabins, corridors, kitchen, deck and captain's office; the rooms you already have keep their look".into(), "the S.S. ANNE's deck as one whole scene and its cabins' walls with their wood frames, the Pokemon Tower's seven floors and the Rocket Hideout's four; the rooms you already have keep their look".into()]));
         std::fs::remove_file(dir.join("assets/letsgo/scenery.json")).unwrap();
         assert_eq!(of_after(&dir, "letsgo_rooms"), State::NotAdded);
         // An import at the current recipe writes notes; two groups share assets/models.
@@ -525,6 +542,21 @@ mod tests {
         assert_eq!(stages_of(&effects, &crate::install::LETSGO_SCRIPTS), ["import_letsgo_effects.py"]);
         assert_eq!(effects[0].folder, "assets/letsgo_effects");
         assert!(effects[0].needs.is_empty());
+    }
+
+    /// 0.18.0: the Brilliant Diamond importer is in the recipe table but switched off. Setup describes it and never makes it, and
+    /// the README says the same words (road item 9).
+    #[test]
+    fn a_recipe_that_is_off_is_described_and_never_made() {
+        assert!(recipes().iter().all(|r| r.group != "bdsp_pokemon" && r.from != "Brilliant Diamond"));
+        let row = optional_row("bdsp_pokemon").expect("the Brilliant Diamond row");
+        assert!(row.takes.contains(".nsp") && !row.adds.is_empty() && !row.without.is_empty());
+        assert_eq!(optional_row("letsgo_pokemon"), None, "a group that is on has no optional row");
+        assert_eq!(optional_row("nothing"), None);
+        let readme = include_str!("../../README.md");
+        for text in [&row.takes, &row.adds, &row.without] {
+            assert!(readme.contains(text.as_str()), "the README must say: {text}");
+        }
     }
 
     fn of_after(dir: &Path, g: &str) -> State {

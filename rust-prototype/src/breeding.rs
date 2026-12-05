@@ -1152,7 +1152,7 @@ mod tests {
     /// YES, `special EggHatch` makes the hatched Pokemon of the egg in VAR_0x8004's slot (hatch.rs, the scene aside), any other
     /// special answers 0. Returns how many texts the script showed.
     fn run_script(data: &Data, state: &mut State, label: &str) -> usize {
-        use crate::field::{Field, Host, Step, Vm};
+        use crate::field::{Data as Field, Host, Step, Vm};
         let field = Field::source();
         let mut vm = Vm::start(&field, label).unwrap_or_else(|e| panic!("{label}: {e}"));
         let mut texts = 0;
@@ -1160,13 +1160,13 @@ mod tests {
             match vm.run(&field, data, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
                 Step::End => return texts,
                 Step::Host(Host::Message(_)) => texts += 1,
-                Step::Host(Host::Choice(_)) => state.events.var_set(0x800D, 1).unwrap(),
+                Step::Host(Host::Choice(_)) => state.events.var_set(0x800D, 1).map(drop).unwrap(),
                 Step::Host(Host::Special { name, destination }) if name == "EggHatch" => {
                     let slot = usize::from(state.events.var_get(0x8004).unwrap());
                     crate::hatch::hatch(data, state, slot).unwrap();
                     let _ = destination;
                 }
-                Step::Host(Host::Special { destination, .. }) => state.events.var_set(destination.unwrap_or(0x800D), 0).unwrap(),
+                Step::Host(Host::Special { destination, .. }) => state.events.var_set(destination.unwrap_or(0x800D), 0).map(drop).unwrap(),
                 _ => {}
             }
         }

@@ -429,7 +429,9 @@ mod tests {
         for _ in 0..200 {
             match vm.run(field, core, state, 64).unwrap() {
                 Step::Host(Host::Message(a)) => said.push(a),
-                Step::Host(Host::Choice(_)) => state.events.var_set(0x800d, answer).unwrap(),
+                Step::Host(Host::Choice(_)) => {
+                    state.events.var_set(0x800d, answer).unwrap();
+                }
                 Step::Host(Host::TrainerBattle { mode, trainer, .. }) => return (said, Some((mode, trainer))),
                 Step::End => break,
                 _ => {}

@@ -53,6 +53,10 @@
    "first": 640,
    "count": 255
   },
+  "secondary/pokemon_tower": {
+   "first": 640,
+   "count": 101
+  },
   "secondary/ss_anne": {
    "first": 640,
    "count": 336
@@ -64,6 +68,10 @@
   "secondary/sea_cottage": {
    "first": 640,
    "count": 59
+  },
+  "secondary/silph_co": {
+   "first": 640,
+   "count": 378
   },
   "secondary/underground_path": {
    "first": 640,
@@ -114,9 +122,6 @@
    "class": "structure"
   },
   "escalator down": {
-   "class": "structure"
-  },
-  "elevator door": {
    "class": "structure"
   },
   "sea": {
@@ -213,6 +218,24 @@
    "letsgo": [
     "picture",
     "board"
+   ]
+  },
+  "vent": {
+   "class": "wall",
+   "letsgo": [
+    "vent"
+   ]
+  },
+  "shutter": {
+   "class": "wall",
+   "letsgo": [
+    "shutter"
+   ]
+  },
+  "elevator door": {
+   "class": "wall",
+   "letsgo": [
+    "elevator"
    ]
   },
   "plant": {
@@ -516,7 +539,8 @@
    "class": "piece",
    "letsgo": [
     "tomb"
-   ]
+   ],
+   "repeat": true
   },
   "fountain": {
    "class": "piece",
@@ -1435,6 +1459,20 @@
    ],
    "kind": "statue",
    "note": "Pokemon statue on a plinth: the plinth cell blocks, the statue's top is drawn on the walkable cell above (Route 22 gate)"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2c9",
+    "2ca",
+    "2d0",
+    "2d1",
+    "2d2",
+    "2d8",
+    "2d9"
+   ],
+   "kind": "stairs",
+   "note": "white and grey stairs, joined to Building 26e"
   },
   {
    "tileset": "primary/building",
@@ -2570,6 +2608,478 @@
    "note": "red mat"
   },
   {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "288",
+    "289",
+    "28c",
+    "28d",
+    "28e",
+    "290",
+    "291",
+    "294",
+    "295",
+    "296",
+    "297",
+    "298",
+    "29c",
+    "29d",
+    "29e",
+    "29f",
+    "2a5",
+    "2a7",
+    "2ae",
+    "2e5",
+    "2de",
+    "2df",
+    "2e6",
+    "2e7",
+    "2e8",
+    "2eb",
+    "2ec",
+    "2f0",
+    "2f3",
+    "2f4",
+    "2f8",
+    "2fb",
+    "2fc",
+    "313",
+    "314",
+    "315",
+    "31b",
+    "31c",
+    "31d",
+    "323",
+    "324",
+    "325",
+    "330",
+    "338",
+    "33e",
+    "33f",
+    "346",
+    "347",
+    "36d",
+    "36e",
+    "36f",
+    "364",
+    "3a2",
+    "3a4"
+   ],
+   "kind": "wall",
+   "note": "office walls, partitions and wall foot (Silph Co, Rocket Hideout, Rocket Warehouse)"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "28a",
+    "292"
+   ],
+   "kind": "vent",
+   "note": "0.18.0: grey panel with a grille on the wall: a vent or a machine"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "28b",
+    "293",
+    "37f",
+    "387",
+    "3f5",
+    "3f6"
+   ],
+   "kind": "telephone",
+   "note": "phone on a small desk"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "28f",
+    "3ab"
+   ],
+   "kind": "stop pad",
+   "note": "floor pad that ends a slide (walkable)"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2a0",
+    "2a1",
+    "2a8",
+    "2a9"
+   ],
+   "kind": "spin arrow",
+   "note": "floor arrow that slides the player (walkable)"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2a2",
+    "2a3",
+    "2a4",
+    "2aa",
+    "2ab",
+    "2ac",
+    "340",
+    "341",
+    "342",
+    "348",
+    "349",
+    "2e2"
+   ],
+   "kind": "elevator door",
+   "note": "3x2 orange double door"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2ad",
+    "2af",
+    "2b5",
+    "2b6",
+    "2b7",
+    "2bd",
+    "2be"
+   ],
+   "kind": "machine",
+   "note": "3x3 grey machine with a white tank"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2b8",
+    "2b9",
+    "2ba"
+   ],
+   "kind": "shutter",
+   "note": "0.18.0: white slatted panels: blinds or shutters"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2bb",
+    "2c3",
+    "2c4",
+    "391"
+   ],
+   "kind": "computer",
+   "note": "computer on a desk"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2c5",
+    "2cb",
+    "2cc",
+    "2cd",
+    "2d3",
+    "2d4",
+    "2d5",
+    "2dc",
+    "2dd",
+    "350",
+    "351",
+    "3b3",
+    "358",
+    "359",
+    "360",
+    "361"
+   ],
+   "kind": "stairs up",
+   "note": "3x3"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "354",
+    "352",
+    "353",
+    "3b2",
+    "35a",
+    "35b"
+   ],
+   "kind": "stairs down",
+   "note": "3x3"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2fe",
+    "3e1"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2ff",
+    "307",
+    "305",
+    "306",
+    "37b",
+    "37c",
+    "37d",
+    "385"
+   ],
+   "kind": "machine",
+   "note": "office machines with blinking lights (printers, terminals)"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "302",
+    "34f",
+    "308",
+    "309",
+    "355",
+    "356"
+   ],
+   "kind": "plant",
+   "note": "potted plant"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "310",
+    "311"
+   ],
+   "kind": "shutter",
+   "note": "0.18.0: orange slatted panels: a shutter or crates"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "316",
+    "317",
+    "31e",
+    "31f",
+    "326",
+    "327",
+    "32e",
+    "32f",
+    "388",
+    "389"
+   ],
+   "kind": "blueprints",
+   "note": "plans pinned on the wall"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "318",
+    "319",
+    "393",
+    "394"
+   ],
+   "kind": "crates",
+   "note": "wooden crates"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "392",
+    "395"
+   ],
+   "kind": "boxes",
+   "note": "cardboard boxes"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "320",
+    "321",
+    "322",
+    "39d",
+    "39e",
+    "39f"
+   ],
+   "kind": "sofa",
+   "note": "3x1 orange sofa against a wall"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "328",
+    "329",
+    "32a"
+   ],
+   "kind": "chair",
+   "note": "orange armchair"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "343",
+    "344",
+    "34b",
+    "34c"
+   ],
+   "kind": "table",
+   "note": "2x2 glass-top table"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "35d",
+    "365"
+   ],
+   "kind": "picture",
+   "note": "1x2"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "35e",
+    "35f",
+    "366",
+    "367"
+   ],
+   "kind": "picture",
+   "note": "2x2"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "362",
+    "36a",
+    "363",
+    "36b"
+   ],
+   "kind": "doorway",
+   "note": "blue side doorway (walkable)"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "36c",
+    "370",
+    "371",
+    "372",
+    "373",
+    "374",
+    "3be"
+   ],
+   "kind": "counter",
+   "note": "reception counter (374 has a computer)"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "38a",
+    "38b",
+    "38c",
+    "38d"
+   ],
+   "kind": "cupboard",
+   "note": "2x2 glass-front cabinet"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "390"
+   ],
+   "kind": "warp pad",
+   "note": "teleport pad on the floor"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "397",
+    "398"
+   ],
+   "kind": "notice",
+   "note": "clipboard or paper on the wall"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "3ae",
+    "3a8"
+   ],
+   "kind": "unclear",
+   "note": "silver sphere on a stand: an ornament or a model"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "3ad",
+    "3af",
+    "3b5",
+    "3b7",
+    "3bd",
+    "3bf",
+    "3b6"
+   ],
+   "kind": "unclear",
+   "note": "yellow octagonal panels (Silph Co lobby): a feature wall or pillars"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "3c6",
+    "3c7",
+    "3c8",
+    "3c9",
+    "3ca",
+    "3cc",
+    "3ce",
+    "3cf",
+    "3d0",
+    "3d1",
+    "3d2",
+    "3d3",
+    "3d4",
+    "3d5",
+    "3d6",
+    "3d7",
+    "3d9",
+    "3da",
+    "3db",
+    "3dc",
+    "3dd",
+    "3de",
+    "3df"
+   ],
+   "kind": "fountain",
+   "note": "indoor fountain and its pool (Silph Co lobby)"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "3ef"
+   ],
+   "kind": "unclear",
+   "note": "white object with a dark centre: a sink or a machine"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "3f0",
+    "3f1",
+    "3f2",
+    "3f3"
+   ],
+   "kind": "table",
+   "note": "orange-top table"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "3f4"
+   ],
+   "kind": "unclear",
+   "note": "grey box: a machine or a safe"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "3f8",
+    "3f9"
+   ],
+   "kind": "railing",
+   "note": "orange balustrade"
+  },
+  {
    "tileset": "secondary/ss_anne",
    "ids": [
     "281",
@@ -3140,6 +3650,144 @@
    ],
    "kind": "counter",
    "note": "Day Care counter"
+  },
+  {
+   "tileset": "secondary/pokemon_tower",
+   "ids": [
+    "281"
+   ],
+   "kind": "void",
+   "note": "black outside the tower floor"
+  },
+  {
+   "tileset": "secondary/pokemon_tower",
+   "ids": [
+    "282",
+    "284",
+    "28e",
+    "292",
+    "294",
+    "295",
+    "2a7",
+    "2af",
+    "2b7",
+    "2a8",
+    "29c",
+    "2b0",
+    "2b8",
+    "2c0",
+    "2c5",
+    "2bd",
+    "2cd",
+    "2c9",
+    "2ca",
+    "2df",
+    "2e0",
+    "2e1",
+    "2e2"
+   ],
+   "kind": "floor",
+   "note": "green walkable floor with a behaviour"
+  },
+  {
+   "tileset": "secondary/pokemon_tower",
+   "ids": [
+    "2b4",
+    "286",
+    "287"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/pokemon_tower",
+   "ids": [
+    "288",
+    "28a",
+    "28b",
+    "28c",
+    "28d",
+    "290",
+    "298",
+    "2a0",
+    "2ce"
+   ],
+   "kind": "wall",
+   "note": "tower walls and edges"
+  },
+  {
+   "tileset": "secondary/pokemon_tower",
+   "ids": [
+    "289",
+    "2dc",
+    "2dd",
+    "291",
+    "293",
+    "2a5",
+    "2bf",
+    "2be",
+    "2a6",
+    "2b1",
+    "2b2",
+    "2b3",
+    "2d6",
+    "2d8",
+    "2d9",
+    "2da",
+    "2e3",
+    "2e4"
+   ],
+   "kind": "gravestone",
+   "note": "headstone (gold or purple)"
+  },
+  {
+   "tileset": "secondary/pokemon_tower",
+   "ids": [
+    "29d",
+    "29f",
+    "2a4",
+    "296",
+    "29e",
+    "2ac",
+    "2ad",
+    "2ae",
+    "2b5",
+    "2b6",
+    "2b9",
+    "2ba",
+    "2c1",
+    "2c2",
+    "2bb",
+    "2bc",
+    "2c3",
+    "2c4",
+    "2d5",
+    "2cc"
+   ],
+   "kind": "stairs",
+   "note": "purple stairs with white rails, 3x3 (up and down)"
+  },
+  {
+   "tileset": "secondary/pokemon_tower",
+   "ids": [
+    "2c8",
+    "2d1",
+    "2d4",
+    "2d0",
+    "2d2",
+    "2d3"
+   ],
+   "kind": "counter",
+   "note": "yellow counter or altar"
+  },
+  {
+   "tileset": "secondary/pokemon_tower",
+   "ids": [
+    "2cf",
+    "2d7"
+   ],
+   "kind": "statue",
+   "note": "grey shrine statue"
   },
   {
    "tileset": "secondary/cerulean_gym",
@@ -3761,6 +4409,14 @@
    ],
    "kind": "seat",
    "note": "blue seat beside the table (Red's house 1F); walkable: a flat cushion (RC-15a)"
+  },
+  {
+   "tileset": "secondary/pokemon_tower",
+   "ids": [
+    "285"
+   ],
+   "kind": "floor",
+   "note": "0.18.0: walkable edge of the floor under the wall (listed as a wall; its cells are open)"
   }
  ]
 }

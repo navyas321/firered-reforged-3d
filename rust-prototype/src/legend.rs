@@ -394,7 +394,9 @@ mod tests {
                 Step::Host(Host::Special { name, destination }) => {
                     match name.as_str() {
                         "StartLegendaryBattle" => battle = vm.wild,
-                        "GetBattleOutcome" => state.events.var_set(destination.unwrap_or(0x800d), outcome).unwrap(),
+                        "GetBattleOutcome" => {
+                            state.events.var_set(destination.unwrap_or(0x800d), outcome).unwrap();
+                        }
                         _ => {}
                     }
                     specials.push(name);

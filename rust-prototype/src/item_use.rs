@@ -283,9 +283,11 @@ fn raise_ev(mon: &mut Pokemon, slot: usize, add: u8, no_effect: &mut bool, data:
         return Err(());
     }
     let have = u32::from(mon.evs[slot]);
-    if have < EV_ITEM_RAISE_LIMIT {
+    // FireRed's bottles stop at 100 (the item limit); under MODERN BATTLES' numbers they go on to the limit of a stat (STATS ST-5, ST-3: 252).
+    let limit = if data.modern_numbers { u32::from(crate::judge::EV_LIMIT) } else { EV_ITEM_RAISE_LIMIT };
+    if have < limit {
         let add = u32::from(add);
-        let mut delta = if have + add > EV_ITEM_RAISE_LIMIT { EV_ITEM_RAISE_LIMIT - (have + add) + add } else { add };
+        let mut delta = if have + add > limit { limit - have } else { add };
         if total + delta > MAX_TOTAL_EVS {
             delta = MAX_TOTAL_EVS - total;
         }
@@ -789,7 +791,20 @@ pub fn use_repel(data: &Data, state: &mut crate::core::State, item: u16) -> Opti
         return None;
     }
     state.events.var_set(VAR_REPEL_STEP_COUNT, steps).ok()?;
+    state.last_repel = item;
     Some(RepelUse::Used { steps })
+}
+
+/// REPEL AGAIN (the Modern rows): the own script that asks "use another?" when a REPEL wears off, for the kind used last, when the
+/// rule is on and the bag holds one more of it. None: FireRed's script (it only says the effect wore off).
+pub fn repel_again_script(data: &Data, state: &crate::core::State) -> Option<&'static str> {
+    if !state.rules().repel_again() || state.last_repel == 0 || !state.bag.has(data, state.last_repel, 1) {
+        return None;
+    }
+    [("ITEM_REPEL", "OwnScene_RepelAgain_Repel"), ("ITEM_SUPER_REPEL", "OwnScene_RepelAgain_Super"), ("ITEM_MAX_REPEL", "OwnScene_RepelAgain_Max")]
+        .into_iter()
+        .find(|(name, _)| data.ids.get(*name) == Some(&state.last_repel))
+        .map(|(_, label)| label)
 }
 
 /// A count of what the table holds, by what each row does (for the tests): item id -> kind.
@@ -1013,6 +1028,23 @@ mod tests {
         m.evs = [0; 6];
         apply(&data, id(&data, "ITEM_CALCIUM"), &mut m, 0, None);
         assert_eq!(m.evs, [0, 0, 0, 0, 10, 0]);
+    }
+
+    /// ST-5, ST-3: under Modern's numbers a bottle goes on past 100 to 252 in a stat (and the stats change at once, ST-4: `recalculate`).
+    #[test]
+    fn vitamins_go_on_to_252_under_modern_numbers() {
+        let mut data = Data::source();
+        data.use_modern_numbers(true);
+        let protein = id(&data, "ITEM_PROTEIN");
+        let mut m = mon(&data, "SPECIES_BULBASAUR", 50);
+        m.evs = [0, 245, 0, 0, 0, 0];
+        assert!(!apply(&data, protein, &mut m, 0, None).no_effect);
+        assert_eq!(m.evs[1], 252, "cut short at the limit");
+        assert!(would_do_nothing(&data, protein, &m, 0, None));
+        data.use_modern_numbers(false);
+        m.evs = [0, 95, 0, 0, 0, 0];
+        apply(&data, protein, &mut m, 0, None);
+        assert_eq!(m.evs[1], 100, "FireRed's bottle stops at 100");
     }
 
     #[test]

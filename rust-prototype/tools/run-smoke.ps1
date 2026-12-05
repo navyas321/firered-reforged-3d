@@ -130,7 +130,7 @@ if (!$Arguments) { $Arguments = @("--$Mode") }
 # Keep this list equal to TEST_FLAGS in src/main.rs, plus --check (no window) and every --battle... flag.
 $testFlags = @('--capture', '--pad-smoke', '--motion-probe', '--grass-smoke', '--roam-smoke', '--model-sheet',
     '--model-load-probe', '--look-sheet', '--style-sheet', '--bot', '--smoke', '--diagonal-smoke', '--free-smoke',
-    '--field-smoke', '--scene-smoke', '--team-smoke', '--service-smoke', '--shop-smoke', '--battle-flow-smoke', '--launcher-smoke', '--story-smoke', '--choice-smoke', '--bill-smoke', '--own-smoke', '--pc-smoke', '--exhibit-smoke', '--ride-smoke', '--slot-smoke', '--dense-smoke', '--check')
+    '--field-smoke', '--scene-smoke', '--team-smoke', '--service-smoke', '--shop-smoke', '--battle-flow-smoke', '--launcher-smoke', '--story-smoke', '--choice-smoke', '--bill-smoke', '--own-smoke', '--pc-smoke', '--exhibit-smoke', '--ride-smoke', '--slot-smoke', '--dense-smoke', '--stutter-smoke', '--check')
 # (-InPlace is the runner's own test with a stand-in program, tools/test-run-smoke.ps1: no game is started.)
 # A flag must be a whole argument: `powershell -File run-smoke.ps1 -Arguments a,b` hands over ONE string 'a,b', and the
 # game, not knowing '--battle-flow-smoke,refused', opened as a plain hidden game for a whole run (2026-12-04, #432).
@@ -244,7 +244,7 @@ if ($InPlace) {
 }
 
 $names = @{ 'smoke' = 'smoke-result.json'; 'diagonal-smoke' = 'smoke-result.json'; 'free-smoke' = 'smoke-result.json' }
-$pictures = @{ 'team-smoke' = 'team-*.png'; 'service-smoke' = 'service-*.png'; 'shop-smoke' = 'shop-*.png'; 'ride-smoke' = 'ride-*.png'; 'choice-smoke' = 'choice-*.png'; 'slot-smoke' = 'slots-*.png'; 'bill-smoke' = 'bill-*.png'; 'pc-smoke' = 'pc-*.png'; 'exhibit-smoke' = 'exhibit-*.png'; 'own-smoke' = 'own-*.png'; 'battle-flow-smoke' = 'battle-flow-*.png'; 'battle-looks-smoke' = 'looks-*.png'; 'pad-smoke' = 'pad-smoke-*.png'; 'smoke' = 'smoke-grid-*.png'; 'diagonal-smoke' = 'smoke-diagonal-*.png'; 'free-smoke' = 'smoke-free-*.png' }
+$pictures = @{ 'team-smoke' = 'team-*.png'; 'service-smoke' = 'service-*.png'; 'shop-smoke' = 'shop-*.png'; 'ride-smoke' = 'ride-*.png'; 'stutter-smoke' = 'stutter-*.png'; 'choice-smoke' = 'choice-*.png'; 'slot-smoke' = 'slots-*.png'; 'bill-smoke' = 'bill-*.png'; 'pc-smoke' = 'pc-*.png'; 'exhibit-smoke' = 'exhibit-*.png'; 'own-smoke' = 'own-*.png'; 'battle-flow-smoke' = 'battle-flow-*.png'; 'battle-looks-smoke' = 'looks-*.png'; 'pad-smoke' = 'pad-smoke-*.png'; 'smoke' = 'smoke-grid-*.png'; 'diagonal-smoke' = 'smoke-diagonal-*.png'; 'free-smoke' = 'smoke-free-*.png' }
 $Result = $null
 if (!$NoResult) {
     $Result = Join-Path $dir $(if ($names.ContainsKey($Mode)) { $names[$Mode] } else { "$Mode-result.json" })
