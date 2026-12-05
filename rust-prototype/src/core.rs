@@ -295,6 +295,8 @@ impl Data {
         crate::forms::add_to(&mut data).expect("The Alolan forms");
         // 0.16.0: the LINKING CORD (added_items.rs).
         crate::added_items::add_to(&mut data).expect("the added items");
+        // 0.25.0 (D-540): MELTAN and MELMETAL, kinds of their own past FireRed's 439 (added_species.rs).
+        crate::added_species::add_to(&mut data).expect("MELTAN and MELMETAL");
         data
     }
     /// MA-W (MM-13): a kind's level-up list under the rules this data follows (`modern_numbers`, the save's MODERN
@@ -1031,6 +1033,9 @@ pub enum GiveMonResult {
     Full,
 }
 const DEX_FLAG_BYTES: usize = 52;
+/// The most bytes a flag vector grows to: the National numbers past the 386 (MELTAN 808 and MELMETAL 809, added_species.rs) are kept in
+/// bytes beyond FireRed's 52, made when the first of them is seen, so a save from before them keeps its 52.
+const DEX_MAX_BYTES: usize = 128;
 // pokemon.c:sSpeciesToNationalPokedexNum for the non-linear Hoenn species IDs
 // 277..=411. Kanto/Johto IDs 1..=251 already equal their National Dex numbers.
 const HOENN_NATIONAL_DEX: [u16; 135] = [
@@ -1049,6 +1054,9 @@ pub fn species_to_national_dex(species: u16) -> Option<u16> {
         // The unused legacy Unown species retain the source's trailing dex slots.
         252..=276 => Some(species + 135),
         277..=411 => Some(HOENN_NATIONAL_DEX[usize::from(species - 277)]),
+        // 0.25.0 (D-540): MELTAN and MELMETAL, the game's own numbers past FireRed's 439 (added_species.rs).
+        crate::added_species::MELTAN => Some(808),
+        crate::added_species::MELMETAL => Some(809),
         _ => None,
     }
 }
@@ -1098,8 +1106,11 @@ impl Pokedex {
             .get(index / 8)
             .is_some_and(|byte| byte & (1 << (index & 7)) != 0)
     }
-    fn set(flags: &mut [u8], national: u16) {
+    fn set(flags: &mut Vec<u8>, national: u16) {
         let index = usize::from(national.saturating_sub(1));
+        if index / 8 >= flags.len() && index / 8 < DEX_MAX_BYTES {
+            flags.resize(index / 8 + 1, 0);
+        }
         if let Some(byte) = flags.get_mut(index / 8) {
             *byte |= 1 << (index & 7);
         }
@@ -2281,8 +2292,8 @@ impl State {
                 .any(|slots| slots.len() != IN_BOX_COUNT)
             || self.storage.names.len() != TOTAL_BOXES_COUNT
             || self.storage.wallpapers.len() != TOTAL_BOXES_COUNT
-            || self.pokedex.seen.len() != DEX_FLAG_BYTES
-            || self.pokedex.owned.len() != DEX_FLAG_BYTES
+            || !(DEX_FLAG_BYTES..=DEX_MAX_BYTES).contains(&self.pokedex.seen.len())
+            || !(DEX_FLAG_BYTES..=DEX_MAX_BYTES).contains(&self.pokedex.owned.len())
             || self.events.flags.len() != 288
             || self.events.vars.len() != 256
             || self.bag.pockets.iter().map(Vec::len).collect::<Vec<_>>() != [42, 30, 13, 58, 43]
@@ -2455,6 +2466,13 @@ mod repel_tests {
         assert_eq!(species_to_national_dex(410), Some(386));
         assert_eq!(species_to_national_dex(411), Some(358));
         assert_eq!(species_to_national_dex(412), None);
+        // 0.25.0: MELTAN and MELMETAL are kept past the 386 and change neither count.
+        assert_eq!((species_to_national_dex(440), species_to_national_dex(441)), (Some(808), Some(809)));
+        let mut far = super::Pokedex::default();
+        far.set_caught(440, 0).unwrap();
+        assert!(far.caught(440) && !far.seen(441));
+        assert_eq!((far.count(false, true), far.count(true, true)), (0, 0));
+        assert!(far.seen.len() > DEX_FLAG_BYTES && far.seen.len() <= DEX_MAX_BYTES);
 
         let mut dex = super::Pokedex::default();
         dex.set_seen(16, 0).unwrap();

@@ -9,6 +9,7 @@ pub mod lift;
 pub mod spin_marks;
 pub mod fishing;
 pub mod added_items;
+pub mod added_species;
 pub mod added_moves;
 pub mod mega;
 pub mod mega_teams;

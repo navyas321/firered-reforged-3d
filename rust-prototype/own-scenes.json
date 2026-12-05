@@ -12,6 +12,7 @@
     {"name": "SPECIES_BULBASAUR", "number": "1", "access": "constant"},
     {"name": "SPECIES_CHARMANDER", "number": "4", "access": "constant"},
     {"name": "SPECIES_SQUIRTLE", "number": "7", "access": "constant"},
+    {"name": "SPECIES_MELTAN", "number": "440", "access": "constant"},
     {"name": "MUS_LEVEL_UP", "number": "257", "access": "constant"},
     {"name": "MUS_OBTAIN_KEY_ITEM", "number": "318", "access": "constant"},
     {"name": "ITEM_LINKING_CORD", "number": "375", "access": "constant"},
@@ -797,7 +798,15 @@
     {"label": "OwnScene_Lab_AllRevived", "commands": ["goto_if_eq VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE, 2, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_GiveRevivedMon", "goto_if_eq VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE, 1, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilStillReviving", "checkitem ITEM_HELIX_FOSSIL, 1", "goto_if_eq VAR_RESULT, TRUE, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_ShowHelixFossil", "checkitem ITEM_DOME_FOSSIL, 1", "goto_if_eq VAR_RESULT, TRUE, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_ShowDomeFossil", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_YouComeAgain", "release", "end"]},
     {"label": "OwnScene_Lab_SecondFossil", "commands": ["checkitem ITEM_HELIX_FOSSIL, 1", "goto_if_eq VAR_RESULT, TRUE, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_ShowHelixFossil", "checkitem ITEM_DOME_FOSSIL, 1", "goto_if_eq VAR_RESULT, TRUE, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_ShowDomeFossil", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "goto OwnScene_Lab_SecondFossil_Resume"]},
     {"label": "OwnScene_Cinnabar_Bill_NoFerry", "commands": ["msgbox OwnScene_Text_BillNoFerry", "goto CinnabarIsland_EventScript_DeclineSailToOneIsland"]},
-    {"label": "OwnScene_Cinnabar_BillCenter_NoFerry", "commands": ["msgbox OwnScene_Text_BillCenterNoFerry", "release", "end"]}
+    {"label": "OwnScene_Cinnabar_BillCenter_NoFerry", "commands": ["msgbox OwnScene_Text_BillCenterNoFerry", "release", "end"]},
+    {"label": "OwnScene_Silph_President_Meltan", "commands": ["goto_if_unset FLAG_SYS_GAME_CLEAR, OwnScene_Silph_President_Meltan_Prototype", "goto_if_set FLAG_GAME_GIFT_MELTAN_SILPH, OwnScene_Silph_President_Meltan_Given", "msgbox OwnScene_Text_SilphMeltanOffer, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_Silph_President_Meltan_Declined", "setvar VAR_TEMP_1, SPECIES_MELTAN", "givemon SPECIES_MELTAN, 50", "goto_if_eq VAR_RESULT, 0, OwnScene_Silph_President_Meltan_Party", "goto_if_eq VAR_RESULT, 1, OwnScene_Silph_President_Meltan_PC", "goto_if_eq VAR_RESULT, 2, EventScript_NoMoreRoomForPokemon", "end"]},
+    {"label": "OwnScene_Silph_President_Meltan_Party", "commands": ["playfanfare MUS_LEVEL_UP", "message OwnScene_Text_ObtainedMeltan", "waitmessage", "waitfanfare", "bufferspeciesname STR_VAR_1, SPECIES_MELTAN", "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_Silph_President_Meltan_SetGiven", "call EventScript_GetGiftMonPartySlot", "call EventScript_ChangePokemonNickname", "goto OwnScene_Silph_President_Meltan_SetGiven"]},
+    {"label": "OwnScene_Silph_President_Meltan_PC", "commands": ["playfanfare MUS_LEVEL_UP", "message OwnScene_Text_ObtainedMeltan", "waitmessage", "waitfanfare", "bufferspeciesname STR_VAR_1, SPECIES_MELTAN", "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_Silph_President_Meltan_ToPC", "call EventScript_NameReceivedBoxMon", "goto OwnScene_Silph_President_Meltan_ToPC"]},
+    {"label": "OwnScene_Silph_President_Meltan_ToPC", "commands": ["call EventScript_TransferredToPC", "goto OwnScene_Silph_President_Meltan_SetGiven"]},
+    {"label": "OwnScene_Silph_President_Meltan_SetGiven", "commands": ["setflag FLAG_GAME_GIFT_MELTAN_SILPH", "msgbox OwnScene_Text_SilphMeltanAfter", "release", "end"]},
+    {"label": "OwnScene_Silph_President_Meltan_Declined", "commands": ["msgbox OwnScene_Text_SilphMeltanDeclined", "release", "end"]},
+    {"label": "OwnScene_Silph_President_Meltan_Given", "commands": ["msgbox OwnScene_Text_SilphMeltanGiven", "release", "end"]},
+    {"label": "OwnScene_Silph_President_Meltan_Prototype", "commands": ["msgbox SilphCo_11F_Text_ThatsOurSecretPrototype", "release", "end"]}
   ],
   "texts": [
     {"label": "OwnScene_Text_CeruleanGirlOffer", "line": "You beat MISTY? Wow!\\pI have a BULBASAUR I can't keep.\\nWill you take it?"},
@@ -844,7 +853,12 @@
     {"label": "OwnScene_Text_ObtainedDomeFossil", "line": "{PLAYER} obtained the\\nDOME FOSSIL!"},
     {"label": "OwnScene_Text_ObtainedHelixFossil", "line": "{PLAYER} obtained the\\nHELIX FOSSIL!"},
     {"label": "OwnScene_Text_BillNoFerry", "line": "Hmm? The SEAGALLOP is not\\nin sight.\\pIt is not sailing to the\\nSEVII ISLANDS yet."},
-    {"label": "OwnScene_Text_BillCenterNoFerry", "line": "BILL: The SEAGALLOP is not\\nsailing to the SEVII ISLANDS\\nyet.\\pI will tell you when it is."}
+    {"label": "OwnScene_Text_BillCenterNoFerry", "line": "BILL: The SEAGALLOP is not\\nsailing to the SEVII ISLANDS\\nyet.\\pI will tell you when it is."},
+    {"label": "OwnScene_Text_SilphMeltanOffer", "line": "PRESIDENT: You are the\nCHAMPION now!\\pOur diggers once found a\nmetal that crawls about and\nmelts iron.\\pWe call it MELTAN.\nWill you take care of it?"},
+    {"label": "OwnScene_Text_ObtainedMeltan", "line": "{PLAYER} obtained a MELTAN!"},
+    {"label": "OwnScene_Text_SilphMeltanAfter", "line": "PRESIDENT: Feed it a METAL\nCOAT, and it will grow into\nsomething mighty."},
+    {"label": "OwnScene_Text_SilphMeltanDeclined", "line": "PRESIDENT: Oh... Come back\nif you change your mind."},
+    {"label": "OwnScene_Text_SilphMeltanGiven", "line": "PRESIDENT: Please be kind\nto MELTAN!"}
   ],
   "hooks": [
     {"label": "Route25_SeaCottage_EventScript_BillGoToSSAnne", "to": "OwnScene_Route25_Bill_AfterTicket"},
@@ -854,6 +868,7 @@
     {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_RevivedAllFossils", "to": "OwnScene_Lab_AllRevived"},
     {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist", "to": "OwnScene_Lab_SecondFossil", "at_text": "CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "resume": "OwnScene_Lab_SecondFossil_Resume"},
     {"label": "CinnabarIsland_EventScript_AgreeSailToOneIsland", "to": "OwnScene_Cinnabar_Bill_NoFerry"},
-    {"label": "CinnabarIsland_PokemonCenter_1F_EventScript_Bill", "to": "OwnScene_Cinnabar_BillCenter_NoFerry", "at_text": "CinnabarIsland_PokemonCenter_1F_Text_ReadyToSailToOneIsland", "resume": "OwnScene_Cinnabar_BillCenter_Resume"}
+    {"label": "CinnabarIsland_PokemonCenter_1F_EventScript_Bill", "to": "OwnScene_Cinnabar_BillCenter_NoFerry", "at_text": "CinnabarIsland_PokemonCenter_1F_Text_ReadyToSailToOneIsland", "resume": "OwnScene_Cinnabar_BillCenter_Resume"},
+    {"label": "SilphCo_11F_EventScript_AlreadyGotMasterBall", "to": "OwnScene_Silph_President_Meltan"}
   ]
 }

@@ -307,6 +307,35 @@ def test_an_added_ability_whose_number_the_engine_cannot_hold_stops_the_import()
         finally:
             im.ADDED_ABILITIES = saved
 
+def test_meltan_and_melmetal_are_read_from_the_pinned_rows_with_their_moves_left_out_when_the_game_lacks_them():
+    """0.25.0 (D-540): the two added kinds by the source's own rows: number, stats in FireRed's order, type, the ability by name,
+    height in decimetres and weight in hectograms, Let's Go's level-up list; a move the game has no number for is left out and listed."""
+    dex_text = (
+        'export const Pokedex = {\n'
+        '\tmeltan: {\n\t\tnum: 808,\n\t\tname: "Meltan",\n\t\ttypes: ["Steel"],\n\t\tbaseStats: { hp: 46, atk: 65, def: 65, spa: 55, spd: 35, spe: 34 },\n'
+        '\t\tabilities: { 0: "Magnet Pull" },\n\t\theightm: 0.2,\n\t\tweightkg: 8,\n\t},\n'
+        '\tmelmetal: {\n\t\tnum: 809,\n\t\tname: "Melmetal",\n\t\ttypes: ["Steel"],\n\t\tbaseStats: { hp: 135, atk: 143, def: 143, spa: 80, spd: 65, spe: 34 },\n'
+        '\t\tabilities: { 0: "Iron Fist" },\n\t\theightm: 2.5,\n\t\tweightkg: 800,\n\t},\n};\n')
+    learn_text = (
+        'export const Learnsets = {\n'
+        '\tmeltan: {\n\t\tlearnset: {\n\t\t\tharden: ["7L1"],\n\t\t\tthundershock: ["7L27"],\n\t\t\tflashcannon: ["7M", "7L45"],\n\t\t},\n\t},\n'
+        '\tmelmetal: {\n\t\tlearnset: {\n\t\t\tharden: ["7L1"],\n\t\t\tdoubleironbash: ["7L72"],\n\t\t\tthunderpunch: ["7M", "7L1", "7L0"],\n\t\t},\n\t},\n};\n')
+    with tempfile.TemporaryDirectory() as d:
+        src = pathlib.Path(d)
+        (src / 'data/mods/gen7letsgo').mkdir(parents=True)
+        (src / 'data/mods/gen7letsgo/learnsets.ts').write_text(learn_text, encoding='utf-8')
+        fire = ['MOVE_NONE', 'MOVE_HARDEN', 'MOVE_THUNDER_SHOCK', 'MOVE_THUNDER_PUNCH']
+        out, left = im.added_species(src, im.rows(dex_text), fire, {'MOVE_FLASH_CANNON': {'showdown': 'flashcannon'}})
+    assert sorted(out) == ['SPECIES_MELMETAL', 'SPECIES_MELTAN'], sorted(out)
+    meltan, melmetal = out['SPECIES_MELTAN'], out['SPECIES_MELMETAL']
+    assert (meltan['num'], meltan['base_stats'], meltan['types'], meltan['abilities']) == (808, [46, 65, 65, 34, 55, 35], [8, 8], ['Magnet Pull'])
+    assert (meltan['height_dm'], meltan['weight_hg'], melmetal['height_dm'], melmetal['weight_hg']) == (2, 80, 25, 8000)
+    assert meltan['letsgo_level_up'] == [[1, 'MOVE_HARDEN'], [27, 'MOVE_THUNDER_SHOCK'], [45, 'MOVE_FLASH_CANNON']], meltan['letsgo_level_up']
+    assert melmetal['letsgo_level_up'] == [[1, 'MOVE_HARDEN'], [1, 'MOVE_THUNDER_PUNCH'], [1, 'MOVE_THUNDER_PUNCH']] or melmetal['letsgo_level_up'] == [[1, 'MOVE_HARDEN'], [1, 'MOVE_THUNDER_PUNCH']], melmetal['letsgo_level_up']
+    assert left == [['melmetal', 'doubleironbash']], left
+    assert melmetal['abilities'] == ['Iron Fist'] and 'ironfist' in im.ADDED_ABILITIES
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):
