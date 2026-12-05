@@ -332,9 +332,10 @@ pub(super) fn drive(
             s.place("route1", Cell(10, 6), None);
             if sm.shiny {
                 // The lead is a shiny one (its OT id equals its personality: the shiny value is 0).
-                if let Some(m) = session.state.party.first_mut() {
+                let persistence::Session { data, state, .. } = &mut *session;
+                if let Some(m) = state.party.first_mut() {
                     m.ot_id = m.personality;
-                    let key = models::mon_key(&session.data, m);
+                    let key = models::mon_key(data, m);
                     sm.shiny_notes.push(format!("lead {} shiny {} drawn as {key}", m.species, m.is_shiny()));
                 }
                 sm.phase = Phase::Team;
