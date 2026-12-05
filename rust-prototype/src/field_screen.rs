@@ -3293,6 +3293,8 @@ pub(super) fn update(
                 let key = firered_native_prototype::fishing::table_key(&simulation.world, &cur_cell.0);
                 let step = firered_native_prototype::encounter::LandStep {
                     disabled: step.disabled || encounter_data.locked(&key, |flag| session.state.events.flag_get(flag)),
+                    // SV-11: Modern, once Hoenn is linked, a map on the design's list gains its Hoenn visitors (visitors.rs).
+                    visitors: firered_native_prototype::visitors::of(&session.state, &key, if terrain == WATER_TERRAIN { firered_native_prototype::visitors::Way::Water } else { firered_native_prototype::visitors::Way::Land }),
                     ..step
                 };
                 let draw = || u32::from(session.state.rng.next16());

@@ -60,6 +60,7 @@ pub mod slot_art;
 pub mod slots;
 pub mod talk;
 pub mod tm_case;
+pub mod visitors;
 pub mod vs_seeker;
 pub mod riding;
 pub mod route;

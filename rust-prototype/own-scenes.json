@@ -44,7 +44,21 @@
     {"name": "FLAG_GOT_HELIX_FOSSIL", "number": "0x273", "access": "read"},
     {"name": "ITEM_HELIX_FOSSIL", "number": "357", "access": "constant"},
     {"name": "ITEM_DOME_FOSSIL", "number": "358", "access": "constant"},
-    {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE", "number": "0x406A", "access": "read"}
+    {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE", "number": "0x406A", "access": "read"},
+    {"name": "STR_VAR_2", "number": "1", "access": "constant"},
+    {"name": "FLAG_SYS_CAN_LINK_WITH_RS", "number": "0x844", "access": "read"},
+    {"name": "ITEM_ROOT_FOSSIL", "number": "286", "access": "constant"},
+    {"name": "ITEM_CLAW_FOSSIL", "number": "287", "access": "constant"},
+    {"name": "ITEM_MYSTIC_TICKET", "number": "370", "access": "constant"},
+    {"name": "ITEM_AURORA_TICKET", "number": "371", "access": "constant"},
+    {"name": "SPECIES_TREECKO", "number": "277", "access": "constant"},
+    {"name": "SPECIES_TORCHIC", "number": "280", "access": "constant"},
+    {"name": "SPECIES_MUDKIP", "number": "283", "access": "constant"},
+    {"name": "SPECIES_LILEEP", "number": "388", "access": "constant"},
+    {"name": "SPECIES_ANORITH", "number": "390", "access": "constant"},
+    {"name": "VAR_0x8005", "number": "0x8005", "access": "scratch"},
+    {"name": "VAR_0x8006", "number": "0x8006", "access": "scratch"},
+    {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_WHICH_FOSSIL", "number": "0x4069", "access": "shared"}
   ],
   "people": [
     {
@@ -427,6 +441,62 @@
       "script": "OwnScene_MegaStone_Kangaskhan",
       "built": true,
       "why": "0.17.0 Mega Evolution part 2 (D-256, MEGA-evolution.md MG-12a): gives KANGASKHANITE once, in the safari_east_rest_house stretch, after the Celadon Hideout (the player has the KEY STONE by then). A save past the Hideout meets the person the same way."
+    },
+    {
+      "id": "RUIN_VALLEY_ROOT_FOSSIL",
+      "map": "ruin_valley",
+      "at": [
+        8,
+        8
+      ],
+      "facing": "south",
+      "kind": "OBJ_EVENT_GFX_ITEM_BALL",
+      "local_id": 200,
+      "when": [
+        {
+          "rule": "beyond_kanto",
+          "set": true
+        },
+        {
+          "flag": "FLAG_SYS_CAN_LINK_WITH_RS",
+          "set": true
+        },
+        {
+          "flag": "FLAG_GAME_FOSSIL_ROOT",
+          "set": false
+        }
+      ],
+      "script": "OwnScene_RuinValley_RootFossil",
+      "built": true,
+      "why": "0.23.0 SV-13 (PX-11): the ROOT FOSSIL lies in the open ground of Ruin Valley's north-west once Hoenn is linked (FLAG_SYS_CAN_LINK_WITH_RS), Modern only; taken once (its own flag). Revived on Cinnabar as LILEEP at level 5."
+    },
+    {
+      "id": "RUIN_VALLEY_CLAW_FOSSIL",
+      "map": "ruin_valley",
+      "at": [
+        45,
+        10
+      ],
+      "facing": "south",
+      "kind": "OBJ_EVENT_GFX_ITEM_BALL",
+      "local_id": 201,
+      "when": [
+        {
+          "rule": "beyond_kanto",
+          "set": true
+        },
+        {
+          "flag": "FLAG_SYS_CAN_LINK_WITH_RS",
+          "set": true
+        },
+        {
+          "flag": "FLAG_GAME_FOSSIL_CLAW",
+          "set": false
+        }
+      ],
+      "script": "OwnScene_RuinValley_ClawFossil",
+      "built": true,
+      "why": "0.23.0 SV-13 (PX-11): the CLAW FOSSIL lies in the open ground of Ruin Valley's north-east once Hoenn is linked, Modern only; taken once (its own flag). Revived on Cinnabar as ANORITH at level 5."
     }
   ],
   "scripts": [
@@ -804,7 +874,39 @@
     {"label": "OwnScene_Seagallop_ToSevenIsland", "commands": ["warp 31, 6, 8, 5", "return"]},
     {"label": "OwnScene_Seagallop_ToCinnabar", "commands": ["warp 3, 8, 21, 7", "return"]},
     {"label": "OwnScene_Seagallop_ToNavelRock", "commands": ["warp 2, 59, 8, 5", "return"]},
-    {"label": "OwnScene_Seagallop_ToBirthIsland", "commands": ["warp 2, 58, 8, 5", "return"]}
+    {"label": "OwnScene_Seagallop_ToBirthIsland", "commands": ["warp 2, 58, 8, 5", "return"]},
+    {"label": "OwnScene_Celio_Return", "commands": ["return"]},
+    {"label": "OwnScene_Celio_AtLink", "commands": ["msgbox OneIsland_PokemonCenter_1F_Text_ManagedToLinkWithHoennThankYou", "call OwnScene_Celio_Gifts", "goto OwnScene_Celio_AtLink_Resume"]},
+    {"label": "OwnScene_Celio_Talk", "commands": ["call OwnScene_Celio_Gifts", "msgbox OneIsland_PokemonCenter_1F_Text_CelioHearingRumorsAboutYou", "goto OwnScene_Celio_Talk_Resume"]},
+    {"label": "OwnScene_Celio_Gifts", "commands": ["goto_if_eq VAR_GAME_MODERN_WORLD, 0, OwnScene_Celio_Return", "call OwnScene_Celio_Starter", "call OwnScene_Celio_Tickets", "return"]},
+    {"label": "OwnScene_Celio_Starter", "commands": ["goto_if_ge VAR_GAME_CELIO_GIFTS, 3, OwnScene_Celio_Return", "goto_if_eq VAR_GAME_CELIO_GIFTS, 0, OwnScene_Celio_FirstOffer", "setvar VAR_0x8004, 1", "specialvar VAR_RESULT, GetPokedexCount", "copyvar VAR_0x8007, VAR_GAME_CELIO_MARK", "addvar VAR_0x8007, 20", "goto_if_lt VAR_0x8006, VAR_0x8007, OwnScene_Celio_Return", "msgbox OwnScene_Text_CelioMoreKinds", "goto OwnScene_Celio_Offer"]},
+    {"label": "OwnScene_Celio_FirstOffer", "commands": ["msgbox OwnScene_Text_CelioFirstStarter", "goto OwnScene_Celio_Offer"]},
+    {"label": "OwnScene_Celio_Offer", "commands": ["goto_if_set FLAG_GAME_CELIO_TREECKO, OwnScene_Celio_AskTorchic", "msgbox OwnScene_Text_CelioOfferTreecko, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, YES, OwnScene_Celio_GiveTreecko"]},
+    {"label": "OwnScene_Celio_AskTorchic", "commands": ["goto_if_set FLAG_GAME_CELIO_TORCHIC, OwnScene_Celio_AskMudkip", "msgbox OwnScene_Text_CelioOfferTorchic, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, YES, OwnScene_Celio_GiveTorchic"]},
+    {"label": "OwnScene_Celio_AskMudkip", "commands": ["goto_if_set FLAG_GAME_CELIO_MUDKIP, OwnScene_Celio_Declined", "msgbox OwnScene_Text_CelioOfferMudkip, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, YES, OwnScene_Celio_GiveMudkip"]},
+    {"label": "OwnScene_Celio_Declined", "commands": ["msgbox OwnScene_Text_CelioDeclined", "return"]},
+    {"label": "OwnScene_Celio_NoRoom", "commands": ["msgbox OwnScene_Text_CelioNoRoom", "return"]},
+    {"label": "OwnScene_Celio_GiveTreecko", "commands": ["setvar VAR_TEMP_1, SPECIES_TREECKO", "givemon SPECIES_TREECKO, 5", "goto_if_eq VAR_RESULT, 2, OwnScene_Celio_NoRoom", "setflag FLAG_GAME_CELIO_TREECKO", "goto OwnScene_Celio_Got"]},
+    {"label": "OwnScene_Celio_GiveTorchic", "commands": ["setvar VAR_TEMP_1, SPECIES_TORCHIC", "givemon SPECIES_TORCHIC, 5", "goto_if_eq VAR_RESULT, 2, OwnScene_Celio_NoRoom", "setflag FLAG_GAME_CELIO_TORCHIC", "goto OwnScene_Celio_Got"]},
+    {"label": "OwnScene_Celio_GiveMudkip", "commands": ["setvar VAR_TEMP_1, SPECIES_MUDKIP", "givemon SPECIES_MUDKIP, 5", "goto_if_eq VAR_RESULT, 2, OwnScene_Celio_NoRoom", "setflag FLAG_GAME_CELIO_MUDKIP", "goto OwnScene_Celio_Got"]},
+    {"label": "OwnScene_Celio_Got", "commands": ["goto_if_eq VAR_RESULT, 0, OwnScene_Celio_GotParty", "goto OwnScene_Celio_GotPC"]},
+    {"label": "OwnScene_Celio_GotParty", "commands": ["playfanfare MUS_LEVEL_UP", "bufferspeciesname STR_VAR_1, VAR_TEMP_1", "message OwnScene_Text_ObtainedCelioStarter", "waitmessage", "waitfanfare", "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_Celio_Booked", "call EventScript_GetGiftMonPartySlot", "call EventScript_ChangePokemonNickname", "goto OwnScene_Celio_Booked"]},
+    {"label": "OwnScene_Celio_GotPC", "commands": ["playfanfare MUS_LEVEL_UP", "bufferspeciesname STR_VAR_1, VAR_TEMP_1", "message OwnScene_Text_ObtainedCelioStarter", "waitmessage", "waitfanfare", "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_Celio_ToPC", "call EventScript_NameReceivedBoxMon", "goto OwnScene_Celio_ToPC"]},
+    {"label": "OwnScene_Celio_ToPC", "commands": ["call EventScript_TransferredToPC", "goto OwnScene_Celio_Booked"]},
+    {"label": "OwnScene_Celio_Booked", "commands": ["addvar VAR_GAME_CELIO_GIFTS, 1", "setvar VAR_0x8004, 1", "specialvar VAR_RESULT, GetPokedexCount", "copyvar VAR_GAME_CELIO_MARK, VAR_0x8006", "return"]},
+    {"label": "OwnScene_Celio_Tickets", "commands": ["goto_if_set FLAG_GAME_EVENT_TICKETS, OwnScene_Celio_Return", "checkitemspace ITEM_MYSTIC_TICKET, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_Celio_Return", "checkitemspace ITEM_AURORA_TICKET, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_Celio_Return", "msgbox OwnScene_Text_CelioTickets", "giveitem_msg OwnScene_Text_ReceivedMysticTicket, ITEM_MYSTIC_TICKET, 1, MUS_OBTAIN_KEY_ITEM", "giveitem_msg OwnScene_Text_ReceivedAuroraTicket, ITEM_AURORA_TICKET, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_EVENT_TICKETS", "return"]},
+    {"label": "OwnScene_RuinValley_RootFossil", "commands": ["lock", "checkitemspace ITEM_ROOT_FOSSIL, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_RuinValley_FossilNoRoom", "giveitem_msg OwnScene_Text_FoundRootFossil, ITEM_ROOT_FOSSIL, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_FOSSIL_ROOT", "release", "end"]},
+    {"label": "OwnScene_RuinValley_ClawFossil", "commands": ["lock", "checkitemspace ITEM_CLAW_FOSSIL, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_RuinValley_FossilNoRoom", "giveitem_msg OwnScene_Text_FoundClawFossil, ITEM_CLAW_FOSSIL, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_FOSSIL_CLAW", "release", "end"]},
+    {"label": "OwnScene_RuinValley_FossilNoRoom", "commands": ["msgbox OwnScene_Text_FossilNoRoom", "release", "end"]},
+    {"label": "OwnScene_Lab_Scientist", "commands": ["lock", "faceplayer", "setvar VAR_RESULT, FALSE", "goto_if_eq VAR_GAME_MODERN_WORLD, 0, OwnScene_Lab_Resume", "goto_if_ge VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_WHICH_FOSSIL, 4, OwnScene_Lab_Ours", "goto_if_ne VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE, 0, OwnScene_Lab_Resume", "goto OwnScene_Lab_OfferRoot"]},
+    {"label": "OwnScene_Lab_OfferRoot", "commands": ["checkitem ITEM_ROOT_FOSSIL, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_Lab_OfferClaw", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "bufferspeciesname STR_VAR_1, SPECIES_LILEEP", "bufferitemname STR_VAR_2, ITEM_ROOT_FOSSIL", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_ThatFossilIsOfMonMakeItLiveAgain, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_Lab_OfferClaw", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_HandedFossilToWeirdDoctor", "textcolor NPC_TEXT_COLOR_MALE", "removeitem ITEM_ROOT_FOSSIL, 1", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_TakesTimeGoForWalk", "setvar VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE, 1", "setvar VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_WHICH_FOSSIL, 4", "release", "end"]},
+    {"label": "OwnScene_Lab_OfferClaw", "commands": ["checkitem ITEM_CLAW_FOSSIL, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_Lab_Pass", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "bufferspeciesname STR_VAR_1, SPECIES_ANORITH", "bufferitemname STR_VAR_2, ITEM_CLAW_FOSSIL", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_ThatFossilIsOfMonMakeItLiveAgain, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_Lab_Pass", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_HandedFossilToWeirdDoctor", "textcolor NPC_TEXT_COLOR_MALE", "removeitem ITEM_CLAW_FOSSIL, 1", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_TakesTimeGoForWalk", "setvar VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE, 1", "setvar VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_WHICH_FOSSIL, 5", "release", "end"]},
+    {"label": "OwnScene_Lab_Pass", "commands": ["setvar VAR_RESULT, FALSE", "goto OwnScene_Lab_Resume"]},
+    {"label": "OwnScene_Lab_Ours", "commands": ["goto_if_eq VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE, 2, OwnScene_Lab_Give", "goto_if_eq VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE, 1, OwnScene_Lab_Waiting", "setvar VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_WHICH_FOSSIL, 0", "goto OwnScene_Lab_OfferRoot"]},
+    {"label": "OwnScene_Lab_Waiting", "commands": ["msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_TakesTimeGoForWalk", "release", "end"]},
+    {"label": "OwnScene_Lab_Give", "commands": ["goto_if_eq VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_WHICH_FOSSIL, 4, OwnScene_Lab_GiveLileep", "goto OwnScene_Lab_GiveAnorith"]},
+    {"label": "OwnScene_Lab_GiveLileep", "commands": ["setvar VAR_TEMP_1, SPECIES_LILEEP", "bufferspeciesname STR_VAR_1, SPECIES_LILEEP", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_FossilMonBackToLife", "givemon SPECIES_LILEEP, 5", "goto_if_eq VAR_RESULT, 2, EventScript_NoMoreRoomForPokemon", "setvar VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_WHICH_FOSSIL, 0", "goto_if_eq VAR_RESULT, 0, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_NicknameMonParty", "goto_if_eq VAR_RESULT, 1, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_NicknameMonPC", "end"]},
+    {"label": "OwnScene_Lab_GiveAnorith", "commands": ["setvar VAR_TEMP_1, SPECIES_ANORITH", "bufferspeciesname STR_VAR_1, SPECIES_ANORITH", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_FossilMonBackToLife", "givemon SPECIES_ANORITH, 5", "goto_if_eq VAR_RESULT, 2, EventScript_NoMoreRoomForPokemon", "setvar VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_WHICH_FOSSIL, 0", "goto_if_eq VAR_RESULT, 0, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_NicknameMonParty", "goto_if_eq VAR_RESULT, 1, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_NicknameMonPC", "end"]}
   ],
   "texts": [
     {"label": "OwnScene_Text_CeruleanGirlOffer", "line": "You beat MISTY? Wow!\\pI have a BULBASAUR I can't keep.\\nWill you take it?"},
@@ -849,7 +951,21 @@
     {"label": "OwnScene_Text_MegaStoneNoRoom", "line": "Your BAG is full.\\nCome back when you have room."},
     {"label": "OwnScene_Text_MiguelSecondFossil", "line": "You are the CHAMPION now!\\pI have felt bad about the\\nfossil I took at MT. MOON.\\pYou keep the other one. The\\nlab in CINNABAR can revive it."},
     {"label": "OwnScene_Text_ObtainedDomeFossil", "line": "{PLAYER} obtained the\\nDOME FOSSIL!"},
-    {"label": "OwnScene_Text_ObtainedHelixFossil", "line": "{PLAYER} obtained the\\nHELIX FOSSIL!"}
+    {"label": "OwnScene_Text_ObtainedHelixFossil", "line": "{PLAYER} obtained the\\nHELIX FOSSIL!"},
+    {"label": "OwnScene_Text_CelioFirstStarter", "line": "CELIO: {PLAYER}, the link to HOENN\\nis working, and it brought\\lsomething with it!\\pThree POKéMON came through the\\nlink, and I may give you one.\\pThe next comes when you have met\\n20 more kinds."},
+    {"label": "OwnScene_Text_CelioMoreKinds", "line": "CELIO: {PLAYER}! You have\\nmet 20 more kinds since last time!\\pAnother of the POKéMON that came\\nthrough the link is yours."},
+    {"label": "OwnScene_Text_CelioOfferTreecko", "line": "A TREECKO, the wood gecko\\nPOKéMON.\\pWill you take it?"},
+    {"label": "OwnScene_Text_CelioOfferTorchic", "line": "A TORCHIC, the chick POKéMON.\\pWill you take it?"},
+    {"label": "OwnScene_Text_CelioOfferMudkip", "line": "A MUDKIP, the mud fish POKéMON.\\pWill you take it?"},
+    {"label": "OwnScene_Text_CelioDeclined", "line": "CELIO: Oh... Come back whenever\\nyou like."},
+    {"label": "OwnScene_Text_CelioNoRoom", "line": "CELIO: Your team and your PC are\\nboth full.\\pMake some room and come back to\\nsee me."},
+    {"label": "OwnScene_Text_ObtainedCelioStarter", "line": "{PLAYER} obtained {STR_VAR_1}!"},
+    {"label": "OwnScene_Text_CelioTickets", "line": "CELIO: And one more thing,\\n{PLAYER}.\\pTwo tickets came through the link\\nwith the POKéMON.\\pThey are for two far islands. Please\\ntake them: the MYSTIC TICKET and\\lthe AURORA TICKET."},
+    {"label": "OwnScene_Text_ReceivedMysticTicket", "line": "{PLAYER} received the MYSTIC TICKET!"},
+    {"label": "OwnScene_Text_ReceivedAuroraTicket", "line": "{PLAYER} received the AURORA TICKET!"},
+    {"label": "OwnScene_Text_FoundRootFossil", "line": "{PLAYER} found a ROOT FOSSIL!"},
+    {"label": "OwnScene_Text_FoundClawFossil", "line": "{PLAYER} found a CLAW FOSSIL!"},
+    {"label": "OwnScene_Text_FossilNoRoom", "line": "There is something half buried here,\\nbut your BAG has no room for it."}
   ],
   "hooks": [
     {"label": "Route25_SeaCottage_EventScript_BillGoToSSAnne", "to": "OwnScene_Route25_Bill_AfterTicket"},
@@ -857,6 +973,9 @@
     {"label": "RocketHideout_B4F_EventScript_Giovanni", "to": "OwnScene_Hideout_Giovanni_AfterBattle", "at_text": "RocketHideout_B4F_Text_GiovanniPostBattle", "resume": "OwnScene_Hideout_Giovanni_Resume"},
     {"label": "MtMoon_B2F_EventScript_MiguelFossilPicked", "to": "OwnScene_MtMoon_Miguel_AfterFossil"},
     {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_RevivedAllFossils", "to": "OwnScene_Lab_AllRevived"},
-    {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist", "to": "OwnScene_Lab_SecondFossil", "at_text": "CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "resume": "OwnScene_Lab_SecondFossil_Resume"}
+    {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist", "to": "OwnScene_Lab_SecondFossil", "at_text": "CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "resume": "OwnScene_Lab_SecondFossil_Resume"},
+    {"label": "OneIsland_PokemonCenter_1F_EventScript_GiveCelioSapphire", "to": "OwnScene_Celio_AtLink", "at_text": "OneIsland_PokemonCenter_1F_Text_ManagedToLinkWithHoennThankYou", "resume": "OwnScene_Celio_AtLink_Resume"},
+    {"label": "OneIsland_PokemonCenter_1F_EventScript_CelioGiveBillFact", "to": "OwnScene_Celio_Talk", "at_text": "OneIsland_PokemonCenter_1F_Text_CelioHearingRumorsAboutYou", "resume": "OwnScene_Celio_Talk_Resume"},
+    {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist", "to": "OwnScene_Lab_Scientist", "skip": 7, "resume": "OwnScene_Lab_Resume"}
   ]
 }
