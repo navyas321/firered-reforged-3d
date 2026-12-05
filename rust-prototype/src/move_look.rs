@@ -1007,7 +1007,7 @@ mod spawn_tests {
     #[test]
     fn the_rows_the_game_plays_are_dressed_by_step_and_type_and_the_dark_types_take_light_away() {
         let looks = move_looks::looks();
-        let table = crate::battle::modern_table();
+        let table = firered_native_prototype::battle::modern_table();
         let (mut meshes, mut images, mut assets) = (Assets::<Mesh>::default(), Assets::<Image>::default(), Assets::<StandardMaterial>::default());
         let kit = Kit::new(&mut meshes, &mut images);
         let mut mats = Materials::new(&mut assets);

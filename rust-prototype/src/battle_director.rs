@@ -1961,7 +1961,7 @@ impl Player {
                 self.white = self.fx_params().map_or(0., |p| p.white);
                 self.t >= fx.secs()
             }
-            Beat::View(_) | Beat::MoveLook { .. } | Beat::Away { .. } => true,
+            Beat::View(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::Moment(_) => true,
             Beat::UntilHit => self.look.as_ref().is_none_or(|l| l.t >= l.hit_secs),
             Beat::UntilLookEnd => self.look.is_none(),
             // MG-10: the Mega Evolution scene is a look on the Pokemon (move_look.rs draws it from `move_looks::mega_scene`'s row, in
@@ -4032,7 +4032,7 @@ fainted!".into(), id: None },
     /// holds both Pokemon and the view returns the same way.
     #[test]
     fn a_look_gives_back_the_view_when_it_ends_or_is_cut() {
-        let look = |id: &str| Beat::MoveLook { side: 0, target: 1, move_id: id.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0 };
+        let look = |id: &str| Beat::MoveLook { side: 0, target: 1, move_id: id.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 };
         // HARDEN is on the user alone: the side view while it plays; a switch cuts it; the view is back.
         let mut p = Player::default();
         p.begin(vec![look("MOVE_HARDEN"), Beat::Line("after".into()), Beat::Choose]);
@@ -4054,7 +4054,7 @@ fainted!".into(), id: None },
         assert!(p.look.is_none() && p.view == Some(View::Main), "{:?}", p.view);
         // A look that lands on the target holds both Pokemon (the main view) while it plays.
         let mut p = Player::default();
-        p.begin(vec![Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 }, Beat::Choose]);
+        p.begin(vec![Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 }, Beat::Choose]);
         p.step(0.05, false, false);
         assert_eq!(p.view, Some(View::Main));
     }
@@ -4077,13 +4077,13 @@ fainted!".into(), id: None },
         assert_eq!(
             beats,
             vec![
-                Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 },
+                Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 },
                 Beat::UntilHit,
                 Beat::Act(Act::Hit { side: 1 }),
                 Beat::WaitAct,
                 Beat::Bar { side: 1, from: 20, to: 12, max: 20 },
                 Beat::Hp { side: 1, to: 12, max: 20 },
-                Beat::MoveLook { side: 1, target: 0, move_id: "MOVE_SCRATCH".into(), class: AttackClass::Physical, at_self: false, plays: false, charging: false, turn: 0 },
+                Beat::MoveLook { side: 1, target: 0, move_id: "MOVE_SCRATCH".into(), class: AttackClass::Physical, at_self: false, plays: false, charging: false, turn: 0, size: 1 },
                 Beat::UntilLookEnd,
                 Beat::Choose,
             ]
@@ -4094,7 +4094,7 @@ fainted!".into(), id: None },
     /// release, with no look of that side, shows it where the engine said). A hit on a Pokemon that is away shows no hit animation.
     #[test]
     fn a_side_that_is_away_comes_back_after_its_release_look_and_is_not_shown_being_hit() {
-        let look = |side: usize| Beat::MoveLook { side, target: 1 - side, move_id: "MOVE_DIG".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 1 };
+        let look = |side: usize| Beat::MoveLook { side, target: 1 - side, move_id: "MOVE_DIG".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 1, size: 1 };
         let beats = gate_looks(vec![Beat::Away { side: 0, away: false }, look(0), Beat::Line("x".into()), Beat::Choose]);
         assert_eq!(beats, vec![look(0), Beat::UntilLookEnd, Beat::Away { side: 0, away: false }, Beat::Line("x".into()), Beat::Choose]);
         let cancelled = gate_looks(vec![Beat::Away { side: 0, away: false }, Beat::Line("x".into()), Beat::Choose]);
