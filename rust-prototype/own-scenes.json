@@ -19,6 +19,7 @@
     {"name": "ITEM_LINKING_CORD", "number": "375", "access": "constant"},
     {"name": "FLAG_BADGE02_GET", "number": "0x821", "access": "read"},
     {"name": "FLAG_BADGE03_GET", "number": "0x822", "access": "read"},
+    {"name": "FLAG_SYS_GAME_CLEAR", "number": "0x82C", "access": "read"},
     {"name": "VAR_STARTER_MON", "number": "0x4031", "access": "read"},
     {"name": "VAR_TEMP_1", "number": "0x4001", "access": "scratch"},
     {"name": "VAR_RESULT", "number": "0x800D", "access": "scratch"},
@@ -69,6 +70,19 @@
       "script": "OwnScene_VermilionCity_WomanSquirtle",
       "built": true,
       "why": "Gift starter D-457 ST-6: SQUIRTLE, level 16, once the THUNDERBADGE is held, on the open square below the Pokemon Center (built in 0.13.0, T-9, with Vermilion's story)."
+    },
+    {
+      "id": "INDIGO_STONE_SELLER",
+      "map": "indigo_center",
+      "at": [19, 11],
+      "facing": "west",
+      "kind": "OBJ_EVENT_GFX_GENTLEMAN",
+      "local_id": 220,
+      "when": [{"flag": "FLAG_SYS_GAME_CLEAR", "set": true}, {"rule": "mega_evolution", "set": true}],
+      "script": "OwnScene_Indigo_StoneSeller",
+      "built": false,
+      "not_built": "The Indigo Plateau's POKeMON CENTER is not in the game yet (story stretch 8, world import B); the cell is a guess among the room's free ones and is checked by every_own_person_stands_where_it_blocks_nothing when the map arrives. The seller's script and stock are built and tested.",
+      "why": "MG-12: the stones that are not given elsewhere (BEEDRILL, PIDGEOT, ALAKAZAM, SLOWBRO, GENGAR, KANGASKHAN, PINSIR, GYARADOS, AERODACTYL) are sold at the Indigo Plateau once the League is won, as in Let's Go; under the Mega Evolution rule only. The first partners' stones (MG-12a) and the MEWTWO stones are not for sale."
     },
     {
       "id": "ALOLAN_TRADER_RATTATA",
@@ -646,6 +660,18 @@
       ]
     },
     {
+      "label": "OwnScene_Indigo_StoneSeller",
+      "commands": [
+        "lock",
+        "faceplayer",
+        "msgbox OwnScene_Text_StoneSellerHello",
+        "pokemart OwnScene_Mart_IndigoStones",
+        "msgbox OwnScene_Text_StoneSellerBye",
+        "release",
+        "end"
+      ]
+    },
+    {
       "label": "OwnScene_Oak_Johto",
       "commands": [
         "msgbox PokedexRating_Text_HowIsPokedexComingAlong",
@@ -867,6 +893,8 @@
     {"label": "OwnScene_Text_OakGaveCyndaquil", "line": "{PLAYER} obtained a CYNDAQUIL!"},
     {"label": "OwnScene_Text_OakJohtoTotodile", "line": "OAK: Your POKéDEX has grown.\\pI have a TOTODILE for you.\\nWill you take it?"},
     {"label": "OwnScene_Text_OakGaveTotodile", "line": "{PLAYER} obtained a TOTODILE!"},
+    {"label": "OwnScene_Text_StoneSellerHello", "line": "Welcome to the INDIGO PLATEAU.\\nYou beat the LEAGUE! Then you\\nshould see these stones."},
+    {"label": "OwnScene_Text_StoneSellerBye", "line": "A stone is nothing without its\\nKEY STONE. Good luck!"},
     {"label": "OwnScene_Text_OakJohtoDeclined", "line": "OAK: I see. They will\\nwait for you."}
   ],
   "hooks": [

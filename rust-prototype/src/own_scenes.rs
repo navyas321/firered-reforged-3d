@@ -63,6 +63,19 @@ pub fn johto_starters_open(state: &State) -> u16 {
     let given = TAKEN_VARIABLES.iter().filter(|(name, n)| name.starts_with("VAR_GAME_JOHTO_STARTER_") && state.events.var_get(*n) == Ok(1)).count() as u16;
     allowed.saturating_sub(given)
 }
+/// MG-12: the label of the Indigo Plateau stone seller's list in the script archive (the `pokemart` command's operand), and what it sells.
+pub const STONE_SELLER_MART: &str = "OwnScene_Mart_IndigoStones";
+/// The forms whose stones are not for sale: the first partners' (MG-12a: given after the Celadon Rocket Hideout) and MEWTWO's (not before
+/// Cerulean Cave).
+const NOT_SOLD: [&str; 6] = ["venusaur_mega", "charizard_mega_x", "charizard_mega_y", "blastoise_mega", "mewtwo_mega_x", "mewtwo_mega_y"];
+/// The stones on sale, as (the item's constant, its number): every form's stone (numbered as `mega::add_items` numbers them) but `NOT_SOLD`.
+pub fn stones_on_sale() -> Vec<(String, u16)> {
+    crate::mega::forms().iter().enumerate().filter(|(_, f)| !NOT_SOLD.contains(&f.key.as_str())).map(|(i, f)| (f.stone.clone(), crate::mega::KEY_STONE_ITEM + 1 + i as u16)).collect()
+}
+/// Gives the shops the seller's mart (`Shops::load`): the same row FireRed's marts have, found by the label the script names.
+pub fn merge_marts(shops: &mut crate::shops::Shops) {
+    shops.marts.insert(STONE_SELLER_MART.to_string(), crate::shops::Mart { map: "OwnScene".to_string(), items: stones_on_sale().into_iter().map(|(name, _)| name).collect() });
+}
 /// The numbers of FLAGS no row of game-flags.json has.
 pub fn free_flags() -> Vec<u16> {
     FLAGS.chain(EXTRA_FLAGS).filter(|n| !crate::game_flags::all().iter().any(|f| f.id() == *n)).collect()
@@ -175,6 +188,8 @@ pub enum Cond {
     Var { id: u16, op: Cmp, value: u16 },
     /// The REGIONAL FORMS rule (FV-2) is on or off: the Alolan traders are there only while it is on.
     RegionalForms { on: bool },
+    /// The MEGA EVOLUTION rule is on or off: the Indigo Plateau's stone seller is there only while it is on (MG-13f: FireRed original has none).
+    MegaEvolution { on: bool },
 }
 impl Cond {
     pub fn holds(&self, state: &State) -> bool {
@@ -182,6 +197,7 @@ impl Cond {
             Self::Flag { id, set } => state.events.flag_get(id) == set,
             Self::Var { id, op, value } => state.events.var_get(id).is_ok_and(|v| op.holds(v, value)),
             Self::RegionalForms { on } => state.rules().regional_forms() == on,
+            Self::MegaEvolution { on } => state.rules().mega_evolution() == on,
         }
     }
 }
@@ -225,6 +241,7 @@ pub fn conditions(p: &Person) -> Result<Vec<Cond>, String> {
         .map(|w| match (&w.flag, &w.var, w.rule.as_deref()) {
             (Some(flag), None, None) => Ok(Cond::Flag { id: term16(flag, &[Access::Read, Access::Own], "a condition's flag")?, set: w.set.ok_or("A flag condition says `set`")? }),
             (None, None, Some("regional_forms")) => Ok(Cond::RegionalForms { on: w.set.ok_or("A rule condition says `set`")? }),
+            (None, None, Some("mega_evolution")) => Ok(Cond::MegaEvolution { on: w.set.ok_or("A rule condition says `set`")? }),
             (None, Some(var), None) => Ok(Cond::Var {
                 id: term16(var, &[Access::Read, Access::Own, Access::Scratch], "a condition's variable")?,
                 op: Cmp::of(w.op.as_deref().ok_or("A variable condition says `op`")?)?,
@@ -353,6 +370,13 @@ impl Asm<'_> {
                     self.half(var);
                     self.half(own(args[1])?);
                 }
+            }
+            // The seller's shop (MG-12): `pokemart list`, the list's address.
+            "pokemart" => {
+                want(1)?;
+                self.op(cmd)?;
+                let a = self.label(args[0])?;
+                self.word(a);
             }
             "playfanfare" | "delay" => {
                 want(1)?;
@@ -531,6 +555,13 @@ pub fn assemble(data: &Scripts) -> Result<Built, String> {
         built.bytes.push(0);
         built.texts.insert(at, format!("{}$", t.line));
     }
+    // The stone seller's list (MG-12): .2byte item numbers ending with ITEM_NONE, as FireRed's marts are, at a label of its own.
+    let at = start + built.bytes.len() as u32;
+    claim(&mut built, STONE_SELLER_MART, at)?;
+    for (_, number) in stones_on_sale() {
+        built.bytes.extend(number.to_le_bytes());
+    }
+    built.bytes.extend(0u16.to_le_bytes());
     // The scripts: sizes first, so that a script may name one that follows.
     let size_of = |script: &Script, own: &HashMap<String, u32>, sizing: bool| -> Result<(Vec<u8>, Vec<String>), String> {
         let mut asm = Asm { data, own, sizing, bytes: Vec::new(), ops: Vec::new() };
@@ -762,7 +793,7 @@ mod tests {
     fn every_own_person_stands_where_it_blocks_nothing() {
         let (world, actors, scripts) = (world(), crate::actors::Data::source(), Scripts::source());
         let mut local_ids = HashSet::new();
-        for p in &file().people {
+        for p in file().people.iter().filter(|p| p.built) {
             let map = world.map(&p.map);
             assert!(local_ids.insert((p.map.clone(), p.local_id)), "{}: a local id twice", p.id);
             assert!(scripts.labels.contains_key(&p.script), "{}: script {} is not in the archive", p.id, p.script);
@@ -1194,5 +1225,52 @@ mod tests {
         // All three given: nothing more, however many kinds.
         catch(&mut state, 250);
         assert_eq!(johto_starters_open(&state), 0);
+    }
+
+    /// MG-12 through the real path: the Indigo Plateau's seller is there only once the League is won and under the MEGA EVOLUTION rule; his script
+    /// says his line, opens the shop on the list its `pokemart` command names (the archive's own list, found by the shop as it finds FireRed's),
+    /// and that list is the nine stones nobody gives (not the first partners' four, not MEWTWO's two, not the KEY STONE), each priced.
+    #[test]
+    fn the_indigo_plateau_seller_sells_the_stones_nobody_gives() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let shops = crate::shops::Shops::load(Path::new("data/shops.json")).unwrap();
+        let seller = person("INDIGO_STONE_SELLER");
+        assert!(!seller.built && seller.not_built.is_some(), "his map is not in the game yet");
+        let there = |rules: Rules, cleared: bool| {
+            let mut state = State::new(&core, 1, 2);
+            state.rules = Some(rules);
+            if cleared {
+                state.events.flag_set(term("FLAG_SYS_GAME_CLEAR").unwrap().0 as u16);
+            }
+            conditions(seller).unwrap().iter().all(|c| c.holds(&state))
+        };
+        assert_eq!([there(Rules::modern(), true), there(Rules::modern(), false), there(Rules::firered(), true)], [true, false, false]);
+        // His script, as the field runs it.
+        let mut state = State::new(&core, 1, 2);
+        let mut vm = Vm::start(&field, &seller.script).unwrap();
+        let (mut shown, mut mart) = (Vec::new(), None);
+        for _ in 0..64 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::End => break,
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Pokemart(a)) => mart = Some(a),
+                _ => {}
+            }
+        }
+        assert_eq!(shown, [field.labels["OwnScene_Text_StoneSellerHello"], field.labels["OwnScene_Text_StoneSellerBye"]]);
+        let label = shops.mart_at(&field, mart.expect("the shop opens")).expect("on a list of the archive");
+        assert_eq!(label, STONE_SELLER_MART);
+        let stock = shops.stock(label, &core).unwrap();
+        let bought: Vec<String> = stock.iter().map(|i| crate::shops::item_name(&core, *i)).collect();
+        assert_eq!(stock.len(), 9, "{bought:?}");
+        assert!(stock.iter().all(|i| crate::shops::price(&core, *i) == crate::mega::STONE_PRICE && core.pocket(*i) == Some(0)), "{bought:?}");
+        assert!(!stock.contains(&core.ids[crate::mega::KEY_STONE]));
+        for form in ["venusaur_mega", "charizard_mega_x", "charizard_mega_y", "blastoise_mega", "mewtwo_mega_x", "mewtwo_mega_y"] {
+            assert!(!stock.contains(&core.ids[&crate::mega::form_named(form).unwrap().stone]), "{form} is not for sale");
+        }
+        // The list in the archive is the stock, ending with ITEM_NONE.
+        let at = field.labels[label] as usize;
+        let words: Vec<u16> = field.bytes[at..at + 2 * (stock.len() + 1)].chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        assert_eq!((&words[..9], words[9]), (&stock[..], 0));
     }
 }
