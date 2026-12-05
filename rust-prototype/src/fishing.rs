@@ -246,12 +246,13 @@ pub fn has_group(table: &FishingGroup, rod: Rod) -> bool {
 /// (Random() % 100 against the rod's running totals), and the level by ChooseWildMonLevel. None where the table has no group
 /// for the rod.
 pub fn catch_of(table: &FishingGroup, rod: Rod, random: &mut dyn FnMut() -> u16) -> Option<(String, u8)> {
-    catch_with(table, rod, None, random)
+    catch_with(table, rod, None, false, random)
 }
 
 /// `catch_of` with the map's Hoenn visitors for the rod (visitors.rs, SV-11): one draw in five (one in twenty for a lone rare kind) is a
-/// visitor's, at the level of the slot the draw fell on. With none the draws are FireRed's exactly.
-pub fn catch_with(table: &FishingGroup, rod: Rod, visitors: Option<&'static [crate::visitors::Kind]>, random: &mut dyn FnMut() -> u16) -> Option<(String, u8)> {
+/// visitor's, at the level of the slot the draw fell on. With none the draws are FireRed's exactly. `both` is PX-1's shared table (both versions'
+/// Pokemon, `Rules::beyond_kanto`): a slot that holds another kind in LeafGreen draws either, half each, at that kind's own levels.
+pub fn catch_with(table: &FishingGroup, rod: Rod, visitors: Option<&'static [crate::visitors::Kind]>, both: bool, random: &mut dyn FnMut() -> u16) -> Option<(String, u8)> {
     if !has_group(table, rod) {
         return None;
     }
@@ -267,11 +268,11 @@ pub fn catch_with(table: &FishingGroup, rod: Rod, visitors: Option<&'static [cra
         }
     }
     let slot = &table.slots[pick];
-    let level = choose_level(slot, &mut || u32::from(random()));
+    let (species, level) = slot.draw(both, &mut || u32::from(random()));
     let visit = visitors.filter(|kinds| !kinds.is_empty()).and_then(|kinds| {
         (u32::from(random()) % crate::visitors::one_in(kinds) == 0).then(|| crate::visitors::pick(kinds, || u32::from(random())))
     });
-    Some((visit.map_or_else(|| slot.species.clone(), str::to_string), level))
+    Some((visit.map_or(species, str::to_string), level))
 }
 
 #[cfg(test)]
