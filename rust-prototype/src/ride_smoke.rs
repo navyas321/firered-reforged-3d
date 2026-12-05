@@ -399,7 +399,7 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     field: Res<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
-    (team, bag, menu, scenes): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Query<(&super::presentation::LetsGoScene, Option<&super::scenery_fit::Fitted>)>),
+    (team, bag, menu, scenes): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Query<(&super::presentation::LetsGoScene, Option<&super::scenery_fit::Fitted>, &Visibility)>),
     mut exit: MessageWriter<AppExit>,
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
@@ -1008,8 +1008,10 @@ pub(super) fn drive(
             // Every scene of the map is fitted (a map with none, indoors, is not waited for past a moment).
             // One rule for every place: the scenes of THIS map (not the map he came from) are all there and fitted, for 30 frames;
             // a map with none, indoors, is waited for 240 frames. At 1800 frames the place failed to load and the run says so.
-            let mine: Vec<bool> = scenes.iter().filter(|(sc, _)| sc.0 == s.game.map).map(|(_, fitted)| fitted.is_some()).collect();
-            let ready = (!mine.is_empty() && mine.iter().all(|f| *f) && sm.t >= 30) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
+            let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
+            // The rebuild shows a map's scenes (they are made hidden): none shown yet is a place not yet drawn.
+            let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
+            let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
             if ready {
                 sm.next();
             } else if sm.t > 1800 {
