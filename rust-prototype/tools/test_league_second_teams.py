@@ -18,8 +18,8 @@ def main():
     # The Mega list (ROAD 0.24.0: one Mega each, the first team's): a row for each second team but LANCE's (738, his three-form draw), the form of
     # its trainer's first team (410 to 412 and 438 to 440).
     rows = dict(re.findall(r'Row \{ trainer: (\d+), form: "(\w+)"', RS.split('pub const TEAMS', 1)[1].split('];', 1)[0]))
-    for second, first in ((735, 410), (736, 411), (737, 412), (739, 438), (740, 439), (741, 440)):
-        assert rows.get(str(second)) == rows.get(str(first)) and rows.get(str(first)), (second, rows.get(str(second)), rows.get(str(first)))
+    for later, first in ((735, 410), (736, 411), (737, 412), (739, 438), (740, 439), (741, 440)):
+        assert rows.get(str(later)) == rows.get(str(first)) and rows.get(str(first)), (later, rows.get(str(later)), rows.get(str(first)))
     assert '738' not in rows and 'is_lance' in RS, "LANCE's second team draws like his first"
     if not (REF / 'include' / 'constants' / 'opponents.h').exists():
         print('reference/pokefirered absent: shape checks only')
