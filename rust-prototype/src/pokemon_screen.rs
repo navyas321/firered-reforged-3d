@@ -23,8 +23,6 @@ pub(super) struct Shown {
     pub help: String,
     /// The prompt bar: glyph and action.
     pub prompts: Vec<(String, String)>,
-    /// "1 in the PC", from 1 up (D-40: a new player isn't told about a PC they don't have yet).
-    pub pc: Option<String>,
     /// SKILLS under the JUDGE (JE-1): each stat's label and the word its IV gets; empty while the numbers show.
     pub judge: Vec<(String, String)>,
     /// SKILLS' EV chart (JE-3, Modern only): each spoke's label, its EVs and whether it is at its limit; empty under FireRed original.
@@ -243,8 +241,8 @@ fn pair_row(p: &mut ChildSpawnerCommands, kit: &Kit, label: String, value: Strin
 
 /// INFO's row: the label in a column of its own width and its value right beside it, so a fact reads as one line
 /// (the value used to sit at the far end of the panel, a whole panel away from its label).
-fn info_row(p: &mut ChildSpawnerCommands, kit: &Kit, label: String, value: String) {
-    p.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::PANEL_PAD), ..default() }).with_children(|r| {
+fn info_row(p: &mut ChildSpawnerCommands, kit: &Kit, label: String, value: String, width: Val) {
+    p.spawn(Node { width, align_items: AlignItems::Center, column_gap: px(t::PANEL_PAD), ..default() }).with_children(|r| {
         r.spawn((Node { width: px(t::INFO_LABEL_W), flex_shrink: 0., ..default() }, kit.text(t::BODY, label, t::INK_SOFT)));
         r.spawn(kit.text(t::ROW_NAME, value, t::INK));
     });
@@ -369,6 +367,20 @@ fn compare_column(p: &mut ChildSpawnerCommands, kit: &Kit, head: &str, facts: Op
     });
 }
 
+/// The word a party card shows beside the name (GetMonAilment: FNT, a status, else PKRS): the badge the battle's boxes draw, by the
+/// one part (`ui_parts::status_badge`).
+fn card_status(p: &Pokemon) -> Option<&'static str> {
+    firered_native_prototype::pokerus::ailment(p.hp, p.status, p.pokerus)
+}
+
+/// The big disc's size on a mode's page: the smaller one where many rows stand under it.
+fn disc_size(mode: &Mode) -> f32 {
+    match mode {
+        Mode::Summary(0) | Mode::Summary(2) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::ForgetAsk(..) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Teach(..) => t::COMPACT_DISC,
+        _ => t::BIG_DISC,
+    }
+}
+
 /// The highlighted move on the MOVES page and its menus: the Summary's own cursor, or the one FORGET A MOVE is on.
 fn highlighted(team: &Team, known: usize) -> usize {
     match team.mode {
@@ -391,7 +403,7 @@ fn tab_keys(pad_ui: bool, lb: &str, rb: &str) -> String {
 }
 
 /// The prompt bar for the mode and the device in use (D-47, D-50: no keyboard key with controller prompts).
-fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules, judge_ready: bool) -> Vec<(String, String)> {
+fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules, judge_ready: bool, can_nickname: bool) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let (a, b, _x, lb, rb) = if pad_ui {
         (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::West), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
@@ -425,8 +437,17 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::RememberForget(..) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::Actions(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::List if team.picked.is_some() => vec![p(a, "MOVE HERE"), p(b, "PUT BACK")],
-        Mode::List if rules.boxes_from_menu => vec![p(a, "OK"), p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"), p(b, "BACK")],
-        Mode::List => vec![p(a, "OK"), p(b, "BACK")],
+        Mode::List => {
+            let mut bar = vec![p(a, "OK")];
+            if rules.boxes_from_menu {
+                bar.push(p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"));
+            }
+            if can_nickname && !team.order {
+                bar.push(p(if pad_ui { pad.name(Gb::RightTrigger2) } else { "F" }, "NICKNAME"));
+            }
+            bar.push(p(b, "BACK"));
+            bar
+        }
     }
 }
 
@@ -596,8 +617,7 @@ pub(super) fn draw(
             .collect(),
         panel: panel_lines(&team, data, m, session.state.player_name()),
         help: team.note.clone().unwrap_or_else(|| help(&team, data, party)),
-        prompts: prompts(&team, pad_ui, &pad, rules, judge_ready),
-        pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),
+        prompts: prompts(&team, pad_ui, &pad, rules, judge_ready, !m.is_egg),
         judge: if on_skills && team.judge && judge_ready {
             firered_native_prototype::judge::STAT_LABELS.iter().zip(firered_native_prototype::judge::words(m.ivs)).map(|(label, word)| (label.to_string(), word.to_string())).collect()
         } else {
@@ -632,7 +652,7 @@ pub(super) fn draw(
                 max_hp: p.stats[0],
                 gender: start_menu::gender(data, p),
                 // GetMonAilment (party_menu.c 1755-1768): FNT, a status, else PKRS (JE-6).
-                status: firered_native_prototype::pokerus::ailment(p.hp, p.status, p.pokerus),
+                status: card_status(p),
                 portrait: Some(portraits.picture(i)),
                 // A move tutor's chooser marks each card ABLE or NOT ABLE (party_menu.c, CanLearnTutorMove), as FireRed's boxes do.
                 tag: match team.tutor {
@@ -674,8 +694,6 @@ pub(super) fn draw(
                 if let (Mode::Summary(page), false) = (&team.mode, m.is_egg) {
                     let (lb, rb) = if pad_ui { (pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { ("Q", "E") };
                     parts::tabs(r, &kit, accent, &PAGES, *page, lb, rb);
-                } else if let Some(pc) = &shown.pc {
-                    r.spawn(kit.text(t::CHIP, pc.clone(), kit_on_header(accent)));
                 }
             });
             root.spawn(Node {
@@ -788,7 +806,7 @@ pub(super) fn draw(
                             return;
                         }
                         p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
-                            parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
+                            parts::big_disc_sized(top, &kit, Some(portraits.picture(team.cursor)), disc_size(&team.mode));
                             top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| identity(id));
                         });
                         // The lower half: moves and actions, or a Summary page.
@@ -884,9 +902,12 @@ pub(super) fn draw(
                                 }
                                 // INFO (BL-3025 point 1): each fact as a label and its value, one per row.
                                 Mode::Summary(0) => {
-                                    for (label, value) in info_pairs(data, m, session.state.player_name(), rules.wild_size()) {
-                                        info_row(low, &kit, label, value);
-                                    }
+                                    // KIND, the longest value, has a row to itself; the rest stand two to a row, so the page is five rows, not eight.
+                                    low.spawn(Node { width: percent(100.), flex_wrap: FlexWrap::Wrap, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|grid| {
+                                        for (i, (label, value)) in info_pairs(data, m, session.state.player_name(), rules.wild_size()).into_iter().enumerate() {
+                                            info_row(grid, &kit, label, value, if i == 0 { percent(100.) } else { percent(50.) });
+                                        }
+                                    });
                                 }
                                 // SKILLS (BL-3025 point 1): HP and the five stats, then experience, as label and number
                                 // pairs in two even columns; the ability under them.
@@ -952,6 +973,102 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NICKNAME has its own button (RT, F on the keyboard) on the list, named in the bar for the device in use, and the bar names it only
+    /// for a Pokemon that is not an egg; the button's key is the one the team screen reads.
+    #[test]
+    fn the_lists_bar_names_nicknames_own_button() {
+        use bevy::input::gamepad::GamepadButton as Gb;
+        let team = Team::default();
+        let pad = super::super::gamepad::Pad::default();
+        let rules = firered_native_prototype::core::Rules::modern();
+        let nick = |pad_ui: bool, can: bool| prompts(&team, pad_ui, &pad, rules, false, can).into_iter().find(|(_, w)| w == "NICKNAME");
+        assert_eq!(nick(true, true), Some((pad.name(Gb::RightTrigger2).to_string(), "NICKNAME".to_string())));
+        assert_eq!(nick(false, true).map(|(k, _)| k), Some("F".to_string()));
+        assert_eq!(super::super::team_screen::NICKNAME_KEY, KeyCode::KeyF);
+        assert_eq!(nick(true, false), None, "an egg cannot be named");
+    }
+
+    /// The owner's 0.17.0 photos (INFO's WEIGHT on the card's edge, MOVES' last row into the description): on each summary page the
+    /// content (the panel's padding, the disc over its rows, the rows) is no taller than the card, at the window sizes the game lays out
+    /// (the UI scale makes 1280x720 and 1920x1080 one layout, 1280x800 and 1920x1200 another), and INFO's widest value fits its half row.
+    #[test]
+    fn every_summary_pages_content_fits_its_card() {
+        use super::super::display::ui_scale;
+        let line = |ty: t::Type| ty.size * t::DIALOGUE_LINE;
+        let row = line(t::BODY).max(line(t::ROW_NAME));
+        let rows = |n: f32, gap: f32| n * row + (n - 1.) * gap;
+        let info_rows = 1. + (8f32 - 1.) / 2.;
+        let info = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(0)) + t::PANEL_ROW_GAP + rows(info_rows.ceil(), t::CARD_ROW_GAP);
+        // SKILLS: the disc over its stat rows (eight, two apart), whole in one column.
+        let skills = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(1)) + t::SKILLS_DISC_GAP + rows(8., t::SKILLS_STAT_GAP);
+        // MOVES: four rows (the chip, or the name, and the row's padding), then POWER and ACCURACY and up to three lines of FireRed's line.
+        let move_row = t::TYPE_CHIP_H.max(line(t::ROW_NAME)) + 2. * t::MOVE_ROW_PAD.1;
+        let moves = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(2)) + t::PANEL_ROW_GAP + 4. * move_row + 3. * t::CARD_ROW_GAP + t::CARD_ROW_GAP + line(t::ROW_NAME) + t::CARD_ROW_GAP + 3. * line(t::BODY_SMALL);
+        for (w, h) in [(1280., 720.), (1280., 800.), (1920., 1080.), (1920., 1200.)] {
+            let logical_h = h / ui_scale(w, h);
+            let card = logical_h - t::HEADER_H - t::SCREEN_TOP_GAP - t::SCREEN_BOTTOM_GAP;
+            for (page, content) in [("INFO", info), ("SKILLS", skills), ("MOVES", moves)] {
+                assert!(content <= card, "{w}x{h}: {page} is {content} tall in a card {card} tall");
+            }
+        }
+        // INFO's half row: the label, the gap and the widest value, in the game's fonts, inside half the panel's width.
+        let faces: Vec<ttf_parser::Face> = [t::POPPINS_MEDIUM, t::POPPINS_BOLD].iter().map(|f| ttf_parser::Face::parse(f, 0).unwrap()).collect();
+        let width = |text: &str, size: f32| -> f32 {
+            faces.iter().map(|face| text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / f32::from(face.units_per_em()) * size).fold(0., f32::max)
+        };
+        let half = (1280. - 2. * t::MARGIN - t::CARD_W - t::SCREEN_COLUMN_GAP - 2. * t::PANEL_PAD) / 2.;
+        let data = Data::source();
+        let widest_ball = (1..=100u16).map(|i| firered_native_prototype::held_items::item_name(&data, i)).max_by(|a, b| width(a, t::ROW_NAME.size).total_cmp(&width(b, t::ROW_NAME.size))).unwrap_or_default();
+        for value in [widest_ball.as_str(), "WWWWWWWWWW", "99999", "MODEST", "13'09\" XL", "9999.9 lbs."] {
+            let need = t::INFO_LABEL_W + t::PANEL_PAD + width(value, t::ROW_NAME.size);
+            assert!(need <= half, "{value:?} needs {need} of the half row's {half}");
+        }
+    }
+
+    /// The owner's 0.17.0 photo: FIRST + FOLLOWING ran past the card. Every pill a card can carry, with the longest name, a gender sign, a status
+    /// badge and a three-digit level, fits the card's text column, in the game's fonts.
+    #[test]
+    fn every_pill_a_card_can_carry_fits_the_card() {
+        let faces: Vec<ttf_parser::Face> = [t::POPPINS_MEDIUM, t::POPPINS_BOLD].iter().map(|f| ttf_parser::Face::parse(f, 0).unwrap()).collect();
+        let width = |text: &str, size: f32| -> f32 {
+            faces.iter().map(|face| text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / f32::from(face.units_per_em()) * size).fold(0., f32::max)
+        };
+        let data = Data::source();
+        let longest = data.ids.iter().filter(|(k, _)| k.starts_with("SPECIES_")).map(|(_, id)| super::team_screen::species_name(&data, *id)).filter(|n| !n.contains(' ') || n.len() <= 10).max_by(|a, b| width(a, t::CARD_NAME.size).total_cmp(&width(b, t::CARD_NAME.size))).unwrap_or_default();
+        let column = t::CARD_W - t::PAD_DISC - t::PAD_END - t::CARD_DISC - t::CARD_GAP;
+        let level = width("Lv", t::LEVEL_LABEL.size) + t::LEVEL_GAP + width("100", t::LEVEL.size);
+        let badge = t::CARD_BADGE_H * t::BADGE_ASPECT;
+        const MIN_BAR: f32 = 80.;
+        for tag in ["ABLE", "NOT ABLE", "FIRST", "FOLLOWING", "FIRST + FOLLOWING"] {
+            let chip = width(tag, t::SMALL_CHIP.size) + 2. * t::SMALL_CHIP_PAD;
+            // The name row: the name, the sign, the status and the level. The HP row: the tag, the bar (at least this wide) and the numbers.
+            let name_row = width(&longest, t::CARD_NAME.size) + 2. * t::CHIP_GAP + t::SMALL_CHIP_H + badge + t::CHIP_GAP + level;
+            let hp_row = chip + 2. * t::CHIP_GAP + MIN_BAR + t::HP_NUMBERS_W;
+            assert!(name_row <= column, "the name row needs {name_row} of the card's {column} ({longest:?})");
+            assert!(hp_row <= column, "{tag:?}: the HP row needs {hp_row} of the card's {column}");
+        }
+    }
+
+    /// The owner's 0.17.0 photo: a poisoned CHARMELEON's row showed no status. A poisoned party member's card, built as the screen builds
+    /// it (`card_status`), draws the PSN badge, and a healthy one draws none.
+    #[test]
+    fn a_poisoned_party_members_row_draws_the_psn_badge() {
+        let data = Data::source();
+        let mut rng = firered_native_prototype::core::Rng { state: 1, calls: 0 };
+        let mut mon = Pokemon::create(&data, &mut rng, data.ids["SPECIES_CHARMELEON"], 19, 31, Some(0), firered_native_prototype::core::OtId::Player, 1).unwrap();
+        let (fonts, icons) = (Fonts { bold: Handle::default(), medium: Handle::default() }, Icons::default());
+        let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
+        for (status, want) in [(1u32 << 3, true), (0, false)] {
+            mon.status = status;
+            let info = CardInfo { name: "CHARMELEON".into(), level: mon.level, hp: mon.hp, max_hp: mon.stats[0], gender: None, status: card_status(&mon), portrait: None, tag: None, held: firered_native_prototype::held_items::Mark::None };
+            let mut world = World::new();
+            world.commands().spawn(Node::default()).with_children(|b| parts::card(b, &kit, &info, CardState::Normal, Accent::Flame));
+            world.flush();
+            let words: Vec<String> = world.query::<&Text>().iter(&world).map(|t| t.0.clone()).collect();
+            assert_eq!(words.iter().any(|w| w == "PSN"), want, "status {status:#x}: {words:?}");
+        }
+    }
 
     /// E-2b point 2 (D-360): the Summary and the moves screen show the rules' own numbers: a kind's types, a move's
     /// type, power, accuracy and class, from the data the save's MODERN BATTLES row chose (core::Data::use_modern_numbers,
