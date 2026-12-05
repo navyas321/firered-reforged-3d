@@ -447,7 +447,6 @@
    "face": true,
    "type": "PSYCHIC",
    "legend": [
-    "LATIAS",
     "LATIOS"
    ]
   },
@@ -481,8 +480,7 @@
    "face": true,
    "type": "PSYCHIC",
    "legend": [
-    "LATIAS",
-    "LATIOS"
+    "LATIAS"
    ]
   },
   "MOVE_OUTRAGE": {
