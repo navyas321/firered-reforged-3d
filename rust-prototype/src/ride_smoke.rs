@@ -28,6 +28,8 @@ enum Step {
     Place(&'static str, i32, i32, Cell),
     /// 0.18.0 (`FR3D_RIDE_SMOKE=look45`): he stands on this map at this cell (the place was built and entered).
     Stands(&'static str, i32, i32),
+    /// FLASH used (FLAG_SYS_FLASH_ACTIVE): Rock Tunnel is lit, so its walls can be seen.
+    FlashOn,
     Check(&'static str),
     /// The card's menu to the Pokemon in this slot: ENTER, POKéMON, down, A (the cards), A (its list).
     OpenCard(usize),
@@ -265,13 +267,13 @@ fn look45_script() -> Vec<Step> {
         ("pokemon_tower_1f", 12, 10, "ride-look45-05-pokemon-tower"),
         ("rocket_hideout_b1f", 14, 17, "ride-look45-06-hideout"),
         ("fuchsia", 24, 20, "ride-look45-07-fuchsia"),
-        ("route16", 24, 13, "ride-look45-08-cycling-road-16"),
+        ("route16", 12, 13, "ride-look45-08-cycling-road-16"),
         ("route17", 12, 80, "ride-look45-09-cycling-road-17"),
         ("route18", 30, 10, "ride-look45-10-cycling-road-18"),
         ("route8", 36, 10, "ride-look45-11-route-8"),
         ("safari_zone_center", 25, 19, "ride-look45-12-safari-zone"),
     ];
-    let mut v = vec![Step::Wait(40)];
+    let mut v = vec![Step::Wait(40), Step::FlashOn];
     for (map, x, y, name) in PLACES {
         v.extend([Step::Place(map, x, y, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
     }
@@ -654,6 +656,10 @@ pub(super) fn drive(
         }
         Step::Place(map, x, y, facing) => {
             s.place(map, Cell(x, y), Some(facing));
+            sm.next();
+        }
+        Step::FlashOn => {
+            session.state.events.flag_set(firered_native_prototype::flash::FLAG_SYS_FLASH_ACTIVE);
             sm.next();
         }
         Step::Stands(map, x, y) => {
