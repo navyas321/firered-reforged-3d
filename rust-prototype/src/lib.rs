@@ -21,6 +21,7 @@ pub mod engine_items;
 mod engine_sweep;
 pub mod controls_guide;
 pub mod core;
+pub mod daynight;
 pub mod encounter;
 pub mod field;
 pub mod field_move;
