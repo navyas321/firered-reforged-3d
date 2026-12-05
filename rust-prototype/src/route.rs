@@ -4,7 +4,7 @@
 //! from the south, people stand in the way), the same `World::destination` across map edges, and the same arrival
 //! on a warp tile (`Game::arrive`: the warp's map and cell, a door's threshold cleared). Nothing here moves the player:
 //! the caller presses the first direction and asks again, so people who walk are met as they stand.
-use crate::{Cell, Collision, EAST, MB_STOP_SPINNING, NORTH, SOUTH, WEST, World, collision, spin_direction};
+use crate::{Cell, Collision, EAST, MB_STOP_SPINNING, NORTH, SOUTH, WEST, World, collision, spin_direction, surfable_behavior};
 use std::collections::{HashMap, VecDeque};
 
 /// Where a step can start: the map, the cell and the elevation the player stands at.
@@ -31,6 +31,25 @@ pub fn step(world: &World, at: &At, d: Cell) -> Option<At> {
         return None;
     }
     Some(spin(world, arrive(world, map, to, at.elevation), d))
+}
+
+/// `step` for a player who has SURF (0.19.0, the sea routes): the jump from land onto the water the Pokemon carries him on, and from the
+/// water onto land (surf.rs `start_surf` and `stop_surfing`), are steps too: each is the elevation collision between a surfable cell and
+/// a cell that is not (the land is height 3, the water 1). Anything else is `step`'s.
+pub fn step_surfing(world: &World, at: &At, d: Cell) -> Option<At> {
+    if let Some(next) = step(world, at, d) {
+        return Some(next);
+    }
+    if collision(world, &at.map, at.cell, at.elevation, d) != Collision::Elevation {
+        return None;
+    }
+    let (map, to) = world.destination(&at.map, at.cell.offset(d))?;
+    let (here, there) = (surfable_behavior(world.map(&at.map).behavior(at.cell)), surfable_behavior(world.map(&map).behavior(to)));
+    if here == there || world.map(&map).warps.iter().any(|w| w.at == to) {
+        return None;
+    }
+    let e = world.map(&map).elevation(to);
+    Some(At { map, cell: to, elevation: if e != 0 && e != 15 { e } else { at.elevation } })
 }
 
 /// The spinner floor (the Rocket Hideout's B2F and B3F): a step that ends on a spinner tile carries the player on the way the tile
@@ -167,6 +186,15 @@ pub fn blocking_items(world: &World, from: &At) -> Vec<(String, String)> {
 /// The directions from `from` to `map` (to `cell` on it, or anywhere on it when None), shortest in steps; None
 /// when there is no way. An empty list: already there.
 pub fn route(world: &World, from: &At, map: &str, cell: Option<Cell>) -> Option<Vec<Cell>> {
+    route_by(world, from, map, cell, &step)
+}
+
+/// `route` for a player who has SURF: the water is a way (`step_surfing`).
+pub fn route_surfing(world: &World, from: &At, map: &str, cell: Option<Cell>) -> Option<Vec<Cell>> {
+    route_by(world, from, map, cell, &step_surfing)
+}
+
+fn route_by(world: &World, from: &At, map: &str, cell: Option<Cell>, step: &dyn Fn(&World, &At, Cell) -> Option<At>) -> Option<Vec<Cell>> {
     let there = |a: &At| a.map == map && cell.map_or(true, |c| c == a.cell);
     if there(from) {
         return Some(vec![]);
@@ -277,5 +305,15 @@ mod tests {
         }
         assert_eq!(at.map, "rocket_hideout_b4f");
         assert!(slid, "the way goes over a spinner tile that carries the player more than one cell");
+    }
+    /// 0.19.0: with SURF the sea is a way: from Pallet Town's shore a way to Cinnabar Island exists over Route 21, and none without it.
+    #[test]
+    fn with_surf_the_sea_is_a_way_from_pallet_town_to_cinnabar() {
+        let w = world();
+        let door = w.map("pallet").warps[0].at;
+        let start = At { map: "pallet".into(), cell: door, elevation: w.map("pallet").elevation(door) };
+        let by_land = route(&w, &start, "cinnabar_island", None);
+        let by_sea = route_surfing(&w, &start, "cinnabar_island", None).expect("Route 21 joins Pallet Town to Cinnabar Island by sea");
+        assert!(by_land.is_none() && !by_sea.is_empty(), "the sea is the only way, and it is a way only with SURF");
     }
 }

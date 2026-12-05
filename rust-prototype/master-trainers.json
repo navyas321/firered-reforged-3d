@@ -1,0 +1,2971 @@
+{
+ "_about": "0.25.0 MT-3: Let's Go's Master Trainers as numbers and constants (tools/letsgo/import_letsgo_masters.py reads them from the RomFS: the kind, the class, the level, the moves; no names, no text). One Pokemon each, no held item. `map` is this game's world id, `at` the cell (tools/place_masters.py), `pending` a map stretch 8 brings.",
+ "battlers": [
+  {
+   "kind": 1,
+   "species": "SPECIES_BULBASAUR",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 65,
+   "moves": [
+    "MOVE_SLUDGE_BOMB",
+    "MOVE_TAKE_DOWN",
+    "MOVE_GROWTH"
+   ],
+   "place": "R4",
+   "map": "route4",
+   "pending": false,
+   "at": [
+    21,
+    11
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 2,
+   "species": "SPECIES_IVYSAUR",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 70,
+   "moves": [
+    "MOVE_SLUDGE_BOMB",
+    "MOVE_DOUBLE_EDGE",
+    "MOVE_GROWTH"
+   ],
+   "place": "R14",
+   "map": "route14",
+   "pending": false,
+   "at": [
+    11,
+    30
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 3,
+   "species": "SPECIES_VENUSAUR",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 75,
+   "moves": [
+    "MOVE_SLUDGE_BOMB",
+    "MOVE_OUTRAGE",
+    "MOVE_GROWTH"
+   ],
+   "place": "R23",
+   "map": "route23",
+   "pending": true,
+   "at": null,
+   "facing": "south"
+  },
+  {
+   "kind": 4,
+   "species": "SPECIES_CHARMANDER",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 65,
+   "moves": [
+    "MOVE_SLASH",
+    "MOVE_SEISMIC_TOSS",
+    "MOVE_SMOKESCREEN"
+   ],
+   "place": "CondoR",
+   "map": "celadon_condo_roof",
+   "pending": false,
+   "at": [
+    6,
+    11
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 5,
+   "species": "SPECIES_CHARMELEON",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 70,
+   "moves": [
+    "MOVE_OUTRAGE",
+    "MOVE_DIG",
+    "MOVE_SMOKESCREEN"
+   ],
+   "place": "R10",
+   "map": "route10",
+   "pending": false,
+   "at": [
+    11,
+    41
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 6,
+   "species": "SPECIES_CHARIZARD",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_DRAGON_PULSE",
+    "MOVE_THUNDER_PUNCH",
+    "MOVE_PROTECT"
+   ],
+   "place": "R23",
+   "map": "route23",
+   "pending": true,
+   "at": null,
+   "facing": "south"
+  },
+  {
+   "kind": 7,
+   "species": "SPECIES_SQUIRTLE",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 65,
+   "moves": [
+    "MOVE_HEADBUTT",
+    "MOVE_BITE",
+    "MOVE_WITHDRAW"
+   ],
+   "place": "R12",
+   "map": "route12",
+   "pending": false,
+   "at": [
+    12,
+    59
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 8,
+   "species": "SPECIES_WARTORTLE",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 70,
+   "moves": [
+    "MOVE_HEADBUTT",
+    "MOVE_ROCK_SLIDE",
+    "MOVE_SKULL_BASH"
+   ],
+   "place": "R20",
+   "map": "route20",
+   "pending": false,
+   "at": [
+    60,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 9,
+   "species": "SPECIES_BLASTOISE",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 80,
+   "moves": [
+    "MOVE_FAKE_OUT",
+    "MOVE_ROCK_SLIDE",
+    "MOVE_DARK_PULSE",
+    "MOVE_SUBSTITUTE"
+   ],
+   "place": "R20",
+   "map": "route20",
+   "pending": false,
+   "at": [
+    57,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 10,
+   "species": "SPECIES_CATERPIE",
+   "class": "BUG CATCHER",
+   "pic": "TRAINER_PIC_BUG_CATCHER",
+   "level": 65,
+   "moves": [
+    "MOVE_TACKLE",
+    "MOVE_STRING_SHOT"
+   ],
+   "place": "R18",
+   "map": "route18",
+   "pending": false,
+   "at": [
+    30,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 11,
+   "species": "SPECIES_METAPOD",
+   "class": "BUG CATCHER",
+   "pic": "TRAINER_PIC_BUG_CATCHER",
+   "level": 65,
+   "moves": [
+    "MOVE_TACKLE",
+    "MOVE_STRING_SHOT",
+    "MOVE_HARDEN"
+   ],
+   "place": "R11",
+   "map": "route11",
+   "pending": false,
+   "at": [
+    37,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 12,
+   "species": "SPECIES_BUTTERFREE",
+   "class": "BUG CATCHER",
+   "pic": "TRAINER_PIC_BUG_CATCHER",
+   "level": 75,
+   "moves": [
+    "MOVE_QUIVER_DANCE",
+    "MOVE_SLEEP_POWDER",
+    "MOVE_AIR_SLASH"
+   ],
+   "place": "R2",
+   "map": "route2",
+   "pending": false,
+   "at": [
+    16,
+    48
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 13,
+   "species": "SPECIES_WEEDLE",
+   "class": "BUG CATCHER",
+   "pic": "TRAINER_PIC_BUG_CATCHER",
+   "level": 65,
+   "moves": [
+    "MOVE_POISON_STING",
+    "MOVE_STRING_SHOT"
+   ],
+   "place": "VForest",
+   "map": "viridian_forest",
+   "pending": false,
+   "at": [
+    23,
+    34
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 14,
+   "species": "SPECIES_KAKUNA",
+   "class": "BUG CATCHER",
+   "pic": "TRAINER_PIC_BUG_CATCHER",
+   "level": 65,
+   "moves": [
+    "MOVE_POISON_STING",
+    "MOVE_STRING_SHOT",
+    "MOVE_HARDEN"
+   ],
+   "place": "R13",
+   "map": "route13",
+   "pending": false,
+   "at": [
+    36,
+    11
+   ],
+   "facing": "west"
+  },
+  {
+   "kind": 15,
+   "species": "SPECIES_BEEDRILL",
+   "class": "BUG CATCHER",
+   "pic": "TRAINER_PIC_BUG_CATCHER",
+   "level": 75,
+   "moves": [
+    "MOVE_OUTRAGE",
+    "MOVE_DRILL_RUN",
+    "MOVE_AGILITY"
+   ],
+   "place": "R8",
+   "map": "route8",
+   "pending": false,
+   "at": [
+    36,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 16,
+   "species": "SPECIES_PIDGEY",
+   "class": "BIRD KEEPER",
+   "pic": "TRAINER_PIC_BIRD_KEEPER",
+   "level": 65,
+   "moves": [
+    "MOVE_FLY",
+    "MOVE_TOXIC",
+    "MOVE_PROTECT",
+    "MOVE_ROOST"
+   ],
+   "place": "R2",
+   "map": "route2",
+   "pending": false,
+   "at": [
+    12,
+    53
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 17,
+   "species": "SPECIES_PIDGEOTTO",
+   "class": "BIRD KEEPER",
+   "pic": "TRAINER_PIC_BIRD_KEEPER",
+   "level": 70,
+   "moves": [
+    "MOVE_AIR_SLASH",
+    "MOVE_HEADBUTT",
+    "MOVE_AGILITY"
+   ],
+   "place": "R16",
+   "map": "route16",
+   "pending": false,
+   "at": [
+    20,
+    9
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 18,
+   "species": "SPECIES_PIDGEOT",
+   "class": "BIRD KEEPER",
+   "pic": "TRAINER_PIC_BIRD_KEEPER",
+   "level": 75,
+   "moves": [
+    "MOVE_SKY_ATTACK",
+    "MOVE_HYPER_BEAM",
+    "MOVE_REFLECT",
+    "MOVE_ROOST"
+   ],
+   "place": "R12",
+   "map": "route12",
+   "pending": false,
+   "at": [
+    9,
+    60
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 19,
+   "species": "SPECIES_RATTATA",
+   "class": "YOUNGSTER",
+   "pic": "TRAINER_PIC_YOUNGSTER",
+   "level": 65,
+   "moves": [
+    "MOVE_BITE",
+    "MOVE_HEADBUTT",
+    "MOVE_THUNDER_WAVE"
+   ],
+   "place": "R10",
+   "map": "route10",
+   "pending": false,
+   "at": [
+    12,
+    44
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 20,
+   "species": "SPECIES_RATICATE",
+   "class": "YOUNGSTER",
+   "pic": "TRAINER_PIC_YOUNGSTER",
+   "level": 75,
+   "moves": [
+    "MOVE_DOUBLE_EDGE",
+    "MOVE_FACADE",
+    "MOVE_BLIZZARD"
+   ],
+   "place": "Cer",
+   "map": "cerulean",
+   "pending": false,
+   "at": [
+    24,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 21,
+   "species": "SPECIES_SPEAROW",
+   "class": "BIRD KEEPER",
+   "pic": "TRAINER_PIC_BIRD_KEEPER",
+   "level": 70,
+   "moves": [
+    "MOVE_FURY_ATTACK",
+    "MOVE_FOCUS_ENERGY"
+   ],
+   "place": "Pew",
+   "map": "pewter",
+   "pending": false,
+   "at": [
+    24,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 22,
+   "species": "SPECIES_FEAROW",
+   "class": "BIRD KEEPER",
+   "pic": "TRAINER_PIC_BIRD_KEEPER",
+   "level": 80,
+   "moves": [
+    "MOVE_SKY_ATTACK",
+    "MOVE_FOCUS_ENERGY",
+    "MOVE_DRILL_RUN"
+   ],
+   "place": "R18",
+   "map": "route18",
+   "pending": false,
+   "at": [
+    26,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 23,
+   "species": "SPECIES_EKANS",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 70,
+   "moves": [
+    "MOVE_GLARE",
+    "MOVE_BITE",
+    "MOVE_ROCK_SLIDE"
+   ],
+   "place": "R4",
+   "map": "route4",
+   "pending": false,
+   "at": [
+    18,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 24,
+   "species": "SPECIES_ARBOK",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 75,
+   "moves": [
+    "MOVE_GLARE",
+    "MOVE_FACADE",
+    "MOVE_WRAP",
+    "MOVE_SUCKER_PUNCH"
+   ],
+   "place": "Hideout",
+   "map": "rocket_hideout_b1f",
+   "pending": false,
+   "at": [
+    14,
+    17
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 25,
+   "species": "SPECIES_PIKACHU",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 75,
+   "moves": [
+    "MOVE_SLAM",
+    "MOVE_TOXIC",
+    "MOVE_SUBSTITUTE",
+    "MOVE_REFLECT"
+   ],
+   "place": "VForest",
+   "map": "viridian_forest",
+   "pending": false,
+   "at": [
+    19,
+    34
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 26,
+   "species": "SPECIES_RAICHU",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 75,
+   "moves": [
+    "MOVE_HEADBUTT",
+    "MOVE_DOUBLE_TEAM",
+    "MOVE_HYPER_BEAM"
+   ],
+   "place": "PTower",
+   "map": "pokemon_tower_1f",
+   "pending": false,
+   "at": [
+    12,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 27,
+   "species": "SPECIES_SANDSHREW",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 70,
+   "moves": [
+    "MOVE_POISON_JAB",
+    "MOVE_SEISMIC_TOSS",
+    "MOVE_SAND_ATTACK"
+   ],
+   "place": "R11",
+   "map": "route11",
+   "pending": false,
+   "at": [
+    37,
+    6
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 28,
+   "species": "SPECIES_SANDSLASH",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 75,
+   "moves": [
+    "MOVE_DRILL_RUN",
+    "MOVE_SWORDS_DANCE",
+    "MOVE_SUBSTITUTE"
+   ],
+   "place": "R7",
+   "map": "route7",
+   "pending": false,
+   "at": [
+    12,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 29,
+   "species": "SPECIES_NIDORAN_F",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 65,
+   "moves": [
+    "MOVE_SUPER_FANG",
+    "MOVE_THUNDERBOLT",
+    "MOVE_ICE_BEAM"
+   ],
+   "place": "R3",
+   "map": "route3",
+   "pending": false,
+   "at": [
+    42,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 30,
+   "species": "SPECIES_NIDORINA",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 70,
+   "moves": [
+    "MOVE_SUPER_FANG",
+    "MOVE_THUNDER",
+    "MOVE_BLIZZARD"
+   ],
+   "place": "UG78",
+   "map": "underground_path_east_west_tunnel",
+   "pending": false,
+   "at": [
+    40,
+    3
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 31,
+   "species": "SPECIES_NIDOQUEEN",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_SUPER_FANG",
+    "MOVE_BLIZZARD",
+    "MOVE_SURF"
+   ],
+   "place": "R23",
+   "map": "route23",
+   "pending": true,
+   "at": null,
+   "facing": "south"
+  },
+  {
+   "kind": 32,
+   "species": "SPECIES_NIDORAN_M",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 70,
+   "moves": [
+    "MOVE_IRON_TAIL",
+    "MOVE_HEADBUTT"
+   ],
+   "place": "R4",
+   "map": "route4",
+   "pending": false,
+   "at": [
+    20,
+    8
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 33,
+   "species": "SPECIES_NIDORINO",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_IRON_TAIL",
+    "MOVE_DIG"
+   ],
+   "place": "UG78",
+   "map": "underground_path_east_west_tunnel",
+   "pending": false,
+   "at": [
+    36,
+    3
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 34,
+   "species": "SPECIES_NIDOKING",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 80,
+   "moves": [
+    "MOVE_HORN_DRILL",
+    "MOVE_DRILL_RUN",
+    "MOVE_ICE_PUNCH"
+   ],
+   "place": "R23",
+   "map": "route23",
+   "pending": true,
+   "at": null,
+   "facing": "south"
+  },
+  {
+   "kind": 35,
+   "species": "SPECIES_CLEFAIRY",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 70,
+   "moves": [
+    "MOVE_SING",
+    "MOVE_METRONOME"
+   ],
+   "place": "Saf",
+   "map": "saffron",
+   "pending": false,
+   "at": [
+    31,
+    31
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 36,
+   "species": "SPECIES_CLEFABLE",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 80,
+   "moves": [
+    "MOVE_IRON_TAIL",
+    "MOVE_MOONBLAST",
+    "MOVE_MINIMIZE"
+   ],
+   "place": "MtMoon",
+   "map": "mt_moon_1f",
+   "pending": false,
+   "at": [
+    24,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 37,
+   "species": "SPECIES_VULPIX",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 70,
+   "moves": [
+    "MOVE_TOXIC",
+    "MOVE_FIRE_SPIN",
+    "MOVE_CONFUSE_RAY"
+   ],
+   "place": "R6",
+   "map": "route6",
+   "pending": false,
+   "at": [
+    12,
+    20
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 38,
+   "species": "SPECIES_NINETALES",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_HYPNOSIS",
+    "MOVE_CALM_MIND",
+    "MOVE_DARK_PULSE",
+    "MOVE_DREAM_EATER"
+   ],
+   "place": "R9",
+   "map": "route9",
+   "pending": false,
+   "at": [
+    13,
+    10
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 39,
+   "species": "SPECIES_JIGGLYPUFF",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 70,
+   "moves": [
+    "MOVE_SING",
+    "MOVE_BODY_SLAM",
+    "MOVE_DISABLE"
+   ],
+   "place": "Pew",
+   "map": "pewter",
+   "pending": false,
+   "at": [
+    21,
+    21
+   ],
+   "facing": "west"
+  },
+  {
+   "kind": 40,
+   "species": "SPECIES_WIGGLYTUFF",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 75,
+   "moves": [
+    "MOVE_SING",
+    "MOVE_TRI_ATTACK",
+    "MOVE_DISABLE"
+   ],
+   "place": "Silph",
+   "map": "silph_co_1f",
+   "pending": false,
+   "at": [
+    18,
+    9
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 41,
+   "species": "SPECIES_ZUBAT",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 70,
+   "moves": [
+    "MOVE_AIR_SLASH",
+    "MOVE_CONFUSE_RAY"
+   ],
+   "place": "RockT",
+   "map": "rock_tunnel_1f",
+   "pending": false,
+   "at": [
+    24,
+    13
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 42,
+   "species": "SPECIES_GOLBAT",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 75,
+   "moves": [
+    "MOVE_FLY",
+    "MOVE_CONFUSE_RAY",
+    "MOVE_ROOST"
+   ],
+   "place": "VRoad",
+   "map": "victory_road_1f",
+   "pending": true,
+   "at": null,
+   "facing": "south"
+  },
+  {
+   "kind": 43,
+   "species": "SPECIES_ODDISH",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 65,
+   "moves": [
+    "MOVE_SLUDGE_BOMB"
+   ],
+   "place": "Vir",
+   "map": "viridian",
+   "pending": false,
+   "at": [
+    24,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 44,
+   "species": "SPECIES_GLOOM",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 70,
+   "moves": [
+    "MOVE_SLUDGE_BOMB"
+   ],
+   "place": "Pew",
+   "map": "pewter",
+   "pending": false,
+   "at": [
+    22,
+    18
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 45,
+   "species": "SPECIES_VILEPLUME",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 75,
+   "moves": [
+    "MOVE_SUBSTITUTE",
+    "MOVE_REFLECT",
+    "MOVE_HYPER_BEAM"
+   ],
+   "place": "R14",
+   "map": "route14",
+   "pending": false,
+   "at": [
+    14,
+    29
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 46,
+   "species": "SPECIES_PARAS",
+   "class": "BUG CATCHER",
+   "pic": "TRAINER_PIC_BUG_CATCHER",
+   "level": 70,
+   "moves": [
+    "MOVE_X_SCISSOR",
+    "MOVE_SLUDGE_BOMB"
+   ],
+   "place": "MtMoon",
+   "map": "mt_moon_b1f",
+   "pending": false,
+   "at": [
+    23,
+    18
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 47,
+   "species": "SPECIES_PARASECT",
+   "class": "BUG CATCHER",
+   "pic": "TRAINER_PIC_BUG_CATCHER",
+   "level": 75,
+   "moves": [
+    "MOVE_LEECH_LIFE",
+    "MOVE_SLUDGE_BOMB"
+   ],
+   "place": "R2",
+   "map": "route2",
+   "pending": false,
+   "at": [
+    16,
+    52
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 48,
+   "species": "SPECIES_VENONAT",
+   "class": "BUG CATCHER",
+   "pic": "TRAINER_PIC_BUG_CATCHER",
+   "level": 70,
+   "moves": [
+    "MOVE_DISABLE",
+    "MOVE_SLEEP_POWDER",
+    "MOVE_PSYBEAM"
+   ],
+   "place": "R24",
+   "map": "route24",
+   "pending": false,
+   "at": [
+    12,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 49,
+   "species": "SPECIES_VENOMOTH",
+   "class": "BUG CATCHER",
+   "pic": "TRAINER_PIC_BUG_CATCHER",
+   "level": 75,
+   "moves": [
+    "MOVE_QUIVER_DANCE",
+    "MOVE_SLEEP_POWDER",
+    "MOVE_PSYCHIC"
+   ],
+   "place": "R15",
+   "map": "route15",
+   "pending": false,
+   "at": [
+    7,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 50,
+   "species": "SPECIES_DIGLETT",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 70,
+   "moves": [
+    "MOVE_SUCKER_PUNCH",
+    "MOVE_DIG"
+   ],
+   "place": "Diglett",
+   "map": "digletts_cave_b1f",
+   "pending": false,
+   "at": [
+    42,
+    40
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 51,
+   "species": "SPECIES_DUGTRIO",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 75,
+   "moves": [
+    "MOVE_SAND_ATTACK",
+    "MOVE_SUBSTITUTE",
+    "MOVE_FISSURE",
+    "MOVE_SLASH"
+   ],
+   "place": "Diglett",
+   "map": "digletts_cave_b1f",
+   "pending": false,
+   "at": [
+    39,
+    40
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 52,
+   "species": "SPECIES_MEOWTH",
+   "class": "YOUNGSTER",
+   "pic": "TRAINER_PIC_YOUNGSTER",
+   "level": 70,
+   "moves": [
+    "MOVE_NASTY_PLOT",
+    "MOVE_THUNDERBOLT",
+    "MOVE_DARK_PULSE"
+   ],
+   "place": "Vir",
+   "map": "viridian",
+   "pending": false,
+   "at": [
+    20,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 53,
+   "species": "SPECIES_PERSIAN",
+   "class": "YOUNGSTER",
+   "pic": "TRAINER_PIC_YOUNGSTER",
+   "level": 75,
+   "moves": [
+    "MOVE_HYPNOSIS",
+    "MOVE_DREAM_EATER",
+    "MOVE_NASTY_PLOT",
+    "MOVE_HYPER_BEAM"
+   ],
+   "place": "Hideout",
+   "map": "rocket_hideout_b2f",
+   "pending": false,
+   "at": [
+    15,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 54,
+   "species": "SPECIES_PSYDUCK",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 70,
+   "moves": [
+    "MOVE_AMNESIA",
+    "MOVE_PSYCHIC",
+    "MOVE_REST"
+   ],
+   "place": "R21",
+   "map": "route21_north",
+   "pending": false,
+   "at": [
+    12,
+    4
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 55,
+   "species": "SPECIES_GOLDUCK",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 75,
+   "moves": [
+    "MOVE_YAWN",
+    "MOVE_CALM_MIND",
+    "MOVE_PSYCHIC"
+   ],
+   "place": "R4",
+   "map": "route4",
+   "pending": false,
+   "at": [
+    19,
+    13
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 56,
+   "species": "SPECIES_MANKEY",
+   "class": "BLACK BELT",
+   "pic": "TRAINER_PIC_BLACK_BELT",
+   "level": 70,
+   "moves": [
+    "MOVE_FOCUS_ENERGY",
+    "MOVE_KARATE_CHOP",
+    "MOVE_FURY_SWIPES"
+   ],
+   "place": "R5",
+   "map": "route5",
+   "pending": false,
+   "at": [
+    29,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 57,
+   "species": "SPECIES_PRIMEAPE",
+   "class": "BLACK BELT",
+   "pic": "TRAINER_PIC_BLACK_BELT",
+   "level": 75,
+   "moves": [
+    "MOVE_COUNTER",
+    "MOVE_TAUNT",
+    "MOVE_BRICK_BREAK"
+   ],
+   "place": "R11",
+   "map": "route11",
+   "pending": false,
+   "at": [
+    37,
+    14
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 58,
+   "species": "SPECIES_GROWLITHE",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 70,
+   "moves": [
+    "MOVE_DIG",
+    "MOVE_TOXIC",
+    "MOVE_REFLECT"
+   ],
+   "place": "R7",
+   "map": "route7",
+   "pending": false,
+   "at": [
+    8,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 59,
+   "species": "SPECIES_ARCANINE",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_FACADE",
+    "MOVE_HYPER_BEAM",
+    "MOVE_DOUBLE_EDGE",
+    "MOVE_REFLECT"
+   ],
+   "place": "Cel",
+   "map": "celadon",
+   "pending": false,
+   "at": [
+    29,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 60,
+   "species": "SPECIES_POLIWAG",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 65,
+   "moves": [
+    "MOVE_HYPNOSIS",
+    "MOVE_HEADBUTT",
+    "MOVE_HYDRO_PUMP"
+   ],
+   "place": "R12",
+   "map": "route12",
+   "pending": false,
+   "at": [
+    12,
+    63
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 61,
+   "species": "SPECIES_POLIWHIRL",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 70,
+   "moves": [
+    "MOVE_SUBSTITUTE",
+    "MOVE_SCALD",
+    "MOVE_PSYCHIC"
+   ],
+   "place": "Cer",
+   "map": "cerulean",
+   "pending": false,
+   "at": [
+    20,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 62,
+   "species": "SPECIES_POLIWRATH",
+   "class": "BLACK BELT",
+   "pic": "TRAINER_PIC_BLACK_BELT",
+   "level": 75,
+   "moves": [
+    "MOVE_BRICK_BREAK",
+    "MOVE_BULK_UP",
+    "MOVE_PSYCHIC"
+   ],
+   "place": "Cer",
+   "map": "cerulean",
+   "pending": false,
+   "at": [
+    22,
+    22
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 63,
+   "species": "SPECIES_ABRA",
+   "class": "PSYCHIC",
+   "pic": "TRAINER_PIC_PSYCHIC_M",
+   "level": 70,
+   "moves": [
+    "MOVE_CALM_MIND",
+    "MOVE_SHADOW_BALL",
+    "MOVE_THUNDER_WAVE"
+   ],
+   "place": "Vir",
+   "map": "viridian",
+   "pending": false,
+   "at": [
+    22,
+    18
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 64,
+   "species": "SPECIES_KADABRA",
+   "class": "PSYCHIC",
+   "pic": "TRAINER_PIC_PSYCHIC_M",
+   "level": 75,
+   "moves": [
+    "MOVE_IRON_TAIL",
+    "MOVE_THUNDER_PUNCH",
+    "MOVE_FACADE"
+   ],
+   "place": "Saf",
+   "map": "saffron",
+   "pending": false,
+   "at": [
+    33,
+    33
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 65,
+   "species": "SPECIES_ALAKAZAM",
+   "class": "PSYCHIC",
+   "pic": "TRAINER_PIC_PSYCHIC_M",
+   "level": 80,
+   "moves": [
+    "MOVE_DISABLE",
+    "MOVE_RECOVER",
+    "MOVE_CALM_MIND",
+    "MOVE_TRI_ATTACK"
+   ],
+   "place": "R10",
+   "map": "route10",
+   "pending": false,
+   "at": [
+    16,
+    41
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 66,
+   "species": "SPECIES_MACHOP",
+   "class": "BLACK BELT",
+   "pic": "TRAINER_PIC_BLACK_BELT",
+   "level": 65,
+   "moves": [
+    "MOVE_THUNDER_PUNCH",
+    "MOVE_POISON_JAB",
+    "MOVE_BULK_UP"
+   ],
+   "place": "Silph",
+   "map": "silph_co_2f",
+   "pending": false,
+   "at": [
+    18,
+    11
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 67,
+   "species": "SPECIES_MACHOKE",
+   "class": "BLACK BELT",
+   "pic": "TRAINER_PIC_BLACK_BELT",
+   "level": 70,
+   "moves": [
+    "MOVE_POISON_JAB",
+    "MOVE_FIRE_PUNCH",
+    "MOVE_BULK_UP"
+   ],
+   "place": "Fuch",
+   "map": "fuchsia",
+   "pending": false,
+   "at": [
+    24,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 68,
+   "species": "SPECIES_MACHAMP",
+   "class": "BLACK BELT",
+   "pic": "TRAINER_PIC_BLACK_BELT",
+   "level": 75,
+   "moves": [
+    "MOVE_BRICK_BREAK",
+    "MOVE_HEADBUTT",
+    "MOVE_BULK_UP"
+   ],
+   "place": "Verm",
+   "map": "vermilion",
+   "pending": false,
+   "at": [
+    24,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 69,
+   "species": "SPECIES_BELLSPROUT",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 65,
+   "moves": [
+    "MOVE_POISON_JAB",
+    "MOVE_SLUDGE_BOMB",
+    "MOVE_GROWTH"
+   ],
+   "place": "Vir",
+   "map": "viridian",
+   "pending": false,
+   "at": [
+    22,
+    22
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 70,
+   "species": "SPECIES_WEEPINBELL",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 70,
+   "moves": [
+    "MOVE_POISON_JAB",
+    "MOVE_SLUDGE_BOMB",
+    "MOVE_GROWTH"
+   ],
+   "place": "PTower",
+   "map": "pokemon_tower_2f",
+   "pending": false,
+   "at": [
+    12,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 71,
+   "species": "SPECIES_VICTREEBEL",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 75,
+   "moves": [
+    "MOVE_POISON_JAB",
+    "MOVE_SUCKER_PUNCH",
+    "MOVE_SWORDS_DANCE"
+   ],
+   "place": "Cel",
+   "map": "celadon",
+   "pending": false,
+   "at": [
+    31,
+    22
+   ],
+   "facing": "east"
+  },
+  {
+   "kind": 72,
+   "species": "SPECIES_TENTACOOL",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 75,
+   "moves": [
+    "MOVE_BARRIER",
+    "MOVE_HEADBUTT",
+    "MOVE_HYDRO_PUMP"
+   ],
+   "place": "R20",
+   "map": "route20",
+   "pending": false,
+   "at": [
+    59,
+    12
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 73,
+   "species": "SPECIES_TENTACRUEL",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 80,
+   "moves": [
+    "MOVE_WRAP",
+    "MOVE_SCREECH",
+    "MOVE_BARRIER",
+    "MOVE_HEADBUTT"
+   ],
+   "place": "R20",
+   "map": "route20",
+   "pending": false,
+   "at": [
+    62,
+    9
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 74,
+   "species": "SPECIES_GEODUDE",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 65,
+   "moves": [
+    "MOVE_BIDE",
+    "MOVE_BRICK_BREAK"
+   ],
+   "place": "RockT",
+   "map": "rock_tunnel_b1f",
+   "pending": false,
+   "at": [
+    24,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 75,
+   "species": "SPECIES_GRAVELER",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 70,
+   "moves": [
+    "MOVE_FIRE_BLAST",
+    "MOVE_SAND_ATTACK",
+    "MOVE_DEFENSE_CURL"
+   ],
+   "place": "VRoad",
+   "map": "victory_road_1f",
+   "pending": true,
+   "at": null,
+   "facing": "south"
+  },
+  {
+   "kind": 76,
+   "species": "SPECIES_GOLEM",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 75,
+   "moves": [
+    "MOVE_DIG",
+    "MOVE_FIRE_PUNCH",
+    "MOVE_DEFENSE_CURL",
+    "MOVE_PROTECT"
+   ],
+   "place": "Museum",
+   "map": "pewter_museum",
+   "pending": false,
+   "at": [
+    14,
+    4
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 77,
+   "species": "SPECIES_PONYTA",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 70,
+   "moves": [
+    "MOVE_REFLECT",
+    "MOVE_TOXIC",
+    "MOVE_FIRE_SPIN",
+    "MOVE_REST"
+   ],
+   "place": "Saf",
+   "map": "saffron",
+   "pending": false,
+   "at": [
+    35,
+    31
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 78,
+   "species": "SPECIES_RAPIDASH",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_HYPNOSIS",
+    "MOVE_HORN_DRILL",
+    "MOVE_DRILL_RUN"
+   ],
+   "place": "Saf",
+   "map": "saffron",
+   "pending": false,
+   "at": [
+    27,
+    25
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 79,
+   "species": "SPECIES_SLOWPOKE",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 70,
+   "moves": [
+    "MOVE_THUNDER_WAVE",
+    "MOVE_EARTHQUAKE",
+    "MOVE_FACADE"
+   ],
+   "place": "R21",
+   "map": "route21_south",
+   "pending": false,
+   "at": [
+    12,
+    45
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 80,
+   "species": "SPECIES_SLOWBRO",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 75,
+   "moves": [
+    "MOVE_DISABLE",
+    "MOVE_CALM_MIND",
+    "MOVE_YAWN",
+    "MOVE_SHADOW_BALL"
+   ],
+   "place": "R21",
+   "map": "route21_north",
+   "pending": false,
+   "at": [
+    14,
+    2
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 81,
+   "species": "SPECIES_MAGNEMITE",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 70,
+   "moves": [
+    "MOVE_FLASH_CANNON",
+    "MOVE_SUPERSONIC"
+   ],
+   "place": "UG56",
+   "map": "underground_path_tunnel",
+   "pending": false,
+   "at": [
+    4,
+    31
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 82,
+   "species": "SPECIES_MAGNETON",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 75,
+   "moves": [
+    "MOVE_THUNDER",
+    "MOVE_HYPER_BEAM"
+   ],
+   "place": "UG56",
+   "map": "underground_path_tunnel",
+   "pending": false,
+   "at": [
+    2,
+    29
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 83,
+   "species": "SPECIES_FARFETCHD",
+   "class": "BIRD KEEPER",
+   "pic": "TRAINER_PIC_BIRD_KEEPER",
+   "level": 70,
+   "moves": [
+    "MOVE_SWORDS_DANCE",
+    "MOVE_FLY",
+    "MOVE_FEINT"
+   ],
+   "place": "Verm",
+   "map": "vermilion",
+   "pending": false,
+   "at": [
+    20,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 84,
+   "species": "SPECIES_DODUO",
+   "class": "BIRD KEEPER",
+   "pic": "TRAINER_PIC_BIRD_KEEPER",
+   "level": 70,
+   "moves": [
+    "MOVE_SWORDS_DANCE",
+    "MOVE_JUMP_KICK"
+   ],
+   "place": "Cer",
+   "map": "cerulean",
+   "pending": false,
+   "at": [
+    24,
+    24
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 85,
+   "species": "SPECIES_DODRIO",
+   "class": "BIRD KEEPER",
+   "pic": "TRAINER_PIC_BIRD_KEEPER",
+   "level": 75,
+   "moves": [
+    "MOVE_AGILITY",
+    "MOVE_HEADBUTT"
+   ],
+   "place": "R15",
+   "map": "route15",
+   "pending": false,
+   "at": [
+    3,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 86,
+   "species": "SPECIES_SEEL",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 70,
+   "moves": [
+    "MOVE_DOUBLE_EDGE",
+    "MOVE_ENCORE"
+   ],
+   "place": "Seafoam",
+   "map": "seafoam_islands_1f",
+   "pending": false,
+   "at": [
+    19,
+    12
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 87,
+   "species": "SPECIES_DEWGONG",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 75,
+   "moves": [
+    "MOVE_HORN_DRILL",
+    "MOVE_TOXIC",
+    "MOVE_REST",
+    "MOVE_PROTECT"
+   ],
+   "place": "Seafoam",
+   "map": "seafoam_islands_b1f",
+   "pending": false,
+   "at": [
+    19,
+    11
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 88,
+   "species": "SPECIES_GRIMER",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 70,
+   "moves": [
+    "MOVE_MINIMIZE",
+    "MOVE_FIRE_PUNCH",
+    "MOVE_PROTECT"
+   ],
+   "place": "Cel",
+   "map": "celadon",
+   "pending": false,
+   "at": [
+    30,
+    16
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 89,
+   "species": "SPECIES_MUK",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 75,
+   "moves": [
+    "MOVE_HAZE",
+    "MOVE_ROCK_SLIDE",
+    "MOVE_THUNDER_PUNCH"
+   ],
+   "place": "Mansion",
+   "map": "pokemon_mansion_1f",
+   "pending": false,
+   "at": [
+    17,
+    16
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 90,
+   "species": "SPECIES_SHELLDER",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 70,
+   "moves": [
+    "MOVE_SHELL_SMASH",
+    "MOVE_ICE_SHARD",
+    "MOVE_HEADBUTT"
+   ],
+   "place": "R19",
+   "map": "route19",
+   "pending": false,
+   "at": [
+    12,
+    30
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 91,
+   "species": "SPECIES_CLOYSTER",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 75,
+   "moves": [
+    "MOVE_BARRIER",
+    "MOVE_TOXIC",
+    "MOVE_PROTECT",
+    "MOVE_REST"
+   ],
+   "place": "R20",
+   "map": "route20",
+   "pending": false,
+   "at": [
+    61,
+    13
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 92,
+   "species": "SPECIES_GASTLY",
+   "class": "PSYCHIC",
+   "pic": "TRAINER_PIC_PSYCHIC_M",
+   "level": 70,
+   "moves": [
+    "MOVE_SHADOW_BALL"
+   ],
+   "place": "Lav",
+   "map": "lavender",
+   "pending": false,
+   "at": [
+    13,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 93,
+   "species": "SPECIES_HAUNTER",
+   "class": "PSYCHIC",
+   "pic": "TRAINER_PIC_PSYCHIC_M",
+   "level": 75,
+   "moves": [
+    "MOVE_SHADOW_BALL"
+   ],
+   "place": "Lav",
+   "map": "lavender",
+   "pending": false,
+   "at": [
+    11,
+    8
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 94,
+   "species": "SPECIES_GENGAR",
+   "class": "PSYCHIC",
+   "pic": "TRAINER_PIC_PSYCHIC_M",
+   "level": 80,
+   "moves": [
+    "MOVE_HYPNOSIS",
+    "MOVE_DREAM_EATER",
+    "MOVE_THUNDERBOLT"
+   ],
+   "place": "Lav",
+   "map": "lavender",
+   "pending": false,
+   "at": [
+    12,
+    13
+   ],
+   "facing": "west"
+  },
+  {
+   "kind": 95,
+   "species": "SPECIES_ONIX",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 70,
+   "moves": [
+    "MOVE_WRAP",
+    "MOVE_TOXIC",
+    "MOVE_HARDEN",
+    "MOVE_PROTECT"
+   ],
+   "place": "UG78",
+   "map": "underground_path_east_west_tunnel",
+   "pending": false,
+   "at": [
+    43,
+    2
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 96,
+   "species": "SPECIES_DROWZEE",
+   "class": "PSYCHIC",
+   "pic": "TRAINER_PIC_PSYCHIC_M",
+   "level": 70,
+   "moves": [
+    "MOVE_THUNDER_WAVE",
+    "MOVE_HEADBUTT",
+    "MOVE_MEDITATE"
+   ],
+   "place": "Vir",
+   "map": "viridian",
+   "pending": false,
+   "at": [
+    26,
+    22
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 97,
+   "species": "SPECIES_HYPNO",
+   "class": "PSYCHIC",
+   "pic": "TRAINER_PIC_PSYCHIC_M",
+   "level": 75,
+   "moves": [
+    "MOVE_HYPNOSIS",
+    "MOVE_NASTY_PLOT",
+    "MOVE_SHADOW_BALL"
+   ],
+   "place": "PTower",
+   "map": "pokemon_tower_3f",
+   "pending": false,
+   "at": [
+    12,
+    11
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 98,
+   "species": "SPECIES_KRABBY",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 70,
+   "moves": [
+    "MOVE_SUPERPOWER",
+    "MOVE_X_SCISSOR"
+   ],
+   "place": "Verm",
+   "map": "vermilion",
+   "pending": false,
+   "at": [
+    22,
+    18
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 99,
+   "species": "SPECIES_KINGLER",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_AGILITY",
+    "MOVE_STOMP",
+    "MOVE_SCALD",
+    "MOVE_GUILLOTINE"
+   ],
+   "place": "Silph",
+   "map": "silph_co_3f",
+   "pending": false,
+   "at": [
+    18,
+    11
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 100,
+   "species": "SPECIES_VOLTORB",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 70,
+   "moves": [
+    "MOVE_LIGHT_SCREEN",
+    "MOVE_SWIFT"
+   ],
+   "place": "PowerP",
+   "map": "power_plant",
+   "pending": false,
+   "at": [
+    24,
+    21
+   ],
+   "facing": "east"
+  },
+  {
+   "kind": 101,
+   "species": "SPECIES_ELECTRODE",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 75,
+   "moves": [
+    "MOVE_SCREECH",
+    "MOVE_HEADBUTT",
+    "MOVE_LIGHT_SCREEN"
+   ],
+   "place": "R16",
+   "map": "route16",
+   "pending": false,
+   "at": [
+    16,
+    9
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 102,
+   "species": "SPECIES_EXEGGCUTE",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 70,
+   "moves": [
+    "MOVE_SLUDGE_BOMB",
+    "MOVE_FACADE"
+   ],
+   "place": "R24",
+   "map": "route24",
+   "pending": false,
+   "at": [
+    10,
+    18
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 103,
+   "species": "SPECIES_EXEGGUTOR",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 75,
+   "moves": [
+    "MOVE_HYPNOSIS",
+    "MOVE_SOLAR_BEAM",
+    "MOVE_HYPER_BEAM"
+   ],
+   "place": "Cinn",
+   "map": "cinnabar_island",
+   "pending": false,
+   "at": [
+    11,
+    10
+   ],
+   "facing": "west"
+  },
+  {
+   "kind": 104,
+   "species": "SPECIES_CUBONE",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 70,
+   "moves": [
+    "MOVE_BONEMERANG",
+    "MOVE_GROWL"
+   ],
+   "place": "R8",
+   "map": "route8",
+   "pending": false,
+   "at": [
+    32,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 105,
+   "species": "SPECIES_MAROWAK",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 75,
+   "moves": [
+    "MOVE_SWORDS_DANCE",
+    "MOVE_DOUBLE_EDGE",
+    "MOVE_FIRE_PUNCH"
+   ],
+   "place": "Lav",
+   "map": "lavender",
+   "pending": false,
+   "at": [
+    7,
+    10
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 106,
+   "species": "SPECIES_HITMONLEE",
+   "class": "BLACK BELT",
+   "pic": "TRAINER_PIC_BLACK_BELT",
+   "level": 75,
+   "moves": [
+    "MOVE_HI_JUMP_KICK",
+    "MOVE_FEINT"
+   ],
+   "place": "Dojo",
+   "map": "saffron_dojo",
+   "pending": false,
+   "at": [
+    6,
+    8
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 107,
+   "species": "SPECIES_HITMONCHAN",
+   "class": "BLACK BELT",
+   "pic": "TRAINER_PIC_BLACK_BELT",
+   "level": 75,
+   "moves": [
+    "MOVE_BULK_UP",
+    "MOVE_THUNDER_PUNCH",
+    "MOVE_ICE_PUNCH",
+    "MOVE_FIRE_PUNCH"
+   ],
+   "place": "Dojo",
+   "map": "saffron_dojo",
+   "pending": false,
+   "at": [
+    2,
+    8
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 108,
+   "species": "SPECIES_LICKITUNG",
+   "class": "YOUNGSTER",
+   "pic": "TRAINER_PIC_YOUNGSTER",
+   "level": 70,
+   "moves": [
+    "MOVE_FIRE_BLAST",
+    "MOVE_BLIZZARD",
+    "MOVE_THUNDER",
+    "MOVE_DISABLE"
+   ],
+   "place": "R16",
+   "map": "route16",
+   "pending": false,
+   "at": [
+    18,
+    7
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 109,
+   "species": "SPECIES_KOFFING",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 70,
+   "moves": [
+    "MOVE_SHADOW_BALL",
+    "MOVE_WILL_O_WISP",
+    "MOVE_PROTECT"
+   ],
+   "place": "R17",
+   "map": "route17",
+   "pending": false,
+   "at": [
+    12,
+    80
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 110,
+   "species": "SPECIES_WEEZING",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 75,
+   "moves": [
+    "MOVE_FLAMETHROWER",
+    "MOVE_THUNDERBOLT",
+    "MOVE_TAUNT"
+   ],
+   "place": "Hideout",
+   "map": "rocket_hideout_b3f",
+   "pending": false,
+   "at": [
+    9,
+    13
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 111,
+   "species": "SPECIES_RHYHORN",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 70,
+   "moves": [
+    "MOVE_DRAGON_PULSE",
+    "MOVE_FIRE_BLAST"
+   ],
+   "place": "R17",
+   "map": "route17",
+   "pending": false,
+   "at": [
+    9,
+    80
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 112,
+   "species": "SPECIES_RHYDON",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 75,
+   "moves": [
+    "MOVE_EARTHQUAKE",
+    "MOVE_HORN_DRILL"
+   ],
+   "place": "Hideout",
+   "map": "rocket_hideout_b4f",
+   "pending": false,
+   "at": [
+    12,
+    13
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 113,
+   "species": "SPECIES_CHANSEY",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 75,
+   "moves": [
+    "MOVE_SEISMIC_TOSS",
+    "MOVE_SOFT_BOILED",
+    "MOVE_LIGHT_SCREEN",
+    "MOVE_REFLECT"
+   ],
+   "place": "Fuch",
+   "map": "fuchsia",
+   "pending": false,
+   "at": [
+    20,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 114,
+   "species": "SPECIES_TANGELA",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 75,
+   "moves": [
+    "MOVE_BIND",
+    "MOVE_HYPER_BEAM",
+    "MOVE_TOXIC",
+    "MOVE_PROTECT"
+   ],
+   "place": "R15",
+   "map": "route15",
+   "pending": false,
+   "at": [
+    5,
+    12
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 115,
+   "species": "SPECIES_KANGASKHAN",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_RAGE",
+    "MOVE_HEADBUTT"
+   ],
+   "place": "Fuch",
+   "map": "fuchsia",
+   "pending": false,
+   "at": [
+    22,
+    18
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 116,
+   "species": "SPECIES_HORSEA",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 70,
+   "moves": [
+    "MOVE_SCALD",
+    "MOVE_PROTECT"
+   ],
+   "place": "R19",
+   "map": "route19",
+   "pending": false,
+   "at": [
+    9,
+    30
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 117,
+   "species": "SPECIES_SEADRA",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 75,
+   "moves": [
+    "MOVE_SMOKESCREEN",
+    "MOVE_HYPER_BEAM",
+    "MOVE_SUBSTITUTE"
+   ],
+   "place": "R12",
+   "map": "route12",
+   "pending": false,
+   "at": [
+    12,
+    55
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 118,
+   "species": "SPECIES_GOLDEEN",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 70,
+   "moves": [
+    "MOVE_AGILITY",
+    "MOVE_HEADBUTT",
+    "MOVE_POISON_JAB"
+   ],
+   "place": "R12",
+   "map": "route12",
+   "pending": false,
+   "at": [
+    15,
+    58
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 119,
+   "species": "SPECIES_SEAKING",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 75,
+   "moves": [
+    "MOVE_SKULL_BASH",
+    "MOVE_SCALD",
+    "MOVE_PROTECT"
+   ],
+   "place": "R13",
+   "map": "route13",
+   "pending": false,
+   "at": [
+    33,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 120,
+   "species": "SPECIES_STARYU",
+   "class": "BEAUTY",
+   "pic": "TRAINER_PIC_BEAUTY",
+   "level": 70,
+   "moves": [
+    "MOVE_TRI_ATTACK",
+    "MOVE_SWIFT",
+    "MOVE_LIGHT_SCREEN"
+   ],
+   "place": "R19",
+   "map": "route19",
+   "pending": false,
+   "at": [
+    11,
+    28
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 121,
+   "species": "SPECIES_STARMIE",
+   "class": "PSYCHIC",
+   "pic": "TRAINER_PIC_PSYCHIC_M",
+   "level": 75,
+   "moves": [
+    "MOVE_MINIMIZE",
+    "MOVE_PSYWAVE",
+    "MOVE_LIGHT_SCREEN"
+   ],
+   "place": "R25",
+   "map": "route25",
+   "pending": false,
+   "at": [
+    36,
+    9
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 122,
+   "species": "SPECIES_MR_MIME",
+   "class": "PSYCHIC",
+   "pic": "TRAINER_PIC_PSYCHIC_M",
+   "level": 70,
+   "moves": [
+    "MOVE_CALM_MIND",
+    "MOVE_BARRIER",
+    "MOVE_DAZZLING_GLEAM"
+   ],
+   "place": "CondoR",
+   "map": "celadon_condo_roof",
+   "pending": false,
+   "at": [
+    4,
+    13
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 123,
+   "species": "SPECIES_SCYTHER",
+   "class": "BUG CATCHER",
+   "pic": "TRAINER_PIC_BUG_CATCHER",
+   "level": 75,
+   "moves": [
+    "MOVE_SWORDS_DANCE",
+    "MOVE_SLASH",
+    "MOVE_ROOST"
+   ],
+   "place": "R15",
+   "map": "route15",
+   "pending": false,
+   "at": [
+    2,
+    12
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 124,
+   "species": "SPECIES_JYNX",
+   "class": "PSYCHIC",
+   "pic": "TRAINER_PIC_PSYCHIC_M",
+   "level": 75,
+   "moves": [
+    "MOVE_CALM_MIND",
+    "MOVE_LOVELY_KISS",
+    "MOVE_DREAM_EATER",
+    "MOVE_SEISMIC_TOSS"
+   ],
+   "place": "Cer",
+   "map": "cerulean",
+   "pending": false,
+   "at": [
+    25,
+    17
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 125,
+   "species": "SPECIES_ELECTABUZZ",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 75,
+   "moves": [
+    "MOVE_REFLECT",
+    "MOVE_FIRE_PUNCH",
+    "MOVE_PSYCHIC"
+   ],
+   "place": "R10",
+   "map": "route10",
+   "pending": false,
+   "at": [
+    8,
+    42
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 126,
+   "species": "SPECIES_MAGMAR",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_TOXIC",
+    "MOVE_CONFUSE_RAY",
+    "MOVE_PSYCHIC",
+    "MOVE_FIRE_SPIN"
+   ],
+   "place": "Mansion",
+   "map": "pokemon_mansion_2f",
+   "pending": false,
+   "at": [
+    17,
+    18
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 127,
+   "species": "SPECIES_PINSIR",
+   "class": "BUG CATCHER",
+   "pic": "TRAINER_PIC_BUG_CATCHER",
+   "level": 75,
+   "moves": [
+    "MOVE_ROCK_SLIDE",
+    "MOVE_X_SCISSOR",
+    "MOVE_GUILLOTINE"
+   ],
+   "place": "R18",
+   "map": "route18",
+   "pending": false,
+   "at": [
+    28,
+    8
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 128,
+   "species": "SPECIES_TAUROS",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_DOUBLE_EDGE",
+    "MOVE_RAGE"
+   ],
+   "place": "Fuch",
+   "map": "fuchsia",
+   "pending": false,
+   "at": [
+    23,
+    23
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 129,
+   "species": "SPECIES_MAGIKARP",
+   "class": "YOUNGSTER",
+   "pic": "TRAINER_PIC_YOUNGSTER",
+   "level": 65,
+   "moves": [
+    "MOVE_TACKLE",
+    "MOVE_SPLASH"
+   ],
+   "place": "R4",
+   "map": "route4",
+   "pending": false,
+   "at": [
+    14,
+    10
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 130,
+   "species": "SPECIES_GYARADOS",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_EARTHQUAKE",
+    "MOVE_THUNDERBOLT"
+   ],
+   "place": "Cel",
+   "map": "celadon",
+   "pending": false,
+   "at": [
+    25,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 131,
+   "species": "SPECIES_LAPRAS",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 75,
+   "moves": [
+    "MOVE_SOLAR_BEAM",
+    "MOVE_THUNDERBOLT",
+    "MOVE_CONFUSE_RAY"
+   ],
+   "place": "PTower",
+   "map": "pokemon_tower_4f",
+   "pending": false,
+   "at": [
+    11,
+    10
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 133,
+   "species": "SPECIES_EEVEE",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 75,
+   "moves": [
+    "MOVE_REFLECT",
+    "MOVE_DOUBLE_EDGE"
+   ],
+   "place": "R17",
+   "map": "route17",
+   "pending": false,
+   "at": [
+    11,
+    78
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 134,
+   "species": "SPECIES_VAPOREON",
+   "class": "LASS",
+   "pic": "TRAINER_PIC_LASS",
+   "level": 75,
+   "moves": [
+    "MOVE_SHADOW_BALL",
+    "MOVE_TOXIC",
+    "MOVE_REST"
+   ],
+   "place": "DeptStore",
+   "map": "celadon_dept_store_1f",
+   "pending": false,
+   "at": [
+    6,
+    7
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 135,
+   "species": "SPECIES_JOLTEON",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 75,
+   "moves": [
+    "MOVE_LIGHT_SCREEN",
+    "MOVE_YAWN",
+    "MOVE_SHADOW_BALL"
+   ],
+   "place": "DeptStore",
+   "map": "celadon_dept_store_2f",
+   "pending": false,
+   "at": [
+    6,
+    7
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 136,
+   "species": "SPECIES_FLAREON",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_FLARE_BLITZ",
+    "MOVE_SUPERPOWER",
+    "MOVE_FIRE_SPIN"
+   ],
+   "place": "DeptStore",
+   "map": "celadon_dept_store_3f",
+   "pending": false,
+   "at": [
+    6,
+    7
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 137,
+   "species": "SPECIES_PORYGON",
+   "class": "SCIENTIST",
+   "pic": "TRAINER_PIC_SCIENTIST",
+   "level": 70,
+   "moves": [
+    "MOVE_IRON_TAIL",
+    "MOVE_CONVERSION",
+    "MOVE_SHADOW_BALL",
+    "MOVE_THUNDERBOLT"
+   ],
+   "place": "GameCorner",
+   "map": "celadon_game_corner",
+   "pending": false,
+   "at": [
+    9,
+    7
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 138,
+   "species": "SPECIES_OMANYTE",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 70,
+   "moves": [
+    "MOVE_SCALD",
+    "MOVE_BLIZZARD"
+   ],
+   "place": "MtMoon",
+   "map": "mt_moon_b2f",
+   "pending": false,
+   "at": [
+    24,
+    20
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 139,
+   "species": "SPECIES_OMASTAR",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 75,
+   "moves": [
+    "MOVE_SHELL_SMASH",
+    "MOVE_WATERFALL",
+    "MOVE_ROCK_SLIDE",
+    "MOVE_BITE"
+   ],
+   "place": "Lab",
+   "map": "cinnabar_lab_research_room",
+   "pending": false,
+   "at": [
+    6,
+    6
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 140,
+   "species": "SPECIES_KABUTO",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 70,
+   "moves": [
+    "MOVE_REFLECT",
+    "MOVE_SAND_ATTACK",
+    "MOVE_SUBSTITUTE",
+    "MOVE_LEECH_LIFE"
+   ],
+   "place": "MtMoon",
+   "map": "mt_moon_1f",
+   "pending": false,
+   "at": [
+    23,
+    18
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 141,
+   "species": "SPECIES_KABUTOPS",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 75,
+   "moves": [
+    "MOVE_MEGA_DRAIN",
+    "MOVE_BRICK_BREAK",
+    "MOVE_FEINT"
+   ],
+   "place": "Pew",
+   "map": "pewter",
+   "pending": false,
+   "at": [
+    23,
+    23
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 142,
+   "species": "SPECIES_AERODACTYL",
+   "class": "HIKER",
+   "pic": "TRAINER_PIC_HIKER",
+   "level": 75,
+   "moves": [
+    "MOVE_ROOST",
+    "MOVE_FLY",
+    "MOVE_TOXIC",
+    "MOVE_IRON_TAIL"
+   ],
+   "place": "Museum",
+   "map": "pewter_museum_2f",
+   "pending": false,
+   "at": [
+    9,
+    5
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 143,
+   "species": "SPECIES_SNORLAX",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_REFLECT",
+    "MOVE_FACADE",
+    "MOVE_REST"
+   ],
+   "place": "R16",
+   "map": "route16",
+   "pending": false,
+   "at": [
+    12,
+    9
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 147,
+   "species": "SPECIES_DRATINI",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 65,
+   "moves": [
+    "MOVE_DRAGON_PULSE",
+    "MOVE_ICE_BEAM",
+    "MOVE_AGILITY"
+   ],
+   "place": "R23",
+   "map": "route23",
+   "pending": true,
+   "at": null,
+   "facing": "south"
+  },
+  {
+   "kind": 148,
+   "species": "SPECIES_DRAGONAIR",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 70,
+   "moves": [
+    "MOVE_DRAGON_PULSE",
+    "MOVE_BLIZZARD",
+    "MOVE_THUNDER_WAVE",
+    "MOVE_LIGHT_SCREEN"
+   ],
+   "place": "Seafoam",
+   "map": "seafoam_islands_b2f",
+   "pending": false,
+   "at": [
+    19,
+    12
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 149,
+   "species": "SPECIES_DRAGONITE",
+   "class": "COOLTRAINER",
+   "pic": "TRAINER_PIC_COOLTRAINER_M",
+   "level": 75,
+   "moves": [
+    "MOVE_OUTRAGE",
+    "MOVE_ICE_BEAM",
+    "MOVE_AQUA_JET",
+    "MOVE_REFLECT"
+   ],
+   "place": "Cer",
+   "map": "cerulean",
+   "pending": false,
+   "at": [
+    26,
+    22
+   ],
+   "facing": "south"
+  }
+ ],
+ "show_me": [
+  {
+   "kind": 132,
+   "species": "SPECIES_DITTO",
+   "place": "Mansion",
+   "map": "pokemon_mansion_1f",
+   "pending": false,
+   "at": [
+    15,
+    17
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 144,
+   "species": "SPECIES_ARTICUNO",
+   "place": "Seafoam",
+   "map": "seafoam_islands_1f",
+   "pending": false,
+   "at": [
+    16,
+    12
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 145,
+   "species": "SPECIES_ZAPDOS",
+   "place": "PowerP",
+   "map": "power_plant",
+   "pending": false,
+   "at": [
+    24,
+    18
+   ],
+   "facing": "north"
+  },
+  {
+   "kind": 146,
+   "species": "SPECIES_MOLTRES",
+   "place": "VRoad",
+   "map": "victory_road_1f",
+   "pending": true,
+   "at": null,
+   "facing": "south"
+  },
+  {
+   "kind": 150,
+   "species": "SPECIES_MEWTWO",
+   "place": "Mansion",
+   "map": "pokemon_mansion_2f",
+   "pending": false,
+   "at": [
+    15,
+    19
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 151,
+   "species": "SPECIES_MEW",
+   "place": "Mansion",
+   "map": "pokemon_mansion_1f",
+   "pending": false,
+   "at": [
+    16,
+    14
+   ],
+   "facing": "south"
+  },
+  {
+   "kind": 440,
+   "species": "SPECIES_MELTAN",
+   "place": "Mansion",
+   "map": "pokemon_mansion_2f",
+   "pending": false,
+   "at": [
+    18,
+    22
+   ],
+   "facing": "west"
+  },
+  {
+   "kind": 441,
+   "species": "SPECIES_MELMETAL",
+   "place": "Mansion",
+   "map": "pokemon_mansion_1f",
+   "pending": false,
+   "at": [
+    12,
+    17
+   ],
+   "facing": "south"
+  }
+ ]
+}

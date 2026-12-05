@@ -36,8 +36,9 @@ def test_the_table_has_every_model_placed():
         assert len(r['root']) == 2 and r['how'] and len(r['band']) == 4, r
         assert r['how'] in ('released', 'registration') or r['how'].startswith(('chain from ', 'registration, shared with ')), r
     # Ten areas: Pallet Town to Route 4, Mt. Moon's three floors each a map; Cerulean City (CE-1) the thirteenth map, Route 24 and Route 25 the fourteenth and fifteenth;
-    # Diglett's Cave's three floors (V-4 and its south entrance's piece) the sixteenth to eighteenth; Route 5, Vermilion City, Route 6 and Route 11 (V-1) the nineteenth to twenty-second; Route 12 (0.18.0, three models of area08 on one root) the twenty-third.
-    assert len({r['map'] for r in t['models']}) == 23
+    # Diglett's Cave's three floors (V-4 and its south entrance's piece) the sixteenth to eighteenth; Route 5, Vermilion City, Route 6 and Route 11 (V-1) the nineteenth to twenty-second;
+    # Celadon, Lavender, Fuchsia, Routes 7 to 10 and 12 to 18, Rock Tunnel's two floors and the Safari Zone's centre (S45) the twenty-third to thirty-ninth.
+    assert len({r['map'] for r in t['models']}) == 39
 
 
 def test_compare_is_within_a_quarter_cell():
@@ -125,15 +126,82 @@ def test_vermilion_and_its_routes_are_placed_in_their_own_frames():
     assert not any(r['model'] == 't006r0301_00' for r in t['models'])
 
 
+def test_the_stretch_4_and_5_rows_are_placed_and_every_map_is_known():
+    """S45 (0.18.0): the outdoor maps of Celadon, Lavender, Rock Tunnel's outside, Routes 7 to 10 and 12 to 18, Fuchsia and the Safari Zone are in
+    the field importer's MAPS; the rows with a model named from the RomFS folders were placed by register_areas.py beside the shipped rows (so
+    `pending` is empty), the maps no model is known for are in `todo`. A map is in exactly one of the two places."""
+    import import_letsgo_field as f
+    t = table()
+    placed = {r['map'] for r in t['models']}
+    pending = {r['map'] for r in t.get('pending', [])}
+    todo = {r['map'] for r in t.get('todo', [])}
+    # (the Safari Zone's centre is both: a placed candidate row (the GO Park) and a TODO to confirm it)
+    assert not pending and (placed & todo) <= {'safari_zone_center'}
+    for r in t['models']:
+        if r['map'] in f.S45_MAPS:
+            assert r['model'].endswith('_00') and (r['area'].startswith('area') or r['area'] in ('r010d01', 'gogo_park')), r
+    assert (placed & set(f.S45_MAPS)) | todo == set(f.S45_MAPS)
+    assert set(f.S45_MAPS) <= set(f.MAPS) and not set(f.S45_MAPS) & set(f.V1_MAPS)
+    for r in t.get('todo', []):
+        assert 'TODO' in r['why'], r
+    models = [(r['area'], r['model']) for r in t.get('pending', [])]
+    assert len(models) == len(set(models))
+    # the older maps' stand-ins never come from a later generation (their files stay what they were)
+    assert [f.map_generation(m) for m in ('pallet', 'route11', 'route12')] == [0, 1, 2]
+
+
+def test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone():
+    """S45: register(..., fixed=table rows) places only the new rows: a frame holding a placed row is anchored on it (route a is placed, route b chains
+    from it, settled); a frame with none is anchored on its sharpest new row and the rest chain from that; a new row no chain reaches is anchored
+    on its own, the sharpest of such. Nothing is read from a RomFS: the file readers and the scoring are stood in for."""
+    import types
+    maps = dict(a=dict(id='a', tiles=['..'] * 4, connections=[dict(map='b', direction='right', offset=0)]),
+                b=dict(id='b', tiles=['....'] * 4, connections=[dict(map='a', direction='left', offset=0)]),
+                c=dict(id='c', tiles=['..'] * 4, connections=[dict(map='d', direction='down', offset=0)]),
+                d=dict(id='d', tiles=['..'] * 4, connections=[dict(map='c', direction='up', offset=0)]),
+                e=dict(id='e', tiles=['..'] * 4, connections=[]))
+    saved = {k: getattr(register_areas, k) for k in ('world', 'load_model', 'is_cave', 'raster', 'search', 'sharpness', 'settle', 'score', 'bands')}
+    sharp = {'road_c': 0.1, 'road_d': 0.4, 'road_e': 0.2, 'road_b': 0.9}
+    try:
+        register_areas.world = lambda: maps
+        register_areas.load_model = lambda romfs, area, name: name
+        register_areas.is_cave = lambda fm, m: False
+        register_areas.raster = lambda m, cave: m
+        register_areas.search = lambda r, fm, cave: (0.5, 7.0, 8.0)
+        register_areas.sharpness = lambda r, fm, root, cave: sharp[r]
+        register_areas.settle = lambda r, fm, start, cave, reach=3.0: (start[0] + 0.5, start[1])
+        register_areas.score = lambda r, fm, root, cave, region=None: 0.5
+        register_areas.bands = lambda fm, models: [[0, 1, 0, 1] for _ in models]
+        placed = [dict(map='a', area='area01', model='road_a', root=[10.0, 20.0], how='released', band=[0, 2, 0, 4], cave=False, score=0.4, registration=[10.0, 20.0], sharpness=0.1)]
+        new = [dict(map=m, area=a, model='road_' + m) for m, a in (('b', 'area01'), ('c', 'area02'), ('d', 'area02'), ('e', 'area03'))]
+        out = {r['map']: r for r in register_areas.register(None, new, log=lambda *x: None, fixed=placed)}
+    finally:
+        for k, v in saved.items():
+            setattr(register_areas, k, v)
+    assert list(out) == ['b', 'c', 'd', 'e'], 'only the new rows come back'
+    assert out['b']['how'] == 'chain from a, settled' and out['b']['chain_start'] == [8.0, 20.0]
+    assert out['b']['root'] == [8.5, 20.0]
+    # a frame of new rows only: d is the sharpest (0.4 against 0.1), so c chains from d
+    assert out['d']['how'] == 'registration' and out['d']['root'] == [7.0, 8.0]
+    assert out['c']['how'] == 'chain from d, settled'
+    assert out['e']['how'] == 'registration'
+
+
 def test_the_tool_gives_the_table():
     world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
     if not ROMFS or not os.path.isdir(ROMFS) or not os.path.exists(world):
         if skip("FIRERED_LETSGO_ROMFS is not set or no data/world.json: needs your own Let's Go files and FireRed data"):
             return
+    import import_letsgo_field as f
     t = table()
-    rows = [dict(map=r['map'], area=r['area'], model=r['model']) for r in t['models']]
-    have = register_areas.register(ROMFS, rows, log=lambda *a: None, released=t.get('released'))
-    bad = register_areas.compare(t['models'], have)
+    row = lambda r: dict(map=r['map'], area=r['area'], model=r['model'])
+    shipped = [r for r in t['models'] if r['map'] not in f.S45_MAPS]
+    later = [r for r in t['models'] if r['map'] in f.S45_MAPS]
+    have = register_areas.register(ROMFS, [row(r) for r in shipped], log=lambda *a: None, released=t.get('released'))
+    bad = register_areas.compare(shipped, have)
+    # S45's rows were placed beside the shipped ones, which stay where they are (main(): fixed=the shipped rows).
+    have = register_areas.register(ROMFS, [row(r) for r in later], log=lambda *a: None, released=t.get('released'), fixed=shipped)
+    bad += register_areas.compare(later, have)
     assert not bad, bad
 
 
@@ -145,5 +213,7 @@ if __name__ == '__main__':
     test_cerulean_chains_from_route4_in_the_area04_frame()
     test_route24_and_route25_chain_from_cerulean_in_the_same_frame()
     test_vermilion_and_its_routes_are_placed_in_their_own_frames()
+    test_the_stretch_4_and_5_rows_are_placed_and_every_map_is_known()
+    test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone()
     test_the_tool_gives_the_table()
     print('ok')

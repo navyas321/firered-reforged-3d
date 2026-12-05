@@ -85,10 +85,10 @@ pub fn full_name(kind_name: &str, form: u8) -> String {
     }
 }
 
-/// The nine abilities FireRed does not have that the Alolan forms hold, each with its line in FireRed's style (FV-6d):
+/// The ten abilities FireRed does not have that the Alolan forms (and MELMETAL) hold, each with its line in FireRed's style (FV-6d):
 /// the simulator's name (data/abilities.ts) and the one line of description. The number is the simulator's own
 /// (modern.json `added_abilities`, above FireRed's 77), never written here.
-const ABILITY_LINES: [(&str, &str); 9] = [
+const ABILITY_LINES: [(&str, &str); 10] = [
     ("Gluttony", "Eats a held BERRY early."),
     ("Surge Surfer", "Doubles SPEED on Electric Terrain."),
     ("Snow Cloak", "Raises evasion in a hailstorm."),
@@ -98,6 +98,8 @@ const ABILITY_LINES: [(&str, &str); 9] = [
     ("Poison Touch", "May poison on contact."),
     ("Frisk", "Checks the foe's held item."),
     ("Cursed Body", "May disable a move that hits."),
+    // MELMETAL's (0.25.0, D-540).
+    ("Iron Fist", "Powers up punching moves."),
 ];
 
 /// The names and lines of the added abilities the forms hold join the text tables at their numbers (FV-6d, FV-6f: the
@@ -122,7 +124,7 @@ fn add_ability_text(data: &mut Data) -> Result<(), String> {
 }
 
 /// The ability number of a simulator name: FireRed's own (by the name in its table), else an added one's.
-fn ability_number(data: &Data, name: &str) -> Option<u8> {
+pub(crate) fn ability_number(data: &Data, name: &str) -> Option<u8> {
     // FireRed's names run words together (LIGHTNINGROD): compare without spaces.
     let squash = |s: &str| s.replace(' ', "").to_ascii_uppercase();
     let own = data.text.ability_names.iter().position(|n| squash(n) == squash(name)).filter(|n| (1..78).contains(n));

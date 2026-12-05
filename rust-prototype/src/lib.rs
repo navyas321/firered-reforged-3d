@@ -5,13 +5,23 @@ pub mod actors;
 pub mod escape;
 pub mod photo;
 pub mod town_map;
+pub mod legend;
 pub mod lift;
+pub mod seagallop;
+pub mod easy_chat;
+pub mod tower_sets;
+pub mod trainer_tower;
 pub mod spin_marks;
 pub mod fishing;
 pub mod added_items;
+pub mod added_species;
+pub mod master_trainers;
 pub mod added_moves;
 pub mod mega;
 pub mod mega_teams;
+pub mod shiny;
+pub mod size;
+pub mod league;
 pub mod battle;
 pub mod battle_data;
 pub mod choice_list;
@@ -21,40 +31,57 @@ pub mod engine_items;
 #[cfg(test)]
 mod engine_sweep;
 pub mod controls_guide;
+pub mod breeding;
+pub mod sevii_story;
+pub mod hatch;
 pub mod core;
+pub mod evolution_rules;
 pub mod day_care;
+pub mod daynight;
 pub mod encounter;
 pub mod field;
 pub mod field_move;
 pub mod flash;
+pub mod flight;
 pub mod strength;
 pub mod surf;
+pub mod waterfall;
 pub mod forms;
+pub mod fr_forms;
 pub mod free;
 pub mod gait;
 pub mod fame_checker;
+pub mod fan_club;
 pub mod game_flags;
 pub mod gym_beams;
 pub mod held_items;
 pub mod intro;
 pub mod item_use;
 pub mod itemfinder;
+pub mod judge;
 pub mod learn;
 pub mod list_move;
 pub mod own_scenes;
 pub mod own_words;
 pub mod people_models;
+pub mod pokerus;
 pub mod ma0;
+pub mod answers;
+pub mod letsgo_dress;
+pub mod big_moments;
 pub mod move_looks;
 pub mod move_sounds;
 pub mod move_tasks;
 pub mod roam;
+pub mod follower;
+pub mod roamer;
 pub mod shops;
 pub mod size_record;
 pub mod slot_art;
 pub mod slots;
 pub mod talk;
 pub mod tm_case;
+pub mod visitors;
 pub mod vs_seeker;
 pub mod riding;
 pub mod route;
@@ -68,6 +95,9 @@ pub mod pc_menu;
 pub mod teleporter_scene;
 pub mod ss_anne_scene;
 pub mod rooms;
+pub mod reach;
+pub mod diploma;
+pub mod card_stars;
 pub mod safari;
 #[cfg(test)]
 mod water_rule;
@@ -302,6 +332,14 @@ impl Map {
     }
 }
 
+/// The bed in the player's room (TD-5): the cells of its Let's Go model's piece (room-plans.json, PalletTown_PlayersHouse_2F "bed"),
+/// which the player faces from the east; A on it runs the own script that offers a rest until night or morning.
+pub const BED_SCRIPT: &str = "OwnScene_PlayersHouse_Bed";
+pub fn bed_cells(map: &str) -> &'static [Cell] {
+    const BEDROOM: [Cell; 3] = [Cell(2, 4), Cell(2, 5), Cell(2, 6)];
+    if map == "bedroom" { &BEDROOM } else { &[] }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Sign {
     pub at: Cell,
@@ -348,6 +386,21 @@ pub struct HiddenItem {
     pub flag: u16,
     pub quantity: u16,
     pub underfoot: bool,
+}
+/// A second layout of a map (FireRed's `setmaplayoutindex`: the Seafoam Islands' B3F and B4F once their currents are stopped): the
+/// same size and tilesets as the first, its own cells. `name` is the layout's id after the map's own, lower case ("current_stopped").
+#[derive(Clone, Debug, Deserialize)]
+pub struct AltLayout {
+    pub name: String,
+    /// FireRed's LAYOUT_ number (the table counted from 1): what a script's `setmaplayoutindex` carries. 0 in an import from before it.
+    #[serde(default)]
+    pub id: u16,
+    pub tiles: Vec<String>,
+    pub cells: Vec<u16>,
+    pub behaviors: Vec<u16>,
+    #[serde(default)]
+    pub terrains: Vec<u8>,
+    pub encounter_types: Vec<u8>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Map {
@@ -413,6 +466,15 @@ pub struct Map {
     /// (tools/import_world.py tree_metatiles). None for an import made before it did.
     #[serde(default)]
     pub tree_metatiles: Option<Vec<u16>>,
+    /// The layouts this map's own scripts switch to (see [`AltLayout`]); none for most maps and for an import from before them.
+    #[serde(default)]
+    pub alt_layouts: Vec<AltLayout>,
+    /// The name of the second layout showing now (`set_layout_named`); None while the first one shows.
+    #[serde(skip)]
+    pub on_layout: Option<String>,
+    /// The first layout, kept while a second one shows so it can come back (the Trainer Tower's floors change with each run).
+    #[serde(skip)]
+    pub first_layout: Option<Box<AltLayout>>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct World {
@@ -551,6 +613,12 @@ impl World {
 pub fn surfable_behavior(b: u16) -> bool {
     matches!(b, 0x10 | 0x11 | 0x12 | 0x13 | 0x15 | 0x1A | 0x1B | 0x50..=0x53)
 }
+/// MB_FALL_WARP (metatile_behaviors.h): a hole. A player who steps on it falls to the map its warp leads to (EventScript_DoFallWarp), and a
+/// boulder pushed onto it falls through (HandleBoulderFallThroughHole).
+pub const MB_FALL_WARP: u16 = 0x66;
+/// MB_STRENGTH_BUTTON (metatile_behaviors.h 27): Victory Road's floor switch. A boulder pushed onto it runs the coord event on its cell
+/// (HandleBoulderActivateVictoryRoadSwitch).
+pub const MB_STRENGTH_BUTTON: u16 = 0x20;
 /// MB_WATERFALL: surfable, but never fished (CanFish refuses it first).
 pub const MB_WATERFALL: u16 = 0x13;
 
@@ -562,6 +630,11 @@ impl Map {
             return !self.indoor;
         }
         matches!(self.map_type.as_str(), "MAP_TYPE_ROUTE" | "MAP_TYPE_TOWN" | "MAP_TYPE_UNDERWATER" | "MAP_TYPE_CITY" | "MAP_TYPE_OCEAN_ROUTE")
+    }
+    /// Inside a building: a room a doorway leads into (an indoor map, a secret base). A cave and the open air are not (FP-6: only a
+    /// doorway keeps a tall Pokemon out).
+    pub fn inside_building(&self) -> bool {
+        !self.outdoors() && self.map_type != "MAP_TYPE_UNDERGROUND"
     }
     /// Water the cell holds that a rod may be cast on (FireRed: the metatile's terrain is water, MetatileAtCoordsIsWaterTile,
     /// and it is not the waterfall). An import with no terrains reads the surfable behaviours. SURF reads the same.
@@ -687,6 +760,53 @@ impl Map {
             }
         }
     }
+    /// setmaplayoutindex (scrcmd.c ScrCmd_setmaplayoutindex, overworld.c SetCurrentMapLayout): the map's cells, behaviours, terrains and
+    /// letters are the layout of that number's (the Seafoam Islands' stopped currents); the people, warps and signs stay. False, and
+    /// nothing changes, when the map has no second layout of that number.
+    pub fn set_layout(&mut self, layout_id: u16) -> bool {
+        let Some(alt) = self.alt_layouts.iter().find(|a| a.id == layout_id).cloned() else { return false };
+        self.cells = alt.cells;
+        self.behaviors = alt.behaviors;
+        self.terrains = alt.terrains;
+        self.encounter_types = alt.encounter_types;
+        self.tiles = alt.tiles;
+        true
+    }
+    /// SetCurrentMapLayout by the layout's name (`Some("doubles")`) or back to the map's first layout (`None`): the Trainer Tower's floors
+    /// take the layout of the run's mode each time the script runs (trainer_tower.c sFloorLayouts), so a floor shown as a double floor
+    /// must come back as a single one. False, and nothing changes, when the map has no second layout of that name.
+    pub fn set_layout_named(&mut self, name: Option<&str>) -> bool {
+        if self.on_layout.as_deref() == name {
+            return true;
+        }
+        if let Some(name) = name {
+            if !self.alt_layouts.iter().any(|a| a.name == name) {
+                return false;
+            }
+        }
+        if let Some(first) = self.first_layout.take() {
+            let first = *first;
+            self.cells = first.cells;
+            self.behaviors = first.behaviors;
+            self.terrains = first.terrains;
+            self.encounter_types = first.encounter_types;
+            self.tiles = first.tiles;
+            self.on_layout = None;
+        }
+        let Some(name) = name else { return true };
+        let Some(alt) = self.alt_layouts.iter().find(|a| a.name == name).cloned() else { return false };
+        self.first_layout = Some(Box::new(AltLayout {
+            name: String::new(),
+            id: 0,
+            tiles: std::mem::replace(&mut self.tiles, alt.tiles),
+            cells: std::mem::replace(&mut self.cells, alt.cells),
+            behaviors: std::mem::replace(&mut self.behaviors, alt.behaviors),
+            terrains: std::mem::replace(&mut self.terrains, alt.terrains),
+            encounter_types: std::mem::replace(&mut self.encounter_types, alt.encounter_types),
+        }));
+        self.on_layout = Some(name.to_string());
+        true
+    }
     pub fn terrain_walkable(&self, p: Cell) -> bool {
         self.in_bounds(p) && ((self.cell(p) >> 10) & 3) == 0
     }
@@ -729,6 +849,9 @@ impl Map {
             border: vec![],
             tilesets: vec![],
             tree_metatiles: None,
+            alt_layouts: vec![],
+            on_layout: None,
+            first_layout: None,
             dynamic_warps: Vec::new(),
         }
     }
@@ -924,6 +1047,12 @@ pub struct Game {
     pub pending_surf: Option<surf::Ask>,
     /// FireRed's FLAG_SYS_USE_STRENGTH as the technique rules set it (field_move::is_on, mirrored every frame by `surf::keep`): boulders move.
     pub strength: bool,
+    /// High flight (flight.rs, FL-6): the sky he is in, if any. Set by X RISE on a flyer, ended by the landing.
+    pub sky: Option<flight::Sky>,
+    /// What the sky rules ask of the player's game (flight.rs Pass), copied by the field every frame.
+    pub sky_pass: flight::Pass,
+    /// The line a closed sky turned him round with (FL-9): the field says it once.
+    pub sky_said: Option<String>,
     /// A boulder is being pushed (strength.rs): the cell it stands on and the way; the field takes it and moves the boulder.
     pub pending_push: Option<(Cell, Cell)>,
     /// Frames left of the player's walk in place while the boulder he pushes moves (PUSH_FRAMES at the start).
@@ -934,11 +1063,16 @@ pub struct Game {
     /// way into a lift (the cell the player stood on, SetupWarp: the floor he came from) and by the lift's script
     /// (`setdynamicwarp`: the floor he chose). The save keeps it (core::State::dynamic_warp).
     pub dynamic_warp: Option<(String, Cell)>,
+    /// The last warp the player took was a fall through a hole (the cell he stepped on has MB_FALL_WARP, 0x66): the field reads it once
+    /// when the map is made (FieldCB_FallWarpExit: landing on the water of the Seafoam Islands' B3F or B4F sets VAR_TEMP_1).
+    pub fell: bool,
     /// The way the spinner floor is carrying the player (FireRed's PLAYER_AVATAR_FLAG_FORCED with its lastSpinTile): set when a
     /// step ends on a spinner tile, kept over the plain floor between, ended by a stopping tile or a wall.
     spin: Option<Cell>,
     /// A spin step began since the field last asked: it plays the spin's sound (PlaySpinSound).
     pub spun: bool,
+    /// WATERFALL is carrying him up (waterfall.rs, Task_UseWaterfall): he walks north, a tile at a time, while he stands on a waterfall.
+    pub climbing: bool,
     turn_ticks: u8,
     continuous: bool,
     pending_potion: bool,
@@ -971,8 +1105,10 @@ impl Game {
         Self {
             escape_warp: None,
             dynamic_warp: None,
+            fell: false,
             spin: None,
             spun: false,
+            climbing: false,
             map: id.into(),
             position,
             facing: SOUTH,
@@ -996,6 +1132,9 @@ impl Game {
             surf: None,
             pending_surf: None,
             strength: false,
+            sky: None,
+            sky_pass: flight::Pass::default(),
+            sky_said: None,
             pending_push: None,
             pushing: 0,
             turn_ticks: 0,
@@ -1006,7 +1145,7 @@ impl Game {
         }
     }
     pub fn busy(&self) -> bool {
-        self.motion.is_some() || self.turn_ticks > 0 || self.pushing > 0 || self.script_locked
+        self.motion.is_some() || self.turn_ticks > 0 || self.pushing > 0 || self.script_locked || self.sky.as_ref().is_some_and(flight::Sky::moving)
     }
     /// Where the player's body is, for the people who must not step into it: the free controller's position while it
     /// stands in `position`'s cell, else the cell's centre.
@@ -1030,6 +1169,7 @@ impl Game {
     pub fn tick(&mut self, world: &World, input: Input) {
         self.body = None;
         self.ticks += 1;
+        self.sky_tick();
         // GetAdjustedInitialTransitionFlags: a map that does not allow cycling puts the player on foot, whatever brought him in.
         if self.mount.is_some() && (!world.map(&self.map).allow_cycling || self.surf.is_some()) {
             self.mount = None;
@@ -1059,13 +1199,20 @@ impl Game {
             return;
         }
         if input.interact {
-            self.interact(world);
+            // FL-11: nothing on the ground happens to a high flyer: no one is talked to from the air.
+            if self.sky.is_none() {
+                self.interact(world);
+            }
             return;
         }
         if self.script_locked {
             return;
         }
         if self.dialogue.is_some() {
+            return;
+        }
+        // The rise and the landing take his keys (FL-6).
+        if self.sky.as_ref().is_some_and(flight::Sky::moving) {
             return;
         }
         // The Cycling Road's slope pulls him down it (BikeInputHandler_Normal comes with the keypad, after A and before the walk).
@@ -1089,7 +1236,21 @@ impl Game {
             return;
         }
         self.facing = d;
+        // FL-7: high up nothing collides; the only edges are the world's and a closed sky's.
+        if self.sky.is_some() {
+            if !diagonal {
+                self.sky_step(world, d);
+            }
+            return;
+        }
         self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        // FL-4: a low flyer with SURF on goes out over the water and comes in from it, as the same press moves it on the land.
+        if self.last_collision == Collision::Elevation && self.skims() {
+            let ahead = world.destination(&self.map, self.position.offset(d));
+            if ahead.is_some_and(|(m, q)| (world.map(&m).water(q) || world.map(&self.map).water(self.position)) && !world.map(&m).npcs.iter().any(|n| n.claims(q))) {
+                self.last_collision = Collision::None;
+            }
+        }
         // CheckForObjectEventCollision: land ahead of a surfing player is a jump onto it (CanStopSurfing); an object ahead is pushed when
         // it is a boulder and STRENGTH is on (TryPushBoulder). Both are for the four ways, as FireRed's.
         let acted = !diagonal
@@ -1165,6 +1326,11 @@ impl Game {
         }
     }
     fn arrive(&mut self, world: &World) {
+        // FL-14: doors, stairs and warps are tiles; the air has none.
+        if self.sky.is_some() {
+            self.continuous = false;
+            return;
+        }
         let here = world.map(&self.map);
         // A lift's door (a warp of FireRed's to MAP_DYNAMIC) goes where the dynamic warp says; the other warps go where they go.
         let dynamic = if here.dynamic_warps.contains(&self.position) { self.dynamic_warp.clone() } else { None };
@@ -1176,6 +1342,7 @@ impl Game {
                 self.dynamic_warp = Some((self.map.clone(), self.position));
             }
             self.update_escape_warp(world, &to_map);
+            self.fell = here.behavior(self.position) == MB_FALL_WARP;
             self.map = to_map;
             self.position = to;
             self.spin = None;
@@ -1240,6 +1407,10 @@ impl Game {
     /// (PLAYER_AVATAR_FLAG_FORCED and lastSpinTile are kept, TryUpdatePlayerSpinDirection takes it up again). Returns whether a
     /// step began.
     pub fn spin_step(&mut self, world: &World) -> bool {
+        // WATERFALL carries him on (waterfall_3/4: while his tile is a waterfall he walks north again, whatever stands in the way).
+        if self.climbing {
+            return self.climb_step(world);
+        }
         // A surfer on a water current is carried the same way (ForcedMovement_PushedBy*Current: PlayerRideWaterCurrent, MOVE_SPEED_FAST_2).
         let (d, frames, spinning) = match self.spin {
             Some(d) => (d, 8, true),
@@ -1419,6 +1590,10 @@ impl Game {
                 self.pending_script = Some(("EventScript_HiddenItemScript".into(), String::new()));
                 self.script_locked = true;
             }
+        } else if self.field_scripts && bed_cells(&self.map).contains(&q) {
+            // The bed (TD-5): rest until night or morning, one question; only with the story's scripts (it is a script).
+            self.pending_script = Some((BED_SCRIPT.into(), String::new()));
+            self.script_locked = true;
         } else if m.behavior(q) == MB_PC {
             // A on a PC starts FireRed's script (field_control_avatar.c: EventScript_PC); with the story's scripts off the
             // boxes open as before (BL-3011).
@@ -1464,6 +1639,26 @@ mod tests {
         m.set_metatile(p, 0x2a5, false);
         assert!(m.terrain_walkable(p));
         m.set_metatile(Cell(-1, 99), 1, true);
+    }
+    /// 0.19.0 (Seafoam): every second layout carries FireRed's own LAYOUT_ number (the importer's `id`), `set_layout` swaps the cells by
+    /// it and refuses a number the map has no layout for; the Seafoam 1F's two holes are fall warps (MB_FALL_WARP).
+    #[test]
+    fn second_layouts_swap_by_their_number_and_the_seafoam_holes_are_fall_warps() {
+        let mut w = world();
+        let with: Vec<usize> = (0..w.maps.len()).filter(|&i| !w.maps[i].alt_layouts.is_empty()).collect();
+        assert!(!with.is_empty(), "the Seafoam Islands' stopped currents are second layouts");
+        for i in with {
+            let m = &mut w.maps[i];
+            assert!(m.alt_layouts.iter().all(|a| a.id != 0), "{}: a second layout without its number (import the world again)", m.id);
+            let alt = m.alt_layouts[0].clone();
+            assert!(m.set_layout(alt.id), "{}", m.id);
+            assert_eq!((&m.cells, &m.behaviors), (&alt.cells, &alt.behaviors), "{}", m.id);
+            assert!(!m.set_layout(0), "{}: no layout is number 0", m.id);
+        }
+        let one = w.maps.iter().find(|m| m.id == "seafoam_islands_1f").unwrap();
+        for hole in [Cell(21, 8), Cell(30, 8)] {
+            assert_eq!(one.behavior(hole), MB_FALL_WARP, "{hole:?}");
+        }
     }
     /// S-1 (BL-3017; SO-1, SO-7): world.json keeps every object with its flag; Free play places only those without
     /// one, exactly the ones it placed before; the script runner's objects are the world's, by local id.
@@ -1553,10 +1748,14 @@ mod tests {
 "));
         eprintln!("audit: {ways} ways through, {} one-way: {one_way:?}", one_way.len());
         assert!(ways > 400, "{ways} ways through");
-        // The only ways through with no way back in the data are into the two elevators (Celadon's store,
-        // the Rocket Hideout): FireRed picks their way out by floor while the game runs. Any other is a
-        // way back gone missing.
-        let lost: Vec<&String> = one_way.iter().filter(|w| !w.contains("_elevator ")).collect();
+        // The only ways through with no way back in the data are into the elevators (Celadon's store, the Rocket Hideout, Silph Co.,
+        // the Trainer Tower): FireRed picks their way out by floor while the game runs; the Lost Cave's rooms, a maze whose warps lead
+        // on to rooms that do not lead back; and the holes of the Dotted Hole's B2F to B4F, which land on its 1F's ladder. Any other
+        // is a way back gone missing.
+        let lost: Vec<&String> = one_way
+            .iter()
+            .filter(|w| !w.contains("_elevator ") && !w.starts_with("lost_cave_") && !(w.starts_with("dotted_hole_b") && w.contains("-> dotted_hole_1f ")))
+            .collect();
         assert!(lost.is_empty(), "no way back:
 {lost:?}");
     }
@@ -1927,7 +2126,9 @@ mod tests {
         assert_eq!(w.destination("route2", Cell(15, -1)).unwrap().0, "pewter");
         // West of Route 1 has no map connection
         assert!(w.destination("route1", Cell(-1, 20)).is_none());
-        assert!(w.destination("pallet", Cell(12, 20)).is_none());
+        // Pallet Town has no map to the west; its south edge is Route 21 North since 0.19.0
+        assert!(w.destination("pallet", Cell(-1, 10)).is_none());
+        assert_eq!(w.destination("pallet", Cell(12, 20)).unwrap().0, "route21_north");
     }
     #[test]
     fn collision_is_independent_of_art() {
@@ -1941,6 +2142,632 @@ mod tests {
         let mut w = world();
         w.maps[0].connections[0].map = "missing".into();
         assert!(w.validate().is_err());
+    }
+    /// 0.19.0 (stretches 6 and 7): the maps tools/import_world.py names for Saffron City, Silph Co., Routes 19 to 21, the Seafoam
+    /// Islands, Cinnabar Island with its Lab and the Pokemon Mansion. The Cable Club floors of the two Centers and Route 19's house
+    /// nothing links to are left out, as every earlier Center's and Route 6's are.
+    const STRETCH_6_7_MAPS: [&str; 44] = [
+        "saffron",
+        "saffron_connection",
+        "saffron_copycat_1f",
+        "saffron_copycat_2f",
+        "saffron_dojo",
+        "saffron_gym",
+        "saffron_house",
+        "saffron_mart",
+        "saffron_mr_psychic",
+        "saffron_center",
+        "saffron_fan_club",
+        "silph_co_1f",
+        "silph_co_2f",
+        "silph_co_3f",
+        "silph_co_4f",
+        "silph_co_5f",
+        "silph_co_6f",
+        "silph_co_7f",
+        "silph_co_8f",
+        "silph_co_9f",
+        "silph_co_10f",
+        "silph_co_11f",
+        "silph_co_elevator",
+        "route19",
+        "route20",
+        "route21_north",
+        "route21_south",
+        "seafoam_islands_1f",
+        "seafoam_islands_b1f",
+        "seafoam_islands_b2f",
+        "seafoam_islands_b3f",
+        "seafoam_islands_b4f",
+        "cinnabar_island",
+        "cinnabar_gym",
+        "cinnabar_mart",
+        "cinnabar_center",
+        "cinnabar_lab_entrance",
+        "cinnabar_lab_experiment_room",
+        "cinnabar_lab_lounge",
+        "cinnabar_lab_research_room",
+        "pokemon_mansion_1f",
+        "pokemon_mansion_2f",
+        "pokemon_mansion_3f",
+        "pokemon_mansion_b1f",
+    ];
+    #[test]
+    fn the_maps_of_stretches_6_and_7_are_in_the_world() {
+        let w = world();
+        for id in STRETCH_6_7_MAPS {
+            assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
+        }
+        for id in ["saffron_center_2f", "cinnabar_center_2f", "route19_unused_house"] {
+            assert!(!w.maps.iter().any(|m| m.id == id), "{id} is left out");
+        }
+    }
+    /// The roads are joined edge to edge as FireRed's headers join them (offsets from map.json): Pallet Town's south edge is Route 21
+    /// North, Fuchsia City's is Route 19, Route 19 goes on west to Route 20 and Route 20 to Cinnabar Island, which Route 21 South
+    /// reaches from Pallet; the four roads of Saffron City meet its stand-in map. Walked as a player walks it, both ways.
+    #[test]
+    fn the_sea_roads_and_the_roads_to_saffron_are_joined_edge_to_edge() {
+        let w = world();
+        let edges = [
+            ("pallet", "down", "route21_north", 0),
+            ("route21_north", "up", "pallet", 0),
+            ("route21_north", "down", "route21_south", 0),
+            ("route21_south", "up", "route21_north", 0),
+            ("route21_south", "down", "cinnabar_island", 0),
+            ("cinnabar_island", "up", "route21_south", 0),
+            ("cinnabar_island", "right", "route20", 0),
+            ("route20", "left", "cinnabar_island", 0),
+            ("route20", "right", "route19", -40),
+            ("route19", "left", "route20", 40),
+            ("route19", "up", "fuchsia", -12),
+            ("fuchsia", "down", "route19", 12),
+            ("route5", "down", "saffron_connection", 0),
+            ("route7", "right", "saffron_connection", -10),
+            ("route8", "left", "saffron_connection", -10),
+            ("saffron_connection", "up", "route5", 0),
+            ("saffron_connection", "left", "route7", 10),
+            ("saffron_connection", "right", "route8", 10),
+        ];
+        for (from, direction, to, offset) in edges {
+            let c = w.map(from).connections.iter().find(|c| c.direction == direction).unwrap_or_else(|| panic!("{from} has no {direction} edge"));
+            assert_eq!((c.map.as_str(), c.offset), (to, offset), "{from} {direction}");
+        }
+        // FireRed's Saffron City lists the four roads but they join the map made for them, so the city has no edge of its own.
+        assert!(w.map("saffron").connections.is_empty());
+        // Route 6 and the stand-in map are 12 cells off each other in FireRed's own headers: no edge either way.
+        assert!(w.map("route6").connections.iter().all(|c| c.direction != "up") && w.map("saffron_connection").connections.iter().all(|c| c.direction != "down"));
+        for (from, at, direction, to, landing) in [
+            ("pallet", Cell(8, 19), SOUTH, "route21_north", Cell(8, 0)),
+            ("fuchsia", Cell(20, 39), SOUTH, "route19", Cell(8, 0)),
+            ("route21_south", Cell(3, 49), SOUTH, "cinnabar_island", Cell(3, 0)),
+            ("cinnabar_island", Cell(23, 1), EAST, "route20", Cell(0, 1)),
+            ("route20", Cell(119, 4), EAST, "route19", Cell(0, 44)),
+        ] {
+            let mut g = Game::new(&w, from);
+            g.position = at;
+            g.elevation = w.map(from).elevation(at);
+            complete(&mut g, &w, direction, false);
+            assert_eq!((g.map.as_str(), g.position), (to, landing), "{from} to {to}");
+            complete(&mut g, &w, Cell(-direction.0, -direction.1), false);
+            assert_eq!((g.map.as_str(), g.position), (from, at), "{to} back to {from}");
+        }
+    }
+    /// A door is walked in and out of: Saffron City's Center and Silph Co.'s front door (FireRed's warps 6 and 0 of the city).
+    #[test]
+    fn the_doors_of_saffron_city_are_walked_in_and_out() {
+        let w = world();
+        for (at, inside, room) in [(Cell(24, 39), "saffron_center", Cell(7, 7)), (Cell(33, 31), "silph_co_1f", Cell(8, 19))] {
+            let mut g = Game::new(&w, "saffron");
+            g.position = at;
+            g.elevation = w.map("saffron").elevation(at);
+            complete(&mut g, &w, NORTH, false);
+            assert_eq!((g.map.as_str(), g.position), (inside, room), "in at {at:?}");
+            complete(&mut g, &w, SOUTH, false);
+            assert_eq!((g.map.as_str(), g.position), ("saffron", at), "out of {inside}");
+        }
+    }
+    /// Every warp of the new maps has its way back: the cell it lands on warps to the map it came from. FireRed's two ways that do not:
+    /// the doors of the Silph Co. lift (a dynamic warp, set by the way in) and the two holes of Seafoam B3F (they land on B2F's
+    /// own cells, which lead up to B1F). The gates' two warps each into Saffron City are in, and Saffron's 15 warps and its Gym's
+    /// 33 pads are all there.
+    #[test]
+    fn every_warp_of_the_new_maps_has_its_way_back() {
+        let w = world();
+        for id in STRETCH_6_7_MAPS {
+            for warp in &w.map(id).warps {
+                if warp.map == "silph_co_elevator" || (id == "seafoam_islands_b3f" && warp.map == "seafoam_islands_b2f") {
+                    continue;
+                }
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        let has_all = |id: &str, n: usize| (0..n).all(|i| w.map(id).warps.iter().any(|x| x.source_index == i));
+        for (id, n) in [("saffron", 15), ("saffron_gym", 33), ("silph_co_3f", 10), ("seafoam_islands_b1f", 11), ("pokemon_mansion_1f", 10), ("cinnabar_island", 5)] {
+            assert!(has_all(id, n), "{id}: FireRed's {n} warps");
+        }
+        for gate in ["route5_gate_south", "route6_gate_north", "route7_gate_east", "route8_gate_west"] {
+            assert!(w.map(gate).warps.iter().filter(|x| x.map == "saffron").count() >= 2, "{gate} warps into Saffron City");
+        }
+        assert_eq!(w.map("silph_co_elevator").dynamic_warps, vec![Cell(2, 5)]);
+        assert!(w.map("silph_co_1f").warps.iter().any(|x| x.map == "silph_co_2f"));
+    }
+    /// FireRed's `setmaplayoutindex`: the Seafoam Islands' B3F and B4F keep the layout their currents stopped leave beside the first,
+    /// the same size, with fewer current tiles (behaviours 0x50 to 0x53). The Trainer Tower's eight floors keep the two layouts
+    /// trainer_tower.c's sFloorLayouts gives each of them besides the first (SetCurrentMapLayout: doubles and knockout, the same size and
+    /// tilesets); no other map has a second layout (Seven Island's house of the e-Reader trainer is left out: no e-Reader).
+    #[test]
+    fn the_seafoam_floors_and_the_trainer_tower_keep_their_second_layouts() {
+        let w = world();
+        let currents = |behaviors: &[u16]| behaviors.iter().filter(|&&b| (0x50..=0x53).contains(&b)).count();
+        let mut tower = 0;
+        for m in &w.maps {
+            let switches = ["seafoam_islands_b3f", "seafoam_islands_b4f"].contains(&m.id.as_str());
+            let floor = (1..=8).any(|n| m.id == format!("trainer_tower_{n}f"));
+            let names: Vec<&str> = m.alt_layouts.iter().map(|a| a.name.as_str()).collect();
+            let expected: &[&str] = if switches {
+                &["current_stopped"]
+            } else if floor {
+                &["doubles", "knockout"]
+            } else {
+                &[]
+            };
+            assert_eq!(names, expected, "{}", m.id);
+            tower += usize::from(floor) * (1 + m.alt_layouts.len());
+            for alt in &m.alt_layouts {
+                assert_eq!((alt.tiles.len(), alt.cells.len(), alt.behaviors.len(), alt.encounter_types.len()), (m.tiles.len(), m.cells.len(), m.behaviors.len(), m.encounter_types.len()), "{}", m.id);
+                assert_ne!(alt.cells, m.cells, "{}", m.id);
+                if switches {
+                    assert!(currents(&alt.behaviors) < currents(&m.behaviors), "{}: the stopped layout has fewer currents", m.id);
+                }
+            }
+        }
+        assert_eq!(tower, 24, "the Tower's 8 floors with 3 layouts each");
+    }
+    /// Saffron City and Cinnabar Island are places a whiteout wakes in and FLY lands on (heal_locations.json: the Center's 7,4 and the
+    /// city's own 24,39 and 14,12).
+    #[test]
+    fn saffron_and_cinnabar_are_heal_locations() {
+        let w = world();
+        for (center, town, at) in [("saffron_center", "saffron", Cell(24, 39)), ("cinnabar_center", "cinnabar_island", Cell(14, 12))] {
+            let r = w.respawns.iter().find(|r| r.map.as_deref() == Some(center)).unwrap_or_else(|| panic!("no heal location in {center}"));
+            assert_eq!((r.x, r.y, r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), (7, 4, Some(town), at), "{center}");
+        }
+    }
+    /// 0.19.0 (the first Sevii visit): the maps tools/import_world.py names for One, Two and Three Island with their buildings and
+    /// harbours, Kindle Road, Treasure Beach, Cape Brink, Bond Bridge, the Berry Forest, Three Isle Port and every floor of Mt. Ember.
+    /// The Centers' 2F is left out, as in every Center; Three Isle Port's Dunsparce Tunnel is the Rockets' story, a later visit.
+    const SEVII_1_3_MAPS: [&str; 40] = [
+        "one_island",
+        "one_island_harbor",
+        "one_island_house1",
+        "one_island_house2",
+        "kindle_road",
+        "kindle_road_ember_spa",
+        "one_island_center",
+        "treasure_beach",
+        "two_island",
+        "two_island_harbor",
+        "two_island_house",
+        "two_island_game_corner",
+        "two_island_center",
+        "cape_brink",
+        "cape_brink_house",
+        "three_island",
+        "three_island_harbor",
+        "three_island_house1",
+        "three_island_house2",
+        "three_island_house3",
+        "three_island_house4",
+        "three_island_house5",
+        "three_island_mart",
+        "three_island_center",
+        "berry_forest",
+        "bond_bridge",
+        "three_isle_port",
+        "mt_ember_exterior",
+        "mt_ember_ruby_path_1f",
+        "mt_ember_ruby_path_b1f",
+        "mt_ember_ruby_path_b1f_stairs",
+        "mt_ember_ruby_path_b2f",
+        "mt_ember_ruby_path_b2f_stairs",
+        "mt_ember_ruby_path_b3f",
+        "mt_ember_ruby_path_b4f",
+        "mt_ember_ruby_path_b5f",
+        "mt_ember_summit",
+        "mt_ember_summit_path_1f",
+        "mt_ember_summit_path_2f",
+        "mt_ember_summit_path_3f",
+    ];
+    #[test]
+    fn the_maps_of_the_first_sevii_visit_are_in_the_world() {
+        let w = world();
+        for id in SEVII_1_3_MAPS {
+            assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
+        }
+        for id in ["one_island_center_2f", "two_island_center_2f", "three_island_center_2f", "three_island_dunsparce_tunnel"] {
+            assert!(!w.maps.iter().any(|m| m.id == id), "{id} is left out");
+        }
+        // The harbours are the same room (LAYOUT_ISLAND_HARBOR), the houses the same layout, with their own people.
+        assert_eq!(w.map("one_island_harbor").tiles, w.map("three_island_harbor").tiles);
+        assert!(w.map("mt_ember_exterior").warps.iter().any(|x| x.map == "kindle_road") && w.map("kindle_road").warps.iter().any(|x| x.map == "mt_ember_exterior"));
+    }
+    /// The islands' roads are joined edge to edge as FireRed's headers join them (offsets from map.json), and the ways across are walked
+    /// both ways: Kindle Road at One Island's east edge, Cape Brink north of Two Island, Three Isle Port south of Three Island and Bond
+    /// Bridge to its west. Treasure Beach's edge is open sea at One Island's south edge: the edge is joined, nobody walks it.
+    #[test]
+    fn the_islands_and_their_roads_are_joined_edge_to_edge() {
+        let w = world();
+        let edges = [
+            ("one_island", "down", "treasure_beach", 0),
+            ("treasure_beach", "up", "one_island", 0),
+            ("one_island", "right", "kindle_road", -120),
+            ("kindle_road", "left", "one_island", 120),
+            ("two_island", "up", "cape_brink", 24),
+            ("cape_brink", "down", "two_island", -24),
+            ("three_island", "down", "three_isle_port", 0),
+            ("three_isle_port", "up", "three_island", 0),
+            ("three_island", "left", "bond_bridge", 0),
+            ("bond_bridge", "right", "three_island", 0),
+        ];
+        for (from, direction, to, offset) in edges {
+            let c = w.map(from).connections.iter().find(|c| c.direction == direction).unwrap_or_else(|| panic!("{from} has no {direction} edge"));
+            assert_eq!((c.map.as_str(), c.offset), (to, offset), "{from} {direction}");
+        }
+        for (from, at, direction, to, landing) in [
+            ("one_island", Cell(23, 12), EAST, "kindle_road", Cell(0, 132)),
+            ("two_island", Cell(36, 0), NORTH, "cape_brink", Cell(12, 39)),
+            ("three_island", Cell(10, 39), SOUTH, "three_isle_port", Cell(10, 0)),
+            ("three_island", Cell(0, 7), WEST, "bond_bridge", Cell(95, 7)),
+        ] {
+            let mut g = Game::new(&w, from);
+            g.position = at;
+            g.elevation = w.map(from).elevation(at);
+            complete(&mut g, &w, direction, false);
+            assert_eq!((g.map.as_str(), g.position), (to, landing), "{from} to {to}");
+            complete(&mut g, &w, Cell(-direction.0, -direction.1), false);
+            assert_eq!((g.map.as_str(), g.position), (from, at), "{to} back to {from}");
+        }
+    }
+    /// Every warp of the first Sevii visit's maps has its way back (the cell it lands on warps to the map it came from), and the
+    /// towns' doors are all there: One Island's four, Two Island's four and Three Island's seven, Mt. Ember's six outside.
+    #[test]
+    fn every_warp_of_the_sevii_maps_has_its_way_back() {
+        let w = world();
+        for id in SEVII_1_3_MAPS {
+            for warp in &w.map(id).warps {
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        let has_all = |id: &str, n: usize| (0..n).all(|i| w.map(id).warps.iter().any(|x| x.source_index == i));
+        // Mt. Ember's outside has FireRed's six, Three Island's seven, Two and One Island's four, Three Isle Port's third (its two
+        // tunnel warps are not in).
+        for (id, n) in [("one_island", 4), ("two_island", 4), ("three_island", 7), ("mt_ember_exterior", 6), ("kindle_road", 3), ("mt_ember_ruby_path_b3f", 3)] {
+            assert!(has_all(id, n), "{id}: FireRed's {n} warps");
+        }
+        assert!(w.map("three_isle_port").warps.iter().any(|x| x.map == "three_island_harbor" && x.source_index == 2));
+        // The doorway's lane cells beside it warp too (doors.rs), and are not FireRed's own.
+        assert_eq!(w.map("three_isle_port").warps.iter().filter(|x| x.source_index != LANE).count(), 1);
+        // No map of the visit has a second layout.
+        assert!(SEVII_1_3_MAPS.iter().all(|id| w.map(id).alt_layouts.is_empty()));
+    }
+    /// One, Two and Three Island are places a whiteout wakes in and FLY lands on (heal_locations.json: One Island's Center 5,4, the others'
+    /// 7,4, and the towns' own 14,6, 21,8 and 14,28).
+    #[test]
+    fn the_three_islands_are_heal_locations() {
+        let w = world();
+        for (center, town, wake, at) in [
+            ("one_island_center", "one_island", Cell(5, 4), Cell(14, 6)),
+            ("two_island_center", "two_island", Cell(7, 4), Cell(21, 8)),
+            ("three_island_center", "three_island", Cell(7, 4), Cell(14, 28)),
+        ] {
+            let r = w.respawns.iter().find(|r| r.map.as_deref() == Some(center)).unwrap_or_else(|| panic!("no heal location in {center}"));
+            assert_eq!((Cell(r.x, r.y), r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), (wake, Some(town), at), "{center}");
+        }
+    }
+    /// 0.21.0 (stretch 8): the maps tools/import_world.py names for Route 23, Victory Road, the Indigo Plateau with its Center, the
+    /// Elite Four's rooms, the Champion's room and the Hall of Fame. Route 22, its gate and the Viridian Gym were in already; Route 23's
+    /// house nothing links to is left out, as every unused house and every Center's Cable Club floor is.
+    const STRETCH_8_MAPS: [&str; 13] = [
+        "route23",
+        "victory_road_1f",
+        "victory_road_2f",
+        "victory_road_3f",
+        "indigo_plateau",
+        "indigo_center",
+        "indigo_center_2f",
+        "league_lorelei",
+        "league_bruno",
+        "league_agatha",
+        "league_lance",
+        "league_champion",
+        "hall_of_fame",
+    ];
+    #[test]
+    fn the_maps_of_stretch_8_are_in_the_world() {
+        let w = world();
+        for id in STRETCH_8_MAPS {
+            assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
+        }
+        assert!(!w.maps.iter().any(|m| m.id == "route23_unused_house"), "Route 23's unused house is left out");
+        assert!(w.maps.iter().any(|m| m.id == "viridian_gym"), "the Viridian Gym was in already");
+    }
+    /// The road to the League is joined edge to edge as FireRed's headers join it: Route 22's north edge is Route 23, whose north edge
+    /// is the Indigo Plateau (the offsets are all 0).
+    #[test]
+    fn route_22_goes_on_to_route_23_and_the_indigo_plateau() {
+        let w = world();
+        for (from, direction, to) in [("route22", "up", "route23"), ("route23", "down", "route22"), ("route23", "up", "indigo_plateau"), ("indigo_plateau", "down", "route23")] {
+            let c = w.map(from).connections.iter().find(|c| c.direction == direction).unwrap_or_else(|| panic!("{from} has no {direction} edge"));
+            assert_eq!((c.map.as_str(), c.offset), (to, 0), "{from} {direction}");
+        }
+        assert_eq!(w.destination("route22", Cell(8, -1)).unwrap().0, "route23");
+        assert_eq!(w.destination("route23", Cell(8, 160)).unwrap().0, "route22");
+        assert_eq!(w.destination("route23", Cell(8, -1)).unwrap().0, "indigo_plateau");
+        assert_eq!(w.destination("indigo_plateau", Cell(8, 20)).unwrap().0, "route23");
+    }
+    /// Every warp of the new maps has its way back: the cell it lands on warps to the map it came from (FireRed's own warps here are all
+    /// paired), and the warps of Route 23 (4), Victory Road's floors (2, 9 and 5) and the Center (3) are all there.
+    #[test]
+    fn every_warp_of_stretch_8_has_its_way_back() {
+        let w = world();
+        for id in STRETCH_8_MAPS {
+            for warp in &w.map(id).warps {
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        let has_all = |id: &str, n: usize| (0..n).all(|i| w.map(id).warps.iter().any(|x| x.source_index == i));
+        for (id, n) in [("route23", 4), ("victory_road_1f", 2), ("victory_road_2f", 9), ("victory_road_3f", 5), ("indigo_center", 3)] {
+            assert!(has_all(id, n), "{id}: FireRed's {n} warps");
+        }
+        // The League's rooms are one corridor: the Center's door at the top, then the four, the Champion and the Hall of Fame.
+        let mut at = "indigo_center".to_string();
+        for next in ["league_lorelei", "league_bruno", "league_agatha", "league_lance", "league_champion", "hall_of_fame"] {
+            assert!(w.map(&at).warps.iter().any(|x| x.map == next), "{at} leads to {next}");
+            at = next.to_string();
+        }
+    }
+    /// The Indigo Plateau is a place a whiteout wakes in and FLY lands on (heal_locations.json: the Center's 13,12 and the plateau's 11,7).
+    #[test]
+    fn the_indigo_plateau_is_a_heal_location() {
+        let w = world();
+        let r = w.respawns.iter().find(|r| r.map.as_deref() == Some("indigo_center")).expect("no heal location in indigo_center");
+        assert_eq!((r.x, r.y, r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), (13, 12, Some("indigo_plateau"), Cell(11, 7)));
+        assert!(w.map("indigo_center").walkable(Cell(13, 12)));
+    }
+    /// 0.23.0 (the Sevii Islands, islands 4 to 7): the maps tools/import_world.py names for Four, Five, Six and Seven Island with their
+    /// buildings and harbours, the Icefall Cave, Five Isle Meadow, the Rocket Warehouse, Memorial Pillar, the Water Labyrinth, Resort
+    /// Gorgeous, the Lost Cave, the Dotted Hole, Ruin Valley, Pattern Bush, Green Path, Outcast Island, Water Path, the Altering Cave,
+    /// Tanoby Ruins and its chambers, Sevault Canyon, the Canyon Entrance and the Trainer Tower with its lobby and floors. The Centers' 2F
+    /// is left out, as in every Center; Seven Island's unused house has no warp and nothing leads to it.
+    const SEVII_4_7_MAPS: [&str; 87] = [
+        "four_island",
+        "four_island_harbor",
+        "four_island_house1",
+        "four_island_house2",
+        "four_island_lorelei_house",
+        "four_island_mart",
+        "four_island_center",
+        "four_island_day_care",
+        "icefall_cave_entrance",
+        "icefall_cave_1f",
+        "icefall_cave_b1f",
+        "icefall_cave_back",
+        "five_island",
+        "five_island_harbor",
+        "five_island_house1",
+        "five_island_house2",
+        "five_island_center",
+        "five_isle_meadow",
+        "memorial_pillar",
+        "water_labyrinth",
+        "resort_gorgeous",
+        "resort_gorgeous_house",
+        "rocket_warehouse",
+        "lost_cave_entrance",
+        "lost_cave_room1",
+        "lost_cave_room2",
+        "lost_cave_room3",
+        "lost_cave_room4",
+        "lost_cave_room5",
+        "lost_cave_room6",
+        "lost_cave_room7",
+        "lost_cave_room8",
+        "lost_cave_room9",
+        "lost_cave_room10",
+        "lost_cave_room11",
+        "lost_cave_room12",
+        "lost_cave_room13",
+        "lost_cave_room14",
+        "six_island",
+        "six_island_harbor",
+        "six_island_house",
+        "six_island_mart",
+        "six_island_center",
+        "dotted_hole_1f",
+        "dotted_hole_b1f",
+        "dotted_hole_b2f",
+        "dotted_hole_b3f",
+        "dotted_hole_b4f",
+        "dotted_hole_sapphire_room",
+        "ruin_valley",
+        "pattern_bush",
+        "green_path",
+        "outcast_island",
+        "water_path",
+        "water_path_house1",
+        "water_path_house2",
+        "altering_cave",
+        "seven_island",
+        "seven_island_harbor",
+        "seven_island_house_room1",
+        "seven_island_house_room2",
+        "seven_island_mart",
+        "seven_island_center",
+        "sevault_canyon_entrance",
+        "sevault_canyon",
+        "sevault_canyon_house",
+        "tanoby_key",
+        "tanoby_ruins",
+        "tanoby_ruins_monean_chamber",
+        "tanoby_ruins_liptoo_chamber",
+        "tanoby_ruins_weepth_chamber",
+        "tanoby_ruins_dilford_chamber",
+        "tanoby_ruins_scufib_chamber",
+        "tanoby_ruins_rixy_chamber",
+        "tanoby_ruins_viapois_chamber",
+        "seven_island_trainer_tower",
+        "trainer_tower_lobby",
+        "trainer_tower_1f",
+        "trainer_tower_2f",
+        "trainer_tower_3f",
+        "trainer_tower_4f",
+        "trainer_tower_5f",
+        "trainer_tower_6f",
+        "trainer_tower_7f",
+        "trainer_tower_8f",
+        "trainer_tower_elevator",
+        "trainer_tower_roof",
+    ];
+    #[test]
+    fn the_maps_of_the_sevii_islands_four_to_seven_are_in_the_world() {
+        let w = world();
+        for id in SEVII_4_7_MAPS {
+            assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
+        }
+        for id in ["four_island_center_2f", "five_island_center_2f", "six_island_center_2f", "seven_island_center_2f"] {
+            assert!(!w.maps.iter().any(|m| m.id == id), "{id} is left out");
+        }
+        assert!(!w.maps.iter().any(|m| m.source == "SevenIsland_UnusedHouse"), "the unused house is left out");
+        // The harbours are the same room (LAYOUT_ISLAND_HARBOR); the Trainer Tower's lobby leads to its first floor, its outside and its lift.
+        assert_eq!(w.map("four_island_harbor").tiles, w.map("seven_island_harbor").tiles);
+        let lobby: Vec<&str> = w.map("trainer_tower_lobby").warps.iter().map(|x| x.map.as_str()).collect();
+        assert_eq!(lobby, ["trainer_tower_1f", "seven_island_trainer_tower", "trainer_tower_elevator"]);
+        assert_eq!(w.map("trainer_tower_elevator").dynamic_warps, vec![Cell(2, 5)]);
+    }
+    /// The islands' roads are joined edge to edge as FireRed's headers join them (offsets from map.json): Five Island, its Meadow, Memorial
+    /// Pillar, the Water Labyrinth and Resort Gorgeous; Six Island, Green Path, Outcast Island, Ruin Valley and Water Path (whose west
+    /// edge joins three maps); Seven Island, the Trainer Tower's outside, the Canyon Entrance, Sevault Canyon and Tanoby Ruins.
+    #[test]
+    fn the_sevii_roads_are_joined_edge_to_edge() {
+        let w = world();
+        let edges = [
+            ("five_island", "up", "water_labyrinth", -48),
+            ("water_labyrinth", "down", "five_island", 48),
+            ("five_island", "right", "five_isle_meadow", 0),
+            ("five_isle_meadow", "left", "five_island", 0),
+            ("five_isle_meadow", "right", "memorial_pillar", 20),
+            ("memorial_pillar", "left", "five_isle_meadow", -20),
+            ("water_labyrinth", "up", "resort_gorgeous", 48),
+            ("resort_gorgeous", "down", "water_labyrinth", -48),
+            ("six_island", "right", "water_path", -40),
+            ("ruin_valley", "right", "water_path", -80),
+            ("green_path", "right", "water_path", 0),
+            ("water_path", "left", "green_path", 0),
+            ("water_path", "left", "six_island", 40),
+            ("water_path", "left", "ruin_valley", 80),
+            ("green_path", "up", "outcast_island", 0),
+            ("outcast_island", "down", "green_path", 0),
+            ("seven_island", "up", "seven_island_trainer_tower", -48),
+            ("seven_island_trainer_tower", "down", "seven_island", 48),
+            ("seven_island", "down", "sevault_canyon_entrance", 0),
+            ("sevault_canyon_entrance", "up", "seven_island", 0),
+            ("sevault_canyon_entrance", "right", "sevault_canyon", 20),
+            ("sevault_canyon", "left", "sevault_canyon_entrance", -20),
+            ("sevault_canyon", "down", "tanoby_ruins", -48),
+            ("tanoby_ruins", "up", "sevault_canyon", 48),
+        ];
+        for (from, direction, to, offset) in edges {
+            let c = w.map(from).connections.iter().find(|c| c.direction == direction && c.map == to).unwrap_or_else(|| panic!("{from} has no {direction} edge to {to}"));
+            assert_eq!(c.offset, offset, "{from} {direction} to {to}");
+        }
+        // Four Island has no road: its ways in and out are its doors, the Icefall Cave's and the harbour's.
+        assert!(w.map("four_island").connections.is_empty());
+    }
+    /// 0.24.0 (Navel Rock and Birth Island): the maps tools/import_world.py names for Navel Rock's outside, harbour, first floor, basement,
+    /// fork, summit and base, the four floors of the summit path and the eleven of the base path, and Birth Island's outside and harbour.
+    const NAVEL_ROCK_AND_BIRTH_ISLAND_MAPS: [&str; 24] = [
+        "navel_rock_exterior",
+        "navel_rock_harbor",
+        "navel_rock_1f",
+        "navel_rock_b1f",
+        "navel_rock_fork",
+        "navel_rock_summit",
+        "navel_rock_base",
+        "navel_rock_summit_path_2f",
+        "navel_rock_summit_path_3f",
+        "navel_rock_summit_path_4f",
+        "navel_rock_summit_path_5f",
+        "navel_rock_base_path_b1f",
+        "navel_rock_base_path_b2f",
+        "navel_rock_base_path_b3f",
+        "navel_rock_base_path_b4f",
+        "navel_rock_base_path_b5f",
+        "navel_rock_base_path_b6f",
+        "navel_rock_base_path_b7f",
+        "navel_rock_base_path_b8f",
+        "navel_rock_base_path_b9f",
+        "navel_rock_base_path_b10f",
+        "navel_rock_base_path_b11f",
+        "birth_island_exterior",
+        "birth_island_harbor",
+    ];
+    #[test]
+    fn navel_rock_and_birth_island_are_in_the_world_with_their_ways_back() {
+        let w = world();
+        for id in NAVEL_ROCK_AND_BIRTH_ISLAND_MAPS {
+            let m = w.maps.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("{id} is not in the world"));
+            assert!(!m.warps.is_empty(), "{id} has a way out");
+            for warp in &m.warps {
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        // The rock is a stack: the summit path climbs 2F to 5F and the base path falls B1F to B11F, the base path's last floor ends at the base.
+        let exits = |id: &str| w.map(id).warps.iter().map(|x| x.map.clone()).collect::<Vec<_>>();
+        assert!(exits("navel_rock_summit_path_2f").contains(&"navel_rock_summit_path_3f".to_string()) || exits("navel_rock_summit_path_3f").contains(&"navel_rock_summit_path_2f".to_string()));
+        assert!(exits("navel_rock_base_path_b11f").contains(&"navel_rock_base".to_string()));
+        assert!(exits("navel_rock_fork").contains(&"navel_rock_summit_path_2f".to_string()) || exits("navel_rock_fork").contains(&"navel_rock_base_path_b1f".to_string()));
+    }
+    /// Every warp of the Sevii maps of islands 4 to 7 has its way back (the cell it lands on warps to the map it came from), except the
+    /// Lost Cave's maze, the holes of the Dotted Hole's B2F to B4F (they land on its 1F's ladder) and the Trainer Tower's lift (a dynamic
+    /// warp, set by the way in); the towns' doors, Tanoby Ruins' seven chambers and Pattern Bush's six ways are all there.
+    #[test]
+    fn every_warp_of_the_sevii_four_to_seven_maps_has_its_way_back() {
+        let w = world();
+        for id in SEVII_4_7_MAPS {
+            if id.starts_with("lost_cave_") {
+                continue;
+            }
+            for warp in &w.map(id).warps {
+                if warp.map == "trainer_tower_elevator" || (id.starts_with("dotted_hole_b") && warp.map == "dotted_hole_1f" && id != "dotted_hole_b1f") {
+                    continue;
+                }
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        let has_all = |id: &str, n: usize| (0..n).all(|i| w.map(id).warps.iter().any(|x| x.source_index == i));
+        for (id, n) in [("four_island", 8), ("five_island", 4), ("six_island", 4), ("seven_island", 4), ("tanoby_ruins", 7), ("pattern_bush", 6), ("green_path", 4), ("trainer_tower_lobby", 3)] {
+            assert!(has_all(id, n), "{id}: FireRed's {n} warps");
+        }
+    }
+    /// Four, Five, Six and Seven Island are places a whiteout wakes in and FLY lands on (heal_locations.json: the Centers' 7,4 and the towns'
+    /// own 18,21, 18,7, 11,12 and 12,4).
+    #[test]
+    fn the_four_outer_islands_are_heal_locations() {
+        let w = world();
+        for (center, town, at) in [
+            ("four_island_center", "four_island", Cell(18, 21)),
+            ("five_island_center", "five_island", Cell(18, 7)),
+            ("six_island_center", "six_island", Cell(11, 12)),
+            ("seven_island_center", "seven_island", Cell(12, 4)),
+        ] {
+            let r = w.respawns.iter().find(|r| r.map.as_deref() == Some(center)).unwrap_or_else(|| panic!("no heal location in {center}"));
+            assert_eq!((r.x, r.y, r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), (7, 4, Some(town), at), "{center}");
+        }
     }
     fn open_world() -> World {
         let mut w = world();
@@ -2253,5 +3080,209 @@ mod tests {
         assert_eq!(run(&mut game, &mut state, "RocketHideout_Elevator_EventScript_FloorSelect", 2), 1);
         leave(&mut game);
         assert_eq!(game.map, "rocket_hideout_b4f");
+
+        // Silph Co. (0.19.0): the list's rows run 11F (row 0) to 1F (row 10); the cursor opens on the row of the floor the player came
+        // from (InitElevatorFloorSelectMenuPos: 3F is scroll 4 and cursor 4 = row 8); 3F up to 11F, then down to 1F, then 1F again (no ride).
+        let silph = "silph_co_elevator";
+        let mut game = enter("silph_co_3f", silph);
+        assert_eq!(crate::lift::menu_row(game.dynamic_warp.as_ref().map(|(m, _)| m.as_str())), 8);
+        assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 0), 1);
+        assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 14, "11F is floor 14 of the name table");
+        leave(&mut game);
+        assert_eq!((game.map.as_str(), game.position), ("silph_co_11f", Cell(13, 4)), "SilphCo_Elevator_EventScript_To11F's setdynamicwarp (13, 3), whose door the player steps out of to the south");
+        state.events.flag_clear(0x02);
+        let mut game = enter("silph_co_11f", silph);
+        assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 10), 1);
+        assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 4);
+        leave(&mut game);
+        assert_eq!((game.map.as_str(), game.position), ("silph_co_1f", Cell(22, 4)));
+        state.events.flag_clear(0x02);
+        let mut game = enter("silph_co_1f", silph);
+        assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 10), 1);
+        leave(&mut game);
+        assert_eq!(game.map, "silph_co_1f", "the floor he is on takes him back to it");
+    }
+
+    /// 0.19.0 (silphco_doors.inc): a Silph Co. door stays shut until the CARD KEY has been taken from 5F's item ball (the door script's
+    /// own test is the key's hide flag), then the player's reading of the door says it is open, sets the floor's door flag and opens the
+    /// barrier (setmetatile on the door's cells); read again it only says it is open.
+    #[test]
+    fn a_silph_door_opens_once_the_card_key_is_taken() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        // Runs a script to its end as the field would, the lines and the metatiles it asks for collected.
+        let run = |state: &mut crate::core::State, label: &str| -> Vec<(u16, u16)> {
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut tiles = Vec::new();
+            for _ in 0..4096 {
+                match vm.run(&field, &core, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => return tiles,
+                    Step::Budget => {}
+                    Step::Host(Host::SetMetatile { x, y, .. }) => tiles.push((x, y)),
+                    Step::Host(Host::Special { name, destination }) => {
+                        // The door's flag is set by FireRed's SetHiddenItemFlag (the flag in VAR_0x8004), in the one place the field uses.
+                        crate::field::item_special(&name, destination, &mut Default::default(), &core, state);
+                    }
+                    Step::Host(_) => {}
+                }
+            }
+            panic!("{label} did not end")
+        };
+        let door = crate::own_scenes::term("FLAG_SILPH_2F_DOOR_1").unwrap().0 as u16;
+        let tiles = run(&mut state, "SilphCo_2F_EventScript_Door1");
+        assert!(tiles.is_empty() && !state.events.flag_get(door), "without the CARD KEY the door stays shut");
+        // Taking the ball removes its object, and the field sets the object's hide flag (map.json: FLAG_HIDE_SILPH_CO_5F_CARD_KEY).
+        state.events.flag_set(crate::own_scenes::term("FLAG_HIDE_SILPH_CO_5F_CARD_KEY").unwrap().0 as u16);
+        let tiles = run(&mut state, "SilphCo_2F_EventScript_Door1");
+        assert!(state.events.flag_get(door), "with the CARD KEY the door's flag is set");
+        for cell in [(5, 8), (6, 8), (5, 9), (6, 9), (6, 10)] {
+            assert!(tiles.contains(&cell), "EventScript_Open2FDoor1 sets the metatile at {cell:?}: {tiles:?}");
+        }
+        let tiles = run(&mut state, "SilphCo_2F_EventScript_Door1");
+        assert!(tiles.is_empty(), "an open door is only said to be open");
+    }
+
+    /// 0.19.0 (PowerPlant/scripts.inc EventScript_Zapdos, E7): talking to ZAPDOS makes the level 50 wild battle and `special
+    /// StartLegendaryBattle` starts it as a scripted wild battle; the bird is only marked fought (FLAG_FOUGHT_ZAPDOS) once the battle
+    /// has been left without a win or a run, as the script says.
+    #[test]
+    #[ignore = "0.17.0 known failing, fixed in 0.17.2: StartLegendaryBattle does not start the battle in the test run"]
+    fn zapdos_is_a_level_50_scripted_wild_battle() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        let mut vm = Vm::start(&field, "PowerPlant_EventScript_Zapdos").unwrap();
+        let mut battle = false;
+        for _ in 0..4096 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::Host(Host::DoWildBattle) => {
+                    battle = true;
+                    break;
+                }
+                Step::End => break,
+                _ => {}
+            }
+        }
+        assert!(battle, "StartLegendaryBattle starts the battle");
+        let zapdos = *core.ids.get("SPECIES_ZAPDOS").unwrap();
+        assert_eq!(vm.wild.map(|(species, level, _)| (species, level)), Some((zapdos, 50)));
+        assert!(!state.events.flag_get(crate::own_scenes::term("FLAG_FOUGHT_ZAPDOS").unwrap().0 as u16), "not fought before the battle is over");
+    }
+
+    /// 0.24.0 (CeruleanCave_B1F/scripts.inc EventScript_Mewtwo, both presets: MEWTWO is on FireRed's own cartridge): runs the script (or
+    /// another of the map's) with the battle ending as `outcome` (B_OUTCOME_*): the legendary battle it starts, the objects it removes
+    /// and the flags it leaves, through the runner.
+    struct MewtwoRun {
+        state: crate::core::State,
+        battle: Option<(u16, u32)>,
+        removed: usize,
+        shown: Vec<u32>,
+    }
+    fn mewtwo_run(label: &str, outcome: u16, setup: impl FnOnce(&mut crate::core::State)) -> MewtwoRun {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        setup(&mut state);
+        let mut vm = Vm::start(&field, label).unwrap();
+        let mut run = MewtwoRun { state: crate::core::State::new(&core, 1, 2), battle: None, removed: 0, shown: Vec::new() };
+        for _ in 0..4096 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::End => break,
+                Step::Host(Host::DoWildBattle) => run.battle = vm.wild.map(|(species, level, _)| (species, u32::from(level))),
+                Step::Host(Host::Special { name, destination }) => {
+                    let value = if name == "GetBattleOutcome" { outcome } else { 0 };
+                    state.events.var_set(destination.unwrap_or(0x800d), value).unwrap();
+                }
+                Step::Host(Host::Object { command, .. }) if command == "removeobject" => run.removed += 1,
+                Step::Host(Host::Message(a)) => run.shown.push(a),
+                _ => {}
+            }
+        }
+        run.state = state;
+        run
+    }
+    const B_OUTCOME_WON: u16 = 1;
+    const B_OUTCOME_LOST: u16 = 2;
+    const B_OUTCOME_RAN: u16 = 4;
+    const B_OUTCOME_PLAYER_TELEPORTED: u16 = 5;
+    const B_OUTCOME_CAUGHT: u16 = 7;
+
+    /// MEWTWO is a level 70 legendary battle (StartLegendaryBattle: the blur and MUS_VS_MEWTWO), and the script ends as FireRed's does
+    /// for each way the battle can end: caught or lost leaves FLAG_FOUGHT_MEWTWO set and (caught) the map's OnResume removes it; beaten
+    /// sets it and removes it; run from (or teleported away) it flies off and is NOT marked fought, so it is back on the next entry.
+    #[test]
+    #[ignore = "0.17.0 known failing, fixed in 0.17.2: game_flags::id is asked for a FireRed flag"]
+    fn mewtwo_is_a_level_70_legendary_battle_and_leaves_as_firered_does() {
+        let core = crate::core::Data::source();
+        let mewtwo = core.ids["SPECIES_MEWTWO"];
+        let fought = crate::game_flags::id("FLAG_FOUGHT_MEWTWO");
+        let script = "CeruleanCave_B1F_EventScript_Mewtwo";
+        let field = crate::field::Data::source();
+        for (name, outcome, flagged, removed) in [("caught", B_OUTCOME_CAUGHT, true, 0), ("beaten", B_OUTCOME_WON, true, 1), ("lost", B_OUTCOME_LOST, true, 0), ("run", B_OUTCOME_RAN, false, 1), ("teleported", B_OUTCOME_PLAYER_TELEPORTED, false, 1)] {
+            let r = mewtwo_run(script, outcome, |_| {});
+            assert_eq!(r.battle, Some((mewtwo, 70)), "{name}: the legendary battle with MEWTWO at level 70");
+            assert_eq!((r.state.events.flag_get(fought), r.removed), (flagged, removed), "{name}");
+            assert_eq!(r.shown.contains(&field.labels["Text_MonFlewAway"]), !flagged, "{name}: it flies away only when run from");
+            assert!(!r.state.events.flag_get(crate::game_flags::id("FLAG_SYS_SPECIAL_WILD_BATTLE")), "{name}: cleared after the battle");
+        }
+        // The map's OnResume (FLAG_SYS_SPECIAL_WILD_BATTLE set): only a catch removes MEWTWO.
+        let special = crate::game_flags::id("FLAG_SYS_SPECIAL_WILD_BATTLE");
+        for (outcome, removed) in [(B_OUTCOME_CAUGHT, 1), (B_OUTCOME_WON, 0), (B_OUTCOME_RAN, 0)] {
+            let r = mewtwo_run("CeruleanCave_B1F_EventScript_TryRemoveMewtwo", outcome, |s| {
+                s.events.flag_set(special);
+            });
+            assert_eq!(r.removed, removed, "OnResume after outcome {outcome}");
+        }
+        // The entry script (OnTransition): MEWTWO is shown (its hide flag cleared) until it has been fought; gone for good after (D-134).
+        let hide = crate::game_flags::id("FLAG_HIDE_MEWTWO");
+        let fresh = mewtwo_run("CeruleanCave_B1F_OnTransition", 0, |s| {
+            s.events.flag_set(hide);
+        });
+        assert!(!fresh.state.events.flag_get(hide), "not fought yet: MEWTWO is there");
+        let after = mewtwo_run("CeruleanCave_B1F_OnTransition", 0, |s| {
+            s.events.flag_set(hide);
+            s.events.flag_set(fought);
+        });
+        assert!(after.state.events.flag_get(hide), "fought: MEWTWO stays gone");
+    }
+
+    /// Cerulean Cave as FireRed has it: the 1F, 2F and B1F are joined by FireRed's own warps (each way back paired), the guard stands on the
+    /// only cell that reaches the door in Cerulean City until FLAG_HIDE_CERULEAN_CAVE_GUARD is set (FireRed's own flag; the Sevii story
+    /// sets it with FLAG_SYS_CAN_LINK_WITH_RS), MEWTWO waits on the B1F, and the cave's items, hidden item and wild tables are all there.
+    #[test]
+    #[ignore = "0.17.0 known failing, fixed in 0.17.2: game_flags::id is asked for a FireRed flag"]
+    fn cerulean_cave_is_in_the_game_with_its_guard_items_and_wild_tables() {
+        let w = world();
+        for id in ["cerulean_cave_1f", "cerulean_cave_2f", "cerulean_cave_b1f"] {
+            for warp in &w.map(id).warps {
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        let door = w.map("cerulean").warps.iter().find(|x| x.map == "cerulean_cave_1f").expect("Cerulean City's cave door");
+        let actors = crate::actors::Data::source();
+        let guard = actors.maps["cerulean"].objects.iter().find(|o| o.script == "CeruleanCity_EventScript_CeruleanCaveGuard").expect("the guard");
+        assert_eq!(guard.flag, crate::game_flags::id("FLAG_HIDE_CERULEAN_CAVE_GUARD"), "he is there until FireRed's own flag hides him");
+        assert_eq!(guard.at, door.at.offset(Cell(0, 1)), "he stands in front of the door");
+        let city = w.map("cerulean");
+        let open: Vec<Cell> = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| door.at.offset(d)).filter(|c| city.terrain_walkable(*c)).collect();
+        assert_eq!(open, [guard.at], "the guard's cell is the only way to the door");
+        // The items: the balls by script, the hidden Ultra Ball of the 1F.
+        let balls = |id: &str| actors.maps[id].objects.iter().filter(|o| o.script.contains("_EventScript_Item")).map(|o| o.script.rsplit("_EventScript_").next().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(balls("cerulean_cave_1f"), ["ItemNugget", "ItemFullRestore", "ItemMaxElixir"]);
+        assert_eq!(balls("cerulean_cave_2f"), ["ItemPPUp", "ItemUltraBall", "ItemFullRestore"]);
+        assert_eq!(balls("cerulean_cave_b1f"), ["ItemUltraBall", "ItemMaxRevive"]);
+        assert_eq!(actors.maps["cerulean_cave_1f"].hidden.iter().map(|h| h.item.as_str()).collect::<Vec<_>>(), ["ITEM_ULTRA_BALL"]);
+        // MEWTWO stands on the B1F, hidden by FLAG_HIDE_MEWTWO, with its script.
+        let mewtwo = actors.maps["cerulean_cave_b1f"].objects.iter().find(|o| o.script == "CeruleanCave_B1F_EventScript_Mewtwo").expect("MEWTWO");
+        assert_eq!((mewtwo.at, mewtwo.flag), (Cell(7, 12), crate::game_flags::id("FLAG_HIDE_MEWTWO")));
+        // The wild tables: land, water, rock smash and fishing on the floors FireRed gives them.
+        let wild = crate::encounter::Data::source();
+        for (id, water) in [("cerulean_cave_1f", true), ("cerulean_cave_2f", false), ("cerulean_cave_b1f", true)] {
+            let e = &wild.encounters[id];
+            assert!(e.land.is_some() && e.rock_smash.is_some(), "{id}: land and rock smash");
+            assert_eq!((e.water.is_some(), e.fishing.is_some()), (water, water), "{id}: water and fishing where FireRed gives them");
+        }
     }
 }
