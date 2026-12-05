@@ -1382,7 +1382,8 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         panel.spawn((LogBox,Node{flex_grow:1.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)))).with_children(|b| {
             b.spawn((Log,Text::new(""),TextFont{font_size:super::ui_tokens::BATTLE_LINE.size,..default()},TextColor(super::ui_tokens::BATTLE_INK_LOG)));
         });
-        panel.spawn((ChooserHint, Node { display: Display::None, align_self: AlignSelf::Start, padding: UiRect::axes(px(16), px(6)), ..default() }, BackgroundColor(super::ui_tokens::BATTLE_CARD_FILL.with_alpha(0.9)), BorderRadius::all(px(18)))).with_child((ChooserHintText, Text::new(""), TextFont { font_size: 16., ..default() }, TextColor(super::ui_tokens::BATTLE_CARD_INK)));
+        // The controls' bar, in the game's bottom-bar look the other screens and "Forget which move?" (work/forget-move-ui) have.
+        panel.spawn((ChooserHint, Node { position_type: PositionType::Absolute, left: px(0), right: px(0), bottom: px(0), height: px(super::ui_tokens::PROMPT_H), padding: UiRect::horizontal(px(super::ui_tokens::MARGIN)), align_items: AlignItems::Center, justify_content: JustifyContent::End, display: Display::None, ..default() }, BackgroundColor(super::ui_tokens::BAR))).with_child((ChooserHintText, Text::new(""), TextFont { font_size: super::ui_tokens::PROMPT.size, ..default() }, TextColor(super::ui_tokens::ON_ACCENT)));
         // The row takes the height its wrapped lines need (never a fixed one: a second line was cut off below the screen); the
         // message box above it gives way, so every line of buttons is on the screen.
         // The command bar is two rows by meaning, never by width (D-467): the moves above, every other command below (the ball
@@ -1902,7 +1903,8 @@ pub(super) fn chooser_hint(
     screen: Res<Screen>,
     director: Res<super::battle_director::Director>,
     pad: Res<super::gamepad::Pad>,
-    mut boxes: Query<&mut Node, With<ChooserHint>>,
+    mut boxes: Query<&mut Node, (With<ChooserHint>, Without<SlotRow>)>,
+    mut slots: Query<&mut Node, (With<SlotRow>, Without<ChooserHint>)>,
     mut texts: Query<&mut Text, With<ChooserHintText>>,
 ) {
     let want = if screen.active && screen.integrated && director.choosing() { screen.team.as_ref().map(|team| chooser_help(team, pad.shows_pad(), &pad)) } else { None };
@@ -1910,6 +1912,13 @@ pub(super) fn chooser_hint(
     for mut node in &mut boxes {
         if node.display != display {
             node.display = display;
+        }
+    }
+    // The bar stands over the slots' row, which leaves it its room.
+    let lift = if want.is_some() { px(super::ui_tokens::PROMPT_H) } else { px(0) };
+    for mut node in &mut slots {
+        if node.margin.bottom != lift {
+            node.margin.bottom = lift;
         }
     }
     if let Some(line) = want {
