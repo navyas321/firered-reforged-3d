@@ -2690,7 +2690,7 @@ pub(super) fn draw(
                 // The four known moves and the NEW one, each with its type and PP on a line under its name (`forget_cards`, shared with
                 // the team screen; the NEW card's mark is its tag's).
                 let words = match &learning {
-                    Some(ask) => session.state.party.get(ask.slot).and_then(|m| super::pokemon_screen::forget_cards(&session.data, m, ask.move_id).get(choice).map(|c| format!("{}\n{}", c.name, c.count))).unwrap_or_default(),
+                    Some(ask) => session.state.party.get(ask.slot).and_then(|m| super::pokemon_screen::forget_cards(&session.data, m, ask.move_id).get(choice).map(|c| format!("{}\n{}", c.title(), c.count))).unwrap_or_default(),
                     None => String::new(),
                 };
                 // On a controller: X, Y, LB, RB highlight a move; B is "Do not learn" (CB-4).
@@ -3609,9 +3609,12 @@ mod tests {
         assert_eq!(cards.len(), 5, "four known moves and the new one");
         assert!(cards[4].new && cards[..4].iter().all(|c| !c.new));
         assert!(cards[4].title().starts_with("NEW") && cards[4].name == "WING ATTACK", "{:?}", cards[4]);
-        assert!(cards[4].count.contains("FLYING") && cards[4].count.contains("PP 35"), "{:?}", cards[4]);
+        assert!(cards[4].count.contains("FLYING") && cards[4].count.contains("PP 35/35"), "the new move's PP is x/y like the other four: {:?}", cards[4]);
+        assert_eq!(cards[4].title(), "NEW WING ATTACK", "the new move's button says NEW");
         let compare = super::super::pokemon_screen::forget_compare(&s.data, &s.state.party[0], ask.move_id, 1);
         assert!(compare.learn.power == "60" && compare.learn.accuracy == "100", "{:?}", compare.learn);
+        assert_eq!((compare.learn.name.as_str(), compare.learn.pp.as_str()), ("NEW WING ATTACK", "35/35"), "the line says NEW and the PP as x/y");
+        assert!(compare.learn.numbers().contains("PP 35/35"));
         assert_eq!(compare.forget.as_ref().map(|f| f.name.as_str()), Some("GROWL"), "the focused old move");
         assert!(cards[..4].iter().all(|c| c.count.contains("PP ")), "every card has its PP");
     }
