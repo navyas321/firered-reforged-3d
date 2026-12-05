@@ -287,7 +287,7 @@ fn raise_ev(mon: &mut Pokemon, slot: usize, add: u8, no_effect: &mut bool, data:
     let limit = if data.modern_numbers { u32::from(crate::judge::EV_LIMIT) } else { EV_ITEM_RAISE_LIMIT };
     if have < limit {
         let add = u32::from(add);
-        let mut delta = if have + add > limit { limit - (have + add) + add } else { add };
+        let mut delta = if have + add > limit { limit - have } else { add };
         if total + delta > MAX_TOTAL_EVS {
             delta = MAX_TOTAL_EVS - total;
         }
