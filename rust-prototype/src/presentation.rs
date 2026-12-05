@@ -2484,14 +2484,59 @@ pub(super) struct Sway {
     phase: f32,
     amount: f32,
 }
-pub(super) fn sway(time: Res<Time>, p: Res<Preferences>, mut q: Query<(&Sway, &mut Transform)>) {
+/// The blast of the last big hit of a battle on the world (BS-7): where, when and how hard.
+#[derive(Resource, Default)]
+pub(super) struct Gust {
+    at: Vec3,
+    born: f32,
+    strength: f32,
+    seen: u32,
+}
+
+/// Takes a new hit's mark event into the gust (the event's serial counts up once for each; `at` is where its Pokemon stands).
+fn take_mark(gust: &mut Gust, mark: Option<&super::battle_director::MarkEvent>, at: impl FnOnce(usize) -> Vec3, now: f32) {
+    let Some(ev) = mark.filter(|m| m.serial != gust.seen) else { return };
+    gust.seen = ev.serial;
+    gust.at = at(ev.side);
+    gust.born = now;
+    gust.strength = ev.marks.iter().map(|(_, k)| *k).fold(0., f32::max);
+}
+
+/// A piece of foliage as the gust leaves it: its own rotation, tilted away from the hit (a tree sways instead) by `big_moments::gust`.
+fn blown(s: &Sway, at: Vec3, pos: Vec3, gust: &Gust, now: f32) -> Quat {
+    let from = Vec3::new(pos.x - gust.at.x, 0., pos.z - gust.at.z);
+    let bend = firered_native_prototype::big_moments::gust(gust.strength, from.length(), now - gust.born, s.amount < 0.02);
+    if bend == 0. {
+        return Quat::IDENTITY;
+    }
+    let away = from.normalize_or_zero();
+    Quat::from_axis_angle(Vec3::Y.cross(away).normalize_or_zero(), bend)
+}
+
+pub(super) fn sway(
+    time: Res<Time>,
+    p: Res<Preferences>,
+    screen: Res<battle_screen::Screen>,
+    director: Res<battle_director::Director>,
+    mut gust: ResMut<Gust>,
+    mut q: Query<(&Sway, &mut Transform)>,
+) {
     if !p.effects {
         return;
     }
     let t = time.elapsed_secs();
+    // BS-7: in a battle on the world, a big hit's blast bends the grass away and sways the trees near it; the offset is the view's only.
+    if screen.active && battle_strip::world_battle() {
+        let layout = battle_stage::Layout::of(&screen);
+        take_mark(&mut gust, director.player.mark.as_ref(), |side| layout.battler(side.min(layout.count() - 1)), t);
+    } else if gust.strength > 0. {
+        gust.strength = 0.;
+    }
+    let blowing = gust.strength > 0. && t - gust.born < firered_native_prototype::big_moments::GUST_SECS;
     for (s, mut transform) in &mut q {
         let a = (t * 1.4 + s.phase).sin() * s.amount + (t * 2.3 + s.phase * 1.7).sin() * s.amount * 0.35;
-        transform.rotation = s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
+        let bent = if blowing { blown(s, gust.at, transform.translation, &gust, t) } else { Quat::IDENTITY };
+        transform.rotation = bent * s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
     }
 }
 /// RC-14, MC-7: how a map is lit, by whether it is closed over: a room (FireRed's indoor mark) or under the ground
@@ -3221,6 +3266,32 @@ pub(super) fn animate(
 
 #[cfg(test)]
 mod tests {
+    /// BS-7, through the real path of the gust: a big hit's mark event is taken into the gust, grass near it leans away and a tree sways, one
+    /// beyond the radius is not touched, and when the seconds are over every piece is exactly as the wind alone leaves it.
+    #[test]
+    fn a_big_hit_bends_the_grass_away_and_sways_the_trees_and_leaves_no_trace() {
+        use super::super::battle_director::MarkEvent;
+        let grass = Sway { base: Quat::IDENTITY, phase: 0., amount: 0.07 };
+        let tree = Sway { base: Quat::IDENTITY, phase: 0., amount: 0.012 };
+        let mut gust = Gust::default();
+        let ev = MarkEvent { serial: 1, marks: vec![("scorch".into(), 1.0)], side: 1, kind: "FIRE".into() };
+        take_mark(&mut gust, Some(&ev), |side| {
+            assert_eq!(side, 1);
+            Vec3::new(10., 0., 10.)
+        }, 5.);
+        assert!(gust.strength > 0. && gust.born == 5.);
+        // The same event is not taken twice.
+        take_mark(&mut gust, Some(&ev), |_| panic!("taken twice"), 6.);
+        let near = Vec3::new(12., 0., 10.);
+        let bent = blown(&grass, gust.at, near, &gust, 5.4);
+        assert!(bent != Quat::IDENTITY, "grass near the hit leans");
+        // Away from the hit: the grass's top moves further from it (+x), not toward it.
+        assert!((bent * Vec3::Y).x > 0., "the grass bends away from the hit");
+        assert!(blown(&tree, gust.at, near, &gust, 5.4) != Quat::IDENTITY, "a tree near it sways");
+        assert_eq!(blown(&grass, gust.at, Vec3::new(30., 0., 10.), &gust, 5.4), Quat::IDENTITY, "nothing beyond the radius");
+        assert_eq!(blown(&grass, gust.at, near, &gust, 5. + firered_native_prototype::big_moments::GUST_SECS + 0.01), Quat::IDENTITY, "gone when the seconds are over");
+    }
+
     use super::*;
 
     /// Diglett's Cave's south entrance: underground a flat floor is soil, never grass or the cliff picture's green band; a face stays cliff.

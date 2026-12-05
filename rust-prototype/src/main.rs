@@ -1158,6 +1158,7 @@ fn main() {
         ))
         .insert_resource(ClearColor(FIELD_SKY))
         .init_resource::<presentation::WorldShift>()
+        .init_resource::<presentation::Gust>()
         .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
             focused_mode: UpdateMode::Continuous,

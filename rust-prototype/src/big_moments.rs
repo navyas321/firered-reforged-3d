@@ -326,6 +326,27 @@ impl Clock {
     }
 }
 
+/// How far a hit's blast reaches the grass and the trees of a battle on the world (BS-7), in metres, and how long it lasts.
+pub const GUST_RADIUS: f32 = 7.0;
+pub const GUST_SECS: f32 = 1.6;
+
+/// How far a blown piece of foliage leans (radians) `age` seconds after a hit of `strength` (0.4 to 1.5: the biggest mark's scale) when it
+/// stands `dist` metres from the hit: grass bends away and comes back; a tree (`tree`) sways, to and fro, and settles. Zero beyond the radius and
+/// after the seconds, so what is shown is a view that is gone without a trace (MO-30, MO-34).
+pub fn gust(strength: f32, dist: f32, age: f32, tree: bool) -> f32 {
+    if !(0. ..GUST_SECS).contains(&age) || !(0. ..GUST_RADIUS).contains(&dist) {
+        return 0.;
+    }
+    let near = 1. - dist / GUST_RADIUS;
+    let rise = (age / GUST_SECS * std::f32::consts::PI).sin();
+    let lean = strength.clamp(0.4, 1.5) * near * rise;
+    if tree {
+        lean * 0.25 * (age * 9.).cos()
+    } else {
+        lean * 0.9
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,5 +499,16 @@ mod tests {
         for m in &mega.marks {
             assert!(mark_names().contains(&m.as_str()), "{m}");
         }
+    }
+
+    /// BS-7: the gust is strongest near the hit, dies at the radius and with the seconds, bends grass one way and sways a tree to and fro.
+    #[test]
+    fn the_gust_is_near_short_and_gone_without_a_trace() {
+        assert!(gust(1., 1., 0.8, false) > gust(1., 5., 0.8, false));
+        assert!(gust(1.4, 2., 0.8, false) > gust(0.5, 2., 0.8, false));
+        assert_eq!((gust(1., GUST_RADIUS, 0.8, false), gust(1., 1., GUST_SECS, false), gust(1., 1., -0.1, true)), (0., 0., 0.));
+        let tree: Vec<f32> = (1..16).map(|i| gust(1., 1., i as f32 * 0.1, true)).collect();
+        assert!(tree.iter().any(|v| *v > 0.) && tree.iter().any(|v| *v < 0.), "a tree sways both ways");
+        assert!(gust(1., 1., 0.8, false) > 0., "grass leans one way");
     }
 }
