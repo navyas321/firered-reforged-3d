@@ -28,6 +28,29 @@ pub struct Species {
 pub fn is_other_trainer(ot_id: u32, ot_name: Option<&str>, trainer_id: u32, player_name: &str) -> bool {
     ot_id != trainer_id || ot_name.is_some_and(|name| name != player_name)
 }
+/// SHINY_ODDS (include/constants/pokemon.h 185): a Pokemon is shiny when its shiny value is under this, of 65,536: 1 in 8,192.
+pub const SHINY_ODDS: u32 = 8;
+/// SH-1: today's games' odds under the MODERN preset (`Rules::shiny_odds`): 16 of 65,536, 1 in 4,096.
+pub const SHINY_ODDS_MODERN: u32 = 16;
+/// The odds this game's rules say, kept where every shiny test reads them (the one function `is_shiny`); the session sets it
+/// from the save's rules each frame (`set_shiny_odds`). FireRed's until a game says otherwise.
+static SHINY_ODDS_NOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(SHINY_ODDS);
+/// The rules' shiny odds, set by the session (SH-1).
+pub fn set_shiny_odds(odds: u32) {
+    SHINY_ODDS_NOW.store(odds, std::sync::atomic::Ordering::Relaxed);
+}
+/// GET_SHINY_VALUE (include/pokemon.h 282): the trainer id's two halves and the personality's two halves, exclusive-or'd.
+pub fn shiny_value(ot_id: u32, personality: u32) -> u32 {
+    (ot_id >> 16) ^ (ot_id & 0xFFFF) ^ (personality >> 16) ^ (personality & 0xFFFF)
+}
+/// IsShinyOtIdPersonality (pokemon.c 6062) under `odds`.
+pub fn is_shiny_under(ot_id: u32, personality: u32, odds: u32) -> bool {
+    shiny_value(ot_id, personality) < odds
+}
+/// SH-1, THE shiny test every part of the game uses (battle, field, team, Summary): FireRed's under the rules' odds.
+pub fn is_shiny(ot_id: u32, personality: u32) -> bool {
+    is_shiny_under(ot_id, personality, SHINY_ODDS_NOW.load(std::sync::atomic::Ordering::Relaxed))
+}
 /// One row of FireRed's in-game trade table (src/data/ingame_trades.h, struct InGameTrade in trade_scene.c), FireRed's side of every
 /// conditional (tools/import_core.py), by the trade's number (constants/trade.h INGAME_TRADE_*). Species and item are core ids.
 /// `conditions` (the contest conditions in C's order COOL, BEAUTY, CUTE, SMART, TOUGH), `sheen` and `mail_num` are the file's own;
@@ -703,7 +726,8 @@ impl Pokemon {
             OtId::Preset(id) => id,
             OtId::RandomNoShiny => loop {
                 let id = rng.next32();
-                if ((id >> 16) ^ (id & 65535) ^ (personality >> 16) ^ (personality & 65535)) >= 8 {
+                // Never shiny under either rule (FireRed's 8 or the Modern preset's 16), so a preset change cannot make it one.
+                if shiny_value(id, personality) >= SHINY_ODDS_MODERN {
                     break id;
                 }
             },
@@ -766,6 +790,10 @@ impl Pokemon {
         }
         mon.recalculate(data)?;
         Ok(mon)
+    }
+    /// IsMonShiny (pokemon.c 6055): `is_shiny` of its OT id and personality.
+    pub fn is_shiny(&self) -> bool {
+        is_shiny(self.ot_id, self.personality)
     }
     /// IsTradedMon (pokemon.c 5965): its original trainer is not the player (`is_other_trainer`).
     pub fn is_other_trainer(&self, trainer_id: u32, player_name: &str) -> bool {
@@ -893,6 +921,10 @@ pub struct BoxPokemon {
     pub kept: Option<(u16, u32)>,
 }
 impl BoxPokemon {
+    /// IsMonShiny for a Pokemon in a box.
+    pub fn is_shiny(&self) -> bool {
+        is_shiny(self.ot_id, self.personality)
+    }
     /// Out of a box (FireRed's withdraw): stats worked out again from its experience; full HP and no status
     /// as in FireRed, or the HP and status it went in with when they were kept (N-4).
     pub fn into_pokemon(self, data: &Data) -> Result<Pokemon, String> {
@@ -1629,6 +1661,11 @@ impl Rules {
     /// City. It has no row of its own: it follows the preset.
     pub fn shoes_from_start(self) -> bool {
         self.preset() != Preset::FireRed
+    }
+    /// SH-1: the shiny odds these rules play by: FireRed original's 8 (1 in 8,192), else (Modern and Custom, as NO HMs) today's 16
+    /// (1 in 4,096). It has no row of its own: it follows the preset.
+    pub fn shiny_odds(self) -> u32 {
+        if self.preset() == Preset::FireRed { SHINY_ODDS } else { SHINY_ODDS_MODERN }
     }
     /// AUTOSAVE's value (on until a save says otherwise).
     pub fn autosave(self) -> bool {

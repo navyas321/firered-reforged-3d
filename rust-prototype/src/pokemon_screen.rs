@@ -524,6 +524,10 @@ pub(super) fn draw(
                                     if let Some(g) = start_menu::gender(data, m) {
                                         parts::gender_chip(n, &kit, g);
                                     }
+                                    // SH-6: the shiny mark, a small red star.
+                                    if m.is_shiny() {
+                                        parts::shiny_chip(n, &kit);
+                                    }
                                     // FV-11: the form's word beside the name.
                                     if let Some(word) = firered_native_prototype::forms::chip(m.form) {
                                         parts::form_chip(n, &kit, word);

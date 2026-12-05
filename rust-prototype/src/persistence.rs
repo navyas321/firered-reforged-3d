@@ -1449,6 +1449,8 @@ pub(super) fn follow_rules(mut session: ResMut<Session>) {
     if session.state.bag.unlimited != session.state.rules().bag_unlimited() {
         session.state.follow_bag_rule();
     }
+    // SH-1: the shiny odds follow the rules (the one test, core::is_shiny, reads them).
+    firered_native_prototype::core::set_shiny_odds(session.state.rules().shiny_odds());
     let modern = session.state.rules().split;
     if modern != session.data.modern_numbers || modern != session.state.pp_modern {
         session.follow_rules();

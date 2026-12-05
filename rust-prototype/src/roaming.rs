@@ -28,6 +28,9 @@ pub(super) struct Roamers {
     pub battles: u32,
     /// CPU time of the last roaming update, in microseconds (design test 16).
     pub cost_us: f32,
+    /// SH-1, SH-5: each roaming Pokemon as it was made when it appeared (its personality, so whether it is shiny, is known before its
+    /// battle, which starts with this very Pokemon). A kind the made Pokemon cannot be built for has none: its battle makes it.
+    pub made: HashMap<u32, firered_native_prototype::core::Pokemon>,
     /// `roam::roamable` for the current map, worked out once per map.
     roamable: Option<(String, bool)>,
     marker: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
@@ -51,6 +54,7 @@ impl Roamers {
             applies: false,
             battles: 0,
             cost_us: 0.,
+            made: HashMap::new(),
             roamable: None,
             marker: None,
             rules: {
@@ -60,6 +64,10 @@ impl Roamers {
         }
     }
 
+    /// The roaming Pokemon that are shiny (SH-5), by number.
+    pub fn shiny_ids(&self) -> Vec<u32> {
+        self.made.iter().filter(|(_, m)| m.is_shiny()).map(|(id, _)| *id).collect()
+    }
     /// The entity drawing roaming Pokémon `id` (its model or marker).
     pub fn entity(&self, id: u32) -> Option<Entity> {
         self.entities.get(&id).copied()
@@ -107,6 +115,7 @@ pub(super) fn update(
     if let Some(id) = roamers.in_battle {
         if !battle.active && !field.waiting_on_host() {
             roamers.state.battle_finished(id);
+            roamers.made.remove(&id);
             if let Some(e) = roamers.entities.remove(&id) {
                 c.entity(e).despawn();
             }
@@ -192,7 +201,17 @@ pub(super) fn update(
             RoamEvent::Spawned(id) => {
                 let Some(r) = roamers.state.get(id) else { continue };
                 let at = Vec3::new(r.pos()[0], 0., r.pos()[1]);
-                let key = model_key(&r.species);
+                let (species, level) = (r.species.clone(), r.level);
+                // SH-1: it is made as it appears, so a shiny one shows its colours in the grass before its battle.
+                let made = {
+                    let persistence::Session { data, state, .. } = &mut *session;
+                    firered_native_prototype::encounter::create_land_mon(data, state, &species, level).ok()
+                };
+                let shiny = made.as_ref().is_some_and(|m| m.is_shiny());
+                if let Some(m) = made {
+                    roamers.made.insert(id, m);
+                }
+                let key = models::worn_key(model_key(&species), shiny);
                 let entity = if p.pokemon_models && catalog.has(&key) {
                     models::spawn(&mut c, &catalog, &key, models::Role::Wild(id), at)
                 } else {
@@ -209,6 +228,7 @@ pub(super) fn update(
                 roamers.entities.insert(id, entity);
             }
             RoamEvent::Left(id) => {
+                roamers.made.remove(&id);
                 if let Some(e) = roamers.entities.remove(&id) {
                     c.entity(e).despawn();
                 }
@@ -226,7 +246,9 @@ pub(super) fn update(
             let picked = roamers.state.get(id).map(|r| (r.species.clone(), r.level));
             match (picked, party_slot) {
                 (Some((species, level)), Some(slot)) => {
-                    match field_screen::begin_wild_battle(&species, level, slot, &mut field, &mut s, &mut session, &mut battle) {
+                    // The Pokemon it was made as (SH-1), else the battle makes one as a step encounter does.
+                    let made = roamers.made.remove(&id);
+                    match field_screen::begin_wild_battle_as(&species, level, slot, firered_native_prototype::battle::Ghost::None, made, &mut field, &mut s, &mut session, &mut battle) {
                         Ok(()) => {
                             roamers.in_battle = Some(id);
                             roamers.battles += 1;

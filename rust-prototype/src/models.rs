@@ -213,11 +213,20 @@ pub(super) fn species_form_key(data: &firered_native_prototype::core::Data, spec
     let key = species_key(data, species);
     if form == firered_native_prototype::forms::ALOLAN { format!("{key}_alola") } else { key }
 }
+/// SH-3: the key of the model that draws a Pokemon of the kind-or-form key `key`, wearing the kind's shiny colours when `shiny` and the
+/// catalog holds the shiny model (an install made before `letsgo_pokemon` recipe 12 holds none: the kind's own is drawn).
+pub(super) fn worn_key(key: String, shiny: bool) -> String {
+    if shiny { drawn_key(&format!("{key}{SHINY}"), &key) } else { key }
+}
+/// `species_form_key` of one of the player's Pokemon, shiny as its ids say (`core::is_shiny`, SH-1).
+pub(super) fn mon_key(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
+    worn_key(species_form_key(data, m.species, m.form), m.is_shiny())
+}
 impl Catalog {
-    /// A model's entry: the key's own, else (a form whose model is not imported yet: `rattata_alola`) its kind's, so the form is
-    /// drawn as the kind until its own model is there.
+    /// A model's entry: the key's own, else (a form whose model is not imported yet: `rattata_alola`; a shiny model that was not made:
+    /// `pikachu_shiny`) its kind's, so it is drawn as the kind until its own model is there.
     fn entry(&self, key: &str) -> Option<&Model> {
-        self.0.get(key).or_else(|| key.strip_suffix("_alola").and_then(|kind| self.0.get(kind)))
+        self.0.get(key).or_else(|| key.strip_suffix("_alola").or_else(|| key.strip_suffix(SHINY)).and_then(|kind| self.0.get(kind)))
     }
     /// Every imported Pokémon, in Pokédex order (the look report's list).
     pub(super) fn pokemon_keys(&self) -> Vec<String> {
@@ -2729,6 +2738,23 @@ mod tests {
         assert_eq!(lru.trim(1), vec!["b".to_string()], "the team and models on screen stay, over budget if need be");
         assert_eq!(lru.trim(0), Vec::<String>::new());
         assert_eq!(lru.first().map(String::as_str), Some("e"));
+    }
+}
+
+#[cfg(test)]
+mod shiny_key_tests {
+    /// SH-3: the team screen, the Summary and the field draw a Pokemon by `mon_key`: its kind's shiny model when its ids pass FireRed's
+    /// shiny test (before the catalog is made every key is held), its kind's own when they do not.
+    #[test]
+    fn a_shiny_pokemon_is_drawn_by_the_shiny_key() {
+        use firered_native_prototype::core::{self, OtId};
+        let data = core::Data::source();
+        let trainer = 0x1234_5678u32;
+        let mut rng = core::Rng { state: 5, calls: 0 };
+        let shiny_personality = ((trainer >> 16) ^ (trainer & 0xFFFF) ^ 2) << 16;
+        let make = |personality: u32, rng: &mut core::Rng| core::Pokemon::create(&data, rng, 25, 5, 32, Some(personality), OtId::Player, trainer).unwrap();
+        assert_eq!(super::mon_key(&data, &make(shiny_personality, &mut rng)), "pikachu_shiny");
+        assert_eq!(super::mon_key(&data, &make(shiny_personality ^ 0x8000_0000, &mut rng)), "pikachu");
     }
 }
 

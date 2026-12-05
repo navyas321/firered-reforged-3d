@@ -186,16 +186,20 @@ pub struct MegaState {
 pub const SHINY: &str = "_shiny";
 
 impl Mon {
-    /// FireRed's IsShinyOtIdPersonality (pokemon.c): the trainer id's two halves and the personality's two halves, exclusive-or'd,
-    /// are under 8.
+    /// SH-1: core's one shiny test (FireRed's IsShinyOtIdPersonality under the rules' odds) on this battler's own ids.
     pub fn is_shiny(&self) -> bool {
-        ((self.ot_id >> 16) ^ (self.ot_id & 0xFFFF) ^ (self.personality >> 16) ^ (self.personality & 0xFFFF)) < 8
+        crate::core::is_shiny(self.ot_id, self.personality)
     }
-    /// The model key the Pokemon wears beyond its kind's own: its Mega Evolution's (`charizard_mega_x`, with the shiny suffix for a
-    /// shiny Pokemon), None for a Pokemon that is not Mega.
+    /// The model key the Pokemon wears beyond its kind's own: its Mega Evolution's (`charizard_mega_x`), else a shiny Pokemon's
+    /// own kind (`pikachu`): each with the shiny suffix when it is shiny (SH-3), None for a Pokemon that is neither.
     pub fn form_key(&self) -> Option<String> {
-        let key = self.mega.as_ref()?;
-        Some(if self.is_shiny() { format!("{key}{SHINY}") } else { key.clone() })
+        let shiny = self.is_shiny();
+        let key = match &self.mega {
+            Some(key) => key.clone(),
+            None if shiny => self.kind_key(),
+            None => return None,
+        };
+        Some(if shiny { format!("{key}{SHINY}") } else { key })
     }
     /// MG-6 (Showdown formeChange, sim/pokemon.ts 1449): the stats other than HP from the form's base stats with the Pokemon's
     /// own IVs, EVs, level and nature; the types; the ability (by its number in the game's table); HP, its current value,
