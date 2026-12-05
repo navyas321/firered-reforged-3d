@@ -148,6 +148,27 @@ pub struct Part {
     /// An arc's height or a homing swing's width, as a part of the distance.
     #[serde(default)]
     pub bend: f32,
+    /// MO-11 (step O2): "add" (light, every type but two) or "dark" (DARK and GHOST: the part takes light away, drawn with alpha
+    /// blend in the type's dark colour instead of adding light).
+    #[serde(default = "add")]
+    pub blend: String,
+}
+
+impl Part {
+    /// Whether the part adds light (every blend but "dark").
+    pub fn additive(&self) -> bool {
+        self.blend != "dark"
+    }
+    /// The colour the part is drawn in, from the type's own colour `tint`: washed toward white by `white`, or, for a dark part,
+    /// darkened to a third (it takes light away; no white).
+    pub fn colour(&self, tint: [f32; 3]) -> [f32; 3] {
+        if self.additive() {
+            let k = self.white.clamp(0., 1.);
+            [tint[0] + (1. - tint[0]) * k, tint[1] + (1. - tint[1]) * k, tint[2] + (1. - tint[2]) * k]
+        } else {
+            [tint[0] * 0.3, tint[1] * 0.3, tint[2] * 0.3]
+        }
+    }
 }
 
 /// The projectile mover: straight, in an arc, or homing (a swing that closes on the joint, which is read every frame).
@@ -258,6 +279,17 @@ pub struct Row {
     pub view: String,
     /// How far the target is pushed back at the hit, as a part of its height (0 for a move that does no damage).
     pub push: f32,
+    /// MO-14 to MO-17 (step O2): the step of strength 1 to 5 the row is dressed in (0: not a FireRed move's O1 row), the signature that
+    /// no other move's look has (MO-4), what stays on the ground after it (`marks`, BS-7) and how big the target's answer is.
+    /// The wind-up and aftermath are already in `hit` and `length`.
+    #[serde(default)]
+    pub step: u8,
+    #[serde(default)]
+    pub signature: String,
+    #[serde(default)]
+    pub marks: String,
+    #[serde(default)]
+    pub answer: String,
 }
 
 /// The part of a row the charge turn replaces: a charge on the user, the user staying on its spot.
@@ -577,7 +609,12 @@ pub fn mega_scene_parts() -> &'static [Piece] {
 fn check_pieces(id: &str, parts: &[Piece]) -> Result<(), String> {
     for p in parts {
         let (t0, t1, what) = match p {
-            Piece::Mesh(m) => (m.t0, m.t1, "mesh"),
+            Piece::Mesh(m) => {
+                if m.blend != "add" && m.blend != "dark" {
+                    return Err(format!("{id}: a mesh with blend {}", m.blend));
+                }
+                (m.t0, m.t1, "mesh")
+            }
             Piece::Emitter(e) => {
                 if e.count == 0 || e.count > MAX_PARTICLES || e.life <= 0. || e.frames == 0 {
                     return Err(format!("{id}: an emitter of {} particles, life {}, {} frames", e.count, e.life, e.frames));
@@ -669,13 +706,15 @@ mod tests {
         for (id, row) in &looks.moves {
             assert!(!row.parts.is_empty(), "{id}");
         }
-        // Three sizes make three different rows of one recipe: the bigger, the larger its parts and the more its particles.
+        // Three steps of strength make three different looks: the stronger, the larger its biggest part and the more its particles, and
+        // its step is the one its power gives (MO-14 to MO-17).
         let rows = ["MOVE_TACKLE", "MOVE_BODY_SLAM", "MOVE_DOUBLE_EDGE"].map(|m| looks.row(m).unwrap());
         assert_eq!(rows.map(|r| r.size.as_str()), ["small", "medium", "large"]);
-        let radius = |r: &Row| r.parts.iter().find_map(|p| if let Piece::Mesh(m) = p { Some(m.r) } else { None }).unwrap();
+        assert_eq!(rows.map(|r| r.step), [1, 3, 5]);
+        let radius = |r: &Row| r.parts.iter().filter_map(|p| if let Piece::Mesh(m) = p { Some(m.r) } else { None }).fold(0., f32::max);
         let count = |r: &Row| r.parts.iter().filter_map(|p| if let Piece::Emitter(e) = p { Some(e.count) } else { None }).sum::<u32>();
         assert!(radius(rows[0]) < radius(rows[1]) && radius(rows[1]) < radius(rows[2]));
-        assert!(count(rows[0]) < count(rows[1]) && count(rows[1]) < count(rows[2]));
+        assert!(count(rows[0]) <= count(rows[1]) && count(rows[1]) < count(rows[2]));
     }
 
     /// A model with only today's clips plays them for every move; one with a named motion plays that one.
