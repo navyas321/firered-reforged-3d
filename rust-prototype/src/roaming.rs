@@ -180,6 +180,7 @@ pub(super) fn update(
                 || roamers.contact.is_some()
                 || s.game.dialogue.is_some()
                 || s.game.script_locked
+                || s.game.sky.is_some()
                 || field.active(),
             player_pos: [s.displayed.x, s.displayed.z],
             player_cell: s.game.position,

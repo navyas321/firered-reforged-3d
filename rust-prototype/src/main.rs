@@ -13,6 +13,7 @@ mod bag_draw;
 mod boxes_screen;
 mod ride_field;
 mod surf_field;
+mod flight_field;
 mod bag_screen;
 mod escape_scene;
 mod itemfinder_scene;
@@ -1474,6 +1475,7 @@ fn main() {
         .add_systems(Update, models::ride_mount.after(models::update))
         .add_systems(Update, ride_field::keep.before(models::update))
         .add_systems(Update, surf_field::drive.after(advance).before(models::update))
+        .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::widen.before(presentation::rebuild), flight_field::frame_log))
         .add_systems(Update, models::fill_bases)
         .insert_resource(report::game_log().clone())
         .add_systems(Update, (report::press, report::draw))

@@ -665,8 +665,12 @@ impl Controller {
             return;
         }
         game.ticks += 1;
+        game.sky_tick();
         if interact {
-            self.interact(game, world);
+            // FL-11: nothing on the ground happens to a high flyer: no one is talked to from the air.
+            if game.sky.is_none() {
+                self.interact(game, world);
+            }
             return;
         }
         // The game's lock holds the player in free movement as it does on the grid (Game::tick): a script, or a
@@ -675,6 +679,10 @@ impl Controller {
             return;
         }
         if game.dialogue.is_some() {
+            return;
+        }
+        // The rise and the landing take his keys (FL-6).
+        if game.sky.as_ref().is_some_and(crate::flight::Sky::moving) {
             return;
         }
         let length = (vector[0] * vector[0] + vector[1] * vector[1]).sqrt();
@@ -712,6 +720,28 @@ impl Controller {
                 } else {
                     Cell(0, amount.signum() as i32)
                 };
+                // FL-7: high up nothing collides, no door is a door and no ledge a jump; the only edges are the world's and a closed
+                // sky's (FL-9), which turn him round.
+                if game.sky.is_some() {
+                    let (old_cell, next_cell) = (cell(self.position), cell(next));
+                    if next_cell == old_cell {
+                        self.position = next;
+                    } else if let Some((id, q)) = world.destination(&game.map, next_cell) {
+                        if id != game.map {
+                            if let Err(closed) = game.sky_door(world, &id) {
+                                game.sky_refuse(closed, d);
+                                continue;
+                            }
+                            next[0] += (q.0 - next_cell.0) as f32;
+                            next[1] += (q.1 - next_cell.1) as f32;
+                            game.map = id;
+                        }
+                        self.position = next;
+                        game.position = q;
+                        game.update_elevation(world);
+                    }
+                    continue;
+                }
                 let m = world.map(&game.map);
                 // Door thresholds are solid cells; trigger before the circular body hits them.
                 if axis == 1 && amount < 0. && vector[1] < -0.5 && self.warp_ready {
@@ -779,12 +809,16 @@ impl Controller {
                 }
                 let old_cell = cell(self.position);
                 let next_cell = cell(next);
-                if next_cell != old_cell
-                    && collision(world, &game.map, old_cell, game.elevation, d) != Collision::None
-                {
-                    continue;
+                // FL-4: a low flyer with SURF on crosses between land and water (their heights differ) as it crosses the land.
+                let skim = game.skims()
+                    && (world.map(&game.map).water(old_cell) || world.destination(&game.map, next_cell).is_some_and(|(id, c)| world.map(&id).water(c)));
+                if next_cell != old_cell {
+                    let c = collision(world, &game.map, old_cell, game.elevation, d);
+                    if c != Collision::None && !(skim && c == Collision::Elevation) {
+                        continue;
+                    }
                 }
-                if !clear(world, &game.map, self.position, next, game.elevation) {
+                if !clear(world, &game.map, self.position, next, if skim { 0 } else { game.elevation }) {
                     continue;
                 }
                 if let Some((id, q)) = world.destination(&game.map, next_cell) {
@@ -804,6 +838,10 @@ impl Controller {
                 }
             }
             self.moving |= distance(before, self.position) > 0.00001;
+            // FL-14: the air has no doors.
+            if game.sky.is_some() {
+                continue;
+            }
             let m = world.map(&game.map);
             // The doors of a lift (warps of FireRed's to its dynamic warp) fire as any warp tile does.
             let doors = m.warps.iter().map(|w| w.at).chain(m.dynamic_warps.iter().copied());

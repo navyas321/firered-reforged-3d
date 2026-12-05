@@ -29,6 +29,7 @@ pub mod encounter;
 pub mod field;
 pub mod field_move;
 pub mod flash;
+pub mod flight;
 pub mod strength;
 pub mod surf;
 pub mod forms;
@@ -927,6 +928,12 @@ pub struct Game {
     pub pending_surf: Option<surf::Ask>,
     /// FireRed's FLAG_SYS_USE_STRENGTH as the technique rules set it (field_move::is_on, mirrored every frame by `surf::keep`): boulders move.
     pub strength: bool,
+    /// High flight (flight.rs, FL-6): the sky he is in, if any. Set by X RISE on a flyer, ended by the landing.
+    pub sky: Option<flight::Sky>,
+    /// What the sky rules ask of the player's game (flight.rs Pass), copied by the field every frame.
+    pub sky_pass: flight::Pass,
+    /// The line a closed sky turned him round with (FL-9): the field says it once.
+    pub sky_said: Option<String>,
     /// A boulder is being pushed (strength.rs): the cell it stands on and the way; the field takes it and moves the boulder.
     pub pending_push: Option<(Cell, Cell)>,
     /// Frames left of the player's walk in place while the boulder he pushes moves (PUSH_FRAMES at the start).
@@ -999,6 +1006,9 @@ impl Game {
             surf: None,
             pending_surf: None,
             strength: false,
+            sky: None,
+            sky_pass: flight::Pass::default(),
+            sky_said: None,
             pending_push: None,
             pushing: 0,
             turn_ticks: 0,
@@ -1009,7 +1019,7 @@ impl Game {
         }
     }
     pub fn busy(&self) -> bool {
-        self.motion.is_some() || self.turn_ticks > 0 || self.pushing > 0 || self.script_locked
+        self.motion.is_some() || self.turn_ticks > 0 || self.pushing > 0 || self.script_locked || self.sky.as_ref().is_some_and(flight::Sky::moving)
     }
     /// Where the player's body is, for the people who must not step into it: the free controller's position while it
     /// stands in `position`'s cell, else the cell's centre.
@@ -1033,6 +1043,7 @@ impl Game {
     pub fn tick(&mut self, world: &World, input: Input) {
         self.body = None;
         self.ticks += 1;
+        self.sky_tick();
         // GetAdjustedInitialTransitionFlags: a map that does not allow cycling puts the player on foot, whatever brought him in.
         if self.mount.is_some() && (!world.map(&self.map).allow_cycling || self.surf.is_some()) {
             self.mount = None;
@@ -1062,13 +1073,20 @@ impl Game {
             return;
         }
         if input.interact {
-            self.interact(world);
+            // FL-11: nothing on the ground happens to a high flyer: no one is talked to from the air.
+            if self.sky.is_none() {
+                self.interact(world);
+            }
             return;
         }
         if self.script_locked {
             return;
         }
         if self.dialogue.is_some() {
+            return;
+        }
+        // The rise and the landing take his keys (FL-6).
+        if self.sky.as_ref().is_some_and(flight::Sky::moving) {
             return;
         }
         // The Cycling Road's slope pulls him down it (BikeInputHandler_Normal comes with the keypad, after A and before the walk).
@@ -1092,7 +1110,21 @@ impl Game {
             return;
         }
         self.facing = d;
+        // FL-7: high up nothing collides; the only edges are the world's and a closed sky's.
+        if self.sky.is_some() {
+            if !diagonal {
+                self.sky_step(world, d);
+            }
+            return;
+        }
         self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        // FL-4: a low flyer with SURF on goes out over the water and comes in from it, as the same press moves it on the land.
+        if self.last_collision == Collision::Elevation && self.skims() {
+            let ahead = world.destination(&self.map, self.position.offset(d));
+            if ahead.is_some_and(|(m, q)| (world.map(&m).water(q) || world.map(&self.map).water(self.position)) && !world.map(&m).npcs.iter().any(|n| n.claims(q))) {
+                self.last_collision = Collision::None;
+            }
+        }
         // CheckForObjectEventCollision: land ahead of a surfing player is a jump onto it (CanStopSurfing); an object ahead is pushed when
         // it is a boulder and STRENGTH is on (TryPushBoulder). Both are for the four ways, as FireRed's.
         let acted = !diagonal
@@ -1168,6 +1200,11 @@ impl Game {
         }
     }
     fn arrive(&mut self, world: &World) {
+        // FL-14: doors, stairs and warps are tiles; the air has none.
+        if self.sky.is_some() {
+            self.continuous = false;
+            return;
+        }
         let here = world.map(&self.map);
         // A lift's door (a warp of FireRed's to MAP_DYNAMIC) goes where the dynamic warp says; the other warps go where they go.
         let dynamic = if here.dynamic_warps.contains(&self.position) { self.dynamic_warp.clone() } else { None };
