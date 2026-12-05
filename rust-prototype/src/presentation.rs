@@ -53,6 +53,16 @@ pub(super) struct NpcPart {
     /// A Pokemon placed as an object: its model follows the POKEMON models setting, not the people's (BL-3184).
     pokemon: bool,
 }
+impl Art {
+    /// Whether this material is the one a ledge's lip is drawn with (a battle on the world hides the lips near its lens).
+    pub(super) fn is_lip(&self, material: &Handle<StandardMaterial>) -> bool {
+        self.kit_lip == *material
+    }
+    /// The water the field's ponds and pools are drawn with (the Seagallop's crossing lays the sea with it).
+    pub(super) fn water(&self) -> Handle<StandardMaterial> {
+        self.colors[WATER].clone()
+    }
+}
 #[derive(Resource)]
 pub(super) struct Art {
     cube: Handle<Mesh>,

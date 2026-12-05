@@ -28,11 +28,11 @@
 //! FR3D_STORY_HALF=first ends the run at Cerulean City, FR3D_STORY_HALF=second at MISTY's CASCADEBADGE; the third half (the
 //! THUNDERBADGE) starts from the state the second leaves: FR3D_STORY_FROM=<story-state-04.json of the second half's run>,
 //! FR3D_STORY_AFTER=MISTY's CASCADEBADGE.
-use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_soul, story_smoke_thunder, welcome_screen};
+use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_marsh, story_smoke_soul, story_smoke_thunder, story_smoke_volcano, welcome_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
-use firered_native_prototype::route::{At, route, step};
+use firered_native_prototype::route::{At, route, route_surfing, step};
 use std::path::PathBuf;
 
 /// One thing a beat does, in order.
@@ -77,6 +77,21 @@ pub(super) enum Act {
     /// Walk toward the map (to the cell) with B held, as a player runs (0.17.0, RUNNING SHOES by preset): the smoke only presses the keys,
     /// and writes down how many ticks each step took (16 on foot, 8 running) until SPRINT_STEPS steps are taken.
     Sprint(&'static str, Option<(i32, i32)>),
+    /// Silph Co.'s lift (0.19.0): inside the lift (the act walks to its panel and presses A), the floor list is moved to the row of the
+    /// floor named (the map) with the arrow keys and chosen with A, as a player does it. The rows are FireRed's own (lift::menu_row).
+    Lift(&'static str),
+    /// Walk to the map by sea (0.19.0, stretch 7): `Go` for a player who has SURF, to the map or to stand beside the person on it whose script
+    /// ends so. The jump onto the water is the player's own: face it, press A (the question is answered by `Act::Answer`), and the way goes
+    /// on over the water; the jump onto the land is the step into it.
+    Sail(&'static str, Option<&'static str>),
+    /// Reach a map, or a person on it (0.19.0: the Pokemon Mansion's doors, BLAINE's quiz): `Unlock(maps, marker, map, who)` walks as `Go`
+    /// does; where no way is left, the nearest sign on one of `maps` whose script holds `marker` that can be reached (not the one read
+    /// last) is read, as a player presses the switch or the machine that turns the doors; then the way is asked for again. Done when
+    /// the map is reached (`who` None), or when there is a way to stand beside the person of that script on it.
+    Unlock(&'static [&'static str], &'static str, &'static str, Option<&'static str>),
+    /// Push the boulders of the map into its holes (0.19.0, the Seafoam Islands): the player walks to the map, then, boulder by boulder, to
+    /// the cell behind it and into it, by the shortest way (story_smoke_boulders.rs), until no boulder is left that a hole takes.
+    Push(&'static str),
 }
 
 /// Steps a Sprint takes before it is done.
@@ -390,6 +405,13 @@ pub(super) struct StorySmoke {
     /// Act::Sprint: the ticks each step took, and the cell of the step last counted.
     sprint: Vec<u8>,
     sprint_from: Option<Cell>,
+    /// Act::Lift: the floor (a map) the open floor list is to be moved to.
+    lift_to: Option<&'static str>,
+    /// Act::Unlock: the statue being walked to, and the one read last (its map and cell).
+    statue: Option<(String, Cell)>,
+    /// How many lines of the battle's own log are in `said` already (the foe's Mega Evolution is known from its line, 0.19.0).
+    battle_said: usize,
+    last_statue: Option<(String, Cell)>,
 }
 
 #[derive(Default)]
@@ -420,7 +442,7 @@ impl StorySmoke {
         let from = std::env::var_os("FR3D_STORY_FROM").map(PathBuf::from);
         let first_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "first");
         let second_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "second");
-        let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).chain(story_smoke_thunder::BEATS.iter()).chain(story_smoke_flute::BEATS.iter()).chain(story_smoke_soul::BEATS.iter()).collect();
+        let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).chain(story_smoke_thunder::BEATS.iter()).chain(story_smoke_flute::BEATS.iter()).chain(story_smoke_soul::BEATS.iter()).chain(story_smoke_marsh::BEATS.iter()).chain(story_smoke_volcano::BEATS.iter()).collect();
         if first_only {
             beats.truncate(BEATS.len());
         } else if second_only {
@@ -521,12 +543,14 @@ enum Who<'a> {
     Listed(&'a str),
     Now(&'a field_screen::Field, &'a str),
     Sign(&'a str),
+    /// A sign by its script at one cell (the Mansion's statues share one script).
+    SignAt(&'a str, Cell),
 }
 
 impl Who<'_> {
     fn label(&self) -> &str {
         match self {
-            Who::Listed(l) | Who::Now(_, l) | Who::Sign(l) => *l,
+            Who::Listed(l) | Who::Now(_, l) | Who::Sign(l) | Who::SignAt(l, _) => *l,
         }
     }
 }
@@ -573,6 +597,7 @@ fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, k
         Who::Listed(l) => m.npcs.iter().find(|n| n.script.ends_with(l)).map(|n| (n.at, None)),
         Who::Now(field, l) => person_now(field, map, l, at.cell).map(|c| (c, None)),
         Who::Sign(l) => m.signs.iter().find(|g| g.script.ends_with(l)).map(|g| (g.at, g.facing.as_deref().and_then(side))),
+        Who::SignAt(l, c) => m.signs.iter().find(|g| g.script.contains(l) && g.at == c).map(|g| (g.at, g.facing.as_deref().and_then(side))),
     };
     let Some((person, only_face)) = found else {
         if sm.act_t % 600 == 1 {
@@ -763,6 +788,14 @@ pub(super) fn drive(
         sm.last_said = text.replace('\n', " / ");
     }
     sm.last_text = text.clone();
+    if battle.active {
+        for line in battle.battle.log.iter().skip(sm.battle_said) {
+            sm.said.push(line.replace('\n', " ").to_lowercase());
+        }
+        sm.battle_said = battle.battle.log.len();
+    } else {
+        sm.battle_said = 0;
+    }
     if battle.active != sm.in_battle {
         sm.in_battle = battle.active;
         if battle.active {
@@ -875,6 +908,7 @@ pub(super) fn drive(
         sm.beat += 1;
         sm.sprint.clear();
         sm.sprint_from = None;
+        sm.lift_to = None;
         (sm.losses, sm.lost) = (0, false);
         (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map, sm.pick) = (0, 0, 0, None, None, None, None);
         if sm.beat == sm.beats.len() {
@@ -968,7 +1002,22 @@ pub(super) fn drive(
             // YES to every question, the starter's nickname too (its name entry opens, and is left with Esc); a list of more
             // rows is chosen where its cursor is.
             let two_rows = field.choice().is_some_and(|l| l.direct_keys());
-            keys.press(if !two_rows { KeyCode::Space } else if sm.no { KeyCode::Digit2 } else { KeyCode::Digit1 });
+            // The lift's floor list: the cursor goes to the row of the floor the act names, then A.
+            let lift_key = match (sm.lift_to, field.choice()) {
+                (Some(floor), Some(list)) if !two_rows => {
+                    let row = usize::from(firered_native_prototype::lift::menu_row(Some(floor)));
+                    match list.cursor().cmp(&row) {
+                        std::cmp::Ordering::Less => Some(KeyCode::ArrowDown),
+                        std::cmp::Ordering::Greater => Some(KeyCode::ArrowUp),
+                        std::cmp::Ordering::Equal => {
+                            sm.lift_to = None;
+                            Some(KeyCode::Space)
+                        }
+                    }
+                }
+                _ => None,
+            };
+            keys.press(if let Some(k) = lift_key { k } else if !two_rows { KeyCode::Space } else if sm.no { KeyCode::Digit2 } else { KeyCode::Digit1 });
         }
         return;
     }
@@ -1069,6 +1118,96 @@ pub(super) fn drive(
                 }
             }
         },
+        Act::Sail(map, who) => {
+            let found = match who {
+                None => route_surfing(&s.world, &at, map, None),
+                Some(w) => s.world.map(map).npcs.iter().find(|n| n.script.ends_with(w)).and_then(|n| {
+                    [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].iter().filter_map(|d| route_surfing(&s.world, &at, map, Some(n.at.offset(*d)))).min_by_key(|r| r.len())
+                }),
+            };
+            match found {
+                Some(path) if path.is_empty() => next(sm),
+                Some(path) => {
+                    let d = path[0];
+                    let wet = |c: Cell| s.world.destination(&at.map, c).is_some_and(|(m, to)| firered_native_prototype::surfable_behavior(s.world.map(&m).behavior(to)));
+                    if sm.act_t % 1200 == 0 {
+                        sm.note(format!("sailing to {map}: at {} {:?} facing {:?}, {} steps left, next {d:?}", at.map, at.cell, s.game.facing, path.len()));
+                    }
+                    if s.game.surf.is_none() && !wet(at.cell) && wet(at.cell.offset(d)) {
+                        // The jump onto the water: face it, then A at it (surf.rs interact_water); the question is answered by the smoke's own answer.
+                        if s.game.facing != d {
+                            keys.press(arrow(d, &p));
+                        } else if sm.frames % 14 == 0 {
+                            keys.press(KeyCode::Space);
+                        }
+                    } else {
+                        keys.press(arrow(d, &p));
+                    }
+                }
+                None => {
+                    if sm.act_t % 600 == 1 {
+                        sm.note(format!("no way by sea from {} {:?} to {map}", at.map, at.cell));
+                    }
+                }
+            }
+        }
+        Act::Push(map) => {
+            if s.game.map != map {
+                if let Some(d) = route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
+                    keys.press(arrow(d, &p));
+                }
+            } else {
+                match super::story_smoke_boulders::plan(&s.world, map, at.cell) {
+                    Some(presses) => keys.press(arrow(presses[0], &p)),
+                    None => next(sm),
+                }
+            }
+        }
+        Act::Unlock(maps, marker, target, who) => {
+            let spots = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)];
+            let reach: Option<(Option<Cell>, usize)> = match who {
+                None => route(&s.world, &at, target, None).map(|w| (w.first().copied(), w.len())),
+                Some(w) => s.world.map(target).npcs.iter().find(|n| n.script.ends_with(w)).and_then(|n| {
+                    spots.iter().filter_map(|d| route(&s.world, &at, target, Some(n.at.offset(*d)))).min_by_key(|r| r.len()).map(|r| (r.first().copied(), r.len()))
+                }),
+            };
+            match reach {
+                Some((first, n)) => {
+                    if (who.is_none() && n == 0) || (who.is_some() && at.map == target) {
+                        next(sm);
+                    } else if let Some(d) = first {
+                        sm.statue = None;
+                        keys.press(arrow(d, &p));
+                    }
+                }
+                None => {
+                    if sm.statue.is_none() {
+                        let last = sm.last_statue.clone();
+                        let nearest = |skip: Option<&(String, Cell)>| -> Option<(String, Cell)> {
+                            maps.iter()
+                                .flat_map(|mp| s.world.map(mp).signs.iter().map(move |g| (*mp, g)))
+                                .filter(|(mp, g)| g.script.contains(marker) && skip != Some(&((*mp).to_string(), g.at)))
+                                .filter_map(|(mp, g)| spots.iter().filter_map(|d| route(&s.world, &at, mp, Some(g.at.offset(*d))).map(|w| w.len())).min().map(|n| (n, mp.to_string(), g.at)))
+                                .min_by_key(|x| x.0)
+                                .map(|x| (x.1, x.2))
+                        };
+                        sm.statue = nearest(last.as_ref()).or_else(|| nearest(None));
+                        sm.talk_spot = None;
+                        if sm.statue.is_none() && sm.act_t % 600 == 1 {
+                            sm.note(format!("no way to {target} and no {marker} sign to read from {} {:?}", at.map, at.cell));
+                        }
+                    }
+                    if let Some((mp, c)) = sm.statue.clone() {
+                        if talk_who(sm, &s, &at, &mp, Who::SignAt(marker, c), &mut keys, &p) {
+                            sm.note(format!("read the {marker} sign at {c:?} on {mp}"));
+                            sm.last_statue = Some((mp, c));
+                            sm.statue = None;
+                            sm.talk_spot = None;
+                        }
+                    }
+                }
+            }
+        }
         Act::Talk(map, script) => {
             if talk(sm, &s, &at, map, script, &mut keys, &p) {
                 next(sm);
@@ -1087,6 +1226,12 @@ pub(super) fn drive(
         }
         Act::Read(map, script) => {
             if talk_who(sm, &s, &at, map, Who::Sign(script), &mut keys, &p) {
+                next(sm);
+            }
+        }
+        Act::Lift(floor) => {
+            sm.lift_to = Some(floor);
+            if talk_who(sm, &s, &at, "silph_co_elevator", Who::Sign("FloorSelect"), &mut keys, &p) {
                 next(sm);
             }
         }

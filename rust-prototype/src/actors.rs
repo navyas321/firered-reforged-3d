@@ -240,7 +240,10 @@ pub fn kind(movement: u8) -> Kind {
         0x25 => Kind::Sequence { route: [WEST, NORTH, SOUTH, EAST], skip: 2, by_row: true },
         0x28 => Kind::Sequence { route: [SOUTH, EAST, WEST, NORTH], skip: 2, by_row: false },
         0x29 => Kind::Sequence { route: [EAST, NORTH, SOUTH, WEST], skip: 2, by_row: true },
+        0x2e => Kind::Sequence { route: [SOUTH, EAST, NORTH, WEST], skip: 2, by_row: true },
         0x2f => Kind::Sequence { route: [WEST, SOUTH, EAST, NORTH], skip: 2, by_row: false },
+        0x31 => Kind::Sequence { route: [NORTH, EAST, SOUTH, WEST], skip: 2, by_row: true },
+        0x32 => Kind::Sequence { route: [SOUTH, WEST, NORTH, EAST], skip: 2, by_row: true },
         0x34 => Kind::Sequence { route: [EAST, SOUTH, WEST, NORTH], skip: 2, by_row: false },
         _ => Kind::Stand,
     }
@@ -442,6 +445,8 @@ pub struct Actor {
     /// its Bow clip once for each, for anyone whose movement FireRed's scripts end in that action.
     pub bows: u32,
     task: Option<Task>,
+    /// A boulder that came to rest on a hole is sinking into it: the frames played (None when it is not), `BOULDER_FALL_FRAMES` in all.
+    fall: Option<u16>,
     /// Where the movement type's range is counted from (the object's initialCoords).
     pub home: Cell,
     pub walk: Walk,
@@ -449,7 +454,7 @@ pub struct Actor {
 impl Actor {
     fn new(object: Object, present: bool, visible: bool) -> Self {
         let face = facing(object.movement);
-        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, emote: 0, emote_kind: 0, waving: None, bows: 0, walk: Walk::default() }
+        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, fall: None, emote: 0, emote_kind: 0, waving: None, bows: 0, walk: Walk::default() }
     }
     /// Back on its own cell, facing its own way, its movement type started over.
     pub fn reset(&mut self) {
@@ -873,6 +878,42 @@ impl Actors {
         a.walk.step = Some(Stride { from: at, to, remaining: frames, duration: frames });
         true
     }
+    /// HandleBoulderFallThroughHole (field_control_avatar.c 1066-1074): a boulder that has come to rest on a hole (MB_FALL_WARP) falls
+    /// through: the object is removed from the room (RemoveObjectEventByLocalIdAndMap: its own hiding flag is not touched, so it is
+    /// back when the room is entered again) and the flag its template names in its trainer-type field (GetBoulderRevealFlagByLocalIdAndMap)
+    /// is cleared, which is what shows the boulder of the room below. The flags to clear, one for each boulder that fell.
+    pub fn boulders_through_holes(&mut self, world: &World) -> Vec<u16> {
+        let Some(m) = world.maps.iter().find(|m| m.id == self.map) else { return Vec::new() };
+        let mut reveal = Vec::new();
+        for a in &mut self.actors {
+            if a.present && a.fall.is_none() && a.task.is_none() && a.walk.step.is_none() && a.object.script == "EventScript_StrengthBoulder" && m.behavior(a.at) == crate::MB_FALL_WARP {
+                a.fall = Some(0);
+                if a.object.trainer_type != 0 {
+                    reveal.push(u16::from(a.object.trainer_type));
+                }
+            }
+        }
+        reveal
+    }
+    /// A frame of the boulders sinking into their holes (the game's own: FireRed's boulder only vanishes, HandleBoulderFallThroughHole);
+    /// one that has sunk for `BOULDER_FALL_FRAMES` is gone from the room.
+    pub fn advance_falls(&mut self) {
+        for a in &mut self.actors {
+            if let Some(f) = a.fall {
+                if f + 1 >= BOULDER_FALL_FRAMES {
+                    a.present = false;
+                    a.fall = None;
+                } else {
+                    a.fall = Some(f + 1);
+                }
+            }
+        }
+    }
+    /// How far the boulder is into its fall, 0 to 1 (None when it is not sinking).
+    pub fn fall_progress(&self, id: u16) -> Option<f32> {
+        let a = self.actors.iter().find(|a| a.object.local_id == id && a.present)?;
+        a.fall.map(|f| f32::from(f) / f32::from(BOULDER_FALL_FRAMES))
+    }
     /// How many frames of its cut (MOVEMENT_ACTION_CUT_TREE) the object has played, None when it is not being cut.
     pub fn cut_frames(&self, id: u16) -> Option<u16> {
         let a = self.actors.iter().find(|a| a.object.local_id == id && a.present)?;
@@ -1139,6 +1180,8 @@ fn step(
 /// The tree's cut: the animation (4 frames of 6) and the 32 frames of blinking after it.
 pub const CUT_TREE_ANIMATION: u16 = 24;
 pub const CUT_TREE_FRAMES: u16 = CUT_TREE_ANIMATION + 32;
+/// Frames a boulder takes to sink into a hole (about half a second at FireRed's 60 a second).
+pub const BOULDER_FALL_FRAMES: u16 = 30;
 
 /// Bounded native startup integration, not original-C parity verification.
 pub fn check(world: &World) -> Result<(), String> {
@@ -1249,7 +1292,9 @@ mod tests {
             }
         }
         types.sort();
-        assert_eq!(types, vec![0x02, 0x03, 0x05, 0x19, 0x1a, 0x1b, 0x1c, 0x25, 0x28, 0x29, 0x2f, 0x34, 0x50]);
+        // 0x31 (Three Isle Port's walkers) is no type of this list: free play leaves out an object FireRed hides behind a flag (World::load), and
+        // both of its objects are; its route is checked by the walk-sequence test.
+        assert_eq!(types, vec![0x02, 0x03, 0x05, 0x19, 0x1a, 0x1b, 0x1c, 0x25, 0x28, 0x29, 0x2e, 0x2f, 0x32, 0x34, 0x50]);
         let mut report = Vec::new();
         for t in types {
             let maps: Vec<String> = base
@@ -1300,6 +1345,31 @@ mod tests {
             assert!(steps >= goal, "type {t:#x}: only {steps} steps on {maps:?}");
         }
         eprintln!("{}", report.join("\n"));
+    }
+
+    /// 0.19.0 (Seafoam, HandleBoulderFallThroughHole): a boulder at rest on a hole falls through and gives back the flag its template
+    /// names (the boulder of the floor below is shown when it is cleared); one anywhere else, or still walking, stays.
+    #[test]
+    fn a_boulder_at_rest_on_a_hole_falls_through_and_names_its_reveal_flag() {
+        let data = Data::source();
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let object = data.maps["seafoam_islands_1f"].objects.iter().find(|o| o.script == "EventScript_StrengthBoulder").cloned().expect("the 1F has boulders");
+        assert_ne!(object.trainer_type, 0, "a boulder's template names the flag of the one below");
+        let mut actors = Actors::default();
+        actors.map = "seafoam_islands_1f".to_string();
+        actors.push_actor(object.clone(), true, true);
+        assert!(actors.boulders_through_holes(&world).is_empty(), "on its own cell it is not on a hole");
+        actors.actors[0].at = Cell(21, 8);
+        assert_eq!(actors.boulders_through_holes(&world), vec![u16::from(object.trainer_type)]);
+        let id = object.local_id;
+        assert_eq!(actors.fall_progress(id), Some(0.), "it sinks first");
+        assert!(actors.boulders_through_holes(&world).is_empty(), "and falls once");
+        for _ in 0..BOULDER_FALL_FRAMES - 1 {
+            actors.advance_falls();
+        }
+        assert!(actors.fall_progress(id).is_some_and(|p| p > 0.9), "nearly down");
+        actors.advance_falls();
+        assert!(!actors.actors[0].present, "it is gone from the room"); 
     }
 
     /// C-3 test 2: spoken to, a person finishes the step it is taking, turns to the player and stays turned
@@ -1548,6 +1618,13 @@ mod tests {
         assert_eq!(facing(0x0a), EAST);
         assert_eq!(facing(0x1a), SOUTH); // WALK_DOWN_AND_UP
         assert_eq!(facing(0x34), EAST); // WALK_SEQUENCE_RIGHT_DOWN_LEFT_UP
+        // The Sevii islands' three (event_object_movement.c, movement_type_func_tables.h): each walks its four legs in order and skips the
+        // third once it stands on the home row again (the Step1 of each compares the y of the start and the place).
+        for (movement, route) in [(0x2e, [SOUTH, EAST, NORTH, WEST]), (0x31, [NORTH, EAST, SOUTH, WEST]), (0x32, [SOUTH, WEST, NORTH, EAST])] {
+            assert_eq!(kind(movement), Kind::Sequence { route, skip: 2, by_row: true }, "{movement:#x}");
+            assert!(has_rule(movement));
+            assert_eq!(facing(movement), route[0]);
+        }
         assert_eq!(facing(0x50), SOUTH);
         assert_eq!(kind(0x08), Kind::Stand);
         assert_eq!(kind(0x4c), Kind::Stand);

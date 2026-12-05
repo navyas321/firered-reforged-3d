@@ -57,6 +57,10 @@ sets = {
     'gTileset_CinnabarGym': 'secondary/cinnabar_gym',
     'gTileset_SeafoamIslands': 'secondary/seafoam_islands',
     'gTileset_PokemonMansion': 'secondary/pokemon_mansion',
+    'gTileset_SeviiIslands123': 'secondary/sevii_islands_123',
+    'gTileset_IslandHarbor': 'secondary/island_harbor',
+    'gTileset_MtEmber': 'secondary/mt_ember',
+    'gTileset_BerryForest': 'secondary/berry_forest',
 }
 hashes={};outputs={}
 def read(path):

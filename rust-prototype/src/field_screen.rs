@@ -149,6 +149,12 @@ pub(super) struct Field {
     pub(super) money_box: bool,
     /// The frames the lift's ride has left (special AnimateElevator, then waitstate): the script goes on when they are over.
     elevator_frames: u32,
+    /// The Seagallop's crossing (special DoSeagallopFerryScene, then waitstate): the frames it has left and the place it sails to
+    /// (VAR_0x8006); when they are over the script goes on at the place's arrival (seagallop.rs).
+    pub(super) ferry_frames: u32,
+    ferry_to: u16,
+    /// The boat sails east (seagallop::eastbound), for the picture of the crossing (ferry_screen.rs).
+    pub(super) ferry_east: bool,
     /// The frames of the ride that have gone (the shake's count), and the floor the current-floor window names while it is up.
     pub(super) elevator_elapsed: u32,
     pub(super) lift_floor: Option<&'static str>,
@@ -323,6 +329,9 @@ impl Field {
             text_song: None,
             money_box: false,
             elevator_frames: 0,
+            ferry_frames: 0,
+            ferry_to: 0,
+            ferry_east: false,
             elevator_elapsed: 0,
             lift_floor: None,
             coins_box: false,
@@ -443,6 +452,7 @@ impl Field {
         self.flash_open = None;
         self.money_box = false;
         self.elevator_frames = 0;
+        self.ferry_frames = 0;
         self.elevator_elapsed = 0;
         self.lift_floor = None;
         self.coins_box = false;
@@ -554,9 +564,13 @@ impl Field {
             // Vermilion Gym's beams are on at every entry until the script's flags say otherwise.
             if let Some(pristine) = self.fixture.as_ref().and_then(|w| w.maps.iter().find(|m| m.id == map)) {
                 if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == map) {
-                    if m.cells != pristine.cells || m.tiles != pristine.tiles {
+                    // (A second layout, setmaplayoutindex, changes the behaviours and the terrains too: the stopped currents of B3F and B4F.)
+                    if m.cells != pristine.cells || m.tiles != pristine.tiles || m.behaviors != pristine.behaviors || m.terrains != pristine.terrains {
                         m.cells.clone_from(&pristine.cells);
                         m.tiles.clone_from(&pristine.tiles);
+                        m.behaviors.clone_from(&pristine.behaviors);
+                        m.terrains.clone_from(&pristine.terrains);
+                        m.encounter_types.clone_from(&pristine.encounter_types);
                     }
                 }
             }
@@ -573,6 +587,15 @@ impl Field {
             self.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
             self.blocked.clear();
             self.coord_cell = None;
+            // FieldCB_FallWarpExit (field_effect.c 1283): a player who fell through a hole onto water in the Seafoam Islands' B3F or B4F is on
+            // the current: VAR_TEMP_1 is 1, which the two maps' OnFrame tables answer (the current carries him on unless both of its boulders
+            // are in place). The map load above cleared the temporary variables, so it is set after it.
+            if std::mem::take(&mut simulation.game.fell)
+                && matches!(map.as_str(), "seafoam_islands_b3f" | "seafoam_islands_b4f")
+                && firered_native_prototype::surfable_behavior(simulation.world.map(&map).behavior(simulation.game.position))
+            {
+                session.state.events.var_set(0x4001, 1)?;
+            }
             // FireRed gives the player no step before the map's entry scripts and its OnFrame scenes have run: a way
             // through ends with the player held (not a step while the screen is dark), so a scripted walk starts
             // where the player came in and ends on FireRed's cell.
@@ -2327,16 +2350,17 @@ pub(super) const STORY_ENDS: [StoryEnd; 5] = [
     // Road and the south). Route 12's SNORLAX at (14, 70) blocks the road south to Route 13 (Route 12's `down` connection); Route
     // 16's at (31, 13) blocks the road west of Celadon City to Route 17 (Route 16's `down` connection, the Cycling Road). Once
     // the FLUTE has woken a SNORLAX the way is open, so arriving on Route 13 or on Route 17 says the line once (a flag each).
-    // Saffron City's four gates are not here: they refuse in their own words (SAFFRON_GATE_CLOSED) until Saffron is built.
+    // Saffron City's four gates open to the TEA (0.19.0: SAFFRON_BUILT).
     StoryEnd { badge: 4, place: "route13", said: "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13", line: STORY_END_LINE, built: true },
     StoryEnd { badge: 4, place: "route17", said: "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17", line: STORY_END_LINE, built: true },
 ];
 
-/// Saffron City is not built: its four gates (Route 5's south gate, Route 6's north, Route 7's east, Route 8's west) keep the guard's
-/// own refusal ("I'm on guard duty. Gee, I'm thirsty, though! Oh, wait there, the road's closed.") whatever the player holds, and
-/// do not take the TEA. Each row: FireRed's three trigger scripts of the gate (the cells in front of the guard) and the own script
-/// that says the refusal as FireRed's `GuardTrigger` does without the TEA. Set to true when Saffron City is in the game.
-pub(super) const SAFFRON_BUILT: bool = false;
+/// Saffron City is built (0.19.0, story stretch 6): its four gates (Route 5's south gate, Route 6's north, Route 7's east, Route 8's
+/// west) run FireRed's own scripts: the guard refuses without the TEA ("Oh, wait there, the road's closed.") and, with it, takes it
+/// and opens all four (VAR_MAP_SCENE_ROUTE5_ROUTE6_ROUTE7_ROUTE8_GATES 1). While it is false (a build without the city) each gate gives
+/// the own refusal whatever the player holds. Each row: FireRed's three trigger scripts of the gate (the cells in front of the guard)
+/// and the own script that says the refusal as FireRed's `GuardTrigger` does without the TEA.
+pub(super) const SAFFRON_BUILT: bool = true;
 pub(super) const SAFFRON_GATES: [([&str; 3], &str); 4] = [
     (["Route5_SouthEntrance_EventScript_GuardTriggerLeft", "Route5_SouthEntrance_EventScript_GuardTriggerMid", "Route5_SouthEntrance_EventScript_GuardTriggerRight"], "OwnScene_Route5Gate_Closed"),
     (["Route6_NorthEntrance_EventScript_GuardTriggerLeft", "Route6_NorthEntrance_EventScript_GuardTriggerMid", "Route6_NorthEntrance_EventScript_GuardTriggerRight"], "OwnScene_Route6Gate_Closed"),
@@ -2818,6 +2842,7 @@ pub(super) fn update(
             }
             field.elevator_elapsed = if field.elevator_frames > 1 { field.elevator_elapsed + 1 } else { 0 };
             field.elevator_frames = field.elevator_frames.saturating_sub(1);
+            field.ferry_frames = field.ferry_frames.saturating_sub(1);
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
             let (selected, hold) = (field.selected, field.hold);
@@ -3464,6 +3489,16 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
+                // The Seagallop is crossing (special DoSeagallopFerryScene, then waitstate): when it lands, the script goes on at the
+                // arrival of the place it sailed to (the warp there).
+                Host::Special { ref name, .. } if name == "DoSeagallopFerryScene" => {
+                    if field.ferry_frames > 0 {
+                        return Ok(());
+                    }
+                    let arrival = firered_native_prototype::seagallop::arrival_script(field.ferry_to).ok_or("The Seagallop sails to a place this game does not have")?;
+                    let Field { data, vm, .. } = &mut *field;
+                    vm.as_mut().ok_or("Missing script VM")?.call_label(data, arrival)?;
+                }
                 Host::Pokemart(_) => {
                     if shop.shop.open {
                         return Ok(());
@@ -3785,6 +3820,16 @@ pub(super) fn update(
                             simulation.dirty = true;
                         }
                     }
+                    // setmaplayoutindex: the Seafoam Islands' B3F and B4F take the layout their stopped current leaves (their OnTransition
+                    // runs at every entry, as FireRed's does, after the map was made from its first layout).
+                    Host::SetMapLayout(layout) => {
+                        let here = simulation.game.map.clone();
+                        if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
+                            if m.set_layout(layout) {
+                                simulation.dirty = true;
+                            }
+                        }
+                    }
                     // The clerk's shop (S-6, BL-2964 E3, E-3, E-4): a Story game opens FireRed's shop on the list the command
                     // names, whichever mart it is, and the script goes on when the shop closes. Free play keeps the clerk's
                     // free top-up (Service::Balls) as it was, said and waited for as the shop would be.
@@ -3956,6 +4001,45 @@ pub(super) fn update(
                             sound.sounds.effect("SE_ELEVATOR");
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
+                        }
+                        // The ferry (seagallop.c): the screen is black already (the script faded it); the boat runs its crossing and the
+                        // script goes on at the other shore.
+                        // A place the game has no map for (FOUR ISLAND on, NAVEL ROCK, BIRTH ISLAND) is not sailed to: its special falls to the
+                        // unported ones below and answers as closed for now.
+                        "DoSeagallopFerryScene" if firered_native_prototype::seagallop::arrival_script(session.state.events.var_get(0x8006).unwrap_or(u16::MAX)).is_some() => {
+                            let (origin, to) = (session.state.events.var_get(0x8004)?, session.state.events.var_get(0x8006)?);
+                            field.ferry_to = to;
+                            field.ferry_east = firered_native_prototype::seagallop::eastbound(origin, to);
+                            field.ferry_frames = firered_native_prototype::seagallop::TOTAL_FRAMES;
+                            sound.sounds.effect("SE_SHIP");
+                            field.waiting = Some(Host::Special { name, destination });
+                            return Ok(());
+                        }
+                        // The ferry's own specials (seagallop.c, script_menu.c): the number of the boat, which side of the pier the player is on
+                        // in Vermilion, and the RAINBOW PASS's list of places with the answer it gives.
+                        "GetSeagallopNumber" => {
+                            let n = firered_native_prototype::seagallop::number(session.state.events.var_get(0x8004)?, session.state.events.var_get(0x8006)?);
+                            session.state.events.var_set(destination.unwrap_or(firered_native_prototype::choice_list::VAR_RESULT), n)?;
+                        }
+                        "IsPlayerLeftOfVermilionSailor" => {
+                            let left = firered_native_prototype::seagallop::left_of_vermilion_sailor(&simulation.game.map, simulation.game.position.0);
+                            session.state.events.var_set(destination.unwrap_or(firered_native_prototype::choice_list::VAR_RESULT), u16::from(left))?;
+                        }
+                        "DrawSeagallopDestinationMenu" => {
+                            let (origin, page) = (session.state.events.var_get(0x8004)?, session.state.events.var_get(0x8005)?);
+                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
+                            let (rows, top) = firered_native_prototype::seagallop::destination_rows(origin, page);
+                            let rows = rows.into_iter().map(|left| firered_native_prototype::choice_list::Row { left, right: String::new() }).collect();
+                            // CreateWindowFromRect(17, top, ...) sets the window one tile in; B is SCR_MENU_CANCEL.
+                            field.choice = Some(ChoiceList::from_rows(rows, 0, Some(firered_native_prototype::choice_list::SCR_MENU_CANCEL), (18, top + 1)));
+                            field.choice_answer = None;
+                            field.waiting = Some(Host::Choice(Request::PcMenu));
+                            return Ok(());
+                        }
+                        "GetSelectedSeagallopDestination" => {
+                            let events = &mut session.state.events;
+                            let (origin, page, result) = (events.var_get(0x8004)?, events.var_get(0x8005)?, events.var_get(firered_native_prototype::choice_list::VAR_RESULT)?);
+                            events.var_set(destination.unwrap_or(firered_native_prototype::choice_list::VAR_RESULT), firered_native_prototype::seagallop::selected_destination(origin, page, result))?;
                         }
                         "AnimatePcTurnOn" => field.pc.turn_on(simulation.game.position, simulation.game.facing),
                         "AnimatePcTurnOff" => field.pc.turn_off(),
@@ -4247,6 +4331,14 @@ pub(super) fn update(
                                 vm.strings = strings;
                             }
                         }
+                        // The Pokemon Trainer Fan Club's four specials (trainer_fan_club.c), in the one place the test runs too.
+                        "Script_IsFanClubMemberFanOfPlayer" | "Script_GetNumFansOfPlayerInTrainerFanClub" | "Script_TryLoseFansFromPlayTime" | "Script_BufferFanClubTrainerName" => {
+                            let mut strings = field.vm.as_ref().map(|vm| vm.strings.clone()).unwrap_or_default();
+                            firered_native_prototype::fan_club::special(&name, destination, &mut strings, &mut session.state).unwrap_or(Ok(()))?;
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings = strings;
+                            }
+                        }
                         // StartOldManTutorialBattle (battle_setup.c 301): the old man's lesson, a battle the script waits for.
                         "StartOldManTutorialBattle" => {
                             // A lesson that cannot be set up is skipped and the script goes on: it always ends.
@@ -4270,6 +4362,43 @@ pub(super) fn update(
                             };
                             begin_wild_battle_as("MAROWAK", level, slot, ghost, made, &mut field, &mut simulation, &mut session, &mut battle)?;
                             return Ok(());
+                        }
+                        // StartLegendaryBattle (battle_setup.c 349-378): the Pokemon `setwildbattle` made (ARTICUNO, ZAPDOS and MOLTRES at level 50;
+                        // the script has set FLAG_SYS_SPECIAL_WILD_BATTLE, so the map's OnResume removes it when it is caught) is fought with the first
+                        // able Pokemon of the team, the script's `waitstate` holds until the battle is over, and its outcome is kept for
+                        // `GetBattleOutcome`. The battle is BATTLE_TYPE_LEGENDARY: the blur transition (battle_blur.rs) and MUS_VS_LEGEND.
+                        "StartLegendaryBattle" => {
+                            let (species, level, item) = field.vm.as_ref().and_then(|vm| vm.wild).ok_or("StartLegendaryBattle with no setwildbattle before it")?;
+                            let slot = session.state.party.iter().position(|p| p.hp > 0).ok_or("No able Pokemon for the battle")?;
+                            let name = session.data.species_label(species);
+                            let mut made = {
+                                let Session { data, state, .. } = &mut *session;
+                                firered_native_prototype::core::Pokemon::create(data, &mut state.rng, species, level, 32, None, firered_native_prototype::core::OtId::Player, state.trainer_id)?
+                            };
+                            if item != 0 {
+                                made.held_item = item;
+                            }
+                            begin_wild_battle_as(&name, level, slot, Ghost::None, Some(made), &mut field, &mut simulation, &mut session, &mut battle)?;
+                            // BATTLE_TYPE_LEGENDARY with B_TRANSITION_BLUR and MUS_VS_LEGEND (battle_blur.rs, music.rs LEGEND_SONG).
+                            battle.battle.legendary = true;
+                            return Ok(());
+                        }
+                        // ForcePlayerToStartSurfing (field_specials.c 1513): the avatar is SURFING (SetPlayerAvatarTransitionFlags) with FH-17's
+                        // Pokemon under him; the Seafoam Islands' B4F does it for a player who came down the current from B3F.
+                        "ForcePlayerToStartSurfing" => {
+                            if simulation.game.surf.is_none() {
+                                let who = firered_native_prototype::field_move::pick(&session.data, &session.state, firered_native_prototype::field_move::SURF, None, &|_| true);
+                                simulation.game.surf = who.and_then(|who| firered_native_prototype::surf::Surfer::of(who, &session.state.party));
+                                simulation.game.mount = None;
+                            }
+                        }
+                        // SeafoamIslandsB4F_CurrentDumpsPlayerOnLand (field_player_avatar.c 1603): CreateStopSurfingTask(DIR_NORTH): the jump north
+                        // onto the land at the end of the current. Where the land is not north of him he is simply on foot (no Pokemon under him).
+                        "SeafoamIslandsB4F_CurrentDumpsPlayerOnLand" => {
+                            let sim = &mut *simulation;
+                            if !sim.game.stop_surfing(&sim.world, firered_native_prototype::NORTH) {
+                                sim.game.surf = None;
+                            }
                         }
                         // ShowTownMap (field_specials.c 182-186): the wall map's screen; the script's `waitstate` holds until it is closed.
                         "ShowTownMap" => {
@@ -5642,8 +5771,8 @@ mod trainer_battle_tests {
         assert!(story_end_in(&all, "route13", st).is_none(), "once");
     }
 
-    /// R-11, the Saffron gates: while Saffron City is not built, a trigger of each of the four gates gives the guard's own refusal and
-    /// any other script is left as it is (the table names FireRed's scripts, and the own script each gives).
+    /// R-11, the Saffron gates: a build without Saffron City gives a trigger of each of the four gates the guard's own refusal and
+    /// any other script is left as it is (the table names FireRed's scripts, and the own script each gives); this build has the city.
     #[test]
     fn a_saffron_gate_gives_its_refusal_until_saffron_is_built() {
         let scripts = firered_native_prototype::field::Data::source();
@@ -5656,7 +5785,7 @@ mod trainer_battle_tests {
             }
         }
         assert_eq!(saffron_gate_in("Route5_SouthEntrance_EventScript_Guard".to_string(), false), "Route5_SouthEntrance_EventScript_Guard", "the guard's talk is FireRed's");
-        assert!(!SAFFRON_BUILT);
+        assert!(SAFFRON_BUILT, "0.19.0 built Saffron City: the gates run FireRed's own scripts");
     }
 
     /// R-2 D-2 (C-1 to C-6): the Twins of Route 8 are double trainers (trainerbattle mode 4). With one usable Pokemon,
@@ -6246,10 +6375,10 @@ mod trainer_battle_tests {
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mut field = Field::new(0);
-        field.script_label = "VermilionCity_EventScript_CheckSeagallopPresent".into();
+        field.script_label = "EventScript_SetSail".into();
         field.before = Some(session.state.clone());
         game.script_locked = true;
-        end_early(&mut field, &session, &mut game, "Unported original special: GetSeagallopNumber");
+        end_early(&mut field, &session, &mut game, "Unported original special: DoSeagallopFerryScene");
         assert!(!game.script_locked && !field.active());
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE.to_string()]));
     }
