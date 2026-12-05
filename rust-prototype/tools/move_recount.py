@@ -2,7 +2,7 @@
 share one drawn look, how many parts a row has, how the recipes spread); section 1b counts FireRed's own scripts (tools/move_facts.py).
 Writes move-recount.json, checked in, with the design page's numbers beside ours where it gave one.
 
-    python -I tools/move_recount.py [decomp dir] [out file]    (defaults: reference/pokefirered, move-recount.json)
+    python -I tools/move_recount.py [out file]    (default: move-recount.json; reads the checked-in move-facts.json, no decompilation checkout)
 """
 import json
 import statistics
@@ -42,22 +42,23 @@ def section_1a(looks, shipped):
     }
 
 
-def section_1b(decomp):
-    facts = mf.facts(decomp)
+def section_1b(decomp=None):
+    facts = json.loads((ROOT / 'move-facts.json').read_text(encoding='utf-8'))['moves']
     return facts, mf.recount(facts)
 
 
 def main(argv):
-    decomp = Path(argv[1]) if len(argv) > 1 else ROOT / 'reference' / 'pokefirered'
-    out = Path(argv[2]) if len(argv) > 2 else ROOT / 'move-recount.json'
+    out = Path(argv[1]) if len(argv) > 1 else ROOT / 'move-recount.json'
     looks = json.loads((ROOT / 'move-looks.json').read_text(encoding='utf-8'))
-    modern = json.loads((ROOT / 'data' / 'modern.json').read_text(encoding='utf-8'))
-    facts, ours = section_1b(decomp)
+    facts, ours = section_1b()
+    old = json.loads(out.read_text(encoding='utf-8')) if out.exists() else {}
     doc = {'format': 1,
            'about': 'Made by tools/move_recount.py; never edited by hand. 1a counts today\'s move-looks.json over the 354 FireRed '
                     'moves; 1b counts FireRed\'s own scripts, beside the numbers the design page gave (MOVES-animation-overhaul.md '
                     'section 1b).',
-           '1a': section_1a(looks, modern['moves']),
+           '1a': section_1a(looks, facts),
+           # the count of the looks before step O2 dressed the moves (kept as it was counted; never recounted)
+           '1a_before_o2': old.get('1a_before_o2', old.get('1a')),
            '1b': {k: {'recount': v, 'design_page': mf.DESIGN[k]} for k, v in ours.items()}}
     out.write_text(json.dumps(doc, indent=1) + '\n', encoding='utf-8', newline='\n')
     print(json.dumps(doc['1a'], indent=1)); [print(k, v) for k, v in doc['1b'].items()]

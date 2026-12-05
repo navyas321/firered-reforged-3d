@@ -1,9 +1,9 @@
 """0.26.0 step O1 (design MOVES-animation-overhaul.md MO-1, MO-2, MO-40; section 1b's recount): reads FireRed's own move
 animation scripts as FACTS: which effect pictures (sprite templates) each of the 354 moves draws, how many, in what order, at
 which frame, which visual tasks it runs and whether it changes the backdrop. Nothing of the decompilation's pictures is
-copied: only names, counts and frames are kept, in data/move-facts.json (made on the player's or builder's PC, never checked in).
+copied: only names, counts and frames are kept, in move-facts.json (checked in, so the generators and tests need no decompilation checkout).
 
-    python -I tools/move_facts.py [decomp dir] [out file]        (defaults: reference/pokefirered, data/move-facts.json)
+    python -I tools/move_facts.py [decomp dir] [out file]        (defaults: reference/pokefirered, move-facts.json)
     python -I tools/move_facts.py --recount                        prints section 1b's counts for the design page
 
 The walk follows `call` (a subroutine, expanded each time it is called, so FIRE BLAST's three rings are three), `goto`, and
@@ -191,6 +191,17 @@ def recount(moves):
     }
 
 
+def dump(moves):
+    """The file's text: the counts, then each move's facts on a line."""
+    head = json.dumps({'about': "Facts read from FireRed's move animation scripts by tools/move_facts.py (names, counts and frames only). Never edited by hand.", 'counts': recount(moves)}, indent=1)[:-2]
+    lines = [head + ',', ' "moves": {']
+    keys = list(moves)
+    for i, k in enumerate(keys):
+        lines.append(f'  {json.dumps(k)}: {json.dumps(moves[k], separators=(",", ":"))}' + (',' if i + 1 < len(keys) else ''))
+    return '\n'.join(lines + [' }', '}']) + '\n'
+
+
+
 def main(argv):
     args = [a for a in argv if not a.startswith('--')]
     decomp = Path(args[0]) if args else ROOT / 'reference' / 'pokefirered'
@@ -200,8 +211,8 @@ def main(argv):
         for k, v in have.items():
             print(f'{k:34} recount {v:4}  design page {DESIGN[k]:4}')
         return 0
-    out = Path(args[1]) if len(args) > 1 else ROOT / 'data' / 'move-facts.json'
-    out.write_text(json.dumps({'about': 'Facts read from FireRed\'s move animation scripts by tools/move_facts.py (names, counts and frames only).', 'counts': recount(moves), 'moves': moves}, indent=1) + '\n', encoding='utf-8')
+    out = Path(args[1]) if len(args) > 1 else ROOT / 'move-facts.json'
+    out.write_text(dump(moves), encoding='utf-8', newline='\n')
     print('wrote', out, recount(moves))
     return 0
 
