@@ -2771,7 +2771,7 @@ pub(super) fn rebuild(
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
-    (mut clear, mut sun): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>),
+    mut clear: ResMut<ClearColor>,
     (field, session, residency): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>),
 ) {
     if !s.dirty {
@@ -2935,9 +2935,7 @@ pub(super) fn rebuild(
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
     clear.0 = super::letsgo_material::outside(m.indoor, false);
-    for mut sun in &mut sun {
-        sun.color = map_light(m.indoor, &m.map_type).1;
-    }
+    // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground).
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
