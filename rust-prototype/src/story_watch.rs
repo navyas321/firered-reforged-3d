@@ -59,6 +59,7 @@ fn named_leg() -> Option<String> {
 /// The record of a fault, one JSON object (section 2 of the design): what the runner turns into a queue file.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fault_record(kind: &str, signature: &str, text: &str, leg: Option<&str>, beat: Option<&str>, act: &str, map: &str, cell: (i32, i32), frames: u32, log: &[String], progress: serde_json::Value, state_at: Option<&str>, picture: Option<&str>) -> serde_json::Value {
+    let script_label = progress["script_label"].clone();
     serde_json::json!({
         "kind": kind,
         "signature": signature,
@@ -72,6 +73,7 @@ pub(super) fn fault_record(kind: &str, signature: &str, text: &str, leg: Option<
         "state_at": state_at,
         "picture": picture,
         "log_tail": log.iter().rev().take(LOG_TAIL).rev().collect::<Vec<_>>(),
+        "script_label": script_label,
         "progress": progress,
         "commit": crate::smoke_report::COMMIT,
         "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64),
@@ -82,6 +84,8 @@ pub(super) fn fault_record(kind: &str, signature: &str, text: &str, leg: Option<
 /// and the progress last written. The record of the first fault stands; a game ending for its graphics device (gpu_watch) is not a bug of the game.
 pub(super) fn arm_panic_hook(dir: &Path) {
     let _ = HOOK_DIR.set(dir.to_path_buf());
+    // An old run's record must never stand for this one's (the watcher's own startup removes it too, but a panic can come before that).
+    let _ = std::fs::remove_file(dir.join(FAULT));
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         on_panic(info);
@@ -152,7 +156,7 @@ pub(super) struct StoryWatch {
     print: Option<Print>,
     print_frames: u32,
     /// The worst frame per map: milliseconds and the frame it was.
-    spikes: HashMap<String, (u128, u32)>,
+    spikes: HashMap<String, (u128, u32, (i32, i32), Option<String>)>,
 }
 
 impl StoryWatch {
@@ -224,12 +228,13 @@ pub(super) fn watch(
     }
     if let Some(before) = w.last_frame.replace(now) {
         let took = now.duration_since(before);
-        if took > SPIKE && now.duration_since(w.map_since) > SPIKE_GRACE {
+        // The start-up's loading frames (before frame 30) are not the map's.
+        if took > SPIKE && now.duration_since(w.map_since) > SPIKE_GRACE && sm.frames() >= 30 {
             let ms = took.as_millis();
             let frame = sm.frames();
-            if w.spikes.get(&map).is_none_or(|(worst, _)| ms > *worst) {
-                w.spikes.insert(map.clone(), (ms, frame));
-                let mut rows: Vec<_> = w.spikes.iter().map(|(m, (ms, f))| serde_json::json!({ "map": m, "ms": *ms as u64, "frame": f, "cell": [cell.0, cell.1], "beat": sm.beat_name() })).collect();
+            if w.spikes.get(&map).is_none_or(|(worst, ..)| ms > *worst) {
+                w.spikes.insert(map.clone(), (ms, frame, cell, sm.beat_name().map(str::to_string)));
+                let mut rows: Vec<_> = w.spikes.iter().map(|(m, (ms, f, c, b))| serde_json::json!({ "map": m, "ms": *ms as u64, "frame": f, "cell": [c.0, c.1], "beat": b })).collect();
                 rows.sort_by_key(|r| r["map"].as_str().unwrap_or("").to_string());
                 write_whole(&dir.join(SPIKES), &serde_json::to_string_pretty(&rows).unwrap_or_default());
             }
@@ -288,7 +293,9 @@ pub(super) fn watch(
         let held_by = |act: String| if label.is_empty() { act } else { label.clone() };
         // A script that failed.
         if !session.error.is_empty() {
-            found = Some(("script-error", format!("script-error|{map}|{}", held_by(session.error.chars().take(80).collect())), session.error.clone(), None, None));
+            // The signature holds the error's first words, up to the first number (a cell or a count would make every report a new bug).
+            let first: Vec<&str> = session.error.split_whitespace().take_while(|w| !w.chars().any(|c| c.is_ascii_digit())).take(8).collect();
+            found = Some(("script-error", format!("script-error|{map}|{}", held_by(first.join(" "))), session.error.clone(), None, None));
         }
         // A battle that never ends.
         if found.is_none() && battle.active && battle.battle.turn > ENDLESS_TURNS {
@@ -380,7 +387,10 @@ pub(super) fn watch(
             state_at,
             Some(PICTURE),
         );
-        write_whole(&dir.join(FAULT), &serde_json::to_string_pretty(&record).unwrap_or_default());
+        // The first fault of the run is the one on record (a panic on another thread may have written its own already).
+        if !dir.join(FAULT).exists() {
+            write_whole(&dir.join(FAULT), &serde_json::to_string_pretty(&record).unwrap_or_default());
+        }
         eprintln!("[story-watch] FAULT {kind}: {text}");
     }
 }

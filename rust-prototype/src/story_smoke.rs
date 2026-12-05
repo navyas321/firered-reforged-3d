@@ -520,10 +520,7 @@ impl StorySmoke {
         let end = self.frames + 30;
         self.finish_at = Some(self.finish_at.map_or(end, |f| f.max(end)));
     }
-    /// What the watcher reads (story_watch.rs): the run is on (--story-smoke) and has not ended, the fault to write, where the run stands.
-    pub(super) fn enabled(&self) -> bool {
-        self.result.is_some()
-    }
+    /// What the watcher reads (story_watch.rs): the run has not ended, the fault to write, where the run stands.
     pub(super) fn finishing(&self) -> bool {
         self.done || self.finish_at.is_some()
     }
@@ -564,10 +561,6 @@ impl StorySmoke {
     }
     pub(super) fn log_tail(&self, n: usize) -> Vec<String> {
         self.log.iter().rev().take(n).rev().cloned().collect()
-    }
-    /// The files this run writes beside its result (its folder).
-    pub(super) fn dir(&self) -> Option<PathBuf> {
-        self.result.as_ref().and_then(|p| p.parent()).map(PathBuf::from)
     }
     fn note(&mut self, line: String) {
         eprintln!("[story-smoke] {line}");

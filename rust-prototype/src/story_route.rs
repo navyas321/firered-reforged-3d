@@ -189,7 +189,7 @@ impl Proof {
     pub fn label(&self) -> String {
         match self {
             Proof::Flag { name, .. } | Proof::Var { name, .. } => name.clone(),
-            Proof::Any { flags, .. } => flags.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join("|"),
+            Proof::Any { flags, .. } => flags.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join("+"),
             Proof::Map { map } => format!("MAP:{map}"),
         }
     }
