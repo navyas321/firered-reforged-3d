@@ -68,6 +68,21 @@ class KindTable(unittest.TestCase):
             self.assertRegex(r["letsgo"], r"^[a-z0-9_]+/[a-z0-9_]+$")
             self.assertIn(r["building"], ("house", "center", "mart", "gym", "gate", "other"))
 
+    def test_the_leftover_rooms_name_their_cause_and_their_next_steps(self):
+        """0.18.0: a room left as a stand-in for a reason a run must settle is a `todos` entry of rooms.json: what is missing and why (cause),
+        what was measured (found) and the steps the room importer's run takes; every map it names is a listed room with a status (or, `built`, one without)."""
+        rooms = {r["map"]: r for r in load("rooms.json")["rooms"]}
+        ids = set()
+        for t in load("rooms.json").get("todos", []):
+            self.assertNotIn(t["id"], ids)
+            ids.add(t["id"])
+            self.assertTrue(t["cause"] and t["found"] and len(t["steps"]) >= 3, t["id"])
+            for m in t["maps"]:
+                if t.get("built"):      # a built room whose look has a part still to come (the cabins' wall trim)
+                    self.assertFalse(rooms[m].get("status"), (t["id"], m))
+                else:
+                    self.assertTrue(rooms[m].get("status") and not rooms[m].get("released"), (t["id"], m, "a stand-in room with a status"))
+
     def test_bl3286_the_museums_pinned_parts_are_whole_pieces_not_lumps_of_a_set(self):
         pins = load("room-plans-released.json")["rooms"]["PewterCity_Museum_1F"]["pieces"]
         for kind in ("counter", "desk", "bookshelf", "display case", "stairs up"):
