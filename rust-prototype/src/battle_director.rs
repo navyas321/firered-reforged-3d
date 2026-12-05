@@ -698,6 +698,15 @@ pub(super) enum BallClip {
 /// The longest the stage is given for a clip it was asked to play; and how long a beat waits to learn that there is
 /// no stage (no model on it) to wait for.
 const ACT_MAX_SECS: f32 = 4.0;
+/// FireRed's hit: DoHitAnimBlinkSpriteEffect (battle_controller_opponent.c 343-360, and the player's) blinks the sprite, toggling it every 4 frames,
+/// for 32 frames; the hit's wait (waitstate) ends there, and the health bar (healthbarupdate) starts after it. Frames, as FireRed counts them.
+pub const HIT_BLINK_FRAMES: u32 = 32;
+/// The hit's wait in seconds: the same whatever length the model's hurt clip is.
+pub const HIT_BLINK_SECS: f32 = HIT_BLINK_FRAMES as f32 / 60.;
+/// Whether the sprite of a hit target is hidden `frames` frames after the hit began (the 4-frame toggle, hidden first).
+pub fn hit_blink_hidden(frames: u32) -> bool {
+    frames < HIT_BLINK_FRAMES && (frames / 4) % 2 == 0
+}
 const ACT_NO_STAGE_SECS: f32 = 0.3;
 
 /// The shakes FireRed's catch line stands for (0 to 3), or 4 for "Gotcha!" (battle.rs `catch`). The smokes read the
@@ -1274,6 +1283,9 @@ pub(super) struct Player {
     pub taken: u32,
     /// A hit landed (the camera shakes), counting up.
     pub shake_serial: u32,
+    /// The real seconds the director has run, and when the last hit's sound and blink began (the log line of the wait before the bar).
+    wall: f32,
+    hit_at: Option<f32>,
     /// The camera's view (WS-4): it changes only between events.
     pub view: Option<View>,
     /// What each side's battle box shows: the Pokemon, its HP, its status icon. `None` until the director has set
@@ -1747,12 +1759,14 @@ impl Player {
                 if let Act::Hit { side } = &act {
                     if self.held_gone[*side] {
                         self.view = Some(View::Main);
+                        self.act = None;
                         return;
                     }
                 }
                 match &act {
                     Act::Attack { side, .. } => self.view = Some(View::Side(*side)),
                     Act::Hit { side } => {
+                        self.hit_at = Some(self.wall);
                         self.view = Some(View::Main);
                         self.shake_serial = self.shake_serial.wrapping_add(1);
                         self.last_hit = *side;
@@ -1874,6 +1888,7 @@ impl Player {
         let mut cue = None;
         // MO-22: a hold stands the picture still and the half speed after it slows it; the sounds keep the real clock (`real`).
         let real = dt;
+        self.wall += real;
         let dt = self.clock.tick(dt);
         // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster, and a press
         // passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
@@ -2296,6 +2311,16 @@ impl Player {
                 }
                 done
             }
+            // FireRed's hit waits its 32 blink frames and no more, whatever length the model's hurt clip is (the clip plays on).
+            Beat::WaitAct if matches!(self.act, Some(Act::Hit { .. })) => {
+                if self.t >= HIT_BLINK_SECS {
+                    self.acting = false;
+                    self.view = Some(View::Main);
+                    true
+                } else {
+                    false
+                }
+            }
             Beat::WaitAct => {
                 let stageless = self.taken != self.act_serial && self.t >= ACT_NO_STAGE_SECS;
                 let finished = self.taken == self.act_serial && !self.acting;
@@ -2342,6 +2367,9 @@ impl Player {
                 ended
             }
             Beat::Bar { side, from, to, max } => {
+                if let Some(at) = self.hit_at.take() {
+                    eprintln!("[hit] the bar starts {:.0} ms after the hit sound and the blink (FireRed: {} frames, {:.0} ms)", (self.wall - at) * 1000., HIT_BLINK_FRAMES, HIT_BLINK_SECS * 1000.);
+                }
                 let frames = (self.t * 60.) as u32;
                 let hp = show::bar_value(*max, *from, *to, frames);
                 if let Some(b) = self.boxes[*side].as_mut() {
@@ -4189,6 +4217,44 @@ fainted!".into(), id: None },
                 Beat::Choose,
             ]
         );
+    }
+
+    /// 0.17.2: FireRed's hit, from the events the engine gives (BattleScript_HitFromAtkAnimation: effectivenesssound, hitanimation, waitstate,
+    /// healthbarupdate): the hit sound and the blink begin on the same frame, and the bar begins 32 frames after them (DoHitAnimBlinkSpriteEffect,
+    /// battle_controller_opponent.c 343-360), whatever length the hurt clip is. The blink toggles every 4 frames, hidden first.
+    #[test]
+    fn the_bar_starts_32_frames_after_the_hit_sound_and_the_blink() {
+        let mut p = Player::default();
+        p.boxes = four([mon(0, "Pidgey", 20, 20, 0), mon(1, "Kakuna", 20, 20, 0)]);
+        let ev = vec![
+            ShowEvent::EffectivenessSound { side: 1, result: show::Effect::Normal },
+            ShowEvent::HitAnimation { side: 1, plays: true },
+            ShowEvent::WaitState,
+            ShowEvent::HealthBarUpdate { side: 1, from: 20, to: 12, max: 20, plays: true },
+            ShowEvent::DataHpUpdate { side: 1, from: 20, to: 12, max: 20, substitute: false },
+        ];
+        p.chosen(turn_beats(&ev, false, "", true));
+        let (mut sound, mut hit, mut bar) = (None, None, None);
+        for frame in 0..120u32 {
+            p.step(1. / 60., false, false);
+            if sound.is_none() && !p.sounds.is_empty() {
+                sound = Some(frame);
+            }
+            if hit.is_none() && p.act_serial != 0 {
+                hit = Some(frame);
+            }
+            if bar.is_none() && p.boxes[1].as_ref().is_some_and(|b| b.hp < 20) {
+                bar = Some(frame);
+            }
+        }
+        let (sound, hit, bar) = (sound.expect("the hit sound"), hit.expect("the hit"), bar.expect("the bar"));
+        assert_eq!(sound, hit, "the hit sound and the blink begin on the same frame");
+        let gap = bar - hit;
+        // FireRed's blink task completes on its 33rd call (data[1] == 32), and the bar's task starts on a following one: 32 to 34 frames.
+        assert!((HIT_BLINK_FRAMES..=HIT_BLINK_FRAMES + 2).contains(&gap), "the bar starts {gap} frames after the hit, FireRed's is {HIT_BLINK_FRAMES}");
+        let hidden: Vec<bool> = (0..36).map(hit_blink_hidden).collect();
+        assert!(hidden[0..4].iter().all(|h| *h) && hidden[4..8].iter().all(|h| !*h) && hidden[8..12].iter().all(|h| *h), "hidden 4 frames, shown 4, hidden 4");
+        assert!(hidden[28..].iter().all(|h| !*h), "shown again at the end: the 8th toggle (frame 28) shows it, and it stays shown");
     }
 
     /// 0.17.1: no ring under a Pokemon as it faints (the owner's photo: a trainer's KAKUNA with a pale ring at its feet before it fell). A hit
