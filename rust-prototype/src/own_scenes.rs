@@ -49,9 +49,10 @@ pub fn is_reserved_flag(n: u16) -> bool {
 pub const VARIABLES: std::ops::RangeInclusive<u16> = 0x40BD..=0x40C6;
 /// The game's own variables taken, by name (a script may write these): a row is added here when a scene needs one.
 pub const TAKEN_VARIABLES: [(&str, u16); 3] = [
-    ("VAR_GAME_JOHTO_STARTER_CHIKORITA", 0x40BD),
-    ("VAR_GAME_JOHTO_STARTER_CYNDAQUIL", 0x40BE),
-    ("VAR_GAME_JOHTO_STARTER_TOTODILE", 0x40BF),
+    // 0x40BD (the Hideout's gifts, 0.17.0), 0x40BE (LANCE's last form, stretch 8) and 0x40BF (held for stretch 8) are other pieces' numbers.
+    ("VAR_GAME_JOHTO_STARTER_CHIKORITA", 0x40C0),
+    ("VAR_GAME_JOHTO_STARTER_CYNDAQUIL", 0x40C1),
+    ("VAR_GAME_JOHTO_STARTER_TOTODILE", 0x40C2),
 ];
 /// PX-10: how many of Oak's Johto starters he can give now. None before the National POKéDEX; one with it, and one more for every 20
 /// kinds owned beyond the 60 it asks for (the POKéDEX's own count of every kind caught, Johto's too), three at most, less the ones given.
@@ -768,6 +769,20 @@ mod tests {
         assert_eq!(free_flags().len() + crate::game_flags::all().len(), FLAGS.clone().count() + EXTRA_FLAGS.len());
         assert_eq!(free_variables().len() + TAKEN_VARIABLES.len(), VARIABLES.count());
         assert!(TAKEN_VARIABLES.iter().all(|(n, v)| n.starts_with("VAR_GAME_") && VARIABLES.contains(v)));
+        // The one table: no name twice and no number twice, and none of the numbers is another own name's (`names` rows, flags aside).
+        let mut numbers: Vec<u16> = TAKEN_VARIABLES.iter().map(|(_, v)| *v).collect();
+        let mut taken: Vec<&str> = TAKEN_VARIABLES.iter().map(|(n, _)| *n).collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        taken.sort_unstable();
+        taken.dedup();
+        assert_eq!((numbers.len(), taken.len()), (TAKEN_VARIABLES.len(), TAKEN_VARIABLES.len()), "two own variables share a number or a name");
+        assert!(f.names.iter().filter(|n| n.name.starts_with("VAR_")).all(|n| !numbers.iter().any(|v| parse_number(&n.number) == Some(u32::from(*v)))), "an own variable's number is a name of the names table");
+        // The game's own specials: no name twice.
+        let mut specials = crate::field::OWN_SPECIALS.to_vec();
+        specials.sort_unstable();
+        specials.dedup();
+        assert_eq!(specials.len(), crate::field::OWN_SPECIALS.len());
         // R-11 took the last two free flags (0x4AE, 0x4AF); 0.16.0 took 0x0AF of the extra list; the next piece that needs one adds to it.
         assert!(!free_variables().is_empty());
         let scripts = Scripts::source();
