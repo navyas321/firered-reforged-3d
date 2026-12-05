@@ -301,3 +301,79 @@ def lift_vertex_colours(path, floor=0.8):
     with open(path, "wb") as f:
         f.write(data)
     return lifted
+
+
+def open_low_end(path):
+    """0.17.2: a stairwell's casing closes the flight at its foot with an end wall (the Pewter Museum's `wall05`, a plain box face
+    from the front), so the steps cannot be seen from the way one walks up. The vertical faces across the flight at its low end are
+    cut away (made degenerate, the file keeps its size): the treads show from the foot. The flight runs along x or z of the piece, rising
+    towards its high end; the foot is the end whose treads are lower. Returns the triangles cut."""
+    with open(path, "rb") as f:
+        data = bytearray(f.read())
+    n = struct.unpack("<I", data[12:16])[0]
+    j = json.loads(bytes(data[20:20 + n]))
+    base = 20 + n + 8
+    prims = []
+    for mesh in j["meshes"]:
+        for pr in mesh["primitives"]:
+            a = j["accessors"][pr["attributes"]["POSITION"]]
+            bv = j["bufferViews"][a["bufferView"]]
+            off = base + bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+            stride = bv.get("byteStride") or 12
+            pos = [struct.unpack_from("<3f", data, off + stride * i) for i in range(a["count"])]
+            ia = j["accessors"][pr["indices"]]
+            ib = j["bufferViews"][ia["bufferView"]]
+            fmt, size = {5123: ("<H", 2), 5125: ("<I", 4)}[ia["componentType"]]
+            ioff = base + ib.get("byteOffset", 0) + ia.get("byteOffset", 0)
+            idx = [struct.unpack_from(fmt, data, ioff + size * i)[0] for i in range(ia["count"])]
+            prims.append((pos, idx, fmt, size, ioff))
+    lo = [min(p[k] for pos, *_ in prims for p in pos) for k in range(3)]
+    hi = [max(p[k] for pos, *_ in prims for p in pos) for k in range(3)]
+    # the flight's axis: the one along which the up-facing tread tops differ most between the two ends
+    def tread_tops(axis):
+        mid = (lo[axis] + hi[axis]) / 2
+        a = b = None
+        for pos, idx, *_ in prims:
+            for t in range(0, len(idx) - 2, 3):
+                v = [pos[idx[t + k]] for k in range(3)]
+                u = (v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2])
+                w = (v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2])
+                ny = u[2] * w[0] - u[0] * w[2]
+                nl = math.sqrt(sum(c * c for c in (u[1] * w[2] - u[2] * w[1], ny, u[0] * w[1] - u[1] * w[0]))) or 1.0
+                if ny / nl < 0.9:
+                    continue
+                y = sum(p[1] for p in v) / 3
+                c = sum(p[axis] for p in v) / 3
+                if c > mid:
+                    b = y if b is None else min(b, y)
+                else:
+                    a = y if a is None else min(a, y)
+        return a, b
+    best = None
+    for axis in (0, 2):
+        a, b = tread_tops(axis)
+        if a is None or b is None:
+            continue
+        gap = abs(a - b)
+        if best is None or gap > best[0]:
+            best = (gap, axis, 1 if b < a else -1)   # +1: the foot is at the high coordinate
+    if best is None or best[0] < 0.3:
+        return 0
+    _, axis, sign = best
+    end = hi[axis] if sign > 0 else lo[axis]
+    cut = 0
+    for pos, idx, fmt, size, ioff in prims:
+        for t in range(0, len(idx) - 2, 3):
+            v = [pos[idx[t + k]] for k in range(3)]
+            u = (v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2])
+            w = (v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2])
+            nrm = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+            nl = math.sqrt(sum(c * c for c in nrm)) or 1.0
+            # only a face looking back along the flight (the casing's own end wall, seen from outside); a riser looks out of the foot
+            if all(abs(p[axis] - end) < 0.02 for p in v) and nrm[axis] / nl * sign < -0.9:
+                for k in range(3):
+                    struct.pack_into(fmt, data, ioff + size * (t + k), idx[t])
+                cut += 1
+    with open(path, "wb") as f:
+        f.write(data)
+    return cut

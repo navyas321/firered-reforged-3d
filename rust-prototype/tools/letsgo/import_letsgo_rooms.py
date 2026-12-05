@@ -2043,8 +2043,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                         shutil.copy2(os.path.join(texdir, f), ptex)
             floor = ch["floor"]
             piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
-            if stairs:
-                room_cover.lift_vertex_colours(os.path.join(dest, file))   # 0.17.2: a way up reads as stairs from any side (no baked-black casing)
+            if stairs and not str(place).startswith("pinned"):
+                # 0.17.2: a way up that is new (not a released room's pinned part, which keeps its look) reads as stairs from the way one walks
+                # up: no baked-black casing, and the casing's end wall at the foot of the flight cut away so the treads show.
+                room_cover.lift_vertex_colours(os.path.join(dest, file))
+                room_cover.open_low_end(os.path.join(dest, file))
             pts = [(p[0], p[1] - floor, p[2]) for t in tris for v in t[1] for p in (t[2][0][v],)]
             xs, ys, zs = [p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts]
             item = {"path": "letsgo/rooms/" + file, "source": mdl.key + ":" + "+".join(mdl.name(b) for b in bones), "found": place,
