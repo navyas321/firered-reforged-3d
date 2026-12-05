@@ -2292,7 +2292,8 @@ mod tests {
             assert!(has_all(id, n), "{id}: FireRed's {n} warps");
         }
         assert!(w.map("three_isle_port").warps.iter().any(|x| x.map == "three_island_harbor" && x.source_index == 2));
-        assert_eq!(w.map("three_isle_port").warps.len(), 1);
+        // The doorway's lane cells beside it warp too (doors.rs), and are not FireRed's own.
+        assert_eq!(w.map("three_isle_port").warps.iter().filter(|x| x.source_index != LANE).count(), 1);
         // No map of the visit has a second layout.
         assert!(SEVII_1_3_MAPS.iter().all(|id| w.map(id).alt_layouts.is_empty()));
     }
@@ -2630,13 +2631,13 @@ mod tests {
         assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 0), 1);
         assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 14, "11F is floor 14 of the name table");
         leave(&mut game);
-        assert_eq!((game.map.as_str(), game.position), ("silph_co_11f", Cell(13, 3)), "SilphCo_Elevator_EventScript_To11F's setdynamicwarp");
+        assert_eq!((game.map.as_str(), game.position), ("silph_co_11f", Cell(13, 4)), "SilphCo_Elevator_EventScript_To11F's setdynamicwarp (13, 3), whose door the player steps out of to the south");
         state.events.flag_clear(0x02);
         let mut game = enter("silph_co_11f", silph);
         assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 10), 1);
         assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 4);
         leave(&mut game);
-        assert_eq!((game.map.as_str(), game.position), ("silph_co_1f", Cell(22, 3)));
+        assert_eq!((game.map.as_str(), game.position), ("silph_co_1f", Cell(22, 4)));
         state.events.flag_clear(0x02);
         let mut game = enter("silph_co_1f", silph);
         assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 10), 1);
@@ -2670,11 +2671,11 @@ mod tests {
             }
             panic!("{label} did not end")
         };
-        let door = crate::game_flags::id("FLAG_SILPH_2F_DOOR_1");
+        let door = crate::own_scenes::term("FLAG_SILPH_2F_DOOR_1").unwrap().0 as u16;
         let tiles = run(&mut state, "SilphCo_2F_EventScript_Door1");
         assert!(tiles.is_empty() && !state.events.flag_get(door), "without the CARD KEY the door stays shut");
         // Taking the ball removes its object, and the field sets the object's hide flag (map.json: FLAG_HIDE_SILPH_CO_5F_CARD_KEY).
-        state.events.flag_set(crate::game_flags::id("FLAG_HIDE_SILPH_CO_5F_CARD_KEY"));
+        state.events.flag_set(crate::own_scenes::term("FLAG_HIDE_SILPH_CO_5F_CARD_KEY").unwrap().0 as u16);
         let tiles = run(&mut state, "SilphCo_2F_EventScript_Door1");
         assert!(state.events.flag_get(door), "with the CARD KEY the door's flag is set");
         for cell in [(5, 8), (6, 8), (5, 9), (6, 9), (6, 10)] {
@@ -2707,6 +2708,6 @@ mod tests {
         assert!(battle, "StartLegendaryBattle starts the battle");
         let zapdos = *core.ids.get("SPECIES_ZAPDOS").unwrap();
         assert_eq!(vm.wild.map(|(species, level, _)| (species, level)), Some((zapdos, 50)));
-        assert!(!state.events.flag_get(crate::game_flags::id("FLAG_FOUGHT_ZAPDOS")), "not fought before the battle is over");
+        assert!(!state.events.flag_get(crate::own_scenes::term("FLAG_FOUGHT_ZAPDOS").unwrap().0 as u16), "not fought before the battle is over");
     }
 }

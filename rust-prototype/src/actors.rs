@@ -1292,7 +1292,9 @@ mod tests {
             }
         }
         types.sort();
-        assert_eq!(types, vec![0x02, 0x03, 0x05, 0x19, 0x1a, 0x1b, 0x1c, 0x25, 0x28, 0x29, 0x2e, 0x2f, 0x31, 0x32, 0x34, 0x50]);
+        // 0x31 (Three Isle Port's walkers) is no type of this list: free play leaves out an object FireRed hides behind a flag (World::load), and
+        // both of its objects are; its route is checked by the walk-sequence test.
+        assert_eq!(types, vec![0x02, 0x03, 0x05, 0x19, 0x1a, 0x1b, 0x1c, 0x25, 0x28, 0x29, 0x2e, 0x2f, 0x32, 0x34, 0x50]);
         let mut report = Vec::new();
         for t in types {
             let maps: Vec<String> = base

@@ -1367,7 +1367,7 @@ mod tests {
         state.events.var_set(term("VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F").unwrap().0 as u16, 5).unwrap();
         let sailor = "TwoIsland_Harbor_EventScript_Sailor";
         // The first page from TWO ISLAND, OTHER, the second page, OTHER back, the first page again, and THREE ISLAND (row 2 of VERMILION, ONE, THREE, FOUR).
-        let (shown, menus, sailing) = sail(&field, &core, &mut state, sailor, &[4, 3, 4, 2], "two_island_harbor", 8);
+        let (shown, menus, sailing) = sail(&field, &core, &mut state, sailor, &[4, 3, 2], "two_island_harbor", 8);
         let first = ["VERMILION", "ONE ISLAND", "THREE ISLAND", "FOUR ISLAND", "OTHER", "EXIT"].map(String::from).to_vec();
         let second = ["FIVE ISLAND", "SIX ISLAND", "SEVEN ISLAND", "OTHER", "EXIT"].map(String::from).to_vec();
         assert_eq!(menus, [first.clone(), second, first]);

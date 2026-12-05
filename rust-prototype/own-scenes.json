@@ -48,7 +48,12 @@
     {"name": "FLAG_GOT_HELIX_FOSSIL", "number": "0x273", "access": "read"},
     {"name": "ITEM_HELIX_FOSSIL", "number": "357", "access": "constant"},
     {"name": "ITEM_DOME_FOSSIL", "number": "358", "access": "constant"},
-    {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE", "number": "0x406A", "access": "read"}
+    {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE", "number": "0x406A", "access": "read"},
+    {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "access": "read"},
+    {"name": "FLAG_SILPH_2F_DOOR_1", "number": "0x27A", "access": "read"},
+    {"name": "FLAG_HIDE_SILPH_CO_5F_CARD_KEY", "number": "0x192", "access": "read"},
+    {"name": "FLAG_FOUGHT_ZAPDOS", "number": "0x2BF", "access": "read"},
+    {"name": "VAR_MAP_SCENE_VERMILION_CITY", "number": "0x407E", "access": "read"}
   ],
   "people": [
     {

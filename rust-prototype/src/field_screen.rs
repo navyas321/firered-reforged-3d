@@ -6304,10 +6304,10 @@ mod trainer_battle_tests {
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mut field = Field::new(0);
-        field.script_label = "VermilionCity_EventScript_CheckSeagallopPresent".into();
+        field.script_label = "EventScript_SetSail".into();
         field.before = Some(session.state.clone());
         game.script_locked = true;
-        end_early(&mut field, &session, &mut game, "Unported original special: GetSeagallopNumber");
+        end_early(&mut field, &session, &mut game, "Unported original special: DoSeagallopFerryScene");
         assert!(!game.script_locked && !field.active());
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE.to_string()]));
     }
