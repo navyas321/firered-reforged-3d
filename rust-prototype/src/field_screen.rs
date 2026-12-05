@@ -2689,6 +2689,8 @@ fn stand_in(field: &mut Field, simulation: &mut Simulation, line: &str) {
 
 /// FLDEFF_POKECENTER_HEAL (include/constants/field_effects.h).
 const FLDEFF_POKECENTER_HEAL: u16 = 25;
+/// FLDEFF_HALL_OF_FAME_RECORD (include/constants/field_effects.h): the Hall of Fame's own copy of the heal machine's glowing balls.
+const FLDEFF_HALL_OF_FAME_RECORD: u16 = 62;
 /// FLDEFF_PHOTO_FLASH (include/constants/field_effects.h): the Game Corner's photo printer.
 const FLDEFF_PHOTO_FLASH: u16 = 69;
 /// FLDEFF_DESTROY_DEOXYS_ROCK (include/constants/field_effects.h): the bursting of the rock of Birth Island.
@@ -3566,7 +3568,7 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
-                Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL) => {
+                Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL | FLDEFF_HALL_OF_FAME_RECORD) => {
                     if sound.sounds.heal_effect_waiting() {
                         return Ok(());
                     }
@@ -3824,11 +3826,16 @@ pub(super) fn update(
                             simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
                         }
                     }
-                    Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL) => {
+                    Host::WaitFieldEffect(effect @ (FLDEFF_POKECENTER_HEAL | FLDEFF_HALL_OF_FAME_RECORD)) => {
                         if sound.sounds.heal_effect_waiting() {
-                            field.waiting = Some(Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL));
+                            field.waiting = Some(Host::WaitFieldEffect(effect));
                             return Ok(());
                         }
+                    }
+                    // The Hall of Fame's record (Task_HallOfFameRecord, field_effect.c 857): the same glowing balls and sounds as the heal
+                    // machine's, one for each of the team's Pokemon (at most six) that the record (`EnterHallOfFame`) is about to keep.
+                    Host::DoFieldEffect(FLDEFF_HALL_OF_FAME_RECORD) => {
+                        sound.sounds.heal_effect(session.state.party.len().clamp(1, 6));
                     }
                     // The field move's scene (field_move.rs): the Pokemon of the party slot `setfieldeffectargument` stored comes out beside
                     // RED; the script's `waitstate` waits for its release.

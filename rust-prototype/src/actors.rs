@@ -501,6 +501,9 @@ struct Task {
     cut: bool,
     /// The step is a jump (MOVEMENT_ACTION_JUMP_2_*): the person is lifted over it (`crate::jump_rise`).
     jump: bool,
+    /// MOVEMENT_ACTION_LOCK_FACING_DIRECTION is in force (facingDirectionLocked): a walk moves the person but leaves the way they face,
+    /// until MOVEMENT_ACTION_UNLOCK_FACING_DIRECTION.
+    locked: bool,
 }
 #[derive(Clone, Default)]
 pub struct Actors {
@@ -695,6 +698,7 @@ impl Actors {
                 native: None,
                 cut: false,
                 jump: false,
+                locked: false,
             });
             if id == 0xff {
                 if self.player.is_none() {
@@ -711,7 +715,7 @@ impl Actors {
     /// it faces, at walking pace (16 frames a tile), the look having proved the way free.
     pub fn approach(&mut self, id: u16, steps: u8) {
         if let Some(a) = self.object(id) {
-            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), cut: false, jump: false });
+            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), cut: false, jump: false, locked: false });
         }
     }
     /// The "!" over a person, for trainer_see.c's 60 frames (a trainer that has seen the player).
@@ -1154,6 +1158,14 @@ fn step(
         0x29..=0x2c => (Some(action - 0x29), 8, false),
         0x2d..=0x30 => (Some(action - 0x2d), 4, false),
         0x35..=0x38 => (Some(action - 0x35), 4, true),
+        // MOVEMENT_ACTION_PLAYER_RUN_DOWN/UP/LEFT/RIGHT (event_object_movement.c 6449): StartRunningAnim's MOVE_SPEED_FAST_1, the pace of
+        // walk_fast, in the order down, up, left, right.
+        0x3d..=0x40 => (Some(action - 0x3d), 8, true),
+        // MOVEMENT_ACTION_LOCK_FACING_DIRECTION and _UNLOCK_ (event_object_movement.c 6796-6808): the flag a walk reads to keep the facing.
+        0x4c | 0x4d => {
+            t.locked = action == 0x4c;
+            (None, 1, false)
+        }
         0x4a | 0x4b => {
             let dx = player.0 - at.0;
             let dy = player.1 - at.1;
@@ -1185,11 +1197,15 @@ fn step(
         _ => return Err(format!("Unported original movement action {action:#x}")),
     };
     if let Some(d) = dir {
-        *face = direction(d + 1)?;
+        // A walk with the facing locked goes the way it says and keeps the way the person faces (the step is `d`'s, not `face`'s).
+        let way = direction(d + 1)?;
+        if !(t.locked && walk) {
+            *face = way;
+        }
         if walk {
-            t.to = at.offset(*face);
+            t.to = at.offset(way);
             if (0x14..=0x17).contains(&action) {
-                t.to = t.to.offset(*face);
+                t.to = t.to.offset(way);
             }
         }
     }
@@ -1614,7 +1630,7 @@ mod tests {
         let scripts = Scripts::source();
         // ViridianCity_Movement_JumpDownLedge: jump_2_down, then step_end (FireRed's own movement).
         let pc = scripts.labels["ViridianCity_Movement_JumpDownLedge"];
-        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false };
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, locked: false };
         let (mut at, mut face) = (Cell(5, 5), NORTH);
         let mut frames = 0;
         while !step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap() {
