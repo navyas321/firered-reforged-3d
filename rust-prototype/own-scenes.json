@@ -802,7 +802,9 @@
     {"label": "OwnScene_Seagallop_ToFiveIsland", "commands": ["warp 36, 2, 8, 5", "return"]},
     {"label": "OwnScene_Seagallop_ToSixIsland", "commands": ["warp 37, 2, 8, 5", "return"]},
     {"label": "OwnScene_Seagallop_ToSevenIsland", "commands": ["warp 31, 6, 8, 5", "return"]},
-    {"label": "OwnScene_Seagallop_ToCinnabar", "commands": ["warp 3, 8, 21, 7", "return"]}
+    {"label": "OwnScene_Seagallop_ToCinnabar", "commands": ["warp 3, 8, 21, 7", "return"]},
+    {"label": "OwnScene_Seagallop_ToNavelRock", "commands": ["warp 2, 59, 8, 5", "return"]},
+    {"label": "OwnScene_Seagallop_ToBirthIsland", "commands": ["warp 2, 58, 8, 5", "return"]}
   ],
   "texts": [
     {"label": "OwnScene_Text_CeruleanGirlOffer", "line": "You beat MISTY? Wow!\\pI have a BULBASAUR I can't keep.\\nWill you take it?"},

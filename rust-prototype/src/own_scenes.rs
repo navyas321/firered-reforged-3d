@@ -1412,6 +1412,52 @@ mod tests {
         lands_at(crate::seagallop::SEVEN_ISLAND, [31, 6], (8, 5));
     }
 
+    /// The two tickets' places stay shut until FireRed's own checks pass (VermilionCity_EventScript_CheckHasMysticTicket and its Aurora twin): the
+    /// ship's flag and the ticket in the bag, both. Without both the RAINBOW PASS's list is the only one the sailor shows; with both the sailor
+    /// asks SEVII ISLANDS or the ticket's place, and that place sails with its own boat's number.
+    #[test]
+    fn the_tickets_open_navel_rock_and_birth_island_behind_the_ships_flags() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let ferry = "VermilionCity_EventScript_FerrySailor";
+        // FLAG_ENABLE_SHIP_NAVEL_ROCK and FLAG_ENABLE_SHIP_BIRTH_ISLAND (flags.h: SYS_FLAGS + 0x4A and 0x4B).
+        const SYS_FLAGS: u16 = 0x800;
+        let ready = |flag: Option<u16>, item: Option<&str>| {
+            let mut state = game(&core, Rules::modern(), &[], 0, 1);
+            for (name, value) in [("VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", 5), ("VAR_MAP_SCENE_VERMILION_CITY", 3)] {
+                state.events.var_set(term(name).unwrap().0 as u16, value).unwrap();
+            }
+            if let Some(flag) = flag {
+                state.events.flag_set(flag);
+            }
+            if let Some(item) = item {
+                let State { bag, events, .. } = &mut state;
+                assert!(bag.add(&core, events, core.ids[item], 1), "{item}");
+            }
+            state
+        };
+        for (flag, item, place, row) in [
+            (SYS_FLAGS + 0x4A, "ITEM_MYSTIC_TICKET", crate::seagallop::NAVEL_ROCK, "NAVEL ROCK"),
+            (SYS_FLAGS + 0x4B, "ITEM_AURORA_TICKET", crate::seagallop::BIRTH_ISLAND, "BIRTH ISLAND"),
+        ] {
+            // The ticket without the ship's flag, the flag without the ticket, and the other ticket's pair: the paged list, no ticket's list.
+            for mut state in [ready(None, Some(item)), ready(Some(flag), None)] {
+                let (_, menus, _) = sail(&field, &core, &mut state, ferry, &[5], "vermilion", 23);
+                assert!(menus.iter().all(|m| !m.iter().any(|r| r == row)) && menus[0][0] == "ONE ISLAND", "{flag:#x}: {menus:?}");
+            }
+            let mut state = ready(Some(flag), Some(item));
+            let (shown, menus, sailing) = sail(&field, &core, &mut state, ferry, &[1], "vermilion", 23);
+            assert_eq!(menus, [["SEVII ISLANDS", row, "EXIT"].map(String::from).to_vec()], "{flag:#x}");
+            assert_eq!(sailing, Some((crate::seagallop::VERMILION_CITY, place)), "{row}");
+            assert!(shown.contains(&field.labels["Text_AllAboardSeagallopNum"]), "{shown:?}");
+        }
+    }
+    /// NAVEL ROCK's harbour (MAP_NAVEL_ROCK_HARBOR, 8, 5) and BIRTH ISLAND's (MAP_BIRTH_ISLAND_HARBOR, 8, 5), 0.24.0.
+    #[test]
+    fn the_seagallop_lands_at_navel_rock_and_birth_island() {
+        lands_at(crate::seagallop::NAVEL_ROCK, [2, 59], (8, 5));
+        lands_at(crate::seagallop::BIRTH_ISLAND, [2, 58], (8, 5));
+    }
+
     /// The ferry lands where it sailed: each arrival is a warp to the harbour of the place (the SEAGALLOP's own table).
     #[test]
     fn the_seagallop_lands_at_the_harbour_it_sailed_to() {
