@@ -3030,6 +3030,11 @@ pub(super) fn animate(
     let (frame_height, frame_boom) = firered_native_prototype::riding::framing(
         catalog.carrier(&s.game).map_or(0., |(_, r)| r.top),
     );
+    // A flyer ridden is a metre up and in the sky much higher: the camera follows it, and in the sky stands further off and tilts
+    // further down (flight.rs, FL-7).
+    let (sky_boom, sky_pitch) = firered_native_prototype::flight::camera_extra(&s.game);
+    let (frame_height, frame_boom) = (frame_height + firered_native_prototype::flight::lift_m(&s.game), frame_boom + sky_boom);
+    let pitch = p.pitch + sky_pitch;
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -3121,10 +3126,10 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, p.pitch, frame_boom);
-        let lift = lifted - p.pitch;
+        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, pitch, frame_boom);
+        let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 12. } else { 3.5 }) * dt).exp()) };
-        let direction = boom_direction(p.angle, p.pitch + rig.3);
+        let direction = boom_direction(p.angle, pitch + rig.3);
         // While it is still being lifted the boom is what that way gives.
         let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.

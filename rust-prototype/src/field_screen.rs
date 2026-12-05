@@ -391,6 +391,11 @@ impl Field {
     pub fn entering(&self) -> bool {
         self.entering
     }
+    /// The number of the trainer a person's script battles (None where it battles nobody): what a high flyer's landing question reads
+    /// to know who has not yet been fought and watches the way (flight_field.rs, FL-10).
+    pub(super) fn trainer_of(&self, script: &str) -> Option<u16> {
+        Vm::start(&self.data, script).ok().and_then(|vm| vm.peek_trainer(&self.data))
+    }
     /// A trainer's sighting scene is under way (the player has no control; no other scene starts).
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
@@ -609,7 +614,8 @@ impl Field {
             address = self.actor_data.table(&self.data, &map, 2, &session.state)?;
         }
         let cell = (map.clone(), simulation.game.position);
-        if address.is_none() && self.coord_cell.as_ref() != Some(&cell) {
+        // FL-11: nothing on the ground happens to a high flyer: no story tile starts and no trainer sees him.
+        if address.is_none() && self.coord_cell.as_ref() != Some(&cell) && simulation.game.sky.is_none() {
             self.coord_cell = Some(cell);
             if let Some(coord) = self.actor_data.maps[&map].coord_at(simulation.game.position, simulation.game.elevation, &session.state)? {
                 address = Some(self.data.label(&coord.script)?);
@@ -2879,7 +2885,12 @@ pub(super) fn update(
         }
     }
     let cur_cell = (simulation.game.map.clone(), simulation.game.position);
-    if simulation.game.motion.is_none() && field.last_step_cell.as_ref() != Some(&cur_cell) {
+    // FL-11: in the sky no step is a step of the ground's (no poison, no Repel, no wild Pokemon, no step counts): where he is is only
+    // remembered, so that the first frame on the ground again is no step from where he rose.
+    if simulation.game.sky.is_some() {
+        field.last_step_cell = Some(cur_cell.clone());
+    }
+    if simulation.game.motion.is_none() && simulation.game.sky.is_none() && field.last_step_cell.as_ref() != Some(&cur_cell) {
         let previous = field.last_step_cell.replace(cur_cell.clone());
         // Initial placement, map loads and scripted warps are not walking steps.
         // Map entry resets immunity but preserves the private RNG and previous behavior.

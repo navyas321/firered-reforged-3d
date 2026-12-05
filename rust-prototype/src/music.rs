@@ -267,7 +267,7 @@ pub(super) fn update(
     }
     // Riding: the bike's song (a file Setup has not made is silence, said once in the log).
     if !battle.active && !from_script {
-        if let Some(t) = cycling_theme(s.game.mount.is_some(), &s.world.map(&s.game.map).region_section, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists()) {
+        if let Some(t) = cycling_theme(s.game.mount.is_some_and(|m| !(s.game.sky_pass.modern && firered_native_prototype::flight::is_flyer(m.species))), &s.world.map(&s.game.map).region_section, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists()) {
             if t == NO_SONG && !*told {
                 *told = true;
                 eprintln!("[music] riding: MUS_CYCLING ({BIKE_SONG}) is not in the installed music set: silent while riding");

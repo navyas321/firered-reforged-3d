@@ -1924,7 +1924,8 @@ pub(super) fn update(
                     root.ride = Some((format!("Ride{:04}{}", species, if walking { "Walk" } else { "Idle" }), None));
                     root.ride_rate = if walking { (pace.map_or(1., |v| v * game_speed) / native.max(0.1)).clamp(0.3, 4.) } else { 1. };
                     root.rider_lift = lift;
-                    transform.translation.y += lift;
+                    // FL-1, FL-7: a flyer ridden flies a metre up, and higher in the sky (flight.rs).
+                    transform.translation.y += lift + firered_native_prototype::flight::lift_m(&s.game);
                 }
                 None => {
                     root.ride = None;
