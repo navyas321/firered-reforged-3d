@@ -146,6 +146,18 @@ mod tests {
         assert!(route(&w, &at, "pallet", None).is_some());
         assert_eq!(route(&w, &start, "bedroom", Some(Cell(6, 6))), Some(vec![]));
     }
+    /// The Rocket Hideout's B4F (0.17.0): the stairs side does not join the barrier side (FireRed's map; the LIFT KEY from the grunt by the
+    /// stairs and the lift from B1F lead to the side where the two grunts at the barrier stand), so no way leads from the stairs at 11,15
+    /// to a cell beside either of them on this floor; from the lift's side, one does.
+    #[test]
+    fn the_hideout_s_b4f_stairs_side_is_cut_off_from_the_barrier_side() {
+        let w = world();
+        let at = |c: Cell| At { map: "rocket_hideout_b4f".into(), cell: c, elevation: w.map("rocket_hideout_b4f").elevation(c) };
+        for spot in [Cell(16, 15), Cell(17, 14), Cell(19, 15), Cell(20, 14)] {
+            assert!(route(&w, &at(Cell(11, 15)), "rocket_hideout_b4f", Some(spot)).is_none(), "{spot:?} reached from the stairs");
+        }
+        assert!(route(&w, &at(Cell(17, 16)), "rocket_hideout_b4f", Some(Cell(16, 15))).is_some(), "the lift's side reaches the grunt");
+    }
     /// The Rocket Hideout's spinner floor (B2F and B3F) is part of the way down to GIOVANNI (0.16.0 R-12): a way from B1F's entrance to
     /// B4F exists, every step of it is one the game takes (`step` slides the player on a spinner tile as `Game::spin_step` does), and
     /// it ends on B4F.

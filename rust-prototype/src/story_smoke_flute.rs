@@ -91,6 +91,14 @@ pub(super) const BEATS: &[Beat] = &[
     into!("The Hideout's second floor", "rocket_hideout_b2f"),
     into!("The Hideout's third floor", "rocket_hideout_b3f"),
     into!("The Hideout's fourth floor", "rocket_hideout_b4f"),
+    // B4F's stairs side does not join the barrier side (FireRed's map): the grunt by the stairs drops the LIFT KEY, the lift from B1F goes
+    // down to the barrier's side, where the two Rockets stand.
+    Beat { name: "The LIFT KEY", reached: |w| has_item(w.session, "ITEM_LIFT_KEY"), acts: &[Act::Talk("rocket_hideout_b4f", "Grunt1"), Act::Take("LiftKey")] },
+    Beat {
+        name: "Down in the lift to the barrier",
+        reached: |w| w.s.game.map == "rocket_hideout_b4f" && w.s.game.position.0 >= 16,
+        acts: &[Act::Go("rocket_hideout_elevator", None), Act::Floor("B4F")],
+    },
     Beat { name: "The two Rockets at the barrier", reached: |w| all_beaten(w, "rocket_hideout_b4f"), acts: &[Act::Spar] },
     Beat {
         name: "GIOVANNI's SILPH SCOPE",

@@ -70,6 +70,8 @@ pub(super) enum Act {
     /// The TOWN MAP opened from the BAG (0.16.0, LEFT-OUT row 56), as a player does it: START, BAG, the KEY ITEMS pocket, the TOWN MAP,
     /// USE; the map is pictured once it has stood on screen, then closed with B and every menu shut.
     TownMap,
+    /// The lift's floor panel (0.17.0, the Rocket Hideout): walk up to it, press A, and choose the floor whose row reads so.
+    Floor(&'static str),
 }
 
 /// What a training stop trains for: ONE rule, read from the game's own trainer data (0.12.0 G-2).
@@ -311,6 +313,8 @@ pub(super) struct StorySmoke {
     act_t: u32,
     /// For Talk: the cell to stand on and the way to face, once chosen.
     talk_spot: Option<(Cell, Cell)>,
+    /// The row a list the game asks for is answered with (Act::Floor), by the cursor's keys.
+    pick: Option<&'static str>,
     reached: Vec<serde_json::Value>,
     stopped_at: Option<String>,
     log: Vec<String>,
@@ -810,7 +814,7 @@ pub(super) fn drive(
         }
         sm.beat += 1;
         (sm.losses, sm.lost) = (0, false);
-        (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map) = (0, 0, 0, None, None, None);
+        (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map, sm.pick) = (0, 0, 0, None, None, None, None);
         if sm.beat == sm.beats.len() {
             finish(sm, &path, &session, &mut exit);
         }
@@ -890,6 +894,14 @@ pub(super) fn drive(
     }
     if field.active() && field.wants_choice() {
         if sm.frames % 20 == 0 {
+            // A list the beat names a row of (the lift's floors): the cursor goes to that row, and A.
+            if let (Some(want), Some(list)) = (sm.pick, field.choice()) {
+                if let Some(row) = list.rows.iter().position(|r| r.left == want) {
+                    let cur = list.cursor();
+                    keys.press(if cur < row { KeyCode::ArrowDown } else if cur > row { KeyCode::ArrowUp } else { KeyCode::Space });
+                    return;
+                }
+            }
             // YES to every question, the starter's nickname too (its name entry opens, and is left with Esc); a list of more
             // rows is chosen where its cursor is.
             let two_rows = field.choice().is_some_and(|l| l.direct_keys());
@@ -919,6 +931,7 @@ pub(super) fn drive(
     let next = |sm: &mut StorySmoke| {
         sm.act += 1;
         sm.act_t = 0;
+        sm.pick = None;
         sm.talk_spot = None;
         sm.goal_level = None;
         sm.take_map = None;
@@ -995,6 +1008,10 @@ pub(super) fn drive(
             if teach(sm, &session, &menu, &bag, &bag_shown, &team, &mut keys) {
                 next(sm);
             }
+        }
+        Act::Floor(label) => {
+            sm.pick = Some(label);
+            talk_who(sm, &s, &at, "rocket_hideout_elevator", Who::Sign("_FloorSelect"), &mut keys, &p);
         }
         Act::TownMap => {
             if town_map(sm, &session, &menu, &bag, &bag_shown, &town, &mut keys) {
