@@ -279,6 +279,9 @@ pub struct Look {
     pub brightness: f32,
     /// The moon's night, not the sun's day.
     pub moon: bool,
+    /// How much of the stars shows (TD-7, 0 to 1): none by day, fading in across dusk (18:30 to 20:30) and out across dawn (04:30 to
+    /// 06:30). The dome shader draws them; they are not art.
+    pub stars: f32,
 }
 
 /// The light of an hour (TD-6, TD-7, TD-8).
@@ -314,6 +317,7 @@ pub fn look_at(hour: f32) -> Look {
         dome_tint,
         brightness,
         moon: !sun_up,
+        stars: if h < 12. { 1. - smooth(4.5, 6.5, h) } else { smooth(18.5, 20.5, h) },
     }
 }
 
@@ -456,6 +460,16 @@ mod tests {
                 assert!((look.haze[i] - look.sky[i]).abs() < 0.2, "the haze takes the sky's colour at {h}");
             }
         }
+    }
+
+    /// TD-7: no stars by day, all of them at midnight, fading in across dusk and out across dawn.
+    #[test]
+    fn the_stars_come_out_at_dusk_and_go_at_dawn() {
+        assert_eq!([6.5, 12., 18.5].map(|h| look_at(h).stars), [0., 0., 0.]);
+        assert_eq!([20.5, 23., 0., 3., 4.5].map(|h| look_at(h).stars), [1., 1., 1., 1., 1.]);
+        let (a, b, c) = (look_at(19.).stars, look_at(19.5).stars, look_at(20.).stars);
+        assert!(0. < a && a < b && b < c && c < 1., "{a} {b} {c}");
+        assert!(look_at(5.).stars > look_at(5.5).stars && look_at(5.5).stars > 0.);
     }
 
     /// TD-14: the mark is the sun between its rising and setting, the moon after, nothing under ALWAYS DAY.

@@ -144,6 +144,7 @@ pub(super) struct LgParams {
     scroll_b: Vec4,
     tune: Vec4,
     /// x: how far the lit colour is mixed to white (0 none, 1 all white). Only the evolution scene sets it (`set_white`).
+    /// y: on the sky dome only, how much of the stars shows (0 to 1, TD-7; `tint_skies` sets it from the hour).
     white: Vec4,
     /// A stat change's stripes (FireRed's StatsChangeAnimation) over a character: x how much they show (0 none, 1 all), y how far they
     /// have scrolled (metres), z the length of one tile (metres), w 1 for the downward arrows. The three colours: the field, the
@@ -827,6 +828,7 @@ pub(super) struct SkyPart;
 pub(super) struct DomeWritten {
     tint: [i32; 3],
     brightness: i32,
+    stars: i32,
 }
 
 /// The dome follows the hour (TD-7, TD-8): its material is the unlit cloud picture times its base colour times `light_ref`. The base
@@ -843,7 +845,7 @@ pub(super) fn tint_skies(
 ) {
     let q = |x: f32| (x.clamp(0., 1.) * 64.).round() as i32;
     let t = look.0.dome_tint;
-    let now = DomeWritten { tint: [q(t[0]), q(t[1]), q(t[2])], brightness: q(look.0.brightness) };
+    let now = DomeWritten { tint: [q(t[0]), q(t[1]), q(t[2])], brightness: q(look.0.brightness), stars: q(look.0.stars) };
     if *written == Some(now) && added.is_empty() {
         return;
     }
@@ -855,6 +857,7 @@ pub(super) fn tint_skies(
         let (base, light_ref) = *originals.entry(handle.0.id()).or_insert_with(|| (material.base.base_color.to_linear(), material.extension.p.light_ref));
         material.base.base_color = Color::LinearRgba(LinearRgba { red: base.red * tint.red, green: base.green * tint.green, blue: base.blue * tint.blue, alpha: base.alpha });
         material.extension.p.light_ref = light_ref * brightness;
+        material.extension.p.white.y = now.stars as f32 / 64.;
     }
 }
 
