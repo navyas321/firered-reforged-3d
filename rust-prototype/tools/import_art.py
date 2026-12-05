@@ -51,6 +51,15 @@ sets = {
     'gTileset_FuchsiaCity': 'secondary/fuchsia_city',
     'gTileset_FuchsiaGym': 'secondary/fuchsia_gym',
     'gTileset_SafariZoneBuilding': 'secondary/safari_zone_building',
+    'gTileset_SaffronCity': 'secondary/saffron_city',
+    'gTileset_SaffronGym': 'secondary/saffron_gym',
+    'gTileset_CinnabarIsland': 'secondary/cinnabar_island',
+    'gTileset_CinnabarGym': 'secondary/cinnabar_gym',
+    'gTileset_SeafoamIslands': 'secondary/seafoam_islands',
+    'gTileset_PokemonMansion': 'secondary/pokemon_mansion',
+    'gTileset_IndigoPlateau': 'secondary/indigo_plateau',
+    'gTileset_PokemonLeague': 'secondary/pokemon_league',
+    'gTileset_HallOfFame': 'secondary/hall_of_fame',
 }
 hashes={};outputs={}
 def read(path):

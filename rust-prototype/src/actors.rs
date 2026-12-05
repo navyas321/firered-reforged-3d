@@ -1249,7 +1249,7 @@ mod tests {
             }
         }
         types.sort();
-        assert_eq!(types, vec![0x02, 0x03, 0x05, 0x19, 0x1a, 0x1b, 0x25, 0x28, 0x29, 0x2f, 0x34, 0x50]);
+        assert_eq!(types, vec![0x02, 0x03, 0x05, 0x19, 0x1a, 0x1b, 0x1c, 0x25, 0x28, 0x29, 0x2f, 0x34, 0x50]);
         let mut report = Vec::new();
         for t in types {
             let maps: Vec<String> = base
@@ -1599,7 +1599,7 @@ mod tests {
                 continue;
             }
             let dir = |name: &str| word.strip_prefix(name).filter(|d| matches!(*d, "up" | "down" | "left" | "right"));
-            let walking = ["walk_", "walk_slow_", "walk_fast_", "walk_faster_", "player_run_", "run_"].iter().find_map(|f| dir(f));
+            let walking = ["walk_", "walk_slow_", "walk_slower_", "walk_fast_", "walk_faster_", "player_run_", "run_"].iter().find_map(|f| dir(f));
             match walking {
                 Some("up") => y -= 1,
                 Some("down") => y += 1,

@@ -347,6 +347,18 @@ pub struct HiddenItem {
     pub quantity: u16,
     pub underfoot: bool,
 }
+/// A second layout of a map (FireRed's `setmaplayoutindex`: the Seafoam Islands' B3F and B4F once their currents are stopped): the
+/// same size and tilesets as the first, its own cells. `name` is the layout's id after the map's own, lower case ("current_stopped").
+#[derive(Clone, Debug, Deserialize)]
+pub struct AltLayout {
+    pub name: String,
+    pub tiles: Vec<String>,
+    pub cells: Vec<u16>,
+    pub behaviors: Vec<u16>,
+    #[serde(default)]
+    pub terrains: Vec<u8>,
+    pub encounter_types: Vec<u8>,
+}
 #[derive(Clone, Debug, Deserialize)]
 pub struct Map {
     pub id: String,
@@ -411,6 +423,9 @@ pub struct Map {
     /// (tools/import_world.py tree_metatiles). None for an import made before it did.
     #[serde(default)]
     pub tree_metatiles: Option<Vec<u16>>,
+    /// The layouts this map's own scripts switch to (see [`AltLayout`]); none for most maps and for an import from before them.
+    #[serde(default)]
+    pub alt_layouts: Vec<AltLayout>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct World {
@@ -727,6 +742,7 @@ impl Map {
             border: vec![],
             tilesets: vec![],
             tree_metatiles: None,
+            alt_layouts: vec![],
             dynamic_warps: Vec::new(),
         }
     }
@@ -1925,7 +1941,9 @@ mod tests {
         assert_eq!(w.destination("route2", Cell(15, -1)).unwrap().0, "pewter");
         // West of Route 1 has no map connection
         assert!(w.destination("route1", Cell(-1, 20)).is_none());
-        assert!(w.destination("pallet", Cell(12, 20)).is_none());
+        // Pallet Town has no map to the west; its south edge is Route 21 North since 0.19.0
+        assert!(w.destination("pallet", Cell(-1, 10)).is_none());
+        assert_eq!(w.destination("pallet", Cell(12, 20)).unwrap().0, "route21_north");
     }
     #[test]
     fn collision_is_independent_of_art() {
@@ -1939,6 +1957,253 @@ mod tests {
         let mut w = world();
         w.maps[0].connections[0].map = "missing".into();
         assert!(w.validate().is_err());
+    }
+    /// 0.19.0 (stretches 6 and 7): the maps tools/import_world.py names for Saffron City, Silph Co., Routes 19 to 21, the Seafoam
+    /// Islands, Cinnabar Island with its Lab and the Pokemon Mansion. The Cable Club floors of the two Centers and Route 19's house
+    /// nothing links to are left out, as every earlier Center's and Route 6's are.
+    const STRETCH_6_7_MAPS: [&str; 44] = [
+        "saffron",
+        "saffron_connection",
+        "saffron_copycat_1f",
+        "saffron_copycat_2f",
+        "saffron_dojo",
+        "saffron_gym",
+        "saffron_house",
+        "saffron_mart",
+        "saffron_mr_psychic",
+        "saffron_center",
+        "saffron_fan_club",
+        "silph_co_1f",
+        "silph_co_2f",
+        "silph_co_3f",
+        "silph_co_4f",
+        "silph_co_5f",
+        "silph_co_6f",
+        "silph_co_7f",
+        "silph_co_8f",
+        "silph_co_9f",
+        "silph_co_10f",
+        "silph_co_11f",
+        "silph_co_elevator",
+        "route19",
+        "route20",
+        "route21_north",
+        "route21_south",
+        "seafoam_islands_1f",
+        "seafoam_islands_b1f",
+        "seafoam_islands_b2f",
+        "seafoam_islands_b3f",
+        "seafoam_islands_b4f",
+        "cinnabar_island",
+        "cinnabar_gym",
+        "cinnabar_mart",
+        "cinnabar_center",
+        "cinnabar_lab_entrance",
+        "cinnabar_lab_experiment_room",
+        "cinnabar_lab_lounge",
+        "cinnabar_lab_research_room",
+        "pokemon_mansion_1f",
+        "pokemon_mansion_2f",
+        "pokemon_mansion_3f",
+        "pokemon_mansion_b1f",
+    ];
+    #[test]
+    fn the_maps_of_stretches_6_and_7_are_in_the_world() {
+        let w = world();
+        for id in STRETCH_6_7_MAPS {
+            assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
+        }
+        for id in ["saffron_center_2f", "cinnabar_center_2f", "route19_unused_house"] {
+            assert!(!w.maps.iter().any(|m| m.id == id), "{id} is left out");
+        }
+    }
+    /// The roads are joined edge to edge as FireRed's headers join them (offsets from map.json): Pallet Town's south edge is Route 21
+    /// North, Fuchsia City's is Route 19, Route 19 goes on west to Route 20 and Route 20 to Cinnabar Island, which Route 21 South
+    /// reaches from Pallet; the four roads of Saffron City meet its stand-in map. Walked as a player walks it, both ways.
+    #[test]
+    fn the_sea_roads_and_the_roads_to_saffron_are_joined_edge_to_edge() {
+        let w = world();
+        let edges = [
+            ("pallet", "down", "route21_north", 0),
+            ("route21_north", "up", "pallet", 0),
+            ("route21_north", "down", "route21_south", 0),
+            ("route21_south", "up", "route21_north", 0),
+            ("route21_south", "down", "cinnabar_island", 0),
+            ("cinnabar_island", "up", "route21_south", 0),
+            ("cinnabar_island", "right", "route20", 0),
+            ("route20", "left", "cinnabar_island", 0),
+            ("route20", "right", "route19", -40),
+            ("route19", "left", "route20", 40),
+            ("route19", "up", "fuchsia", -12),
+            ("fuchsia", "down", "route19", 12),
+            ("route5", "down", "saffron_connection", 0),
+            ("route7", "right", "saffron_connection", -10),
+            ("route8", "left", "saffron_connection", -10),
+            ("saffron_connection", "up", "route5", 0),
+            ("saffron_connection", "left", "route7", 10),
+            ("saffron_connection", "right", "route8", 10),
+        ];
+        for (from, direction, to, offset) in edges {
+            let c = w.map(from).connections.iter().find(|c| c.direction == direction).unwrap_or_else(|| panic!("{from} has no {direction} edge"));
+            assert_eq!((c.map.as_str(), c.offset), (to, offset), "{from} {direction}");
+        }
+        // FireRed's Saffron City lists the four roads but they join the map made for them, so the city has no edge of its own.
+        assert!(w.map("saffron").connections.is_empty());
+        // Route 6 and the stand-in map are 12 cells off each other in FireRed's own headers: no edge either way.
+        assert!(w.map("route6").connections.iter().all(|c| c.direction != "up") && w.map("saffron_connection").connections.iter().all(|c| c.direction != "down"));
+        for (from, at, direction, to, landing) in [
+            ("pallet", Cell(8, 19), SOUTH, "route21_north", Cell(8, 0)),
+            ("fuchsia", Cell(20, 39), SOUTH, "route19", Cell(8, 0)),
+            ("route21_south", Cell(3, 49), SOUTH, "cinnabar_island", Cell(3, 0)),
+            ("cinnabar_island", Cell(23, 1), EAST, "route20", Cell(0, 1)),
+            ("route20", Cell(119, 4), EAST, "route19", Cell(0, 44)),
+        ] {
+            let mut g = Game::new(&w, from);
+            g.position = at;
+            g.elevation = w.map(from).elevation(at);
+            complete(&mut g, &w, direction, false);
+            assert_eq!((g.map.as_str(), g.position), (to, landing), "{from} to {to}");
+            complete(&mut g, &w, Cell(-direction.0, -direction.1), false);
+            assert_eq!((g.map.as_str(), g.position), (from, at), "{to} back to {from}");
+        }
+    }
+    /// A door is walked in and out of: Saffron City's Center and Silph Co.'s front door (FireRed's warps 6 and 0 of the city).
+    #[test]
+    fn the_doors_of_saffron_city_are_walked_in_and_out() {
+        let w = world();
+        for (at, inside, room) in [(Cell(24, 39), "saffron_center", Cell(7, 7)), (Cell(33, 31), "silph_co_1f", Cell(8, 19))] {
+            let mut g = Game::new(&w, "saffron");
+            g.position = at;
+            g.elevation = w.map("saffron").elevation(at);
+            complete(&mut g, &w, NORTH, false);
+            assert_eq!((g.map.as_str(), g.position), (inside, room), "in at {at:?}");
+            complete(&mut g, &w, SOUTH, false);
+            assert_eq!((g.map.as_str(), g.position), ("saffron", at), "out of {inside}");
+        }
+    }
+    /// Every warp of the new maps has its way back: the cell it lands on warps to the map it came from. FireRed's two ways that do not:
+    /// the doors of the Silph Co. lift (a dynamic warp, set by the way in) and the two holes of Seafoam B3F (they land on B2F's
+    /// own cells, which lead up to B1F). The gates' two warps each into Saffron City are in, and Saffron's 15 warps and its Gym's
+    /// 33 pads are all there.
+    #[test]
+    fn every_warp_of_the_new_maps_has_its_way_back() {
+        let w = world();
+        for id in STRETCH_6_7_MAPS {
+            for warp in &w.map(id).warps {
+                if warp.map == "silph_co_elevator" || (id == "seafoam_islands_b3f" && warp.map == "seafoam_islands_b2f") {
+                    continue;
+                }
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        let has_all = |id: &str, n: usize| (0..n).all(|i| w.map(id).warps.iter().any(|x| x.source_index == i));
+        for (id, n) in [("saffron", 15), ("saffron_gym", 33), ("silph_co_3f", 10), ("seafoam_islands_b1f", 11), ("pokemon_mansion_1f", 10), ("cinnabar_island", 5)] {
+            assert!(has_all(id, n), "{id}: FireRed's {n} warps");
+        }
+        for gate in ["route5_gate_south", "route6_gate_north", "route7_gate_east", "route8_gate_west"] {
+            assert!(w.map(gate).warps.iter().filter(|x| x.map == "saffron").count() >= 2, "{gate} warps into Saffron City");
+        }
+        assert_eq!(w.map("silph_co_elevator").dynamic_warps, vec![Cell(2, 5)]);
+        assert!(w.map("silph_co_1f").warps.iter().any(|x| x.map == "silph_co_2f"));
+    }
+    /// FireRed's `setmaplayoutindex`: the Seafoam Islands' B3F and B4F keep the layout their currents stopped leave beside the first,
+    /// the same size, with fewer current tiles (behaviours 0x50 to 0x53); no other new map has a second layout.
+    #[test]
+    fn the_seafoam_floors_keep_their_stopped_current_layout() {
+        let w = world();
+        let currents = |behaviors: &[u16]| behaviors.iter().filter(|&&b| (0x50..=0x53).contains(&b)).count();
+        for m in &w.maps {
+            let switches = ["seafoam_islands_b3f", "seafoam_islands_b4f"].contains(&m.id.as_str());
+            assert_eq!(m.alt_layouts.len(), usize::from(switches), "{}", m.id);
+            for alt in &m.alt_layouts {
+                assert_eq!(alt.name, "current_stopped");
+                assert_eq!((alt.tiles.len(), alt.cells.len(), alt.behaviors.len(), alt.encounter_types.len()), (m.tiles.len(), m.cells.len(), m.behaviors.len(), m.encounter_types.len()), "{}", m.id);
+                assert_ne!(alt.cells, m.cells, "{}", m.id);
+                assert!(currents(&alt.behaviors) < currents(&m.behaviors), "{}: the stopped layout has fewer currents", m.id);
+            }
+        }
+    }
+    /// Saffron City and Cinnabar Island are places a whiteout wakes in and FLY lands on (heal_locations.json: the Center's 7,4 and the
+    /// city's own 24,39 and 14,12).
+    #[test]
+    fn saffron_and_cinnabar_are_heal_locations() {
+        let w = world();
+        for (center, town, at) in [("saffron_center", "saffron", Cell(24, 39)), ("cinnabar_center", "cinnabar_island", Cell(14, 12))] {
+            let r = w.respawns.iter().find(|r| r.map.as_deref() == Some(center)).unwrap_or_else(|| panic!("no heal location in {center}"));
+            assert_eq!((r.x, r.y, r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), (7, 4, Some(town), at), "{center}");
+        }
+    }
+    /// 0.21.0 (stretch 8): the maps tools/import_world.py names for Route 23, Victory Road, the Indigo Plateau with its Center, the
+    /// Elite Four's rooms, the Champion's room and the Hall of Fame. Route 22, its gate and the Viridian Gym were in already; Route 23's
+    /// house nothing links to is left out, as every unused house and every Center's Cable Club floor is.
+    const STRETCH_8_MAPS: [&str; 13] = [
+        "route23",
+        "victory_road_1f",
+        "victory_road_2f",
+        "victory_road_3f",
+        "indigo_plateau",
+        "indigo_center",
+        "indigo_center_2f",
+        "league_lorelei",
+        "league_bruno",
+        "league_agatha",
+        "league_lance",
+        "league_champion",
+        "hall_of_fame",
+    ];
+    #[test]
+    fn the_maps_of_stretch_8_are_in_the_world() {
+        let w = world();
+        for id in STRETCH_8_MAPS {
+            assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
+        }
+        assert!(!w.maps.iter().any(|m| m.id == "route23_unused_house"), "Route 23's unused house is left out");
+        assert!(w.maps.iter().any(|m| m.id == "viridian_gym"), "the Viridian Gym was in already");
+    }
+    /// The road to the League is joined edge to edge as FireRed's headers join it: Route 22's north edge is Route 23, whose north edge
+    /// is the Indigo Plateau (the offsets are all 0).
+    #[test]
+    fn route_22_goes_on_to_route_23_and_the_indigo_plateau() {
+        let w = world();
+        for (from, direction, to) in [("route22", "up", "route23"), ("route23", "down", "route22"), ("route23", "up", "indigo_plateau"), ("indigo_plateau", "down", "route23")] {
+            let c = w.map(from).connections.iter().find(|c| c.direction == direction).unwrap_or_else(|| panic!("{from} has no {direction} edge"));
+            assert_eq!((c.map.as_str(), c.offset), (to, 0), "{from} {direction}");
+        }
+        assert_eq!(w.destination("route22", Cell(8, -1)).unwrap().0, "route23");
+        assert_eq!(w.destination("route23", Cell(8, 160)).unwrap().0, "route22");
+        assert_eq!(w.destination("route23", Cell(8, -1)).unwrap().0, "indigo_plateau");
+        assert_eq!(w.destination("indigo_plateau", Cell(8, 20)).unwrap().0, "route23");
+    }
+    /// Every warp of the new maps has its way back: the cell it lands on warps to the map it came from (FireRed's own warps here are all
+    /// paired), and the warps of Route 23 (4), Victory Road's floors (2, 9 and 5) and the Center (3) are all there.
+    #[test]
+    fn every_warp_of_stretch_8_has_its_way_back() {
+        let w = world();
+        for id in STRETCH_8_MAPS {
+            for warp in &w.map(id).warps {
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        let has_all = |id: &str, n: usize| (0..n).all(|i| w.map(id).warps.iter().any(|x| x.source_index == i));
+        for (id, n) in [("route23", 4), ("victory_road_1f", 2), ("victory_road_2f", 9), ("victory_road_3f", 5), ("indigo_center", 3)] {
+            assert!(has_all(id, n), "{id}: FireRed's {n} warps");
+        }
+        // The League's rooms are one corridor: the Center's door at the top, then the four, the Champion and the Hall of Fame.
+        let mut at = "indigo_center".to_string();
+        for next in ["league_lorelei", "league_bruno", "league_agatha", "league_lance", "league_champion", "hall_of_fame"] {
+            assert!(w.map(&at).warps.iter().any(|x| x.map == next), "{at} leads to {next}");
+            at = next.to_string();
+        }
+    }
+    /// The Indigo Plateau is a place a whiteout wakes in and FLY lands on (heal_locations.json: the Center's 13,12 and the plateau's 11,7).
+    #[test]
+    fn the_indigo_plateau_is_a_heal_location() {
+        let w = world();
+        let r = w.respawns.iter().find(|r| r.map.as_deref() == Some("indigo_center")).expect("no heal location in indigo_center");
+        assert_eq!((r.x, r.y, r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), (13, 12, Some("indigo_plateau"), Cell(11, 7)));
+        assert!(w.map("indigo_center").walkable(Cell(13, 12)));
     }
     fn open_world() -> World {
         let mut w = world();

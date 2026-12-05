@@ -105,7 +105,7 @@ impl SoundGate {
 /// The songs today's maps play, by their number in FireRed's song table, and the file each is rendered to
 /// (U1, MUSIC-U0-what-the-file-holds.md): always by number, never by FireRed's name for a song. Pallet Town's
 /// and Route 1's keep the names Setup has always used.
-pub(super) const MAP_SONGS: [(u16, &str); 29] = [
+pub(super) const MAP_SONGS: [(u16, &str); 33] = [
     (300, "pallet"), (291, "route1"), (264, "song-264"), (273, "song-273"), (274, "song-274"), (275, "song-275"),
     (280, "song-280"), (287, "song-287"), (288, "song-288"), (289, "song-289"), (292, "song-292"), (293, "song-293"),
     (294, "song-294"), (301, "song-301"), (303, "song-303"), (304, "song-304"), (306, "song-306"), (308, "song-308"),
@@ -114,6 +114,10 @@ pub(super) const MAP_SONGS: [(u16, &str); 29] = [
     // MUS_JIGGLYPUFF, MUS_ENCOUNTER_ROCKET, MUS_OAK, MUS_SURF, MUS_ENCOUNTER_RIVAL, MUS_RIVAL_EXIT, MUS_ENCOUNTER_GYM_LEADER.
     (272, "song-272"), (276, "song-276"), (283, "song-283"), (302, "song-302"), (305, "song-305"), (315, "song-315"),
     (316, "song-316"), (342, "song-342"),
+    // 0.19.0 (recipe 10): MUS_CINNABAR and MUS_SILPH, the songs of Cinnabar Island with its Lab and of Silph Co.
+    (279, "song-279"), (307, "song-307"),
+    // 0.21.0 (recipe 11): MUS_VICTORY_ROAD (Route 23, the Indigo Plateau, Lance's and the Champion's rooms) and MUS_SLOW_PALLET (the Hall of Fame).
+    (295, "song-295"), (345, "song-345"),
 ];
 
 /// A map's song's file name, or Pallet Town's for a song this game does not render.

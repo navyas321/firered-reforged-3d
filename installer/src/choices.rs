@@ -253,7 +253,7 @@ mod tests {
         std::fs::remove_file(&rom).unwrap();
         assert_eq!(ready(&dir).missing.len(), 1);
         // Made by a newer version: left alone.
-        firered_import(&dir, 9);
+        firered_import(&dir, 99);
         assert_eq!(ready(&dir), Ready::default());
         // Not an install: nothing.
         std::fs::remove_file(dir.join(crate::system::GAME_EXE)).unwrap();
