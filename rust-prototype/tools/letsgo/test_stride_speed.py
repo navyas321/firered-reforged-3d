@@ -129,6 +129,55 @@ def test_gait_for_picks_the_clip_whose_rate_is_inside_the_range():
     assert S.gait_for(0, 0, 3.73) == (1, 1.0, False)
 
 
+# The stance rule (0.17.1): a foot is planted only in its stance. One second: planted (y 0) while z goes 0.25 -> -0.25 (1.0 m/s backward) for
+# half the cycle, lifted high and carried forward, then it SKIMS: level, 8 mm up (inside PLANT_TOL_M of the lowest) and moving forward at
+# 1.0 m/s for the last quarter. Height alone calls the skim planted.
+SKIM = [(0.0, 0.0, 0.25), (0.5, 0.0, -0.25), (0.55, 0.1, -0.2), (0.74, 0.1, -0.02), (0.75, 0.008, 0.0), (1.0, 0.008, 0.25)]
+
+
+def test_a_skimming_swing_foot_is_not_planted_and_adds_no_slide():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'skim.glb')
+        make_glb(p, SKIM)
+        dur, _, paths = S.Rig(p).foot_paths('Walk')
+        name = next(iter(paths))
+        low = paths[name][:, 1].min()
+        by_height = paths[name][:, 1] <= low + S.PLANT_TOL_M
+        stance = S.planted_masks(paths, dur)[name]
+        n = S.SAMPLES
+        assert by_height.sum() > 1.4 * stance.sum(), 'the skim is low, so height alone would have called it planted'
+        assert stance.sum() >= 0.4 * n and not stance[int(0.6 * n):].any(), 'only the first half, where the foot goes back, is the stance'
+        stride, _ = S.analyse(paths, dur)
+        assert abs(stride - 1.0) < 0.05, stride
+        # a step of one second over one metre covers the cycle once: what height alone would have measured, against the stance's own
+        height_only = 100 * np.abs(1.0 - S._back_speed(paths[name], dur))[by_height].sum() * dur / n
+        assert height_only > 20.0, height_only
+        assert S.slide_cm(paths, dur, stride, 1.0) < 3.0   # the stance is a foot held still by the ground; the skim adds nothing
+        assert S.slide_cm_warped(paths, dur, stride, 1.0, np.ones(S.SAMPLES)) < 3.0
+        # the warp and the foot plan read the same stance
+        assert S.foot_stances(paths, dur)[name.split('#')[0]].tolist() == stance.tolist()
+
+
+def test_a_planted_foot_keeps_its_whole_stance_including_the_eased_ends():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'eased.glb')
+        make_glb(p, eased_cycle())
+        dur, _, paths = S.Rig(p).foot_paths('Walk')
+        stance = next(iter(S.planted_masks(paths, dur).values()))
+        n = S.SAMPLES
+        assert stance[2:int(0.5 * n) - 2].all(), 'the foot standing on the ground while the ease starts and ends is still planted'
+        assert not stance[int(0.55 * n):int(0.95 * n)].any()
+
+
+def test_a_foot_carried_forward_along_the_ground_is_never_planted():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'glide.glb')
+        make_glb(p, [(0.0, 0.0, -0.25), (0.9, 0.0, 0.25), (0.95, 0.1, 0.25), (1.0, 0.0, -0.25)])
+        dur, _, paths = S.Rig(p).foot_paths('Walk')
+        assert S.planted_masks(paths, dur) == {}
+        assert S.measure_glb(p)['stride_speed'][1] == 0.0
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):

@@ -9,6 +9,18 @@ the source clip) is compared with it.
 
     python -I tools/letsgo/stride_speed.py <models folder or slice-models.json> [--keys a,b] [--report out.json]
 
+THE STANCE RULE (0.17.1; the one definition the metric, the stride speed, the warp and the foot plan all go through, `foot_stances`):
+a foot is planted only in its clip's STANCE, the one stretch of each cycle in which the foot is carried backward by the ground. A frame
+is in the stance when ALL of these hold:
+  height    most of the foot's sole points are within PLANT_TOL_M of the lowest the foot reaches over the cycle;
+  vertical  the sole's vertical speed is at most STANCE_VY_FRAC of the foot's greatest vertical speed (it is neither rising nor falling);
+  phase     the sole is not being carried FORWARD (its backward speed is at least -STANCE_BACK_SLACK of the stance's own median speed):
+            a swing foot that skims the ground is low and level too, but it travels forward, so it is not planted.
+Of the frames that pass, the one longest run of the cycle is the stance (one stance per foot per cycle, between STANCE_MIN_FRAC and
+STANCE_MAX_FRAC of it; a gap of STANCE_GAP frames or less inside it is closed). Slide is measured over the stance only: a sole point is
+planted on a frame when its foot is in the stance and the point is near the foot's lowest. Before 0.17.1 height alone decided, so a
+skimming swing counted as planted and its forward travel was added to the slide.
+
 Also importable: `stride(glb_path, clip)` -> dict, `slide_cm(...)`, `start_phase(...)`.
 """
 import json
@@ -227,23 +239,11 @@ class Rig:
 
 MIN_STRIDE = 0.1       # m/s: below this the 'planted' feet are in fact shuffling or in the air (a flier, a crawler)
 MIN_FOOT_LIFT_M = 0.005  # a foot that never rises or falls is not a foot (a camera target named ...Foot)
-
-
-def planted_masks(paths):
-    """{point: bool mask of its frames} where a sole point is planted: within PLANT_TOL_M of the lowest any point of its
-    foot reaches over the cycle, and its foot does rise and fall."""
-    low, high = {}, {}
-    for name, p in paths.items():
-        foot = name.split('#')[0]
-        low[foot] = min(low.get(foot, 1e9), float(p[:, 1].min()))
-        high[foot] = max(high.get(foot, -1e9), float(p[:, 1].max()))
-    out = {}
-    for name, p in paths.items():
-        foot = name.split('#')[0]
-        m = p[:, 1] <= low[foot] + PLANT_TOL_M
-        if high[foot] - low[foot] >= MIN_FOOT_LIFT_M and 3 <= m.sum() <= SAMPLES * 0.9:
-            out[name] = m
-    return out
+STANCE_VY_FRAC = 0.25    # stance: the sole's vertical speed is within this share of the foot's greatest vertical speed
+STANCE_BACK_SLACK = 0.1  # stance: the sole is not carried forward faster than this share of the stance's own backward speed
+STANCE_MIN_FRAC = 0.1    # a stance lasts at least this share of the cycle ...
+STANCE_MAX_FRAC = 0.9    # ... and at most this (a foot planted all the time never walks)
+STANCE_GAP = 2           # a gap of this many frames or fewer inside a stance (a noisy frame) is closed
 
 
 def _back_speed(p, dur):
@@ -252,12 +252,76 @@ def _back_speed(p, dur):
     return -(np.roll(p, -1, axis=0) - np.roll(p, 1, axis=0))[:, 2] / (2 * dt)
 
 
+def foot_stance(sole_heights, sole_mean, dur):
+    """The stance of ONE foot (see the header): a bool mask of the cycle's SAMPLES frames, or None when the foot has none.
+    `sole_heights` is [points, SAMPLES] (the height of each sole point), `sole_mean` [SAMPLES, 3] the middle of the sole."""
+    n = SAMPLES
+    low, high = float(sole_heights.min()), float(sole_heights.max())
+    if high - low < MIN_FOOT_LIFT_M:
+        return None
+    dt = dur / n
+    y = sole_mean[:, 1]
+    vy = (np.roll(y, -1) - np.roll(y, 1)) / (2 * dt)
+    level = np.abs(vy) <= STANCE_VY_FRAC * max(float(np.abs(vy).max()), 1e-9)
+    down = np.mean(sole_heights <= low + PLANT_TOL_M, axis=0) >= 0.5
+    back = _back_speed(sole_mean, dur)
+    cand = down & level
+    going_back = back[cand & (back > 0)]
+    if going_back.size == 0:
+        return None
+    cand = cand & (back >= -STANCE_BACK_SLACK * float(np.median(going_back)))
+    for first, length in stance_runs(~cand):   # close a stray frame or two inside a stance
+        if length <= STANCE_GAP and not cand.all():
+            cand[(first + np.arange(length)) % n] = True
+    runs = stance_runs(cand)
+    if not runs:
+        return None
+    first, length = max(runs, key=lambda r: r[1])
+    if not (STANCE_MIN_FRAC * n <= length <= STANCE_MAX_FRAC * n):
+        return None
+    mask = np.zeros(n, dtype=bool)
+    mask[(first + np.arange(length)) % n] = True
+    return mask
+
+
+def foot_stances(paths, dur):
+    """{foot name: stance mask} for the feet of `paths` that have one: THE definition of where a foot is planted."""
+    feet = {}
+    for name in paths:
+        feet.setdefault(name.split('#')[0], []).append(name)
+    out = {}
+    for foot, names in feet.items():
+        m = foot_stance(np.array([paths[k][:, 1] for k in names]), np.mean([paths[k] for k in names], axis=0), dur)
+        if m is not None:
+            out[foot] = m
+    return out
+
+
+def planted_masks(paths, dur):
+    """{point: bool mask of its frames} where a sole point is planted: its foot is in its stance (`foot_stances`) and the point is
+    within PLANT_TOL_M of the lowest the foot reaches. `dur` is the clip's length in seconds."""
+    stances = foot_stances(paths, dur)
+    low = {}
+    for name, p in paths.items():
+        foot = name.split('#')[0]
+        low[foot] = min(low.get(foot, 1e9), float(p[:, 1].min()))
+    out = {}
+    for name, p in paths.items():
+        foot = name.split('#')[0]
+        if foot not in stances:
+            continue
+        m = stances[foot] & (p[:, 1] <= low[foot] + PLANT_TOL_M)
+        if 3 <= m.sum() <= SAMPLES * 0.9:
+            out[name] = m
+    return out
+
+
 def analyse(paths, dur):
     """Stride speed (m/s): the median, over the frames where a sole point is planted, of its backward speed along +z (the
     median is the speed that leaves the least slide). None when nothing is planted or the speed is under MIN_STRIDE.
     Second value: the median per foot."""
     speeds, per = [], {}
-    for name, m in planted_masks(paths).items():
+    for name, m in planted_masks(paths, dur).items():
         v = _back_speed(paths[name], dur)[m]
         speeds.extend(v.tolist())
         per.setdefault(name.split('#')[0], []).extend(v.tolist())
@@ -277,7 +341,7 @@ def slide_cm(paths, dur, ground, rate, length=1.0):
     dt = dur / n
     steps = max(1, int(round(length / ground * rate / dt)))
     totals = []
-    for name, m in planted_masks(paths).items():
+    for name, m in planted_masks(paths, dur).items():
         back = _back_speed(paths[name], dur)
         over = np.where(m, np.abs(ground - rate * back), 0.0) * (dt / rate)
         for s0 in range(n):
@@ -290,7 +354,8 @@ def slide_cm(paths, dur, ground, rate, length=1.0):
 # it still: at the rate that is right on average it slides, by up to 33 cm over a tile step. The WARP plays the clip at a speed that
 # changes through the cycle, so the foot's speed over the ground is the same all the way through each stance: where the foot is
 # planted the clip is played at (stride / the foot's backward speed there) of its mean rate, and the swing takes up the rest of the
-# cycle. Only the timing inside a cycle changes; the overall rate (the cycle's length at a pace) stays. The curve is a list of
+# cycle (the stance is `foot_stances`, the same one the slide is measured over: a skimming swing is not in it, so its frames are free
+# time the planted frames can take). Only the timing inside a cycle changes; the overall rate (the cycle's length at a pace) stays. The curve is a list of
 # [phase, clip fraction] knots (both 0 to 1, both rising, from [0, 0] to [1, 1]) that the game plays the clip through (src/gait.rs).
 WARP_SEGMENTS = 60     # knots of the written curve (per cycle)
 WARP_GAIN_MIN = 0.15   # the least and the most a frame's own share of the cycle is scaled by (the foot's pace near its landing and lift)
@@ -309,7 +374,7 @@ def warp_gains(paths, dur):
         return None
     n = SAMPLES
     at = [[] for _ in range(n)]
-    for name, m in planted_masks(paths).items():
+    for name, m in planted_masks(paths, dur).items():
         v = _back_speed(paths[name], dur)
         for k in np.where(m)[0]:
             at[k].append(v[k] / stride)   # the gain at which this point stands still
@@ -391,7 +456,7 @@ def slide_cm_warped(paths, dur, ground, rate, gains, length=1.0):
     total_t = length / ground
     starts = np.concatenate([[0.0], np.cumsum(gains) / float(np.sum(gains))])[:-1]
     totals = []
-    for name, m in planted_masks(paths).items():
+    for name, m in planted_masks(paths, dur).items():
         back = _back_speed(paths[name], dur)
         for i in range(n):
             s0 = int(np.searchsorted(starts, i / float(n), side='right') - 1)   # a step starts at every moment of the cycle, not of the clip
@@ -412,7 +477,6 @@ def slide_cm_warped(paths, dur, ground, rate, gains, length=1.0):
 # while the body goes past, by turning the leg's two bones (hip -> knee -> ankle; `Rig.leg_chains`), blended in over RAMP_S at foot-down
 # and out at lift-off. This is the same arithmetic done on the clip's own paths, so the slide can be measured through it.
 RAMP_S = 0.05          # seconds: about 3 frames at 60 fps
-STANCE_TOL = 0.4       # a frame is stance when the ankle's backward speed is within this share of the stride speed
 STRETCH_MAX = 0.05     # a leg is never asked to reach further than its rest length (it is not stretched; a foot that cannot be held lags)
 
 
@@ -458,21 +522,17 @@ def stance_runs(mask):
 
 def foot_plan(rig, clip, paths, dur):
     """What the importer writes for the clip's planted feet: for each leg the names of its hip, knee and ankle bones and the frames
-    (first, length, of SAMPLES) of its stance: where the foot's soles are planted and the ankle goes back at about the stride speed
-    (not a sole near the ground on its way forward). [] when no leg has one."""
+    (first, length, of SAMPLES) of its stance: the foot's stance of `foot_stances`, the same one the slide is measured over and the warp
+    is made from (a sole skimming the ground on its way forward is not in it). [] when no leg has one."""
     stride, _ = analyse(paths, dur)
     if not stride:
         return []
-    masks = planted_masks(paths)
+    stances = foot_stances(paths, dur)
     out = []
     for hip, knee, foot in leg_chains(rig):
-        mine = [m for nme, m in masks.items() if nme.split('#')[0] == rig.names[foot]]
-        if not mine:
+        stance = stances.get(rig.names[foot])
+        if stance is None:
             continue
-        planted = np.mean(np.array(mine), axis=0) >= 0.5
-        sole = np.mean([paths[nme] for nme in paths if nme.split('#')[0] == rig.names[foot]], axis=0)
-        back = _back_speed(sole, dur)
-        stance = planted & (np.abs(back - stride) <= STANCE_TOL * stride)
         runs = [(a, b) for a, b in stance_runs(stance) if b >= 4]
         if runs:
             out.append(dict(hip=rig.names[hip], knee=rig.names[knee], foot=rig.names[foot], stance=[list(r) for r in runs]))
@@ -555,7 +615,7 @@ def start_phase(paths, dur):
     """The moment (seconds into the clip) a walk starts from standing: a frame where a foot has just been planted (its
     stance begins), the one where the most points land."""
     n = SAMPLES
-    masks = planted_masks(paths)
+    masks = planted_masks(paths, dur)
     best, best_score = 0, -1
     for k in range(n):
         score = sum(1 for m in masks.values() if m[k] and not m[k - 1])
