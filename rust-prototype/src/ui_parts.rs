@@ -78,6 +78,10 @@ fn disc_light(mid: Color, edge: Color) -> BackgroundGradient {
 }
 
 /// A picture of `icon`, `size` square.
+/// A party icon's first frame (the file holds two, one above the other).
+pub fn mon_icon_image(img: Handle<Image>, tint: Color) -> ImageNode {
+    ImageNode::new(img).with_color(tint).with_rect(Rect::new(0., 0., t::MON_ICON_FRAME, t::MON_ICON_FRAME))
+}
 fn icon_image(kit: &Kit, icon: Icon, size: f32, tint: Color) -> impl Bundle {
     (ImageNode::new(kit.icons.get(icon)).with_color(tint), Node { width: px(size), height: px(size), ..default() })
 }
@@ -149,6 +153,8 @@ pub enum Portrait {
     Battle(Handle<Image>),
     Letter(char),
     Item(Handle<Image>),
+    /// A kind's party icon (`<kind>_icon.png`): two frames in the file, the first drawn (0.21.0).
+    Icon(Handle<Image>),
 }
 
 /// What a party card shows.
@@ -485,14 +491,18 @@ pub fn list_row(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str,
 }
 /// `list_row` with more components on its root (a mouse target, BL-3014 H-14).
 pub fn list_row_with(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str, count: &str, selected: bool, accent: Accent, width: f32, extra: impl Bundle) {
-    list_row_core(p, kit, icon, name, count, selected, accent, width, extra, false);
+    list_row_core(p, kit, icon, None, name, count, selected, accent, width, extra, false);
+}
+/// `list_row` with a Pokemon's party icon (its `<kind>_icon.png`, 0.21.0) in the disc in place of `icon`; None draws `icon`, today's look.
+pub fn list_row_mon(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, mon: Option<Handle<Image>>, name: &str, count: &str, selected: bool, accent: Accent, width: f32) {
+    list_row_core(p, kit, icon, mon, name, count, selected, accent, width, (), false);
 }
 /// `list_row` with a small dot before the value: the value differs from the one it is measured against (OPTION's rules,
 /// against the shown preset, BL-3218).
 pub fn list_row_marked(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str, count: &str, selected: bool, accent: Accent, width: f32, marked: bool) {
-    list_row_core(p, kit, icon, name, count, selected, accent, width, (), marked);
+    list_row_core(p, kit, icon, None, name, count, selected, accent, width, (), marked);
 }
-fn list_row_core(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str, count: &str, selected: bool, accent: Accent, width: f32, extra: impl Bundle, marked: bool) {
+fn list_row_core(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, mon: Option<Handle<Image>>, name: &str, count: &str, selected: bool, accent: Accent, width: f32, extra: impl Bundle, marked: bool) {
     let mut e = p.spawn((
         Node {
             width: px(width),
@@ -516,7 +526,14 @@ fn list_row_core(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str
             BackgroundColor(if selected { t::ON_ACCENT } else { t::PAPER_2 }),
             round(t::ROW_ICON / 2.),
         ))
-        .with_child(icon_image(kit, icon, t::ROW_ICON_ART, t::UNTINTED));
+        .with_children(|disc| match mon {
+            Some(img) => {
+                disc.spawn((mon_icon_image(img, t::UNTINTED), Node { width: px(t::ROW_MON_ICON), height: px(t::ROW_MON_ICON), ..default() }));
+            }
+            None => {
+                disc.spawn(icon_image(kit, icon, t::ROW_ICON_ART, t::UNTINTED));
+            }
+        });
         r.spawn((Node { flex_grow: 1., ..default() }, kit.text(t::ROW_NAME, name, ink)));
         if marked {
             r.spawn((
@@ -729,6 +746,12 @@ fn picture_in(d: &mut ChildSpawnerCommands, kit: &Kit, picture: &Portrait, faint
         Portrait::Model(img) => (img, (t::PORTRAIT_OFFSET.0, t::PORTRAIT_OFFSET.1, t::PORTRAIT)),
         Portrait::Battle(img) => (img, centred(if big { t::BATTLE_BIG } else { t::BATTLE_CARD })),
         Portrait::Item(img) => (img, centred(t::BIG_ITEM)),
+        Portrait::Icon(img) => {
+            // FireRed's 32 by 32 frame in the middle of the disc, at its size.
+            let (left, top, size) = centred(if big { t::BIG_MON_ICON } else { t::CARD_MON_ICON });
+            d.spawn((mon_icon_image(img.clone(), if fainted { t::FAINTED_PORTRAIT } else { t::UNTINTED }), Node { position_type: PositionType::Absolute, left: px(left), top: px(top), width: px(size), height: px(size), ..default() }));
+            return;
+        }
         Portrait::Letter(ch) => {
             d.spawn(Node { width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() })
                 .with_child(kit.text(if big { t::LETTER_BIG } else { t::LETTER_CARD }, ch.to_string(), t::LETTER_INK));
@@ -772,6 +795,9 @@ pub fn box_slot_tinted(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<
     e.with_children(|d| match picture {
         Some(Portrait::Letter(ch)) => {
             d.spawn(kit.text(t::LETTER_CARD, ch.to_string(), t::LETTER_INK));
+        }
+        Some(Portrait::Icon(img)) => {
+            d.spawn((mon_icon_image(img, tint), Node { width: px(t::ROW_MON_ICON), height: px(t::ROW_MON_ICON), ..default() }));
         }
         Some(Portrait::Battle(img) | Portrait::Model(img) | Portrait::Item(img)) => {
             d.spawn((ImageNode::new(img).with_color(tint), Node { width: px(t::BOX_SLOT_PICTURE), height: px(t::BOX_SLOT_PICTURE), ..default() }));
