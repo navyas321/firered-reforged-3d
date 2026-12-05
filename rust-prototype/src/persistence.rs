@@ -484,6 +484,33 @@ impl Session {
         *game = Game::new_game(world, intro);
         Self::new_game_as(save, game, world, play)
     }
+    /// The state-maker's new Story game (state_maker.rs): as NEW GAME starts one, with the seed the recipe names, so the same recipe
+    /// makes the same state. `game` is already the new game's (`Game::new_game`).
+    pub(super) fn new_game_made(game: &mut Game, world: &World, seed: u32) -> Result<Self, String> {
+        let mut session = Self::open_with_seed(PathBuf::new(), false, game, world, seed);
+        session.state.play = Some(Play::Story);
+        session.active = true;
+        // FireRed's first field frame: EventScript_ResetAllMapFlags (field_screen.rs runs it when `actor_initialized` is false). It runs here,
+        // BEFORE the recipe, and the state is saved as initialized: left to LOAD GAME it would run after the recipe and set again every hide
+        // flag the recipe cleared (OAK, BILL and MR. FUJI would come back hidden).
+        let field = firered_native_prototype::field::Data::source();
+        let mut reset = firered_native_prototype::field::Vm::start(&field, "EventScript_ResetAllMapFlags")?;
+        if reset.run(&field, &session.data, &mut session.state, 1024)? != firered_native_prototype::field::Step::End {
+            return Err("Map initialization did not finish".into());
+        }
+        session.actor_initialized = true;
+        Ok(session)
+    }
+    /// The state-maker's write (state_maker.rs): the game's own save of this state, to `out` only (written beside it, then moved in).
+    /// It never touches the file this game was read from, makes no previous file, and is no save of the game's own.
+    pub(super) fn write_made(&mut self, out: &Path, game: &Game) -> Result<(), String> {
+        self.absorb_fixture_items(game);
+        self.state.validate(&self.data)?;
+        let bytes = serde_json::to_vec_pretty(&self.save_of(game, now_secs())).map_err(|e| e.to_string())?;
+        let pending = out.with_extension("pending");
+        std::fs::write(&pending, bytes).map_err(|e| e.to_string())?;
+        std::fs::rename(pending, out).map_err(|e| e.to_string())
+    }
     /// NEW GAME (Story) or FREE PLAY (Free play), the save remembering which (Y-8).
     pub fn new_game_as(save: PathBuf, game: &mut Game, world: &World, play: Play) -> Self {
         let mut session = Self::open_with_seed(save, false, game, world, new_game_seed(&[]));
