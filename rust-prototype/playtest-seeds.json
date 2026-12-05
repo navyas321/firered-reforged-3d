@@ -1,0 +1,187 @@
+{
+  "seeds": {
+    "K13": {
+      "about": "The start of leg K13 (from the warden's HM04 on): what K01 to K12 leave in a game played the way the story smoke plays it. K01 to K08 are read from a real played state, K08 to K12 from FireRed's own scripts.",
+      "leg": "K13",
+      "seed": 18013,
+      "starter": "BULBASAUR",
+      "money": 30000,
+      "steps": [
+        {
+          "beat": "K01 to K08: Oak to the Rocket Hideout (the flags, variables and trainers a played game differs from a new game by, read from the 0.17.0 chain's state in the Hideout's lift)",
+          "flags": [
+            ["FLAG_HIDE_BULBASAUR_BALL", "0x028"],
+            ["FLAG_HIDE_CHARMANDER_BALL", "0x02A"],
+            ["FLAG_HIDE_RIVAL_IN_LAB", "0x02D"],
+            ["FLAG_HIDE_PEWTER_CITY_GYM_GUIDE", "0x02E"],
+            ["FLAG_HIDE_DOME_FOSSIL", "0x02F"],
+            ["FLAG_HIDE_HELIX_FOSSIL", "0x030"],
+            ["FLAG_HIDE_NUGGET_BRIDGE_ROCKET", "0x031"],
+            ["FLAG_HIDE_BILL_CLEFAIRY", "0x032"],
+            ["FLAG_HIDE_POKEDEX", "0x03A"],
+            ["FLAG_HIDE_CERULEAN_ROCKET", "0x03B"],
+            ["FLAG_HIDE_EEVEE_BALL", "0x057"],
+            ["FLAG_HIDE_GAME_CORNER_ROCKET", "0x05B"],
+            ["FLAG_HIDE_SS_ANNE", "0x087"],
+            ["FLAG_0x0AF", "0x0AF"],
+            ["FLAG_HIDE_ROCKET_HIDEOUT_B2F_MOON_STONE", "0x16F"],
+            ["FLAG_GOT_TM34_FROM_SURGE", "0x231"],
+            ["FLAG_GOT_FOSSIL_FROM_MT_MOON", "0x232"],
+            ["FLAG_HELPED_BILL_IN_SEA_COTTAGE", "0x233"],
+            ["FLAG_GOT_SS_TICKET", "0x234"],
+            ["FLAG_GOT_SS_TICKET_DUP", "0x235"],
+            ["FLAG_GOT_HM01", "0x237"],
+            ["FLAG_GOT_TM28_FROM_ROCKET", "0x23F"],
+            ["FLAG_GOT_TM39_FROM_BROCK", "0x254"],
+            ["FLAG_BEAT_RIVAL_IN_OAKS_LAB", "0x258"],
+            ["FLAG_GOT_EEVEE", "0x263"],
+            ["FLAG_FOUND_BOTH_VERMILION_GYM_SWITCHES", "0x264"],
+            ["FLAG_OPENED_ROCKET_HIDEOUT", "0x26D"],
+            ["FLAG_GOT_DOME_FOSSIL", "0x272"],
+            ["FLAG_PALLET_LADY_NOT_BLOCKING_SIGN", "0x291"],
+            ["FLAG_GOT_TM03_FROM_MISTY", "0x297"],
+            ["FLAG_GOT_FAME_CHECKER", "0x29B"],
+            ["FLAG_CAN_USE_ROCKET_HIDEOUT_LIFT", "0x2A5"],
+            ["FLAG_VISITED_OAKS_LAB", "0x2CF"],
+            ["FLAG_UNUSED_0x4A8", "0x4A8"],
+            ["FLAG_DEFEATED_BROCK", "0x4B0"],
+            ["FLAG_DEFEATED_MISTY", "0x4B1"],
+            ["FLAG_DEFEATED_LT_SURGE", "0x4B2"],
+            ["FLAG_BADGE01_GET", "0x820"],
+            ["FLAG_BADGE02_GET", "0x821"],
+            ["FLAG_BADGE03_GET", "0x822"],
+            ["FLAG_SYS_POKEMON_GET", "0x828"],
+            ["FLAG_SYS_POKEDEX_GET", "0x829"],
+            ["FLAG_SYS_B_DASH", "0x82F"],
+            ["FLAG_SYS_NOT_SOMEONES_PC", "0x834"],
+            ["FLAG_OPENED_START_MENU", "0x83E"],
+            ["FLAG_WORLD_MAP_PALLET_TOWN", "0x890"],
+            ["FLAG_WORLD_MAP_VIRIDIAN_CITY", "0x891"],
+            ["FLAG_WORLD_MAP_PEWTER_CITY", "0x892"],
+            ["FLAG_WORLD_MAP_CERULEAN_CITY", "0x893"],
+            ["FLAG_WORLD_MAP_LAVENDER_TOWN", "0x894"],
+            ["FLAG_WORLD_MAP_VERMILION_CITY", "0x895"],
+            ["FLAG_WORLD_MAP_CELADON_CITY", "0x896"],
+            ["FLAG_WORLD_MAP_ROUTE4_POKEMON_CENTER_1F", "0x8A2"],
+            ["FLAG_WORLD_MAP_VIRIDIAN_FOREST", "0x8A4"],
+            ["FLAG_WORLD_MAP_MT_MOON_1F", "0x8A5"],
+            ["FLAG_WORLD_MAP_SSANNE_EXTERIOR", "0x8A6"],
+            ["FLAG_WORLD_MAP_UNDERGROUND_PATH_NORTH_SOUTH_TUNNEL", "0x8A7"],
+            ["FLAG_WORLD_MAP_UNDERGROUND_PATH_EAST_WEST_TUNNEL", "0x8A8"],
+            ["FLAG_WORLD_MAP_ROCKET_HIDEOUT_B1F", "0x8AB"],
+            ["FLAG_WORLD_MAP_ROCK_TUNNEL_1F", "0x8B0"]
+          ],
+          "clear": [
+            ["FLAG_HIDE_OAK_IN_HIS_LAB", "0x02B"],
+            ["FLAG_HIDE_BILL_HUMAN_SEA_COTTAGE", "0x033"],
+            ["FLAG_HIDE_FAME_CHECKER_LT_SURGE_JOURNAL", "0x0A0"],
+            ["FLAG_HIDE_VERMILION_CITY_OAKS_AIDE", "0x0A1"]
+          ],
+          "vars": [
+            ["VAR_MAP_SCENE_PALLET_TOWN_OAK", "0x4050", 1],
+            ["VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN", "0x4051", 2],
+            ["VAR_MAP_SCENE_CERULEAN_CITY_RIVAL", "0x4052", 1],
+            ["VAR_MAP_SCENE_ROUTE22", "0x4054", 2],
+            ["VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB", "0x4055", 6],
+            ["VAR_MAP_SCENE_VIRIDIAN_CITY_MART", "0x4057", 2],
+            ["VAR_MAP_SCENE_PALLET_TOWN_RIVALS_HOUSE", "0x4058", 1],
+            ["VAR_MAP_SCENE_S_S_ANNE_2F_CORRIDOR", "0x405B", 1],
+            ["VAR_MAP_SCENE_ROUTE24", "0x406B", 1],
+            ["VAR_MAP_SCENE_PEWTER_CITY", "0x406C", 2],
+            ["VAR_MAP_SCENE_PALLET_TOWN_SIGN_LADY", "0x4070", 2],
+            ["VAR_MAP_SCENE_POKEMON_CENTER_TEALA", "0x407C", 1],
+            ["VAR_MAP_SCENE_CERULEAN_CITY_ROCKET", "0x407D", 1],
+            ["VAR_MAP_SCENE_VERMILION_CITY", "0x407E", 3],
+            ["VAR_MAP_SCENE_MT_MOON_B2F", "0x408B", 1]
+          ],
+          "trainers": ["TRAINER_YOUNGSTER_BEN", "TRAINER_YOUNGSTER_TIMMY", "TRAINER_YOUNGSTER_JOEY", "TRAINER_YOUNGSTER_CHAD", "TRAINER_YOUNGSTER_EDDIE", "TRAINER_BUG_CATCHER_SAMMY", "TRAINER_BUG_CATCHER_COLTON", "TRAINER_BUG_CATCHER_GREG", "TRAINER_BUG_CATCHER_JAMES", "TRAINER_BUG_CATCHER_CALE", "TRAINER_BUG_CATCHER_KEIGO", "TRAINER_BUG_CATCHER_ELIJAH", "TRAINER_BUG_CATCHER_CONNER", "TRAINER_LASS_ROBIN", "TRAINER_LASS_RELI", "TRAINER_LASS_ALI", "TRAINER_LASS_HALEY", "TRAINER_LASS_JULIA", "TRAINER_SAILOR_DWAYNE", "TRAINER_CAMPER_LIAM", "TRAINER_CAMPER_ETHAN", "TRAINER_CAMPER_RICKY", "TRAINER_CAMPER_JEFF", "TRAINER_PICNICKER_DIANA", "TRAINER_PICNICKER_NANCY", "TRAINER_PICNICKER_ISABELLE", "TRAINER_PICNICKER_KELSEY", "TRAINER_PICNICKER_ALICIA", "TRAINER_PICNICKER_CAITLIN", "TRAINER_PICNICKER_HEIDI", "TRAINER_PICNICKER_SOFIA", "TRAINER_PICNICKER_MARTHA", "TRAINER_POKEMANIAC_COOPER", "TRAINER_POKEMANIAC_STEVE", "TRAINER_POKEMANIAC_WINSTON", "TRAINER_POKEMANIAC_ASHTON", "TRAINER_SUPER_NERD_MIGUEL", "TRAINER_HIKER_FRANKLIN", "TRAINER_HIKER_NOB", "TRAINER_HIKER_BRICE", "TRAINER_HIKER_TRENT", "TRAINER_HIKER_DUDLEY", "TRAINER_HIKER_ALLEN", "TRAINER_HIKER_LENNY", "TRAINER_ENGINEER_BAILY", "TRAINER_SWIMMER_MALE_LUIS", "TRAINER_RIVAL_OAKS_LAB_CHARMANDER", "TRAINER_RIVAL_CERULEAN_CHARMANDER", "TRAINER_TEAM_ROCKET_GRUNT", "TRAINER_TEAM_ROCKET_GRUNT_5", "TRAINER_TEAM_ROCKET_GRUNT_6", "TRAINER_TEAM_ROCKET_GRUNT_7", "TRAINER_TEAM_ROCKET_GRUNT_18", "TRAINER_LEADER_BROCK", "TRAINER_LEADER_MISTY", "TRAINER_LEADER_LT_SURGE", "TRAINER_GENTLEMAN_TUCKER", "TRAINER_RIVAL_SS_ANNE_CHARMANDER", "TRAINER_HIKER_JEREMY", "TRAINER_CAMPER_FLINT", "TRAINER_PICNICKER_DANA", "TRAINER_PICNICKER_LEAH"],
+          "items": [
+            ["ITEM_NUGGET", 1],
+            ["ITEM_MOON_STONE", 1],
+            ["ITEM_TEACHY_TV", 1],
+            ["ITEM_TM_CASE", 1],
+            ["ITEM_DOME_FOSSIL", 1],
+            ["ITEM_FAME_CHECKER", 1],
+            ["ITEM_SS_TICKET", 1],
+            ["ITEM_LINKING_CORD", 1],
+            ["ITEM_LIFT_KEY", 1],
+            ["ITEM_POKE_BALL", 5],
+            ["ITEM_TM39", 1],
+            ["ITEM_TM03", 1],
+            ["ITEM_TM28", 1],
+            ["ITEM_HM01", 1],
+            ["ITEM_TM34", 1]
+          ],
+          "stood_on": ["pallet", "route1", "viridian", "route2", "pewter", "route3", "route4", "cerulean", "route24", "route25", "route5", "route6", "vermilion", "route9", "route10", "lavender", "route8", "celadon", "route7"]
+        },
+        {
+          "beat": "K08: GIOVANNI's SILPH SCOPE (RocketHideout_B4F_EventScript_Giovanni; the Hideout's floors fought through)",
+          "flags": [["FLAG_HIDE_CELADON_ROCKETS", "0x05F"], ["FLAG_HIDE_SILPH_SCOPE", "0x037"]],
+          "items": [["ITEM_SILPH_SCOPE", 1]],
+          "trainers_on": ["rocket_hideout_b1f", "rocket_hideout_b2f", "rocket_hideout_b3f", "rocket_hideout_b4f"]
+        },
+        {
+          "beat": "K09: ERIKA's RAINBOWBADGE and TM19 (CeladonCity_Gym_EventScript_DefeatedErika, _GiveTM19)",
+          "flags": [["FLAG_DEFEATED_ERIKA", "0x4B3"], ["FLAG_BADGE04_GET", "0x823"], ["FLAG_GOT_TM19_FROM_ERIKA", "0x293"]],
+          "clear": [["FLAG_HIDE_FAME_CHECKER_ERIKA_JOURNALS", "0x09E"]],
+          "items": [["ITEM_TM19", 1]],
+          "trainers_on": ["celadon_gym"]
+        },
+        {
+          "beat": "K10: MR. FUJI's POKe FLUTE (PokemonTower_2F_EventScript_Rival, _7F_EventScript_MrFuji, _7F_RemoveGrunt1-3, LavenderTown_VolunteerPokemonHouse_EventScript_MrFuji)",
+          "flags": [
+            ["FLAG_HIDE_TOWER_RIVAL", "0x051"],
+            ["FLAG_HIDE_TOWER_ROCKET_1", "0x05E"],
+            ["FLAG_HIDE_TOWER_ROCKET_2", "0x083"],
+            ["FLAG_HIDE_TOWER_ROCKET_3", "0x084"],
+            ["FLAG_HIDE_TOWER_FUJI", "0x034"],
+            ["FLAG_RESCUED_MR_FUJI", "0x23C"],
+            ["FLAG_GOT_POKE_FLUTE", "0x23D"]
+          ],
+          "clear": [["FLAG_HIDE_POKEHOUSE_FUJI", "0x035"]],
+          "vars": [["VAR_MAP_SCENE_POKEMON_TOWER_2F", "0x405D", 1], ["VAR_MAP_SCENE_POKEMON_TOWER_6F", "0x4059", 1]],
+          "items": [["ITEM_POKE_FLUTE", 1]],
+          "trainers_on": ["pokemon_tower_3f", "pokemon_tower_4f", "pokemon_tower_5f", "pokemon_tower_6f", "pokemon_tower_7f"]
+        },
+        {
+          "beat": "K11: KOGA's SOULBADGE and TM06, both SNORLAX (Route12_EventScript_Snorlax, Route16_EventScript_Snorlax, FuchsiaCity_Gym_EventScript_DefeatedKoga, _GiveTM06)",
+          "flags": [
+            ["FLAG_HIDE_ROUTE_12_SNORLAX", "0x054"],
+            ["FLAG_WOKE_UP_ROUTE_12_SNORLAX", "0x253"],
+            ["FLAG_HIDE_ROUTE_16_SNORLAX", "0x080"],
+            ["FLAG_DEFEATED_KOGA", "0x4B4"],
+            ["FLAG_BADGE05_GET", "0x824"],
+            ["FLAG_GOT_TM06_FROM_KOGA", "0x259"]
+          ],
+          "clear": [["FLAG_HIDE_FAME_CHECKER_KOGA_JOURNAL", "0x09F"]],
+          "items": [["ITEM_TM06", 1]],
+          "trainers_on": ["route12", "route13", "route14", "route15", "fuchsia_gym"],
+          "stood_on": ["route12", "route13", "route14", "route15", "fuchsia"]
+        },
+        {
+          "beat": "K12: the Safari Zone's HM03 and the warden's HM04 for the GOLD TEETH (SafariZone_SecretHouse_EventScript_Attendant, FuchsiaCity_WardensHouse_EventScript_GiveGoldTeeth)",
+          "flags": [["FLAG_GOT_HM03", "0x239"], ["FLAG_GOT_HM04", "0x23A"]],
+          "taken": [["safari_zone_west", "ItemGoldTeeth"]],
+          "items": [["ITEM_HM03", 1], ["ITEM_HM04", 1]]
+        }
+      ],
+      "party": [
+        {
+          "species": "SPECIES_VENUSAUR",
+          "level": 43,
+          "teach": ["MOVE_CUT"]
+        },
+        {
+          "species": "SPECIES_EEVEE",
+          "level": 25
+        }
+      ],
+      "place": {
+        "map": "fuchsia",
+        "cell": [33, 32],
+        "facing": [0, 1]
+      },
+      "healed_at": "fuchsia_center"
+    }
+  }
+}
