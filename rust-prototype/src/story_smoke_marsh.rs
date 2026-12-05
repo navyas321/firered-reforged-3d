@@ -4,7 +4,7 @@
 //! game said), never from a variable, and nothing is set or placed by hand.
 //!
 //! The way is FireRed's: back to Celadon City for the TEA of the Condominiums' woman, the gate of Route 7 that takes it, Saffron City, its
-//! Center, the Fighting Dojo (its four BLACK BELTS, MASTER KOICHI and the choice of one fighter: the other waits for the League), MR.
+//! Center, the Fighting Dojo (its four BLACK BELTS, MASTER KOICHI and FireRed's choice of HITMONLEE or HITMONCHAN: the one not taken waits for the League), MR.
 //! PSYCHIC's TM29, then Silph Co.: the CARD KEY on 5F, the lift (a floor chosen from the list by the arrow keys, Act::Lift) to 7F for the
 //! rival and the LAPRAS, to 11F for GIOVANNI and the president's MASTER BALL, and SABRINA's gym with its warp pads. The lead trains to the
 //! level of what it meets by the one rule of G-2 (SABRINA's ALAKAZAM, 43, is the highest of the stretch), and heals at a Center.
@@ -54,7 +54,13 @@ pub(super) const BEATS: &[Beat] = &[
     Beat { name: "Healed at Saffron's Center", reached: |w| w.s.game.map == "saffron_center" && healthy(w.session), acts: &[Act::Go("saffron_center", None), Act::Heal("saffron_center")] },
     // ---- The Fighting Dojo: four BLACK BELTS and MASTER KOICHI, then one of the two fighters (the second waits for the League).
     Beat { name: "The Fighting Dojo's five trainers beaten", reached: |w| all_beaten(w, "saffron_dojo"), acts: &[Act::Go("saffron_dojo", None), Act::Spar] },
-    Beat { name: "HITMONLEE from the Dojo", reached: |w| owns(w, "HITMONLEE"), acts: &[Act::Answer(true), Act::Talk("saffron_dojo", "HitmonleeBall")] },
+    // FireRed's choice stays: the player takes HITMONLEE or HITMONCHAN (the script refuses the second ball, "better not get greedy"); the one
+    // not taken is the second fighter that waits for the League (PX-4). The smoke takes the first ball's offer.
+    Beat {
+        name: "HITMONLEE or HITMONCHAN from the Dojo (one of the two)",
+        reached: |w| owns(w, "HITMONLEE") || owns(w, "HITMONCHAN"),
+        acts: &[Act::Answer(true), Act::Talk("saffron_dojo", "HitmonleeBall")],
+    },
     Beat { name: "MR. PSYCHIC's TM29", reached: |w| has_item(w.session, "ITEM_TM29"), acts: &[Act::Go("saffron_mr_psychic", None), Act::Talk("saffron_mr_psychic", "MrPsychic")] },
     // ---- Silph Co.: 1F, the CARD KEY on 5F (a floor's trainers who see the player are fought on the way).
     into!("Silph Co.'s 1F", "silph_co_1f"),
