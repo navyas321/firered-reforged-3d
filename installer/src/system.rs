@@ -300,6 +300,29 @@ impl ProcessTree {
         }
     }
 
+    /// What the programs in the job have done so far: the processor time they have used (100 ns units) and the
+    /// bytes they have written. Either one moving is a step that is still working (Setup's no-progress rule).
+    pub fn activity(&self) -> (u64, u64) {
+        use windows_sys::Win32::System::JobObjects::*;
+        // SAFETY: the query fills a zeroed struct of the size given, on a job handle valid until drop.
+        unsafe {
+            let mut info: JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION = std::mem::zeroed();
+            let ok = QueryInformationJobObject(
+                self.0,
+                JobObjectBasicAndIoAccountingInformation,
+                &mut info as *mut _ as *mut _,
+                std::mem::size_of_val(&info) as u32,
+                std::ptr::null_mut(),
+            ) != 0;
+            if ok {
+                let cpu = (info.BasicInfo.TotalUserTime as u64).wrapping_add(info.BasicInfo.TotalKernelTime as u64);
+                (cpu, info.IoInfo.WriteTransferCount.wrapping_add(info.IoInfo.WriteOperationCount))
+            } else {
+                (0, 0)
+            }
+        }
+    }
+
     /// Ends every program in the job and waits (up to two seconds each) until they have really
     /// exited, so the files they held can be deleted. The job's own process count drops to zero
     /// before that, so each program is waited on by its handle.

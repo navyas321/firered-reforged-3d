@@ -301,7 +301,7 @@ pub fn tower_mon(data: &Data, m: &TowerMon, level: u8, player_id: u32) -> Result
     mon.forgotten.clear();
     mon.held_item = id(data, &m.held_item)?;
     mon.nickname = Some(m.nickname.clone());
-    mon.friendship = m.friendship;
+    mon.set_friendship(m.friendship);
     mon.evs = m.evs;
     mon.ivs = m.ivs;
     mon.ability_num = m.ability_num;

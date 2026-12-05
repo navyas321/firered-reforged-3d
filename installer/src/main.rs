@@ -198,29 +198,39 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
     // D-58: what an update can add again from the files Setup remembers, as the window does.
     let (plan, _missing) = choices::with_remembered(plan);
     let job = install::start(plan, || {});
-    // A run that stops changing for STALL is ended with a message instead of waiting for ever
-    // (BL-2936): no import step goes that long without a line of progress.
+    // A run whose helper makes no progress AT ALL for STALL (no new line, no file written, no processor time used) is
+    // ended with a message instead of waiting for ever (BL-2936). A long step that keeps working is never ended.
     const STALL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
-    let (mut last, mut since) = (String::new(), std::time::Instant::now());
-    loop {
-        std::thread::sleep(std::time::Duration::from_millis(250));
+    // A helper that spins or writes in a loop and prints nothing does not count as working for ever: three times the
+    // limit with no new line of output ends it too.
+    const STALL_SILENT: std::time::Duration = std::time::Duration::from_secs(90 * 60);
+    let parts_now = || -> Vec<(String, String, String)> {
         let s = job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let parts: Vec<(String, String, String)> = s.parts.iter().map(|p| (p.title.clone(), format!("{:?}", p.state), p.message.clone())).collect();
-        if s.finished {
-            let ok = s.parts.iter().all(|p| p.state == install::State::Done);
-            return write(ok, parts);
+        s.parts.iter().map(|p| (p.title.clone(), format!("{:?}", p.state), p.message.clone())).collect()
+    };
+    match install::watch(&job.status, STALL, STALL_SILENT, std::time::Duration::from_millis(250)) {
+        None => {
+            let parts = parts_now();
+            let ok = parts.iter().all(|(_, state, _)| state == "Done");
+            write(ok, parts)
         }
-        let now = format!("{:?} {:?} {:?}", s.activity, s.fraction, parts);
-        if now != last {
-            (last, since) = (now, std::time::Instant::now());
-        } else if since.elapsed() > STALL {
-            let doing = if s.activity.is_empty() { "working".to_string() } else { s.activity.to_lowercase() };
-            install::trail(&format!("no progress for 30 minutes while {doing}; ended"));
-            let parts = parts
+        Some((doing, silent, printed_nothing)) => {
+            let minutes = silent.as_secs() / 60;
+            // The first limit: nothing at all happened. The second: the helper kept busy but printed nothing.
+            let what = if printed_nothing { "printed nothing" } else { "made no progress" };
+            install::trail(&format!("{what} for {minutes} minutes while {doing}; ended"));
+            let parts: Vec<_> = parts_now()
                 .into_iter()
-                .map(|(t, st, m)| if st == "Running" { (t, "Failed".into(), format!("Setup made no progress for 30 minutes while {doing}.")) } else { (t, st, m) })
+                .map(|(t, st, m)| if st == "Running" { (t, "Failed".into(), format!("Setup {what} for {minutes} minutes while {doing}.")) } else { (t, st, m) })
                 .collect();
-            return write(false, parts);
+            // Cancelled, so the helper ends and the job removes its own work folder; whatever is still left goes too.
+            job.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            // A step that does not look at the cancel (a copy into the game's folder) may still be reading the work
+            // folder: then it is left for the next start's sweep, never removed from under it.
+            if install::wait_finished(&job.status, std::time::Duration::from_secs(60)) {
+                install::sweep_leftovers();
+            }
+            write(false, parts)
         }
     }
 }
