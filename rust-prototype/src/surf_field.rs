@@ -52,6 +52,17 @@ pub(super) fn drive(
         sound.sounds.effect("SE_FALL");
         s.dirty = true;
     }
+    // A boulder at rest on a floor switch (Victory Road) runs the coord event of its cell.
+    {
+        let can_run = s.game.pending_script.is_none() && !field.active();
+        let f = &mut *field;
+        let coords = f.actor_data.maps.get(&s.game.map).map(|m| m.coords.as_slice()).unwrap_or(&[]);
+        let scripts = f.actors.boulder_buttons(&s.world, coords, can_run);
+        if let Some(script) = scripts.into_iter().next() {
+            s.game.pending_script = Some((script, String::new()));
+            s.game.script_locked = true;
+        }
+    }
     // A at the water.
     if let Some(ask) = s.game.pending_surf.take() {
         if !battle.active && s.game.pending_script.is_none() && field.fx.is_none() && !field.active() && field_move::is_on(&session.data, &session.state, SURF) {

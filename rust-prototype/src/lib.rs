@@ -559,6 +559,9 @@ pub fn surfable_behavior(b: u16) -> bool {
 /// MB_FALL_WARP (metatile_behaviors.h): a hole. A player who steps on it falls to the map its warp leads to (EventScript_DoFallWarp), and a
 /// boulder pushed onto it falls through (HandleBoulderFallThroughHole).
 pub const MB_FALL_WARP: u16 = 0x66;
+/// MB_STRENGTH_BUTTON (metatile_behaviors.h 27): Victory Road's floor switch. A boulder pushed onto it runs the coord event on its cell
+/// (HandleBoulderActivateVictoryRoadSwitch).
+pub const MB_STRENGTH_BUTTON: u16 = 0x20;
 /// MB_WATERFALL: surfable, but never fished (CanFish refuses it first).
 pub const MB_WATERFALL: u16 = 0x13;
 
