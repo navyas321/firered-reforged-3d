@@ -22,7 +22,10 @@ def chunk(kind,data):return struct.pack('>I',len(data))+kind+data+struct.pack('>
 def picture(rom,out,name,species,table,ptr,palptr):
     """One 64 by 64 picture (4 bits a pixel, its own 16 colours, colour 0 clear) as a PNG file in the folder; its record."""
     tiles=lz(rom,ptr);pal=lz(rom,palptr)
-    assert len(tiles)>=2048 and len(pal)==32
+    # A palette block is one or more whole 16-colour palettes: a kind with forms keeps one for each (CASTFORM's four, normal first:
+    # gBattleStruct->castformPalette[0] is what a battle loads first), so the first 16 colours are the picture's.
+    assert len(tiles)>=2048 and len(pal)>=32 and len(pal)%32==0
+    pal=pal[:32]
     values=struct.unpack('<16H',pal)
     colors=[tuple(((v>>s)&31)*255//31 for s in [0,5,10])+(255 if i else 0,) for i,v in enumerate(values)]
     pixels=bytearray()
@@ -74,17 +77,22 @@ def species_art(rom,symbols,out,kinds):
     """The pictures and icons of `kinds` ((key, number) pairs) as files in `out`; the records of the pictures (the icons' too)."""
     records=[]
     def pointer(table,species,stride):return struct.unpack_from('<I',rom,symbols[table]+stride*species)[0]-0x08000000
+    def attempt(name,make):
+        # One picture that cannot be read never fails Setup: it is left out with a line, and the game draws what it drew before.
+        try:records.append(make())
+        except (AssertionError,IndexError,KeyError,ValueError,struct.error) as e:
+            print(f'Skipped {name}: {type(e).__name__} {e}')
     for name,species,table in FIRST_TEN:
-        records.append(picture(rom,out,name,species,table,pointer(table,species,8),pointer('gMonPaletteTable',species,8)))
+        attempt(name,lambda:picture(rom,out,name,species,table,pointer(table,species,8),pointer('gMonPaletteTable',species,8)))
     for key,species in kinds:
         palptr,shinyptr=pointer('gMonPaletteTable',species,8),pointer('gMonShinyPaletteTable',species,8)
         for suffix,table in (('_front','gMonFrontPicTable'),('','gMonBackPicTable')):
             ptr=pointer(table,species,8)
             # The first ten's names came first (and 'squirtle' is its front, 'squirtle_back' its back).
             if key!='squirtle' and (key,suffix) not in LEGACY_NAMES:
-                records.append(picture(rom,out,key+suffix,species,table,ptr,palptr))
-            records.append(picture(rom,out,key+suffix+'_shiny',species,table,ptr,shinyptr))
-        records.append(mon_icon(rom,out,key+'_icon',species,symbols))
+                attempt(key+suffix,lambda:picture(rom,out,key+suffix,species,table,ptr,palptr))
+            attempt(key+suffix+'_shiny',lambda:picture(rom,out,key+suffix+'_shiny',species,table,ptr,shinyptr))
+        attempt(key+'_icon',lambda:mon_icon(rom,out,key+'_icon',species,symbols))
     return records
 def icon_png(tiles,palette):
     """A 32 by 64 PNG of an icon sheet: two frames of 32 by 32 (4 by 4 tiles in a sprite's order, 4 bits a pixel, colour 0 clear), the first on top."""
