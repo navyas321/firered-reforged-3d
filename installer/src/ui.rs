@@ -1109,6 +1109,20 @@ impl App {
                 Ok(None) => {}
             }
         });
+        // Brilliant Diamond (0.18.0, road item 9): optional, and its importer is switched off in recipes.json, so there is no file
+        // to choose yet. The row names the file it takes, what it will add and what you see without it.
+        if let Some(row) = crate::notes::optional_row("bdsp_pokemon") {
+            ui.add_space(12.0);
+            card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Pokémon Brilliant Diamond").size(18.0).strong());
+                    ui.label(RichText::new("optional, not switched on yet").color(DIM));
+                });
+                for (head, text) in [("Takes", &row.takes), ("Adds", &row.adds), ("Without it", &row.without)] {
+                    ui.add(egui::Label::new(RichText::new(format!("{head}: {text}.")).color(DIM)).wrap());
+                }
+            });
+        }
         // The games Setup does not read (BL-2955).
         ui.add_space(10.0);
         ui.add(egui::Label::new(RichText::new(OTHER_GAMES).color(DIM)).wrap());
