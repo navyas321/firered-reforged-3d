@@ -1536,6 +1536,7 @@ fn main() {
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, models::ride_mount.after(models::update))
+        .add_systems(Update, (models::eye_scan, models::sleep_eyes, models::sleep_zzz).chain().after(models::update))
         .init_resource::<follow_field::Follow>()
         .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
         .add_systems(Update, follow_field::talk.after(input).before(advance))

@@ -21,6 +21,7 @@ pub mod mega;
 pub mod mega_teams;
 pub mod shiny;
 pub mod size;
+pub mod sleep_look;
 pub mod league;
 pub mod battle;
 pub mod battle_data;

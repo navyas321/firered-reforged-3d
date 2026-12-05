@@ -8,7 +8,7 @@ Walk. Forward root travel is removed so the slice moves the character itself.
 import sys, os, math, struct, json, re
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, gfbmdl, gfbanm, bntx
+import gfpak, gfbmdl, gfbanm, bntx, eye_steps
 from gf2glb import GLB, quat_xyz, decode_vertices, tex_name
 
 KIND_CHAR, KIND_FIRE, KIND_GAS = 8, 9, 10
@@ -291,6 +291,8 @@ def _wrap(c, mode):
 
 # The pack being converted (its file name without .gfpak), for the fine-tune table's rows (D-278).
 CURRENT_PACK = None
+# The pack's closed-eye steps by eye material name (eye_steps.py): written into each eye material's extras for the sleeping look.
+CURRENT_EYE_STEPS = {}
 
 
 def eye_rest_translate(mat, raw_uv):
@@ -960,9 +962,10 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     walk_floor_pct: optional percentile for the walk's lowest point instead of the single lowest vertex,
     for a kind on the override list (D-38: Grimer hides its slime drips under the floor while walking).
     max_raise_m: the most a kind that usually stands below the floor is raised onto it (10 cm; a kind on the importer's list more)."""
-    global CURRENT_PACK
+    global CURRENT_PACK, CURRENT_EYE_STEPS
     CURRENT_PACK = os.path.basename(pack)[:-6]
     files = gfpak.read(pack)
+    CURRENT_EYE_STEPS = eye_steps.closed_steps(files, gfpak.name_hashes(pack)) if os.path.basename(pack).startswith('pm') else {}
     texdir = texdir or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex', os.path.basename(pack)[:-6])
     if not os.path.isdir(texdir):
         for _, d in files:
@@ -1065,6 +1068,11 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             ex = char_extras(g, m, mat, texdir, tn)
             if ex is None:
                 continue
+            step = CURRENT_EYE_STEPS.get(mat['name']) if is_pokemon_model(m) else None
+            if step and ex['kind'] == KIND_CHAR:
+                # Sleep look: the eye's colour cell moves by the eye clip's closed step. The glTF's v runs down where Let's
+                # Go's translate runs the other way (the UVs below are written 1 - v when flipped).
+                ex['eye_closed'] = [step[0], -step[1] if flip_v else step[1]]
             if ex['kind'] == KIND_GAS:
                 # See-through, both faces, no colour map of its own (the shader samples the mask and smoke).
                 mid = g.material(mat['name'], None, False, True, None, ex)
