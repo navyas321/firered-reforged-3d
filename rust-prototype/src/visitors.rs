@@ -152,7 +152,7 @@ pub fn of(state: &State, key: &str, way: Way) -> Option<&'static [Kind]> {
 fn interned(found: Vec<Kind>) -> &'static [Kind] {
     static SETS: std::sync::OnceLock<std::sync::Mutex<Vec<&'static [Kind]>>> = std::sync::OnceLock::new();
     let mut sets = SETS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(same) = sets.iter().find(|s| **s == *found.as_slice()) {
+    if let Some(same) = sets.iter().find(|s| **s == found.as_slice()) {
         return same;
     }
     let made: &'static [Kind] = Box::leak(found.into_boxed_slice());

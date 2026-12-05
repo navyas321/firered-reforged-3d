@@ -3,7 +3,7 @@
 //! events into models (or markers) and battles. Design: firered-build/design/BL-2866-roaming-wild-
 //! pokemon.md (version 2). Nothing here is saved, and the game's saved RNG is never touched: a battle
 //! started by a `Contact` uses it exactly as a step encounter does.
-use crate::encounter::{WildGroup, choose_level};
+use crate::encounter::WildGroup;
 use crate::{Cell, Map};
 use std::collections::{HashMap, HashSet};
 
