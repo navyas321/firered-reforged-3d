@@ -227,6 +227,10 @@ NAMES = {
     'PokemonLeague_LancesRoom': 'league_lance',
     'PokemonLeague_ChampionsRoom': 'league_champion',
     'PokemonLeague_HallOfFame': 'hall_of_fame',
+    # 0.24.0: Cerulean Cave (Cerulean City's warp 7 leads in; MEWTWO waits on the B1F, MEWTWONITE X and Y are given there).
+    'CeruleanCave_1F': 'cerulean_cave_1f',
+    'CeruleanCave_2F': 'cerulean_cave_2f',
+    'CeruleanCave_B1F': 'cerulean_cave_b1f',
 }
 TILESETS = {
     'gTileset_General': 'primary/general', 'gTileset_PalletTown': 'secondary/pallet_town',
@@ -274,6 +278,7 @@ TILESETS = {
     'gTileset_IndigoPlateau': 'secondary/indigo_plateau',
     'gTileset_PokemonLeague': 'secondary/pokemon_league',
     'gTileset_HallOfFame': 'secondary/hall_of_fame',
+    'gTileset_CeruleanCave': 'secondary/cerulean_cave',
 }
 assert subprocess.check_output(['git','-C',str(REF),'rev-parse','HEAD'], text=True).strip() == REV
 layouts = {x['id']:x for x in json.loads((REF/'data/layouts/layouts.json').read_text())['layouts'] if 'id' in x}
@@ -562,6 +567,9 @@ for name,id in NAMES.items():
         'league_lance': [23, 13],
         'league_champion': [6, 19],
         'hall_of_fame': [5, 12],
+        'cerulean_cave_1f': [33, 20],
+        'cerulean_cave_2f': [33, 5],
+        'cerulean_cave_b1f': [5, 8],
     }[id]
     name_map = {
         'pallet': 'Pallet Town', 'route1': 'Route 1', 'home': 'Your home - downstairs',
@@ -774,6 +782,9 @@ for name,id in NAMES.items():
         'league_lance': "Lance's Room",
         'league_champion': "Champion's Room",
         'hall_of_fame': 'Hall of Fame',
+        'cerulean_cave_1f': 'Cerulean Cave 1F',
+        'cerulean_cave_2f': 'Cerulean Cave 2F',
+        'cerulean_cave_b1f': 'Cerulean Cave B1F',
     }
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,
                      indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,alt_layouts=second_layouts(name,original),

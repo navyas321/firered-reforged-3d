@@ -60,6 +60,7 @@ sets = {
     'gTileset_IndigoPlateau': 'secondary/indigo_plateau',
     'gTileset_PokemonLeague': 'secondary/pokemon_league',
     'gTileset_HallOfFame': 'secondary/hall_of_fame',
+    'gTileset_CeruleanCave': 'secondary/cerulean_cave',
 }
 hashes={};outputs={}
 def read(path):
