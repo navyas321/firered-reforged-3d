@@ -130,6 +130,9 @@ pub(super) struct Team {
     /// A move tutor's lesson (`special ChooseMonForMoveTutor`): the tutor number (0 MEGA PUNCH ... 14 SUBSTITUTE). The screen is then
     /// the item flow's with `TUTOR_ITEM` as its item: the same chooser, the same "Forget which move?", no item used up.
     pub tutor: Option<usize>,
+    /// FireRed's Cape Brink tutor (tutor numbers 15 to 17 under FireRed original, party_menu.c 5793-5815): no choice is made; the lesson goes straight
+    /// to the lead Pokemon the script named (`gPartyMenu.slotId = gSpecialVar_0x8007`, TryTutorSelectedMon). The screen presses A once for it.
+    pub auto_pick: bool,
     /// The lines after the one in `note`, said one by one with A.
     pub pages: std::collections::VecDeque<String>,
     /// Moves waiting on "Forget which move?": (party slot, move).
@@ -149,6 +152,11 @@ pub(super) struct Team {
     pub give: bool,
     /// The GIVE began on this screen's ITEM menu (the item came from the BAG's pick): when it is done the party list is back, not the BAG.
     pub from_party: bool,
+    /// A script's `special SelectMoveDeleterMove` opened the screen on one Pokemon's moves (PSS_MODE_FORGET_MOVE): A on a move
+    /// answers with its slot and closes the screen, B closes it with "none". The Move Deleter's script asks the rest.
+    pub deleter: bool,
+    /// The slot the Move Deleter's chooser has answered this press (MAX_MON_MOVES for none), for `controls` to put in VAR_0x8005.
+    pub deleter_answer: Option<u16>,
 }
 
 /// One press on the open screen.
@@ -257,6 +265,14 @@ pub(super) fn answer_choice(state: &mut firered_native_prototype::core::State, e
     let _ = state.events.var_set(0x8004, slot);
 }
 
+/// The Move Deleter's chooser has answered (`special SelectMoveDeleterMove`): the slot chosen, or MAX_MON_MOVES for none, in
+/// VAR_0x8005 for the script that waits (party_menu_specials.c 44: the summary screen leaves it there).
+pub(super) fn answer_deleter(state: &mut firered_native_prototype::core::State, team: &mut Team) {
+    if let Some(slot) = team.deleter_answer.take() {
+        let _ = state.events.var_set(0x8005, slot);
+    }
+}
+
 impl Team {
     /// Opens on slot 1: from the start menu with the actions (`order` false), or into party order.
     pub fn open_at(&mut self, order: bool) {
@@ -268,6 +284,17 @@ impl Team {
         self.note = None;
         self.give = false;
         self.from_party = false;
+        self.deleter = false;
+        self.deleter_answer = None;
+    }
+    /// A script's Move Deleter (`special SelectMoveDeleterMove`, party_menu_specials.c 44): the moves of the Pokemon in `slot`, "Which
+    /// move should be forgotten?", the cursor on the first.
+    pub fn open_for_deleter(&mut self, slot: usize) {
+        self.open_at(false);
+        self.cursor = slot;
+        self.move_cursor = 0;
+        self.mode = Mode::Forget(0);
+        self.deleter = true;
     }
     /// A script's naming screen for the team's Pokemon in `slot` (field_specials.c ChangePokemonNickname: the naming
     /// screen opens empty, with the Pokemon's picture; naming_screen.h NAMING_SCREEN_NICKNAME, ten letters).
@@ -288,6 +315,12 @@ impl Team {
         self.open_for_item(TUTOR_ITEM);
         self.tutor = Some(tutor);
     }
+    /// The Cape Brink tutor under FireRed original: the lesson is taught to the party slot the script named, with no choice.
+    pub fn open_for_tutor_slot(&mut self, tutor: usize, slot: usize) {
+        self.open_for_tutor(tutor);
+        self.cursor = slot;
+        self.auto_pick = true;
+    }
     /// Opens as the chooser for an item from the BAG ("Use on which POKéMON?").
     pub fn open_for_item(&mut self, item: u16) {
         self.open_at(false);
@@ -307,6 +340,7 @@ impl Team {
         self.open = false;
         self.picked = None;
         self.mode = Mode::List;
+        self.deleter = false;
     }
     /// Applies a press on a team of `len`; `name` is the highlighted Pokemon's shown name (for NICKNAME).
     pub fn press(&mut self, press: Press, len: usize, name: &str) -> Effect {
@@ -590,10 +624,12 @@ pub(super) fn controls(
     // An item from the BAG is being used (item_flow.rs): its keys, and the BAG comes back when it is done.
     if team.item.is_some() {
         let runnable = battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
+        let auto = std::mem::take(&mut team.auto_pick);
         for (key, press) in item_presses() {
-            if !keys.just_pressed(key) {
+            if !auto && !keys.just_pressed(key) {
                 continue;
             }
+            let press = if auto { Press::Confirm } else { press };
             let persistence::Session { data, state, .. } = &mut *session;
             match super::item_flow::press(&mut team, press, state, data, &runnable) {
                 super::item_flow::Then::Stay => {}
@@ -664,6 +700,7 @@ pub(super) fn controls(
                 let name = m.nickname.clone().unwrap_or_else(|| species_name(data, m.species));
                 menu_press(&mut team, press, m, &name, data);
             }
+            answer_deleter(&mut session.state, &mut team);
             break;
         }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
@@ -728,6 +765,11 @@ pub(super) fn controls(
 /// moves it knows (and the techniques the player has that are chosen here, field_move.rs), SWITCH, NICKNAME, RIDE or GET OFF when the files let him, CANCEL.
 pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon, ride: super::ride_field::Entry, techniques: &[usize]) -> Vec<Action> {
     let mut list = vec![Action::Summary];
+    // BR-9: an egg's card lists SUMMARY, SWITCH and CANCEL only (party_menu.c SetPartyMonSelectionActions: no field moves, no item, no nickname).
+    if m.is_egg {
+        list.extend([Action::Switch, Action::Cancel]);
+        return list;
+    }
     let own = firered_native_prototype::field_move::listed(data, m);
     // The player's own techniques that need a card to be chosen from (FLY), after the Pokemon's own field moves, each once.
     let extra: Vec<usize> = techniques.iter().copied().filter(|k| !own.contains(k)).collect();
@@ -935,6 +977,15 @@ pub(super) fn menu_press(team: &mut Team, press: Press, m: &mut Pokemon, name: &
         }
         (Mode::Forget(c), Press::Up) => team.mode = Mode::Forget(step(c, slots.len(), true)),
         (Mode::Forget(c), Press::Down) => team.mode = Mode::Forget(step(c, slots.len(), false)),
+        // The Move Deleter's chooser answers at once (its script asks "…should be forgotten?" itself, FireRed's own question).
+        (Mode::Forget(c), Press::Confirm) if team.deleter && c < slots.len() => {
+            team.deleter_answer = Some(slots[c] as u16);
+            team.close();
+        }
+        (Mode::Forget(_), Press::Back) if team.deleter => {
+            team.deleter_answer = Some(firered_native_prototype::day_care::MAX_MON_MOVES);
+            team.close();
+        }
         (Mode::Forget(c), Press::Confirm) if c < slots.len() => team.mode = Mode::ForgetAsk(c, true),
         (Mode::Forget(_), Press::Back) => team.mode = Mode::MovesMenu(1),
         (Mode::ForgetAsk(c, yes), Press::Up | Press::Down | Press::Left | Press::Right) => team.mode = Mode::ForgetAsk(c, press.dir().map_or(yes, |d| answer(yes, d))),

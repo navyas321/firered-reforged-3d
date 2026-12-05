@@ -11,8 +11,8 @@
 //! variables, the strings, the layout and the battle (nothing here touches the screen).
 //!
 //! Hooks the Seven Island maps and the field must make (each marked `HOOK` below and listed by the build report). 0.24.0 line: the specials,
-//! the layout, the music, the timer, gStringVar4, the battle start and the results board are hooked (field_screen.rs "CallTrainerTowerFunc",
-//! `start_tower_battle`, start_menu.rs); the eggs are the one left:
+//! the layout, the music, the timer, gStringVar4, the battle start, the results board and the eggs are hooked (field_screen.rs "CallTrainerTowerFunc",
+//! `start_tower_battle`, start_menu.rs):
 //! - HOOK(TT-1 specials) DONE: field_screen.rs's special match gets an arm for "CallTrainerTowerFunc" that builds a `Call` from VAR_0x8004,
 //!   0x8005, 0x8006, VAR_TEMP_1, VAR_TEMP_3 and the map's layout, runs `call`, and writes the `Out` back (`Out::result` to VAR_RESULT,
 //!   `strings` to the three string variables, `text` to the message buffer, `text_color` to VAR_TEXT_COLOR, `gfx` to the named variables).
@@ -22,7 +22,7 @@
 //! - HOOK(timer) DONE: `Tower::tick` is called with the real seconds passed, once a frame, next to the play-time chip (start_menu.rs).
 //! - HOOK(board) DONE (a box of `board_text`): `Out::board` is the results board's rows; `close_board` takes it down.
 //! - HOOK(music) DONE: `Out::song` is the encounter song to play (PlayNewMapMusic).
-//! - HOOK(eggs) one switch left (`is_egg`, until work/breeding-0220's `Pokemon::is_egg` merges): `usable` and `party_max_level` count every Pokemon that has a species; when eggs are in the party (0.22.0 breeding) an
+//! - HOOK(eggs) DONE (`Pokemon::is_egg`, as SPECIES_OR_EGG != SPECIES_EGG): `usable` and `party_max_level` count every Pokemon that has a species; when eggs are in the party (0.22.0 breeding) an
 //!   egg must not count in either (FireRed: SPECIES_OR_EGG).
 use crate::core::{Data, OtId, Pokemon, Rng, State};
 use crate::easy_chat::EasyChat;
@@ -263,13 +263,6 @@ pub fn time_text(frames: u32) -> String {
     format!("{m:>2}MIN. {s:>2}.{c:02}SEC.")
 }
 
-/// FireRed's `MON_DATA_SPECIES_OR_EGG == SPECIES_EGG`. HOOK(eggs): this line has no egg yet (breeding is work/breeding-0220's `Pokemon::is_egg`);
-/// when that merges this is `p.is_egg`, and the three counts below, which are the decomp's own (GetMonsStateToDoubles, GetPartyMaxLevel),
-/// then leave eggs out as FireRed's do. It is the one place to change.
-fn is_egg(_p: &Pokemon) -> bool {
-    false
-}
-
 /// `GetMonsStateToDoubles`: ONE_MON for a party of one (an egg counts here, as CalculatePlayerPartyCount counts it), else TWO_USABLE when two
 /// or more can fight (an egg never can), else ONE_USABLE.
 pub fn doubles_state(party: &[Pokemon]) -> u16 {
@@ -277,7 +270,7 @@ pub fn doubles_state(party: &[Pokemon]) -> u16 {
     if count == 1 {
         return ONE_MON;
     }
-    if party.iter().filter(|p| p.species != 0 && p.hp != 0 && !is_egg(p)).count() > 1 {
+    if party.iter().filter(|p| p.species != 0 && p.hp != 0 && !p.is_egg).count() > 1 {
         TWO_USABLE
     } else {
         ONE_USABLE
@@ -286,7 +279,7 @@ pub fn doubles_state(party: &[Pokemon]) -> u16 {
 
 /// `GetPartyMaxLevel`: every foe is made at this level (F-57).
 pub fn party_max_level(party: &[Pokemon]) -> u8 {
-    party.iter().filter(|p| p.species != 0 && !is_egg(p)).map(|p| p.level).max().unwrap_or(0)
+    party.iter().filter(|p| p.species != 0 && !p.is_egg).map(|p| p.level).max().unwrap_or(0)
 }
 
 /// `CreateBattleTowerMon` (TT-7): the Pokemon of a Tower trainer's pool at `level`: its stored personality (so its nature), original trainer
@@ -712,6 +705,25 @@ mod tests {
         assert_eq!(board.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(), ["SINGLE", "DOUBLE", "KNOCKOUT", "MIXED"]);
         // No best time yet reads as the limit.
         assert_eq!(time_text(MAX_TIME), "59MIN. 59.99SEC.");
+    }
+
+    /// HOOK(eggs): an egg is no one to fight with (FireRed's SPECIES_OR_EGG check): it counts toward a party of one, never as usable for a
+    /// double floor, and never sets the level every foe is made at.
+    #[test]
+    fn an_egg_never_counts_as_usable_or_as_the_top_level() {
+        let w = World::new();
+        let mut state = w.state(&[50, 20, 10]);
+        state.party[0].is_egg = true;
+        assert_eq!(party_max_level(&state.party), 20, "the egg's level is not the party's top");
+        assert_eq!(doubles_state(&state.party), TWO_USABLE, "two others can fight");
+        let mut pair = w.state(&[40, 30]);
+        pair.party[0].is_egg = true;
+        assert_eq!(doubles_state(&pair.party), ONE_USABLE, "an egg and one Pokemon is one usable");
+        assert_eq!(party_max_level(&pair.party), 30);
+        let mut alone = w.state(&[40]);
+        alone.party[0].is_egg = true;
+        assert_eq!(doubles_state(&alone.party), ONE_MON, "a party of one is one, an egg too");
+        assert_eq!(party_max_level(&alone.party), 0, "and no one to level the foes by");
     }
 
     /// A double floor needs two Pokemon that can fight.

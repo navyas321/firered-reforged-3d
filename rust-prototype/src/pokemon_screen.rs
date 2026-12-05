@@ -136,7 +136,7 @@ fn nature(data: &Data, m: &Pokemon) -> String {
 fn info_pairs(data: &Data, m: &Pokemon, player: &str) -> Vec<(String, String)> {
     let dex = data.kind_row(m.species, m.form).map_or(0, |s| s.dex);
     vec![
-        ("KIND".into(), format!("No.{dex:03} {}", firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form))),
+        ("KIND".into(), format!("No.{dex:03} {}{}", firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form), firered_native_prototype::fr_forms::unown::letter_of(data, m).map_or(String::new(), |l| format!(" {}", firered_native_prototype::fr_forms::unown::chip(l))))),
         // The ball it was caught in (MON_DATA_POKEBALL, which the summary page shows as the ball's own picture; here as its name).
         ("BALL".into(), firered_native_prototype::held_items::item_name(data, m.poke_ball)),
         ("OT".into(), m.ot_name_or(player).into()),
@@ -255,6 +255,7 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::Summary(2) => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(b, "BACK")],
         Mode::Summary(_) => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "POKéMON"), p(b, "BACK")],
         Mode::MovesMenu(_) => vec![p(a, "OK"), p(b, "BACK")],
+        Mode::Forget(_) if team.deleter => vec![p(a, "CHOOSE"), p(b, "CANCEL")],
         Mode::Forget(_) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::ForgetAsk(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
         Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::SwitchAsk(_) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
@@ -321,7 +322,10 @@ fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<Strin
     let mut out = vec![format!("{} Lv{}", super::battle_screen::party_name_of(data, m), m.level), format!("HP {}/{}", m.hp, m.stats[0])];
     match &team.mode {
         Mode::Summary(0) => {
-            let kind = firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form);
+            let mut kind = firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form);
+            if let Some(letter) = firered_native_prototype::fr_forms::unown::letter_of(data, m) {
+                kind = format!("{kind} {}", firered_native_prototype::fr_forms::unown::chip(letter));
+            }
             let dex = data.kind_row(m.species, m.form).map_or(0, |s| s.dex);
             out.push(format!("No. {dex:03} {kind}"));
             // The original trainer: the player for every Pokemon caught, given or bought; the other trainer's name for one from an in-game trade.
@@ -459,16 +463,17 @@ pub(super) fn draw(
                 portrait: Some(portraits.picture(i)),
                 // A move tutor's chooser marks each card ABLE or NOT ABLE (party_menu.c, CanLearnTutorMove), as FireRed's boxes do.
                 tag: match team.tutor {
-                    Some(tutor) => Some(if data.can_learn_tutor(p.species, tutor) { "ABLE" } else { "NOT ABLE" }),
+                    Some(tutor) => Some(if data.can_learn_tutor_as(p.species, tutor, rules.ultimate_finals()) { "ABLE" } else { "NOT ABLE" }),
                     None => (lead == Some(i) && party.len() > 1).then_some("FIRST"),
                 },
                 held: firered_native_prototype::held_items::mark(data, p.held_item),
             };
+            let info = if p.is_egg { super::ui_parts::egg_card(info, portraits.egg_icon()) } else { info };
             let state = if team.picked == Some(i) {
                 CardState::PickedUp
-            } else if p.hp == 0 && i == team.cursor {
+            } else if p.hp == 0 && !p.is_egg && i == team.cursor {
                 CardState::FaintedSelected
-            } else if p.hp == 0 {
+            } else if p.hp == 0 && !p.is_egg {
                 CardState::Fainted
             } else if i == team.cursor {
                 CardState::Selected
@@ -486,7 +491,8 @@ pub(super) fn draw(
         .with_children(|root| {
             parts::screen_backdrop(root);
             parts::header(root, &kit, accent, Icon::Pokemon, "POKéMON", |r| {
-                if let Mode::Summary(page) = team.mode {
+                // BR-9: an egg's summary is one page, with no tabs (FireRed's egg summary has no pages).
+                if let (Mode::Summary(page), false) = (team.mode, m.is_egg) {
                     let (lb, rb) = if pad_ui { (pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { ("Q", "E") };
                     parts::tabs(r, &kit, accent, &PAGES, page, lb, rb);
                 } else if let Some(pc) = &shown.pc {
@@ -515,6 +521,16 @@ pub(super) fn draw(
                             parts::text_entry(p, &kit, entry, accent, Some(portraits.picture(team.cursor)));
                             return;
                         }
+                        // BR-9: an egg's panel is its name and FireRed's two lines (how long it will be, where it came from): no level, HP, moves or item.
+                        if m.is_egg {
+                            p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
+                                parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
+                                top.spawn(kit.text(t::DETAIL_NAME, "EGG", t::INK));
+                            });
+                            p.spawn(kit.text(t::BODY, firered_native_prototype::breeding::hatch_line(data, m.friendship), t::INK));
+                            p.spawn(kit.text(t::BODY_SMALL, firered_native_prototype::breeding::origin_line(data), t::INK_SOFT));
+                            return;
+                        }
                         p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
                             parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
                             top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| {
@@ -526,6 +542,10 @@ pub(super) fn draw(
                                     // FV-11: the form's word beside the name.
                                     if let Some(word) = firered_native_prototype::forms::chip(m.form) {
                                         parts::form_chip(n, &kit, word);
+                                    }
+                                    // An UNOWN's letter beside its name (fr_forms::unown).
+                                    if let Some(letter) = firered_native_prototype::fr_forms::unown::letter_of(data, m) {
+                                        parts::form_chip(n, &kit, &firered_native_prototype::fr_forms::unown::chip(letter));
                                     }
                                     // FireRed's summary shows the status icon beside the name (shorter than the name's line: no move).
                                     if let Some(word) = if m.hp == 0 { Some("FNT") } else { start_menu::status_word(m.status) } {

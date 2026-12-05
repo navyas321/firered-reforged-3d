@@ -43,6 +43,7 @@ mod looks_smoke;
 mod display;
 mod letsgo_material;
 mod evolution_screen;
+mod hatch_screen;
 mod after_catch;
 mod scripted_battle;
 mod heal_screen;
@@ -1325,6 +1326,10 @@ fn main() {
         .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
+        .init_resource::<hatch_screen::HatchStage>()
+        .add_systems(Update, hatch_screen::update.after(evolution_screen::update))
+        .add_systems(Update, hatch_screen::stage.after(hatch_screen::update))
+        .add_systems(Update, hatch_screen::draw.after(evolution_screen::draw))
         .init_resource::<boxes_screen::BoxesScreen>()
         .init_resource::<ride_field::RideAsk>()
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, fame_screen::draw, town_map_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
@@ -1821,6 +1826,37 @@ fn input(
         if pick == Some(KeyCode::F33) {
             let mut r = session.state.rules();
             r.mega = Some(!r.mega_evolution());
+            session.state.rules = Some(r);
+        }
+        // BREEDING (BR-6, ST-13, HA-15): each of the later games' egg rules is its own row; ON is Modern's, OFF is FireRed's.
+        if pick == Some(KeyCode::F35) {
+            let mut r = session.state.rules();
+            r.egg_nature = Some(!r.egg_nature());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang1) {
+            let mut r = session.state.rules();
+            r.egg_ivs = Some(!r.egg_ivs());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang2) {
+            let mut r = session.state.rules();
+            r.egg_mother_moves = Some(!r.egg_mother_moves());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang3) {
+            let mut r = session.state.rules();
+            r.egg_ball = Some(!r.egg_ball());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang4) {
+            let mut r = session.state.rules();
+            r.egg_ability = Some(!r.egg_ability());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang5) {
+            let mut r = session.state.rules();
+            r.egg_cycles = Some(!r.egg_cycles());
             session.state.rules = Some(r);
         }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.

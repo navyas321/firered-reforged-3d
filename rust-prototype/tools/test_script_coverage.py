@@ -48,6 +48,14 @@ LEAGUE = re.compile(r'^(Route23|VictoryRoad|IndigoPlateau|PokemonLeague)(_|$)')
 # 0.24.0: Navel Rock (LUGIA at its base, HO-OH at its summit, the two long paths) and Birth Island (DEOXYS and its triangle): 24 maps, the
 # decompilation's every one.
 ISLES = re.compile(r'^(NavelRock|BirthIsland)(_|$)')
+# 0.23.0, the Sevii story (SV-1 to SV-10): Celio's Center, Mt. Ember's exterior and the Ruby Path's eight maps, the Sapphire Room, Five Isle
+# Meadow, the Rocket Warehouse, Selphy's Lost Cave room, Resort Gorgeous and her house, the Joyful Game Corner, the Berry Forest and Three
+# Island's first house (Lostelle), Four Island with its Day Care, and the Water Labyrinth (the TOGEPI egg): 22 maps. The islands' other
+# buildings, the Icefall Cave, the Trainer Tower and the other Sevii places are not part of the story and not walked yet.
+SEVII = re.compile(r'^(OneIsland_PokemonCenter_1F|MtEmber_Exterior|MtEmber_RubyPath_\w+|SixIsland_DottedHole_SapphireRoom|FiveIsland_Meadow'
+                   r'|FiveIsland_RocketWarehouse|FiveIsland_LostCave_Room10|FiveIsland_ResortGorgeous|FiveIsland_ResortGorgeous_House'
+                   r'|TwoIsland_JoyfulGameCorner|ThreeIsland_BerryForest|ThreeIsland_House1|FourIsland|FourIsland_PokemonDayCare'
+                   r'|FiveIsland_WaterLabyrinth)$')
 # Maps of the patterns above that are NOT in the game (data/world.json has no map with that source): not walked. The test fails
 # when a map is missing from the game and not named here, and when a map named here is in the game after all.
 NOT_IN_THE_GAME = {
@@ -64,7 +72,10 @@ NOT_IN_THE_GAME = {
 ENGINE_FILES = ('flavor_text.inc', 'field_moves.inc')
 ENGINE_LABELS = ('EventScript_HiddenItemScript', 'EventScript_PC', 'EventScript_PokemartSign', 'EventScript_PokecenterSign',
                  'EventScript_UseSurf', 'EventScript_CurrentTooFast', 'EventScript_Waterfall', 'EventScript_CantUseWaterfall',
-                 'EventScript_TrashBin', 'EventScript_WallTownMap', 'EventScript_ItemfinderDigUpUnderfootItem')
+                 'EventScript_TrashBin', 'EventScript_WallTownMap', 'EventScript_ItemfinderDigUpUnderfootItem',
+                 # BR-1 to BR-8: Four Island's Day Care (its maps are not in the game yet, the unit test runs these through the runner): the
+                 # man outside, the woman inside, and the hatch script the step counter starts (field_control_avatar.c 664-675).
+                 'FourIsland_EventScript_DaycareMan', 'FourIsland_PokemonDayCare_EventScript_DaycareWoman', 'EventScript_EggHatch')
 
 # Known gaps, grouped by the piece that will build them; each name with the script that uses it and why it waits. Commands and
 # specials by their FireRed names; a movement action as `movement:` and its name in asm/macros/movement.inc.
@@ -94,23 +105,20 @@ NOT_YET_GROUPS = {
         'trywondercardscript': "CableClub_EventScript_MysteryGiftMan (the Centers' Mystery Gift)",
         'ShowEasyChatScreen': 'MysteryEventClub_EventScript_Woman (the Pewter Center: the Mystery Event Club, easy chat)',
         'ShowEasyChatMessage': 'MysteryEventClub_EventScript_Woman (easy chat)',
+        'ChooseMonForWirelessMinigame': "TwoIsland_JoyfulGameCorner's wireless minigames (link play)",
+        'IsDodrioInParty': "TwoIsland_JoyfulGameCorner's Dodrio Berry-Picking (link play)",
+        'IsPokemonJumpSpeciesInParty': "TwoIsland_JoyfulGameCorner's Pokemon Jump (link play)",
+        'ShowDodrioBerryPickingRecords': "TwoIsland_JoyfulGameCorner's records of Dodrio Berry-Picking (link play)",
+        'ShowPokemonJumpRecords': "TwoIsland_JoyfulGameCorner's records of Pokemon Jump (link play)",
+    },
+    'Braille (the dot-letter signs)': {
+        'braillemessage': "the Ruby Path's B4F and B5F and the Sapphire Room's braille signs: the dotted font and its window are not built",
+        'getbraillestringwidth': "the Ruby Path's B5F and the Sapphire Room's braille signs (the window's width)",
+        'BrailleCursorToggle': "the Ruby Path's B5F braille sign (the blinking cursor of the window)",
     },
     "Bill's teleporter": {
     },
     'the S.S. ANNE (0.13.0 R3)': {
-    },
-    'the Day Care (0.13.0)': {
-        'GetNumLevelsGainedForRoute5DaycareMon': 'Route5_PokemonDayCare_EventScript_CheckOnMon (data/scripts/day_care.inc)',
-        'GetCostToWithdrawRoute5DaycareMon': 'Route5_PokemonDayCare_EventScript_CheckOnMon',
-        'IsEnoughForCostInVar0x8005': 'Route5_PokemonDayCare_EventScript_CheckOnMon (RetrieveMon)',
-        'SubtractMoneyFromVar0x8005': 'Route5_PokemonDayCare_EventScript_RetrieveMon',
-        'TakePokemonFromRoute5Daycare': 'Route5_PokemonDayCare_EventScript_RetrieveMon',
-        'IsThereMonInRoute5Daycare': 'Route5_PokemonDayCare_EventScript_DaycareMan',
-        'CountPartyNonEggMons': "Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon); also Common_EventScript_UnionRoomAttendant of the Centers' 2F (so it also waits on the Cable Club)",
-        'ChooseSendDaycareMon': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon): the party chooser',
-        'CountPartyAliveNonEggMons_IgnoreVar0x8004Slot': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
-        'GetSelectedMonNicknameAndSpecies': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
-        'PutMonInRoute5Daycare': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
     },
     'the PCs (the engine script EventScript_PC)': {
     },
@@ -450,7 +458,7 @@ def walk_scripts(starts, archive, seen=None):
     return gaps, seen
 
 
-def coverage(pattern_list=(FIRST_PART, STRETCH, TOWER, MARSH, VOLCANO, LEAGUE, ISLES)):
+def coverage(pattern_list=(FIRST_PART, STRETCH, TOWER, MARSH, VOLCANO, LEAGUE, ISLES, SEVII)):
     """The walk over the covered maps and the engine's scripts. Returns a dict: maps (walked), absent (decomp maps of the
     patterns that are not in the game), starts, gaps (commands, specials, movement), uses (stand-ins reached: dofieldeffect),
     reached (every command and special reached), seen, labels, missing (events naming a label the archive lacks), engine
@@ -501,6 +509,7 @@ class Coverage(unittest.TestCase):
         volcano = [m for m in self.maps if VOLCANO.match(m)]
         league = [m for m in self.maps if LEAGUE.match(m)]
         isles = [m for m in self.maps if ISLES.match(m)]
+        sevii = [m for m in self.maps if SEVII.match(m)]
         self.assertEqual(len(first), 50, "the built story's maps in the game: the first part's 37 and 0.12.0's stretch's 13 (Cerulean City, Routes 24 and 25)")
         self.assertEqual(len(stretch), 51, "the stretch to the THUNDERBADGE in the game: 53 of the decompilation, less two named in NOT_IN_THE_GAME")
         self.assertEqual(len(tower), 7, "the Pokemon Tower's floors in the game: 1F to 7F, all of the decompilation's")
@@ -508,6 +517,7 @@ class Coverage(unittest.TestCase):
         self.assertEqual(len(volcano), 21, "stretch 7 in the game: 23 of the decompilation, less the Center's Cable Club floor and Route 19's unused house named in NOT_IN_THE_GAME")
         self.assertEqual(len(league), 13, "stretch 8 in the game: 14 of the decompilation, less Route 23's unused house named in NOT_IN_THE_GAME")
         self.assertEqual(len(isles), 24, "Navel Rock's 22 maps and Birth Island's two, all of the decompilation's")
+        self.assertEqual(len(sevii), 22, "the Sevii story's maps in the game: Celio's Center, Mt. Ember's exterior and the Ruby Path (8), the Sapphire Room, Five Isle Meadow, the Warehouse, the Lost Cave room, Resort Gorgeous (2), the Game Corner, the Berry Forest, Three Island's house, Four Island (2), the Water Labyrinth")
         self.assertEqual(sorted(self.c['absent']), sorted(NOT_IN_THE_GAME), 'a covered map that is not in the game is named in NOT_IN_THE_GAME, and none named there is in the game')
         self.assertGreater(len(self.c['starts']), 1400, 'their scripts: the table entries, objects, signs, triggers, labels and the engine\'s')
         self.assertEqual(self.c['missing'], [], 'an event names a script label the archive does not have')

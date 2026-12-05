@@ -178,6 +178,8 @@ pub struct EncounterState {
     /// RM-5: the last step's encounter was the roamer's (TryStartRoamerEncounter): the caller starts its battle, not the wild
     /// Pokemon the step returned (an empty name). Set by each step; the caller reads it with `take`.
     pub roamer_hit: bool,
+    /// The slot (0 to 11 land, 0 to 4 water) the last encounter drew: UNOWN's letter in a chamber is the slot's (`fr_forms::unown`).
+    pub last_slot: usize,
 }
 
 /// Host supplies the first conscious non-egg party member's level for Repel.
@@ -192,6 +194,9 @@ pub struct LandStep {
     /// RM-5: the level of the roamer that is on this map (FireRed's invisible roll: after the rate test passed, 1 in 4 the roamer takes
     /// the encounter, F-75). None: no roamer here, or its battles are the visible roaming's.
     pub roamer_level: Option<u8>,
+    /// The map's Hoenn visitors for this way of meeting (visitors.rs, SV-11), `None` where the gate is shut: Modern only, once Hoenn is
+    /// linked. With none, the draw is FireRed's exactly (no extra draw is made).
+    pub visitors: Option<&'static [crate::visitors::Kind]>,
 }
 
 /// FLAG_SYS_UNLOCKED_TANOBY_RUINS (include/constants/flags.h: SYS_FLAGS 0x800 + 0x49).
@@ -228,6 +233,7 @@ pub fn create_land_mon(
     level: u8,
 ) -> Result<crate::core::Pokemon, String> {
     let species = data.id(&format!("SPECIES_{}", name.to_ascii_uppercase()))?;
+    // UNOWN is made by `fr_forms::unown::wild` (a Tanoby chamber's slot decides its letter); the old Unown kinds are not in the game.
     if species == 201 || (252..=276).contains(&species) {
         return Err("Unown generation is not ported".into());
     }
@@ -455,12 +461,17 @@ impl Data {
         let index = table.boundaries().iter().position(|&end| roll < end).unwrap();
         let slot = &land.slots[index];
         let level = choose_level(slot, &mut random);
+        // PX-6: one draw in five is a visitor's (taken evenly from every slot), at this slot's own levels.
+        let visit = step.visitors.filter(|kinds| !kinds.is_empty()).and_then(|kinds| {
+            (random() % crate::visitors::one_in(kinds) == 0).then(|| crate::visitors::pick(kinds, &mut random))
+        });
         if step.repel_steps != 0 && !step.repel_lead_level.is_some_and(|lead| level >= lead) {
             state.failed_rate(land.rate, step.repel_steps);
             return None;
         }
         state.reset_modifiers();
-        Some((slot.species.clone(), level))
+        state.last_slot = index;
+        Some((visit.map_or_else(|| slot.species.clone(), str::to_string), level))
     }
 
     /// Roll land encounter for given map.

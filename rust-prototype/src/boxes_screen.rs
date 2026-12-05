@@ -275,7 +275,7 @@ pub(super) fn draw(
     let data = &session.data;
     let st = &session.state;
     let name_of = |m: &firered_native_prototype::core::Pokemon| super::battle_screen::party_name_of(data, m);
-    let boxed_name = |b: &firered_native_prototype::core::BoxPokemon| b.nickname.clone().unwrap_or_else(|| super::team_screen::species_name(data, b.species));
+    let boxed_name = |b: &firered_native_prototype::core::BoxPokemon| if b.is_egg { "EGG".to_string() } else { b.nickname.clone().unwrap_or_else(|| super::team_screen::species_name(data, b.species)) };
     let shown_box = &st.storage.boxes[screen.box_id];
     let pad_ui = pad.shows_pad();
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
@@ -338,12 +338,13 @@ pub(super) fn draw(
                             tag: None,
                             held: firered_native_prototype::held_items::mark(data, m.held_item),
                         };
+                        let info = if m.is_egg { super::ui_parts::egg_card(info, portraits.egg_icon()) } else { info };
                         let here = screen.cursor == Place::Party(i);
                         let state = if held_at(Place::Party(i)) {
                             CardState::PickedUp
                         } else if here {
-                            if m.hp == 0 { CardState::FaintedSelected } else { CardState::Selected }
-                        } else if m.hp == 0 {
+                            if m.hp == 0 && !m.is_egg { CardState::FaintedSelected } else { CardState::Selected }
+                        } else if m.hp == 0 && !m.is_egg {
                             CardState::Fainted
                         } else {
                             CardState::Normal
@@ -367,7 +368,7 @@ pub(super) fn draw(
                                 grid.spawn(Node { column_gap: px(t::BOX_GAP), ..default() }).with_children(|r| {
                                     for col in 0..COLS {
                                         let k = row * COLS + col;
-                                        let picture = shown_box[k].as_ref().map(|b| portraits.of_kind(&server, &super::models::species_form_key(data, b.species, b.form)));
+                                        let picture = shown_box[k].as_ref().map(|b| portraits.of_kind(&server, &if b.is_egg { "egg".to_string() } else { super::models::box_pokemon_key(data, b) }));
                                         parts::box_slot(r, &kit, picture, screen.cursor == Place::Box(k), held_at(Place::Box(k)), accent);
                                     }
                                 });

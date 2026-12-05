@@ -194,8 +194,15 @@ impl Mon {
     /// The model key the Pokemon wears beyond its kind's own: its Mega Evolution's (`charizard_mega_x`, with the shiny suffix for a
     /// shiny Pokemon), None for a Pokemon that is not Mega.
     pub fn form_key(&self) -> Option<String> {
-        let key = self.mega.as_ref()?;
-        Some(if self.is_shiny() { format!("{key}{SHINY}") } else { key.clone() })
+        let key = match (&self.mega, self.castform) {
+            (Some(key), _) => key.clone(),
+            (None, look @ 1..=3) => crate::fr_forms::castform::Look::from_number(look).key().to_string(),
+            // FireRed's own forms (fr_forms): an UNOWN's letter, DEOXYS's ATTACK Forme. A missing model falls back to the kind's.
+            (None, _) if self.species.eq_ignore_ascii_case("unown") => crate::fr_forms::unown::key(crate::fr_forms::unown::letter(self.personality)),
+            (None, _) if self.species.eq_ignore_ascii_case("deoxys") => crate::fr_forms::deoxys::KEY.to_string(),
+            (None, _) => return None,
+        };
+        Some(if self.is_shiny() { format!("{key}{SHINY}") } else { key })
     }
     /// MG-6 (Showdown formeChange, sim/pokemon.ts 1449): the stats other than HP from the form's base stats with the Pokemon's
     /// own IVs, EVs, level and nature; the types; the ability (by its number in the game's table); HP, its current value,

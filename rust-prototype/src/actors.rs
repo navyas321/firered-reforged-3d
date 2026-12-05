@@ -1166,6 +1166,9 @@ fn step(
             t.locked = action == 0x4c;
             (None, 1, false)
         }
+        // MOVEMENT_ACTION_SLIDE_DOWN/UP/LEFT/RIGHT (event_object_movement.c 6385: InitMovementNormal at MOVE_SPEED_FASTEST, the object
+        // turned the way it slides): the thief that falls into the Sapphire Room. Four frames a tile, as WALK_FASTER's.
+        0x39..=0x3c => (Some(action - 0x39), 4, true),
         0x4a | 0x4b => {
             let dx = player.0 - at.0;
             let dy = player.1 - at.1;
@@ -1193,7 +1196,9 @@ fn step(
         // BOW_ACTION: MovementAction_NurseJoyBowDown starts the sprite's sAnim_NurseBow and waits for it (WaitSpriteAnim): 8 + 32 + 8
         // frames. (The coverage test reads this table by its numbers.)
         0x5b => (Some(0), BOW_FRAMES, false),
-        0x60 | 0x61 | 0x67 => (None, 1, false),
+        // DISABLE_ANIMATION / RESTORE_ANIMATION (event_object_movement.c 7040-7052) stop and start the sprite's walking frames: the thief
+        // of the Sapphire Room falls without them. The frames are the sprite's, so they take no time here.
+        0x5e | 0x5f | 0x60 | 0x61 | 0x67 => (None, 1, false),
         _ => return Err(format!("Unported original movement action {action:#x}")),
     };
     if let Some(d) = dir {

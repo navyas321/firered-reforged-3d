@@ -323,6 +323,10 @@ fn heal_status(mon: &mut Pokemon, mask: u32, battler: &mut Option<&mut Battler>,
 /// effect, the first test of the original).
 pub fn apply(data: &Data, item: u16, mon: &mut Pokemon, slot: usize, mut battler: Option<&mut Battler>) -> Applied {
     let mut out = Applied { no_effect: true, hp_before: mon.hp, level_before: mon.level, ..Default::default() };
+    // BR-9: an egg takes no item's effect (party_menu.c: GetMonData of an egg's species is SPECIES_EGG, "It won't have any effect.").
+    if mon.is_egg {
+        return out;
+    }
     let Some(row) = row(data, item) else { return out };
     let b = |i: usize| row.get(i).copied().unwrap_or(0);
     let mut idx = ARG_START;

@@ -92,7 +92,9 @@
     "data/maps/VermilionCity_Gym/scripts.inc": "3341fb187215a9b961bde55465491fb3b24772fe11b0f801d840dcea3888ed7c",
     "data/maps/VermilionCity_PokemonFanClub/scripts.inc": "82a5ec8f76bc292fe2cc7031a19c4bd0d73a64ff823ee1c3f718daba1300dcda",
     "data/maps/ViridianCity_Gym/scripts.inc": "a69345d0612e7999c466478b5b2569ae5c4c7750262de503060795ef68962046",
-    "data/scripts/fame_checker.inc": "1a1513814888c5e24f3dadba2481141c146e2b411f496ecd26096fa7711154f7"
+    "data/scripts/fame_checker.inc": "1a1513814888c5e24f3dadba2481141c146e2b411f496ecd26096fa7711154f7",
+    "src/data/pokemon/egg_moves.h": "dbc39729ba62ae2b70c9dded2c32b18f55c9ea409a867c0720c30617008da758",
+    "graphics/pokemon/egg/normal.pal": "98df388e10e215121374d60a57a7f5af3c874db52c990ce297428aef10237c5d"
   },
   "status": "Imported tables; new runtime behaviour unverified against original C.",
   "counts": {
@@ -106,6 +108,7 @@
     "choice_list_menus": 7,
     "in_game_trades": 9,
     "fame_persons": 16,
-    "fame_sites": 118
+    "fame_sites": 118,
+    "egg_move_kinds": 165
   }
 }

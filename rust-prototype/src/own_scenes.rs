@@ -36,6 +36,11 @@ pub struct Hook {
     pub at_text: Option<String>,
     #[serde(default)]
     pub resume: Option<String>,
+    /// 0.23.0: the hook is at the script's start and the script begins with `lock` (not a `msgbox`): its first `skip` bytes (the commands up to
+    /// `resume`, whole ones) are left for the own script `to` to do again; it goes on at `resume`, `skip` bytes in. `goto` is five bytes, so
+    /// `skip` is five or more and ends on a command's end.
+    #[serde(default)]
+    pub skip: Option<usize>,
 }
 /// THE RESERVED RANGE, the one place it is written (own scenes and every later piece that needs a flag or a variable of the
 /// game's own take from here; a test fails a number outside it or taken twice).
@@ -49,9 +54,11 @@ pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// 0.17.0: 0x0BB to 0x0BE, 0x0C0 and 0x0C1 (0x0BF is a number FireRed's scripts happen to hold; the six Mega Stones given by people of the Fuchsia stretch, mega_stones in own-scenes.json).
 /// 0.19.0: 0x0C4 (the second fossil, given by the man in Mt. Moon after the League; the scan finds nothing on it).
 /// 0.25.0: 0x0C5 (MELTAN, given by the SILPH CO. PRESIDENT after the Hall of Fame; the scan test must find nothing on it).
-/// 0.24.0: 0x0C6, 0x0C7 and 0x0C9 to 0x0CF (the nine legends of the later games, gone for good once caught or beaten; the scan of FireRed's scripts finds a false hit on
+/// 0.24.0: 0x0D0 and 0x0D1 (MEWTWO's two stones, given by BLUE in Cerulean Cave); 0x0C6, 0x0C7 and 0x0C9 to 0x0CF (the nine legends of the later games, gone for good once caught or beaten; the scan of FireRed's scripts finds a false hit on
 /// 0x0C8, which is left).
-pub const EXTRA_FLAGS: [u16; 28] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C4, 0x0C5, 0x0C6, 0x0C7, 0x0C9, 0x0CA, 0x0CB, 0x0CC, 0x0CD, 0x0CE, 0x0CF];
+/// 0.23.0 (SV-12 to SV-14): 0x0E0 to 0x0E5, the three starters CELIO gave, the two fossils taken in Ruin Valley and the event tickets (0x0C2 to 0x0DF are left
+/// for the work of the other branches; the scan finds a false hit on 0x0C8, 0x0D3, 0x0DC and 0x0DE).
+pub const EXTRA_FLAGS: [u16; 36] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C4, 0x0C5, 0x0C6, 0x0C7, 0x0C9, 0x0CA, 0x0CB, 0x0CC, 0x0CD, 0x0CE, 0x0CF, 0x0D0, 0x0D1, 0x0E0, 0x0E1, 0x0E2, 0x0E3, 0x0E4, 0x0E5];
 /// Whether a number is one of the game's own flags' places (the range or the list beside it).
 pub fn is_reserved_flag(n: u16) -> bool {
     FLAGS.contains(&n) || EXTRA_FLAGS.contains(&n)
@@ -63,7 +70,12 @@ pub const VARIABLES: std::ops::RangeInclusive<u16> = 0x40BD..=0x40C6;
 /// VAR_GAME_MEGA_GIFT_STEP: how many of the Celadon Hideout's five gifts (the KEY STONE, then VENUSAURITE, CHARIZARDITE X, CHARIZARDITE Y and
 /// BLASTOISINITE) are in the bag, 0 to 5: a bag with no room for the next stops the giving there and the talk goes on from that gift.
 /// 0.21.0: VAR_GAME_LANCE_LAST_MEGA: the form LANCE had in the player's last battle with him, 1 to 3 (0: none yet; league::lance_draw);
-pub const TAKEN_VARIABLES: [(&str, u16); 2] = [("VAR_GAME_MEGA_GIFT_STEP", 0x40BD), ("VAR_GAME_LANCE_LAST_MEGA", 0x40BE)];
+/// 0.23.0: VAR_GAME_MODERN_WORLD, 1 where the preset has what FireRed does not (`Rules::beyond_kanto`), written by the runner at every run so that an own
+/// script can tell the two worlds apart; VAR_GAME_CELIO_MARK, how many kinds the player owned when CELIO gave the last starter (the next comes 20 more later);
+/// VAR_GAME_CELIO_GIFTS, how many of his three starters he has given, 0 to 3.
+pub const TAKEN_VARIABLES: [(&str, u16); 5] = [("VAR_GAME_MEGA_GIFT_STEP", 0x40BD), ("VAR_GAME_LANCE_LAST_MEGA", 0x40BE), ("VAR_GAME_MODERN_WORLD", VAR_GAME_MODERN_WORLD), ("VAR_GAME_CELIO_MARK", 0x40C4), ("VAR_GAME_CELIO_GIFTS", 0x40C5)];
+/// VAR_GAME_MODERN_WORLD's number (the runner writes it: field.rs `Vm::run`).
+pub const VAR_GAME_MODERN_WORLD: u16 = 0x40C3;
 /// The numbers of FLAGS no row of game-flags.json has.
 pub fn free_flags() -> Vec<u16> {
     FLAGS.chain(EXTRA_FLAGS).filter(|n| !crate::game_flags::all().iter().any(|f| f.id() == *n)).collect()
@@ -82,6 +94,9 @@ pub enum Access {
     Read,
     Own,
     Scratch,
+    /// 0.23.0: a variable of FireRed's own scripts that an own script may also write, listed on purpose in `names` (the Cinnabar lab's
+    /// REVIVE_STATE and WHICH_FOSSIL: the ROOT and CLAW FOSSILs ride on FireRed's own wait between the lab and the entrance).
+    Shared,
 }
 #[derive(Deserialize)]
 pub struct Name {
@@ -187,6 +202,8 @@ pub enum Cond {
     ExtraLegends { on: bool },
     /// The National POKeDEX is on (CELEBI's gate).
     NationalDex { on: bool },
+    /// What the preset adds beyond Kanto (`Rules::beyond_kanto`) is on or off: the fossils of Ruin Valley lie there only while it is on.
+    BeyondKanto { on: bool },
 }
 impl Cond {
     pub fn holds(&self, state: &State) -> bool {
@@ -198,6 +215,7 @@ impl Cond {
             Self::Caught { national, on } => state.pokedex.caught_national(national) == on,
             Self::ExtraLegends { on } => state.rules().extra_legends() == on,
             Self::NationalDex { on } => state.national_pokedex_enabled() == on,
+            Self::BeyondKanto { on } => state.rules().beyond_kanto() == on,
         }
     }
 }
@@ -245,6 +263,7 @@ pub fn conditions(p: &Person) -> Result<Vec<Cond>, String> {
             (None, None, Some("mega_evolution")) => Ok(Cond::MegaEvolution { on: w.set.ok_or("A rule condition says `set`")? }),
             (None, None, Some("national_dex")) => Ok(Cond::NationalDex { on: w.set.ok_or("A rule condition says `set`")? }),
             (None, None, Some("extra_legends")) => Ok(Cond::ExtraLegends { on: w.set.ok_or("A rule condition says `set`")? }),
+            (None, None, Some("beyond_kanto")) => Ok(Cond::BeyondKanto { on: w.set.ok_or("A rule condition says `set`")? }),
             (None, Some(var), None) => Ok(Cond::Var {
                 id: term16(var, &[Access::Read, Access::Own, Access::Scratch], "a condition's variable")?,
                 op: Cmp::of(w.op.as_deref().ok_or("A variable condition says `op`")?)?,
@@ -300,6 +319,18 @@ impl Asm<'_> {
     }
     fn word(&mut self, n: u32) {
         self.bytes.extend(n.to_le_bytes());
+    }
+    /// A special's number: its place in gSpecials, found from the names the archive's import table gives the table's addresses.
+    fn special_index(&self, name: &str) -> Result<u16, String> {
+        let table = *self.data.labels.get("gSpecials").ok_or("FireRed has no gSpecials")? as usize;
+        for i in 0..2048usize {
+            let Some(raw) = self.data.bytes.get(table + i * 4..table + i * 4 + 4) else { break };
+            let address = u32::from_le_bytes(raw.try_into().unwrap());
+            if self.data.imports.get(&address).is_some_and(|n| n == name) {
+                return Ok(i as u16);
+            }
+        }
+        Err(format!("FireRed has no special {name}"))
     }
     /// An address: an own label, else FireRed's.
     fn label(&self, name: &str) -> Result<u32, String> {
@@ -440,7 +471,7 @@ impl Asm<'_> {
             "setvar" | "addvar" | "subvar" => {
                 want(2)?;
                 self.op(cmd)?;
-                let (var, value) = (term16(args[0], &[Own, Scratch], "a variable a script writes")?, term16(args[1], &[Constant, Read, Own, Scratch], "a value")?);
+                let (var, value) = (term16(args[0], &[Own, Scratch, Shared], "a variable a script writes")?, term16(args[1], &[Constant, Read, Own, Scratch], "a value")?);
                 self.half(var);
                 self.half(value);
             }
@@ -553,7 +584,7 @@ impl Asm<'_> {
                 } else if term(args.get(1).copied().unwrap_or(""))?.1 == Constant {
                     want(3)?;
                     self.op("compare_var_to_value")?;
-                    let (var, value) = (term16(args[0], &[Read, Own, Scratch], "a variable")?, term16(args[1], &[Constant], "a value")?);
+                    let (var, value) = (term16(args[0], &[Read, Own, Scratch, Shared], "a variable")?, term16(args[1], &[Constant], "a value")?);
                     self.half(var);
                     self.half(value);
                 } else {
@@ -568,6 +599,37 @@ impl Asm<'_> {
                 self.bytes.push(condition);
                 let a = self.label(args[args.len() - 1])?;
                 self.word(a);
+            }
+            // asm/macros/event.inc special / specialvar: the number of the special in FireRed's table (gSpecials, data/specials.inc), and for specialvar
+            // the variable that is told the answer.
+            "special" | "specialvar" => {
+                let has_var = cmd == "specialvar";
+                want(if has_var { 2 } else { 1 })?;
+                let name = args[args.len() - 1];
+                let index = self.special_index(name)?;
+                self.op(cmd)?;
+                if has_var {
+                    let var = term16(args[0], &[Own, Scratch], "a variable a script writes")?;
+                    self.half(var);
+                }
+                self.half(index);
+            }
+            // checkitem item, count (answer in VAR_RESULT) and removeitem item, count: an item and a count, as checkitemspace.
+            "checkitem" | "removeitem" => {
+                if args.is_empty() || args.len() > 2 {
+                    return Err(format!("{cmd} takes an item and a count"));
+                }
+                self.op(cmd)?;
+                let (item, amount) = (term16(args[0], &[Constant], "an item")?, term16(args.get(1).copied().unwrap_or("1"), &[Constant], "a count")?);
+                self.half(item);
+                self.half(amount);
+            }
+            "bufferitemname" => {
+                want(2)?;
+                self.op(cmd)?;
+                let (buffer, item) = (term16(args[0], &[Constant], "a string buffer")?, term16(args[1], &[Constant, Scratch], "an item")?);
+                self.bytes.push(buffer as u8);
+                self.half(item);
             }
             _ => return Err(format!("{cmd}: not a command own scripts can use (see own_scenes.rs)")),
         }
@@ -655,12 +717,17 @@ pub fn merge_scripts(data: &mut Scripts) {
 /// `goto to`; nothing else of FireRed's bytes changes.
 fn apply_hooks(data: &mut Scripts) -> Result<(), String> {
     let handler = |name: &str| data.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some(name)).map(|i| i as u8).ok_or_else(|| format!("FireRed has no command {name}"));
-    let (goto, loadword) = (handler("goto")?, handler("loadword")?);
+    let (goto, loadword, lock) = (handler("goto")?, handler("loadword")?, handler("lock")?);
     for h in &file().hooks {
         let at = hook_site(data, h)?;
         let to = *data.labels.get(&h.to).ok_or_else(|| format!("hook: no label {}", h.to))?;
-        if at >= data.firered_len || data.bytes[at] != loadword {
-            return Err(format!("hook {}: not a FireRed script that begins with loadword", h.label));
+        // A hook with `skip` is at a script that begins with `lock`; every other is at a `msgbox` (which begins with loadword).
+        let first = if h.skip.is_some() { lock } else { loadword };
+        if at >= data.firered_len || data.bytes[at] != first {
+            return Err(format!("hook {}: not a FireRed script that begins with {}", h.label, if h.skip.is_some() { "lock" } else { "loadword" }));
+        }
+        if h.skip.is_some_and(|n| n < 5) {
+            return Err(format!("hook {}: a goto is five bytes", h.label));
         }
         data.bytes[at] = goto;
         data.bytes[at + 1..at + 5].copy_from_slice(&to.to_le_bytes());
@@ -689,7 +756,7 @@ fn name_resumes(data: &mut Scripts) -> Result<(), String> {
         if !resume.starts_with("OwnScene_") || data.labels.contains_key(resume) {
             return Err(format!("{resume}: an own label starts with OwnScene_ and is taken once"));
         }
-        let at = hook_site(data, h)? + 8;
+        let at = hook_site(data, h)? + h.skip.unwrap_or(8);
         data.labels.insert(resume.clone(), at as u32);
     }
     Ok(())
@@ -1643,5 +1710,144 @@ mod tests {
             assert_eq!((u16::from_le_bytes([b[4], b[5]]), u16::from_le_bytes([b[6], b[7]])), (x, y), "{label}");
             assert_eq!(b[8], ret, "{label}: it returns");
         }
+    }
+    // ---- 0.23.0 SV-12 to SV-14: Celio's gifts, the fossils and the tickets (Modern only) ----
+
+    /// Runs `label` from its start as the field does: the YES/NO questions are answered by `answers` in order (a missing one is NO), the
+    /// Pokedex count special is the field's own. The run stops quietly at a command of the original's later lines the runner lacks.
+    fn run_script(field: &Scripts, core: &CoreData, state: &mut State, label: &str, answers: &[bool]) -> Vec<u32> {
+        let (mut vm, mut shown, mut asked) = (Vm::start(field, label).unwrap(), Vec::new(), 0);
+        for _ in 0..2048 {
+            match vm.run(field, core, state, 64) {
+                Err(_) | Ok(Step::End) => break,
+                Ok(Step::Host(Host::Message(a))) => shown.push(a),
+                Ok(Step::Host(Host::Choice(crate::field::Request::YesNo { .. }))) => {
+                    state.events.var_set(0x800d, u16::from(answers.get(asked).copied().unwrap_or(false))).unwrap();
+                    asked += 1;
+                }
+                Ok(Step::Host(Host::Special { name, destination })) => {
+                    if name == "GetPokedexCount" {
+                        let (seen, caught) = (state.pokedex.count(false, false), state.pokedex.count(true, false));
+                        state.events.var_set(0x8005, seen).unwrap();
+                        state.events.var_set(0x8006, caught).unwrap();
+                    }
+                    if let Some(d) = destination {
+                        state.events.var_set(d, 0).unwrap();
+                    }
+                }
+                Ok(_) => {}
+            }
+        }
+        shown
+    }
+    fn own_kinds(state: &mut State, n: u16) {
+        for k in 1..=n {
+            state.pokedex.set_caught(k, 1).unwrap();
+        }
+    }
+    const CELIO_LINK: &str = "OneIsland_PokemonCenter_1F_EventScript_GiveCelioSapphire";
+    const CELIO_TALK: &str = "OneIsland_PokemonCenter_1F_EventScript_CelioGiveBillFact";
+    const LAB_SCIENTIST: &str = "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist";
+    const LAB_WHICH: u16 = 0x4069;
+    const LAB_STATE: u16 = 0x406A;
+
+    /// SV-12, SV-14 (Modern): at the link Celio offers one of TREECKO, TORCHIC and MUDKIP at level 5 and hands the MYSTIC and AURORA
+    /// TICKETs once; the next of the three comes when 20 more kinds are owned than at the last gift, on his later talk, the third
+    /// the same, and then no more. The own variables count the gifts and the kinds at the last one.
+    #[test]
+    fn celio_gives_one_at_the_link_and_the_next_each_twenty_kinds_later_under_modern() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        own_kinds(&mut state, 30);
+        let flag = |n: &str| term(n).unwrap().0 as u16;
+        let shown = run_script(&field, &core, &mut state, CELIO_LINK, &[true, false]);
+        assert!(shown.contains(&field.labels["OwnScene_Text_CelioFirstStarter"]) && shown.contains(&field.labels["OwnScene_Text_CelioTickets"]), "{shown:?}");
+        assert_eq!((state.party.len(), state.party[1].species, state.party[1].level), (2, core.ids["SPECIES_TREECKO"], 5));
+        assert_eq!((state.events.var_get(0x40C5).unwrap(), state.events.var_get(0x40C4).unwrap()), (1, 30), "one gift, the kinds at that gift");
+        assert!(state.events.flag_get(flag("FLAG_GAME_CELIO_TREECKO")));
+        assert!(has(&core, &state, "ITEM_MYSTIC_TICKET") && has(&core, &state, "ITEM_AURORA_TICKET") && state.events.flag_get(flag("FLAG_GAME_EVENT_TICKETS")));
+        // His later talk with 49 kinds: nothing; with 50 (20 more): the next, TORCHIC (TREECKO's flag is set), at level 5.
+        own_kinds(&mut state, 49);
+        run_script(&field, &core, &mut state, CELIO_TALK, &[true, false]);
+        assert_eq!((state.party.len(), state.events.var_get(0x40C5).unwrap()), (2, 1), "19 more kinds is not 20");
+        own_kinds(&mut state, 50);
+        let shown = run_script(&field, &core, &mut state, CELIO_TALK, &[true, false]);
+        assert!(shown.contains(&field.labels["OwnScene_Text_CelioMoreKinds"]), "{shown:?}");
+        assert_eq!((state.party.len(), state.party[2].species, state.party[2].level), (3, core.ids["SPECIES_TORCHIC"], 5));
+        assert_eq!((state.events.var_get(0x40C5).unwrap(), state.events.var_get(0x40C4).unwrap()), (2, 50));
+        // The third, MUDKIP, at 70; nothing at 100 after it; the tickets were given once.
+        own_kinds(&mut state, 70);
+        run_script(&field, &core, &mut state, CELIO_TALK, &[true, false]);
+        assert_eq!((state.party.len(), state.party[3].species, state.events.var_get(0x40C5).unwrap()), (4, core.ids["SPECIES_MUDKIP"], 3));
+        own_kinds(&mut state, 100);
+        run_script(&field, &core, &mut state, CELIO_TALK, &[true, false]);
+        assert_eq!((state.party.len(), state.events.var_get(0x40C5).unwrap()), (4, 3), "three gifts and no more");
+        assert_eq!(state.bag.pockets[1].iter().filter(|s| s.item == core.ids["ITEM_MYSTIC_TICKET"]).map(|s| s.quantity).sum::<u16>(), 1, "the tickets once");
+    }
+
+    /// A refused offer gives nothing and counts nothing: the offer comes again on his next talk.
+    #[test]
+    fn celio_asks_again_after_a_no() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        own_kinds(&mut state, 10);
+        run_script(&field, &core, &mut state, CELIO_LINK, &[]);
+        assert_eq!((state.party.len(), state.events.var_get(0x40C5).unwrap()), (1, 0), "three NOs, nothing given");
+        run_script(&field, &core, &mut state, CELIO_TALK, &[false, true, false]);
+        assert_eq!((state.party.len(), state.party[1].species, state.events.var_get(0x40C5).unwrap()), (2, core.ids["SPECIES_TORCHIC"], 1));
+    }
+
+    /// SV-13, SV-14: the two fossils lie in Ruin Valley only under Modern after the link, each taken once with its own flag; the lab
+    /// takes a ROOT or CLAW FOSSIL on FireRed's pattern and gives LILEEP or ANORITH at level 5 when it is revived.
+    #[test]
+    fn the_fossils_of_ruin_valley_are_revived_at_the_lab_under_modern() {
+        let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
+        let mut world = world();
+        let link = term("FLAG_SYS_CAN_LINK_WITH_RS").unwrap().0 as u16;
+        for (id, item, flag, which, species) in [("RUIN_VALLEY_ROOT_FOSSIL", "ITEM_ROOT_FOSSIL", "FLAG_GAME_FOSSIL_ROOT", 4, "SPECIES_LILEEP"), ("RUIN_VALLEY_CLAW_FOSSIL", "ITEM_CLAW_FOSSIL", "FLAG_GAME_FOSSIL_CLAW", 5, "SPECIES_ANORITH")] {
+            let p = person(id);
+            let mut state = game(&core, Rules::modern(), &[], 0, 1);
+            assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "{id}: not there before the link");
+            state.events.flag_set(link);
+            talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).unwrap_or_else(|| panic!("{id}: there after the link"));
+            assert!(has(&core, &state, item) && state.events.flag_get(term(flag).unwrap().0 as u16), "{id}: taken");
+            assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "{id}: once");
+            // At the lab: the fossil is handed over (YES), the lab is waiting, then revived (state 2) the kind comes at level 5.
+            run_script(&field, &core, &mut state, LAB_SCIENTIST, &[true]);
+            assert!(!has(&core, &state, item), "{id}: handed over");
+            assert_eq!((state.events.var_get(LAB_STATE).unwrap(), state.events.var_get(LAB_WHICH).unwrap()), (1, which));
+            state.events.var_set(LAB_STATE, 2).unwrap();
+            run_script(&field, &core, &mut state, LAB_SCIENTIST, &[false]);
+            assert_eq!((state.party.len(), state.party[1].species, state.party[1].level), (2, core.ids[species], 5), "{id}");
+            assert_eq!(state.events.var_get(LAB_WHICH).unwrap(), 0, "{id}: the lab is free again");
+        }
+    }
+
+    /// None of it appears under FireRed original: no gift, no tickets and no flag from Celio, no fossil lying in Ruin Valley even
+    /// after the link, and a ROOT FOSSIL in the bag is not taken by the lab.
+    #[test]
+    fn none_of_celios_gifts_the_tickets_or_the_fossils_appear_under_firered_original() {
+        let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
+        let mut world = world();
+        let mut state = game(&core, Rules::firered(), &[], 0, 1);
+        own_kinds(&mut state, 100);
+        run_script(&field, &core, &mut state, CELIO_LINK, &[true, true, true, true]);
+        run_script(&field, &core, &mut state, CELIO_TALK, &[true, true, true, true]);
+        assert_eq!((state.party.len(), state.events.var_get(0x40C5).unwrap(), state.events.var_get(0x40C4).unwrap()), (1, 0, 0));
+        for item in ["ITEM_MYSTIC_TICKET", "ITEM_AURORA_TICKET"] {
+            assert!(!has(&core, &state, item), "{item}");
+        }
+        for n in ["FLAG_GAME_CELIO_TREECKO", "FLAG_GAME_CELIO_TORCHIC", "FLAG_GAME_CELIO_MUDKIP", "FLAG_GAME_EVENT_TICKETS"] {
+            assert!(!state.events.flag_get(term(n).unwrap().0 as u16), "{n}");
+        }
+        state.events.flag_set(term("FLAG_SYS_CAN_LINK_WITH_RS").unwrap().0 as u16);
+        for id in ["RUIN_VALLEY_ROOT_FOSSIL", "RUIN_VALLEY_CLAW_FOSSIL"] {
+            let p = person(id);
+            assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "{id}: not there under FireRed original");
+        }
+        let (fossil, State { bag, events, .. }) = (core.ids["ITEM_ROOT_FOSSIL"], &mut state);
+        assert!(bag.add(&core, events, fossil, 1));
+        run_script(&field, &core, &mut state, LAB_SCIENTIST, &[true, true]);
+        assert!(has(&core, &state, "ITEM_ROOT_FOSSIL") && state.events.var_get(LAB_STATE).unwrap() == 0, "the lab offers nothing of it");
     }
 }
