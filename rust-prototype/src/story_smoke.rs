@@ -774,8 +774,7 @@ pub(super) fn drive(
     sm.last_text = text.clone();
     if battle.active {
         for line in battle.battle.log.iter().skip(sm.battle_said) {
-            sm.said.push(line.replace('
-', " ").to_lowercase());
+            sm.said.push(line.replace('\n', " ").to_lowercase());
         }
         sm.battle_said = battle.battle.log.len();
     } else {

@@ -36,7 +36,7 @@ pub struct Row {
 /// rival in Silph Co.: PIDGEOT 37, a Pokemon of 38, 35, 35 (ALAKAZAM in each) and his first partner fully grown at 40 (BLASTOISE, VENUSAUR,
 /// CHARIZARD): MG-13d gives the stone to the highest level of the Mega kinds, so the partner holds it; the Charmander rival's is the X stone
 /// (the Y stone is BLAINE's, D-289).
-pub const TEAMS: [Row; 11] = [
+pub const TEAMS: [Row; 10] = [
     Row { trainer: 348, form: "kangaskhan_mega", needs_key_stone: false },
     Row { trainer: 349, form: "kangaskhan_mega", needs_key_stone: true },
     Row { trainer: 350, form: "kangaskhan_mega", needs_key_stone: true },
@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn a_team_with_no_mega_kind_has_its_closest_pokemon_replaced_and_never_grows() {
         let data = Data::source();
-        let expected: [(u16, usize, bool, &str, u8); 11] = [
+        let expected: [(u16, usize, bool, &str, u8); 10] = [
             (348, 2, false, "KANGASKHAN", 29),
             (349, 1, false, "KANGASKHAN", 35),
             (350, 4, true, "KANGASKHAN", 50),
