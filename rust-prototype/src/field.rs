@@ -289,7 +289,7 @@ pub fn mons_state_to_doubles(party: &[crate::core::Pokemon]) -> u16 {
 /// The game's own specials sit above FireRed's table of them: a special number from this one on is `OWN_SPECIALS[number - base]`
 /// (own scripts may use them, see own_scenes.rs; FireRed's own bytes never do).
 pub const OWN_SPECIAL_BASE: u16 = 0xF000;
-pub const OWN_SPECIALS: [&str; 2] = ["BedRestTarget", "RestAtBed"];
+pub const OWN_SPECIALS: [&str; 3] = ["BedRestTarget", "RestAtBed", "JohtoStarterOpen"];
 
 pub struct Vm {
     pub pc: Option<u32>,
@@ -1009,6 +1009,11 @@ impl Vm {
                             Some(crate::daynight::Rest::UntilNight) => 1,
                             Some(crate::daynight::Rest::UntilMorning) => 2,
                         })?;
+                        return Ok(None);
+                    }
+                    // PX-10: how many Johto starters OAK can give now (own_scenes::johto_starters_open).
+                    "JohtoStarterOpen" => {
+                        state.events.var_set(result, crate::own_scenes::johto_starters_open(state))?;
                         return Ok(None);
                     }
                     // The rest itself: the game's time moves to the next 20:00 or 07:00. Nothing else changes (no healing).

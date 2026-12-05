@@ -48,7 +48,21 @@ pub fn is_reserved_flag(n: u16) -> bool {
 /// archive). Taken: `TAKEN_VARIABLES` (none today), every other number of the range is free (`free_variables`).
 pub const VARIABLES: std::ops::RangeInclusive<u16> = 0x40BD..=0x40C6;
 /// The game's own variables taken, by name (a script may write these): a row is added here when a scene needs one.
-pub const TAKEN_VARIABLES: [(&str, u16); 0] = [];
+pub const TAKEN_VARIABLES: [(&str, u16); 3] = [
+    ("VAR_GAME_JOHTO_STARTER_CHIKORITA", 0x40BD),
+    ("VAR_GAME_JOHTO_STARTER_CYNDAQUIL", 0x40BE),
+    ("VAR_GAME_JOHTO_STARTER_TOTODILE", 0x40BF),
+];
+/// PX-10: how many of Oak's Johto starters he can give now. None before the National POKéDEX; one with it, and one more for every 20
+/// kinds owned beyond the 60 it asks for (the POKéDEX's own count of every kind caught, Johto's too), three at most, less the ones given.
+pub fn johto_starters_open(state: &State) -> u16 {
+    if !state.national_pokedex_enabled() {
+        return 0;
+    }
+    let allowed = (1 + state.pokedex.count(true, true).saturating_sub(60) / 20).min(3);
+    let given = TAKEN_VARIABLES.iter().filter(|(name, n)| name.starts_with("VAR_GAME_JOHTO_STARTER_") && state.events.var_get(*n) == Ok(1)).count() as u16;
+    allowed.saturating_sub(given)
+}
 /// The numbers of FLAGS no row of game-flags.json has.
 pub fn free_flags() -> Vec<u16> {
     FLAGS.chain(EXTRA_FLAGS).filter(|n| !crate::game_flags::all().iter().any(|f| f.id() == *n)).collect()
@@ -1095,5 +1109,90 @@ mod tests {
         let mut state = game(&core, Rules::modern(), &["FLAG_BADGE03_GET"], 1, 1);
         let shown = talk(&field, &core, &actor_data, &mut world, &mut state, "vermilion", &woman.script).unwrap();
         assert_eq!((shown, state.party.len()), (vec![field.labels["OwnScene_Text_VermilionWomanOwnKind"]], 1));
+    }
+
+    /// Talks to Professor OAK in his lab once the POKéDEX is National (FireRed's own ProfOak script, the lab's scene at 9) as the field
+    /// runs it: every offer answered `take`, every nickname question NO, the POKéDEX's specials as the field answers them. Returns the texts.
+    fn oak_talk(field: &Scripts, core: &CoreData, state: &mut State, take: bool) -> Vec<u32> {
+        let mut vm = Vm::start(field, "PalletTown_ProfessorOaksLab_EventScript_ProfOak").unwrap();
+        let (mut shown, nickname) = (Vec::new(), field.labels["Text_GiveNicknameToThisMon"]);
+        for _ in 0..4096 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return shown,
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Choice(crate::field::Request::YesNo { .. })) => {
+                    state.events.var_set(0x800d, u16::from(take && shown.last() != Some(&nickname))).unwrap();
+                }
+                Step::Host(Host::Special { name, destination }) => {
+                    let dest = destination.unwrap_or(0x800d);
+                    match name.as_str() {
+                        "GetPokedexCount" => {
+                            let national = state.events.var_get(0x8004).unwrap() != 0;
+                            let (seen, caught) = (state.pokedex.count(false, national), state.pokedex.count(true, national));
+                            state.events.var_set(0x8005, seen).unwrap();
+                            state.events.var_set(0x8006, caught).unwrap();
+                            state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap();
+                        }
+                        "IsNationalPokedexEnabled" => state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap(),
+                        _ => state.events.var_set(dest, 0).unwrap(),
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("OAK's script did not end");
+    }
+
+    /// PX-10 through the real path (OAK's lab, FireRed's rating talk with the way in hooked): nothing before the National POKéDEX; with it,
+    /// one Johto starter (CHIKORITA, level 5) when the player asks; another for every 20 kinds owned beyond 60; each once; the player may say
+    /// no and be asked again; the team full, the box.
+    #[test]
+    fn oak_gives_a_johto_starter_with_the_national_pokedex_and_one_more_for_every_twenty_kinds() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let (chikorita, cyndaquil, totodile) = (core.ids["SPECIES_CHIKORITA"], core.ids["SPECIES_CYNDAQUIL"], core.ids["SPECIES_TOTODILE"]);
+        let offer = |n: &str| field.labels[&format!("OwnScene_Text_OakJohto{n}")];
+        let mut state = State::new(&core, 42, 1234);
+        state.events.var_set(0x4055, 9).unwrap();
+        let catch = |state: &mut State, up_to: u16| (1..=up_to).for_each(|s| state.pokedex.set_caught(s, 1).unwrap());
+        catch(&mut state, 100);
+        // Kanto's POKéDEX only: nothing, however many kinds.
+        let shown = oak_talk(&field, &core, &mut state, true);
+        assert!(!shown.contains(&offer("Chikorita")) && state.party.is_empty(), "before the National POKéDEX");
+        state.enable_national_pokedex().unwrap();
+        // The player says no to all three: nothing is given, the last line is said, and he can be asked again.
+        let shown = oak_talk(&field, &core, &mut state, false);
+        assert!(shown.contains(&offer("Chikorita")) && shown.contains(&offer("Cyndaquil")) && shown.contains(&offer("Totodile")), "{shown:?}");
+        assert!(shown.contains(&field.labels["OwnScene_Text_OakJohtoDeclined"]) && state.party.is_empty());
+        // The first: one starter (100 kinds owned would allow three, so the count is the ceiling: ask for what is open).
+        let mut state = State::new(&core, 42, 1234);
+        state.events.var_set(0x4055, 9).unwrap();
+        state.enable_national_pokedex().unwrap();
+        catch(&mut state, 60);
+        assert_eq!(johto_starters_open(&state), 1);
+        let shown = oak_talk(&field, &core, &mut state, true);
+        assert!(shown.contains(&offer("Chikorita")) && shown.contains(&field.labels["OwnScene_Text_OakGaveChikorita"]), "{shown:?}");
+        assert_eq!((state.party.len(), state.party[0].species, state.party[0].level), (1, chikorita, 5));
+        assert!(state.pokedex.caught_national(152) && johto_starters_open(&state) == 0, "once, until 20 more kinds are owned");
+        let again = oak_talk(&field, &core, &mut state, true);
+        assert!(!again.contains(&offer("Cyndaquil")) && state.party.len() == 1, "{again:?}");
+        // 20 more: the second (CHIKORITA is not asked again), then 20 more: the third.
+        catch(&mut state, 80);
+        assert_eq!(johto_starters_open(&state), 1);
+        let shown = oak_talk(&field, &core, &mut state, true);
+        assert!(!shown.contains(&offer("Chikorita")) && shown.contains(&offer("Cyndaquil")), "{shown:?}");
+        assert_eq!(state.party.iter().map(|m| m.species).collect::<Vec<_>>(), [chikorita, cyndaquil]);
+        catch(&mut state, 100);
+        // A full team: the box, as every gift's.
+        while state.party.len() < 6 {
+            let mon = crate::core::Pokemon::create(&core, &mut state.rng, core.ids["SPECIES_RATTATA"], 5, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+            state.party.push(mon);
+        }
+        let shown = oak_talk(&field, &core, &mut state, true);
+        assert!(shown.contains(&offer("Totodile")) && shown.contains(&field.labels["Text_MonSentToBoxInSomeonesPC"]), "{shown:?}");
+        let boxed: Vec<_> = state.storage.boxes.iter().flatten().flatten().collect();
+        assert_eq!((state.party.len(), boxed.len(), boxed[0].clone().into_pokemon(&core).unwrap().species), (6, 1, totodile));
+        // All three given: nothing more, however many kinds.
+        catch(&mut state, 250);
+        assert_eq!(johto_starters_open(&state), 0);
     }
 }

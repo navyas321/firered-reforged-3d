@@ -28,6 +28,9 @@
     {"name": "VAR_0x8007", "number": "0x8007", "access": "scratch"},
     {"name": "VAR_0x8008", "number": "0x8008", "access": "scratch"},
     {"name": "VAR_0x8009", "number": "0x8009", "access": "scratch"},
+    {"name": "SPECIES_CHIKORITA", "number": "152", "access": "constant"},
+    {"name": "SPECIES_CYNDAQUIL", "number": "155", "access": "constant"},
+    {"name": "SPECIES_TOTODILE", "number": "158", "access": "constant"},
     {"name": "PARTY_SIZE", "number": "6", "access": "constant"}
   ],
   "people": [
@@ -641,6 +644,196 @@
         "release",
         "end"
       ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto",
+      "commands": [
+        "msgbox PokedexRating_Text_HowIsPokedexComingAlong",
+        "specialvar VAR_RESULT, JohtoStarterOpen",
+        "goto_if_eq VAR_RESULT, 0, OwnScene_Oak_Johto_Back",
+        "goto OwnScene_Oak_Johto_Try1"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_Back",
+      "commands": [
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_Try1",
+      "commands": [
+        "goto_if_eq VAR_GAME_JOHTO_STARTER_CHIKORITA, 1, OwnScene_Oak_Johto_Try2",
+        "msgbox OwnScene_Text_OakJohtoChikorita, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_Try2",
+        "givemon SPECIES_CHIKORITA, 5",
+        "goto_if_eq VAR_RESULT, 0, OwnScene_Oak_Johto_ChikoritaParty",
+        "goto_if_eq VAR_RESULT, 1, OwnScene_Oak_Johto_ChikoritaPC",
+        "goto_if_eq VAR_RESULT, 2, EventScript_NoMoreRoomForPokemon",
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_ChikoritaParty",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_OakGaveChikorita",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_CHIKORITA",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_ChikoritaSet",
+        "call EventScript_GetGiftMonPartySlot",
+        "call EventScript_ChangePokemonNickname",
+        "goto OwnScene_Oak_Johto_ChikoritaSet"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_ChikoritaPC",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_OakGaveChikorita",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_CHIKORITA",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_ChikoritaToPC",
+        "call EventScript_NameReceivedBoxMon",
+        "goto OwnScene_Oak_Johto_ChikoritaToPC"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_ChikoritaToPC",
+      "commands": [
+        "call EventScript_TransferredToPC",
+        "goto OwnScene_Oak_Johto_ChikoritaSet"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_ChikoritaSet",
+      "commands": [
+        "setvar VAR_GAME_JOHTO_STARTER_CHIKORITA, 1",
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_Try2",
+      "commands": [
+        "goto_if_eq VAR_GAME_JOHTO_STARTER_CYNDAQUIL, 1, OwnScene_Oak_Johto_Try3",
+        "msgbox OwnScene_Text_OakJohtoCyndaquil, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_Try3",
+        "givemon SPECIES_CYNDAQUIL, 5",
+        "goto_if_eq VAR_RESULT, 0, OwnScene_Oak_Johto_CyndaquilParty",
+        "goto_if_eq VAR_RESULT, 1, OwnScene_Oak_Johto_CyndaquilPC",
+        "goto_if_eq VAR_RESULT, 2, EventScript_NoMoreRoomForPokemon",
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_CyndaquilParty",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_OakGaveCyndaquil",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_CYNDAQUIL",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_CyndaquilSet",
+        "call EventScript_GetGiftMonPartySlot",
+        "call EventScript_ChangePokemonNickname",
+        "goto OwnScene_Oak_Johto_CyndaquilSet"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_CyndaquilPC",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_OakGaveCyndaquil",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_CYNDAQUIL",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_CyndaquilToPC",
+        "call EventScript_NameReceivedBoxMon",
+        "goto OwnScene_Oak_Johto_CyndaquilToPC"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_CyndaquilToPC",
+      "commands": [
+        "call EventScript_TransferredToPC",
+        "goto OwnScene_Oak_Johto_CyndaquilSet"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_CyndaquilSet",
+      "commands": [
+        "setvar VAR_GAME_JOHTO_STARTER_CYNDAQUIL, 1",
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_Try3",
+      "commands": [
+        "goto_if_eq VAR_GAME_JOHTO_STARTER_TOTODILE, 1, OwnScene_Oak_Johto_Back",
+        "msgbox OwnScene_Text_OakJohtoTotodile, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_Declined",
+        "givemon SPECIES_TOTODILE, 5",
+        "goto_if_eq VAR_RESULT, 0, OwnScene_Oak_Johto_TotodileParty",
+        "goto_if_eq VAR_RESULT, 1, OwnScene_Oak_Johto_TotodilePC",
+        "goto_if_eq VAR_RESULT, 2, EventScript_NoMoreRoomForPokemon",
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_TotodileParty",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_OakGaveTotodile",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_TOTODILE",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_TotodileSet",
+        "call EventScript_GetGiftMonPartySlot",
+        "call EventScript_ChangePokemonNickname",
+        "goto OwnScene_Oak_Johto_TotodileSet"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_TotodilePC",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_OakGaveTotodile",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_TOTODILE",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_TotodileToPC",
+        "call EventScript_NameReceivedBoxMon",
+        "goto OwnScene_Oak_Johto_TotodileToPC"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_TotodileToPC",
+      "commands": [
+        "call EventScript_TransferredToPC",
+        "goto OwnScene_Oak_Johto_TotodileSet"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_TotodileSet",
+      "commands": [
+        "setvar VAR_GAME_JOHTO_STARTER_TOTODILE, 1",
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_Declined",
+      "commands": [
+        "msgbox OwnScene_Text_OakJohtoDeclined",
+        "return"
+      ]
     }
   ],
   "texts": [
@@ -667,10 +860,18 @@
     {"label": "OwnScene_Text_AlolanTradeDone", "line": "Thanks again for the trade!\nTake good care of it."},
     {"label": "OwnScene_Text_AlolanTradeOffer", "line": "Will you trade a {STR_VAR_1} from Kanto\\nfor my {STR_VAR_2} from Alola?"},
     {"label": "OwnScene_Text_BillLinkingCord", "line": "BILL: One more thing, bud!\\nTake this LINKING CORD.\\pIt makes a POKéMON that evolves\\nby trade evolve without one.\\pUse it from your BAG on a\\nPOKéMON of that kind."},
-    {"label": "OwnScene_Text_ReceivedLinkingCord", "line": "{PLAYER} received the\\nLINKING CORD from BILL."}
+    {"label": "OwnScene_Text_ReceivedLinkingCord", "line": "{PLAYER} received the\\nLINKING CORD from BILL."},
+    {"label": "OwnScene_Text_OakJohtoChikorita", "line": "OAK: Your POKéDEX has grown.\\pI have a CHIKORITA for you.\\nWill you take it?"},
+    {"label": "OwnScene_Text_OakGaveChikorita", "line": "{PLAYER} obtained a CHIKORITA!"},
+    {"label": "OwnScene_Text_OakJohtoCyndaquil", "line": "OAK: Your POKéDEX has grown.\\pI have a CYNDAQUIL for you.\\nWill you take it?"},
+    {"label": "OwnScene_Text_OakGaveCyndaquil", "line": "{PLAYER} obtained a CYNDAQUIL!"},
+    {"label": "OwnScene_Text_OakJohtoTotodile", "line": "OAK: Your POKéDEX has grown.\\pI have a TOTODILE for you.\\nWill you take it?"},
+    {"label": "OwnScene_Text_OakGaveTotodile", "line": "{PLAYER} obtained a TOTODILE!"},
+    {"label": "OwnScene_Text_OakJohtoDeclined", "line": "OAK: I see. They will\\nwait for you."}
   ],
   "hooks": [
     {"label": "Route25_SeaCottage_EventScript_BillGoToSSAnne", "to": "OwnScene_Route25_Bill_AfterTicket"},
-    {"label": "Route25_SeaCottage_EventScript_BillGoLookAtPC", "to": "OwnScene_Route25_Bill_AtPC"}
+    {"label": "Route25_SeaCottage_EventScript_BillGoLookAtPC", "to": "OwnScene_Route25_Bill_AtPC"},
+    {"label": "PokedexRating_EventScript_NormalIntro", "to": "OwnScene_Oak_Johto"}
   ]
 }
