@@ -1365,7 +1365,15 @@ fn main() {
         .init_resource::<daynight_scene::Indoors>()
         .init_resource::<daynight_scene::LightDim>()
         .insert_resource(daynight_scene::HourPin::from_args(&args))
-        .add_systems(Update, (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine).chain().after(field_screen::update).after(exhibit::drive))
+        .add_systems(
+            Update,
+            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, letsgo_material::tint_skies)
+                .chain()
+                .after(field_screen::update)
+                .after(exhibit::drive)
+                .before(presentation::effects)
+                .before(letsgo_material::sky),
+        )
         .add_systems(Update, (exhibit::track, exhibit::drive, exhibit::see_through).chain().after(field_screen::update).before(presentation::animate))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))

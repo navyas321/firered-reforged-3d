@@ -422,7 +422,7 @@ pub(super) fn swap(
         if let Some((handle, kind)) = cache.get(&material.0.id()) {
             c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle.clone()), LgSeen));
             if *kind == KIND_SKY {
-                c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
             }
             if *kind == KIND_GAS {
                 gas_entity(&mut c, entity, shading.effects);
@@ -551,7 +551,7 @@ pub(super) fn swap(
         cache.insert(material.0.id(), (handle.clone(), kind));
         c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), LgSeen));
         if kind == KIND_SKY {
-            c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+            c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
         }
         if kind == KIND_GAS {
             gas_entity(&mut c, entity, shading.effects);
@@ -798,7 +798,11 @@ fn build_mips(data: &[u8], w: usize, h: usize) -> (Vec<u8>, u32) {
 
 /// What is drawn where the map has nothing: black round a room and a cave, the sky everywhere else.
 pub(super) fn outside(indoor: bool, cave: bool) -> Color {
-    if indoor || cave { Color::BLACK } else { super::FIELD_SKY }
+    outside_at(indoor, cave, super::FIELD_SKY)
+}
+/// The same with the sky of the hour (daynight_scene::DayLook::sky): the day's sky is FIELD_SKY itself.
+pub(super) fn outside_at(indoor: bool, cave: bool, sky: Color) -> Color {
+    if indoor || cave { Color::BLACK } else { sky }
 }
 #[cfg(test)]
 mod outside_tests {
@@ -813,6 +817,47 @@ mod outside_tests {
 #[derive(Component)]
 pub(super) struct FieldSky;
 
+/// A mesh drawn with the sky dome's material (the field's dome and the far battle stage's): tinted by the hour (`tint_skies`).
+#[derive(Component)]
+pub(super) struct SkyPart;
+
+/// What the dome's material was last given, in 64ths, so that it is written again only when the hour has moved it a step (S-12: a
+/// changed material asset is prepared again by the renderer; the dome is one material, written a few times a minute at most).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct DomeWritten {
+    tint: [i32; 3],
+    brightness: i32,
+}
+
+/// The dome follows the hour (TD-7, TD-8): its material is the unlit cloud picture times its base colour times `light_ref`. The base
+/// colour gets the hour's tint and `light_ref` the one brightness number the lights are set by (the models are lit by the same
+/// number), so the sky and the models dim together. Both are the material's own values times the hour's, so at noon (a white tint and
+/// a brightness of 1) the dome is exactly as it was.
+pub(super) fn tint_skies(
+    look: Res<super::daynight_scene::DayLook>,
+    parts: Query<&MeshMaterial3d<FieldMaterial>, With<SkyPart>>,
+    added: Query<(), Added<SkyPart>>,
+    mut field: ResMut<Assets<FieldMaterial>>,
+    mut written: Local<Option<DomeWritten>>,
+    mut originals: Local<HashMap<AssetId<FieldMaterial>, (LinearRgba, f32)>>,
+) {
+    let q = |x: f32| (x.clamp(0., 1.) * 64.).round() as i32;
+    let t = look.0.dome_tint;
+    let now = DomeWritten { tint: [q(t[0]), q(t[1]), q(t[2])], brightness: q(look.0.brightness) };
+    if *written == Some(now) && added.is_empty() {
+        return;
+    }
+    *written = Some(now);
+    let tint = Color::srgb(now.tint[0] as f32 / 64., now.tint[1] as f32 / 64., now.tint[2] as f32 / 64.).to_linear();
+    let brightness = now.brightness as f32 / 64.;
+    for handle in &parts {
+        let Some(material) = field.get_mut(&handle.0) else { continue };
+        let (base, light_ref) = *originals.entry(handle.0.id()).or_insert_with(|| (material.base.base_color.to_linear(), material.extension.p.light_ref));
+        material.base.base_color = Color::LinearRgba(LinearRgba { red: base.red * tint.red, green: base.green * tint.green, blue: base.blue * tint.blue, alpha: base.alpha });
+        material.extension.p.light_ref = light_ref * brightness;
+    }
+}
+
 pub(super) fn sky(
     mut c: Commands,
     p: Res<Preferences>,
@@ -825,6 +870,7 @@ pub(super) fn sky(
     shots: Res<super::world_shots::WorldShots>,
     scenery: Res<super::models::Scenery>,
     mut clear: ResMut<ClearColor>,
+    look: Res<super::daynight_scene::DayLook>,
 ) {
     // What is outside the map, decided here only, every frame: no sky in a room (RC-14, every indoor map, built or not) nor in
     // a cave (SF-10): black, and the dome is hidden.
@@ -834,7 +880,7 @@ pub(super) fn sky(
     let indoor = map.indoor || map.map_type == "MAP_TYPE_UNDERGROUND";
     if !shots.probe() {
         // A battle has its own stage and sky.
-        let want = outside(indoor && !battle.active, cave);
+        let want = outside_at(indoor && !battle.active, cave, look.sky());
         if clear.0 != want {
             clear.0 = want;
         }
