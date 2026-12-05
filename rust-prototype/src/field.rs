@@ -2468,9 +2468,8 @@ mod tests {
     /// the item is in the BAG, its flag is set, FireRed's lines are said ("found one", or the TM's with its move, then
     /// "put ... in the ... POCKET") and a ball is gone. Zero that cannot. Apart, counted: the story's own balls (a
     /// starter, an ELECTRODE, the SILPH SCOPE: their scenes' scripts), the hidden items underfoot (the ITEMFINDER's) and
-    /// the GAME CORNER's coins (the COIN CASE's). All 87 balls and 93 hidden items are one of these.
+    /// the GAME CORNER's coins (the COIN CASE's). Every ball and hidden item of the maps is one of these.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: ball and hidden item counts follow the new maps"]
     fn every_item_ball_and_hidden_item_can_be_picked_up() {
         let (field, core, actor_data) = (Data::source(), CoreData::source(), crate::actors::Data::source());
         let (found, found_n, tm, put) = (
@@ -2536,8 +2535,10 @@ mod tests {
         }
         assert_eq!(cannot, Vec::<String>::new(), "every one can be picked up");
         assert!(tms > 0, "a TM ball says its move");
-        assert_eq!((balls, story_balls), (152, 10), "the 162 balls");
-        assert_eq!((hidden, underfoot, coins), (154, 6, 12), "the 171 hidden items");
+        // The counts of the maps the game has: FireRed's map.json files hold 178 balls (168 with an `_EventScript_Item` script, 10 of the story),
+        // all of them here; the two more story balls are the game's own scenes' (own-scenes.json). Hidden: 164 to find, 6 underfoot, 12 coin spots.
+        assert_eq!((balls, story_balls), (168, 12), "the 180 balls");
+        assert_eq!((hidden, underfoot, coins), (164, 6, 12), "the 182 hidden items");
     }
 
     /// The Game Corner's coin spots (the 12 hidden items whose item is ITEM_NONE), each through FireRed's own script
@@ -3099,7 +3100,10 @@ mod tests {
                     asked = Some((tutor, vm.strings[1].clone()));
                     if let Some(slot) = taught {
                         let mv = core.tutor_move(usize::from(tutor)).unwrap();
-                        crate::learn::give_move(core, &mut state.party[slot], mv).unwrap();
+                        // A full set forgets its first move, as the player's answer on the lesson screen does (a level 50 starter knows four).
+                        if crate::learn::give_move(core, &mut state.party[slot], mv).unwrap().is_none() {
+                            crate::learn::give_move_replacing_first(core, &mut state.party[slot], mv).unwrap();
+                        }
                         state.events.var_set(0x800d, 1).unwrap();
                     } else {
                         state.events.var_set(0x800d, 0).unwrap();
@@ -3125,7 +3129,6 @@ mod tests {
     /// lesson: the lead is not VENUSAUR, CHARIZARD or BLASTOISE); a VENUSAUR at 254 is refused; a VENUSAUR at 255 is offered FRENZY PLANT (tutor 15) and,
     /// taught, sets FLAG_TUTOR_FRENZY_PLANT; after it the same VENUSAUR is refused (once each) and a VENUSAUR that is not the lead is not looked at.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the tutor flag or move is not found after its script"]
     fn the_cape_brink_tutor_of_firered_original_refuses_a_sceptile() {
         let field = Data::source();
         let core = crate::core::Data::source();
@@ -3160,7 +3163,6 @@ mod tests {
     /// Pokemon; here the lesson is played into the slot the player chose). The three flags and the last (FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK) come as
     /// FireRed sets them: each move's flag at its lesson, the last when the third is taught.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the tutor flag or move is not found after its script"]
     fn the_cape_brink_tutor_of_modern_teaches_a_sceptile_frenzy_plant_once() {
         let field = Data::source();
         let core = crate::core::Data::source();

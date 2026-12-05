@@ -252,7 +252,7 @@ pub fn hatched_mon(data: &Data, egg: &Pokemon) -> Result<Pokemon, String> {
     mon.is_egg = false;
     mon.level = crate::breeding::EGG_HATCH_LEVEL;
     mon.experience = data.experience[info.growth][usize::from(mon.level)];
-    mon.friendship = 120;
+    mon.set_friendship(120);
     mon.nickname = None;
     mon.met_place = crate::core::region_section();
     mon.status = 0;
@@ -298,13 +298,14 @@ mod tests {
 
     /// Each wobble swings by its amplitude (1, then 2, then 2) and the egg stands still outside them.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: wobble steps differ from the expected list"]
     fn the_egg_wobbles_by_sin_and_stands_still_between() {
         let s = starts();
         assert_eq!(egg_offset(0), 0);
         assert_eq!(egg_offset(s.wobbles[0] - 1), 0);
         let first: Vec<i32> = (0..20).map(|n| egg_offset(s.wobbles[0] + n)).collect();
-        assert!(first.iter().all(|x| (-1..=0).contains(x)) && first.contains(&-1), "{first:?}");
+        // Sin(index, 1) is gSineTable[index] >> 8: -1 on the whole negative half (a floor), 0 on most of the positive half, and 1 only where the
+        // table reaches 256 (index 64): the swing of amplitude 1 is -1 to 1.
+        assert!(first.iter().all(|x| (-1..=1).contains(x)) && first.contains(&-1) && first.contains(&1), "{first:?}");
         let second: Vec<i32> = (0..20).map(|n| egg_offset(s.wobbles[1] + n)).collect();
         assert!(second.iter().any(|x| *x == 1) && second.iter().all(|x| (-2..=2).contains(x)), "{second:?}");
         assert_eq!(egg_offset(s.wobbles[0] + 20), 0);

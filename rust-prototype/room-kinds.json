@@ -33,6 +33,10 @@
    "first": 640,
    "count": 184
   },
+  "secondary/hall_of_fame": {
+   "first": 640,
+   "count": 118
+  },
   "secondary/lab": {
    "first": 640,
    "count": 175
@@ -52,6 +56,10 @@
   "secondary/pokemon_center": {
    "first": 640,
    "count": 255
+  },
+  "secondary/pokemon_league": {
+   "first": 640,
+   "count": 384
   },
   "secondary/pokemon_tower": {
    "first": 640,
@@ -624,6 +632,12 @@
     "pillar"
    ]
   },
+  "pole": {
+   "class": "piece",
+   "letsgo": [
+    "pole"
+   ]
+  },
   "electric barrier": {
    "class": "piece",
    "letsgo": [],
@@ -1164,8 +1178,8 @@
    "ids": [
     "249"
    ],
-   "kind": "unclear",
-   "note": "grey box with a small screen: a machine or radio"
+   "kind": "pole",
+   "note": "0.17.1: grey box with a small screen: a machine or radio"
   },
   {
    "tileset": "primary/building",
@@ -3652,6 +3666,156 @@
    "note": "Day Care counter"
   },
   {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "283",
+    "284",
+    "285",
+    "286",
+    "287",
+    "290",
+    "2d4",
+    "2d5",
+    "2d9",
+    "2da",
+    "2f4",
+    "2f5",
+    "2f9",
+    "2fa",
+    "330",
+    "331",
+    "332",
+    "338",
+    "339",
+    "33a",
+    "333",
+    "334",
+    "335",
+    "33b",
+    "33c",
+    "33d",
+    "336",
+    "33e",
+    "340",
+    "348",
+    "29a",
+    "29b",
+    "29c",
+    "2a2",
+    "2a3",
+    "2a4",
+    "380",
+    "388",
+    "393",
+    "390",
+    "381",
+    "382",
+    "38a",
+    "392",
+    "394",
+    "383",
+    "38b",
+    "384",
+    "38c",
+    "389",
+    "391"
+   ],
+   "kind": "wall",
+   "note": "Elite Four room walls and panels"
+  },
+  {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "28a",
+    "28b",
+    "28c",
+    "292",
+    "293",
+    "294"
+   ],
+   "kind": "doorway",
+   "note": "3x2 locked door with an emblem"
+  },
+  {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "3e8",
+    "3e9",
+    "3f0",
+    "296",
+    "3f1"
+   ],
+   "kind": "doorway",
+   "note": "3x2 open door (296 walkable)"
+  },
+  {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "343",
+    "344",
+    "349",
+    "34a",
+    "34d"
+   ],
+   "kind": "statue",
+   "note": "ice blocks (Lorelei's room)"
+  },
+  {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "34b",
+    "35b",
+    "359",
+    "352",
+    "353"
+   ],
+   "kind": "rock",
+   "note": "boulders (Bruno's room)"
+  },
+  {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "354",
+    "355",
+    "356",
+    "362",
+    "363"
+   ],
+   "kind": "statue",
+   "note": "purple pillars and urns (Agatha's room)"
+  },
+  {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "34f",
+    "372",
+    "357",
+    "373",
+    "370",
+    "371",
+    "378",
+    "379"
+   ],
+   "kind": "statue",
+   "note": "horned dragon statues (Lance's room)"
+  },
+  {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "3c7"
+   ],
+   "kind": "pillar",
+   "note": "0.17.1: white ring on black: a light or a hole"
+  },
+  {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "3cd"
+   ],
+   "kind": "exit mat",
+   "note": "yellow way-out strip to the Hall of Fame (walkable)"
+  },
+  {
    "tileset": "secondary/pokemon_tower",
    "ids": [
     "281"
@@ -3788,6 +3952,123 @@
    ],
    "kind": "statue",
    "note": "grey shrine statue"
+  },
+  {
+   "tileset": "secondary/hall_of_fame",
+   "ids": [
+    "281",
+    "282",
+    "283",
+    "284",
+    "285",
+    "286",
+    "287",
+    "289",
+    "28a",
+    "28b",
+    "28c",
+    "28d",
+    "28e",
+    "28f",
+    "288",
+    "2c9",
+    "2d1",
+    "2cc",
+    "2d4"
+   ],
+   "kind": "wall",
+   "note": "walls (Hall of Fame, Union Room)"
+  },
+  {
+   "tileset": "secondary/hall_of_fame",
+   "ids": [
+    "298",
+    "299",
+    "29a",
+    "2a0",
+    "2a1",
+    "2a2"
+   ],
+   "kind": "record machine",
+   "note": "the Hall of Fame recording machine on its dais"
+  },
+  {
+   "tileset": "secondary/hall_of_fame",
+   "ids": [
+    "290",
+    "291",
+    "292",
+    "293",
+    "294",
+    "295",
+    "296",
+    "297",
+    "2a8",
+    "2a9",
+    "2aa",
+    "2b1",
+    "2a3",
+    "2a5",
+    "2a6",
+    "2a7",
+    "2a4",
+    "2b2",
+    "2b3",
+    "2ad",
+    "2ae",
+    "2af",
+    "2ab",
+    "2ac",
+    "2b0",
+    "2b8",
+    "2b9",
+    "2ba",
+    "2bb",
+    "2c0",
+    "2c1",
+    "2c2",
+    "2c3",
+    "2c4",
+    "2c5",
+    "2bc",
+    "2bd",
+    "2be"
+   ],
+   "kind": "floor",
+   "note": "walkable patterned floor with a behaviour (MB_ICE)"
+  },
+  {
+   "tileset": "secondary/hall_of_fame",
+   "ids": [
+    "2b4",
+    "2b5",
+    "2b6"
+   ],
+   "kind": "floor",
+   "note": "walkable floor with a lamp pillar drawn on it"
+  },
+  {
+   "tileset": "secondary/hall_of_fame",
+   "ids": [
+    "2c8",
+    "2ca",
+    "2cb",
+    "2bf",
+    "2d0",
+    "2d2",
+    "2d3",
+    "2c7"
+   ],
+   "kind": "counter",
+   "note": "Union Room desk with a terminal"
+  },
+  {
+   "tileset": "secondary/hall_of_fame",
+   "ids": [
+    "2ee"
+   ],
+   "kind": "exit mat",
+   "note": "glowing way-out pad (Union Room)"
   },
   {
    "tileset": "secondary/cerulean_gym",
@@ -4409,6 +4690,27 @@
    ],
    "kind": "seat",
    "note": "blue seat beside the table (Red's house 1F); walkable: a flat cushion (RC-15a)"
+  },
+  {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "29d",
+    "29e",
+    "29f",
+    "2a5",
+    "2a6",
+    "2a7"
+   ],
+   "kind": "wall",
+   "note": "0.17.1: the way in, shut behind the player (setmetatile)"
+  },
+  {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "28e"
+   ],
+   "kind": "doorway",
+   "note": "0.17.1: the top of the opened door (setmetatile)"
   },
   {
    "tileset": "secondary/pokemon_tower",

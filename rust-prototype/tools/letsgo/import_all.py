@@ -69,7 +69,7 @@ def run(script, *args):
     long it took (its log)."""
     print('==', script, *args, flush=True)
     began = time.time()
-    subprocess.run([sys.executable, os.path.join(HERE, script), *args], cwd=ROOT, check=True)
+    subprocess.run([sys.executable, '-u', os.path.join(HERE, script), *args], cwd=ROOT, check=True)
     print('==', script, 'took', round(time.time() - began), 's', flush=True)
 
 

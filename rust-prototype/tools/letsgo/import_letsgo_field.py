@@ -86,6 +86,13 @@ MAPS = {
     'safari_zone_east': dict(north=True),
     'safari_zone_north': dict(north=True),
     'safari_zone_west': dict(north=True),
+    # S8 (0.17.1, the look of stretch 8): Route 23 and the Indigo Plateau's outside take V-1's rules (`north`); Victory Road's three floors are
+    # caves like Rock Tunnel's (walls, no ground, no sky; SF-10). Their rows were placed by register_areas.py beside the shipped ones.
+    'route23': dict(north=True),
+    'indigo_plateau': dict(north=True),
+    'victory_road_1f': dict(),
+    'victory_road_2f': dict(),
+    'victory_road_3f': dict(),
     'viridian': dict(),
     'pewter': dict(),
     'viridian_forest': dict(),
@@ -1722,12 +1729,13 @@ V1_MAPS = ('route5', 'vermilion', 'route6', 'route11')   # made by V-1 (recipe 2
 S45_MAPS = ('route9', 'route10', 'lavender', 'route8', 'route7', 'celadon', 'route16', 'route17', 'route18', 'fuchsia', 'route15', 'route14', 'route13', 'route12',
             'rock_tunnel_1f', 'rock_tunnel_b1f',
             'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'safari_zone_west')   # made by S45 (0.18.0)
+S8_MAPS = ('route23', 'indigo_plateau', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f')   # made by S8 (0.17.1)
 
 
 def map_generation(mid):
-    """0 for the maps made before V-1, 1 for V-1's, 2 for stretches 4 and 5's: a map's building stand-ins (candidates) come from its own models
+    """0 for the maps made before V-1, 1 for V-1's, 2 for stretches 4 and 5's, 3 for stretch 8's: a map's building stand-ins (candidates) come from its own models
     and from older generations only, so a file made earlier never changes when a later piece is added."""
-    return 1 if mid in V1_MAPS else 2 if mid in S45_MAPS else 0
+    return 1 if mid in V1_MAPS else 2 if mid in S45_MAPS else 3 if mid in S8_MAPS else 0
 
 
 SHIPS = {
@@ -1798,6 +1806,18 @@ def make_ship(mid, rows, models, out, work):
 HARBOURS = {'ssanne_exterior': dict(like='vermilion', shift=(9.0, -29.0))}
 
 
+def _sea_level(path, mid):
+    # The harbour sea's flat plane (its highest flat VEC3 accessor), scaled. A sea model with no flat plane is said plainly and the
+    # dock is made without sea quads (None), never a crash that stops the whole field import.
+    with open(path, 'rb') as fh:
+        data = fh.read()
+    doc = json.loads(data[20:20 + int.from_bytes(data[12:16], 'little')])
+    flat = [a['min'][1] for a in doc['accessors'] if a.get('type') == 'VEC3' and a.get('min') and a['min'][1] == a['max'][1]]
+    if not flat:
+        print('%s: the sea model %s has no flat plane, so no sea is drawn under bare pier cells (left to the game own ground)' % (mid, os.path.basename(path)), flush=True)
+        return None
+    return max(flat) * SCALE
+
 def make_exterior(mid, models, out):
     spec = HARBOURS[mid]
     base = plan()[spec['like']][0]['root']
@@ -1813,7 +1833,7 @@ def make_exterior(mid, models, out):
     pier = models.get(SHIPS[mid]['pier'][0], SHIPS[mid]['pier'][1], root)
     res, grid, holes = terrain.heightmap(pier['m'], root, w, h, holes=True)
     # The sea's surface (the harbour sea's flat plane), so the game draws sea, not a hole, on a water cell the pier's ground leaves bare.
-    sea_y = max(a['min'][1] for a in json.loads(open(os.path.join(out, '%s_sea.glb' % mid), 'rb').read()[20:20 + int.from_bytes(open(os.path.join(out, '%s_sea.glb' % mid), 'rb').read()[12:16], 'little')])['accessors'] if a.get('type') == 'VEC3' and a.get('min') and a['min'][1] == a['max'][1]) * SCALE
+    sea_y = _sea_level(os.path.join(out, '%s_sea.glb' % mid), mid)
     heights = dict(res=res, width=w, height=h, grid=grid, water=sea_y, trees=[], ponds=[], ramps=[], cover=[[1.0] * w for _ in range(h)],
                    holes=[''.join('1' if v else '0' for v in r) for r in holes])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
@@ -1849,22 +1869,28 @@ def main(romfs, out, work, only=None, log=print):
         # they were; then the new maps are made here and added to the same scenery.json.
         import subprocess
         os.environ['FR3D_LETSGO_WORK'] = work        # one work folder: area02's pictures are exported once for both importers
-        released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
-        subprocess.run([sys.executable, '-I', released, romfs, out], check=True)
+        # Setup shows a player the import moving and counts each "field: <area> (n of N)" line as progress (a long run
+        # is never taken for a stuck one): one line as each area begins, N the areas made here.
         only = [m for m, v in MAPS.items() if not v.get('released')]
+        order = [m for m in plan() if m in only] + [m for m in HARBOURS if m in only]
+        print(f'field: the released areas (0 of {len(order)})', flush=True)
+        released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
+        subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. A part made alone is what a whole run makes (a map is levelled to the maps made before it, read back from
         # `out`; one made later is not yet there either way), so the files are the same ones.
-        order = [m for m in plan() if m in only] + [m for m in HARBOURS if m in only]
         cut = order.index('route25') + 1 if 'route25' in order else len(order)
         # S45: the maps after V-1's in parts of four (a part's memory grows with each map it makes).
         rest = order[cut:]
         v1 = [m for m in rest if m in V1_MAPS]
         later = [m for m in rest if m not in V1_MAPS]
+        done = 0
         for part in [order[:cut], v1] + [later[i:i + 4] for i in range(0, len(later), 4)]:
             if part:
-                subprocess.run([sys.executable, '-I', os.path.abspath(__file__), romfs, out] + part, check=True,
-                               env=dict(os.environ, FR3D_LETSGO_NO_WALLS='1'))
+                subprocess.run([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, out] + part, check=True,
+                               env=dict(os.environ, FR3D_LETSGO_NO_WALLS='1', FR3D_LETSGO_FIELD_BASE=str(done),
+                                        FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
+                done += len(part)
         write_walls(out, log=log)
         return
     maps = world()
@@ -1879,9 +1905,15 @@ def main(romfs, out, work, only=None, log=print):
             made[mid] = json.load(open(hp, encoding='utf-8'))
     want = None if only == ['--all'] else (only or list(MAPS))
     order = list(plan())
+    # One line per area, before the area is made (a part made alone numbers its areas from FR3D_LETSGO_FIELD_BASE of
+    # FR3D_LETSGO_FIELD_TOTAL, which the whole run above sets).
+    field_total = int(os.environ.get('FR3D_LETSGO_FIELD_TOTAL') or len([k for k in order if not want or k in want]))
+    field_done = int(os.environ.get('FR3D_LETSGO_FIELD_BASE') or 0)
     for mid, rows in plan().items():
         if want and mid not in want:
             continue
+        field_done += 1
+        print(f'field: {mid} ({field_done} of {field_total})', flush=True)
         # A map is levelled to the maps made BEFORE it in the table's order, as in a whole run: a run of some maps
         # takes no height from a map that comes after (a stale file of an earlier run).
         for k in [k for k in made if k in order and order.index(k) >= order.index(mid)]:

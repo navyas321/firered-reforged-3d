@@ -1077,6 +1077,24 @@ pub struct Game {
     continuous: bool,
     pending_potion: bool,
 }
+/// The cell a warp puts the player on, and the way he then faces if the warp's cell moved him: a door and FireRed's down-left stair landing
+/// both put him on the room-side cell to the south, an up stair or an arrow warp's tile on the cell to the north; the rest leave him on the
+/// warp's own cell. Where a warp ends is one rule, for the step (`Game::arrive`) and for the landing question (flight::can_land).
+pub fn arrival_cell(world: &World, map: &str, to: Cell) -> (Cell, Option<Cell>) {
+    let m = world.map(map);
+    let d = if [0x69, 0x6f].contains(&m.behavior(to)) {
+        Some(SOUTH)
+    } else if [0x65, 0x67].contains(&m.behavior(to)) {
+        Some(NORTH)
+    } else {
+        None
+    };
+    match d {
+        Some(d) if m.terrain_walkable(to.offset(d)) => (to.offset(d), Some(d)),
+        _ => (to, None),
+    }
+}
+
 impl Game {
     /// A new game, Story or Free play, where FireRed starts one (design BL-2859 V-8, 0.9.0 C-2): the map and tile of
     /// new_game.c WarpToPlayersRoom as the intro import holds them (the one source), facing south (overworld.c
@@ -1348,20 +1366,10 @@ impl Game {
             self.spin = None;
             self.warps = self.warps.wrapping_add(1);
             // Clear door thresholds; stair destinations stay on the original warp coordinate.
-            let m = world.map(&self.map);
-            let d = if [0x69, 0x6f].contains(&m.behavior(self.position)) {
-                // A door and FireRed's down-left stair landing both put the player on the room-side cell to the south.
-                Some(SOUTH)
-            } else if [0x65, 0x67].contains(&m.behavior(self.position)) {
-                Some(NORTH)
-            } else {
-                None
-            };
-            if let Some(d) = d {
-                if m.terrain_walkable(self.position.offset(d)) {
-                    self.position = self.position.offset(d);
-                    self.facing = d;
-                }
+            let (cell, facing) = arrival_cell(world, &self.map, self.position);
+            self.position = cell;
+            if let Some(d) = facing {
+                self.facing = d;
             }
             self.update_elevation(world);
             self.continuous = false;
@@ -3147,7 +3155,6 @@ mod tests {
     /// StartLegendaryBattle` starts it as a scripted wild battle; the bird is only marked fought (FLAG_FOUGHT_ZAPDOS) once the battle
     /// has been left without a win or a run, as the script says.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: StartLegendaryBattle does not start the battle in the test run"]
     fn zapdos_is_a_level_50_scripted_wild_battle() {
         use crate::field::{Data as FieldData, Host, Step, Vm};
         let (field, core) = (FieldData::source(), crate::core::Data::source());
@@ -3156,7 +3163,8 @@ mod tests {
         let mut battle = false;
         for _ in 0..4096 {
             match vm.run(&field, &core, &mut state, 64).unwrap() {
-                Step::Host(Host::DoWildBattle) => {
+                // `special StartLegendaryBattle` is what starts it (PowerPlant/scripts.inc), the field's answer being the battle `setwildbattle` made.
+                Step::Host(Host::Special { name, .. }) if name == "StartLegendaryBattle" => {
                     battle = true;
                     break;
                 }
@@ -3167,7 +3175,7 @@ mod tests {
         assert!(battle, "StartLegendaryBattle starts the battle");
         let zapdos = *core.ids.get("SPECIES_ZAPDOS").unwrap();
         assert_eq!(vm.wild.map(|(species, level, _)| (species, level)), Some((zapdos, 50)));
-        assert!(!state.events.flag_get(crate::own_scenes::term("FLAG_FOUGHT_ZAPDOS").unwrap().0 as u16), "not fought before the battle is over");
+        assert!(!state.events.flag_get(FLAG_FOUGHT_ZAPDOS), "not fought before the battle is over");
     }
 
     /// 0.24.0 (CeruleanCave_B1F/scripts.inc EventScript_Mewtwo, both presets: MEWTWO is on FireRed's own cartridge): runs the script (or
@@ -3190,6 +3198,7 @@ mod tests {
             match vm.run(&field, &core, &mut state, 64).unwrap() {
                 Step::End => break,
                 Step::Host(Host::DoWildBattle) => run.battle = vm.wild.map(|(species, level, _)| (species, u32::from(level))),
+                Step::Host(Host::Special { name, .. }) if name == "StartLegendaryBattle" => run.battle = vm.wild.map(|(species, level, _)| (species, u32::from(level))),
                 Step::Host(Host::Special { name, destination }) => {
                     let value = if name == "GetBattleOutcome" { outcome } else { 0 };
                     state.events.var_set(destination.unwrap_or(0x800d), value).unwrap();
@@ -3202,6 +3211,12 @@ mod tests {
         run.state = state;
         run
     }
+    // FireRed's own flags (include/constants/flags.h): game-flags.json holds only the game's added ones.
+    const FLAG_HIDE_CERULEAN_CAVE_GUARD: u16 = 0x05C;
+    const FLAG_HIDE_MEWTWO: u16 = 0x081;
+    const FLAG_FOUGHT_MEWTWO: u16 = 0x2BC;
+    const FLAG_FOUGHT_ZAPDOS: u16 = 0x2BF;
+    const FLAG_SYS_SPECIAL_WILD_BATTLE: u16 = 0x807;
     const B_OUTCOME_WON: u16 = 1;
     const B_OUTCOME_LOST: u16 = 2;
     const B_OUTCOME_RAN: u16 = 4;
@@ -3212,11 +3227,10 @@ mod tests {
     /// for each way the battle can end: caught or lost leaves FLAG_FOUGHT_MEWTWO set and (caught) the map's OnResume removes it; beaten
     /// sets it and removes it; run from (or teleported away) it flies off and is NOT marked fought, so it is back on the next entry.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: game_flags::id is asked for a FireRed flag"]
     fn mewtwo_is_a_level_70_legendary_battle_and_leaves_as_firered_does() {
         let core = crate::core::Data::source();
         let mewtwo = core.ids["SPECIES_MEWTWO"];
-        let fought = crate::game_flags::id("FLAG_FOUGHT_MEWTWO");
+        let fought = FLAG_FOUGHT_MEWTWO;
         let script = "CeruleanCave_B1F_EventScript_Mewtwo";
         let field = crate::field::Data::source();
         for (name, outcome, flagged, removed) in [("caught", B_OUTCOME_CAUGHT, true, 0), ("beaten", B_OUTCOME_WON, true, 1), ("lost", B_OUTCOME_LOST, true, 0), ("run", B_OUTCOME_RAN, false, 1), ("teleported", B_OUTCOME_PLAYER_TELEPORTED, false, 1)] {
@@ -3224,10 +3238,10 @@ mod tests {
             assert_eq!(r.battle, Some((mewtwo, 70)), "{name}: the legendary battle with MEWTWO at level 70");
             assert_eq!((r.state.events.flag_get(fought), r.removed), (flagged, removed), "{name}");
             assert_eq!(r.shown.contains(&field.labels["Text_MonFlewAway"]), !flagged, "{name}: it flies away only when run from");
-            assert!(!r.state.events.flag_get(crate::game_flags::id("FLAG_SYS_SPECIAL_WILD_BATTLE")), "{name}: cleared after the battle");
+            assert!(!r.state.events.flag_get(FLAG_SYS_SPECIAL_WILD_BATTLE), "{name}: cleared after the battle");
         }
         // The map's OnResume (FLAG_SYS_SPECIAL_WILD_BATTLE set): only a catch removes MEWTWO.
-        let special = crate::game_flags::id("FLAG_SYS_SPECIAL_WILD_BATTLE");
+        let special = FLAG_SYS_SPECIAL_WILD_BATTLE;
         for (outcome, removed) in [(B_OUTCOME_CAUGHT, 1), (B_OUTCOME_WON, 0), (B_OUTCOME_RAN, 0)] {
             let r = mewtwo_run("CeruleanCave_B1F_EventScript_TryRemoveMewtwo", outcome, |s| {
                 s.events.flag_set(special);
@@ -3235,7 +3249,7 @@ mod tests {
             assert_eq!(r.removed, removed, "OnResume after outcome {outcome}");
         }
         // The entry script (OnTransition): MEWTWO is shown (its hide flag cleared) until it has been fought; gone for good after (D-134).
-        let hide = crate::game_flags::id("FLAG_HIDE_MEWTWO");
+        let hide = FLAG_HIDE_MEWTWO;
         let fresh = mewtwo_run("CeruleanCave_B1F_OnTransition", 0, |s| {
             s.events.flag_set(hide);
         });
@@ -3251,7 +3265,6 @@ mod tests {
     /// only cell that reaches the door in Cerulean City until FLAG_HIDE_CERULEAN_CAVE_GUARD is set (FireRed's own flag; the Sevii story
     /// sets it with FLAG_SYS_CAN_LINK_WITH_RS), MEWTWO waits on the B1F, and the cave's items, hidden item and wild tables are all there.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: game_flags::id is asked for a FireRed flag"]
     fn cerulean_cave_is_in_the_game_with_its_guard_items_and_wild_tables() {
         let w = world();
         for id in ["cerulean_cave_1f", "cerulean_cave_2f", "cerulean_cave_b1f"] {
@@ -3263,7 +3276,7 @@ mod tests {
         let door = w.map("cerulean").warps.iter().find(|x| x.map == "cerulean_cave_1f").expect("Cerulean City's cave door");
         let actors = crate::actors::Data::source();
         let guard = actors.maps["cerulean"].objects.iter().find(|o| o.script == "CeruleanCity_EventScript_CeruleanCaveGuard").expect("the guard");
-        assert_eq!(guard.flag, crate::game_flags::id("FLAG_HIDE_CERULEAN_CAVE_GUARD"), "he is there until FireRed's own flag hides him");
+        assert_eq!(guard.flag, FLAG_HIDE_CERULEAN_CAVE_GUARD, "he is there until FireRed's own flag hides him");
         assert_eq!(guard.at, door.at.offset(Cell(0, 1)), "he stands in front of the door");
         let city = w.map("cerulean");
         let open: Vec<Cell> = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| door.at.offset(d)).filter(|c| city.terrain_walkable(*c)).collect();
@@ -3276,7 +3289,7 @@ mod tests {
         assert_eq!(actors.maps["cerulean_cave_1f"].hidden.iter().map(|h| h.item.as_str()).collect::<Vec<_>>(), ["ITEM_ULTRA_BALL"]);
         // MEWTWO stands on the B1F, hidden by FLAG_HIDE_MEWTWO, with its script.
         let mewtwo = actors.maps["cerulean_cave_b1f"].objects.iter().find(|o| o.script == "CeruleanCave_B1F_EventScript_Mewtwo").expect("MEWTWO");
-        assert_eq!((mewtwo.at, mewtwo.flag), (Cell(7, 12), crate::game_flags::id("FLAG_HIDE_MEWTWO")));
+        assert_eq!((mewtwo.at, mewtwo.flag), (Cell(7, 12), FLAG_HIDE_MEWTWO));
         // The wild tables: land, water, rock smash and fishing on the floors FireRed gives them.
         let wild = crate::encounter::Data::source();
         for (id, water) in [("cerulean_cave_1f", true), ("cerulean_cave_2f", false), ("cerulean_cave_b1f", true)] {
