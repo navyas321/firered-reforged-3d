@@ -30,7 +30,7 @@
     {"name": "ITEM_REPEL", "number": "86", "access": "constant"},
     {"name": "ITEM_SUPER_REPEL", "number": "83", "access": "constant"},
     {"name": "ITEM_MAX_REPEL", "number": "84", "access": "constant"},
-    {"name": "VAR_REPEL_STEP_COUNT", "number": "0x4020", "access": "scratch"},
+    {"name": "VAR_REPEL_STEP_COUNT", "number": "0x4020", "access": "scratch"}
   ],
   "people": [
     {
