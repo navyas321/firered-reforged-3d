@@ -479,8 +479,8 @@ pub fn hidden_power(iv: [u16; 6]) -> (u16, u8) {
 }
 
 /// D-222: the abilities built whole, each with every place FireRed's battle code reads it (the decision
-/// scripts' reads come with "M3 AI"). A battle in which a Pokémon in battle has an ability not on this list is not
-/// the engine's (abilities_whole): today's rules play it, so the engine never plays a battle it would get wrong.
+/// scripts' reads come with "M3 AI"). A battle in which a Pokémon in battle has an ability not on this list still runs on
+/// the engine, with that ability doing nothing (abilities_whole says it; only the sweeps and roam::battle_ready read it).
 pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (0, "ABILITY_NONE"),
     (3, "SPEED BOOST: battle_util.c 1857 (end of the turn)"),
@@ -573,8 +573,8 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (185, "PARENTAL BOND: a damaging single-target move hits twice, the second at a quarter of the damage (data/abilities.ts 3171-3188; sim/battle-actions.ts 1796-1800 modifyDamage: the bond modifier 0.25 after the +2), on the scripts that end in BattleScript_EffectHit and its entries (BattleScript_ModernParentalBond)"),
 ];
 
-/// D-222, E-1d (D-370): an ability the engine has built whole (ABILITIES_WHOLE), or none (0). A kind battles only
-/// with its abilities whole (roam::battle_ready).
+/// D-222, E-1d (D-370): an ability the engine has built whole (ABILITIES_WHOLE), or none (0). A kind roams only
+/// with its abilities whole (roam::battle_ready); a battle with another runs, the ability doing nothing.
 pub fn ability_whole(ability: u8) -> bool {
     ability == 0 || ABILITIES_WHOLE.iter().any(|(a, _)| *a == ability)
 }
@@ -4318,10 +4318,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.chooser = chooser;
                 }
             }
-            // Cmd_trycastformdatachange: only CASTFORM changes with the weather; its forms are not built yet.
+            // Cmd_trycastformdatachange (battle_script_commands.c 9302-9313): the battler sBATTLER (BattleScript_WeatherFormChanges walks the
+            // battlers after a weather starts or ends) takes the look CastformDataTypeChange says, with BattleScript_CastformChange's line.
             "trycastformdatachange" => {
-                if b.mons.iter().any(|m| m.species.eq_ignore_ascii_case("castform")) {
-                    return Err(format!("{}: CASTFORM's weather forms are not built yet", r.move_id));
+                let side = r.scr_counter as usize;
+                if side < b.mons.len() {
+                    castform_change(b, data, side)?;
                 }
             }
             // Cmd_weatherdamage (battle_script_commands.c 7216): a sixteenth (at least 1) in a sandstorm (not
@@ -7001,7 +7003,8 @@ pub fn replacement_effects(b: &mut Battle, data: &BattleData, side: usize) -> Re
 pub fn fainted_actions_case6(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     intimidate(b, data)?;
     trace(b, data)?;
-    items_normal(b, data, 0, true)
+    items_normal(b, data, 0, true)?;
+    castform_all(b, data, false)
 }
 
 fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) -> Result<(), String> {
@@ -7065,9 +7068,43 @@ fn items_switch_in(b: &mut Battle, data: &BattleData, side: usize) -> Result<(),
 /// The other switch-in abilities that act at once (the Mega Evolutions' G2): DROUGHT (battle_util.c 1766-1773: the sun, permanent,
 /// with BattleScript_DroughtActivates; unless it is permanent already; MODERN's row, data/abilities.ts 1088-1096: five turns,
 /// none when the sun is up already) and MOLD BREAKER's line (MODERN only, data/abilities.ts onStart).
+/// CastformDataTypeChange for one battler and, when it changes, BattleScript_CastformChange (the animation is the picture's: the look's key,
+/// `Mon::form_key`; then "{CASTFORM} transformed!"). True when it changed. FireRed's code, whatever the abilities rule (the MODERN FORECAST
+/// is not built: ability table, Forms::Waiting).
+fn castform_change(b: &mut Battle, data: &BattleData, side: usize) -> Result<bool, String> {
+    let m = &b.mons[side];
+    let Some(look) = crate::fr_forms::castform::change(&m.species, m.ability, m.hp, m.types, b.weather, weather_has_effect(b)) else { return Ok(false) };
+    let m = &mut b.mons[side];
+    crate::fr_forms::castform::apply(&mut m.types, &mut m.castform, look);
+    let r = script_run(data, "BattleScript_CastformChange", side, 0)?;
+    say(b, data, "STRINGID_PKMNTRANSFORMED", &r)?;
+    Ok(true)
+}
+
+/// The form's trigger points that walk the battlers: ABILITYEFFECT_FORECAST (HandleFaintedMonActions case 6) and a CLOUD NINE or AIR LOCK
+/// coming in (AbilityBattleEffects, ABILITYEFFECT_ON_SWITCHIN 1797-1810, which stops at the first that changes) change every CASTFORM that
+/// must; `stop_at_first` is the second's.
+fn castform_all(b: &mut Battle, data: &BattleData, stop_at_first: bool) -> Result<(), String> {
+    for side in 0..b.mons.len() {
+        if castform_change(b, data, side)? && stop_at_first {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn announce_abilities(b: &mut Battle, data: &BattleData, side: usize) -> Result<(), String> {
     if b.mons[side].hp == 0 {
         return Ok(());
+    }
+    // ABILITYEFFECT_ON_SWITCHIN, FORECAST (battle_util.c 1782-1790): a CASTFORM coming in takes the weather's look; CLOUD NINE and AIR LOCK
+    // coming in change any that must (1797-1810).
+    match b.mons[side].ability {
+        59 => {
+            castform_change(b, data, side)?;
+        }
+        13 | 77 => castform_all(b, data, true)?,
+        _ => {}
     }
     match b.mons[side].ability {
         70 => {
@@ -14196,8 +14233,24 @@ mod tests {
             released_left
         );
         // D-370, D-376: every ability of a kind in the battle data is built whole (the count grows as kinds are added
-        // area by area; it was the released 55 kinds' 27).
-        assert_eq!(released_left, 0, "{left:?}");
+        // area by area; it was the released 55 kinds' 27). 0.17.2 (every kind can battle): the battle data holds all 386 kinds
+        // of FireRed's table, so the kinds past the 151 bring abilities no battle builds yet. They are this list, which only
+        // shrinks (an ability built leaves it): a battle with one is not the engine's whole play (abilities_whole), and
+        // roam::battle_ready keeps a kind that holds one off the roaming maps; the kind itself battles.
+        const NOT_YET_BUILT: [&str; 16] = [
+            "ABILITY_AIR_LOCK", "ABILITY_COLOR_CHANGE", "ABILITY_DRIZZLE", "ABILITY_FORECAST", "ABILITY_HUGE_POWER", "ABILITY_MAGMA_ARMOR",
+            "ABILITY_MARVEL_SCALE", "ABILITY_MINUS", "ABILITY_PLUS", "ABILITY_PURE_POWER", "ABILITY_ROUGH_SKIN", "ABILITY_SAND_STREAM",
+            "ABILITY_SUCTION_CUPS", "ABILITY_TRUANT", "ABILITY_WHITE_SMOKE", "ABILITY_WONDER_GUARD",
+        ];
+        assert!(NOT_YET_BUILT.iter().all(|a| !built(a)), "an ability on the list is built: take it off");
+        for s in d.species.iter().take(151) {
+            let key = format!("SPECIES_{}", s.name.to_uppercase().replace(['\'', '.'], "").replace([' ', '-'], "_"));
+            for a in all.species.get(&key).and_then(|s| s["abilities"].as_array()).into_iter().flatten().filter_map(|a| a.as_str()) {
+                assert!(!NOT_YET_BUILT.contains(&a), "{} (of the first 151) holds {a}, not built", s.name);
+            }
+        }
+        let unlisted: Vec<_> = left.iter().filter(|(a, _)| released.contains(*a) && !NOT_YET_BUILT.contains(&a.as_str())).collect();
+        assert!(unlisted.is_empty(), "an ability of a kind in the battle data that is neither built nor on the list: {unlisted:?}");
         for (a, n) in left.iter().take(30) {
             println!("{n:3} kinds  {a}{}", if released.contains(*a) { "  (released)" } else { "" });
         }

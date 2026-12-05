@@ -1,6 +1,7 @@
 """SF-2: where each Let's Go area model lies on FireRed's grid (its root), found by rule and kept as data.
 
 usage: python register_areas.py <Let's Go RomFS root> [--check]
+(With rows in the table's `pending` list, a plain run places only those, beside the rows already there, and moves them to `models`.)
 Reads the models named in letsgo_roots.json (which model draws which FireRed map), finds each one's root and band, and
 writes the table back (with --check it only compares with the table, within a quarter cell, and exits 1 on a
 difference). Nothing of the Let's Go files is written: the table holds names and numbers measured from them.
@@ -335,12 +336,19 @@ def bands(fm, models):
     return out
 
 
-def register(romfs, rows, log=print, released=None):
+def register(romfs, rows, log=print, released=None, fixed=None):
     """rows: [{map, area, model}] in the design's order; released: {model: [tx, tz]} the released roots (SF-2a).
     Returns the rows with root, band, how, score, registration, sharpness (and, for a released model, the tool's own
-    answer and how far it lands from the released root)."""
+    answer and how far it lands from the released root).
+
+    fixed: rows of the table already placed (with root, band and the rest). Given, `rows` are NEW rows added to a table that
+    shipped: a fixed row never moves, is not registered again and is not returned; a frame holding one is anchored on it, and the
+    new rows of that frame chain from it by FireRed's connections (a new row no chain reaches settles on its own best registration,
+    the sharpest of them anchoring the rest of its group the same way). No map may have both fixed and new rows."""
     maps = world()
     released = released or {}
+    fixed = fixed or []
+    assert not {r['map'] for r in fixed} & {r['map'] for r in rows}, 'a map has both fixed and new rows'
     models = []
     for row in rows:
         fm = maps[row['map']]
@@ -352,8 +360,70 @@ def register(romfs, rows, log=print, released=None):
         models.append(dict(row, _raster=r, _cave=cave, reg=(tx, tz), reg_score=s, sharp=sharp,
                            root=(tx, tz), how='registration'))
         log(f"{row['map']} {row['model']}: registered at ({tx:.2f}, {tz:.2f}) score {s:.3f} sharpness {sharp:.3f}")
+    pinned = [dict(row, _fixed=True, reg=tuple(row['registration']), root=tuple(row['root'])) for row in fixed]
     for area in dict.fromkeys(mdl['area'] for mdl in models):
         frame = [mdl for mdl in models if mdl['area'] == area]
+        held = [p for p in pinned if p['area'] == area]
+        placed = {}
+        queue = []
+
+        def expand():
+            while queue:
+                frm = queue.pop(0)
+                for c in maps[frm]['connections']:
+                    to = next((mdl for mdl in frame if mdl['map'] == c['map'] and mdl['map'] not in placed), None)
+                    if to is None:
+                        continue
+                    start = chain(maps, placed[frm]['root'], frm, to['map'])
+                    # CE-8: every model of the frame that draws this map stands on ONE root (one Let's Go frame: a bridge drawn by two of them
+                    # must meet). A model that already has a root on a connected map (town004_00 draws Cerulean and Route 24) fixes it: that
+                    # root moved by FireRed's own offset, never a second settle; else the first model settles and the others take its root.
+                    group = [to] + [other for other in frame if other['map'] == to['map'] and other is not to]
+                    fixed_one = next((g for g in group if g['model'] in released), None)
+                    if fixed_one is not None:
+                        root, how = tuple(float(v) for v in released[fixed_one['model']]), 'released'
+                    elif any(carry(g, placed, maps) for g in group):
+                        # A model carried from another map keeps that root (the seam between the two maps). A model of the map that is NOT carried
+                        # (Route 24's own road024_00: Let's Go lays it 1.5 cells from where FireRed's offset puts it, 0.34 against 0.57) settles on
+                        # its own registration within SETTLE of the chain, as any chained model does: forced onto the carried root it culled
+                        # its trees and hedges off the wrong cells and left the field bare.
+                        fixed_one = next(g for g in group if g.get('how', '').endswith('carried'))
+                        root, how = fixed_one['root'], fixed_one['how']
+                        for g in group:
+                            if g is not fixed_one and not g.get('how', '').endswith('carried'):
+                                g['chain'] = start
+                                g['root'] = settle(g['_raster'], maps[g['map']], start, g['_cave'])
+                                g['how'] = 'chain from ' + frm + ', settled'
+                        for g in group:
+                            if g.get('how', '').endswith('carried'):
+                                g['chain'] = start
+                        placed[to['map']] = to
+                        queue.append(to['map'])
+                        continue
+                    else:
+                        to['root'] = settle(to['_raster'], maps[to['map']], start, to['_cave'])
+                        root, how = to['root'], 'chain from ' + frm + ', settled'
+                    for g in group:
+                        g['chain'] = start
+                        g['root'], g['how'] = root, (how if g is to or how == 'released' else how.replace(', settled', ', shared with ' + to['model']))
+                    placed[to['map']] = to
+                    queue.append(to['map'])
+
+        if held:
+            # A frame of a shipped table: its placed rows stay where they are and the new rows chain from them.
+            for p in held:
+                placed.setdefault(p['map'], p)
+            queue.extend(placed)
+            expand()
+            while True:
+                loose = [mdl for mdl in frame if mdl['map'] not in placed]
+                if not loose:
+                    break
+                anchor = max(loose, key=lambda mdl: (round(mdl['sharp'], 6), -frame.index(mdl)))
+                placed[anchor['map']] = anchor
+                queue.append(anchor['map'])
+                expand()
+            continue
         kept = [mdl for mdl in frame if mdl['model'] in released]
         if kept:
             anchor = kept[0]
@@ -364,33 +434,19 @@ def register(romfs, rows, log=print, released=None):
                 f"({anchor['reg'][0]:.2f}, {anchor['reg'][1]:.2f}) lands {d:.2f} cells from it")
         else:
             anchor = max(frame, key=lambda mdl: (round(mdl['sharp'], 6), -frame.index(mdl)))
-        placed = {anchor['map']: anchor}
-        queue = [anchor['map']]
-        while queue:
-            frm = queue.pop(0)
-            for c in maps[frm]['connections']:
-                to = next((mdl for mdl in frame if mdl['map'] == c['map'] and mdl['map'] not in placed), None)
-                if to is None:
-                    continue
-                start = chain(maps, placed[frm]['root'], frm, to['map'])
-                # CE-8: every model of the frame that draws this map stands on ONE root (one Let's Go frame: a bridge drawn by two of them
-                # must meet). A model that already has a root on a connected map (town004_00 draws Cerulean and Route 24) fixes it: that
-                # root moved by FireRed's own offset, never a second settle; else the first model settles and the others take its root.
-                group = [to] + [other for other in frame if other['map'] == to['map'] and other is not to]
-                fixed = next((g for g in group if g['model'] in released), None)
-                if fixed is not None:
-                    root, how = tuple(float(v) for v in released[fixed['model']]), 'released'
-                elif any(carry(g, placed, maps) for g in group):
-                    fixed = next(g for g in group if g.get('how', '').endswith('carried'))
-                    root, how = fixed['root'], fixed['how']
-                else:
-                    to['root'] = settle(to['_raster'], maps[to['map']], start, to['_cave'])
-                    root, how = to['root'], 'chain from ' + frm + ', settled'
-                for g in group:
-                    g['chain'] = start
-                    g['root'], g['how'] = root, (how if g is to or how == 'released' else how.replace(', settled', ', shared with ' + to['model']))
-                placed[to['map']] = to
-                queue.append(to['map'])
+        placed[anchor['map']] = anchor
+        queue.append(anchor['map'])
+        expand()
+    # CE-8: the models of one area folder share one frame, so a map drawn by several of them that no chain reached stands them all on ONE root:
+    # the sharpest registration's (each one's own registration is a noisy estimate of the same root; route 12's three models differed by 8 cells).
+    for mid in dict.fromkeys(mdl['map'] for mdl in models):
+        for area in dict.fromkeys(mdl['area'] for mdl in models if mdl['map'] == mid):
+            lone = [mdl for mdl in models if mdl['map'] == mid and mdl['area'] == area and mdl['how'] == 'registration']
+            if len(lone) > 1 and len(lone) == len([mdl for mdl in models if mdl['map'] == mid and mdl['area'] == area]):
+                top = max(lone, key=lambda mdl: (round(mdl['sharp'], 6), -lone.index(mdl)))
+                for mdl in lone:
+                    if mdl is not top:
+                        mdl['root'], mdl['how'] = top['root'], 'registration, shared with ' + top['model']
     for mid in dict.fromkeys(mdl['map'] for mdl in models):
         mine = [mdl for mdl in models if mdl['map'] == mid]
         for mdl, band in zip(mine, bands(maps[mid], mine)):
@@ -430,14 +486,23 @@ def main(argv):
         return 2
     t = json.load(open(TABLE, encoding='utf-8'))
     rows = [dict(map=r['map'], area=r['area'], model=r['model']) for r in t['models']]
-    have = register(argv[1], rows, released=t.get('released'))
     if '--check' in argv:
+        # The rows of the shipped table only: `pending` rows have no root yet, and a root is never moved by rows added after it.
+        have = register(argv[1], rows, released=t.get('released'))
         bad = compare(t['models'], have)
         for b in bad:
             print('DIFFERS', *b)
         print('ok' if not bad else 'FAIL', len(have) - len(bad), 'of', len(have), 'roots as in the table')
         return 1 if bad else 0
-    t['models'] = have
+    pending = t.get('pending') or []
+    if pending:
+        # Rows added to the table after it shipped: placed beside the shipped rows, which stay where they are (their files are a
+        # release's). Each becomes a row of `models` (in this order); `pending` is then empty.
+        new = register(argv[1], [dict(map=r['map'], area=r['area'], model=r['model']) for r in pending], released=t.get('released'), fixed=t['models'])
+        t['models'] = t['models'] + new
+        t['pending'] = []
+    else:
+        t['models'] = register(argv[1], rows, released=t.get('released'))
     json.dump(t, open(TABLE, 'w', encoding='utf-8'), indent=1)
     print('wrote', TABLE)
     return 0
