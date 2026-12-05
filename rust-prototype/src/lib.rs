@@ -9,6 +9,7 @@ pub mod lift;
 pub mod seagallop;
 pub mod easy_chat;
 pub mod tower_sets;
+pub mod trainer_tower;
 pub mod spin_marks;
 pub mod fishing;
 pub mod added_items;

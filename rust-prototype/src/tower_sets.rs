@@ -100,6 +100,8 @@ pub struct DoubleLook {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Look {
     pub trainer_class: String,
+    /// The class as a battle says it (`gTrainerClassNames`: "HIKER"; "{PKMN} TRAINER" is written with its placeholder).
+    pub class_name: String,
     /// FireRed's picture for the class (`TRAINER_PIC_...`), which a Ruby/Sapphire-only class has no model for.
     pub pic: String,
     /// The picture whose model draws the class: `pic`, or for an `RS_*` class the FireRed class's own (Q-10); None when it has none.
@@ -125,6 +127,10 @@ pub struct Sets {
     pub floors: BTreeMap<String, Floor>,
     /// Every facility class's looks, by `FACILITY_CLASS_...` name.
     pub looks: BTreeMap<String, Look>,
+    /// The layout floor 0 to 7 swaps to by how it is fought (single, double, knockout): `sFloorLayouts`.
+    pub floor_layouts: Vec<[String; 3]>,
+    /// The Tower's other layouts by name: lobby, roof, elevator.
+    pub layouts: BTreeMap<String, String>,
 }
 
 /// The map sprite FireRed gives a floor's trainer when its class has none in the table (`SetTrainerTowerNPCGraphics`).

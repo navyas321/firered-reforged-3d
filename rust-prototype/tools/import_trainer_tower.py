@@ -146,17 +146,27 @@ def model_pic(facility):
     return to_pic.get(plain)
 
 
-looks = {f: dict(trainer_class=to_class[f], pic=to_pic[f], model_pic=model_pic(f), single=single.get(f), double=double.get(f),
+class_names = dict(re.findall(r'\[(TRAINER_CLASS_\w+)\]\s*=\s*_\("([^"]*)"\)', read('src/data/text/trainer_class_names.h')))
+assert all(c in class_names for c in to_class.values())
+looks = {f: dict(trainer_class=to_class[f], class_name=class_names[to_class[f]], pic=to_pic[f], model_pic=model_pic(f), single=single.get(f), double=double.get(f),
                  music=encounter_music(f)) for f in sorted(to_class)}
 for f in floors.values():
     for t in f['trainers']:
         if t:
             assert t['facility_class'] in looks, t['facility_class']
 
+# The layout each floor swaps to by how it is fought (InitTrainerTowerFloor: sFloorLayouts[floor][challenge type]), and the others the
+# Tower's maps use. The maps themselves are TT-1's; the names are the layouts' own.
+layout_rows = re.findall(r'\{(LAYOUT_TRAINER_TOWER_\w+),\s*(LAYOUT_TRAINER_TOWER_\w+),\s*(LAYOUT_TRAINER_TOWER_\w+)\}',
+                         re.search(r'sFloorLayouts\[MAX_TRAINER_TOWER_FLOORS\]\[NUM_TOWER_CHALLENGE_TYPES - 1\] = \{(.*?)'+chr(92)+'n\};', tower_c, re.S).group(1))
+assert len(layout_rows) == 8
+floor_layouts = [list(r) for r in layout_rows]
+layout_names = dict(lobby='LAYOUT_TRAINER_TOWER_LOBBY', roof='LAYOUT_TRAINER_TOWER_ROOF', elevator='LAYOUT_TRAINER_TOWER_ELEVATOR')
+
 named = [t for f in floors.values() for t in f['trainers'] if t]
 used = {n for s in sets for n in s}
 out = dict(revision=REV, num_floors=max_floors, set_id=int(header.group(2)), trainers_per_floor=per_floor, max_time=max_time,
-           modes=modes, prizes=dict(names=prize_names, items=prize_items), picks=picks, sets=sets, floors=floors, looks=looks)
+           modes=modes, prizes=dict(names=prize_names, items=prize_items), picks=picks, sets=sets, floors=floors, looks=looks, floor_layouts=floor_layouts, layouts=layout_names)
 (ROOT / 'data/trainer_tower.json').write_text(json.dumps(out, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
 (ROOT / 'data/trainer_tower-provenance.json').write_text(
     json.dumps(dict(revision=REV, sources=sources, floors=len(floors), floors_in_sets=len(used), trainers=len(named), facility_classes=len(looks),
