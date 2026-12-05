@@ -1,0 +1,6230 @@
+{
+ "format": 1,
+ "ladder": [
+  "forms",
+  "pictures",
+  "timing",
+  "tasks",
+  "body",
+  "stage"
+ ],
+ "about": "Made by tools/gen_move_o1.py; never edited by hand. One row for each of FireRed's 354 moves (MO-4): its step of strength, the forms of the kit its script's pictures stand for, and the signature that no other move has. settled_at is the rung of the ladder (1 to 6) where the move became unlike every other; 0 means it never did.",
+ "moves": {
+  "MOVE_ABSORB": {
+   "type": "GRASS",
+   "step": 1,
+   "power": 20,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "splat",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "5a15357ce1d5"
+  },
+  "MOVE_ACID": {
+   "type": "POISON",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles"
+   ],
+   "settled_at": 1,
+   "signature": "12c228ece7ac"
+  },
+  "MOVE_ACID_ARMOR": {
+   "type": "POISON",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "b8ef23ccf393"
+  },
+  "MOVE_AERIAL_ACE": {
+   "type": "FLYING",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "slash",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "de5d3062f0a5"
+  },
+  "MOVE_AEROBLAST": {
+   "type": "FLYING",
+   "step": 5,
+   "power": 100,
+   "by_damage": false,
+   "forms": [
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "927f626bcfe7"
+  },
+  "MOVE_AGILITY": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "433204455c1e"
+  },
+  "MOVE_AIR_CUTTER": {
+   "type": "FLYING",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "slash"
+   ],
+   "settled_at": 1,
+   "signature": "234630d9bce4"
+  },
+  "MOVE_AMNESIA": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "eye"
+   ],
+   "settled_at": 1,
+   "signature": "80fdb3084520"
+  },
+  "MOVE_ANCIENT_POWER": {
+   "type": "ROCK",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "body",
+    "splat",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "022caa321dec"
+  },
+  "MOVE_ARM_THRUST": {
+   "type": "FIGHTING",
+   "step": 1,
+   "power": 15,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "fist",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "12edf7055c83"
+  },
+  "MOVE_AROMATHERAPY": {
+   "type": "GRASS",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "stage",
+    "sparkles",
+    "sparkles",
+    "stage",
+    "ring"
+   ],
+   "settled_at": 1,
+   "signature": "8c521f9440a7"
+  },
+  "MOVE_ASSIST": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow"
+   ],
+   "settled_at": 2,
+   "signature": "2616f095fde6"
+  },
+  "MOVE_ASTONISH": {
+   "type": "GHOST",
+   "step": 1,
+   "power": 30,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "drops",
+    "drops"
+   ],
+   "settled_at": 1,
+   "signature": "3693b3e83cb3"
+  },
+  "MOVE_ATTRACT": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts"
+   ],
+   "settled_at": 1,
+   "signature": "ccbb80265821"
+  },
+  "MOVE_AURORA_BEAM": {
+   "type": "ICE",
+   "step": 2,
+   "power": 65,
+   "by_damage": false,
+   "forms": [
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam"
+   ],
+   "settled_at": 1,
+   "signature": "77cf50b5bcf7"
+  },
+  "MOVE_BARRAGE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 15,
+   "by_damage": false,
+   "forms": [
+    "stage"
+   ],
+   "settled_at": 2,
+   "signature": "986c00bdd90a"
+  },
+  "MOVE_BARRIER": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "wall"
+   ],
+   "settled_at": 2,
+   "signature": "2d0f31004b51"
+  },
+  "MOVE_BATON_PASS": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "glow"
+   ],
+   "settled_at": 2,
+   "signature": "14e5ae6e88b4"
+  },
+  "MOVE_BEAT_UP": {
+   "type": "DARK",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "splat",
+    "foot",
+    "splat",
+    "foot"
+   ],
+   "settled_at": 1,
+   "signature": "1d9feb98c0e1"
+  },
+  "MOVE_BELLY_DRUM": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes"
+   ],
+   "settled_at": 2,
+   "signature": "0d61b0d5a4cb"
+  },
+  "MOVE_BIDE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "body",
+    "splat",
+    "splat",
+    "splat",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "4e3768680c8f"
+  },
+  "MOVE_BIND": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 15,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "16e407486603"
+  },
+  "MOVE_BITE": {
+   "type": "DARK",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "fang",
+    "fang",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "098ac6da77b6"
+  },
+  "MOVE_BLAST_BURN": {
+   "type": "FIRE",
+   "step": 5,
+   "power": 150,
+   "by_damage": false,
+   "forms": [
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "splat",
+    "flame",
+    "flame",
+    "flame",
+    "flame"
+   ],
+   "settled_at": 1,
+   "signature": "34aebb6b51a6"
+  },
+  "MOVE_BLAZE_KICK": {
+   "type": "FIRE",
+   "step": 3,
+   "power": 85,
+   "by_damage": false,
+   "forms": [
+    "foot",
+    "splat",
+    "stage",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst"
+   ],
+   "settled_at": 1,
+   "signature": "e333a7caa5c4"
+  },
+  "MOVE_BLIZZARD": {
+   "type": "ICE",
+   "step": 4,
+   "power": 110,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "b58949cac4a9"
+  },
+  "MOVE_BLOCK": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "glow"
+   ],
+   "settled_at": 2,
+   "signature": "af3c28c2bb0d"
+  },
+  "MOVE_BODY_SLAM": {
+   "type": "NORMAL",
+   "step": 3,
+   "power": 85,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "body",
+    "splat",
+    "body",
+    "body",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "91eb5f825d5d"
+  },
+  "MOVE_BONEMERANG": {
+   "type": "GROUND",
+   "step": 2,
+   "power": 50,
+   "by_damage": false,
+   "forms": [
+    "fist",
+    "splat",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "c38a7ab6a499"
+  },
+  "MOVE_BONE_CLUB": {
+   "type": "GROUND",
+   "step": 2,
+   "power": 65,
+   "by_damage": false,
+   "forms": [
+    "fist",
+    "splat",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "1c6fd8d35cc9"
+  },
+  "MOVE_BONE_RUSH": {
+   "type": "GROUND",
+   "step": 1,
+   "power": 25,
+   "by_damage": false,
+   "forms": [
+    "fist",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "460c10ba0e40"
+  },
+  "MOVE_BOUNCE": {
+   "type": "FLYING",
+   "step": 3,
+   "power": 85,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "splat"
+   ],
+   "settled_at": 2,
+   "signature": "c7cfd223baad"
+  },
+  "MOVE_BRICK_BREAK": {
+   "type": "FIGHTING",
+   "step": 3,
+   "power": 75,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "wall",
+    "splat",
+    "foot",
+    "body",
+    "splat",
+    "foot",
+    "stage",
+    "splat",
+    "foot",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "2744f9981fc0"
+  },
+  "MOVE_BUBBLE": {
+   "type": "WATER",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles"
+   ],
+   "settled_at": 1,
+   "signature": "c955aa8c0c4d"
+  },
+  "MOVE_BUBBLE_BEAM": {
+   "type": "WATER",
+   "step": 2,
+   "power": 65,
+   "by_damage": false,
+   "forms": [
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles"
+   ],
+   "settled_at": 1,
+   "signature": "04d638f3368b"
+  },
+  "MOVE_BULK_UP": {
+   "type": "FIGHTING",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "smoke"
+   ],
+   "settled_at": 1,
+   "signature": "5377cb6abfc5"
+  },
+  "MOVE_BULLET_SEED": {
+   "type": "GRASS",
+   "step": 1,
+   "power": 25,
+   "by_damage": false,
+   "forms": [
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves"
+   ],
+   "settled_at": 1,
+   "signature": "2ae70b225393"
+  },
+  "MOVE_CALM_MIND": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "ring",
+    "ring",
+    "ring"
+   ],
+   "settled_at": 1,
+   "signature": "256d930962fa"
+  },
+  "MOVE_CAMOUFLAGE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "9c0b24ffb32a"
+  },
+  "MOVE_CHARGE": {
+   "type": "ELECTRIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "charge_orb",
+    "bolt",
+    "bolt",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "a7f1189365be"
+  },
+  "MOVE_CHARM": {
+   "type": "FAIRY",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "hearts",
+    "hearts",
+    "hearts"
+   ],
+   "settled_at": 1,
+   "signature": "fc012e4c2c0a"
+  },
+  "MOVE_CLAMP": {
+   "type": "WATER",
+   "step": 1,
+   "power": 35,
+   "by_damage": false,
+   "forms": [
+    "fang",
+    "fang",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "066d169196e2"
+  },
+  "MOVE_COMET_PUNCH": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 18,
+   "by_damage": false,
+   "forms": [
+    "splat",
+    "foot"
+   ],
+   "settled_at": 1,
+   "signature": "c1d4bf86cf83"
+  },
+  "MOVE_CONFUSE_RAY": {
+   "type": "GHOST",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "orb_arc",
+    "orb_arc"
+   ],
+   "settled_at": 1,
+   "signature": "a01f73dce43c"
+  },
+  "MOVE_CONFUSION": {
+   "type": "PSYCHIC",
+   "step": 2,
+   "power": 50,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "eb5d99451e98"
+  },
+  "MOVE_CONSTRICT": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 10,
+   "by_damage": false,
+   "forms": [
+    "thread",
+    "thread",
+    "thread",
+    "thread"
+   ],
+   "settled_at": 1,
+   "signature": "283b7173e1a4"
+  },
+  "MOVE_CONVERSION": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow"
+   ],
+   "settled_at": 2,
+   "signature": "106cb6a33f45"
+  },
+  "MOVE_CONVERSION_2": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow"
+   ],
+   "settled_at": 2,
+   "signature": "84d8c4c04345"
+  },
+  "MOVE_COSMIC_POWER": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "eed941932b0b"
+  },
+  "MOVE_COTTON_SPORE": {
+   "type": "GRASS",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores"
+   ],
+   "settled_at": 3,
+   "signature": "4656c3825300"
+  },
+  "MOVE_COUNTER": {
+   "type": "FIGHTING",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "body",
+    "splat",
+    "foot",
+    "splat",
+    "foot",
+    "splat",
+    "foot",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "8a93ac6a9e9a"
+  },
+  "MOVE_COVET": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "hearts",
+    "hearts",
+    "hearts"
+   ],
+   "settled_at": 1,
+   "signature": "cd723fd63617"
+  },
+  "MOVE_CRABHAMMER": {
+   "type": "WATER",
+   "step": 4,
+   "power": 100,
+   "by_damage": false,
+   "forms": [
+    "splat",
+    "stage",
+    "body",
+    "body",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles"
+   ],
+   "settled_at": 1,
+   "signature": "1428fbf240c6"
+  },
+  "MOVE_CROSS_CHOP": {
+   "type": "FIGHTING",
+   "step": 4,
+   "power": 100,
+   "by_damage": false,
+   "forms": [
+    "fist",
+    "fist",
+    "stage",
+    "flame_burst"
+   ],
+   "settled_at": 1,
+   "signature": "bb01e4d02454"
+  },
+  "MOVE_CRUNCH": {
+   "type": "DARK",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "fang",
+    "fang",
+    "splat",
+    "fang",
+    "fang",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "b8a523df7e37"
+  },
+  "MOVE_CRUSH_CLAW": {
+   "type": "NORMAL",
+   "step": 3,
+   "power": 75,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "slash",
+    "slash",
+    "slash",
+    "slash"
+   ],
+   "settled_at": 1,
+   "signature": "959b46fe7cc1"
+  },
+  "MOVE_CURSE": {
+   "type": "GHOST",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "4fb0f153c77d"
+  },
+  "MOVE_CUT": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 50,
+   "by_damage": false,
+   "forms": [
+    "slash"
+   ],
+   "settled_at": 1,
+   "signature": "4153d285d262"
+  },
+  "MOVE_DEFENSE_CURL": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "orb_homing"
+   ],
+   "settled_at": 2,
+   "signature": "1f1b1a819cf1"
+  },
+  "MOVE_DESTINY_BOND": {
+   "type": "GHOST",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "da9789d4654f"
+  },
+  "MOVE_DETECT": {
+   "type": "FIGHTING",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "sparkles",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "8d4a7d22caf0"
+  },
+  "MOVE_DIG": {
+   "type": "GROUND",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "dust",
+    "dust",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "80957c5fede1"
+  },
+  "MOVE_DISABLE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "7213c74ebbc0"
+  },
+  "MOVE_DIVE": {
+   "type": "WATER",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles"
+   ],
+   "settled_at": 1,
+   "signature": "aa42cc85065f"
+  },
+  "MOVE_DIZZY_PUNCH": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 70,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "foot",
+    "splat",
+    "fist",
+    "fist",
+    "fist",
+    "fist",
+    "fist",
+    "fist",
+    "body",
+    "foot",
+    "splat",
+    "fist",
+    "fist",
+    "fist",
+    "fist",
+    "fist",
+    "fist"
+   ],
+   "settled_at": 1,
+   "signature": "19a15b9b3e56"
+  },
+  "MOVE_DOOM_DESIRE": {
+   "type": "STEEL",
+   "step": 5,
+   "power": 140,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "c24ae9862c02"
+  },
+  "MOVE_DOUBLE_EDGE": {
+   "type": "NORMAL",
+   "step": 5,
+   "power": 120,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "stage",
+    "body",
+    "splat",
+    "body",
+    "stage",
+    "body",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "9da29a57c1f8"
+  },
+  "MOVE_DOUBLE_KICK": {
+   "type": "FIGHTING",
+   "step": 1,
+   "power": 30,
+   "by_damage": false,
+   "forms": [
+    "foot"
+   ],
+   "settled_at": 1,
+   "signature": "43f518d5eb8e"
+  },
+  "MOVE_DOUBLE_SLAP": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 15,
+   "by_damage": false,
+   "forms": [
+    "splat"
+   ],
+   "settled_at": 6,
+   "signature": "b34a4bf5c061"
+  },
+  "MOVE_DOUBLE_TEAM": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "33c5844ecb7e"
+  },
+  "MOVE_DRAGON_BREATH": {
+   "type": "DRAGON",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame"
+   ],
+   "settled_at": 1,
+   "signature": "6c19bc46d069"
+  },
+  "MOVE_DRAGON_CLAW": {
+   "type": "DRAGON",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "body",
+    "whirl",
+    "slash",
+    "slash",
+    "stage",
+    "whirl",
+    "whirl",
+    "whirl",
+    "body",
+    "whirl",
+    "slash",
+    "slash",
+    "stage",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl"
+   ],
+   "settled_at": 1,
+   "signature": "d0697bda15e8"
+  },
+  "MOVE_DRAGON_DANCE": {
+   "type": "DRAGON",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing"
+   ],
+   "settled_at": 1,
+   "signature": "5cde7d1fbc89"
+  },
+  "MOVE_DRAGON_RAGE": {
+   "type": "DRAGON",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "body",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "79fe4f9fda7e"
+  },
+  "MOVE_DREAM_EATER": {
+   "type": "PSYCHIC",
+   "step": 4,
+   "power": 100,
+   "by_damage": false,
+   "forms": [
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "acd50d59129c"
+  },
+  "MOVE_DRILL_PECK": {
+   "type": "FLYING",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "glow",
+    "glow",
+    "glow",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "5fa18a376a2c"
+  },
+  "MOVE_DYNAMIC_PUNCH": {
+   "type": "FIGHTING",
+   "step": 4,
+   "power": 100,
+   "by_damage": false,
+   "forms": [
+    "foot",
+    "splat",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst"
+   ],
+   "settled_at": 1,
+   "signature": "a4c2d2e9a410"
+  },
+  "MOVE_EARTHQUAKE": {
+   "type": "GROUND",
+   "step": 4,
+   "power": 100,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "2adc4966e2d6"
+  },
+  "MOVE_EGG_BOMB": {
+   "type": "NORMAL",
+   "step": 4,
+   "power": 100,
+   "by_damage": false,
+   "forms": [
+    "orb_arc",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst"
+   ],
+   "settled_at": 1,
+   "signature": "59cd03fe1718"
+  },
+  "MOVE_EMBER": {
+   "type": "FIRE",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame"
+   ],
+   "settled_at": 1,
+   "signature": "466712cc1ae0"
+  },
+  "MOVE_ENCORE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "sparkles",
+    "fist",
+    "fist",
+    "fist",
+    "fist"
+   ],
+   "settled_at": 1,
+   "signature": "88262e30ccdf"
+  },
+  "MOVE_ENDEAVOR": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "splat",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "e6e9e0ee2caf"
+  },
+  "MOVE_ENDURE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow"
+   ],
+   "settled_at": 5,
+   "signature": "e05c7c04ef93"
+  },
+  "MOVE_ERUPTION": {
+   "type": "FIRE",
+   "step": 5,
+   "power": 150,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "0adc28cee5c4"
+  },
+  "MOVE_EXPLOSION": {
+   "type": "NORMAL",
+   "step": 5,
+   "power": 250,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "stage",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst"
+   ],
+   "settled_at": 1,
+   "signature": "ac3ed4ab53b1"
+  },
+  "MOVE_EXTRASENSORY": {
+   "type": "PSYCHIC",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "76eeaf803e30"
+  },
+  "MOVE_EXTREME_SPEED": {
+   "type": "NORMAL",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "d7c0a3080464"
+  },
+  "MOVE_FACADE": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 70,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "7ca36b971fe8"
+  },
+  "MOVE_FAINT_ATTACK": {
+   "type": "DARK",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "9d52e8464bc2"
+  },
+  "MOVE_FAKE_OUT": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "stage"
+   ],
+   "settled_at": 2,
+   "signature": "bc816e77fb9f"
+  },
+  "MOVE_FAKE_TEARS": {
+   "type": "DARK",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops"
+   ],
+   "settled_at": 1,
+   "signature": "a7b192588ace"
+  },
+  "MOVE_FALSE_SWIPE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "slash",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "5439453f82f7"
+  },
+  "MOVE_FEATHER_DANCE": {
+   "type": "FLYING",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "feathers",
+    "feathers",
+    "feathers",
+    "feathers",
+    "feathers",
+    "feathers",
+    "feathers",
+    "feathers"
+   ],
+   "settled_at": 1,
+   "signature": "862dc2d048d9"
+  },
+  "MOVE_FIRE_BLAST": {
+   "type": "FIRE",
+   "step": 4,
+   "power": 110,
+   "by_damage": false,
+   "forms": [
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst"
+   ],
+   "settled_at": 1,
+   "signature": "d4fb8a3775c8"
+  },
+  "MOVE_FIRE_PUNCH": {
+   "type": "FIRE",
+   "step": 3,
+   "power": 75,
+   "by_damage": false,
+   "forms": [
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "foot",
+    "splat",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst"
+   ],
+   "settled_at": 1,
+   "signature": "63b72a8a266a"
+  },
+  "MOVE_FIRE_SPIN": {
+   "type": "FIRE",
+   "step": 1,
+   "power": 35,
+   "by_damage": false,
+   "forms": [
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl"
+   ],
+   "settled_at": 1,
+   "signature": "a8aa26a1d0ba"
+  },
+  "MOVE_FISSURE": {
+   "type": "GROUND",
+   "step": 5,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "stage",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "stage",
+    "dust",
+    "dust",
+    "dust",
+    "dust"
+   ],
+   "settled_at": 1,
+   "signature": "e5b716c5c483"
+  },
+  "MOVE_FLAIL": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "splat"
+   ],
+   "settled_at": 2,
+   "signature": "70178ecd9fa7"
+  },
+  "MOVE_FLAMETHROWER": {
+   "type": "FIRE",
+   "step": 3,
+   "power": 90,
+   "by_damage": false,
+   "forms": [
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame"
+   ],
+   "settled_at": 1,
+   "signature": "a94644b96b6f"
+  },
+  "MOVE_FLAME_WHEEL": {
+   "type": "FIRE",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "body",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "c8d5f1ed0b50"
+  },
+  "MOVE_FLASH": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "0cf84712a4e1"
+  },
+  "MOVE_FLATTER": {
+   "type": "DARK",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "sparkles",
+    "body",
+    "body",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "5ef329e96bc1"
+  },
+  "MOVE_FLY": {
+   "type": "FLYING",
+   "step": 3,
+   "power": 90,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "splat"
+   ],
+   "settled_at": 2,
+   "signature": "3b0d9e4ff191"
+  },
+  "MOVE_FOCUS_ENERGY": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow"
+   ],
+   "settled_at": 5,
+   "signature": "6d6ae2bd415f"
+  },
+  "MOVE_FOCUS_PUNCH": {
+   "type": "FIGHTING",
+   "step": 5,
+   "power": 150,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "864d59562b74"
+  },
+  "MOVE_FOLLOW_ME": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "glow"
+   ],
+   "settled_at": 2,
+   "signature": "1c6b2e114cfb"
+  },
+  "MOVE_FORESIGHT": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "eye"
+   ],
+   "settled_at": 2,
+   "signature": "5ea1a4fbec25"
+  },
+  "MOVE_FRENZY_PLANT": {
+   "type": "GRASS",
+   "step": 5,
+   "power": 150,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "splat",
+    "splat",
+    "splat",
+    "splat",
+    "splat",
+    "splat",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "e9f32e1a75a7"
+  },
+  "MOVE_FRUSTRATION": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "eye",
+    "body",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "0264810a75ba"
+  },
+  "MOVE_FURY_ATTACK": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 15,
+   "by_damage": false,
+   "forms": [
+    "horn",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "462d12ea511a"
+  },
+  "MOVE_FURY_CUTTER": {
+   "type": "BUG",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "slash",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "17127f753a66"
+  },
+  "MOVE_FURY_SWIPES": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 18,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "needle",
+    "body",
+    "needle"
+   ],
+   "settled_at": 1,
+   "signature": "8c438371ee88"
+  },
+  "MOVE_FUTURE_SIGHT": {
+   "type": "PSYCHIC",
+   "step": 5,
+   "power": 120,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "2d1b4af6451b"
+  },
+  "MOVE_GIGA_DRAIN": {
+   "type": "GRASS",
+   "step": 3,
+   "power": 75,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "splat",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "493b20b3ebce"
+  },
+  "MOVE_GLARE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "e4d85eccc3b1"
+  },
+  "MOVE_GRASS_WHISTLE": {
+   "type": "GRASS",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "be391ea10d33"
+  },
+  "MOVE_GROWL": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes"
+   ],
+   "settled_at": 3,
+   "signature": "7654688a1368"
+  },
+  "MOVE_GROWTH": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "ab09e298eb7b"
+  },
+  "MOVE_GRUDGE": {
+   "type": "GHOST",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "86e194f4c1e0"
+  },
+  "MOVE_GUILLOTINE": {
+   "type": "NORMAL",
+   "step": 5,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "fang",
+    "fang",
+    "splat",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "578b8bd2b4c9"
+  },
+  "MOVE_GUST": {
+   "type": "FLYING",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "notes",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "d7ece351b0a1"
+  },
+  "MOVE_HAIL": {
+   "type": "ICE",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "a555b7ce987e"
+  },
+  "MOVE_HARDEN": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "aeb80cab1a3c"
+  },
+  "MOVE_HAZE": {
+   "type": "ICE",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "452d1e389cd0"
+  },
+  "MOVE_HEADBUTT": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 70,
+   "by_damage": false,
+   "forms": [
+    "glow",
+    "glow",
+    "glow",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "970af07ecd52"
+  },
+  "MOVE_HEAL_BELL": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "ring",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "ring",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "ring",
+    "sparkles",
+    "sparkles",
+    "ring"
+   ],
+   "settled_at": 1,
+   "signature": "73060e1b2ade"
+  },
+  "MOVE_HEAT_WAVE": {
+   "type": "FIRE",
+   "step": 3,
+   "power": 95,
+   "by_damage": false,
+   "forms": [
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust"
+   ],
+   "settled_at": 1,
+   "signature": "4620a46abf7d"
+  },
+  "MOVE_HELPING_HAND": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "fist",
+    "fist"
+   ],
+   "settled_at": 1,
+   "signature": "93f5f13905e3"
+  },
+  "MOVE_HIDDEN_POWER": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing"
+   ],
+   "settled_at": 1,
+   "signature": "a8cfee685d6b"
+  },
+  "MOVE_HI_JUMP_KICK": {
+   "type": "FIGHTING",
+   "step": 5,
+   "power": 130,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "body",
+    "foot",
+    "splat",
+    "body",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "01b4f108b1bd"
+  },
+  "MOVE_HORN_ATTACK": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 65,
+   "by_damage": false,
+   "forms": [
+    "glow",
+    "glow",
+    "horn",
+    "glow",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "b33d9e0fc55a"
+  },
+  "MOVE_HORN_DRILL": {
+   "type": "NORMAL",
+   "step": 5,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "a1c5498dc040"
+  },
+  "MOVE_HOWL": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes"
+   ],
+   "settled_at": 3,
+   "signature": "75b5599cfcfb"
+  },
+  "MOVE_HYDRO_CANNON": {
+   "type": "WATER",
+   "step": 5,
+   "power": 150,
+   "by_damage": false,
+   "forms": [
+    "charge_orb",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "splat",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "splat",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "splat",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "splat",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "splat",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "c936ad0b04c7"
+  },
+  "MOVE_HYDRO_PUMP": {
+   "type": "WATER",
+   "step": 4,
+   "power": 110,
+   "by_damage": false,
+   "forms": [
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing"
+   ],
+   "settled_at": 1,
+   "signature": "875b61d41243"
+  },
+  "MOVE_HYPER_BEAM": {
+   "type": "NORMAL",
+   "step": 5,
+   "power": 150,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "2519057ed74d"
+  },
+  "MOVE_HYPER_FANG": {
+   "type": "NORMAL",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "fang"
+   ],
+   "settled_at": 1,
+   "signature": "48cb58002e93"
+  },
+  "MOVE_HYPER_VOICE": {
+   "type": "NORMAL",
+   "step": 3,
+   "power": 90,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "ring",
+    "stage",
+    "ring"
+   ],
+   "settled_at": 1,
+   "signature": "27649d3acc58"
+  },
+  "MOVE_HYPNOSIS": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring"
+   ],
+   "settled_at": 1,
+   "signature": "9c385dc841b9"
+  },
+  "MOVE_ICE_BALL": {
+   "type": "ICE",
+   "step": 1,
+   "power": 30,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "a7404fe2d849"
+  },
+  "MOVE_ICE_BEAM": {
+   "type": "ICE",
+   "step": 3,
+   "power": 90,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "stage",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "stage",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "40b581a5770b"
+  },
+  "MOVE_ICE_PUNCH": {
+   "type": "ICE",
+   "step": 3,
+   "power": 75,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "foot",
+    "splat",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "29a61ac3da82"
+  },
+  "MOVE_ICICLE_SPEAR": {
+   "type": "ICE",
+   "step": 1,
+   "power": 25,
+   "by_damage": false,
+   "forms": [
+    "rocks",
+    "rocks",
+    "splat",
+    "rocks",
+    "splat",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "538f44f11d1b"
+  },
+  "MOVE_ICY_WIND": {
+   "type": "ICE",
+   "step": 2,
+   "power": 55,
+   "by_damage": false,
+   "forms": [
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks"
+   ],
+   "settled_at": 1,
+   "signature": "4cd7a45acd29"
+  },
+  "MOVE_IMPRISON": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "glow"
+   ],
+   "settled_at": 1,
+   "signature": "8074c7dcddb7"
+  },
+  "MOVE_INGRAIN": {
+   "type": "GRASS",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing"
+   ],
+   "settled_at": 1,
+   "signature": "fde332f010c6"
+  },
+  "MOVE_IRON_DEFENSE": {
+   "type": "STEEL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "1d49a5759a92"
+  },
+  "MOVE_IRON_TAIL": {
+   "type": "STEEL",
+   "step": 4,
+   "power": 100,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "11d3ad6e1918"
+  },
+  "MOVE_JUMP_KICK": {
+   "type": "FIGHTING",
+   "step": 4,
+   "power": 100,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "foot",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "25c117295c20"
+  },
+  "MOVE_KARATE_CHOP": {
+   "type": "FIGHTING",
+   "step": 2,
+   "power": 50,
+   "by_damage": false,
+   "forms": [
+    "fist",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "520c37cbda49"
+  },
+  "MOVE_KINESIS": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "glow",
+    "bolt",
+    "bolt"
+   ],
+   "settled_at": 1,
+   "signature": "550093486e42"
+  },
+  "MOVE_KNOCK_OFF": {
+   "type": "DARK",
+   "step": 2,
+   "power": 65,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "slash",
+    "stage",
+    "splat",
+    "body",
+    "body",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "dc1354adb14a"
+  },
+  "MOVE_LEAF_BLADE": {
+   "type": "GRASS",
+   "step": 3,
+   "power": 90,
+   "by_damage": false,
+   "forms": [
+    "flame_burst"
+   ],
+   "settled_at": 1,
+   "signature": "3fa9b833bb62"
+  },
+  "MOVE_LEECH_LIFE": {
+   "type": "BUG",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "needle",
+    "splat",
+    "stage",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "62fb8b342595"
+  },
+  "MOVE_LEECH_SEED": {
+   "type": "GRASS",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "leaves",
+    "leaves",
+    "leaves"
+   ],
+   "settled_at": 1,
+   "signature": "631d084e867a"
+  },
+  "MOVE_LEER": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "eye"
+   ],
+   "settled_at": 2,
+   "signature": "b683170f6c54"
+  },
+  "MOVE_LICK": {
+   "type": "GHOST",
+   "step": 1,
+   "power": 30,
+   "by_damage": false,
+   "forms": [
+    "fist"
+   ],
+   "settled_at": 1,
+   "signature": "4754b68c6af0"
+  },
+  "MOVE_LIGHT_SCREEN": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "wall",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 2,
+   "signature": "b0f81da9334a"
+  },
+  "MOVE_LOCK_ON": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "glow",
+    "glow",
+    "glow",
+    "glow",
+    "glow"
+   ],
+   "settled_at": 2,
+   "signature": "3dea9778508b"
+  },
+  "MOVE_LOVELY_KISS": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "glow",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts"
+   ],
+   "settled_at": 1,
+   "signature": "0b54c763a1c7"
+  },
+  "MOVE_LOW_KICK": {
+   "type": "FIGHTING",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "body",
+    "body",
+    "splat",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "ea3d098cac2b"
+  },
+  "MOVE_LUSTER_PURGE": {
+   "type": "PSYCHIC",
+   "step": 5,
+   "power": 95,
+   "by_damage": false,
+   "forms": [
+    "ring",
+    "splat",
+    "splat",
+    "splat",
+    "splat",
+    "splat",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "5ecd531863eb"
+  },
+  "MOVE_MACH_PUNCH": {
+   "type": "FIGHTING",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "4aee5683cfa7"
+  },
+  "MOVE_MAGICAL_LEAF": {
+   "type": "GRASS",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "splat",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "9acb1cde82bd"
+  },
+  "MOVE_MAGIC_COAT": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "wall"
+   ],
+   "settled_at": 2,
+   "signature": "9bd2e605671e"
+  },
+  "MOVE_MAGNITUDE": {
+   "type": "GROUND",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "728e8b03d87e"
+  },
+  "MOVE_MEAN_LOOK": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "eye",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "4593ff2a2cec"
+  },
+  "MOVE_MEDITATE": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "c5c46cb59e9c"
+  },
+  "MOVE_MEGAHORN": {
+   "type": "BUG",
+   "step": 5,
+   "power": 120,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "178c97ca884b"
+  },
+  "MOVE_MEGA_DRAIN": {
+   "type": "GRASS",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "splat",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "298a4b3eb235"
+  },
+  "MOVE_MEGA_KICK": {
+   "type": "NORMAL",
+   "step": 5,
+   "power": 120,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "foot",
+    "splat",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "a064c6152ae8"
+  },
+  "MOVE_MEGA_PUNCH": {
+   "type": "NORMAL",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "foot",
+    "splat",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "f42f1df26f54"
+  },
+  "MOVE_MEMENTO": {
+   "type": "DARK",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "c64da5c7563e"
+  },
+  "MOVE_METAL_CLAW": {
+   "type": "STEEL",
+   "step": 2,
+   "power": 50,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "slash",
+    "slash",
+    "stage",
+    "body",
+    "slash",
+    "slash",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "6d7bac31705e"
+  },
+  "MOVE_METAL_SOUND": {
+   "type": "STEEL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "notes",
+    "notes",
+    "notes",
+    "notes"
+   ],
+   "settled_at": 1,
+   "signature": "5815b7acb79a"
+  },
+  "MOVE_METEOR_MASH": {
+   "type": "STEEL",
+   "step": 3,
+   "power": 90,
+   "by_damage": false,
+   "forms": [
+    "sparkles",
+    "sparkles",
+    "foot",
+    "sparkles",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "8b7a48b25b0c"
+  },
+  "MOVE_METRONOME": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "bubbles",
+    "notes"
+   ],
+   "settled_at": 1,
+   "signature": "c9b0baf802a4"
+  },
+  "MOVE_MILK_DRINK": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "orb_arc",
+    "ring",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "6149dc182190"
+  },
+  "MOVE_MIMIC": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "orb_homing"
+   ],
+   "settled_at": 2,
+   "signature": "6c9a441e9c2a"
+  },
+  "MOVE_MIND_READER": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "eye",
+    "sparkles",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye",
+    "eye"
+   ],
+   "settled_at": 1,
+   "signature": "768b64133fec"
+  },
+  "MOVE_MINIMIZE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "bb1910d4e57b"
+  },
+  "MOVE_MIRROR_COAT": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "wall",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 2,
+   "signature": "1406dcdadacc"
+  },
+  "MOVE_MIRROR_MOVE": {
+   "type": "FLYING",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "1c06ce91b8b9"
+  },
+  "MOVE_MIST": {
+   "type": "ICE",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke"
+   ],
+   "settled_at": 1,
+   "signature": "22aeba83102f"
+  },
+  "MOVE_MIST_BALL": {
+   "type": "PSYCHIC",
+   "step": 5,
+   "power": 95,
+   "by_damage": false,
+   "forms": [
+    "mist",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "52fbcbc507d3"
+  },
+  "MOVE_MOONLIGHT": {
+   "type": "FAIRY",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "308d3e93f8a2"
+  },
+  "MOVE_MORNING_SUN": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "ad9ee02b7f32"
+  },
+  "MOVE_MUDDY_WATER": {
+   "type": "WATER",
+   "step": 3,
+   "power": 90,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "b44fd7117b15"
+  },
+  "MOVE_MUD_SHOT": {
+   "type": "GROUND",
+   "step": 2,
+   "power": 55,
+   "by_damage": false,
+   "forms": [
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing"
+   ],
+   "settled_at": 1,
+   "signature": "dc9eb8219d45"
+  },
+  "MOVE_MUD_SLAP": {
+   "type": "GROUND",
+   "step": 1,
+   "power": 20,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "body",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust"
+   ],
+   "settled_at": 2,
+   "signature": "b5480e38030b"
+  },
+  "MOVE_MUD_SPORT": {
+   "type": "GROUND",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust"
+   ],
+   "settled_at": 1,
+   "signature": "24a6faabd713"
+  },
+  "MOVE_NATURE_POWER": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "ba171727acfd"
+  },
+  "MOVE_NEEDLE_ARM": {
+   "type": "GRASS",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "needle",
+    "needle",
+    "needle",
+    "needle",
+    "needle",
+    "needle",
+    "needle",
+    "needle",
+    "needle",
+    "needle",
+    "needle",
+    "needle",
+    "splat",
+    "foot",
+    "needle",
+    "needle",
+    "needle",
+    "needle",
+    "needle",
+    "needle",
+    "needle",
+    "needle"
+   ],
+   "settled_at": 1,
+   "signature": "71b2b748a85e"
+  },
+  "MOVE_NIGHTMARE": {
+   "type": "GHOST",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "a0b95d1f5b9f"
+  },
+  "MOVE_NIGHT_SHADE": {
+   "type": "GHOST",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "e810fd3b4603"
+  },
+  "MOVE_OCTAZOOKA": {
+   "type": "WATER",
+   "step": 2,
+   "power": 65,
+   "by_damage": false,
+   "forms": [
+    "orb_arc",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke"
+   ],
+   "settled_at": 1,
+   "signature": "4e13556fdfa3"
+  },
+  "MOVE_ODOR_SLEUTH": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "body",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "a66531762dc7"
+  },
+  "MOVE_OUTRAGE": {
+   "type": "DRAGON",
+   "step": 5,
+   "power": 120,
+   "by_damage": false,
+   "forms": [
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame"
+   ],
+   "settled_at": 1,
+   "signature": "1fd8e0108c51"
+  },
+  "MOVE_OVERHEAT": {
+   "type": "FIRE",
+   "step": 5,
+   "power": 130,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "stage",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "splat",
+    "splat",
+    "splat",
+    "splat",
+    "stage",
+    "stage",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "8e8c8d0056fd"
+  },
+  "MOVE_PAIN_SPLIT": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "orb_arc",
+    "orb_arc",
+    "orb_arc",
+    "orb_arc",
+    "orb_arc",
+    "orb_arc"
+   ],
+   "settled_at": 1,
+   "signature": "8726c1dbcaa2"
+  },
+  "MOVE_PAY_DAY": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "coins",
+    "splat",
+    "coins"
+   ],
+   "settled_at": 1,
+   "signature": "85faa012ac77"
+  },
+  "MOVE_PECK": {
+   "type": "FLYING",
+   "step": 1,
+   "power": 35,
+   "by_damage": false,
+   "forms": [
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "197c6292ba56"
+  },
+  "MOVE_PERISH_SONG": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "stage",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "ac156b2561d7"
+  },
+  "MOVE_PETAL_DANCE": {
+   "type": "GRASS",
+   "step": 5,
+   "power": 120,
+   "by_damage": false,
+   "forms": [
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "body",
+    "splat",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "403697f0fd4b"
+  },
+  "MOVE_PIN_MISSILE": {
+   "type": "BUG",
+   "step": 1,
+   "power": 25,
+   "by_damage": false,
+   "forms": [
+    "needle",
+    "needle",
+    "splat",
+    "needle",
+    "splat",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "adcba9a54568"
+  },
+  "MOVE_POISON_FANG": {
+   "type": "POISON",
+   "step": 2,
+   "power": 50,
+   "by_damage": false,
+   "forms": [
+    "fang",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles"
+   ],
+   "settled_at": 1,
+   "signature": "9f57e5dbdf3f"
+  },
+  "MOVE_POISON_GAS": {
+   "type": "POISON",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke"
+   ],
+   "settled_at": 1,
+   "signature": "4cbe064b07e4"
+  },
+  "MOVE_POISON_POWDER": {
+   "type": "POISON",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores"
+   ],
+   "settled_at": 1,
+   "signature": "82af554023f3"
+  },
+  "MOVE_POISON_STING": {
+   "type": "POISON",
+   "step": 1,
+   "power": 15,
+   "by_damage": false,
+   "forms": [
+    "needle",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles"
+   ],
+   "settled_at": 1,
+   "signature": "662878607a84"
+  },
+  "MOVE_POISON_TAIL": {
+   "type": "POISON",
+   "step": 2,
+   "power": 50,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles"
+   ],
+   "settled_at": 1,
+   "signature": "96ee97dfb60e"
+  },
+  "MOVE_POUND": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "splat"
+   ],
+   "settled_at": 6,
+   "signature": "de02494bb45b"
+  },
+  "MOVE_POWDER_SNOW": {
+   "type": "ICE",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "8142eb946462"
+  },
+  "MOVE_PRESENT": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "coins"
+   ],
+   "settled_at": 1,
+   "signature": "7fa37c474b80"
+  },
+  "MOVE_PROTECT": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "wall"
+   ],
+   "settled_at": 1,
+   "signature": "e974845647bf"
+  },
+  "MOVE_PSYBEAM": {
+   "type": "PSYCHIC",
+   "step": 2,
+   "power": 65,
+   "by_damage": false,
+   "forms": [
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring"
+   ],
+   "settled_at": 1,
+   "signature": "257463d7ec01"
+  },
+  "MOVE_PSYCHIC": {
+   "type": "PSYCHIC",
+   "step": 3,
+   "power": 90,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "144e39f3eca9"
+  },
+  "MOVE_PSYCHO_BOOST": {
+   "type": "PSYCHIC",
+   "step": 5,
+   "power": 140,
+   "by_damage": false,
+   "forms": [
+    "orb_homing"
+   ],
+   "settled_at": 1,
+   "signature": "96c480ad8a9f"
+  },
+  "MOVE_PSYCH_UP": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "glow"
+   ],
+   "settled_at": 2,
+   "signature": "eea9fd5a512e"
+  },
+  "MOVE_PSYWAVE": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring"
+   ],
+   "settled_at": 1,
+   "signature": "667f808d2d1c"
+  },
+  "MOVE_PURSUIT": {
+   "type": "DARK",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "0f384157832a"
+  },
+  "MOVE_QUICK_ATTACK": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "splat"
+   ],
+   "settled_at": 3,
+   "signature": "6ed9a53e1bfc"
+  },
+  "MOVE_RAGE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 20,
+   "by_damage": false,
+   "forms": [
+    "eye",
+    "eye",
+    "body",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "fac4b89d32d7"
+  },
+  "MOVE_RAIN_DANCE": {
+   "type": "WATER",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "ae719b942d7d"
+  },
+  "MOVE_RAPID_SPIN": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 50,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "d9b2e05b09a6"
+  },
+  "MOVE_RAZOR_LEAF": {
+   "type": "GRASS",
+   "step": 2,
+   "power": 55,
+   "by_damage": false,
+   "forms": [
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves"
+   ],
+   "settled_at": 1,
+   "signature": "7ac00ed0c795"
+  },
+  "MOVE_RAZOR_WIND": {
+   "type": "NORMAL",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "slash",
+    "slash",
+    "slash"
+   ],
+   "settled_at": 1,
+   "signature": "1e653f13821d"
+  },
+  "MOVE_RECOVER": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "85909f52f997"
+  },
+  "MOVE_RECYCLE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "ring"
+   ],
+   "settled_at": 1,
+   "signature": "a5fb10235768"
+  },
+  "MOVE_REFLECT": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "wall",
+    "wall",
+    "wall",
+    "wall"
+   ],
+   "settled_at": 1,
+   "signature": "0ff781cb769e"
+  },
+  "MOVE_REFRESH": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "sparkles",
+    "sparkles",
+    "stage",
+    "ring"
+   ],
+   "settled_at": 1,
+   "signature": "15b24e5c8930"
+  },
+  "MOVE_REST": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "letters",
+    "letters",
+    "letters"
+   ],
+   "settled_at": 1,
+   "signature": "9c661ef6015a"
+  },
+  "MOVE_RETURN": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "333812796677"
+  },
+  "MOVE_REVENGE": {
+   "type": "FIGHTING",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "slash",
+    "body",
+    "slash",
+    "splat",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "4163eb96e2a8"
+  },
+  "MOVE_REVERSAL": {
+   "type": "FIGHTING",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "stage",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "body",
+    "stage",
+    "foot",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "72205dc75d15"
+  },
+  "MOVE_ROAR": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes"
+   ],
+   "settled_at": 3,
+   "signature": "f08f3efc9356"
+  },
+  "MOVE_ROCK_BLAST": {
+   "type": "ROCK",
+   "step": 1,
+   "power": 25,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "rocks",
+    "splat",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks"
+   ],
+   "settled_at": 1,
+   "signature": "8e85c3320710"
+  },
+  "MOVE_ROCK_SLIDE": {
+   "type": "ROCK",
+   "step": 3,
+   "power": 75,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks"
+   ],
+   "settled_at": 1,
+   "signature": "fc420bb5aa0d"
+  },
+  "MOVE_ROCK_SMASH": {
+   "type": "FIGHTING",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "splat",
+    "foot",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks"
+   ],
+   "settled_at": 1,
+   "signature": "84473edbf9db"
+  },
+  "MOVE_ROCK_THROW": {
+   "type": "ROCK",
+   "step": 2,
+   "power": 50,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks"
+   ],
+   "settled_at": 1,
+   "signature": "fc1954b3e766"
+  },
+  "MOVE_ROCK_TOMB": {
+   "type": "ROCK",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "glow"
+   ],
+   "settled_at": 1,
+   "signature": "b0c94573fea6"
+  },
+  "MOVE_ROLE_PLAY": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "f2798e382737"
+  },
+  "MOVE_ROLLING_KICK": {
+   "type": "FIGHTING",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "body",
+    "splat",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "78e94c435a21"
+  },
+  "MOVE_ROLLOUT": {
+   "type": "ROCK",
+   "step": 1,
+   "power": 30,
+   "by_damage": false,
+   "forms": [
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "95cc59217a2f"
+  },
+  "MOVE_SACRED_FIRE": {
+   "type": "FIRE",
+   "step": 5,
+   "power": 100,
+   "by_damage": false,
+   "forms": [
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame"
+   ],
+   "settled_at": 1,
+   "signature": "f08dc63cf4ab"
+  },
+  "MOVE_SAFEGUARD": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "ring",
+    "ring",
+    "ring"
+   ],
+   "settled_at": 1,
+   "signature": "86d2fb91c506"
+  },
+  "MOVE_SANDSTORM": {
+   "type": "ROCK",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust"
+   ],
+   "settled_at": 1,
+   "signature": "d38b7465af02"
+  },
+  "MOVE_SAND_ATTACK": {
+   "type": "GROUND",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "body",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust"
+   ],
+   "settled_at": 2,
+   "signature": "a1bfc770cb72"
+  },
+  "MOVE_SAND_TOMB": {
+   "type": "GROUND",
+   "step": 1,
+   "power": 35,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "dust",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "ad524ba7e63c"
+  },
+  "MOVE_SCARY_FACE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "sparkles",
+    "sparkles",
+    "stage"
+   ],
+   "settled_at": 3,
+   "signature": "4cfe2fdc139c"
+  },
+  "MOVE_SCRATCH": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "slash"
+   ],
+   "settled_at": 2,
+   "signature": "8a753cbfeadc"
+  },
+  "MOVE_SCREECH": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "ring",
+    "ring"
+   ],
+   "settled_at": 1,
+   "signature": "1db4985673d5"
+  },
+  "MOVE_SECRET_POWER": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 70,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "fist",
+    "splat",
+    "body",
+    "body",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "61603489c5ff"
+  },
+  "MOVE_SEISMIC_TOSS": {
+   "type": "FIGHTING",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "e20339f2d676"
+  },
+  "MOVE_SELF_DESTRUCT": {
+   "type": "NORMAL",
+   "step": 5,
+   "power": 200,
+   "by_damage": false,
+   "forms": [
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst",
+    "flame_burst"
+   ],
+   "settled_at": 1,
+   "signature": "62f2b9cdca2d"
+  },
+  "MOVE_SHADOW_BALL": {
+   "type": "GHOST",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "orb_arc"
+   ],
+   "settled_at": 1,
+   "signature": "1af04fa8f09f"
+  },
+  "MOVE_SHADOW_PUNCH": {
+   "type": "GHOST",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "splat",
+    "foot"
+   ],
+   "settled_at": 1,
+   "signature": "6e6777f11173"
+  },
+  "MOVE_SHARPEN": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "orb_arc"
+   ],
+   "settled_at": 1,
+   "signature": "bc5dba58239f"
+  },
+  "MOVE_SHEER_COLD": {
+   "type": "ICE",
+   "step": 5,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "d58ae5b85713"
+  },
+  "MOVE_SHOCK_WAVE": {
+   "type": "ELECTRIC",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "charge_orb"
+   ],
+   "settled_at": 1,
+   "signature": "68d44381abd4"
+  },
+  "MOVE_SIGNAL_BEAM": {
+   "type": "BUG",
+   "step": 3,
+   "power": 75,
+   "by_damage": false,
+   "forms": [
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "stage",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam"
+   ],
+   "settled_at": 1,
+   "signature": "363205c60408"
+  },
+  "MOVE_SILVER_WIND": {
+   "type": "BUG",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "eb0e065568bf"
+  },
+  "MOVE_SING": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes"
+   ],
+   "settled_at": 2,
+   "signature": "e0d88beb63f6"
+  },
+  "MOVE_SKETCH": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "fist"
+   ],
+   "settled_at": 1,
+   "signature": "0bb4b5ccb115"
+  },
+  "MOVE_SKILL_SWAP": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "e614ec690060"
+  },
+  "MOVE_SKULL_BASH": {
+   "type": "NORMAL",
+   "step": 5,
+   "power": 130,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "cbb97a6c1f61"
+  },
+  "MOVE_SKY_ATTACK": {
+   "type": "FLYING",
+   "step": 5,
+   "power": 140,
+   "by_damage": false,
+   "forms": [
+    "orb_big"
+   ],
+   "settled_at": 1,
+   "signature": "0ae61b518a43"
+  },
+  "MOVE_SKY_UPPERCUT": {
+   "type": "FIGHTING",
+   "step": 3,
+   "power": 85,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "splat",
+    "splat",
+    "splat",
+    "splat",
+    "splat",
+    "body",
+    "body",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "3ac1a4b6a90a"
+  },
+  "MOVE_SLACK_OFF": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "f0f54328b13a"
+  },
+  "MOVE_SLAM": {
+   "type": "NORMAL",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "fist",
+    "splat",
+    "body",
+    "body",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "85320f4c6dde"
+  },
+  "MOVE_SLASH": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 70,
+   "by_damage": false,
+   "forms": [
+    "slash",
+    "slash"
+   ],
+   "settled_at": 1,
+   "signature": "bfe3d8b935ff"
+  },
+  "MOVE_SLEEP_POWDER": {
+   "type": "GRASS",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores"
+   ],
+   "settled_at": 2,
+   "signature": "f620de773abe"
+  },
+  "MOVE_SLEEP_TALK": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "letters",
+    "letters",
+    "letters",
+    "letters",
+    "letters",
+    "letters",
+    "letters",
+    "letters",
+    "letters"
+   ],
+   "settled_at": 1,
+   "signature": "22d40440cb74"
+  },
+  "MOVE_SLUDGE": {
+   "type": "POISON",
+   "step": 2,
+   "power": 65,
+   "by_damage": false,
+   "forms": [
+    "smoke",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles"
+   ],
+   "settled_at": 1,
+   "signature": "a19f431f8b7c"
+  },
+  "MOVE_SLUDGE_BOMB": {
+   "type": "POISON",
+   "step": 3,
+   "power": 90,
+   "by_damage": false,
+   "forms": [
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles"
+   ],
+   "settled_at": 1,
+   "signature": "5697daf9cc43"
+  },
+  "MOVE_SMELLING_SALT": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 70,
+   "by_damage": false,
+   "forms": [
+    "fist",
+    "fist",
+    "eye"
+   ],
+   "settled_at": 1,
+   "signature": "4ccfed44e779"
+  },
+  "MOVE_SMOG": {
+   "type": "POISON",
+   "step": 1,
+   "power": 30,
+   "by_damage": false,
+   "forms": [
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke"
+   ],
+   "settled_at": 1,
+   "signature": "e492fcfda6e1"
+  },
+  "MOVE_SMOKESCREEN": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "orb_arc",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke",
+    "smoke"
+   ],
+   "settled_at": 1,
+   "signature": "2156a74b3a0d"
+  },
+  "MOVE_SNATCH": {
+   "type": "DARK",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "21092831dbb7"
+  },
+  "MOVE_SNORE": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 50,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "letters",
+    "letters",
+    "letters",
+    "stage",
+    "letters",
+    "letters",
+    "letters"
+   ],
+   "settled_at": 1,
+   "signature": "1caa5fc69b2a"
+  },
+  "MOVE_SOFT_BOILED": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "orb_arc",
+    "orb_arc",
+    "stage",
+    "ring",
+    "ring",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "4482ae5022bf"
+  },
+  "MOVE_SOLAR_BEAM": {
+   "type": "GRASS",
+   "step": 5,
+   "power": 120,
+   "by_damage": false,
+   "forms": [
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam",
+    "beam"
+   ],
+   "settled_at": 1,
+   "signature": "47ca3c7b6767"
+  },
+  "MOVE_SONIC_BOOM": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "notes",
+    "notes",
+    "notes",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "5801ead03e7e"
+  },
+  "MOVE_SPARK": {
+   "type": "ELECTRIC",
+   "step": 2,
+   "power": 65,
+   "by_damage": false,
+   "forms": [
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "body",
+    "splat",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt"
+   ],
+   "settled_at": 1,
+   "signature": "c129b64435e7"
+  },
+  "MOVE_SPIDER_WEB": {
+   "type": "BUG",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "6960505564af"
+  },
+  "MOVE_SPIKES": {
+   "type": "GROUND",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "needle",
+    "needle",
+    "needle"
+   ],
+   "settled_at": 1,
+   "signature": "3349acad849c"
+  },
+  "MOVE_SPIKE_CANNON": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 20,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "needle",
+    "needle",
+    "needle",
+    "splat",
+    "splat",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "d76fc68f5f0b"
+  },
+  "MOVE_SPITE": {
+   "type": "GHOST",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "f72c7e148150"
+  },
+  "MOVE_SPIT_UP": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "splat",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "3955f559287d"
+  },
+  "MOVE_SPLASH": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "c4c35574f7df"
+  },
+  "MOVE_SPORE": {
+   "type": "GRASS",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores"
+   ],
+   "settled_at": 3,
+   "signature": "9a07d7293ce9"
+  },
+  "MOVE_STEEL_WING": {
+   "type": "STEEL",
+   "step": 2,
+   "power": 70,
+   "by_damage": false,
+   "forms": [
+    "notes",
+    "notes",
+    "body",
+    "splat",
+    "splat",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "23f6cdad6ca6"
+  },
+  "MOVE_STOCKPILE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "charge_orb",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "d1906b33c275"
+  },
+  "MOVE_STOMP": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 65,
+   "by_damage": false,
+   "forms": [
+    "foot",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "f6f4fc151a95"
+  },
+  "MOVE_STRENGTH": {
+   "type": "NORMAL",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "splat",
+    "splat",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "a89669027085"
+  },
+  "MOVE_STRING_SHOT": {
+   "type": "BUG",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "thread",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "f6b5c2ec157a"
+  },
+  "MOVE_STRUGGLE": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 50,
+   "by_damage": false,
+   "forms": [
+    "ring",
+    "ring",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "f47cbf5c13c8"
+  },
+  "MOVE_STUN_SPORE": {
+   "type": "GRASS",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores",
+    "spores"
+   ],
+   "settled_at": 2,
+   "signature": "854eb7dfc136"
+  },
+  "MOVE_SUBMISSION": {
+   "type": "FIGHTING",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "splat",
+    "splat",
+    "splat",
+    "splat",
+    "splat",
+    "splat",
+    "splat",
+    "splat",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "6218dace0b81"
+  },
+  "MOVE_SUBSTITUTE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "16b5507cc0ad"
+  },
+  "MOVE_SUNNY_DAY": {
+   "type": "FIRE",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "4aa829d03bbc"
+  },
+  "MOVE_SUPERPOWER": {
+   "type": "FIGHTING",
+   "step": 5,
+   "power": 120,
+   "by_damage": false,
+   "forms": [
+    "orb_homing",
+    "stage",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "rocks",
+    "flame"
+   ],
+   "settled_at": 1,
+   "signature": "147324f7d8e9"
+  },
+  "MOVE_SUPERSONIC": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring"
+   ],
+   "settled_at": 1,
+   "signature": "461c5501dc36"
+  },
+  "MOVE_SUPER_FANG": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": true,
+   "forms": [
+    "body",
+    "fang",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "7c6f61ce62cb"
+  },
+  "MOVE_SURF": {
+   "type": "WATER",
+   "step": 3,
+   "power": 90,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "f10dc89cb525"
+  },
+  "MOVE_SWAGGER": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "smoke",
+    "eye",
+    "eye"
+   ],
+   "settled_at": 1,
+   "signature": "5f2487d92be0"
+  },
+  "MOVE_SWALLOW": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "9b0b5e3208d4"
+  },
+  "MOVE_SWEET_KISS": {
+   "type": "FAIRY",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "feathers",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts",
+    "hearts"
+   ],
+   "settled_at": 1,
+   "signature": "55bd995e2379"
+  },
+  "MOVE_SWEET_SCENT": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves"
+   ],
+   "settled_at": 1,
+   "signature": "6fd36bf87ec8"
+  },
+  "MOVE_SWIFT": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "79292cd2a8a7"
+  },
+  "MOVE_SWORDS_DANCE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "slash"
+   ],
+   "settled_at": 2,
+   "signature": "c39bbf580ee3"
+  },
+  "MOVE_SYNTHESIS": {
+   "type": "GRASS",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "sparkles"
+   ],
+   "settled_at": 1,
+   "signature": "10ef0fc2c2fb"
+  },
+  "MOVE_TACKLE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "6be6d7b7b5a3"
+  },
+  "MOVE_TAIL_GLOW": {
+   "type": "BUG",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "charge_orb",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "5e4161698232"
+  },
+  "MOVE_TAIL_WHIP": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "91e43901774b"
+  },
+  "MOVE_TAKE_DOWN": {
+   "type": "NORMAL",
+   "step": 3,
+   "power": 90,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "splat",
+    "body",
+    "body",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "dca7aa1cb509"
+  },
+  "MOVE_TAUNT": {
+   "type": "DARK",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "bubbles",
+    "glow",
+    "eye",
+    "eye"
+   ],
+   "settled_at": 1,
+   "signature": "bccee66c79a7"
+  },
+  "MOVE_TEETER_DANCE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes"
+   ],
+   "settled_at": 1,
+   "signature": "c9723b7fdada"
+  },
+  "MOVE_TELEPORT": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "60b406d78abb"
+  },
+  "MOVE_THIEF": {
+   "type": "DARK",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "6503f0484106"
+  },
+  "MOVE_THRASH": {
+   "type": "NORMAL",
+   "step": 5,
+   "power": 120,
+   "by_damage": false,
+   "forms": [
+    "foot",
+    "foot",
+    "foot"
+   ],
+   "settled_at": 1,
+   "signature": "56a1aef54d98"
+  },
+  "MOVE_THUNDER": {
+   "type": "ELECTRIC",
+   "step": 4,
+   "power": 110,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "23b9c735df9b"
+  },
+  "MOVE_THUNDERBOLT": {
+   "type": "ELECTRIC",
+   "step": 3,
+   "power": 90,
+   "by_damage": false,
+   "forms": [
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt"
+   ],
+   "settled_at": 1,
+   "signature": "2e7da8e46563"
+  },
+  "MOVE_THUNDER_PUNCH": {
+   "type": "ELECTRIC",
+   "step": 3,
+   "power": 75,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "foot",
+    "splat",
+    "bolt",
+    "bolt",
+    "bolt",
+    "splat",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "32f75ce46271"
+  },
+  "MOVE_THUNDER_SHOCK": {
+   "type": "ELECTRIC",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt"
+   ],
+   "settled_at": 1,
+   "signature": "b0934dc05492"
+  },
+  "MOVE_THUNDER_WAVE": {
+   "type": "ELECTRIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "bolt",
+    "bolt",
+    "bolt"
+   ],
+   "settled_at": 1,
+   "signature": "441394d88ea2"
+  },
+  "MOVE_TICKLE": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "sparkles",
+    "sparkles",
+    "stage"
+   ],
+   "settled_at": 3,
+   "signature": "4fb665529a66"
+  },
+  "MOVE_TORMENT": {
+   "type": "DARK",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "eye",
+    "eye"
+   ],
+   "settled_at": 1,
+   "signature": "628db9831a10"
+  },
+  "MOVE_TOXIC": {
+   "type": "POISON",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles"
+   ],
+   "settled_at": 1,
+   "signature": "484754ec369c"
+  },
+  "MOVE_TRANSFORM": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "2af19508daab"
+  },
+  "MOVE_TRICK": {
+   "type": "PSYCHIC",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "orb_arc",
+    "orb_arc"
+   ],
+   "settled_at": 1,
+   "signature": "4aceb2746edd"
+  },
+  "MOVE_TRIPLE_KICK": {
+   "type": "FIGHTING",
+   "step": 1,
+   "power": 10,
+   "by_damage": false,
+   "forms": [
+    "foot",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "8061333bfc40"
+  },
+  "MOVE_TRI_ATTACK": {
+   "type": "NORMAL",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "orb_arc",
+    "stage",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "flame",
+    "bolt",
+    "bolt",
+    "bolt",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "shards",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "879b9ff4242e"
+  },
+  "MOVE_TWINEEDLE": {
+   "type": "BUG",
+   "step": 1,
+   "power": 25,
+   "by_damage": false,
+   "forms": [
+    "needle",
+    "needle",
+    "splat",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "fbbf021e2f28"
+  },
+  "MOVE_TWISTER": {
+   "type": "DRAGON",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "leaves",
+    "leaves",
+    "leaves",
+    "leaves",
+    "rocks",
+    "leaves",
+    "leaves",
+    "rocks",
+    "leaves",
+    "rocks",
+    "leaves",
+    "leaves",
+    "splat",
+    "splat",
+    "splat",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "7f5469b3de13"
+  },
+  "MOVE_UPROAR": {
+   "type": "NORMAL",
+   "step": 3,
+   "power": 90,
+   "by_damage": false,
+   "forms": [
+    "ring",
+    "notes",
+    "notes",
+    "ring",
+    "notes",
+    "notes",
+    "ring",
+    "notes",
+    "notes"
+   ],
+   "settled_at": 1,
+   "signature": "6bcc4a4f6d92"
+  },
+  "MOVE_VICE_GRIP": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 55,
+   "by_damage": false,
+   "forms": [
+    "fang",
+    "fang",
+    "splat"
+   ],
+   "settled_at": 1,
+   "signature": "105934c9f153"
+  },
+  "MOVE_VINE_WHIP": {
+   "type": "GRASS",
+   "step": 2,
+   "power": 45,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "leaves"
+   ],
+   "settled_at": 1,
+   "signature": "b15a27317412"
+  },
+  "MOVE_VITAL_THROW": {
+   "type": "FIGHTING",
+   "step": 2,
+   "power": 70,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "splat",
+    "body",
+    "body",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "51dd65a10515"
+  },
+  "MOVE_VOLT_TACKLE": {
+   "type": "ELECTRIC",
+   "step": 5,
+   "power": 120,
+   "by_damage": false,
+   "forms": [
+    "orb_homing",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt"
+   ],
+   "settled_at": 1,
+   "signature": "459f5500680f"
+  },
+  "MOVE_WATERFALL": {
+   "type": "WATER",
+   "step": 3,
+   "power": 80,
+   "by_damage": false,
+   "forms": [
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "bubbles",
+    "body",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles",
+    "splat",
+    "bubbles",
+    "bubbles"
+   ],
+   "settled_at": 1,
+   "signature": "f107910e17a2"
+  },
+  "MOVE_WATER_GUN": {
+   "type": "WATER",
+   "step": 1,
+   "power": 40,
+   "by_damage": false,
+   "forms": [
+    "drops",
+    "splat",
+    "drops",
+    "drops",
+    "drops"
+   ],
+   "settled_at": 1,
+   "signature": "2affdc969ced"
+  },
+  "MOVE_WATER_PULSE": {
+   "type": "WATER",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "drops",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "fb94a7c0ea30"
+  },
+  "MOVE_WATER_SPORT": {
+   "type": "WATER",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "5a73de3d35cd"
+  },
+  "MOVE_WATER_SPOUT": {
+   "type": "WATER",
+   "step": 5,
+   "power": 150,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 1,
+   "signature": "1f35885ecdc0"
+  },
+  "MOVE_WEATHER_BALL": {
+   "type": "NORMAL",
+   "step": 2,
+   "power": 50,
+   "by_damage": false,
+   "forms": [
+    "body",
+    "orb_arc",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "82ecd236e966"
+  },
+  "MOVE_WHIRLPOOL": {
+   "type": "WATER",
+   "step": 1,
+   "power": 35,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "ring",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "48553944d3ae"
+  },
+  "MOVE_WHIRLWIND": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes",
+    "notes"
+   ],
+   "settled_at": 2,
+   "signature": "04c75acd1a79"
+  },
+  "MOVE_WILL_O_WISP": {
+   "type": "FIRE",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "orb_homing",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl",
+    "whirl"
+   ],
+   "settled_at": 1,
+   "signature": "ed0b02d3a4b4"
+  },
+  "MOVE_WING_ATTACK": {
+   "type": "FLYING",
+   "step": 2,
+   "power": 60,
+   "by_damage": false,
+   "forms": [
+    "notes",
+    "notes",
+    "body",
+    "splat",
+    "splat",
+    "body"
+   ],
+   "settled_at": 1,
+   "signature": "682a912ee8b1"
+  },
+  "MOVE_WISH": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "stage",
+    "sparkles",
+    "sparkles",
+    "sparkles",
+    "stage"
+   ],
+   "settled_at": 1,
+   "signature": "2c76c1e80f7d"
+  },
+  "MOVE_WITHDRAW": {
+   "type": "WATER",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 3,
+   "signature": "541fe5b066f3"
+  },
+  "MOVE_WRAP": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 15,
+   "by_damage": false,
+   "forms": [],
+   "settled_at": 4,
+   "signature": "bfba03d4da3c"
+  },
+  "MOVE_YAWN": {
+   "type": "NORMAL",
+   "step": 1,
+   "power": 0,
+   "by_damage": false,
+   "forms": [
+    "smoke",
+    "smoke",
+    "smoke"
+   ],
+   "settled_at": 1,
+   "signature": "e7ea4a6b18ce"
+  },
+  "MOVE_ZAP_CANNON": {
+   "type": "ELECTRIC",
+   "step": 5,
+   "power": 120,
+   "by_damage": false,
+   "forms": [
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt",
+    "bolt"
+   ],
+   "settled_at": 1,
+   "signature": "279047627667"
+  }
+ }
+}
