@@ -286,6 +286,11 @@ pub fn mons_state_to_doubles(party: &[crate::core::Pokemon]) -> u16 {
     }
 }
 
+/// The game's own specials sit above FireRed's table of them: a special number from this one on is `OWN_SPECIALS[number - base]`
+/// (own scripts may use them, see own_scenes.rs; FireRed's own bytes never do).
+pub const OWN_SPECIAL_BASE: u16 = 0xF000;
+pub const OWN_SPECIALS: [&str; 2] = ["BedRestTarget", "RestAtBed"];
+
 pub struct Vm {
     pub pc: Option<u32>,
     pub comparison: u8,
@@ -970,17 +975,21 @@ impl Vm {
                     None
                 };
                 let index = self.half(data)?;
-                let table = data.label("gSpecials")? as usize + usize::from(index) * 4;
-                let address = data
-                    .bytes
-                    .get(table..table + 4)
-                    .ok_or("Invalid special index")?;
-                let address = u32::from_le_bytes(address.try_into().unwrap());
-                let name = data
-                    .imports
-                    .get(&address)
-                    .ok_or("Unresolved special")?
-                    .clone();
+                let name = if index >= OWN_SPECIAL_BASE {
+                    // The game's own specials (the bed): numbers above FireRed's table, by name.
+                    OWN_SPECIALS.get(usize::from(index - OWN_SPECIAL_BASE)).ok_or("Unknown own special")?.to_string()
+                } else {
+                    let table = data.label("gSpecials")? as usize + usize::from(index) * 4;
+                    let address = data
+                        .bytes
+                        .get(table..table + 4)
+                        .ok_or("Invalid special index")?;
+                    let address = u32::from_le_bytes(address.try_into().unwrap());
+                    data.imports
+                        .get(&address)
+                        .ok_or("Unresolved special")?
+                        .clone()
+                };
                 let result = destination.unwrap_or(0x800d);
                 match name.as_str() {
                     // GetProfOaksRatingMessage (prof_pc.c 106-109): ShowFieldMessage of the rating for VAR_0x8004's count,
@@ -990,6 +999,24 @@ impl Vm {
                         let (text, complete) = rating_text(&data.rating, count, state.pokedex.caught_national(KANTO_DEX_COUNT));
                         state.events.var_set(0x800d, u16::from(complete))?;
                         return Ok(Some(Host::Message(data.label(text)?)));
+                    }
+                    // The bed (TD-5, own special): VAR_RESULT is 0 when there is nothing to rest through (PC CLOCK, ALWAYS DAY), 1 when the
+                    // bed offers a rest until night, 2 until morning.
+                    "BedRestTarget" => {
+                        let offer = crate::daynight::bed_offer(state.rules().day_night(), state.day_time);
+                        state.events.var_set(result, match offer {
+                            None => 0,
+                            Some(crate::daynight::Rest::UntilNight) => 1,
+                            Some(crate::daynight::Rest::UntilMorning) => 2,
+                        })?;
+                        return Ok(None);
+                    }
+                    // The rest itself: the game's time moves to the next 20:00 or 07:00. Nothing else changes (no healing).
+                    "RestAtBed" => {
+                        if let Some(rest) = crate::daynight::bed_offer(state.rules().day_night(), state.day_time) {
+                            state.day_time = crate::daynight::rest_until(rest);
+                        }
+                        return Ok(None);
                     }
                     // HasAllMons (pokedex.c 123-150).
                     "HasAllMons" => {

@@ -116,6 +116,37 @@ pub fn phase(hour: f32) -> Phase {
     }
 }
 
+// ---- the bed (TD-5) -------------------------------------------------------------------------------------------------------
+
+/// TD-5: the bed at home lets the player rest until morning or until night, and heals nothing. Morning is 07:00 (the day's band
+/// begins, TD-3) and night 20:00 (the night band begins).
+pub const MORNING_AT: u32 = 7 * 3600;
+pub const NIGHT_AT: u32 = 20 * 3600;
+
+/// What the bed offers now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rest {
+    UntilMorning,
+    UntilNight,
+}
+
+/// The one question the bed asks: in the day (07:00 to 20:00) it offers to rest until night, at night until morning. Only the game's own
+/// clock can be rested through: under PC CLOCK the hour is the PC's and under ALWAYS DAY there is none, so the bed offers nothing.
+pub fn bed_offer(mode: DayNight, day_time: u32) -> Option<Rest> {
+    if !mode.runs_game_clock() {
+        return None;
+    }
+    Some(if (MORNING_AT..NIGHT_AT).contains(&(day_time % DAY)) { Rest::UntilNight } else { Rest::UntilMorning })
+}
+
+/// The game's time after the rest: the next 20:00 or the next 07:00 (the offer is always for the next one, so no day is skipped).
+pub fn rest_until(rest: Rest) -> u32 {
+    match rest {
+        Rest::UntilMorning => MORNING_AT,
+        Rest::UntilNight => NIGHT_AT,
+    }
+}
+
 // ---- the light ------------------------------------------------------------------------------------------------------------
 
 /// The sun's illuminance in the game before the cycle (and at noon now), and the ambient light's brightness.
@@ -407,6 +438,19 @@ mod tests {
                 assert!((look.haze[i] - look.sky[i]).abs() < 0.2, "the haze takes the sky's colour at {h}");
             }
         }
+    }
+
+    /// TD-5: the bed offers night in the day and morning at night, and only under GAME TIME; the rest lands on 20:00 or 07:00.
+    #[test]
+    fn the_bed_offers_the_next_night_or_morning() {
+        assert_eq!(bed_offer(DayNight::GameTime, NEW_GAME_AT), Some(Rest::UntilNight));
+        assert_eq!(bed_offer(DayNight::GameTime, 7 * 3600), Some(Rest::UntilNight));
+        assert_eq!(bed_offer(DayNight::GameTime, 20 * 3600 - 1), Some(Rest::UntilNight));
+        assert_eq!(bed_offer(DayNight::GameTime, 20 * 3600), Some(Rest::UntilMorning));
+        assert_eq!(bed_offer(DayNight::GameTime, 3 * 3600), Some(Rest::UntilMorning));
+        assert_eq!(bed_offer(DayNight::PcClock, NEW_GAME_AT), None);
+        assert_eq!(bed_offer(DayNight::AlwaysDay, 3 * 3600), None);
+        assert_eq!((phase(rest_until(Rest::UntilNight) as f32 / 3600.), phase(rest_until(Rest::UntilMorning) as f32 / 3600.)), (Phase::Night, Phase::Day));
     }
 
     /// The setting's names and the save's spelling.

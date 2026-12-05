@@ -318,6 +318,28 @@ impl Asm<'_> {
                 let id = term16(args[0], &[Constant], "an object's local id")?;
                 self.half(id);
             }
+            // The bed's (TD-5): `fadescreen FADE_TO_BLACK` (a byte), `special NAME` and `specialvar VAR, NAME` with one of the game's own specials
+            // (field.rs OWN_SPECIALS: a number above FireRed's table).
+            "fadescreen" => {
+                want(1)?;
+                self.op(cmd)?;
+                let mode = term16(args[0], &[Constant], "a fade")?;
+                self.bytes.push(mode as u8);
+            }
+            "special" | "specialvar" => {
+                let own = |name: &str| crate::field::OWN_SPECIALS.iter().position(|s| *s == name).map(|i| crate::field::OWN_SPECIAL_BASE + i as u16).ok_or_else(|| format!("{name}: not one of the game's own specials (field.rs OWN_SPECIALS)"));
+                if cmd == "special" {
+                    want(1)?;
+                    self.op(cmd)?;
+                    self.half(own(args[0])?);
+                } else {
+                    want(2)?;
+                    self.op(cmd)?;
+                    let var = term16(args[0], &[Own, Scratch], "a variable a script writes")?;
+                    self.half(var);
+                    self.half(own(args[1])?);
+                }
+            }
             "playfanfare" | "delay" => {
                 want(1)?;
                 self.op(cmd)?;
@@ -882,6 +904,56 @@ mod tests {
             }
         }
         panic!("{script} did not end");
+    }
+
+    /// TD-5 through the real path: A on the bed in the player's room (from the cell east of it) runs the bed's script; under GAME TIME it asks one
+    /// question, until night in the day and until morning at night, fades out and in, and moves the game's clock to 20:00 or 07:00 and
+    /// changes nothing else; NO leaves the clock alone; under PC CLOCK and ALWAYS DAY the bed only says it is a bed.
+    #[test]
+    fn the_bed_rests_until_night_or_morning_and_changes_nothing_else() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let world = world();
+        let mut game = Game::new(&world, "bedroom");
+        game.field_scripts = true;
+        game.position = Cell(3, 5);
+        game.facing = Cell(-1, 0);
+        game.interact(&world);
+        assert_eq!(game.pending_script.as_ref().map(|s| s.0.as_str()), Some(crate::BED_SCRIPT), "A on the bed");
+        let mut away = Game::new(&world, "bedroom");
+        away.field_scripts = true;
+        away.position = Cell(5, 5);
+        away.facing = Cell(-1, 0);
+        away.interact(&world);
+        assert!(away.pending_script.is_none(), "not from across the room");
+        let play = |state: &mut State, answer: bool| -> (Vec<u32>, Vec<u8>) {
+            let mut vm = Vm::start(&field, crate::BED_SCRIPT).unwrap();
+            let (mut shown, mut fades) = (Vec::new(), Vec::new());
+            for _ in 0..256 {
+                match vm.run(&field, &core, state, 64).unwrap() {
+                    Step::End => return (shown, fades),
+                    Step::Host(Host::Message(a)) => shown.push(a),
+                    Step::Host(Host::Choice(crate::field::Request::YesNo { .. })) => state.events.var_set(0x800d, u16::from(answer)).unwrap(),
+                    Step::Host(Host::FadeScreen { mode, .. }) => fades.push(mode),
+                    _ => {}
+                }
+            }
+            panic!("the bed's script did not end");
+        };
+        let mut state = State::new(&core, 1, 1);
+        assert_eq!(state.day_time, 10 * 3600);
+        let before = (state.money, state.party.len(), state.play_seconds);
+        let (shown, fades) = play(&mut state, true);
+        assert_eq!((shown, fades, state.day_time), (vec![field.labels["OwnScene_Text_BedUntilNight"], field.labels["OwnScene_Text_NightFell"]], vec![1, 0], 20 * 3600), "rested until night");
+        let (shown, fades) = play(&mut state, true);
+        assert_eq!((shown, fades, state.day_time), (vec![field.labels["OwnScene_Text_BedUntilMorning"], field.labels["OwnScene_Text_MorningCame"]], vec![1, 0], 7 * 3600), "rested until morning");
+        let (shown, fades) = play(&mut state, false);
+        assert_eq!((shown, fades, state.day_time), (vec![field.labels["OwnScene_Text_BedUntilNight"]], vec![], 7 * 3600), "NO changes nothing");
+        assert_eq!((state.money, state.party.len(), state.play_seconds), before, "nothing else is healed or changed");
+        for mode in [crate::daynight::DayNight::PcClock, crate::daynight::DayNight::AlwaysDay] {
+            state.rules = Some(Rules { day_night: Some(mode), ..Rules::modern() });
+            let (shown, fades) = play(&mut state, true);
+            assert_eq!((shown, fades, state.day_time), (vec![field.labels["OwnScene_Text_BedPlain"]], vec![], 7 * 3600), "{mode:?}");
+        }
     }
 
     /// OS-3, OS-4 through the real path, under BOTH presets: after the CASCADEBADGE the girl in Cerulean City offers a

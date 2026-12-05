@@ -8,6 +8,8 @@
     {"name": "MSGBOX_NPC", "number": "2", "access": "constant"},
     {"name": "MSGBOX_DEFAULT", "number": "4", "access": "constant"},
     {"name": "MSGBOX_YESNO", "number": "5", "access": "constant"},
+    {"name": "FADE_FROM_BLACK", "number": "0", "access": "constant"},
+    {"name": "FADE_TO_BLACK", "number": "1", "access": "constant"},
     {"name": "STR_VAR_1", "number": "0", "access": "constant"},
     {"name": "SPECIES_BULBASAUR", "number": "1", "access": "constant"},
     {"name": "SPECIES_CHARMANDER", "number": "4", "access": "constant"},
@@ -267,6 +269,45 @@
     }
   ],
   "scripts": [
+    {
+      "label": "OwnScene_PlayersHouse_Bed",
+      "commands": [
+        "lockall",
+        "specialvar VAR_RESULT, BedRestTarget",
+        "goto_if_eq VAR_RESULT, 1, OwnScene_PlayersHouse_Bed_ToNight",
+        "goto_if_eq VAR_RESULT, 2, OwnScene_PlayersHouse_Bed_ToMorning",
+        "msgbox OwnScene_Text_BedPlain, MSGBOX_DEFAULT",
+        "releaseall",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_PlayersHouse_Bed_ToNight",
+      "commands": [
+        "msgbox OwnScene_Text_BedUntilNight, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_PlayersHouse_Bed_Leave",
+        "fadescreen FADE_TO_BLACK",
+        "special RestAtBed",
+        "fadescreen FADE_FROM_BLACK",
+        "msgbox OwnScene_Text_NightFell, MSGBOX_DEFAULT",
+        "releaseall",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_PlayersHouse_Bed_ToMorning",
+      "commands": [
+        "msgbox OwnScene_Text_BedUntilMorning, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_PlayersHouse_Bed_Leave",
+        "fadescreen FADE_TO_BLACK",
+        "special RestAtBed",
+        "fadescreen FADE_FROM_BLACK",
+        "msgbox OwnScene_Text_MorningCame, MSGBOX_DEFAULT",
+        "releaseall",
+        "end"
+      ]
+    },
+    {"label": "OwnScene_PlayersHouse_Bed_Leave", "commands": ["releaseall", "end"]},
     {"label": "OwnScene_Route5Gate_Closed", "commands": ["lockall", "textcolor NPC_TEXT_COLOR_MALE", "msgbox Route5_SouthEntrance_Text_ThirstyOnGuardDuty, MSGBOX_DEFAULT", "closemessage", "applymovement LOCALID_PLAYER, Route5_SouthEntrance_Movement_BlockPlayerEntry", "waitmovement 0", "releaseall", "end"]},
     {"label": "OwnScene_Route6Gate_Closed", "commands": ["lockall", "textcolor NPC_TEXT_COLOR_MALE", "msgbox Route6_NorthEntrance_Text_ThirstyOnGuardDuty, MSGBOX_DEFAULT", "closemessage", "applymovement LOCALID_PLAYER, Route6_NorthEntrance_Movement_BlockPlayerEntry", "waitmovement 0", "releaseall", "end"]},
     {"label": "OwnScene_Route7Gate_Closed", "commands": ["lockall", "textcolor NPC_TEXT_COLOR_MALE", "msgbox Route7_EastEntrance_Text_ThirstyOnGuardDuty, MSGBOX_DEFAULT", "closemessage", "applymovement LOCALID_PLAYER, Route7_EastEntrance_Movement_BlockPlayerEntry", "waitmovement 0", "releaseall", "end"]},
@@ -603,6 +644,11 @@
     }
   ],
   "texts": [
+    {"label": "OwnScene_Text_BedUntilNight", "line": "A comfy bed.\\nRest until night?"},
+    {"label": "OwnScene_Text_BedUntilMorning", "line": "A comfy bed.\\nRest until morning?"},
+    {"label": "OwnScene_Text_BedPlain", "line": "A comfy bed.\\nNo need to sleep now."},
+    {"label": "OwnScene_Text_NightFell", "line": "Night has fallen."},
+    {"label": "OwnScene_Text_MorningCame", "line": "Good morning!"},
     {"label": "OwnScene_Text_CeruleanGirlOffer", "line": "You beat MISTY? Wow!\\pI have a BULBASAUR I can't keep.\\nWill you take it?"},
     {"label": "OwnScene_Text_ObtainedBulbasaur", "line": "{PLAYER} obtained a BULBASAUR!"},
     {"label": "OwnScene_Text_CeruleanGirlDeclined", "line": "Oh... Come back if you\\nchange your mind."},

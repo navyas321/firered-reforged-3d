@@ -282,6 +282,14 @@ impl Map {
     }
 }
 
+/// The bed in the player's room (TD-5): the cells of its Let's Go model's piece (room-plans.json, PalletTown_PlayersHouse_2F "bed"),
+/// which the player faces from the east; A on it runs the own script that offers a rest until night or morning.
+pub const BED_SCRIPT: &str = "OwnScene_PlayersHouse_Bed";
+pub fn bed_cells(map: &str) -> &'static [Cell] {
+    const BEDROOM: [Cell; 3] = [Cell(2, 4), Cell(2, 5), Cell(2, 6)];
+    if map == "bedroom" { &BEDROOM } else { &[] }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Sign {
     pub at: Cell,
@@ -1303,6 +1311,10 @@ impl Game {
                 self.pending_script = Some(("EventScript_HiddenItemScript".into(), String::new()));
                 self.script_locked = true;
             }
+        } else if self.field_scripts && bed_cells(&self.map).contains(&q) {
+            // The bed (TD-5): rest until night or morning, one question; only with the story's scripts (it is a script).
+            self.pending_script = Some((BED_SCRIPT.into(), String::new()));
+            self.script_locked = true;
         } else if m.behavior(q) == MB_PC {
             // A on a PC starts FireRed's script (field_control_avatar.c: EventScript_PC); with the story's scripts off the
             // boxes open as before (BL-3011).
