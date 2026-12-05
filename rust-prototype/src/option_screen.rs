@@ -61,7 +61,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         // THE FIELD. BL-3217: FireRed's poison on the field (every fifth step, with its sound and mosaic), or none.
         row(KeyCode::F28, "POISON IN THE FIELD", "ON: as in FireRed, a poisoned POKéMON loses 1 HP every few steps, with a sound and a screen flicker, and may faint. OFF: walking never hurts."),
         // 0.20.0 (TD-1): the game's own clock, the PC's, or FireRed's midday that never ends.
-        row(KeyCode::Lang4, "DAY AND NIGHT", "GAME TIME: one day lasts an hour of play, and the sun and sky follow it. PC CLOCK: the PC's hour. ALWAYS DAY: as in FireRed, always midday."),
+        row(KeyCode::F9, "DAY AND NIGHT", "GAME TIME: one day lasts an hour of play, and the sun and sky follow it. PC CLOCK: the PC's hour. ALWAYS DAY: as in FireRed, always midday."),
         // SAVING
         row(KeyCode::F17, "AUTOSAVE", "Keeps a second copy of your progress after each battle, heal and new area. SAVE is not affected."),
     ]),

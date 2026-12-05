@@ -61,7 +61,7 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch questions (vs_seeker.rs), whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 40] = [
+pub const VM_SPECIALS: [&str; 43] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -102,6 +102,10 @@ pub const VM_SPECIALS: [&str; 40] = [
     "EnterSafariMode",
     "ExitSafariMode",
     "IsThereRoomInAnyBoxForMorePokemon",
+    // The own specials (own_scenes.rs OWN_SPECIALS, numbered from OWN_SPECIAL_BASE): answered below by name, the same as FireRed's.
+    "BedRestTarget",
+    "RestAtBed",
+    "JohtoStarterOpen",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -303,11 +307,6 @@ pub fn mons_state_to_doubles(party: &[crate::core::Pokemon]) -> u16 {
         PLAYER_HAS_ONE_USABLE_MON
     }
 }
-
-/// The game's own specials sit above FireRed's table of them: a special number from this one on is `OWN_SPECIALS[number - base]`
-/// (own scripts may use them, see own_scenes.rs; FireRed's own bytes never do).
-pub const OWN_SPECIAL_BASE: u16 = 0xF000;
-pub const OWN_SPECIALS: [&str; 3] = ["BedRestTarget", "RestAtBed", "JohtoStarterOpen"];
 
 pub struct Vm {
     pub pc: Option<u32>,
@@ -1022,9 +1021,9 @@ impl Vm {
                     None
                 };
                 let index = self.half(data)?;
-                let name = if index >= OWN_SPECIAL_BASE {
+                let name = if index >= crate::own_scenes::OWN_SPECIAL_BASE {
                     // The game's own specials (the bed): numbers above FireRed's table, by name.
-                    OWN_SPECIALS.get(usize::from(index - OWN_SPECIAL_BASE)).ok_or("Unknown own special")?.to_string()
+                    crate::own_scenes::OWN_SPECIALS.get(usize::from(index - crate::own_scenes::OWN_SPECIAL_BASE)).ok_or("Unknown own special")?.to_string()
                 } else {
                     let table = data.label("gSpecials")? as usize + usize::from(index) * 4;
                     let address = data

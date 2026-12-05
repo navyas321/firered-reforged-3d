@@ -193,6 +193,11 @@ impl Cmp {
         }
     }
 }
+/// The own specials (0.20.0 TD-5, PX-10): `special NAME` in an own script is the index `OWN_SPECIAL_BASE` plus the place in this list, which
+/// FireRed's gSpecials table (under 0x400) never reaches; the runner (field.rs) answers each itself, and VM_SPECIALS pins each name.
+pub const OWN_SPECIAL_BASE: u16 = 0xF000;
+pub const OWN_SPECIALS: [&str; 3] = ["BedRestTarget", "RestAtBed", "JohtoStarterOpen"];
+
 /// A person's condition with its numbers: the terms FireRed's scripts test (a flag set or clear, a variable against a value).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cond {
@@ -362,7 +367,7 @@ impl Asm<'_> {
                 self.half(id);
             }
             // The bed's (TD-5): `fadescreen FADE_TO_BLACK` (a byte), `special NAME` and `specialvar VAR, NAME` with one of the game's own specials
-            // (field.rs OWN_SPECIALS: a number above FireRed's table).
+            // (OWN_SPECIALS: a number above FireRed's table).
             "fadescreen" => {
                 want(1)?;
                 self.op(cmd)?;
@@ -370,7 +375,7 @@ impl Asm<'_> {
                 self.bytes.push(mode as u8);
             }
             "special" | "specialvar" => {
-                let own = |name: &str| crate::field::OWN_SPECIALS.iter().position(|s| *s == name).map(|i| crate::field::OWN_SPECIAL_BASE + i as u16).ok_or_else(|| format!("{name}: not one of the game's own specials (field.rs OWN_SPECIALS)"));
+                let own = |name: &str| OWN_SPECIALS.iter().position(|s| *s == name).map(|i| OWN_SPECIAL_BASE + i as u16).ok_or_else(|| format!("{name}: not one of the game's own specials (field.rs OWN_SPECIALS)"));
                 if cmd == "special" {
                     want(1)?;
                     self.op(cmd)?;
@@ -833,10 +838,10 @@ mod tests {
         assert_eq!((numbers.len(), taken.len()), (TAKEN_VARIABLES.len(), TAKEN_VARIABLES.len()), "two own variables share a number or a name");
         assert!(f.names.iter().filter(|n| n.name.starts_with("VAR_")).all(|n| !numbers.iter().any(|v| parse_number(&n.number) == Some(u32::from(*v)))), "an own variable's number is a name of the names table");
         // The game's own specials: no name twice.
-        let mut specials = crate::field::OWN_SPECIALS.to_vec();
+        let mut specials = OWN_SPECIALS.to_vec();
         specials.sort_unstable();
         specials.dedup();
-        assert_eq!(specials.len(), crate::field::OWN_SPECIALS.len());
+        assert_eq!(specials.len(), OWN_SPECIALS.len());
         // R-11 took the last two free flags (0x4AE, 0x4AF); 0.16.0 took 0x0AF of the extra list; the next piece that needs one adds to it.
         assert!(!free_variables().is_empty());
         let scripts = Scripts::source();
