@@ -494,8 +494,9 @@ pub(super) fn setup(
             let file = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/tree3.glb");
             file.exists().then(|| scene("letsgo/kit/tree3.glb"))
         },
+        // 0.17.1: a ledge's lip is Let's Go's own: the ground's grass turned over the rock's edge (the pale cream rim was the game's).
         kit_lip: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.96, 0.9, 0.7),
+            base_color_texture: Some(server.load_with_settings("letsgo/kit/grass01_com.png".to_owned(), repeat)),
             double_sided: true,
             cull_mode: None,
             perceptual_roughness: 1.,
@@ -1276,18 +1277,24 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
             }
         }
     }
+    // 0.17.1: a map on FireRed's own ground wears its area's measured ground colour away from any seam.
+    let base = ground_base(scenery.heights.get(id).and_then(|g| g.ground_tint), cave);
     move |x: f32, z: f32| {
         let depth = |dir: &str| match dir { "up" => z + 0.5, "down" => h - 0.5 - z, "left" => x + 0.5, _ => w - 0.5 - x };
         let nearest = edges.iter().min_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
         match nearest {
-            None => if cave { cave_tint } else { [1., 1., 1.] },
+            None => if cave { cave_tint } else { base },
             Some((_, t, false)) => *t,
             Some((dir, t, true)) => {
                 let k = (1. - depth(dir) / ROWS).clamp(0., 1.);
-                [1. + (t[0] - 1.) * k, 1. + (t[1] - 1.) * k, 1. + (t[2] - 1.) * k]
+                [base[0] + (t[0] - base[0]) * k, base[1] + (t[1] - base[1]) * k, base[2] + (t[2] - base[2]) * k]
             }
         }
     }
+}
+/// The tint of a map's grass away from every seam: its area's measured ground colour when the import made one, else none (white). A cave has its own.
+pub(crate) fn ground_base(measured: Option<[f32; 3]>, cave: bool) -> [f32; 3] {
+    if cave { [1., 1., 1.] } else { measured.unwrap_or([1., 1., 1.]) }
 }
 /// Which of spawn_ground's three pictures a quad wears: 2 the cliff picture for a face, else 1 the soil for a cave's floor, else 0 the grass.
 /// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
@@ -1364,10 +1371,13 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             let normal = Vec3::new(-dx, 1., -dz).normalize();
             let part = &mut parts[k];
             let first = part.0.len() as u32;
+            // A face's picture hangs from the top of its terrace (cliff_v), so the moss band sits at the face's top and its foot at the bottom.
+            let uphill = Vec2::new(dx, dz).normalize_or_zero();
+            let top = if k == 2 { Some(g.at((x0 + x1) / 2. + uphill.x * CLIFF_BACK, (z0 + z1) / 2. + uphill.y * CLIFF_BACK)) } else { None };
             for p in corners {
                 part.0.push(p.to_array());
                 part.1.push(normal.to_array());
-                part.2.push(if k == 2 { [p.x + p.z, -p.y * 2.] } else { [p.x, p.z] });
+                part.2.push(match top { Some(top) => [p.x + p.z, cliff_v(top, p.y)], None => [p.x, p.z] });
                 let t = if k == 2 { [1., 1., 1.] } else { tint(p.x, p.z) };
                 part.4.push([t[0], t[1], t[2], 1.]);
             }
@@ -1427,6 +1437,37 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     if cave {
         let standable = |x: i32, z: i32| m.in_bounds(Cell(x, z)) && !matches!(m.tiles[z as usize].as_bytes()[x as usize], b'X' | b'W' | b'L');
         super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &standable);
+    } else {
+        // 0.17.1: a cell with no Let's Go ground under it gets FireRed's own ground, never over water (the sea round a dock stays open sea).
+        let dry = |x: i32, z: i32| !m.in_bounds(Cell(x, z)) || m.tiles[z as usize].as_bytes()[x as usize] != b'W';
+        let all = fill.clone();
+        super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &dry);
+        // A water cell the model's ground leaves bare is sea at the harbour's own level, never a hole one sees black through.
+        if let Some(level) = g.water {
+            let step = 1. / g.res();
+            let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+            for (n, wet) in all.iter().enumerate() {
+                if !*wet || fill[n] {
+                    continue;
+                }
+                let (x, z) = (((n % cols.max(1)) as f32 + 0.5) * step - 0.5, ((n / cols.max(1)) as f32 + 0.5) * step - 0.5);
+                let first = pos.len() as u32;
+                for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+                    pos.push([x + dx * step, level - 0.03, z + dz * step]);
+                    nrm.push([0., 1., 0.]);
+                    uv.push([x + dx * step, z + dz * step]);
+                }
+                idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            }
+            if !idx.is_empty() {
+                let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+                    .with_inserted_indices(Indices::U32(idx));
+                c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
+            }
+        }
     }
     spawn_ground(c, a, meshes, m, g, Some(&fill), cave, 0.012, tint, beyond);
 }
@@ -1549,6 +1590,16 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
         .with_inserted_indices(Indices::U32(idx));
     c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::from_translation(origin()), NotShadowCaster));
 }
+/// How far back up a face (tiles) the terrace's top is sampled, to hang the cliff picture from it.
+const CLIFF_BACK: f32 = 0.75;
+/// The cliff picture's v at height `y` on a face whose terrace top is `top`: one picture per ledge step (FireRed's drop, half a tile), the moss
+/// band at the top and the foot at the bottom, whatever height the map stands at (the picture was tiled by world height, so its band fell
+/// anywhere on a face). A taller face repeats the picture downward.
+pub(crate) fn cliff_v(top: f32, y: f32) -> f32 {
+    (top - y).max(0.) / CLIFF_STEP
+}
+/// FireRed's ledge: one step of half a tile.
+const CLIFF_STEP: f32 = 0.5;
 /// The least fall across a ledge, in tiles, for which a lip is drawn on the drawn ground.
 const LIP_MIN_DROP: f32 = 0.2;
 /// How far past the map's edge the own-ground floor reaches (tiles), and how far under the lowest corner of its tile it lies.
@@ -1774,11 +1825,13 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
 /// dressed with the kit alone); `inset`: how far short of a run's ends the lip stops (where a ridge slopes down);
 /// `min_drop`: the lip is drawn only where the ground really falls at least this far across the ledge (a ledge
 /// FireRed has and the drawn ground has no face under stays without a lip).
-fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, front: f32, inset: f32, min_drop: f32) {
+fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, tint: &dyn Fn(f32, f32) -> [f32; 3], front: f32, inset: f32, min_drop: f32) {
     const R: f32 = 0.09;
     const RING: usize = 7;
     const STEP: f32 = 0.125;
     let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+    // The lip wears the ground's own tint (the grass beside it), vertex by vertex.
+    let mut colour = Vec::<[f32; 4]>::new();
     for run in super::world_fill::ledge_runs(m) {
         // In the run's own frame: u along it, v toward the drop. The lip sits on the high side, its outer face over
         // the drop; a mirrored frame (a north or an east drop) turns its triangles round.
@@ -1809,7 +1862,9 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 let q = at(u, vc + sv * R);
                 pos.push([q.x, y + sy * R * 0.8, q.z]);
                 nrm.push((Vec3::Y * sy + d * sv).normalize().to_array());
-                uv.push([u, r as f32 / (RING - 1) as f32]);
+                uv.push([q.x, q.z]);
+                let t = tint(q.x, q.z);
+                colour.push([t[0], t[1], t[2], 1.]);
             }
         }
         for k in 0..n as u32 {
@@ -1834,6 +1889,7 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colour)
         .with_inserted_indices(Indices::U32(idx));
     c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_lip.clone()), Transform::from_translation(origin())));
 }
@@ -3165,7 +3221,7 @@ fn spawn_scenery(
     if kit_on && !lg {
         use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
         timed!(sp.scenery, spawn_fillers(c, a, map, None, true, &bodies, &[]));
-        timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.));
+        timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|_, _| KIT_LEDGE_TOP, &|_, _| [1., 1., 1.], KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.));
     }
     // The kit's door table, on every map dressed with kit pieces (BL-3104).
     if kit_on && (!lg || overlay) {
@@ -3186,7 +3242,10 @@ fn spawn_scenery(
         if let (false, Some(g)) = (overlay, ground) {
             timed!(sp.terrain, spawn_hole_ground(c, a, meshes, map, g, &tint, &beyond));
         }
-        timed!(sp.scenery, spawn_fillers(c, a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
+        // A map with neither a height map nor FireRed's own ground (a dock the import drew whole) has nothing the fill stands on.
+        if ground.is_some() || overlay {
+            timed!(sp.scenery, spawn_fillers(c, a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
+        }
         if let (false, Some(cells)) = (overlay, ground.and_then(|g| g.grass_missing.as_ref())) {
             // SF-8: a map drawn by its own model gets the kit's grass on the tall-grass cells it has none on.
             timed!(sp.scenery, for &(x, z) in cells {
@@ -3196,7 +3255,7 @@ fn spawn_scenery(
         }
         // (a map made before the new importer keeps its old rule: lips only on its own ground)
         if let Some(g) = ground.filter(|g| own || g.walked_ground) {
-            timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|x, z| g.at(x, z), 0.5, 0., LIP_MIN_DROP));
+            timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|x, z| g.at(x, z), &tint, 0.5, 0., LIP_MIN_DROP));
         }
     }
     // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).
@@ -4311,6 +4370,26 @@ mod tests {
         assert_eq!(map_light(true, "MAP_TYPE_INDOOR"), closed);
         for kind in ["MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"] {
             assert_eq!(map_light(false, kind), open, "{kind}");
+        }
+    }
+
+    /// 0.17.1: a map with a measured area ground colour wears it; one without (an older import) and a cave stay white.
+    #[test]
+    fn the_grass_wears_its_areas_measured_colour() {
+        assert_eq!(ground_base(Some([1.2, 0.9, 0.8]), false), [1.2, 0.9, 0.8]);
+        assert_eq!(ground_base(None, false), [1., 1., 1.]);
+        assert_eq!(ground_base(Some([1.2, 0.9, 0.8]), true), [1., 1., 1.]);
+    }
+
+    /// 0.17.1: a ledge face's cliff picture hangs from its terrace top: the same face at any height the map stands at wears the picture the same
+    /// way (top of the picture at the top edge, one whole picture over FireRed's half-tile drop).
+    #[test]
+    fn a_ledge_faces_picture_hangs_from_its_top_at_any_height() {
+        for top in [0.0f32, 1.5, 7.25] {
+            assert_eq!(cliff_v(top, top), 0.);
+            assert_eq!(cliff_v(top, top - 0.5), 1.);
+            assert_eq!(cliff_v(top, top - 0.25), 0.5);
+            assert_eq!(cliff_v(top, top + 0.1), 0., "never above the top");
         }
     }
 
