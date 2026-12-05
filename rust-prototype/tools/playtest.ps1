@@ -32,6 +32,8 @@
 #   -Seed -Leg K13 -State <file> [-After beat] [-Made]   registers a start state for a leg (the four seeds)
 #   -AddRead -File <json>        files faults known from reading (source "read"): a list of {kind, signature, leg, beat,
 #                                map, text, picture}; a later hit merges into them
+#   Every picture and video a run takes is copied at the run's end to FB\playtest-media\<leg>\<run time>\ (the record id in
+#   the name) and listed in playtest-media\index.json {leg, beat, map, run, record, path}; nothing removes them.
 #   -Notes [-Out file]           the bug list and the table as markdown, for the release notes
 #
 # Formats this tool reads from the other pieces (the design fixes them; a name that differs is read by its alias):
@@ -63,6 +65,8 @@ $Wt = [IO.Path]::GetFullPath($Wt)
 $FB = Split-Path $OwnRoot -Parent
 $PT = if ($env:FR3D_PLAYTEST_DIR) { $env:FR3D_PLAYTEST_DIR } else { Join-Path $FB 'playtest' }
 $QueueDir = Join-Path $PT 'queue'
+# Every picture and video a run takes is kept for 1.0.0 (the owner, 2026-12-05): outside every worktree, never removed.
+$MediaDir = if ($env:FR3D_PLAYTEST_MEDIA) { $env:FR3D_PLAYTEST_MEDIA } else { Join-Path $FB 'playtest-media' }
 $StatesDir = Join-Path $PT 'states'
 $RunsDir = Join-Path $PT 'runs'
 $BriefsDir = Join-Path $PT 'briefs'
@@ -826,6 +830,42 @@ function Get-NextBeat($Oc, [string]$Beat) {
     if ($i -ge 0 -and $i + 1 -lt $b.Count) { return "$($b[$i + 1])" }
     return ''
 }
+# The moment a run ends: every picture and video in its folder is copied to playtest-media\<leg>\<run time>\ with the
+# record id in the name, and listed in playtest-media\index.json. Nothing is moved or deleted; a copy already there is kept as it is.
+function Save-RunMedia($Oc, [string]$RecId) {
+    $job = $Oc.job
+    $dir = "$($job.dir)"
+    if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { return }
+    $files = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\.(png|jpg|jpeg|gif|mp4|webm|avi|mkv|mov)$' })
+    if (-not $files.Count) { return }
+    $legName = ("$($job.leg)" -replace '[^\w.-]+', '_')
+    $runTime = (Get-Date).ToString('yyyyMMdd-HHmmss')
+    $dest = Join-Path (Join-Path $MediaDir $legName) $runTime
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    $rid = if ($RecId) { $RecId } else { 'norecord' }
+    $beats = @($Oc.beats)
+    $map = ''
+    if ($Oc.ending -and $Oc.ending.map) { $map = "$($Oc.ending.map)" } elseif ($Oc.progress) { $map = "$(Pick $Oc.progress @('map') '')" }
+    $rows = @()
+    foreach ($f in $files) {
+        $beat = ''
+        if ($f.Name -match '^story-(\d+)\.(png|jpg)$') { $ix = [int]$Matches[1] - 1; if ($ix -ge 0 -and $ix -lt $beats.Count) { $beat = "$($beats[$ix])" } }
+        elseif ($Oc.ending) { $beat = "$($Oc.ending.beat)" }
+        $name = "$rid`__$($job.run_id)`__$($f.Name)"
+        $to = Join-Path $dest $name
+        if (-not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath $f.FullName -Destination $to }
+        $rows += [ordered]@{ leg = "$($job.leg)"; beat = $beat; map = $map; run = "$($job.run_id)"; record = $RecId; path = $to; at = (Get-NowIso) }
+    }
+    $m = New-Object System.Threading.Mutex($false, 'Localr3d-playtest-media')
+    $got = $false
+    try {
+        try { $got = $m.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+        $idx = Join-Path $MediaDir 'index.json'
+        $cur = Read-Json $idx
+        $all = if ($cur) { @($cur) } else { @() }
+        Save-Json $idx (@($all) + @($rows)) 6
+    } finally { if ($got) { $m.ReleaseMutex() }; $m.Dispose() }
+}
 # One counter for a fault outside the game: the same one twice in a row holds the row (or the waiting proof) until -Release or -Seed.
 function Get-OutsideKey([string]$Text) { return ((($Text -replace '\d+', '#') -replace '\s+', ' ').Trim()) }
 function Step-Outside($Obj, [string]$Fault) {
@@ -846,6 +886,7 @@ function Apply-Run($Oc) {
     $skipLeg = ''
     $skipBug = ''
     if ($Oc.env_fault) {
+        try { Save-RunMedia $Oc '' } catch { Say "media of $($job.run_id) not kept: $($_.Exception.Message)" }
         $held = $false
         if ($job.kind -eq 'leg') {
             Use-Table {
@@ -870,6 +911,8 @@ function Apply-Run($Oc) {
         return [pscustomobject]@{ verdict = "$($job.run_id): NOT A RESULT, a fault outside the game: $($Oc.env_fault)$(if ($held) { '; the same fault twice, so it is HELD (not played again until -Release)' })"; skip_leg = ''; skip_bug = '' }
     }
     $filed = @(Add-RunFaults $Oc $ctx)
+    $mediaRec = if ($job.kind -eq 'prove') { "$($job.record)" } elseif ($Oc.ending -and $filed.Count) { "$($filed[0].id)" } else { '' }
+    try { Save-RunMedia $Oc $mediaRec } catch { Say "media of $($job.run_id) not kept: $($_.Exception.Message)" }
     if ($job.kind -eq 'probe') {
         return [pscustomobject]@{ verdict = "$($job.run_id): probe, $(@($filed | Where-Object { $_.signature -like 'game-died*' } | ForEach-Object { $_.id }) -join ', ')"; skip_leg = ''; skip_bug = '' }
     }

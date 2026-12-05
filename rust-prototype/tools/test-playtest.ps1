@@ -57,10 +57,12 @@ if ($leg -eq 'K02' -and $env:FR3D_TEST_K02 -ne 'good') {
     $beats | Select-Object -First 1 | ForEach-Object { $reached = @() }
     Set-Content -Encoding ascii (Join-Path $dir 'story-fault.json') '{"kind":"stuck","text":"nothing changed for 7200 frames","map":"m1","cell":[1,2],"script_label":"M1_EventScript_X","beat":"C1","act":3,"act_text":"Talk","signature":"stuck|m1|OWN_SIG"}'
     $stopped = 'C1: not reached in 57600 frames'
+    Set-Content -Encoding ascii (Join-Path $dir 'story-stopped.png') 'not really a picture'
     $passed = $false
 } else {
     for ($n = 0; $n -lt $beats.Count; $n++) {
         $reached += [ordered]@{ beat = $beats[$n]; frame = 100 + $n; map = 'm1' }
+        Set-Content -Encoding ascii (Join-Path $dir ('story-{0:D2}.png' -f ($n + 1))) 'not really a picture'
         Set-Content -Encoding ascii (Join-Path $dir ('story-state-{0:D2}.json' -f ($n + 1))) '{"state":true}'
     }
     if ($leg -eq 'K01') { Set-Content -Encoding ascii (Join-Path $dir 'story-spikes.json') '[{"map":"m1","ms":900,"frame":12,"cell":[1,1],"beat":"B1"}]' }
@@ -72,6 +74,7 @@ exit $(if ($passed) { 0 } else { 1 })
 $env:FR3D_PLAYTEST_DIR = Join-Path $top 'playtest'
 $env:FR3D_PC_LOCK = Join-Path $top 'pc-heavy.lock'
 $env:FR3D_PLAYTEST_STANDIN = $stub
+$env:FR3D_PLAYTEST_MEDIA = Join-Path $top 'playtest-media'
 $env:FR3D_TEST_COMMIT = 'test-build-1'
 $wrong = @()
 $script:stamp = 'test-build-1'
@@ -130,6 +133,14 @@ try {
     Check (-not (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR 'states\K02.recipe.json'))) 'no separate recipe file is written'
     $k3 = @($t.rows) | Where-Object { $_.id -eq 'K03' }
     Check ($k3.start_made -eq $true -and $k3.start_after -eq 'C2' -and $k3.state -eq 'not-run') 'K03 starts from the made state, marked made, after C2'
+
+    # Pictures: every one a run took is kept in playtest-media, with the record id, and listed in index.json.
+    $idx = @(Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_MEDIA 'index.json') | ConvertFrom-Json)
+    $stopRow = @($idx | Where-Object { $_.leg -eq 'K02' -and $_.path -like '*story-stopped.png' })
+    $beatRow = @($idx | Where-Object { $_.leg -eq 'K01' -and $_.beat -eq 'B1' -and $_.path -like '*story-01.png' })
+    Check ($stopRow.Count -ge 1 -and $stopRow[0].record -eq $k2.bug -and $stopRow[0].beat -eq 'C1' -and $stopRow[0].map -eq 'm1' -and (Test-Path $stopRow[0].path) -and $stopRow[0].path -like "*$($k2.bug)*") 'the stopped picture is kept in playtest-media with the record id, beat and map, and listed in index.json'
+    Check ($beatRow.Count -ge 1 -and (Test-Path $beatRow[0].path)) 'a beat picture is kept and listed with its beat'
+    Check (@(Get-ChildItem $env:FR3D_PLAYTEST_MEDIA -Recurse -File -Filter '*.png').Count -ge 3 -and (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR 'runs'))) 'the run folders are still there (the copies are not moves)'
 
     # The brief.
     $b = Run-Playtest @('-Brief')
