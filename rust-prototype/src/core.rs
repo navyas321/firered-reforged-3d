@@ -297,6 +297,8 @@ impl Data {
         crate::added_items::add_to(&mut data).expect("the added items");
         // 0.25.0 (D-540): MELTAN and MELMETAL, kinds of their own past FireRed's 439 (added_species.rs).
         crate::added_species::add_to(&mut data).expect("MELTAN and MELMETAL");
+        // 0.25.0 (MT-3): the 145 Master Trainers' battle rows (master_trainers.rs), after the moves and kinds they name.
+        crate::master_trainers::add_to(&mut data).expect("the Master Trainers");
         data
     }
     /// MA-W (MM-13): a kind's level-up list under the rules this data follows (`modern_numbers`, the save's MODERN
@@ -1459,6 +1461,9 @@ pub struct State {
     /// as FireRed keeps it in EWRAM).
     #[serde(skip)]
     pub pc_box_to_send_mon: u8,
+    /// 0.25.0 (MT-7, MT-9): the Master Trainers won, the day of each and the title the Trainer Card shows (master_trainers.rs).
+    #[serde(default, skip_serializing_if = "crate::master_trainers::Book::is_empty")]
+    pub masters: crate::master_trainers::Book,
     /// MP-1: the PP its Pokemon hold are counted by Modern's base PP (true) or FireRed's (false: every save made before
     /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
     #[serde(default)]
@@ -1559,6 +1564,11 @@ pub struct Rules {
     /// original. Missing from a save made before it: it follows MODERN BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regional_forms: Option<bool>,
+    /// MASTER TRAINERS (0.25.0 MT-1): ON, the Master Trainers of Let's Go (one per kind, a one-Pokemon duel each, a title for each win) stand in
+    /// Kanto once the Hall of Fame is entered; OFF, as in FireRed, none. On in Modern, off in FireRed original. Missing from a save made before
+    /// it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_trainers: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -1575,10 +1585,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true), master_trainers: Some(true) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false), master_trainers: Some(false) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -1605,7 +1615,7 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), master_trainers: Some(self.master_trainers()), ..self }
     }
     /// REGIONAL FORMS' value (FV-2): the row's own, else what MODERN BATTLES says (a save from before the row).
     pub fn regional_forms(self) -> bool {
@@ -1614,6 +1624,10 @@ impl Rules {
     /// MEGA EVOLUTION's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn mega_evolution(self) -> bool {
         self.mega.unwrap_or(self.split)
+    }
+    /// MASTER TRAINERS' value (MT-1): the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn master_trainers(self) -> bool {
+        self.master_trainers.unwrap_or(self.split)
     }
     /// FREE PREMIER BALL's value: the row's own, else CATCH FORMULA's (a save from before the row).
     pub fn premier_ball_bonus(self) -> bool {
@@ -2095,6 +2109,7 @@ impl State {
             // NewGameInitData: ResetFameChecker.
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
             pc_box_to_send_mon: 0,
+            masters: Default::default(),
         }
     }
     /// IsOtherTrainer for one of the player's Pokemon: its original trainer's number or name is not the save's.
@@ -2646,6 +2661,26 @@ mod repel_tests {
         assert_eq!(absent.mega, None, "a missing row is not written");
         let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { mega: Some(false), ..Rules::modern() }).unwrap()).unwrap();
         assert_eq!(kept.mega, Some(false));
+    }
+    /// MT-1: MASTER TRAINERS is ON in Modern and OFF in FireRed original; one change shows Custom; a save from before the row follows
+    /// MODERN BATTLES (nothing is written for it), and the row survives a save and a load.
+    #[test]
+    fn the_master_trainers_row_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        assert!(Rules::modern().master_trainers() && !Rules::firered().master_trainers());
+        assert_eq!(Rules { master_trainers: Some(false), ..Rules::modern() }.preset(), Preset::Custom);
+        assert_eq!(Rules { master_trainers: Some(true), ..Rules::firered() }.preset(), Preset::Custom);
+        let old_modern = Rules { master_trainers: None, ..Rules::modern() };
+        let old_firered = Rules { master_trainers: None, ..Rules::firered() };
+        assert!(old_modern.master_trainers() && !old_firered.master_trainers());
+        assert_eq!((old_modern.preset(), old_firered.preset()), (Preset::Modern, Preset::FireRed));
+        assert!(!Rules { split: false, master_trainers: None, ..Rules::modern() }.master_trainers(), "it follows MODERN BATTLES");
+        let loaded: Rules = serde_json::from_str(r#"{"boxes_from_menu":true,"remember_moves":true,"split":true,"autosave":true,"exp_share":true}"#).unwrap();
+        assert!(loaded.master_trainers.is_none() && loaded.master_trainers());
+        let absent: Rules = serde_json::from_str(&serde_json::to_string(&old_modern).unwrap()).unwrap();
+        assert_eq!(absent.master_trainers, None, "a missing row is not written");
+        let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { master_trainers: Some(false), ..Rules::modern() }).unwrap()).unwrap();
+        assert_eq!(kept.master_trainers, Some(false));
     }
     /// CT-6a, CH-9: the CATCH FORMULA row is MODERN in Modern and FIRERED in FireRed original; a save from before it gets
     /// MODERN only when its other rows are exactly Modern's (and says so once), else FIRERED; a row missing is not written.
