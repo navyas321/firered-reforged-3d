@@ -184,6 +184,7 @@
     "WIGGLYTUFF": {"kind": "pokemon", "pokemon": "SPECIES_WIGGLYTUFF"},
     "ZAPDOS": {"kind": "pokemon", "pokemon": "SPECIES_ZAPDOS"},
     "ARTICUNO": {"kind": "pokemon", "pokemon": "SPECIES_ARTICUNO"},
+    "MEWTWO": {"kind": "pokemon", "pokemon": "SPECIES_MEWTWO"},
     "DODUO": {"kind": "pokemon", "pokemon": "SPECIES_DODUO"},
     "PIDGEOT": {"kind": "pokemon", "pokemon": "SPECIES_PIDGEOT"},
     "OMANYTE": {"kind": "pokemon", "pokemon": "SPECIES_OMANYTE", "id": 118},

@@ -465,6 +465,10 @@
     "data/maps/PokemonLeague_ChampionsRoom/scripts.inc": "41d2f054b4569798cd3e11e848f3ac3da62781db22320241ef18efb6604f72f3",
     "data/maps/PokemonLeague_HallOfFame/text.inc": "d245a5d600b7e475cbf616246982500fe0aad9e752ea23a2c72ef9284c5c9d73",
     "data/maps/PokemonLeague_HallOfFame/scripts.inc": "cdd15328720aae302433909003a895b8afab553dc8da9c729d64e7a74b67784b",
+    "data/maps/CeruleanCave_1F/scripts.inc": "a7565c850cc5ce3279f80e773e98404f50923ed2889a98902d785192b09ac4f3",
+    "data/maps/CeruleanCave_2F/scripts.inc": "1ee9c61f02f4624d95e73729d315de26860298d04c4d047c7a889c6c7b432908",
+    "data/maps/CeruleanCave_B1F/text.inc": "36dc1f5bded7dd009a327a9d4290736323ce079d8701385ebe36d8815025a8d8",
+    "data/maps/CeruleanCave_B1F/scripts.inc": "c454a14b2ea0868fe3ba3e3e47918b3201625113e9c381b673787ce1522f144a",
     "data/tilesets/primary/general/metatiles.bin": "8d950c1a1f151f5e1bded1ecee165b815c3a4d62b69a4a9cec4f676283f9041e",
     "data/maps/PalletTown/map.json": "2816338934241bac34f52dae8b101ac3add59e0ebdde3e3fb6575f3b525b01c3",
     "data/layouts/PalletTown/map.bin": "b709c6d47d6006ff6402026496a9d0d9caab19a4515b02517eaf049c5f7bf2e0",
@@ -1129,7 +1133,18 @@
     "data/maps/PokemonLeague_HallOfFame/map.json": "2ba33310b9e31c305bef45421a65486cb46ed3e0bc43e2623f811319df12d753",
     "data/layouts/PokemonLeague_HallOfFame/map.bin": "8924f980b762c90615fd8b9eefc4c2e3b8550402da0f9a6e2b63696f85e07e7a",
     "data/tilesets/secondary/hall_of_fame/metatile_attributes.bin": "15823916751d632371aea9b8b9e13a8eb209c7b8fce006ea1c13b73af1e298cb",
-    "data/layouts/PokemonLeague_HallOfFame/border.bin": "e0d28e51c7e052913771ad123ea4ae85d601f22af3040d698e9b1f6a6ecb5196"
+    "data/layouts/PokemonLeague_HallOfFame/border.bin": "e0d28e51c7e052913771ad123ea4ae85d601f22af3040d698e9b1f6a6ecb5196",
+    "data/maps/CeruleanCave_1F/map.json": "42a7d49479544125aa08209126948e3f57ff6040a2f6c1b5289e498de39d4e5c",
+    "data/layouts/CeruleanCave_1F/map.bin": "3112b1de08a8ced107ad478b03fce9af7339f9934d54259aa1f0f6b058637629",
+    "data/tilesets/secondary/cerulean_cave/metatile_attributes.bin": "6c9e1a65968540cd38e5994719bdc4888a7e9cf9ef7615c5fa7e60dc0b7ae7c7",
+    "data/layouts/CeruleanCave_1F/border.bin": "379f8d1e17cb9bcad3a11243c396f7ba3e3095d10727d201c0e7b49ecdad94b5",
+    "data/tilesets/secondary/cerulean_cave/metatiles.bin": "4b055c283acb9a83ec73effb4bab2e5687d12b3b53cc348e17a1b43f7c2da881",
+    "data/maps/CeruleanCave_2F/map.json": "2c6e7f32daefb68be4a39c7219682c3bb7b8c8ddb079db21226de4afa556f6ae",
+    "data/layouts/CeruleanCave_2F/map.bin": "3d6ac3d48983ed93cc84d52a075333ce53ab6dddc69c8f4366b9c336a63011a3",
+    "data/layouts/CeruleanCave_2F/border.bin": "379f8d1e17cb9bcad3a11243c396f7ba3e3095d10727d201c0e7b49ecdad94b5",
+    "data/maps/CeruleanCave_B1F/map.json": "771c69cd177d040c0048fc9a4729525141d1844e18460448d48e1a1af405986a",
+    "data/layouts/CeruleanCave_B1F/map.bin": "211323100413f1390b64120f1587eb6c79f59d928ea1b363be23e416bc9da7b8",
+    "data/layouts/CeruleanCave_B1F/border.bin": "379f8d1e17cb9bcad3a11243c396f7ba3e3095d10727d201c0e7b49ecdad94b5"
   },
   "checkpoint": "Post-intro exploration; running shoes granted; sign-lady scene complete. Static NPC snapshots; scripted progression and battles not yet ported."
 }

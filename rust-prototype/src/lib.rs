@@ -2589,4 +2589,114 @@ mod tests {
         assert_eq!(vm.wild.map(|(species, level, _)| (species, level)), Some((zapdos, 50)));
         assert!(!state.events.flag_get(crate::game_flags::id("FLAG_FOUGHT_ZAPDOS")), "not fought before the battle is over");
     }
+
+    /// 0.24.0 (CeruleanCave_B1F/scripts.inc EventScript_Mewtwo, both presets: MEWTWO is on FireRed's own cartridge): runs the script (or
+    /// another of the map's) with the battle ending as `outcome` (B_OUTCOME_*): the legendary battle it starts, the objects it removes
+    /// and the flags it leaves, through the runner.
+    struct MewtwoRun {
+        state: crate::core::State,
+        battle: Option<(u16, u32)>,
+        removed: usize,
+        shown: Vec<u32>,
+    }
+    fn mewtwo_run(label: &str, outcome: u16, setup: impl FnOnce(&mut crate::core::State)) -> MewtwoRun {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        setup(&mut state);
+        let mut vm = Vm::start(&field, label).unwrap();
+        let mut run = MewtwoRun { state: crate::core::State::new(&core, 1, 2), battle: None, removed: 0, shown: Vec::new() };
+        for _ in 0..4096 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::End => break,
+                Step::Host(Host::DoWildBattle) => run.battle = vm.wild.map(|(species, level, _)| (species, u32::from(level))),
+                Step::Host(Host::Special { name, destination }) => {
+                    let value = if name == "GetBattleOutcome" { outcome } else { 0 };
+                    state.events.var_set(destination.unwrap_or(0x800d), value).unwrap();
+                }
+                Step::Host(Host::Object { command, .. }) if command == "removeobject" => run.removed += 1,
+                Step::Host(Host::Message(a)) => run.shown.push(a),
+                _ => {}
+            }
+        }
+        run.state = state;
+        run
+    }
+    const B_OUTCOME_WON: u16 = 1;
+    const B_OUTCOME_LOST: u16 = 2;
+    const B_OUTCOME_RAN: u16 = 4;
+    const B_OUTCOME_PLAYER_TELEPORTED: u16 = 5;
+    const B_OUTCOME_CAUGHT: u16 = 7;
+
+    /// MEWTWO is a level 70 legendary battle (StartLegendaryBattle: the blur and MUS_VS_MEWTWO), and the script ends as FireRed's does
+    /// for each way the battle can end: caught or lost leaves FLAG_FOUGHT_MEWTWO set and (caught) the map's OnResume removes it; beaten
+    /// sets it and removes it; run from (or teleported away) it flies off and is NOT marked fought, so it is back on the next entry.
+    #[test]
+    fn mewtwo_is_a_level_70_legendary_battle_and_leaves_as_firered_does() {
+        let core = crate::core::Data::source();
+        let mewtwo = core.ids["SPECIES_MEWTWO"];
+        let fought = crate::game_flags::id("FLAG_FOUGHT_MEWTWO");
+        let script = "CeruleanCave_B1F_EventScript_Mewtwo";
+        let field = crate::field::Data::source();
+        for (name, outcome, flagged, removed) in [("caught", B_OUTCOME_CAUGHT, true, 0), ("beaten", B_OUTCOME_WON, true, 1), ("lost", B_OUTCOME_LOST, true, 0), ("run", B_OUTCOME_RAN, false, 1), ("teleported", B_OUTCOME_PLAYER_TELEPORTED, false, 1)] {
+            let r = mewtwo_run(script, outcome, |_| {});
+            assert_eq!(r.battle, Some((mewtwo, 70)), "{name}: the legendary battle with MEWTWO at level 70");
+            assert_eq!((r.state.events.flag_get(fought), r.removed), (flagged, removed), "{name}");
+            assert_eq!(r.shown.contains(&field.labels["Text_MonFlewAway"]), !flagged, "{name}: it flies away only when run from");
+            assert!(!r.state.events.flag_get(crate::game_flags::id("FLAG_SYS_SPECIAL_WILD_BATTLE")), "{name}: cleared after the battle");
+        }
+        // The map's OnResume (FLAG_SYS_SPECIAL_WILD_BATTLE set): only a catch removes MEWTWO.
+        let special = crate::game_flags::id("FLAG_SYS_SPECIAL_WILD_BATTLE");
+        for (outcome, removed) in [(B_OUTCOME_CAUGHT, 1), (B_OUTCOME_WON, 0), (B_OUTCOME_RAN, 0)] {
+            let r = mewtwo_run("CeruleanCave_B1F_EventScript_TryRemoveMewtwo", outcome, |s| s.events.flag_set(special));
+            assert_eq!(r.removed, removed, "OnResume after outcome {outcome}");
+        }
+        // The entry script (OnTransition): MEWTWO is shown (its hide flag cleared) until it has been fought; gone for good after (D-134).
+        let hide = crate::game_flags::id("FLAG_HIDE_MEWTWO");
+        let fresh = mewtwo_run("CeruleanCave_B1F_OnTransition", 0, |s| s.events.flag_set(hide));
+        assert!(!fresh.state.events.flag_get(hide), "not fought yet: MEWTWO is there");
+        let after = mewtwo_run("CeruleanCave_B1F_OnTransition", 0, |s| {
+            s.events.flag_set(hide);
+            s.events.flag_set(fought);
+        });
+        assert!(after.state.events.flag_get(hide), "fought: MEWTWO stays gone");
+    }
+
+    /// Cerulean Cave as FireRed has it: the 1F, 2F and B1F are joined by FireRed's own warps (each way back paired), the guard stands on the
+    /// only cell that reaches the door in Cerulean City until FLAG_HIDE_CERULEAN_CAVE_GUARD is set (FireRed's own flag; the Sevii story
+    /// sets it with FLAG_SYS_CAN_LINK_WITH_RS), MEWTWO waits on the B1F, and the cave's items, hidden item and wild tables are all there.
+    #[test]
+    fn cerulean_cave_is_in_the_game_with_its_guard_items_and_wild_tables() {
+        let w = world();
+        for id in ["cerulean_cave_1f", "cerulean_cave_2f", "cerulean_cave_b1f"] {
+            for warp in &w.map(id).warps {
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        let door = w.map("cerulean").warps.iter().find(|x| x.map == "cerulean_cave_1f").expect("Cerulean City's cave door");
+        let actors = crate::actors::Data::source();
+        let guard = actors.maps["cerulean"].objects.iter().find(|o| o.script == "CeruleanCity_EventScript_CeruleanCaveGuard").expect("the guard");
+        assert_eq!(guard.flag, crate::game_flags::id("FLAG_HIDE_CERULEAN_CAVE_GUARD"), "he is there until FireRed's own flag hides him");
+        assert_eq!(guard.at, door.at.offset(Cell(0, 1)), "he stands in front of the door");
+        let city = w.map("cerulean");
+        let open: Vec<Cell> = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| door.at.offset(d)).filter(|c| city.terrain_walkable(*c)).collect();
+        assert_eq!(open, [guard.at], "the guard's cell is the only way to the door");
+        // The items: the balls by script, the hidden Ultra Ball of the 1F.
+        let balls = |id: &str| actors.maps[id].objects.iter().filter(|o| o.script.contains("_EventScript_Item")).map(|o| o.script.rsplit("_EventScript_").next().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(balls("cerulean_cave_1f"), ["ItemNugget", "ItemFullRestore", "ItemMaxElixir"]);
+        assert_eq!(balls("cerulean_cave_2f"), ["ItemPPUp", "ItemUltraBall", "ItemFullRestore"]);
+        assert_eq!(balls("cerulean_cave_b1f"), ["ItemUltraBall", "ItemMaxRevive"]);
+        assert_eq!(actors.maps["cerulean_cave_1f"].hidden.iter().map(|h| h.item.as_str()).collect::<Vec<_>>(), ["ITEM_ULTRA_BALL"]);
+        // MEWTWO stands on the B1F, hidden by FLAG_HIDE_MEWTWO, with its script.
+        let mewtwo = actors.maps["cerulean_cave_b1f"].objects.iter().find(|o| o.script == "CeruleanCave_B1F_EventScript_Mewtwo").expect("MEWTWO");
+        assert_eq!((mewtwo.at, mewtwo.flag), (Cell(7, 12), crate::game_flags::id("FLAG_HIDE_MEWTWO")));
+        // The wild tables: land, water, rock smash and fishing on the floors FireRed gives them.
+        let wild = crate::encounter::Data::source();
+        for (id, water) in [("cerulean_cave_1f", true), ("cerulean_cave_2f", false), ("cerulean_cave_b1f", true)] {
+            let e = &wild.encounters[id];
+            assert!(e.land.is_some() && e.rock_smash.is_some(), "{id}: land and rock smash");
+            assert_eq!((e.water.is_some(), e.fishing.is_some()), (water, water), "{id}: water and fishing where FireRed gives them");
+        }
+    }
 }

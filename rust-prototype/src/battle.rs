@@ -2304,6 +2304,9 @@ pub struct Battle {
     /// BATTLE_TYPE_LEGENDARY (StartLegendaryBattle): the song is MUS_VS_LEGEND and the way in is the blur (battle_blur.rs).
     #[serde(default)]
     pub legendary: bool,
+    /// The song StartLegendaryBattle chose for the species (MUS_VS_MEWTWO, 340, for MEWTWO); 0 is MUS_VS_LEGEND's.
+    #[serde(default)]
+    pub legendary_song: u16,
     /// BATTLE_TYPE_DOUBLE: four battlers (0 player left, 1 foe left, 2 player right, 3 foe right). Set only by `Battle::from_double`.
     #[serde(default)]
     pub double: bool,
@@ -2773,6 +2776,7 @@ impl Battle {
             ],
             is_wild: false,
             legendary: false,
+            legendary_song: 0,
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
@@ -2925,6 +2929,7 @@ impl Battle {
             ],
             is_wild: false,
             legendary: false,
+            legendary_song: 0,
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
@@ -3064,6 +3069,7 @@ impl Battle {
             log: vec![format!("Wild {w_name} appeared! Go, {p_name}!")],
             is_wild: true,
             legendary: false,
+            legendary_song: 0,
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],

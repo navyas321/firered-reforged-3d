@@ -1127,6 +1127,27 @@
     "data\\tilesets\\secondary\\hall_of_fame\\palettes\\14.pal": "ea391b70a00c55f0fe13590e345ee9b66fb9013864b737f40258d99f70f6eb04",
     "data\\tilesets\\secondary\\hall_of_fame\\palettes\\15.pal": "ea391b70a00c55f0fe13590e345ee9b66fb9013864b737f40258d99f70f6eb04",
     "data\\tilesets\\secondary\\hall_of_fame\\metatiles.bin": "fa1bc49c079396c08ef841d15a72963c1173bf09a399a3428585ee9e0c5b3802",
+    "data\\maps\\CeruleanCave_1F\\map.json": "42a7d49479544125aa08209126948e3f57ff6040a2f6c1b5289e498de39d4e5c",
+    "data\\tilesets\\secondary\\cerulean_cave\\tiles.png": "7ddb9150519635dc4268ef593444c08e00175ea16834c7b37f80277e28f4a456",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\00.pal": "651bd644fb2bf9d78eb78016d8af0e81a55e81f7e61bf6ae62303fed1e9f8888",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\01.pal": "264c8577cdf33d8fe9ad06129cdcf673d591b0895e3d8c7354e5e7d2807dac9f",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\02.pal": "5a45e240ddd7e5b5c9ef403b2f849b8fd4381d21661255ce49aae79ed991a49b",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\03.pal": "139eddfe3f2a2d1018a736a480efa505231260662cdbaf30e32c173b1d9a6b76",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\04.pal": "c1cc3bff1d45167544d2e5dce0e165d99a770c1f3bb402239f676fa8ede05d4e",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\05.pal": "7ab8f3342c37f96f587bff026583e7a5431a10c9f590ac40705b9732a9348098",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\06.pal": "b9cf2edee66f156d17ad0252cbf82862a807b7805334df817e66ce138f9061ed",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\07.pal": "b9cf2edee66f156d17ad0252cbf82862a807b7805334df817e66ce138f9061ed",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\08.pal": "ba899c7f283671148707080368df3d899b3ac49d2fb2211e1c770c0d2f0870de",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\09.pal": "18bbee0e18e77ea91661d324fa47fea2729c6ff74371b3f71c4c13d422335138",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\10.pal": "6c51fe9a071b59971894cb93e18aa0d17af4b2ae89290f35828efdc7e0da8545",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\11.pal": "fdc4ca39852f645228eacbd132495c7981192a3154b699f677a2e52e20a03dfe",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\12.pal": "7144a5062d01d6c6d995baf2c0948e37460205fcb9f3be0f997334ef07f5123d",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\13.pal": "ea391b70a00c55f0fe13590e345ee9b66fb9013864b737f40258d99f70f6eb04",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\14.pal": "ea391b70a00c55f0fe13590e345ee9b66fb9013864b737f40258d99f70f6eb04",
+    "data\\tilesets\\secondary\\cerulean_cave\\palettes\\15.pal": "ea391b70a00c55f0fe13590e345ee9b66fb9013864b737f40258d99f70f6eb04",
+    "data\\tilesets\\secondary\\cerulean_cave\\metatiles.bin": "4b055c283acb9a83ec73effb4bab2e5687d12b3b53cc348e17a1b43f7c2da881",
+    "data\\maps\\CeruleanCave_2F\\map.json": "2c6e7f32daefb68be4a39c7219682c3bb7b8c8ddb079db21226de4afa556f6ae",
+    "data\\maps\\CeruleanCave_B1F\\map.json": "771c69cd177d040c0048fc9a4729525141d1844e18460448d48e1a1af405986a",
     "graphics\\object_events\\palettes\\player.pal": "d76189cdedca19ea3c4fb5bc500380a7f6d9dc9ee31e849ec6c67bb88da8a1b1"
   },
   "textures": {
@@ -1377,6 +1398,9 @@
     "league_agatha_ground.png": "2a98167450154aa36b223a4ac1832cc36fdf5ffc1353ff664fa3fa524a0d23d5",
     "league_lance_ground.png": "9a3833f0282e5240f9727a58d8f691312120f529e4c2f5b5b0352b0168d9e4c8",
     "league_champion_ground.png": "b98c0bd17def54cda617db6f7dcb8cb46e1611f295fa8d20d7087d64eacfe510",
-    "hall_of_fame_ground.png": "f0decd1fef915d9976edb414a8856728ea7d729f548c650f31f4c70624e287c7"
+    "hall_of_fame_ground.png": "f0decd1fef915d9976edb414a8856728ea7d729f548c650f31f4c70624e287c7",
+    "cerulean_cave_1f_ground.png": "71f58db12331658ce9d55122e17383f50b680b81af1aa54d322c889d3386b2cd",
+    "cerulean_cave_2f_ground.png": "64e7c7e1b0f1913ff22c6d075794381bd479ce618587d4ce8d6bedd59db4338a",
+    "cerulean_cave_b1f_ground.png": "421896fd9a18b5516bf8a379ef25eaf6116c1df5004d46e266d40640b26d18ae"
   }
 }

@@ -4146,6 +4146,10 @@ pub(super) fn update(
                             begin_wild_battle_as(&name, level, slot, Ghost::None, Some(made), &mut field, &mut simulation, &mut session, &mut battle)?;
                             // BATTLE_TYPE_LEGENDARY with B_TRANSITION_BLUR and MUS_VS_LEGEND (battle_blur.rs, music.rs LEGEND_SONG).
                             battle.battle.legendary = true;
+                            // MEWTWO's battle has its own song (battle_setup.c StartLegendaryBattle: MUS_VS_MEWTWO, 340).
+                            if session.data.ids.get("SPECIES_MEWTWO") == Some(&species) {
+                                battle.battle.legendary_song = 340;
+                            }
                             return Ok(());
                         }
                         // ForcePlayerToStartSurfing (field_specials.c 1513): the avatar is SURFING (SetPlayerAvatarTransitionFlags) with FH-17's
