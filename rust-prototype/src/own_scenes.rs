@@ -1391,7 +1391,7 @@ mod tests {
             assert_eq!(u32::from(core.ids[&n.name]), term(&n.name).unwrap().0, "{}", n.name);
             seen += 1;
         }
-        assert_eq!(seen, 19, "the KEY STONE, twelve stones, the four fossils and the two tickets");
+        assert_eq!(seen, 20, "the KEY STONE, twelve stones, the four fossils, the two tickets and the METAL COAT or PRISM SCALE the later scenes name");
     }
 
     fn has(core: &CoreData, state: &State, item: &str) -> bool {
