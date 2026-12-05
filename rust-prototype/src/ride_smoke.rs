@@ -64,6 +64,8 @@ enum Step {
     Dismiss,
     /// The battery is full again (a save's value: a hundred steps walked).
     Charge,
+    /// Until BEN has his mark over his head (the effect ended and the trainers answered), so the picture shows it.
+    UntilMarked,
     /// Stand a little way from BEN, facing north, where the camera sees him and the marks over his head.
     StandByBen,
     /// Until the use has emptied the battery (the effect has run its frames).
@@ -180,7 +182,7 @@ fn bicycle_script() -> Vec<Step> {
 /// its win sets that team's flag and takes his readiness away. Pictures ride-seeker-*.png.
 fn seeker_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupSeeker, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Wait(120), Step::StandByBen, Step::Wait(240),
-        Step::Shot("ride-seeker-01-before"), Step::UseSeeker, Step::Wait(30), Step::Shot("ride-seeker-02-using"), Step::UntilEmpty, Step::Wait(8), Step::Shot("ride-seeker-03-marks"), Step::Check("the use empties the battery and marks BEN"), Step::Dismiss];
+        Step::Shot("ride-seeker-01-before"), Step::UseSeeker, Step::Wait(30), Step::Shot("ride-seeker-02-using"), Step::UntilEmpty, Step::UntilMarked, Step::Wait(10), Step::Shot("ride-seeker-03-marks"), Step::Check("the use empties the battery and marks BEN"), Step::Dismiss];
     // Until BEN answers "!!": the device used again each time.
     for _ in 0..12 {
         let block = [Step::Charge, Step::UseSeeker, Step::Wait(30), Step::UntilEmpty, Step::Dismiss];
@@ -339,6 +341,12 @@ pub(super) fn drive(
                 }
             }
             sm.next();
+        }
+        Step::UntilMarked => {
+            let marked = field.actors.actors.iter().any(|a| a.object.local_id == 9 && a.emote > 0);
+            if marked || sm.t > 600 {
+                sm.next();
+            }
         }
         Step::Charge => {
             session.state.vs_seeker.battery = 100;
