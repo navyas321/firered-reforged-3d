@@ -305,6 +305,20 @@ class Rules(unittest.TestCase):
         self.assertTrue(all(round(m.extent([i])[0][1] - m.extent([i])[0][0]) < 700 for i in ids), "none is the whole cluster")
         self.assertEqual(m.split(0), ids, "split once")
 
+    def test_a_correction_row_names_a_part_a_lump_group_or_an_object_of_a_cluster_by_the_names_the_search_gives(self):
+        # 0.17.1: the Hideout's fourth-floor vent is `vent01_03#0` of the third floor's model: an object of a cluster part. A row
+        # naming it stopped the whole import (a part looked up by its bone name only); one rule resolves every name the search makes.
+        m = object.__new__(self.R.Model)
+        m.key = "t007r08/t007r0803_00"
+        m.m = {"bones": [{"name": "root", "parent": -1}, {"name": "vent01_03", "parent": 0}]}
+        m.objects, m.splits = {7: (1, [], 0), 8: (1, [], 1)}, {1: [7, 8]}
+        m.split = lambda bone: m.splits.get(bone, [])
+        m.lump_groups = lambda bone, cells, contain=True: []
+        self.assertEqual(self.R.hand_part(m, "vent01_03", (1, 1)), 1, "a part by its own name")
+        self.assertEqual(self.R.hand_part(m, "vent01_03#1", (1, 1)), 8, "an object of a cluster part")
+        with self.assertRaises(SystemExit):
+            self.R.hand_part(m, "vent01_03#5", (1, 1))
+
     def test_a_rock_cell_takes_a_lump_or_a_small_group_of_the_gyms_own_rocks(self):
         romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
         if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "t003gym")):
