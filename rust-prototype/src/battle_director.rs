@@ -856,7 +856,12 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
 }
 
 /// How long the prize money takes to count up from 0 (at game speed 1).
-const PRIZE_COUNT_SECS: f32 = 1.0;
+const PRIZE_COUNT_SECS: f32 = 0.6;
+/// The share of the prize shown `k` of the way through the count (0 to 1): it eases out, fast first and settling on the amount, so it lands crisply.
+fn prize_count_share(k: f32) -> f32 {
+    let k = k.clamp(0., 1.);
+    1. - (1. - k) * (1. - k)
+}
 /// The money line cut at its number: the text before the yen sign's amount, the amount, the text after (None with no number).
 fn prize_split(text: &str) -> Option<(String, u32, String)> {
     let at = text.find(POKE_DOLLAR)? + POKE_DOLLAR.len_utf8();
@@ -2102,7 +2107,7 @@ impl Player {
             }
             // The prize counts up (a press does not skip it), then stays as a page when FireRed's text waits, else for its time.
             Beat::Prize { before, amount, after, waits } => {
-                let shown = (f64::from(*amount) * f64::from((self.t / PRIZE_COUNT_SECS).min(1.))).round() as u32;
+                let shown = (f64::from(*amount) * f64::from(prize_count_share(self.t / PRIZE_COUNT_SECS))).round() as u32;
                 self.prize_line = format!("{before}{}{after}", firered_native_prototype::money(shown).trim_start_matches(POKE_DOLLAR));
                 let counted = self.t >= PRIZE_COUNT_SECS;
                 if *waits { confirm && counted } else { counted && (confirm || self.t >= PRIZE_COUNT_SECS + line_secs(&self.prize_line)) }
@@ -4255,6 +4260,17 @@ fainted!".into(), id: None },
         let hidden: Vec<bool> = (0..36).map(hit_blink_hidden).collect();
         assert!(hidden[0..4].iter().all(|h| *h) && hidden[4..8].iter().all(|h| !*h) && hidden[8..12].iter().all(|h| *h), "hidden 4 frames, shown 4, hidden 4");
         assert!(hidden[28..].iter().all(|h| !*h), "shown again at the end: the 8th toggle (frame 28) shows it, and it stays shown");
+    }
+
+    /// The prize money counts up in PRIZE_COUNT_SECS, easing out: it starts fast, lands exactly on the amount, and never passes it.
+    #[test]
+    fn the_prize_count_eases_out_and_lands_on_the_amount() {
+        assert_eq!(prize_count_share(0.), 0.);
+        assert_eq!(prize_count_share(1.), 1.);
+        assert_eq!(prize_count_share(2.), 1., "past the end it stays on the amount");
+        assert!(prize_count_share(0.25) > 0.25 && prize_count_share(0.5) > 0.5, "fast first");
+        assert!((0..=20).map(|i| prize_count_share(i as f32 / 20.)).collect::<Vec<_>>().windows(2).all(|w| w[1] >= w[0]), "never goes back");
+        assert!(PRIZE_COUNT_SECS <= 0.6 + f32::EPSILON);
     }
 
     /// 0.17.1: no ring under a Pokemon as it faints (the owner's photo: a trainer's KAKUNA with a pale ring at its feet before it fell). A hit
