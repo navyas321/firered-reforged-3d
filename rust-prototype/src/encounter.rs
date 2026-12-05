@@ -184,6 +184,24 @@ pub struct LandStep {
     pub modifiers: RateModifiers,
 }
 
+/// Which of a map's tables a step draws from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Table {
+    Land,
+    Water,
+}
+
+impl Table {
+    /// The cumulative chances of the slots out of 100 (ChooseWildMonIndex_Land: 20 20 10 10 10 10 5 5 4 4 1 1; ChooseWildMonIndex_WaterRock:
+    /// 60 30 5 4 1).
+    fn boundaries(self) -> &'static [u32] {
+        match self {
+            Table::Land => &[20, 40, 50, 60, 70, 80, 85, 90, 94, 98, 99, 100],
+            Table::Water => &[60, 90, 95, 99, 100],
+        }
+    }
+}
+
 /// MetatileBehavior_IsForcedMovementTile excludes these steps from Repel use.
 pub fn forced_movement(behavior: u16) -> bool {
     matches!(behavior, 0x40..=0x48 | 0x50..=0x57 | 0x13 | 0x23)
@@ -331,23 +349,37 @@ impl Data {
     /// Regular land branch of TryStandardWildEncounter/StandardWildEncounter.
     /// Main Random() and the private encounter RNG are intentionally separate.
     /// Roamers, Unown generation and map-header overrides remain unsupported.
-    pub fn land_step<F: FnMut() -> u32>(
+    pub fn land_step<F: FnMut() -> u32>(&self, map: &str, state: &mut EncounterState, step: LandStep, random: F) -> Option<(String, u8)> {
+        self.table_step(map, Table::Land, state, step, random)
+    }
+
+    /// The water branch of the same (StandardWildEncounter: the tile's encounter type is water; the player is surfing): the water table's
+    /// five slots (ChooseWildMonIndex_WaterRock), everything else as the land's.
+    pub fn water_step<F: FnMut() -> u32>(&self, map: &str, state: &mut EncounterState, step: LandStep, random: F) -> Option<(String, u8)> {
+        self.table_step(map, Table::Water, state, step, random)
+    }
+
+    fn table_step<F: FnMut() -> u32>(
         &self,
         map: &str,
+        table: Table,
         state: &mut EncounterState,
         step: LandStep,
         mut random: F,
     ) -> Option<(String, u8)> {
         let previous = state.previous_behavior;
         state.previous_behavior = step.behavior;
-        let land = self.encounters.get(map).and_then(|m| m.land.as_ref());
+        let land = self.encounters.get(map).and_then(|m| match table {
+            Table::Land => m.land.as_ref(),
+            Table::Water => m.water.as_ref(),
+        });
         let base_rate = land.filter(|_| step.eligible_terrain).map(|g| g.rate);
         if !state.cooldown_allows(base_rate, step.modifiers, &mut random) || step.disabled {
             return None;
         }
         let land = land?;
-        // Original tables have exactly 12 slots; reject bad imports explicitly.
-        if land.slots.len() != 12 {
+        // Original tables have exactly 12 (land) or 5 (water) slots; reject bad imports explicitly.
+        if land.slots.len() != table.boundaries().len() {
             return None;
         }
         if previous != step.behavior && random() % 100 >= 60 {
@@ -362,8 +394,7 @@ impl Data {
             return None;
         }
         let roll = random() % 100;
-        let boundaries = [20, 40, 50, 60, 70, 80, 85, 90, 94, 98, 99, 100];
-        let index = boundaries.iter().position(|&end| roll < end).unwrap();
+        let index = table.boundaries().iter().position(|&end| roll < end).unwrap();
         let slot = &land.slots[index];
         let level = choose_level(slot, &mut random);
         if step.repel_steps != 0 && !step.repel_lead_level.is_some_and(|lead| level >= lead) {
