@@ -2110,6 +2110,137 @@ mod tests {
             assert_eq!((r.x, r.y, r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), (7, 4, Some(town), at), "{center}");
         }
     }
+    /// 0.19.0 (the first Sevii visit): the maps tools/import_world.py names for One, Two and Three Island with their buildings and
+    /// harbours, Kindle Road, Treasure Beach, Cape Brink, Bond Bridge, the Berry Forest, Three Isle Port and every floor of Mt. Ember.
+    /// The Centers' 2F is left out, as in every Center; Three Isle Port's Dunsparce Tunnel is the Rockets' story, a later visit.
+    const SEVII_1_3_MAPS: [&str; 40] = [
+        "one_island",
+        "one_island_harbor",
+        "one_island_house1",
+        "one_island_house2",
+        "kindle_road",
+        "kindle_road_ember_spa",
+        "one_island_center",
+        "treasure_beach",
+        "two_island",
+        "two_island_harbor",
+        "two_island_house",
+        "two_island_game_corner",
+        "two_island_center",
+        "cape_brink",
+        "cape_brink_house",
+        "three_island",
+        "three_island_harbor",
+        "three_island_house1",
+        "three_island_house2",
+        "three_island_house3",
+        "three_island_house4",
+        "three_island_house5",
+        "three_island_mart",
+        "three_island_center",
+        "berry_forest",
+        "bond_bridge",
+        "three_isle_port",
+        "mt_ember_exterior",
+        "mt_ember_ruby_path_1f",
+        "mt_ember_ruby_path_b1f",
+        "mt_ember_ruby_path_b1f_stairs",
+        "mt_ember_ruby_path_b2f",
+        "mt_ember_ruby_path_b2f_stairs",
+        "mt_ember_ruby_path_b3f",
+        "mt_ember_ruby_path_b4f",
+        "mt_ember_ruby_path_b5f",
+        "mt_ember_summit",
+        "mt_ember_summit_path_1f",
+        "mt_ember_summit_path_2f",
+        "mt_ember_summit_path_3f",
+    ];
+    #[test]
+    fn the_maps_of_the_first_sevii_visit_are_in_the_world() {
+        let w = world();
+        for id in SEVII_1_3_MAPS {
+            assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
+        }
+        for id in ["one_island_center_2f", "two_island_center_2f", "three_island_center_2f", "three_island_dunsparce_tunnel"] {
+            assert!(!w.maps.iter().any(|m| m.id == id), "{id} is left out");
+        }
+        // The harbours are the same room (LAYOUT_ISLAND_HARBOR), the houses the same layout, with their own people.
+        assert_eq!(w.map("one_island_harbor").tiles, w.map("three_island_harbor").tiles);
+        assert!(w.map("mt_ember_exterior").warps.iter().any(|x| x.map == "kindle_road") && w.map("kindle_road").warps.iter().any(|x| x.map == "mt_ember_exterior"));
+    }
+    /// The islands' roads are joined edge to edge as FireRed's headers join them (offsets from map.json), and the ways across are walked
+    /// both ways: Kindle Road at One Island's east edge, Cape Brink north of Two Island, Three Isle Port south of Three Island and Bond
+    /// Bridge to its west. Treasure Beach's edge is open sea at One Island's south edge: the edge is joined, nobody walks it.
+    #[test]
+    fn the_islands_and_their_roads_are_joined_edge_to_edge() {
+        let w = world();
+        let edges = [
+            ("one_island", "down", "treasure_beach", 0),
+            ("treasure_beach", "up", "one_island", 0),
+            ("one_island", "right", "kindle_road", -120),
+            ("kindle_road", "left", "one_island", 120),
+            ("two_island", "up", "cape_brink", 24),
+            ("cape_brink", "down", "two_island", -24),
+            ("three_island", "down", "three_isle_port", 0),
+            ("three_isle_port", "up", "three_island", 0),
+            ("three_island", "left", "bond_bridge", 0),
+            ("bond_bridge", "right", "three_island", 0),
+        ];
+        for (from, direction, to, offset) in edges {
+            let c = w.map(from).connections.iter().find(|c| c.direction == direction).unwrap_or_else(|| panic!("{from} has no {direction} edge"));
+            assert_eq!((c.map.as_str(), c.offset), (to, offset), "{from} {direction}");
+        }
+        for (from, at, direction, to, landing) in [
+            ("one_island", Cell(23, 12), EAST, "kindle_road", Cell(0, 132)),
+            ("two_island", Cell(36, 0), NORTH, "cape_brink", Cell(12, 39)),
+            ("three_island", Cell(10, 39), SOUTH, "three_isle_port", Cell(10, 0)),
+            ("three_island", Cell(0, 7), WEST, "bond_bridge", Cell(95, 7)),
+        ] {
+            let mut g = Game::new(&w, from);
+            g.position = at;
+            g.elevation = w.map(from).elevation(at);
+            complete(&mut g, &w, direction, false);
+            assert_eq!((g.map.as_str(), g.position), (to, landing), "{from} to {to}");
+            complete(&mut g, &w, Cell(-direction.0, -direction.1), false);
+            assert_eq!((g.map.as_str(), g.position), (from, at), "{to} back to {from}");
+        }
+    }
+    /// Every warp of the first Sevii visit's maps has its way back (the cell it lands on warps to the map it came from), and the
+    /// towns' doors are all there: One Island's four, Two Island's four and Three Island's seven, Mt. Ember's six outside.
+    #[test]
+    fn every_warp_of_the_sevii_maps_has_its_way_back() {
+        let w = world();
+        for id in SEVII_1_3_MAPS {
+            for warp in &w.map(id).warps {
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        let has_all = |id: &str, n: usize| (0..n).all(|i| w.map(id).warps.iter().any(|x| x.source_index == i));
+        // Mt. Ember's outside has FireRed's six, Three Island's seven, Two and One Island's four, Three Isle Port's third (its two
+        // tunnel warps are not in).
+        for (id, n) in [("one_island", 4), ("two_island", 4), ("three_island", 7), ("mt_ember_exterior", 6), ("kindle_road", 3), ("mt_ember_ruby_path_b3f", 3)] {
+            assert!(has_all(id, n), "{id}: FireRed's {n} warps");
+        }
+        assert!(w.map("three_isle_port").warps.iter().any(|x| x.map == "three_island_harbor" && x.source_index == 2));
+        assert_eq!(w.map("three_isle_port").warps.len(), 1);
+        // No map of the visit has a second layout.
+        assert!(SEVII_1_3_MAPS.iter().all(|id| w.map(id).alt_layouts.is_empty()));
+    }
+    /// One, Two and Three Island are places a whiteout wakes in and FLY lands on (heal_locations.json: One Island's Center 5,4, the others'
+    /// 7,4, and the towns' own 14,6, 21,8 and 14,28).
+    #[test]
+    fn the_three_islands_are_heal_locations() {
+        let w = world();
+        for (center, town, wake, at) in [
+            ("one_island_center", "one_island", Cell(5, 4), Cell(14, 6)),
+            ("two_island_center", "two_island", Cell(7, 4), Cell(21, 8)),
+            ("three_island_center", "three_island", Cell(7, 4), Cell(14, 28)),
+        ] {
+            let r = w.respawns.iter().find(|r| r.map.as_deref() == Some(center)).unwrap_or_else(|| panic!("no heal location in {center}"));
+            assert_eq!((Cell(r.x, r.y), r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), (wake, Some(town), at), "{center}");
+        }
+    }
     fn open_world() -> World {
         let mut w = world();
         for m in &mut w.maps {
