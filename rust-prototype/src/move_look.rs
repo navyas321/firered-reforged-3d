@@ -34,6 +34,22 @@ const FRAME_PER_DISTANCE: f32 = 0.7679;
 const WARM_FRAMES: u32 = 90;
 /// A model counts as at least this tall (metres) when a piece is measured on it.
 const MIN_HEIGHT_M: f32 = 0.3;
+/// THE STAGE UNIT (the one rule that sizes every move's effects from the actual stage): a piece is measured on its Pokemon's own
+/// height, but never on less than this part of the distance between the user and the target on the stage, nor than this part of the
+/// frame's height at the middle of the two (as the battle's own camera sees it). A small Pokemon on a stage whose two stand far
+/// apart then still throws an effect a player can see; a big one is measured on its own height as before.
+const UNIT_PER_SEPARATION: f32 = 0.22;
+const UNIT_PER_FRAME: f32 = 0.12;
+
+/// The least height (metres) a piece is measured on in this battle: from where the two Pokemon stand and where the battle's own
+/// camera stands (the layout's, so it holds still while the director's shots swing the real camera). Horizontal distance only;
+/// a move on its own user (no distance) is measured by the camera alone. Always finite and above zero.
+pub(super) fn stage_unit(eye: Vec3, user: Vec3, target: Vec3) -> f32 {
+    let apart = Vec3::new(user.x - target.x, 0., user.z - target.z).length();
+    let away = (eye - (user + target) * 0.5).length();
+    let unit = (UNIT_PER_SEPARATION * apart).max(UNIT_PER_FRAME * FRAME_PER_DISTANCE * away);
+    if unit.is_finite() { unit.max(MIN_HEIGHT_M) } else { MIN_HEIGHT_M }
+}
 /// A Pokemon that has gone from the stage (it fainted in the look) keeps its last height; before any is known, this.
 const UNKNOWN_HEIGHT_M: f32 = 0.7;
 
@@ -108,6 +124,7 @@ pub(super) fn models_on_look(
     let target_side = if look.at_self { look.side } else { look.target };
     let spot = |side: usize| layout.battler(side) + director.player.body[side];
     let (user, target) = (spot(look.side), spot(target_side));
+    let unit = stage_unit(layout.eye(), layout.battler(look.side), layout.battler(target_side));
     let u = (look.t / look.row_length.max(0.01)).clamp(0., 1.);
     for (_, m, mut tr, mut vis) in &mut live {
         let Some(part) = row.models.get(m.index).filter(|_| m.serial == look.serial) else { continue };
@@ -122,7 +139,7 @@ pub(super) fn models_on_look(
             Place::Over => target + Vec3::Y * heights[target_side] * 2.,
             Place::Mid => (user + target) * 0.5 + Vec3::Y * heights[look.side] * 0.5,
         };
-        let height = if part.on == Side::User { heights[look.side] } else { heights[target_side] };
+        let height = (if part.on == Side::User { heights[look.side] } else { heights[target_side] }).max(unit);
         tr.translation = place(part.from).lerp(place(part.to), w);
         tr.scale = Vec3::splat((part.r * height).max(0.1));
         *vis = Visibility::Inherited;
@@ -430,6 +447,8 @@ pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, clear: &Handle<StandardM
                 Visibility::Hidden,
                 bevy::light::NotShadowCaster,
                 bevy::light::NotShadowReceiver,
+                // The pieces are placed after the frame's visibility pass has read their boxes: a box a frame old must never hide one.
+                bevy::camera::visibility::NoFrustumCulling,
             ));
             made += 1;
         }
@@ -615,7 +634,9 @@ pub(super) fn draw(
     let floor = |p: Vec3, min_screen: f32| min_screen * FRAME_PER_DISTANCE * (p - eye).length() * 0.5;
     // A piece is measured on the model its row names (never under MIN_HEIGHT_M): what a Pokemon shoots by its own height, what
     // lands on the target by the target's.
-    let height_of = |side: Side| (if side == Side::User { user.height } else { target.height }).max(MIN_HEIGHT_M);
+    // (and never on less than the stage's unit: `stage_unit`.)
+    let unit = stage_unit(layout.eye(), layout.battler(look.side), layout.battler(target_side));
+    let height_of = |side: Side| (if side == Side::User { user.height } else { target.height }).max(MIN_HEIGHT_M).max(unit);
     let over = end + Vec3::Y * 2. * target.height.max(MIN_HEIGHT_M);
     let at = |p: Place| match p {
         Place::Start => start,
@@ -886,6 +907,20 @@ mod tests {
         r.body = body.into();
         r.fast = fast;
         r
+    }
+
+    /// The stage unit: a Pokemon far from its target is measured on the stage, a huge one on itself, and no stage gives zero or a
+    /// number that is not one (the user on itself, both on one spot, a camera on top of them).
+    #[test]
+    fn the_stage_unit_grows_with_the_distance_and_the_camera_and_is_never_zero() {
+        let layout = battle_stage::Layout::SINGLE;
+        let (a, b) = (layout.battler(0), layout.battler(1));
+        let unit = stage_unit(layout.eye(), a, b);
+        assert!(unit > 0.5, "a tiny Pokemon on the single stage is measured on a stage unit of {unit}");
+        assert!(stage_unit(layout.eye(), a, a) > 0.3, "a move on its own user is measured by the camera");
+        assert!(stage_unit(layout.eye(), a, b + Vec3::new(0., 0., -4.)) > unit, "farther apart, bigger");
+        assert!(stage_unit(a, a, a).is_finite() && stage_unit(a, a, a) >= MIN_HEIGHT_M);
+        assert!(stage_unit(Vec3::splat(f32::NAN), a, b) >= MIN_HEIGHT_M);
     }
 
     /// ML-15 (a): a move that touches carries the user to striking distance of the target by both sizes, it is there at the

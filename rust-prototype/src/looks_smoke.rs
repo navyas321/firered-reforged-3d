@@ -186,6 +186,29 @@ impl LooksSmoke {
     }
 }
 
+/// Where the two Pokemon of a sheet's still stand in the picture, as fractions of it (left, top, right, bottom): the box round both
+/// models, feet to head and a little to each side, as the scene camera sees them now. The sheet tool crops its still to this (a
+/// still written as `<name>.png` gets `<name>.png.box`). None when the camera or a model is not there.
+fn pair_box(view: &Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>, characters: &Query<(&models::Character, &Transform, &Visibility)>, catalog: Option<&models::Catalog>, sides: [usize; 2]) -> Option<[f32; 4]> {
+    let (camera, at) = view.single().ok()?;
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for (ch, tr, _) in characters {
+        if !ch.ready || !ch.battle_side().is_some_and(|s| sides.contains(&s)) {
+            continue;
+        }
+        let h = catalog.map_or(0.7, |c| c.height(&ch.key)).max(0.3);
+        let (feet, wide) = (tr.translation, Vec3::X * 0.4 * h);
+        for p in [feet - wide, feet + wide, feet + Vec3::Y * h - wide, feet + Vec3::Y * h + wide] {
+            if let Ok(n) = camera.world_to_ndc(at, p) {
+                let uv = Vec2::new((n.x + 1.) * 0.5, (1. - n.y) * 0.5);
+                lo = lo.min(uv);
+                hi = hi.max(uv);
+            }
+        }
+    }
+    (lo.x < hi.x && lo.y < hi.y && lo.is_finite() && hi.is_finite()).then(|| [lo.x.clamp(0., 1.), lo.y.clamp(0., 1.), hi.x.clamp(0., 1.), hi.y.clamp(0., 1.)])
+}
+
 /// Every move the game ships (FireRed's and the added ones): the ids the rows must cover.
 fn looks_ids() -> Vec<String> {
     let table = firered_native_prototype::battle::modern_table();
@@ -210,7 +233,7 @@ pub(super) fn drive(
     parts: Query<(), With<move_look::LookPart>>,
     characters: Query<(&models::Character, &Transform, &Visibility)>,
     tint: Query<&Visibility, With<move_screen::TintQuad>>,
-    (mats, draw): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>),
+    (mats, draw, view, catalog): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>, Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>, Option<Res<models::Catalog>>),
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -676,12 +699,17 @@ pub(super) fn drive(
                         sm.shots.push(name);
                         sm.stills = 1;
                     }
+                    // A sheet's stills come with the screen box of the two Pokemon, for the tool to crop to.
+                    let pair = if sm.sheet { pair_box(&view, &characters, catalog.as_deref(), [side, side ^ 1]) } else { None };
                     while sm.when.is_empty() || sm.when == "hit" {
                         if !(sm.stills < plan.len() && u >= at(plan[sm.stills])) {
                             break;
                         }
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
                         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        if let Some(b) = pair {
+                            let _ = std::fs::write(path.with_file_name(format!("{name}.box")), format!("{:.4} {:.4} {:.4} {:.4}\n", b[0], b[1], b[2], b[3]));
+                        }
                         sm.shots.push(name);
                         sm.stills += 1;
                     }
