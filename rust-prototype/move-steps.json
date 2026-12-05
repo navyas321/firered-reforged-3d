@@ -1,6 +1,6 @@
 {
  "format": 1,
- "about": "The five steps of strength (design MO-14 to MO-17), by the move's power: to 40, 41 to 70, 71 to 99, 100 to 119, 120 and over. A status move is step 1; a one-hit knock-out is step 5; a move with no fixed power takes its step from the damage it did (`by_damage`) and this table's step 3 until then. `scale` multiplies the part sizes; `pieces` is what is added to the script's own parts; `windup` and `aftermath` are seconds (the script's own length is never cut short, MO-16); `answer` is the size of the target's answer (small, medium, large; MO-17 adds the part of its HP the target lost, at the hit); `marks` is what stays on the ground (BS-7, built in step O2). Step 5's wind-up, aftermath and marks are the big moments of design section 5, built in O2: until then they equal step 4's.",
+ "about": "The five steps of strength (design MO-14 to MO-17), by the move's power: to 40, 41 to 70, 71 to 99, 100 to 119, 120 and over. A status move is step 1; a one-hit knock-out is step 5; a move with no fixed power takes its step from the damage it did (`by_damage`) and this table's step 3 until then. `scale` multiplies the part sizes; `pieces` is what is added to the script's own parts; `windup` and `aftermath` are seconds (the script's own length is never cut short, MO-16); `answer` is the size of the target's answer (small, medium, large; MO-17 adds the part of its HP the target lost, at the hit); `marks` is what stays on the ground (BS-7, drawn in a later step; the row only names them). Step 5 is its own step (O2): the biggest scale, a gather on the user before the hit, a shock ring, a white swell and a long aftermath; the camera and the hold of design section 5 are later.",
  "steps": [
   {
    "step": 1,
@@ -56,12 +56,15 @@
    "pieces": [
     "core",
     "trail",
-    "debris"
+    "debris",
+    "gather",
+    "shockwave",
+    "flash"
    ],
-   "windup": 0.2,
-   "aftermath": 0.25,
-   "answer": "large",
-   "marks": "one_grass",
+   "windup": 0.25,
+   "aftermath": 0.35,
+   "answer": "heavy",
+   "marks": "scorch_big",
    "big": true
   }
  ]
