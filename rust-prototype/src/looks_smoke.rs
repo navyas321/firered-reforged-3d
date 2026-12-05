@@ -33,6 +33,8 @@ const SLOW_FRAME_MS: f32 = 50.;
 enum Phase {
     #[default]
     Starter,
+    /// `--battle-looks-shiny`: the team screen with a shiny lead, a still of it.
+    Team,
     Begin,
     Opening,
     Real,
@@ -132,6 +134,12 @@ pub(super) struct LooksSmoke {
     /// Real milliseconds of every frame while a look played: the frame-time counts of a run (DENSE PARTICLES on or off).
     frame_ms: Vec<f32>,
     shots: Vec<String>,
+    /// `--battle-looks-shiny` (SH-7): the proof of 0.18.0 part A: the team screen's shiny lead and a shiny wild foe's sparkle.
+    shiny: bool,
+    shiny_notes: Vec<String>,
+    shiny_stills: u32,
+    stars_max: usize,
+    sparkle_frames: u32,
     done: bool,
 }
 
@@ -177,6 +185,7 @@ impl LooksSmoke {
             user: after("--battle-looks-user").and_then(|s| s.parse().ok()),
             when: after("--battle-looks-when").unwrap_or_default(),
             double: args.iter().any(|a| a == "--battle-looks-double"),
+            shiny: args.iter().any(|a| a == "--battle-looks-shiny"),
             late: args.iter().any(|a| a == "--battle-looks-late"),
             times: after("--battle-looks-times").map(|l| l.split(',').filter_map(|s| s.trim().parse().ok()).collect()).unwrap_or_default(),
             since: 0.,
@@ -210,7 +219,7 @@ pub(super) fn drive(
     parts: Query<(), With<move_look::LookPart>>,
     characters: Query<(&models::Character, &Transform, &Visibility)>,
     tint: Query<&Visibility, With<move_screen::TintQuad>>,
-    (mats, draw): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>),
+    (mats, draw, stars): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>, Query<(), With<super::shiny_sparkle::BattleStar>>),
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -239,10 +248,13 @@ pub(super) fn drive(
         if !sm.slow.is_empty() {
             failures.push(format!("{} frames over {SLOW_FRAME_MS} ms during a look, the first: {}", sm.slow.len(), sm.slow[0]));
         }
-        if !sm.pictures && sm.real_look.is_none() {
+        if sm.shiny && (sm.sparkle_frames == 0 || sm.stars_max == 0) {
+            failures.push(format!("the shiny foe's sparkle drew nothing (frames {}, most stars {})", sm.sparkle_frames, sm.stars_max));
+        }
+        if !sm.pictures && !sm.shiny && sm.real_look.is_none() {
             failures.push("the real turn (the key, the engine, the director) showed no look".into());
         }
-        if !sm.pictures && sm.at < sm.moves.len() {
+        if !sm.pictures && !sm.shiny && sm.at < sm.moves.len() {
             failures.push(format!("stopped after {} of {} moves", sm.at, sm.moves.len()));
         }
         let passed = failures.is_empty();
@@ -277,6 +289,7 @@ pub(super) fn drive(
             "real_turn_look": sm.real_look,
             "models_checked_on_their_spots": sm.models_checked,
             "pictures": sm.shots,
+            "shiny_proof": if sm.shiny { serde_json::json!({"notes": sm.shiny_notes, "sparkle_frames": sm.sparkle_frames, "most_stars_at_once": sm.stars_max}) } else { serde_json::Value::Null },
             "failures": failures,
             "frames": sm.frames,
         });
@@ -317,8 +330,35 @@ pub(super) fn drive(
                 }
             }
             s.place("route1", Cell(10, 6), None);
-            sm.phase = Phase::Begin;
+            if sm.shiny {
+                // The lead is a shiny one (its OT id equals its personality: the shiny value is 0).
+                if let Some(m) = session.state.party.first_mut() {
+                    m.ot_id = m.personality;
+                    let key = models::mon_key(&session.data, m);
+                    sm.shiny_notes.push(format!("lead {} shiny {} drawn as {key}", m.species, m.is_shiny()));
+                }
+                sm.phase = Phase::Team;
+            } else {
+                sm.phase = Phase::Begin;
+            }
             sm.phase_frames = 0;
+        }
+        Phase::Team => {
+            // The POKEMON screen with the shiny lead: opened with T, a still, closed with Esc.
+            match sm.phase_frames {
+                1 => keys.press(KeyCode::KeyT),
+                140 => {
+                    let name = "shiny-team.png".to_string();
+                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                    sm.shots.push(name);
+                }
+                200 => keys.press(KeyCode::Escape),
+                260 => {
+                    sm.phase = Phase::Begin;
+                    sm.phase_frames = 0;
+                }
+                _ => {}
+            }
         }
         Phase::Begin => {
             if battle.active || !director.player.idle_or_done() || sm.phase_frames < 20 {
@@ -385,7 +425,24 @@ pub(super) fn drive(
                 sm.phase_frames = 0;
                 return;
             }
-            if let Err(e) = field_screen::begin_wild_battle(&foe, 3, 0, &mut field, &mut s, &mut session, &mut battle) {
+            let made = if sm.shiny {
+                let persistence::Session { data, state, .. } = &mut *session;
+                match firered_native_prototype::encounter::create_land_mon(data, state, "PIDGEY", 3) {
+                    Ok(mut m) => {
+                        m.ot_id = m.personality;
+                        Some(m)
+                    }
+                    Err(e) => {
+                        sm.failures.push(format!("no shiny foe: {e}"));
+                        finish(sm, &session, &mut exit);
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            let foe = if sm.shiny { "PIDGEY".to_string() } else { foe };
+            if let Err(e) = field_screen::begin_wild_battle_as(&foe, 3, 0, firered_native_prototype::battle::Ghost::None, made, &mut field, &mut s, &mut session, &mut battle) {
                 sm.failures.push(format!("the battle did not start: {e}"));
                 finish(sm, &session, &mut exit);
                 return;
@@ -400,6 +457,25 @@ pub(super) fn drive(
             sm.phase_frames = 0;
         }
         Phase::Opening => {
+            if sm.shiny {
+                // The sparkle: stills while it plays, then the proof is over.
+                if let Some((_, frame)) = director.player.sparkle {
+                    sm.sparkle_frames += 1;
+                    sm.stars_max = sm.stars_max.max(stars.iter().count());
+                    for (i, at) in [10.0f32, 22.0, 34.0].into_iter().enumerate() {
+                        if sm.shiny_stills as usize == i && frame >= at {
+                            let name = format!("shiny-sparkle-{}.png", i + 1);
+                            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                            sm.shots.push(name);
+                            sm.shiny_stills += 1;
+                        }
+                    }
+                } else if sm.sparkle_frames > 0 {
+                    sm.shiny_notes.push(format!("sparkle played {} frames, most stars {}", sm.sparkle_frames, sm.stars_max));
+                    finish(sm, &session, &mut exit);
+                }
+                return;
+            }
             // The opening plays at the game's own time; then the buttons.
             if director.player.choosing() && battle.active {
                 if sm.double {
