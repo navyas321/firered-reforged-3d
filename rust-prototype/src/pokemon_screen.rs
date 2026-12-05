@@ -200,8 +200,8 @@ fn pair_row(p: &mut ChildSpawnerCommands, kit: &Kit, label: String, value: Strin
 
 /// INFO's row: the label in a column of its own width and its value right beside it, so a fact reads as one line
 /// (the value used to sit at the far end of the panel, a whole panel away from its label).
-fn info_row(p: &mut ChildSpawnerCommands, kit: &Kit, label: String, value: String) {
-    p.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::PANEL_PAD), ..default() }).with_children(|r| {
+fn info_row(p: &mut ChildSpawnerCommands, kit: &Kit, label: String, value: String, width: Val) {
+    p.spawn(Node { width, align_items: AlignItems::Center, column_gap: px(t::PANEL_PAD), ..default() }).with_children(|r| {
         r.spawn((Node { width: px(t::INFO_LABEL_W), flex_shrink: 0., ..default() }, kit.text(t::BODY, label, t::INK_SOFT)));
         r.spawn(kit.text(t::ROW_NAME, value, t::INK));
     });
@@ -309,6 +309,14 @@ fn ev_chart(p: &mut ChildSpawnerCommands, kit: &Kit, evs: [u8; 6]) {
 /// one part (`ui_parts::status_badge`).
 fn card_status(p: &Pokemon) -> Option<&'static str> {
     firered_native_prototype::pokerus::ailment(p.hp, p.status, p.pokerus)
+}
+
+/// The big disc's size on a mode's page: the smaller one where many rows stand under it.
+fn disc_size(mode: &Mode) -> f32 {
+    match mode {
+        Mode::Summary(0) | Mode::Summary(2) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::ForgetAsk(..) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Teach(..) => t::COMPACT_DISC,
+        _ => t::BIG_DISC,
+    }
 }
 
 /// The highlighted move on the MOVES page and its menus: the Summary's own cursor, or the one FORGET A MOVE is on.
@@ -725,7 +733,7 @@ pub(super) fn draw(
                             return;
                         }
                         p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
-                            parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
+                            parts::big_disc_sized(top, &kit, Some(portraits.picture(team.cursor)), disc_size(&team.mode));
                             top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| identity(id));
                         });
                         // The lower half: moves and actions, or a Summary page.
@@ -820,9 +828,12 @@ pub(super) fn draw(
                                 }
                                 // INFO (BL-3025 point 1): each fact as a label and its value, one per row.
                                 Mode::Summary(0) => {
-                                    for (label, value) in info_pairs(data, m, session.state.player_name(), rules.wild_size()) {
-                                        info_row(low, &kit, label, value);
-                                    }
+                                    // KIND, the longest value, has a row to itself; the rest stand two to a row, so the page is five rows, not eight.
+                                    low.spawn(Node { width: percent(100.), flex_wrap: FlexWrap::Wrap, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|grid| {
+                                        for (i, (label, value)) in info_pairs(data, m, session.state.player_name(), rules.wild_size()).into_iter().enumerate() {
+                                            info_row(grid, &kit, label, value, if i == 0 { percent(100.) } else { percent(50.) });
+                                        }
+                                    });
                                 }
                                 // SKILLS (BL-3025 point 1): HP and the five stats, then experience, as label and number
                                 // pairs in two even columns; the ability under them.
@@ -888,6 +899,43 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The owner's 0.17.0 photos (INFO's WEIGHT on the card's edge, MOVES' last row into the description): on each summary page the
+    /// content (the panel's padding, the disc over its rows, the rows) is no taller than the card, at the window sizes the game lays out
+    /// (the UI scale makes 1280x720 and 1920x1080 one layout, 1280x800 and 1920x1200 another), and INFO's widest value fits its half row.
+    #[test]
+    fn every_summary_pages_content_fits_its_card() {
+        use super::super::display::ui_scale;
+        let line = |ty: t::Type| ty.size * t::DIALOGUE_LINE;
+        let row = line(t::BODY).max(line(t::ROW_NAME));
+        let rows = |n: f32, gap: f32| n * row + (n - 1.) * gap;
+        let info_rows = 1. + (8f32 - 1.) / 2.;
+        let info = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(0)) + t::PANEL_ROW_GAP + rows(info_rows.ceil(), t::CARD_ROW_GAP);
+        // SKILLS: the disc over its stat rows (eight, two apart), whole in one column.
+        let skills = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(1)) + t::SKILLS_DISC_GAP + rows(8., t::SKILLS_STAT_GAP);
+        // MOVES: four rows (the chip, or the name, and the row's padding), then POWER and ACCURACY and up to three lines of FireRed's line.
+        let move_row = t::TYPE_CHIP_H.max(line(t::ROW_NAME)) + 2. * t::MOVE_ROW_PAD.1;
+        let moves = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(2)) + t::PANEL_ROW_GAP + 4. * move_row + 3. * t::CARD_ROW_GAP + t::CARD_ROW_GAP + line(t::ROW_NAME) + t::CARD_ROW_GAP + 3. * line(t::BODY_SMALL);
+        for (w, h) in [(1280., 720.), (1280., 800.), (1920., 1080.), (1920., 1200.)] {
+            let logical_h = h / ui_scale(w, h);
+            let card = logical_h - t::HEADER_H - t::SCREEN_TOP_GAP - t::SCREEN_BOTTOM_GAP;
+            for (page, content) in [("INFO", info), ("SKILLS", skills), ("MOVES", moves)] {
+                assert!(content <= card, "{w}x{h}: {page} is {content} tall in a card {card} tall");
+            }
+        }
+        // INFO's half row: the label, the gap and the widest value, in the game's fonts, inside half the panel's width.
+        let faces: Vec<ttf_parser::Face> = [t::POPPINS_MEDIUM, t::POPPINS_BOLD].iter().map(|f| ttf_parser::Face::parse(f, 0).unwrap()).collect();
+        let width = |text: &str, size: f32| -> f32 {
+            faces.iter().map(|face| text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / f32::from(face.units_per_em()) * size).fold(0., f32::max)
+        };
+        let half = (1280. - 2. * t::MARGIN - t::CARD_W - t::SCREEN_COLUMN_GAP - 2. * t::PANEL_PAD) / 2.;
+        let data = Data::source();
+        let widest_ball = (1..=100u16).map(|i| firered_native_prototype::held_items::item_name(&data, i)).max_by(|a, b| width(a, t::ROW_NAME.size).total_cmp(&width(b, t::ROW_NAME.size))).unwrap_or_default();
+        for value in [widest_ball.as_str(), "WWWWWWWWWW", "99999", "MODEST", "13'09\" XL", "9999.9 lbs."] {
+            let need = t::INFO_LABEL_W + t::PANEL_PAD + width(value, t::ROW_NAME.size);
+            assert!(need <= half, "{value:?} needs {need} of the half row's {half}");
+        }
+    }
 
     /// The owner's 0.17.0 photo: a poisoned CHARMELEON's row showed no status. A poisoned party member's card, built as the screen builds
     /// it (`card_status`), draws the PSN badge, and a healthy one draws none.

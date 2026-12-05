@@ -741,6 +741,23 @@ pub fn header(p: &mut ChildSpawnerCommands, kit: &Kit, accent: Accent, icon: Ico
     });
 }
 
+/// The big disc at another size: the same disc drawn at its own size and scaled about its centre inside a box of the size asked, so the
+/// layout takes the smaller size.
+pub fn big_disc_sized(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrait>, size: f32) {
+    if (size - t::BIG_DISC).abs() < 0.5 {
+        return big_disc(p, kit, picture);
+    }
+    let k = size / t::BIG_DISC;
+    let off = (size - t::BIG_DISC) / 2.;
+    p.spawn(Node { width: px(size), height: px(size), flex_shrink: 0., ..default() }).with_children(|b| {
+        b.spawn((
+            Node { position_type: PositionType::Absolute, left: px(off), top: px(off), width: px(t::BIG_DISC), height: px(t::BIG_DISC), ..default() },
+            UiTransform { scale: Vec2::splat(k), ..default() },
+        ))
+        .with_children(|inner| big_disc(inner, kit, picture));
+    });
+}
+
 /// The big disc with its radial light, ground shadow and the model (`model`: drawn larger than the disc,
 /// standing out of it) or an item (centred, smaller) on it.
 pub fn big_disc(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrait>) {

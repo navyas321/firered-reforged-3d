@@ -77,6 +77,8 @@ pub(super) struct Field {
     buttons: std::collections::HashMap<String, String>,
     remaining: f64,
     message_ack: bool,
+    /// The name tag of the line in the box: the person whose script it is, none for a system text (`field::SYSTEM_TEXTS`).
+    speaker: String,
     /// What the line in the box waits for: a button (the default: the wait mark and the Continue prompt show, #255) or
     /// nothing (fishing's dots: neither shows).
     pub(super) text_wait: TextWait,
@@ -320,6 +322,7 @@ impl Field {
             buttons: Default::default(),
             remaining: 0.,
             message_ack: false,
+            speaker: String::new(),
             text_wait: TextWait::Button,
             wild_on_water: false,
             battle_outcome: 0,
@@ -3992,7 +3995,7 @@ pub(super) fn update(
                         sound.sounds.heal_effect(session.state.party.len().max(1));
                         // FireRed's script closes no message before the effect: the line said last stays in the box through it.
                         if !field.last_page.is_empty() {
-                            simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                            simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                         }
                     }
                     Host::WaitFieldEffect(effect @ (FLDEFF_POKECENTER_HEAL | FLDEFF_HALL_OF_FAME_RECORD)) => {
@@ -4057,7 +4060,9 @@ pub(super) fn update(
                     Host::Message(address) => {
                         let pages = field.text(address)?;
                         field.text_song = field.song_of_text(address);
-                        simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                        // A system text ("It was placed in BOX ...") is the game's, not the person's whose script shows it: no name tag.
+                        field.speaker = if field.data.is_system_text(address) { String::new() } else { field.name.clone() };
+                        simulation.game.dialogue = Some((field.speaker.clone(), pages, 0));
                         field.message_ack = false;
                     }
                     Host::CloseMessage => {
@@ -4089,7 +4094,7 @@ pub(super) fn update(
                         if field.choice.as_mut().is_some_and(ChoiceList::resume) {
                             field.choice_answer = None;
                             if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
-                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                             }
                             field.waiting = Some(Host::Choice(Request::ReturnToListMenu));
                             return Ok(());
@@ -4107,7 +4112,7 @@ pub(super) fn update(
                             }
                             Opened::List(list) => {
                                 if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
-                                    simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                    simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                                 }
                                 field.choice = Some(list);
                                 field.choice_answer = None;
@@ -4318,7 +4323,7 @@ pub(super) fn update(
                         "CreatePCMenu" => {
                             session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
                             if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
-                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                             }
                             field.choice = Some(firered_native_prototype::pc_menu::menu(&session.state));
                             field.choice_answer = None;
@@ -4689,7 +4694,7 @@ pub(super) fn update(
                         "ShowDaycareLevelMenu" => {
                             session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
                             if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
-                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                             }
                             field.choice = Some(firered_native_prototype::breeding::level_menu(&session.data, &session.state)?);
                             field.choice_answer = None;
