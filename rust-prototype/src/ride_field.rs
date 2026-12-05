@@ -243,6 +243,10 @@ pub(super) fn handle(
     menu.forget_back();
     let sim = &mut *sim;
     let on_road = session.state.events.flag_get(riding::FLAG_SYS_ON_CYCLING_ROAD);
+    // A flyer under him: X rises and lands, holding it flies back (flight_field.rs, FL-6, FL-13).
+    if super::flight_field::press(sim, &session, &field, asked) {
+        return;
+    }
     answer_on_road(&mut sim.game, &sim.world, &session.state.party, &session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), asked, bag_screen::cant_use_line(session.state.player_name()), on_road);
 }
 

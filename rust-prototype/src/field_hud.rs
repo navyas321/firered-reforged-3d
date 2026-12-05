@@ -152,7 +152,16 @@ pub(super) fn draw(
         place: super::start_menu::place(&s),
         prompts: match speaking {
             Some(items) => items,
-            None if visible && free => prompts(pad_ui, &pad, p.third_person, s.game.can_ride_here(&s.world).then_some(s.game.mount.is_some()), s.game.running_shoes),
+            None if visible && free => {
+                let mut items = prompts(pad_ui, &pad, p.third_person, s.game.can_ride_here(&s.world).then_some(s.game.mount.is_some()), s.game.running_shoes);
+                // A flyer under him: the ride button rises and lands (flight.rs FL-6).
+                if let Some(word) = firered_native_prototype::flight::prompt(&s.game, &s.world) {
+                    if let Some(item) = items.iter_mut().find(|(_, action)| action == "GET OFF") {
+                        item.1 = word.to_string();
+                    }
+                }
+                items
+            }
             None => Vec::new(),
         },
         hint: hint(&s)

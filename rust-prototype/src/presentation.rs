@@ -2665,6 +2665,12 @@ pub(super) fn cell_anywhere<'a>(world: &'a firered_native_prototype::World, near
         m.in_bounds(cell).then_some((m, cell, *o))
     })
 }
+/// FL-18: how many connections further out the world is drawn while the player is high in the sky (the camera sees more land from
+/// there). 0 on the ground; set by flight_field::widen.
+pub(super) static SKY_EXTRA: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn sky_extra() -> usize {
+    SKY_EXTRA.load(std::sync::atomic::Ordering::Relaxed)
+}
 pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str, depth: usize) -> Vec<(String, Vec3)> {
     let mut out = vec![(start.to_string(), Vec3::ZERO)];
     let mut level = vec![0usize];
@@ -2702,7 +2708,7 @@ pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str
 pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (Vec<(String, Vec3)>, Vec<(String, Vec3)>) {
     use super::world_fill::FILL;
     let all = neighbourhood(world, start, usize::MAX);
-    let two: Vec<String> = neighbourhood(world, start, 2).into_iter().map(|(id, _)| id).collect();
+    let two: Vec<String> = neighbourhood(world, start, 2 + sky_extra()).into_iter().map(|(id, _)| id).collect();
     let rect = |(id, o): &(String, Vec3)| {
         let m = world.map(id);
         (o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
@@ -2745,7 +2751,7 @@ pub(super) fn warp_exits(world: &firered_native_prototype::World, map: &str) -> 
 /// the connection ring, then the maps a warp of a drawn map leads to.
 pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str) -> (Vec<String>, Vec<String>) {
     let now: Vec<String> = in_view(world, start).0.into_iter().map(|(id, _)| id).collect();
-    let mut ring: Vec<String> = neighbourhood(world, start, RESIDENT_RING).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
+    let mut ring: Vec<String> = neighbourhood(world, start, RESIDENT_RING + sky_extra()).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
     for id in &now {
         for exit in warp_exits(world, id) {
             if !now.contains(&exit) && !ring.contains(&exit) {
@@ -2764,10 +2770,10 @@ pub(super) fn keep_scenes(
     mut held: ResMut<models::SceneResidency>,
     preferences: Res<Preferences>,
     server: Res<AssetServer>,
-    mut last: Local<Option<(String, bool)>>,
+    mut last: Local<Option<(String, bool, usize)>>,
 ) {
     let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
-    let key = (s.game.map.clone(), preferences.letsgo_scenery);
+    let key = (s.game.map.clone(), preferences.letsgo_scenery, sky_extra());
     if last.as_ref() != Some(&key) {
         *last = Some(key);
         if !preferences.letsgo_scenery {
@@ -3056,6 +3062,11 @@ pub(super) fn animate(
     let (frame_height, frame_boom) = firered_native_prototype::riding::framing(
         catalog.carrier(&s.game).map_or(0., |(_, r)| r.top),
     );
+    // A flyer ridden is a metre up and in the sky much higher: the camera follows it, and in the sky stands further off and tilts
+    // further down (flight.rs, FL-7).
+    let (sky_boom, sky_pitch) = firered_native_prototype::flight::camera_extra(&s.game);
+    let (frame_height, frame_boom) = (frame_height + firered_native_prototype::flight::lift_m(&s.game), frame_boom + sky_boom);
+    let pitch = p.pitch + sky_pitch;
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -3161,10 +3172,10 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, p.pitch, frame_boom);
-        let lift = lifted - p.pitch;
+        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, pitch, frame_boom);
+        let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 12. } else { 3.5 }) * dt).exp()) };
-        let direction = boom_direction(p.angle, p.pitch + rig.3);
+        let direction = boom_direction(p.angle, pitch + rig.3);
         // While it is still being lifted the boom is what that way gives.
         let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.

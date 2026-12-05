@@ -42,9 +42,11 @@ struct Position {
 }
 impl Position {
     fn capture(game: &Game) -> Self {
+        // A save made in the sky is made where he rose from, on the flyer (FL-13: nothing strands him; he lands on loading).
+        let (map, cell) = game.sky.as_ref().map_or((game.map.clone(), game.position), |s| (s.home_map.clone(), s.home));
         Self {
-            map: game.map.clone(),
-            cell: game.position,
+            map,
+            cell,
             facing: game.facing,
             running_shoes: game.running_shoes,
             mount: game.mount,
@@ -480,6 +482,8 @@ impl Session {
     }
     fn apply(&mut self, saved: Save, game: &mut Game, world: &World) {
         // The avatar's state is in the save (0.13.0): he is on the Pokemon he rode while it is still in its slot and has not fainted\n        // (RD-8) and the map allows riding; else on foot. Whatever the running game was riding goes.\n        game.mount = None;
+        // A running sky is over: a load puts him on the ground where the save was made (flight.rs FL-13).
+        game.sky = None;
         game.map = saved.exploration_fixture.map;
         game.position = saved.exploration_fixture.cell;
         game.facing = saved.exploration_fixture.facing;

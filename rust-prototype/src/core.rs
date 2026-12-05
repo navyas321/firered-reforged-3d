@@ -1433,6 +1433,10 @@ pub struct State {
     /// lists only these (BL-2910, M-9). Absent in older saves, so it starts empty there.
     #[serde(default)]
     pub met_here: std::collections::BTreeMap<String, Vec<u16>>,
+    /// The outdoor maps the player has stood on, by map id (flight.rs, FL-8: the sky opens over a map he has walked). Absent in an
+    /// older save: it starts empty there, and FireRed's own visited marks of its towns count besides.
+    #[serde(default)]
+    pub stood_on: std::collections::BTreeSet<String>,
     /// The rules this game is played by (BL-2989 G1; RULES-modern-mechanics.md 2a). Absent in a save made
     /// before 0.6.0: it moves to Modern when loaded (with a one-time line).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2137,6 +2141,7 @@ impl State {
             escape_warp: None,
             dynamic_warp: None,
             met_here: Default::default(),
+            stood_on: Default::default(),
             rules: Some(Rules::modern()),
             last_repel: 0,
             play: None,
