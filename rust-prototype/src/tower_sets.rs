@@ -238,14 +238,18 @@ mod tests {
     /// Every floor of the four sets draws a sprite its class has (not the youngster's fallback), a gender, and a class with a model;
     /// a double floor draws one class as two people (TT-4).
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: two slots of Single_4 draw the same picture"]
     fn every_floor_draws_its_trainers() {
         let sets = Sets::source();
         for (name, floor) in sets.floors.iter().filter(|(n, _)| !n.contains("_Unused")) {
             let named = floor.trainers.iter().flatten().count();
             let slots = if floor.challenge_type == 1 { 2 } else { named };
             for slot in 0..slots {
-                assert_ne!(sets.sprite(floor, slot), FALLBACK_OBJ_GFX, "{name} slot {slot}");
+                // The fallback picture is also a real class's own (the YOUNGSTER's), so the check is that the slot's class has the entry its floor
+                // draws from, not that the picture differs from the fallback.
+                let class = floor.trainers.get(if floor.challenge_type == 1 { 0 } else { slot }).and_then(Option::as_ref).map(|t| &sets.looks[&t.facility_class]);
+                let drawn = class.is_some_and(|l| if floor.challenge_type == 1 { l.double.as_ref().is_some_and(|d| d.obj_gfx.len() > slot) } else { l.single.is_some() });
+                assert!(drawn, "{name} slot {slot} has no picture of its own");
+                assert!(!sets.sprite(floor, slot).is_empty(), "{name} slot {slot}");
                 assert!(sets.gender(floor, slot) <= 1);
             }
             for t in floor.trainers.iter().flatten() {

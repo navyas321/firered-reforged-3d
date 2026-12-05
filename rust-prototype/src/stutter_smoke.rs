@@ -117,8 +117,12 @@ pub(super) struct RebuildSpans {
 /// The render world's time per frame (`stutter-render.csv`): stamps in the Render schedule's sets, so a frame with little work on the
 /// main thread and a long frame time can be told to be the render side's (extract is the gap before the frame's first stamp).
 static RENDER_BASE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-const RENDER_SETS: [&str; 9] = ["extract_cmds", "assets", "meshes", "views", "queue", "sort", "prepare", "render", "cleanup"];
-static RENDER: std::sync::Mutex<(Vec<[f32; 10]>, [f32; 10])> = std::sync::Mutex::new((Vec::new(), [0.; 10]));
+/// The sets of the Render schedule the frame is cut into (each column is the time between two stamps). `Prepare` is cut into its parts
+/// (`PrepareResources`, `PrepareResourcesCollectPhaseBuffers`, `PrepareResourcesFlush`, `PrepareBindGroups`; `prep_rest` is what is left
+/// of the set after them), as a frame of 60-110 ms in it has to be told to a part.
+const RENDER_SETS: [&str; 13] = ["extract_cmds", "assets", "meshes", "views", "queue", "sort", "prep_res", "prep_phase", "prep_flush", "bindgroups", "prep_rest", "render", "cleanup"];
+const NSTAMP: usize = RENDER_SETS.len() + 1;
+static RENDER: std::sync::Mutex<(Vec<[f32; NSTAMP]>, [f32; NSTAMP])> = std::sync::Mutex::new((Vec::new(), [0.; NSTAMP]));
 static STARTED_MS: std::sync::Mutex<f32> = std::sync::Mutex::new(0.);
 fn clock_ms() -> f32 {
     RENDER_BASE.get_or_init(Instant::now).elapsed().as_secs_f32() * 1000.
@@ -132,19 +136,50 @@ fn render_stamp(i: usize) {
         let now = clock_ms();
         if i == 0 {
             let done = r.1;
-            if done[9] > 0. && r.0.len() < 60000 {
+            if done[NSTAMP - 1] > 0. && r.0.len() < 60000 {
                 r.0.push(done);
             }
-            r.1 = [0.; 10];
+            r.1 = [0.; NSTAMP];
         }
         r.1[i] = now;
     }
 }
-pub(super) struct RenderMarks;
+/// Times the process was late to a 2 ms sleep by more than `STALL_MS` (`stutter-stalls.csv`: when, how late): a thread that does nothing
+/// but sleep and look at the clock. A stall it shares with the frame's slow system is the machine's (the process not given the CPU, or
+/// the whole PC busy), not the system's own work; a slow system with no stall beside it is the system's.
+static STALLS: std::sync::Mutex<Vec<(f32, f32)>> = std::sync::Mutex::new(Vec::new());
+const STALL_MS: f32 = 30.;
+fn start_stall_probe() {
+    let _ = std::thread::Builder::new().name("stall-probe".into()).spawn(|| loop {
+        let t0 = Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let late = t0.elapsed().as_secs_f32() * 1000. - 2.;
+        if late > STALL_MS {
+            if let Ok(mut v) = STALLS.lock() {
+                if v.len() < 20000 {
+                    v.push((clock_ms(), late));
+                }
+            }
+        }
+    });
+}
+fn stalls_csv() -> String {
+    let started = STARTED_MS.lock().map_or(0., |v| *v);
+    let mut out = String::from("t_s,late_ms\n");
+    for (t, late) in STALLS.lock().map(|v| v.clone()).unwrap_or_default() {
+        out.push_str(&format!("{:.4},{:.1}\n", (t - started) / 1000., late));
+    }
+    out
+}
+/// The render world's stamps: only in a smoke run (`true`); in normal play the plugin adds nothing to the render schedule.
+pub(super) struct RenderMarks(pub bool);
 impl Plugin for RenderMarks {
     fn build(&self, _: &mut App) {}
     fn finish(&self, app: &mut App) {
         use bevy::render::{Render, RenderApp, RenderSystems as S};
+        if !self.0 {
+            return;
+        }
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
         render.add_systems(Render, (|| render_stamp(0)).before(S::ExtractCommands));
         render.add_systems(Render, (|| render_stamp(1)).after(S::ExtractCommands));
@@ -153,9 +188,13 @@ impl Plugin for RenderMarks {
         render.add_systems(Render, (|| render_stamp(4)).after(S::ManageViews));
         render.add_systems(Render, (|| render_stamp(5)).after(S::Queue));
         render.add_systems(Render, (|| render_stamp(6)).after(S::PhaseSort));
-        render.add_systems(Render, (|| render_stamp(7)).after(S::Prepare));
-        render.add_systems(Render, (|| render_stamp(8)).after(S::Render));
-        render.add_systems(Render, (|| render_stamp(9)).after(S::Cleanup));
+        render.add_systems(Render, (|| render_stamp(7)).after(S::PrepareResources));
+        render.add_systems(Render, (|| render_stamp(8)).after(S::PrepareResourcesCollectPhaseBuffers));
+        render.add_systems(Render, (|| render_stamp(9)).after(S::PrepareResourcesFlush));
+        render.add_systems(Render, (|| render_stamp(10)).after(S::PrepareBindGroups));
+        render.add_systems(Render, (|| render_stamp(11)).after(S::Prepare));
+        render.add_systems(Render, (|| render_stamp(12)).after(S::Render));
+        render.add_systems(Render, (|| render_stamp(13)).after(S::Cleanup));
     }
 }
 fn render_csv() -> String {
@@ -165,12 +204,12 @@ fn render_csv() -> String {
     for f in frames {
         let mut line = format!("{:.4},{:.3}", (f[0] - started) / 1000., if last_end > 0. { f[0] - last_end } else { 0. });
         // set k's time: its stamp less the one before (the first from the frame's start)
-        for k in 0..9 {
+        for k in 0..NSTAMP - 1 {
             line.push_str(&format!(",{:.3}", f[k + 1] - f[k]));
         }
-        line.push_str(&format!(",{:.3}\n", f[9] - f[0]));
+        line.push_str(&format!(",{:.3}\n", f[NSTAMP - 1] - f[0]));
         out.push_str(&line);
-        last_end = f[9];
+        last_end = f[NSTAMP - 1];
     }
     out
 }
@@ -266,6 +305,9 @@ impl StutterSmoke {
         s.push(Step::Wait(2500));
         s.push(Step::Cross { label: "door out: forest gate->route2", key: KeyCode::ArrowDown, to: "route2", then_ms: 1500 });
         s.push(Step::Wait(500));
+        if enabled {
+            start_stall_probe();
+        }
         Self { result: enabled.then_some(result), script: s, ..default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
@@ -433,6 +475,7 @@ pub(super) fn drive(
         let _ = std::fs::write(path.with_file_name("stutter-frames.csv"), csv);
         let _ = std::fs::write(path.with_file_name("stutter-spans.csv"), spans_csv());
         let _ = std::fs::write(path.with_file_name("stutter-render.csv"), render_csv());
+        let _ = std::fs::write(path.with_file_name("stutter-stalls.csv"), stalls_csv());
         let _ = crate::smoke_report::write(path.clone(), serde_json::to_string_pretty(&json).unwrap_or_default());
         println!("stutter smoke: {} (average {:.2} ms, slowest {:.2} ms, {} crossings)", if passed { "PASS" } else { "FAIL" }, sum.average_ms, sum.slowest_ms, sm.crossings.len());
         sm.done = true;

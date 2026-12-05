@@ -142,6 +142,10 @@ pub struct Part {
     /// The least this piece's width is on screen, as a part of the frame's height (the readability rule: the generator's).
     #[serde(default = "floor_default")]
     pub min_screen: f32,
+    /// THE BOLT RULE: a streak with a `jag` and a `count` over one is a jagged bolt: `count` straight segments between nodes that swing
+    /// to one side and the other of its line by `jag` of its length.
+    #[serde(default)]
+    pub jag: f32,
     /// How it gets from `from` to `to`.
     #[serde(default)]
     pub path: PathKind,

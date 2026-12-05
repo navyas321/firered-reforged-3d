@@ -70,7 +70,10 @@ pub fn reachable(data: &Data, wild: &encounter::Data, modern: bool) -> BTreeSet<
     }
     // FireRed's own cartridge reaches LUGIA, HO-OH and DEOXYS only by event tickets nobody can get: a kind only an event battle gives is Modern's.
     got.extend(wild.script_gives.iter().filter(|(_, how)| modern || how.iter().any(|h| h != "seteventmon")).filter_map(|(k, _)| data.ids.get(k).copied()));
-    got.extend(data.in_game_trades.iter().map(|t| t.species));
+
+    // A trade gives a kind the player does not have only when it asks for another: the Alolan traders (forms.rs) ask for the Kanto form of
+    // the kind they give the Alolan form of, so they reach nothing (FireRed's own nine trades, ingame_trades.h, are the sources).
+    got.extend(data.in_game_trades.iter().filter(|t| t.species != t.requested_species).map(|t| t.species));
     got.extend(FIXED.iter().map(|n| id(data, n)));
     if modern {
         got.extend(own_gifts(data));
@@ -147,7 +150,6 @@ mod tests {
     /// under Modern the kinds missing today are inside the allow-list, which shrinks as a release lands a source (and a kind the game
     /// reaches that the list still holds is a stale row to delete). Both lists print with `--nocapture`.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the FireRed original reach list differs from FireRed own set"]
     fn every_kind_reach_by_preset() {
         let data = Data::source();
         let wild = encounter::Data::source();

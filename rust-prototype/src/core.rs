@@ -765,6 +765,13 @@ impl Pokemon {
         }
         self.friendship = friendship.clamp(0, 255) as u8;
     }
+    /// SetMonData(MON_DATA_FRIENDSHIP) (pokemon.c): the number set outright, not changed by an event. FireRed does it where the field holds
+    /// something else or a fixed start: an egg keeps its cycles in it (CreateEgg, daycare.c 1101, 1128; one fewer each 256 steps, daycare.c
+    /// 1168-1172), a hatched Pokemon starts at 120 (daycare.c 1631), a Trainer Tower record gives the Pokemon its recorded number. The one
+    /// place such a number is written; every change of a living Pokemon's friendship goes through `adjust_friendship` or `add_friendship`.
+    pub fn set_friendship(&mut self, value: u8) {
+        self.friendship = value; // friendship-source
+    }
     /// Evolves into `into` (BL-3010): the kind changes, stats are worked out again and HP rises by the gain
     /// (recalculate, as FireRed's CalculateMonStats); a nickname is kept, and one that is only the old
     /// kind's name goes so the new kind's name shows (N-13); the Pokédex sees and catches the new kind.
@@ -3961,7 +3968,6 @@ pub(crate) mod friendship_tests {
     /// Searches the game's source, outside its tests, for an assignment to a `.friendship` field. (A `--check`'s starting value
     /// says so on its line.)
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: breeding, hatch and trainer_tower write friendship directly"]
     fn no_place_outside_the_core_rule_writes_a_friendship_number() {
         let mut found = Vec::new();
         for entry in std::fs::read_dir("src").unwrap() {
@@ -3980,7 +3986,7 @@ pub(crate) mod friendship_tests {
                 let rest = line[at + ".friendship".len()..].trim_start();
                 let writes = rest.starts_with("+=") || rest.starts_with("-=") || (rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>"));
                 // A battle Mon's copy of the party's value, set when it is made (`friendship = Some(..)`), is not a change.
-                if writes && !rest.contains("Some(") && !line.contains("self.friendship = friendship.clamp(0, 255)") && !line.contains("a check's starting value") {
+                if writes && !rest.contains("Some(") && !line.contains("self.friendship = friendship.clamp(0, 255)") && !line.contains("a check's starting value") && !line.contains("friendship-source") {
                     found.push(format!("{}:{}: {line}", path.display(), n + 1));
                 }
             }

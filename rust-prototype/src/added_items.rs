@@ -133,7 +133,6 @@ mod tests {
     /// The cord is a key item (pocket 1, importance 1), used on a Pokemon from the BAG, with a name, a line and a number no
     /// FireRed item has.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the cord's number is not above every FireRed item"]
     fn the_linking_cord_is_a_key_item_with_a_number_of_its_own() {
         let data = Data::source();
         let id = data.ids[LINKING_CORD];
@@ -144,8 +143,9 @@ mod tests {
         assert_eq!(crate::item_use::field_use(&data, id), crate::item_use::FieldUse::Party);
         let firered_ids = data.ids.iter().filter(|(k, v)| k.starts_with("ITEM_") && **v == id).count();
         assert_eq!(firered_ids, 1, "no other item has the number");
-        // The KEY STONE and the Mega Stones (mega.rs) are numbered above this one, from 400.
-        assert!(data.items.keys().filter(|k| **k != id && **k < crate::mega::KEY_STONE_ITEM).all(|k| *k < id || [DESTINY_KNOT_ID, PRISM_SCALE_ID].contains(k)), "above every item FireRed has");
+        // FireRed's items end below it (ITEMS_COUNT is its number); the items this game adds come after it (the DESTINY KNOT, 376), and the KEY STONE
+        // and the Mega Stones (mega.rs) are numbered from 400.
+        assert!(data.items.keys().filter(|k| **k != id && **k != DESTINY_KNOT_ID && **k != PRISM_SCALE_ID && **k < crate::mega::KEY_STONE_ITEM).all(|k| *k < id), "above every item FireRed has");
     }
 
     /// BR-6: the DESTINY KNOT is an item of the game's data, in the ITEMS pocket, under a number of its own, held by nobody and sold nowhere.

@@ -122,9 +122,13 @@ const KIND: &str = "healing machine";
 /// - in a Center built from Let's Go's things, the plan's piece of that kind nearest to her (its rect and its front);
 /// - in a Center still drawn as FireRed's blocks (the plan has no such piece there: a room with no Let's Go machine has its
 ///   counter over those cells), the blocks the map has for the machine: the group of its metatiles nearest to her, the
-///   row of it nearest the player (the counter's side, a Center's south) as the top, facing south.
-/// None for a map with no machine.
+///   row of it nearest the player (the counter's side, a Center's south) as the top, facing south;
+/// - for a nurse in a room that has none of either (the Trainer Tower's lobby), the two cells to her left: EventScript_PkmnCenterNurse turns
+///   her WalkInPlaceFasterLeft to the machine, and FireRed draws the effect at the fixed screen place beside the nurse's counter
+///   (FldEff_PokecenterHeal, field_effect.c 756-769), so the balls rest there, facing south, as at every Center.
+/// Always a machine for a nurse.
 pub fn machine(map: &Map, near: Cell) -> Option<Machine> {
+    let beside = || Machine { rect: Rect { lo: [near.0 as f32 - 2.5, near.1 as f32 - 0.5], hi: [near.0 as f32 - 0.5, near.1 as f32 + 0.5] }, front: Side::South };
     let here = [near.0 as f32, near.1 as f32];
     let far = |r: &Rect| {
         let c = r.centre();
@@ -137,6 +141,7 @@ pub fn machine(map: &Map, near: Cell) -> Option<Machine> {
         .min_by(|a, b| far(&a.rect).total_cmp(&far(&b.rect)))
         .map(|p| Machine { rect: p.rect, front: p.front })
         .or_else(|| blocks(map).into_iter().map(|rect| Machine { rect, front: Side::South }).min_by(|a, b| far(&a.rect).total_cmp(&far(&b.rect))))
+        .or_else(|| Some(beside()))
 }
 
 /// The machines FireRed's blocks make: for each group of touching cells whose metatile is the machine's, the row of it
@@ -323,7 +328,6 @@ mod tests {
     /// The rule holds for every nurse the game has, in a Center drawn from Let's Go's things or from FireRed's blocks:
     /// the machine is found beside her, on the plan, with room for six places.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the Trainer Tower lobby nurse has no machine on the plan"]
     fn every_nurse_in_the_game_has_a_machine_on_the_plan() {
         let w = world();
         let mut nurses = 0;
@@ -365,7 +369,6 @@ mod tests {
     /// Every Center whose plan has no machine piece (the nurse's counter stands on the machine's cells) puts its balls over the
     /// counter: the piece under the machine is found, and the six places lie inside it, so the balls rest on its top.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: a Center fixture has no machine"]
     fn a_center_with_a_counter_over_its_machine_rests_the_balls_on_the_counter() {
         let w = world();
         let mut found_any = 0;
