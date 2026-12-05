@@ -46,6 +46,7 @@
     {"name": "FLAG_GAME_CELIO_MUDKIP", "number": "0x0E2", "firered": "FLAG_0x0E2", "meaning": "CELIO gave the player MUDKIP (once)", "design": "0.23.0 Modern only: POKEDEX-every-kind-in-one-game.md PX-10, PX-11 and STORY-after-the-league.md AL-4 (SV-12 to SV-14)"},
     {"name": "FLAG_GAME_FOSSIL_ROOT", "number": "0x0E3", "firered": "FLAG_0x0E3", "meaning": "The ROOT FOSSIL of Ruin Valley was taken (once)", "design": "0.23.0 Modern only: POKEDEX-every-kind-in-one-game.md PX-10, PX-11 and STORY-after-the-league.md AL-4 (SV-12 to SV-14)"},
     {"name": "FLAG_GAME_FOSSIL_CLAW", "number": "0x0E4", "firered": "FLAG_0x0E4", "meaning": "The CLAW FOSSIL of Ruin Valley was taken (once)", "design": "0.23.0 Modern only: POKEDEX-every-kind-in-one-game.md PX-10, PX-11 and STORY-after-the-league.md AL-4 (SV-12 to SV-14)"},
-    {"name": "FLAG_GAME_EVENT_TICKETS", "number": "0x0E5", "firered": "FLAG_0x0E5", "meaning": "CELIO handed over the MYSTIC TICKET and the AURORA TICKET (once)", "design": "0.23.0 Modern only: POKEDEX-every-kind-in-one-game.md PX-10, PX-11 and STORY-after-the-league.md AL-4 (SV-12 to SV-14)"}
+    {"name": "FLAG_GAME_EVENT_TICKETS", "number": "0x0E5", "firered": "FLAG_0x0E5", "meaning": "CELIO handed over the MYSTIC TICKET and the AURORA TICKET (once)", "design": "0.23.0 Modern only: POKEDEX-every-kind-in-one-game.md PX-10, PX-11 and STORY-after-the-league.md AL-4 (SV-12 to SV-14)"},
+    {"name": "FLAG_GAME_PRISM_SCALE", "number": "0x0E6", "firered": "FLAG_0x0E6", "meaning": "CELIO handed over the PRISM SCALE (once)", "design": "0.17.x PX-3: POKEDEX-every-kind-in-one-game.md (Milotic takes a Prism Scale; the giver is the planner's call, for the owner's review)"}
   ]
 }
