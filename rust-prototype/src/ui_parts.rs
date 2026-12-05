@@ -634,6 +634,11 @@ pub fn tabs(p: &mut ChildSpawnerCommands, kit: &Kit, accent: Accent, labels: &[&
 
 /// A top chip: place and time, or money.
 pub fn info_chip(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, main: &str, small: Option<&str>) {
+    info_chip_marked(p, kit, icon, main, small, None);
+}
+
+/// The same chip with a small mark after its text (the field's place chip: a sun or a moon, TD-14).
+pub fn info_chip_marked(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, main: &str, small: Option<&str>, mark: Option<Icon>) {
     p.spawn((
         Node {
             height: px(t::CHIP_H),
@@ -651,6 +656,9 @@ pub fn info_chip(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, main: &str
         c.spawn(kit.text(t::CHIP, main, t::INK));
         if let Some(s) = small {
             c.spawn(kit.text(t::BODY_SMALL, s, t::INK_SOFT));
+        }
+        if let Some(mark) = mark {
+            c.spawn(icon_image(kit, mark, t::CHIP_ICON, t::UNTINTED));
         }
     });
 }

@@ -31,6 +31,8 @@ pub fn recipes() -> Vec<Recipe> {
         .as_array()
         .into_iter()
         .flatten()
+        // A group with "enabled": false is only described (`optional_row`): never made, never given a note.
+        .filter(|r| r["enabled"].as_bool().unwrap_or(true))
         .map(|r| {
             let mut r = Recipe {
             group: r["group"].as_str().unwrap_or_default().into(),
@@ -58,6 +60,21 @@ pub fn recipes() -> Vec<Recipe> {
             r
         })
         .collect()
+}
+
+/// The row Setup shows for a group that is switched off in recipes.json: the file it takes, what it will add and what the
+/// player sees without it (the owner's rule, road item 9: every extra game is optional and says what it adds).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OptionalRow {
+    pub takes: String,
+    pub adds: String,
+    pub without: String,
+}
+
+pub fn optional_row(group: &str) -> Option<OptionalRow> {
+    let v: serde_json::Value = serde_json::from_str(RECIPES_JSON).ok()?;
+    let r = v["recipes"].as_array()?.iter().find(|r| r["group"] == group && r["enabled"] == false)?;
+    Some(OptionalRow { takes: r["takes"].as_str()?.into(), adds: r["adds"].as_str()?.into(), without: r["without"].as_str()?.into() })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -525,6 +542,21 @@ mod tests {
         assert_eq!(stages_of(&effects, &crate::install::LETSGO_SCRIPTS), ["import_letsgo_effects.py"]);
         assert_eq!(effects[0].folder, "assets/letsgo_effects");
         assert!(effects[0].needs.is_empty());
+    }
+
+    /// 0.18.0: the Brilliant Diamond importer is in the recipe table but switched off. Setup describes it and never makes it, and
+    /// the README says the same words (road item 9).
+    #[test]
+    fn a_recipe_that_is_off_is_described_and_never_made() {
+        assert!(recipes().iter().all(|r| r.group != "bdsp_pokemon" && r.from != "Brilliant Diamond"));
+        let row = optional_row("bdsp_pokemon").expect("the Brilliant Diamond row");
+        assert!(row.takes.contains(".nsp") && !row.adds.is_empty() && !row.without.is_empty());
+        assert_eq!(optional_row("letsgo_pokemon"), None, "a group that is on has no optional row");
+        assert_eq!(optional_row("nothing"), None);
+        let readme = include_str!("../../README.md");
+        for text in [&row.takes, &row.adds, &row.without] {
+            assert!(readme.contains(text.as_str()), "the README must say: {text}");
+        }
     }
 
     fn of_after(dir: &Path, g: &str) -> State {

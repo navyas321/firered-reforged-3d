@@ -63,13 +63,36 @@ struct LgParams {
     scroll_a: vec4<f32>,
     scroll_b: vec4<f32>,
     tune: vec4<f32>,
-    white: vec4<f32>, // x: mix of the lit colour to white (the evolution scene)
+    white: vec4<f32>, // x: mix of the lit colour to white (the evolution scene); y: the stars' strength (sky dome only)
     // A stat change's stripes (FireRed's StatsChangeAnimation) over a character: x how much they show, y how far they have scrolled
     // (metres), z one tile's length (metres), w 1 for the downward arrows; then the field, the arrows' edge and their middle.
     stripe: vec4<f32>,
     stripe_field: vec4<f32>,
     stripe_edge: vec4<f32>,
     stripe_middle: vec4<f32>,
+}
+
+// TD-7: a field of stars over the dome, by direction (so they stand still in the world while the camera turns): one possible star
+// to a cell of about 2.2 degrees, kept for about one cell in nine, at a jittered place, a few different sizes and brightnesses,
+// none under the horizon (and fading in just above it).
+fn star_hash(p: vec2<f32>) -> vec3<f32> {
+    var q = fract(vec3<f32>(p.x * 0.1031, p.y * 0.1030, p.x * 0.0973));
+    q = q + dot(q, q.yzx + 33.33);
+    return fract((q.xxy + q.yzz) * q.zyx);
+}
+fn stars(d: vec3<f32>) -> f32 {
+    let size = 0.039;
+    let g = vec2<f32>(atan2(d.z, d.x), asin(clamp(d.y, -1.0, 1.0))) / size;
+    let cell = floor(g);
+    let h = star_hash(cell);
+    if (h.x < 0.89) {
+        return 0.0;
+    }
+    let at = vec2<f32>(0.2 + 0.6 * h.y, 0.2 + 0.6 * h.z);
+    let dist = length(fract(g) - at);
+    let radius = mix(0.07, 0.17, h.y);
+    let twinkle = 0.75 + 0.25 * sin(globals.time * (1.0 + 3.0 * h.z) + h.x * 40.0);
+    return smoothstep(radius, radius * 0.3, dist) * mix(0.5, 1.0, h.z) * twinkle * smoothstep(0.02, 0.15, d.y);
 }
 
 // The tile of FireRed's stat stripes (graphics/battle_anims/masks/stat.png, 32 by 32 pixels, two arrows across): a field with
@@ -461,6 +484,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (lg.kind == KIND_SKY) {
         // Sky dome: unlit texture, scaled to the scene's sun-lit white level.
         out.color = vec4<f32>(pbr_input.material.base_color.rgb * lg.light_ref, 1.0);
+        if (lg.white.y > 0.0) {
+            // TD-7: the night's stars, drawn here and not as art. Where the cloud picture is bright they thin out.
+            let seen = in.world_position.xyz - view_bindings::view.world_position;
+            let cloud = clamp(dot(out.color.rgb, vec3<f32>(0.33)) / max(lg.light_ref, 0.05), 0.0, 1.0);
+            out.color = vec4<f32>(out.color.rgb + vec3<f32>(0.9, 0.95, 1.0) * stars(normalize(seen)) * lg.white.y * (1.0 - 0.8 * cloud), 1.0);
+        }
     } else if (toon) {
         out.color = vec4<f32>(char_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if ((lg.flags & F_FOLIAGE) != 0u) {

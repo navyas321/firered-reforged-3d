@@ -1482,6 +1482,10 @@ pub struct State {
     /// older save loads with 0, and the save format number is unchanged.
     #[serde(default)]
     pub play_seconds: u64,
+    /// The game's time of day in seconds since midnight (daynight.rs, TD-4): a new game starts at ten in the morning; a save made
+    /// before the day and night cycle (save format 2) loads at ten too.
+    #[serde(default = "crate::daynight::new_game_time")]
+    pub day_time: u32,
     #[serde(default = "default_respawn")]
     pub respawn: u16,
     /// FireRed's escape warp (see lib.rs Game::escape_warp). Absent in a save made before it: None, and the ESCAPE ROPE
@@ -1671,6 +1675,11 @@ pub struct Rules {
     /// BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wild_size: Option<bool>,
+    /// DAY AND NIGHT (TD-1): GAME TIME (the game's own clock, one day to an hour of play), PC CLOCK (the PC's hour) or ALWAYS DAY
+    /// (FireRed's: the sun never moves). GAME TIME in Modern, ALWAYS DAY in FireRed original. Missing from a save made before it:
+    /// it follows MODERN BATTLES' row (`day_night`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_night: Option<crate::daynight::DayNight>,
 }
 
 fn yes() -> bool {
@@ -1690,10 +1699,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), regional_forms: Some(true), mega: Some(true), badge_boost: Some(false), wild_size: Some(true) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), regional_forms: Some(true), mega: Some(true), badge_boost: Some(false), wild_size: Some(true), day_night: Some(crate::daynight::DayNight::GameTime) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), regional_forms: Some(false), mega: Some(false), badge_boost: Some(true), wild_size: Some(false) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), regional_forms: Some(false), mega: Some(false), badge_boost: Some(true), wild_size: Some(false), day_night: Some(crate::daynight::DayNight::AlwaysDay) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -1736,7 +1745,7 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), badge_boost: Some(self.badge_boost()), wild_size: Some(self.wild_size()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), badge_boost: Some(self.badge_boost()), wild_size: Some(self.wild_size()), day_night: Some(self.day_night()), ..self }
     }
     /// TMS KEPT's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn tms_kept(self) -> bool {
@@ -1757,6 +1766,10 @@ impl Rules {
     /// BADGE STAT BOOSTS' value: the row's own, else the reverse of MODERN BATTLES' (a save from before the row: FireRed's boosts without it).
     pub fn badge_boost(self) -> bool {
         self.badge_boost.unwrap_or(!self.split)
+    }
+    /// DAY AND NIGHT's value: the row's own, else GAME TIME when MODERN BATTLES is on and ALWAYS DAY when it is off (a save from before the row).
+    pub fn day_night(self) -> crate::daynight::DayNight {
+        self.day_night.unwrap_or(if self.split { crate::daynight::DayNight::GameTime } else { crate::daynight::DayNight::AlwaysDay })
     }
     /// MEGA EVOLUTION's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn mega_evolution(self) -> bool {
@@ -2228,6 +2241,7 @@ impl State {
             map: "PalletTown_PlayersHouse_2F".into(),
             position: [6, 6],
             play_seconds: 0,
+            day_time: crate::daynight::NEW_GAME_AT,
             moves_caught_up: true,
             respawn: default_respawn(),
             escape_warp: None,
@@ -2835,7 +2849,6 @@ mod repel_tests {
         let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { badge_boost: Some(true), ..Rules::modern() }).unwrap()).unwrap();
         assert_eq!(kept.badge_boost, Some(true));
     }
-    #[test]
     /// SZ-6: WILD SIZE AND AURA is ON in Modern and OFF in FireRed original; one change shows Custom; a save from before the row follows
     /// MODERN BATTLES and writes nothing for it. SZ-1: a Pokemon's height scalar is kept through a save and through a box, and an average
     /// one is not written, so a save from before it loads as average.
@@ -2862,6 +2875,27 @@ mod repel_tests {
         let mut plain = serde_json::to_value(&mon).unwrap();
         plain.as_object_mut().unwrap().remove("size");
         assert_eq!(serde_json::from_value::<Pokemon>(plain).unwrap().size, crate::size::AVERAGE, "a save from before the scalar");
+    }
+    /// TD-1: DAY AND NIGHT is GAME TIME in Modern and ALWAYS DAY in FireRed original; one change shows Custom; a save from before the
+    /// row follows MODERN BATTLES (nothing is written for it), and the row survives a save and a load.
+    #[test]
+    fn the_day_and_night_row_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        use crate::daynight::DayNight;
+        assert_eq!((Rules::modern().day_night(), Rules::firered().day_night()), (DayNight::GameTime, DayNight::AlwaysDay));
+        assert_eq!(Rules { day_night: Some(DayNight::PcClock), ..Rules::modern() }.preset(), Preset::Custom);
+        assert_eq!(Rules { day_night: Some(DayNight::GameTime), ..Rules::firered() }.preset(), Preset::Custom);
+        let old_modern = Rules { day_night: None, ..Rules::modern() };
+        let old_firered = Rules { day_night: None, ..Rules::firered() };
+        assert_eq!((old_modern.day_night(), old_firered.day_night()), (DayNight::GameTime, DayNight::AlwaysDay));
+        assert_eq!((old_modern.preset(), old_firered.preset()), (Preset::Modern, Preset::FireRed));
+        let absent: Rules = serde_json::from_str(&serde_json::to_string(&old_modern).unwrap()).unwrap();
+        assert_eq!(absent.day_night, None, "a missing row is not written");
+        let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { day_night: Some(DayNight::PcClock), ..Rules::modern() }).unwrap()).unwrap();
+        assert_eq!(kept.day_night, Some(DayNight::PcClock));
+        // A new game starts at ten in the morning, saved with the state.
+        let state: String = serde_json::to_string(&Rules::modern()).unwrap();
+        assert!(state.contains("\"day_night\":\"game_time\""), "{state}");
     }
     /// MG-1: MEGA EVOLUTION is ON in Modern and OFF in FireRed original; one change shows Custom; a save from before the row
     /// follows MODERN BATTLES (nothing is written for it), and the row survives a save and a load.

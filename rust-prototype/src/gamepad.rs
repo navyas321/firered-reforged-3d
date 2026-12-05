@@ -2121,7 +2121,7 @@ mod tests {
         assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
         // BL-3218: the rows are sorted under BATTLES, CATCHING, TEAM, THE FIELD, SAVING; each row's three buttons give its key.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("WILD SIZE AND AURA", KeyCode::F10), ("POISON IN THE FIELD", KeyCode::F28), ("REGIONAL FORMS", KeyCode::F32), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("REPEL: USE ANOTHER", KeyCode::F4), ("NO BAG LIMIT", KeyCode::F3), ("TMS NOT USED UP", KeyCode::F2), ("FREE PREMIER BALL", KeyCode::F31), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("BADGE STAT BOOSTS", KeyCode::F7), ("MEGA EVOLUTION", KeyCode::F33), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
+        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("WILD SIZE AND AURA", KeyCode::F10), ("DAY AND NIGHT", KeyCode::F9), ("POISON IN THE FIELD", KeyCode::F28), ("REGIONAL FORMS", KeyCode::F32), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("REPEL: USE ANOTHER", KeyCode::F4), ("NO BAG LIMIT", KeyCode::F3), ("TMS NOT USED UP", KeyCode::F2), ("FREE PREMIER BALL", KeyCode::F31), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("BADGE STAT BOOSTS", KeyCode::F7), ("MEGA EVOLUTION", KeyCode::F33), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
             assert_eq!(at(row).label, label);
             for button in [B::DPadRight, B::DPadLeft, B::South] {
                 let mut r = row;

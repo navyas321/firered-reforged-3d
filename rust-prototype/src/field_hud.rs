@@ -36,6 +36,8 @@ pub(super) struct Shown {
     pub coins: Option<u16>,
     /// The berry powder vendor's POWDER window, with the powder the player holds.
     pub powder: Option<u32>,
+    /// The sun or the moon beside the place name (TD-14), none under ALWAYS DAY.
+    pub mark: Option<Icon>,
 }
 
 #[derive(Resource, Default)]
@@ -111,6 +113,18 @@ pub(super) fn reading(line: &str, pad_ui: bool, pad: &Pad, choice: Option<&Choic
     (line.trim_end().to_string(), items)
 }
 
+/// TD-14: the mark for the hour the game is kept by now (the game's clock or the PC's); none under ALWAYS DAY. The hidden `--hour` switch
+/// writes the game's clock, so a picture run shows the mark of the hour it holds.
+fn day_mark(session: &super::persistence::Session) -> Option<Icon> {
+    use firered_native_prototype::daynight::{self, DayNight, Mark};
+    let mode = session.state.rules().day_night();
+    let pc = if mode == DayNight::PcClock { super::persistence::pc_clock_secs() } else { 0 };
+    daynight::mark(mode, daynight::hour(mode, session.state.day_time, pc)).map(|m| match m {
+        Mark::Sun => Icon::Sun,
+        Mark::Moon => Icon::Moon,
+    })
+}
+
 /// Draws the chip, the bar and the hint over the field.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
@@ -171,6 +185,7 @@ pub(super) fn draw(
         money: field.money_box.then_some(session.state.money).filter(|_| !screen_over),
         coins: field.coins_box.then_some(session.state.coins).filter(|_| !screen_over),
         powder: field.powder_box.then_some(session.state.berry_powder).filter(|_| !screen_over),
+        mark: day_mark(&session),
     };
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let state = format!("{shown:?}");
@@ -194,7 +209,7 @@ pub(super) fn draw(
         .with_children(|root| {
             if shown.visible && !shown.list {
                 root.spawn(Node { position_type: PositionType::Absolute, left: px(t::MARGIN), top: px(t::FIELD_CHIP_TOP), ..default() })
-                    .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &shown.place, None));
+                    .with_children(|x| parts::info_chip_marked(x, &kit, Icon::Place, &shown.place, None, shown.mark));
             }
             if let Some(floor) = &shown.floor {
                 root.spawn(Node { position_type: PositionType::Absolute, right: px(t::MARGIN), top: px(t::FIELD_CHIP_TOP), ..default() })

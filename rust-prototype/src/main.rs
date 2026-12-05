@@ -50,6 +50,7 @@ mod scripted_battle;
 mod heal_screen;
 mod pc_screen;
 mod exhibit;
+mod daynight_scene;
 mod field_hud;
 mod field_screen;
 mod gamepad;
@@ -1401,6 +1402,22 @@ fn main() {
         .add_systems(PreUpdate, talk_stills::drive.after(gamepad::translate))
         .add_systems(Update, talk_stills::capture.after(models::update))
         .init_resource::<exhibit::View>()
+        // Day and night (0.20.0): the clock, the hour's light on the sun, the ambient light, the haze and the dome. After the field (it
+        // says whether the player can walk) and the exhibit (its dimming); before the sky, the haze's fog and the dome are written.
+        .init_resource::<daynight_scene::DayLook>()
+        .init_resource::<daynight_scene::Walking>()
+        .init_resource::<daynight_scene::Indoors>()
+        .init_resource::<daynight_scene::LightDim>()
+        .insert_resource(daynight_scene::HourPin::from_args(&args))
+        .add_systems(
+            Update,
+            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, letsgo_material::tint_skies)
+                .chain()
+                .after(field_screen::update)
+                .after(exhibit::drive)
+                .before(presentation::effects)
+                .before(letsgo_material::sky),
+        )
         .add_systems(Update, (exhibit::track, exhibit::drive, exhibit::see_through).chain().after(field_screen::update).before(presentation::animate))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
@@ -1858,6 +1875,12 @@ fn input(
         if pick == Some(KeyCode::F10) {
             let mut r = session.state.rules();
             r.wild_size = Some(!r.wild_size());
+            session.state.rules = Some(r);
+        }
+        // DAY AND NIGHT (0.20.0, TD-1): GAME TIME, PC CLOCK, ALWAYS DAY; left goes back, right and A go on.
+        if pick == Some(KeyCode::F9) {
+            let mut r = session.state.rules();
+            r.day_night = Some(if pad.option_dir < 0 { r.day_night().previous() } else { r.day_night().next() });
             session.state.rules = Some(r);
         }
         // FREE PREMIER BALL (BL-3276): a PREMIER BALL thrown in for every ten POKé BALLS bought, or none.

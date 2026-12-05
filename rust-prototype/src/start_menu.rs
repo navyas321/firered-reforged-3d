@@ -330,6 +330,11 @@ impl StartMenu {
     pub(super) fn forget_back(&mut self) {
         self.back_to = None;
     }
+    /// The menu is open, or a screen it opened (the team, the bag, the Pokedex, the card) is, with the menu to come back to: the
+    /// world waits (the day and night clock stands still, TD-2).
+    pub(super) fn holds_the_world(&self) -> bool {
+        self.open || self.back_to.is_some()
+    }
 }
 
 #[derive(Resource, Default)]

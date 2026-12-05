@@ -36,13 +36,16 @@ pub enum Icon {
     Coin,
     /// SH-6: the shiny mark by a Pokemon's name (a five-pointed star).
     Star,
+    /// The day's mark beside the field's place name (TD-14): a sun, or a moon at night.
+    Sun,
+    Moon,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 19] = [
+    pub const ALL: [Icon; 21] = [
         Icon::Pointer, Icon::Male, Icon::Female, Icon::Pokedex, Icon::Pokemon, Icon::Bag, Icon::Trainer, Icon::Save,
         Icon::Options, Icon::Exit, Icon::Potion, Icon::Ball, Icon::KeyItem, Icon::Berry, Icon::Tm, Icon::Item,
-        Icon::Place, Icon::Coin, Icon::Star,
+        Icon::Place, Icon::Coin, Icon::Star, Icon::Sun, Icon::Moon,
     ];
 }
 
@@ -257,6 +260,20 @@ fn shapes(icon: Icon) -> Vec<(Shape, Option<[u8; 4]>)> {
             (Shape::Rect { c: v(0.5, 0.36), h: v(0.31, 0.07), r: 0.04 }, Some(RED)),
         ],
         Icon::Place => vec![(Shape::Circle { c: v(0.5, 0.5), r: 0.42 }, Some(FLAME)), (Shape::Circle { c: v(0.5, 0.5), r: 0.16 }, Some(W))],
+        // TD-14: a round sun with eight short rays, gold; a crescent moon, a cool blue that shows on the chip's pale ground.
+        Icon::Sun => {
+            let mut layers = vec![(Shape::Circle { c: v(0.5, 0.5), r: 0.22 }, Some(GOLD))];
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                let d = v(a.cos(), a.sin());
+                layers.push((Shape::Line { a: v(0.5, 0.5) + d * 0.33, b: v(0.5, 0.5) + d * 0.43, w: 0.08 }, Some(GOLD)));
+            }
+            layers
+        }
+        Icon::Moon => vec![
+            (Shape::Circle { c: v(0.46, 0.5), r: 0.36 }, Some([0x4F, 0x62, 0xB8, 255])),
+            (Shape::Circle { c: v(0.63, 0.42), r: 0.30 }, None),
+        ],
         Icon::Coin => vec![
             (Shape::Circle { c: v(0.5, 0.5), r: 0.42 }, Some(GOLD)),
             (Shape::Ring { c: v(0.5, 0.5), r: 0.3, w: 0.05 }, Some([255, 255, 255, 170])),

@@ -5,7 +5,8 @@
 //! - A recovery point (`native-state.recovery.json`) is written after each battle, each heal, each map
 //!   change and on a normal exit, never during a battle, a script or a dialogue (an exit then keeps the
 //!   last one). It is OPTION's AUTOSAVE (BL-2960): off, nothing is written.
-//! - `save_format`: missing means 1 (v0.2.0); this version writes 2 (nicknames, saved_at). Older
+//! - `save_format`: missing means 1 (v0.2.0); 2 added nicknames and saved_at; this version writes 3 (the game's time of
+//!   day, `State::day_time`, 0.20.0). Older
 //!   formats are upgraded on load. A file that cannot be read is kept untouched and reported.
 //! - One bag: the Route 1 Potion of the scripts-off game goes straight into the real bag.
 //! - The guard against a failed write (V3-5 of the launcher design, D-281): a save is written beside the old
@@ -25,7 +26,7 @@ use std::path::{Path, PathBuf};
 pub(super) const DAMAGED_LINE: &str = "This save was damaged. The last good one was loaded.";
 
 /// The save format this version writes.
-pub(super) const SAVE_FORMAT: u32 = 2;
+pub(super) const SAVE_FORMAT: u32 = 3;
 fn format_one() -> u32 {
     1
 }
@@ -161,6 +162,11 @@ pub fn local_stamp() -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}.{:02}.{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
+/// The PC's local time of day in seconds since midnight (PC CLOCK, TD-3).
+pub(super) fn pc_clock_secs() -> u32 {
+    (now_secs() as i64 + local_offset_secs()).rem_euclid(86_400) as u32
+}
+
 #[cfg(windows)]
 fn local_offset_secs() -> i64 {
     #[repr(C)]
@@ -251,6 +257,10 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
         return Err(format!("it was made by a newer version (format {})", saved.save_format));
     }
     // Upgrade: format 1 (v0.2.0) only lacks fields that have defaults (nicknames, saved_at).
+    // Format 3 (0.20.0) added the game's time of day (TD-4): a save from before it comes back at ten in the morning.
+    if saved.save_format < 3 {
+        saved.state.day_time = firered_native_prototype::daynight::NEW_GAME_AT;
+    }
     saved.save_format = SAVE_FORMAT;
     saved.state.validate(data)?;
     // A box never renamed is FireRed's BOX1 to BOX14 (a save from before holds the old "Box n").
@@ -655,6 +665,8 @@ impl Session {
         use std::hash::{Hash, Hasher};
         let mut save = self.save_of(game, 0);
         save.state.play_seconds = 0;
+        // The game's clock counts up like the play time: it is not a change the player made.
+        save.state.day_time = 0;
         let bytes = serde_json::to_vec(&save).ok()?;
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         bytes.hash(&mut hasher);
@@ -920,6 +932,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// 0.20.0 (TD-4): the game's time of day is part of the save (format 3); a new game starts at ten in the morning, and a save from
+    /// before the cycle (format 2, no time in it) comes back at ten.
+    #[test]
+    fn the_games_time_of_day_is_saved_and_an_older_save_comes_back_at_ten() {
+        let world = world();
+        let save = std::env::temp_dir().join(format!("fr3d-daytime-{}.json", std::process::id()));
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(save.clone(), true, &mut game, &world, 5);
+        assert_eq!(session.state.day_time, 10 * 3600, "a new game starts at ten in the morning");
+        session.state.day_time = 21 * 3600 + 30;
+        session.save_now(&game).unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&save).unwrap()).unwrap();
+        assert_eq!(json["save_format"], 3);
+        assert_eq!(json["state"]["day_time"], 21 * 3600 + 30);
+        let mut running = Game::new(&world, "pallet");
+        let loaded = Session::open(save.clone(), true, &mut running, &world);
+        assert!(loaded.error.is_empty(), "{}", loaded.error);
+        assert_eq!(loaded.state.day_time, 21 * 3600 + 30, "the time is what was saved");
+        // The same save as format 2 made it: no time in it.
+        json["save_format"] = 2.into();
+        json["state"].as_object_mut().unwrap().remove("day_time");
+        std::fs::write(&save, serde_json::to_vec(&json).unwrap()).unwrap();
+        let mut running = Game::new(&world, "pallet");
+        let older = Session::open(save.clone(), true, &mut running, &world);
+        assert!(older.error.is_empty(), "{}", older.error);
+        assert_eq!(older.state.day_time, 10 * 3600, "an older save comes back at ten");
+        // The clock is no change the player made: the quit question does not ask for it.
+        let before = older.content_mark(&running);
+        let mut later = older;
+        later.state.day_time += 3600;
+        assert_eq!(before, later.content_mark(&running));
+        let _ = std::fs::remove_file(save);
+    }
     /// R6 (0.13.0, the owner's ruling): the avatar's state is in the save. A save taken while riding loads on the same Pokemon when it is
     /// still in its slot (its kind and personality) and has not fainted; a save in which it fainted or left the party loads on foot (RD-8),
     /// and so does a map that does not allow riding. The running game's own mount never carries over.

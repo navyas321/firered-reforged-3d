@@ -3259,11 +3259,13 @@ pub(super) fn effects(
     s: Res<Simulation>,
     camera: Single<Entity, With<SceneCamera>>,
     mut tonemap: Query<&mut Tonemapping, With<SceneCamera>>,
-    mut state: Local<Option<(bool, Option<Color>)>>,
+    mut state: Local<Option<(bool, bool)>>,
+    look: Res<super::daynight_scene::DayLook>,
 ) {
     let m = s.world.map(&s.game.map);
-    let haze = map_light(m.indoor, &m.map_type).0;
-    let want = (p.effects, haze);
+    // Whether there is haze is the map's; its colour is the hour's (daynight_scene::haze keeps it).
+    let haze = map_light(m.indoor, &m.map_type).0.map(|_| look.haze());
+    let want = (p.effects, haze.is_some());
     if *state == Some(want) {
         return;
     }
@@ -3589,7 +3591,7 @@ pub(super) fn rebuild(
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
-    (mut clear, mut sun, mut roles): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>),
+    (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
     (field, session, residency, mut ring): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, ResMut<RingScenes>),
     (mut trees, fade, mut ahead, mut scene_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>),
 ) {
@@ -3792,10 +3794,8 @@ pub(super) fn rebuild(
     });
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
-    clear.0 = super::letsgo_material::outside(m.indoor, false);
-    for mut sun in &mut sun {
-        sun.color = map_light(m.indoor, &m.map_type).1;
-    }
+    // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground: map_light).
+    clear.0 = super::letsgo_material::outside_at(m.indoor, false, look.sky());
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
