@@ -1144,6 +1144,12 @@ fn emote_marks(c: &mut Commands, a: &Art, pos: Vec3, mut tag: impl FnMut(&mut Co
 /// MT-6: the first local id of the Master Trainers (own-scenes.json: 300 and the kind), the bubble over their heads and how far it is seen.
 const MASTER_LOCAL_ID: u16 = 300;
 const MARKER_AT: Vec3 = Vec3::new(0., 1.95, 0.);
+/// ICON HOOK (MT-6): the kind-icon picture goes on the bubble's front face when the icon import lands. The kind is the local id minus
+/// MASTER_LOCAL_ID (`marker_kind`); until then the bubble is plain.
+#[allow(dead_code)]
+fn marker_kind(local_id: u16) -> Option<u16> {
+    local_id.checked_sub(MASTER_LOCAL_ID).filter(|k| *k > 0)
+}
 const MARKER_SIZE: Vec3 = Vec3::new(0.34, 0.28, 0.08);
 const MARKER_RANGE: f32 = 10.;
 /// The "!" over a head: its bar and its dot (offset from the feet, size).
