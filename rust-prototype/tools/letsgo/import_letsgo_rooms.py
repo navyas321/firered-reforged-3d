@@ -919,6 +919,25 @@ class Model:
         return out
 
 
+def hand_part(mdl, part_name, cells, contain=True):
+    """The part a correction row names (0.17.1): a part of the model by its own name, one lump group of a cluster part
+    ('part#lumpsN') or one separate object of a cluster part ('part#N', the names the search itself gives, RC-11i). One
+    rule for every row: a name the search can produce is a name a row can use."""
+    by_name = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
+    if part_name in by_name:
+        return by_name[part_name]
+    lump = re.fullmatch(r"(.+)#lumps(\d+)", part_name)
+    if lump and lump.group(1) in by_name:
+        groups = mdl.lump_groups(by_name[lump.group(1)], cells, contain=contain)
+    else:
+        obj = re.fullmatch(r"(.+)#(\d+)", part_name)
+        groups = mdl.split(by_name[obj.group(1)]) if obj and obj.group(1) in by_name else []
+    for i in groups:
+        if mdl.name(i) == part_name:
+            return i
+    raise SystemExit(f"rooms: a correction names the part {part_name} of {mdl.key}, and that model has no such part, lump group or object")
+
+
 def front_of(model, e, room_box, stairs=None):
     """The side a part faces in its own room (as a turn to apply so it faces south, in quarter turns): away from the
     wall it stands against; stairs: toward the side one steps on from."""
@@ -1708,13 +1727,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 # Museum counter is a row of separate counter pieces in counter_obj).
                 # Resolve it with the same deterministic grouping used by normal
                 # candidate search, so a hand-picked piece can be pinned on release.
-                lump = re.fullmatch(r"(.+)#lumps(\d+)", bone_name)
-                if lump:
-                    parent = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == lump.group(1))
-                    groups = mdl.lump_groups(parent, hand[0].get("piece_cells", want[:2]), contain=not frozen(name))
-                    bone = next(i for i in groups if mdl.name(i) == bone_name)
-                else:
-                    bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == bone_name)
+                bone = hand_part(mdl, bone_name, hand[0].get("piece_cells", want[:2]), not frozen(name))
                 if hand[0].get("half"):
                     # 0.12.0: the part holds two mirror twins (the Sea Cottage's two machines): one twin is the piece, without the
                     # materials named to leave out (the lamp, drawn by the game as its own lit part).
