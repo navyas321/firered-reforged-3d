@@ -109,3 +109,34 @@ fn the_move_deleter_takes_any_move_away_an_hm_move_too() {
     assert!(said.iter().any(|l| l.contains("CHARMANDER seems to know only one\nmove")), "{said:?}");
     assert_eq!(session(&app).state.party[0].moves, [ember, 0, 0, 0]);
 }
+
+const FOUR_ISLAND_WOMAN: &str = "FourIsland_PokemonDayCare_EventScript_DaycareWoman";
+const FOUR_ISLAND_MAN: &str = "FourIsland_EventScript_DaycareMan";
+
+/// SV-10: Four Island's Day Care through its two maps' own people. The woman inside (FourIsland_PokemonDayCare) takes one of two POKeMON
+/// by FireRed's script and the chooser (breeding.rs's specials, unchanged), offers to raise one more and finds the player has only one
+/// left; the man outside (FourIsland), on the save the woman made, says the one left is doing fine, by name. Both stand where the maps'
+/// objects put them (the talk walks up to the one whose script it is).
+#[test]
+fn four_islands_day_care_people_keep_a_pokemon_and_report_on_it() {
+    let mut inside = app_in("FourIsland_PokemonDayCare", &[("CHARMANDER", 5), ("PIDGEY", 5)], &[], &[]);
+    let said = talk(&mut inside, FOUR_ISLAND_WOMAN, &[], Pick::Slot(0)).said;
+    assert!(said.iter().any(|l| l.contains("Fine, we'll raise your CHARMANDER\nfor a while.")), "{said:?}");
+    assert!(said.iter().any(|l| l.contains("We can raise two of your POKéMON.")), "{said:?}");
+    assert!(said.iter().any(|l| l.contains("Oh? But you have just one\nPOKéMON.")), "{said:?}");
+    let s = session(&inside);
+    assert_eq!(s.state.party.len(), 1, "it left the team");
+    let kept = s.state.day_care.mons[0].as_ref().expect("the woman keeps it");
+    assert_eq!(kept.mon.species, s.data.ids["SPECIES_CHARMANDER"]);
+    assert_eq!(s.state.day_care.mons.iter().flatten().count(), 1, "one in the Day Care");
+    let day_care = s.state.day_care.clone();
+    // The man outside, on that save.
+    let mut outside = app_in("FourIsland", &[("PIDGEY", 5)], &[], &[]);
+    outside.world_mut().resource_mut::<Session>().state.day_care = day_care;
+    let said = talk(&mut outside, FOUR_ISLAND_MAN, &[], Pick::Cancel).said;
+    assert!(said.iter().any(|l| l.contains("Your CHARMANDER's doing fine.")), "{said:?}");
+    // Nobody left with him: he is the DAY-CARE MAN and sends the player to his wife.
+    let mut empty = app_in("FourIsland", &[("PIDGEY", 5)], &[], &[]);
+    let said = talk(&mut empty, FOUR_ISLAND_MAN, &[], Pick::Cancel).said;
+    assert!(said.iter().any(|l| l.contains("I'm the DAY-CARE MAN.")), "{said:?}");
+}

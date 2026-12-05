@@ -64,7 +64,7 @@ fn root() -> PathBuf {
 
 fn in_area(id: &str, patterns: &[&str]) -> bool {
     patterns.iter().any(|p| match p.strip_suffix('*') {
-        Some(prefix) => id.starts_with(prefix) && id != "viridian_forest",
+        Some(prefix) => id.starts_with(prefix) && id != "viridian_forest" && !id.starts_with("cerulean_cave_"),
         None => id == *p,
     })
 }

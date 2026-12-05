@@ -34,6 +34,8 @@ pub(super) enum Role {
     /// The Pokemon the player rides (R6): follows the player's model (ride_mount), drawn at the native size its rider motions
     /// were made for.
     Mount,
+    /// The Pokemon the player chose to walk behind him (follower.rs, follow_field.rs): put where the trail of his way has it.
+    Follower,
 }
 /// Size factor for a battle model (D-31): one that was not ready when the stage appeared grows in over
 /// 0.3 s instead of popping in; one that was ready at once is full size. (The W2 battle director will
@@ -124,6 +126,8 @@ pub(super) struct Model {
     stride: [f32; 3],
     /// The moment (seconds) of the Walk and Run clips at which a foot has just been planted: where a walk starts.
     plant: [f32; 3],
+    /// The Walk and Run clips that slide as they are, with the curve they are played through (gait::Warp; the importer's `clip_warp`).
+    warp: [Option<firered_native_prototype::gait::Warp>; 3],
     /// Length of the Idle clip in seconds, from the importer (1.4 for older imports).
     idle_s: f32,
     /// How high it usually floats above the ground in metres (0 on the ground), from the importer.
@@ -171,6 +175,10 @@ pub(super) struct Model {
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
+/// The model key of a Pokemon in the PC (`pokemon_key`'s forms, for a box slot).
+pub(super) fn box_pokemon_key(data: &firered_native_prototype::core::Data, b: &firered_native_prototype::core::BoxPokemon) -> String {
+    worn_key(firered_native_prototype::fr_forms::box_pokemon_key(data, b, species_form_key(data, b.species, b.form)), b.is_shiny())
+}
 impl Catalog {
     /// A catalog that holds no model (a test with no assets: nobody is drawn).
     #[cfg(test)]
@@ -195,7 +203,7 @@ pub(super) fn load_glb<A: Asset>(server: &AssetServer, path: bevy::asset::AssetP
     use bevy::asset::LoadState;
     let reads = server.get_path_id(path.clone()).is_none_or(|id| matches!(server.get_load_state(id), None | Some(LoadState::NotLoaded | LoadState::Failed(_))));
     if reads {
-        eprintln!("[glb] read {path} for {}", std::panic::Location::caller());
+        eprintln!("[glb] t={:.3} read {path} for {}", super::stutter_smoke::seconds(), std::panic::Location::caller());
     }
     server.load(path)
 }
@@ -213,17 +221,38 @@ pub(super) fn species_form_key(data: &firered_native_prototype::core::Data, spec
     let key = species_key(data, species);
     if form == firered_native_prototype::forms::ALOLAN { format!("{key}_alola") } else { key }
 }
+/// SH-3: the key of the model that draws a Pokemon of the kind-or-form key `key`, wearing the kind's shiny colours when `shiny` and the
+/// catalog holds the shiny model (an install made before `letsgo_pokemon` recipe 12 holds none: the kind's own is drawn).
+pub(super) fn worn_key(key: String, shiny: bool) -> String {
+    if shiny { drawn_key(&format!("{key}{SHINY}"), &key) } else { key }
+}
+/// The model key of a Pokemon: its kind's, its regional form's, FireRed's own forms (an UNOWN's letter, DEOXYS's ATTACK Forme: `fr_forms`),
+/// each in its shiny colours when its ids say it is shiny (`core::is_shiny`, SH-1).
+pub(super) fn pokemon_key(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
+    worn_key(firered_native_prototype::fr_forms::pokemon_key(data, m, species_form_key(data, m.species, m.form)), m.is_shiny())
+}
+/// `species_form_key` of one of the player's Pokemon, shiny as its ids say (`core::is_shiny`, SH-1).
+pub(super) fn mon_key(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
+    pokemon_key(data, m)
+}
 impl Catalog {
-    /// A model's entry: the key's own, else (a form whose model is not imported yet: `rattata_alola`) its kind's, so the form is
-    /// drawn as the kind until its own model is there.
+    /// A model's entry: the key's own, else (a form whose model is not imported yet: `rattata_alola`, `unown_b`, `castform_rainy`,
+    /// `deoxys_attack`; a shiny model that was not made: `pikachu_shiny`) its kind's, so it is drawn as the kind until its own model is there.
     fn entry(&self, key: &str) -> Option<&Model> {
-        self.0.get(key).or_else(|| key.strip_suffix("_alola").and_then(|kind| self.0.get(kind)))
+        self.0.get(key).or_else(|| {
+            let kind = key.strip_suffix("_alola").or_else(|| key.strip_suffix(SHINY)).or_else(|| firered_native_prototype::fr_forms::base_key(key))?;
+            self.entry(kind)
+        })
     }
     /// Every imported Pokémon, in Pokédex order (the look report's list).
     pub(super) fn pokemon_keys(&self) -> Vec<String> {
         let mut keys: Vec<(u16, String)> = self.0.iter().filter(|(_, m)| m.dex > 0).map(|(k, m)| (m.dex, k.clone())).collect();
         keys.sort();
         keys.into_iter().map(|(_, k)| k).collect()
+    }
+    /// The model's Idle, Walk and Run stride speeds (0 = none), for the follower's mount rule.
+    pub(super) fn stride(&self, key: &str) -> [f32; 3] {
+        self.entry(key).map_or([0.; 3], |m| m.stride)
     }
     /// Drawn height in metres (1 when unknown).
     pub(super) fn height(&self, key: &str) -> f32 {
@@ -441,7 +470,7 @@ pub(super) fn cache(
     if cache.map != s.game.map {
         cache.map = s.game.map.clone();
         cache.wild.clear();
-        if let Some(land) = field.encounter_data.encounters.get(&s.game.map).and_then(|m| m.land.as_ref()) {
+        if let Some(land) = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, &s.game.map)).and_then(|m| m.land.as_ref()) {
             for slot in &land.slots {
                 let key = firered_native_prototype::battle::kind_key_of(&slot.species);
                 if !cache.queue.contains(&key) {
@@ -659,6 +688,8 @@ pub(super) struct Heights {
     /// WR-8: how the area's own ground looks along each of the map's edges against the kit grass (by FireRed
     /// direction: "up", "down", "left", "right"; linear colour factors), for a map drawn by its own model.
     pub edge_tints: HashMap<String, [f32; 3]>,
+    /// A cave's own floor colour against the kit's soil (D-505): the tint of the soil the game fills a ladder's opening with.
+    pub floor_tint: Option<[f32; 3]>,
     /// M1: the ground footprints (x0, x1, z0, z1) of the buildings the area's models draw, overhangs included.
     pub buildings: Vec<[f32; 4]>,
     /// SF-6: the blocking cells the area's models leave bare that the import fills with the area's own Let's Go
@@ -677,7 +708,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false }
     }
     /// The lowest ground of the height map.
     pub fn lowest(&self) -> f32 {
@@ -731,14 +762,27 @@ impl Scenery {
 #[derive(Resource, Default)]
 pub(super) struct RoomArt {
     pub rooms: HashMap<String, RoomLook>,
+    /// A room drawn as one whole Let's Go scene (the S.S. Anne's deck), by the map's source name, with where the scene's origin
+    /// stands in cells from the map's own origin and its turn about that origin in degrees. It takes the place of the room builder and the stand-in's blocks.
+    pub scenes: HashMap<String, (Handle<Scene>, Vec3, f32)>,
 }
 pub(super) struct RoomLook {
     /// A material and how many cells one repeat of its picture covers.
     pub floor: (Handle<StandardMaterial>, f32),
     pub wall: (Handle<StandardMaterial>, f32),
+    /// The wall's second picture (a cabin's wood frame), when the room import found one.
+    pub trim: Option<RoomTrim>,
     pub pieces: HashMap<String, RoomPiece>,
     /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
     pub panels: HashMap<String, Handle<StandardMaterial>>,
+}
+/// The wall's second picture: laid over the wall's sides in the `band` (cells above the wall's foot), as a strip `post` cells
+/// wide at each end of a side and, when the band does not reach the wall's height, along the whole side.
+pub(super) struct RoomTrim {
+    pub material: Handle<StandardMaterial>,
+    pub cells: f32,
+    pub band: (f32, f32),
+    pub post: f32,
 }
 pub(super) struct RoomPiece {
     /// None for a kind drawn as one piece with another (RC-13: the desk under the PC).
@@ -785,6 +829,10 @@ impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
     /// its floor, its wall and a piece for every kind its plan holds; otherwise None, and the room keeps today's
     /// look (RC-9).
+    /// The whole scene that draws this map, when the room import wrote one for it.
+    pub fn scene(&self, map: &firered_native_prototype::Map) -> Option<&(Handle<Scene>, Vec3, f32)> {
+        self.scenes.get(&map.source).filter(|_| map.indoor)
+    }
     pub fn look(&self, map: &firered_native_prototype::Map) -> Option<(&RoomLook, firered_native_prototype::rooms::Plan)> {
         use firered_native_prototype::rooms;
         let look = self.rooms.get(&map.source)?;
@@ -819,6 +867,12 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
     };
     let mut out = RoomArt::default();
     for (map, r) in v["rooms"].as_object().into_iter().flatten() {
+        // A whole scene: one model for the room, no floor, wall or pieces.
+        if let (Some(f), Some(at)) = (r["scene"]["path"].as_str(), r["scene"]["at"].as_array().filter(|a| a.len() == 3)) {
+            let at = Vec3::new(at[0].as_f64().unwrap_or(0.) as f32, at[1].as_f64().unwrap_or(0.) as f32, at[2].as_f64().unwrap_or(0.) as f32);
+            out.scenes.insert(map.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), at, r["scene"]["turn"].as_f64().unwrap_or(0.) as f32));
+            continue;
+        }
         let mut surface = |key: &str| {
             let t = r[key]["texture"].as_str()?;
             let cells = r[key]["cells"].as_f64().filter(|c| *c > 0.05).unwrap_or(1.) as f32;
@@ -875,7 +929,22 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                 Some((kind.clone(), materials.add(StandardMaterial { base_color_texture: Some(server.load(t)), perceptual_roughness: 1., reflectance: 0., ..default() })))
             })
             .collect();
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, pieces, panels });
+        let trim = r["wall"]["trim"]["texture"].as_str().map(|t| {
+            let f = |k: &str, d: f64| r["wall"]["trim"][k].as_f64().unwrap_or(d) as f32;
+            let band = &r["wall"]["trim"]["band"];
+            RoomTrim {
+                material: materials.add(StandardMaterial {
+                    base_color_texture: Some(server.load_with_settings(t.to_owned(), repeat)),
+                    perceptual_roughness: 1.,
+                    reflectance: 0.,
+                    ..default()
+                }),
+                cells: f("cells", 1.).max(0.05),
+                band: (band[0].as_f64().unwrap_or(0.) as f32, band[1].as_f64().unwrap_or(0.) as f32),
+                post: f("post", 0.25),
+            }
+        });
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, trim, pieces, panels });
     }
     out
 }
@@ -889,7 +958,14 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
 /// a height map: a kit map beside Route 1 and Route 22 stands at Route 1's north edge and Route 22 is lifted to it (before,
 /// each kit map took the first height map the hash order gave it, a step of two or three tiles at one of its borders).
 pub(super) fn spread_bases(world: &firered_native_prototype::World, heights: &HashMap<String, Heights>) -> HashMap<String, f32> {
+    spread_levels(world, heights).0
+}
+/// `spread_bases` and the borders it went through (a map and the map its level came from, both ways): the others close a ring
+/// of maps (Pallet Town to Route 21, Cinnabar Island, Routes 20 and 19, Fuchsia City and the roads back up to Pallet Town), where
+/// two paths from the first map give two levels and one border cannot be level when a map between them has a slope.
+pub(super) fn spread_levels(world: &firered_native_prototype::World, heights: &HashMap<String, Heights>) -> (HashMap<String, f32>, std::collections::HashSet<(String, String)>) {
     let mut out: HashMap<String, f32> = HashMap::new();
+    let mut tree: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     let mut anchors: Vec<&String> = heights.keys().filter(|id| !world.map(id).indoor).collect();
     anchors.sort_by(|a, b| heights[*a].lowest().total_cmp(&heights[*b].lowest()).then(a.cmp(b)));
     for anchor in anchors {
@@ -910,11 +986,13 @@ pub(super) fn spread_bases(world: &firered_native_prototype::World, heights: &Ha
                 let rise = |map: &str, p: (f32, f32)| heights.get(map).map_or(0., |h| h.at(p.0, p.1));
                 let step = used.iter().map(|e| rise(&id, e.0) - rise(&c.map, e.1)).sum::<f32>() / used.len().max(1) as f32;
                 out.insert(c.map.clone(), level + step);
+                tree.insert((id.clone(), c.map.clone()));
+                tree.insert((c.map.clone(), id.clone()));
                 queue.push_back(c.map.clone());
             }
         }
     }
-    out
+    (out, tree)
 }
 
 /// The cells map `m` shares with `nb` through connection `c`, one per shared cell: the point just outside `m`'s edge cell
@@ -987,6 +1065,28 @@ pub(super) struct Kit {
 /// 9 s; one at a time at 8.6 GiB but first picture 43 s and a 58 s wait; three at once at 8.3 GiB, first picture 14.3 s,
 /// longest wait 6.4 s.
 pub(super) const RING_LOADS_IN_FLIGHT: usize = 3;
+/// How near a map's edge (tiles) the player has to be for the maps beyond it to be loaded ahead of the crossing
+/// (`SceneResidency::preload`, rule: `presentation::preload_near`), and how far he has to be again for them to be let go. One
+/// rule for every edge of every map. A crossing used to ask for the files of the maps newly in its ring only when it was made, and
+/// their meshes and textures went to the GPU (`RENDER_ASSET_BYTES_PER_FRAME`) in the frames after it.
+pub(super) const PRELOAD_TILES: i32 = 20;
+pub(super) const PRELOAD_DROP_TILES: i32 = 28;
+/// Seconds the loads ahead rest after a map's files have landed before the next map's are asked for: the files' meshes and
+/// textures go to the GPU 4 MiB a frame, so the next map's would queue behind them. (Seconds, not frames: the same at any frame rate.)
+const PRELOAD_SETTLE_SECS: f64 = 0.5;
+/// Seconds after which a map loaded ahead that has not finished no longer holds up the next (a file that never lands).
+const PRELOAD_GIVE_UP_SECS: f64 = 30.;
+/// Seconds the loads ahead wait for the ring's own loads (held scenes still loading, or queued) before they go on regardless, with a
+/// line in the log: a ring file that hangs (neither lands nor fails) must not switch the loads ahead off for good, and not silently.
+const PRELOAD_RING_WAIT_SECS: f64 = 60.;
+/// Whether a scene's load is over, one way or the other: it has loaded with everything it needs, or it (or something it
+/// needs) failed. Nothing waits for a file that is not coming.
+pub(super) fn load_over(server: &AssetServer, h: &Handle<Scene>) -> bool {
+    use bevy::asset::{LoadState, RecursiveDependencyLoadState};
+    server.is_loaded_with_dependencies(h)
+        || matches!(server.load_state(h), LoadState::Failed(_))
+        || matches!(server.recursive_dependency_load_state(h), RecursiveDependencyLoadState::Failed(_))
+}
 /// The Let's Go scenes held loaded now, by map (BL-3287): the maps in view and the ring beyond them, so a map is
 /// loaded before its edge is reached and a map left behind is dropped, with its meshes and textures. Before this every
 /// map's scenes were loaded at startup and held for the whole run.
@@ -1000,12 +1100,25 @@ pub(super) struct SceneResidency {
     /// The ring maps still to load, nearest first: once every drawn map has loaded, at most `RING_LOADS_IN_FLIGHT` at a
     /// time (BL-3287: the peak was every map's decode at once).
     pub queue: Vec<String>,
+    /// The maps held only because `preload` asked for them ahead of a border, with the frame each was asked for. Their
+    /// scenes are in `handles` like the ring's; `keep` takes them over (the crossing finds them loaded, and asks for no read).
+    pub ahead: Vec<(String, f64)>,
+    /// The time (seconds) `preload` was last called, the time since which nothing has been loading (None while something is), the time
+    /// since which the ring has been loading, and whether the wait for it has been logged.
+    pub clock: f64,
+    pub quiet_since: Option<f64>,
+    pub ring_busy_since: Option<f64>,
+    pub hang_logged: bool,
 }
 impl SceneResidency {
     /// Holds exactly the `now` maps' scenes and the `ring` maps' (those that have any) and lets go of the rest. The `now`
     /// maps (drawn) are loaded at once; the ring maps wait in the queue for `step`.
-    pub fn keep(&mut self, now: &[String], ring: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
-        self.handles.retain(|id, _| now.contains(id) || ring.contains(id));
+    pub fn keep(&mut self, now: &[String], ring: &[String], ahead: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
+        // The maps wanted ahead of the new map's borders (`ahead`) that are held stay held, marked as loaded ahead (a crossing does not
+        // let go of what the next border needs and ask for it again a moment later); a drawn or ring map is kept as one.
+        self.handles.retain(|id, _| now.contains(id) || ring.contains(id) || ahead.contains(id));
+        let clock = self.clock;
+        self.ahead = ahead.iter().filter(|id| self.handles.contains_key(*id) && !now.contains(id) && !ring.contains(id)).map(|id| (id.clone(), clock)).collect();
         self.now = now.to_vec();
         for id in now {
             if let (false, Some(files)) = (self.handles.contains_key(id), paths.get(id)) {
@@ -1049,6 +1162,61 @@ impl SceneResidency {
             }
         }
         started
+    }
+    /// Loads ahead of a border: the maps in `wanted` (nearest border first) that are not held, one map at a time, only while
+    /// nothing else is loading and the ring has nothing queued, and `PRELOAD_SETTLE_SECS` after the last map's files landed.
+    /// A map loaded ahead that is no longer wanted is let go (its handles dropped, so its meshes and textures go). Nothing is
+    /// spawned: the crossing's `keep` finds the scenes held and loaded. `over` says whether a scene's load is over (loaded or
+    /// failed); a map still loading after `PRELOAD_GIVE_UP_SECS` no longer holds up the next, and the ring's loads are waited for at
+    /// most `PRELOAD_RING_WAIT_SECS` (logged). `now` is the time in seconds. Returns how many maps were started.
+    pub fn preload(&mut self, wanted: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>, over: &dyn Fn(&Handle<Scene>) -> bool, now: f64) -> usize {
+        self.clock = now;
+        let handles = &mut self.handles;
+        self.ahead.retain(|(id, _)| {
+            let keep = wanted.contains(id);
+            if !keep {
+                handles.remove(id);
+            }
+            keep
+        });
+        if wanted.is_empty() && self.ahead.is_empty() {
+            self.quiet_since = None;
+            self.ring_busy_since = None;
+            return 0;
+        }
+        let loading = |hs: &Vec<Handle<Scene>>| !hs.iter().all(|h| over(h));
+        let ahead_flying = self.ahead.iter().any(|(id, at)| now - at < PRELOAD_GIVE_UP_SECS && self.handles.get(id).is_some_and(|hs| loading(hs)));
+        let ring_busy = !self.queue.is_empty() || self.handles.iter().any(|(id, hs)| !self.ahead.iter().any(|(a, _)| a == id) && loading(hs));
+        if ring_busy {
+            let since = *self.ring_busy_since.get_or_insert(now);
+            if now - since < PRELOAD_RING_WAIT_SECS {
+                self.quiet_since = None;
+                return 0;
+            }
+            if !self.hang_logged {
+                self.hang_logged = true;
+                eprintln!("[preload] t={now:.1} the ring has been loading for {PRELOAD_RING_WAIT_SECS} s: loads ahead go on regardless");
+            }
+        } else {
+            self.ring_busy_since = None;
+            self.hang_logged = false;
+        }
+        if ahead_flying {
+            self.quiet_since = None;
+            return 0;
+        }
+        let since = *self.quiet_since.get_or_insert(now);
+        if now - since < PRELOAD_SETTLE_SECS {
+            return 0;
+        }
+        let Some(id) = wanted.iter().find(|id| !self.handles.contains_key(*id) && paths.get(*id).is_some_and(|f| !f.is_empty())) else {
+            return 0;
+        };
+        let id = id.clone();
+        self.handles.insert(id.clone(), paths[&id].iter().map(|f| load(f)).collect());
+        self.ahead.push((id, now));
+        self.quiet_since = None;
+        1
     }
 }
 fn load_scenery() -> Scenery {
@@ -1136,6 +1304,7 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
                 .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
                 .collect();
+            let floor_tint = h["floor_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
             let fills = h["fill"].as_array().map(|list| list.iter()
                 .filter(|f| f["drawn"].as_bool() == Some(true))
                 .filter_map(|f| Some((f["cell"][0].as_i64()? as i32, f["cell"][1].as_i64()? as i32)))
@@ -1157,6 +1326,7 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
                     holes: if holes.len() == n { holes } else { vec![] },
                     cover: if cover.len() == cells { cover } else { vec![] },
                     edge_tints,
+                    floor_tint,
                     buildings,
                     fills,
                     grass_missing,
@@ -1183,6 +1353,8 @@ pub(super) struct Playback {
     /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
     named: Vec<(String, AnimationNodeIndex)>,
     riding: Option<String>,
+    /// Where a warped Walk or Run is in its cycle (gait::Warp).
+    phase: f32,
 }
 const MOTIONS: [&str; 13] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow"];
 /// A person's bow (Let's Go's ev9999_bow01, 25 frames), played once for each bow a script's movement makes them take
@@ -1402,6 +1574,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         form: entry["mega_of"].is_string() || entry["form_of"].is_string(),
         stride: stride_speeds(entry, speeds),
         plant: triple(&entry["plant_start_s"]),
+        warp: clip_warps(&entry["clip_warp"]),
         idle_s: entry["idle_s"].as_f64().filter(|s| *s > 0.1).unwrap_or(1.4) as f32,
         float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
         field_idle: entry["field_idle"].as_bool().unwrap_or(false),
@@ -1442,6 +1615,14 @@ fn attack_release_of(entry: &serde_json::Value) -> [f32; 2] {
         out[1] = out[0];
     }
     out
+}
+/// The manifest's `clip_warp`: [null, {dur, knots}, {dur, knots}] for Idle, Walk and Run; a clip without a usable curve plays as it is.
+fn clip_warps(v: &serde_json::Value) -> [Option<firered_native_prototype::gait::Warp>; 3] {
+    std::array::from_fn(|i| {
+        let w = v.as_array()?.get(i)?;
+        let knots: Vec<(f32, f32)> = w["knots"].as_array()?.iter().map(|k| Some((k.get(0)?.as_f64()? as f32, k.get(1)?.as_f64()? as f32))).collect::<Option<_>>()?;
+        firered_native_prototype::gait::Warp::new(w["dur"].as_f64()? as f32, knots)
+    })
 }
 /// Three numbers of a manifest entry's list (0 where missing or not a number).
 fn triple(v: &serde_json::Value) -> [f32; 3] {
@@ -1510,7 +1691,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
     if matches!(role, Role::Trainer(_)) {
         2
     } else {
-        u8::from(matches!(role, Role::Wild(_) | Role::SheetField) && catalog.0.get(key).is_some_and(|m| m.field_idle))
+        u8::from(matches!(role, Role::Wild(_) | Role::SheetField | Role::Follower) && catalog.0.get(key).is_some_and(|m| m.field_idle))
     }
 }
 
@@ -1585,7 +1766,7 @@ fn attach_clips(
         if let Ok(mut player) = players.get_mut(child) {
             let mut transitions = AnimationTransitions::new();
             transitions.play(&mut player, clips[0], Duration::ZERO).repeat();
-            c.entity(child).insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None }));
+            c.entity(child).insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None, phase: 0. }));
         }
     }
     true
@@ -1620,7 +1801,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>),
+    (roamers, mut director, team, close, replay, lift, follow, held): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -1745,6 +1926,12 @@ pub(super) fn update(
                     transform.scale = Vec3::new(base * (1. - 0.4 * split), base * (1. - 0.6 * split), base * (1. - 0.4 * split));
                     shown &= f < firered_native_prototype::actors::CUT_TREE_ANIMATION || f % 2 == 0;
                 }
+                // A boulder sinking into a hole (HandleBoulderFallThroughHole, which FireRed does as a plain removal): it shrinks into the
+                // hole over the fall's frames, narrowing a little faster than it sinks.
+                if let Some(p) = field.actors.fall_progress(id) {
+                    let base = catalog.0.get(&root.key).map_or(1., |m| m.scale);
+                    transform.scale = Vec3::new(base * (1. - 0.9 * p), base * (1. - 0.7 * p), base * (1. - 0.9 * p));
+                }
                 shown
             }
             Role::Wild(id) => {
@@ -1761,8 +1948,32 @@ pub(super) fn update(
                 transform.translation = Vec3::new(at[0], 0.025 + hop + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]), at[1]);
                 let goal = Quat::from_rotation_y((r.facing.0 as f32).atan2(r.facing.1 as f32));
                 transform.rotation = transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp());
-                transform.scale = Vec3::splat(r.scale().max(0.001));
+                // SZ-3: larger or smaller by its height scalar (average: exactly X57's size).
+                transform.scale = Vec3::splat(r.scale().max(0.001) * firered_native_prototype::size::factor(roamers.size_of(id)));
                 p.pokemon_models && !battle.active
+            }
+            Role::Follower => {
+                // Where the trail of the player's way has it, turned the way it walks; a kind that hops (no walking clip) lifts at the
+                // middle of each tile, as the wandering ones do. Not drawn while put away (the table in follower.rs), in a battle or
+                // when the Pokemon models are off.
+                let drawn = follow.drawn.filter(|_| follow.key.as_deref() == Some(root.key.as_str()));
+                let Some(d) = drawn else {
+                    *visibility = Visibility::Hidden;
+                    root.previous = None;
+                    root.motion = 0;
+                    root.mover = Default::default();
+                    continue;
+                };
+                let hop = match catalog.movement(&root.key) {
+                    Some(firered_native_prototype::roam::Movement::Walk(_)) => 0.,
+                    _ if d.moving => (d.gone.fract() * std::f32::consts::PI).sin() * firered_native_prototype::follower::HOP,
+                    _ => 0.,
+                };
+                transform.translation = Vec3::new(d.at[0], 0.025 + hop + d.lift + scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]), d.at[1]);
+                let goal = Quat::from_rotation_y(d.face[0].atan2(d.face[1]));
+                transform.rotation = if root.previous.is_none() { goal } else { transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp()) };
+                transform.scale = Vec3::splat(catalog.0.get(&root.key).map_or(1., |m| m.scale));
+                true
             }
             Role::Battle(i) => {
                 // The Pokemon the director shows on this side (a switch changes it where the ball opens, not before), by
@@ -1814,13 +2025,17 @@ pub(super) fn update(
                     // On the stage: real clips only, facing the other side.
                     let pose = if directed { director.player.mon_pose[i] } else { firered_native_prototype::move_tasks::Pose::REST };
                     transform.translation = layout.battler(i) + if directed { director.player.body[i] + layout.frame.dir(Vec3::Z * director.player.lunge[i]) } else { Vec3::ZERO } + Vec3::from(pose.offset);
-                    transform.rotation = battle_stage::facing(i) * Quat::from_rotation_y(pose.yaw) * Quat::from_rotation_z(pose.roll);
+                    // The target's answer to a hit (MO-8): its turn and lean on top of the screen tasks' own.
+                    let answer = if directed { director.player.answer[i] } else { firered_native_prototype::move_tasks::Pose::REST };
+                    transform.rotation = battle_stage::facing(i) * Quat::from_rotation_y(pose.yaw + answer.yaw) * Quat::from_rotation_z(pose.roll + answer.roll);
                     // Inside the ball during a catch (W3), it shrinks away.
                     let inside = if directed { director.player.inside[i] } else { 0. };
                     let gone: f32 = if directed && director.player.gone[i] { 0. } else { 1. };
                     // Pinched narrow while the SILPH SCOPE's transform runs (battle_director Beat::Unveil).
                     let width = if directed { (1. - director.player.squeezed[i]).max(0.02) } else { 1. };
-                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001)) * Vec3::new(width, 1., 1.) * Vec3::from(pose.scale);
+                    // SZ-3: its height scalar's factor (average: 1), the wild foe's as the spawner made it.
+                    let size = firered_native_prototype::size::factor(battle.battle.mons[i].size);
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001) * size) * Vec3::new(width, 1., 1.) * Vec3::from(pose.scale) * Vec3::from(answer.scale);
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };
@@ -1881,7 +2096,8 @@ pub(super) fn update(
                 true
             }
         };
-        *visibility = if enabled && root.ready { Visibility::Inherited } else { Visibility::Hidden };
+        // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
+        *visibility = if enabled && root.ready && !held.contains(entity) { Visibility::Inherited } else { Visibility::Hidden };
         let distance = root.previous.map_or(0., |at| {
             let delta = transform.translation - at;
             Vec2::new(delta.x, delta.z).length()
@@ -1912,6 +2128,11 @@ pub(super) fn update(
                 },
                 _ => (false, None),
             },
+            // Its walking clip plays while the trail moves, at the player's own pace; a kind with no walking clip hops on its idle.
+            Role::Follower => match catalog.movement(&root.key) {
+                Some(firered_native_prototype::roam::Movement::Walk(_)) | None => (follow.drawn.is_some_and(|d| d.moving), follow.pace),
+                Some(_) => (false, None),
+            },
             Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
         };
         let moving = going && enabled && p.character_animation && !still && !battle.active;
@@ -1930,7 +2151,8 @@ pub(super) fn update(
                     root.ride = Some((format!("Ride{:04}{}", species, if walking { "Walk" } else { "Idle" }), None));
                     root.ride_rate = if walking { (pace.map_or(1., |v| v * game_speed) / native.max(0.1)).clamp(0.3, 4.) } else { 1. };
                     root.rider_lift = lift;
-                    transform.translation.y += lift;
+                    // FL-1, FL-7: a flyer ridden flies a metre up, and higher in the sky (flight.rs).
+                    transform.translation.y += lift + firered_native_prototype::flight::lift_m(&s.game);
                 }
                 None => {
                     root.ride = None;
@@ -2039,6 +2261,7 @@ pub(super) fn update(
             if want < 3 || want == LOSE || want == POSE || want == TALK { active.repeat(); }
             if (1..=2).contains(&want) && root.action.is_none() {
                 active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[want]));
+                playback.phase = catalog.0.get(&root.key).and_then(|m| m.warp[want].as_ref().map(|w| w.phase_of(m.plant[want] / w.dur))).unwrap_or(0.);
             }
             playback.current = want;
             eprintln!("[slice-model] {} {}", root.key, MOTIONS[want]);
@@ -2046,6 +2269,18 @@ pub(super) fn update(
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
         let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
+        // A clip that slides as it is plays through its curve: the cycle goes round at the rate, the clip is shown where the curve says.
+        let warp = catalog.0.get(&root.key).and_then(|m| m.warp.get(playback.current)).and_then(|w| w.as_ref());
+        if let (Some(w), true) = (warp, (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none()) {
+            let moving = p.character_animation && !still && !(battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer(_)));
+            if moving {
+                playback.phase = w.advance(playback.phase, rate, time.delta_secs() * game_speed);
+            }
+            if let Some(active) = player.animation_mut(playback.clips[playback.current]) {
+                active.set_speed(0.);
+                active.seek_to(w.clip_fraction(playback.phase) * w.dur);
+            }
+        }
         // The bow is posed at the frame of FireRed's own bow (8 down, 32 held, 8 up), by the time the movement has left.
         if let (BOW, Some((BOW, until))) = (playback.current, root.action) {
             let left = ((until - time.elapsed_secs()) * 60. * game_speed).max(0.);
@@ -2125,6 +2360,31 @@ pub(super) fn ride_mount(
     if let (false, Some(r), Some((at, _, _, _, lift))) = (found, wanted, player) {
         let e = spawn(&mut c, &catalog, &r.key, Role::Mount, at.translation - Vec3::Y * lift);
         c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
+    }
+}
+/// The follower's model (follower.rs): spawned for the Pokemon the player chose when its model is installed, and gone when another
+/// one is chosen or none. Where it stands and whether it is drawn is `update`'s (the `Role::Follower` arm).
+pub(super) fn follower_model(
+    mut c: Commands,
+    follow: Res<super::follow_field::Follow>,
+    catalog: Res<Catalog>,
+    roots: Query<(Entity, &Character)>,
+) {
+    let mut found = false;
+    for (entity, root) in &roots {
+        if !matches!(root.role, Role::Follower) {
+            continue;
+        }
+        if follow.key.as_deref() == Some(root.key.as_str()) && !found {
+            found = true;
+        } else {
+            c.entity(entity).despawn();
+        }
+    }
+    if let (false, Some(key)) = (found, follow.key.as_ref()) {
+        if catalog.has(key) {
+            spawn(&mut c, &catalog, key, Role::Follower, Vec3::ZERO);
+        }
     }
 }
 impl Character {
@@ -2270,6 +2530,14 @@ impl Character {
     pub(super) fn is_person(&self, id: u16) -> bool {
         matches!(self.role, Role::Npc(i) if i == id)
     }
+    /// A person's model that goes through a border's crossing takes the part it has on the map the player is on then: 0 for a
+    /// neighbour's person, the person's own number for the map's own.
+    pub(super) fn set_npc(&mut self, id: u16) {
+        self.role = Role::Npc(id);
+        self.previous = None;
+        self.motion = 0;
+        self.mover = Default::default();
+    }
     /// How many bows of this person have been played (the Bow clip, once each).
     pub(super) fn bows_played(&self) -> u32 {
         self.bows_seen
@@ -2356,18 +2624,18 @@ mod tests {
         let load = |_: &str| { asked.set(asked.get() + 1); Handle::default() };
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let mut held = SceneResidency::default();
-        held.keep(&ids(&["a", "b", "x"]), &[], &paths, &load);
+        held.keep(&ids(&["a", "b", "x"]), &[], &[], &paths, &load);
         assert_eq!((held.handles.len(), asked.get()), (2, 3), "a and b are loaded; x has no scenery");
-        held.keep(&ids(&["b", "c"]), &[], &paths, &load);
+        held.keep(&ids(&["b", "c"]), &[], &[], &paths, &load);
         let mut now: Vec<&String> = held.handles.keys().collect();
         now.sort();
         assert_eq!(now, ["b", "c"], "a is let go, c is loaded");
         assert_eq!(asked.get(), 6, "b stays loaded: only c's 3 scenes were asked for");
-        held.keep(&[], &[], &paths, &load);
+        held.keep(&[], &[], &[], &paths, &load);
         assert!(held.handles.is_empty(), "nothing wanted, nothing held");
         // The ring loads up to `limit` maps at a time, nearest first, once the drawn maps have loaded.
         asked.set(0);
-        held.keep(&ids(&["a"]), &ids(&["b", "c", "d", "x"]), &paths, &load);
+        held.keep(&ids(&["a"]), &ids(&["b", "c", "d", "x"]), &[], &paths, &load);
         assert_eq!((held.handles.len(), held.queue.len(), asked.get()), (1, 3, 2), "a now; b, c and d wait (x has no entry)");
         let done = Cell::new(false);
         let loaded = |_: &Handle<Scene>| done.get();
@@ -2387,10 +2655,105 @@ mod tests {
         done.set(true);
         assert_eq!(held.step(1, &paths, &load, &loaded), 1);
         assert!(held.queue.is_empty());
-        held.keep(&ids(&["b"]), &ids(&["c"]), &paths, &load);
+        held.keep(&ids(&["b"]), &ids(&["c"]), &[], &paths, &load);
         let mut kept: Vec<&String> = held.handles.keys().collect();
         kept.sort();
         assert_eq!(kept, ["b", "c"], "c, a ring map already loaded, is kept; a is let go");
+    }
+    /// Loads ahead of a border: one map at a time, nearest border first, only while nothing else loads and after a rest; a map no
+    /// longer wanted is let go; a map still loading for ever does not hold up the next, nor a hung ring file the loads for ever; and a
+    /// crossing, or a way into a building and out again, keeps the maps loaded ahead that the next border wants (no second read).
+    #[test]
+    fn maps_are_loaded_ahead_one_at_a_time_and_a_crossing_or_a_building_does_not_let_them_go() {
+        use super::{SceneResidency, PRELOAD_GIVE_UP_SECS, PRELOAD_RING_WAIT_SECS, PRELOAD_SETTLE_SECS};
+        use bevy::prelude::{Handle, Scene};
+        use std::cell::Cell;
+        let paths: std::collections::HashMap<String, Vec<String>> = [("a", 2), ("b", 1), ("c", 1), ("d", 1), ("e", 0)]
+            .into_iter().map(|(m, n)| (m.to_string(), (0..n).map(|i| format!("letsgo/{m}_{i}.glb")).collect())).collect();
+        let asked = Cell::new(0);
+        let load = |_: &str| { asked.set(asked.get() + 1); Handle::default() };
+        let over = Cell::new(true);
+        let is_over = |_: &Handle<Scene>| over.get();
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // a quarter of a second a call: exact in binary, so the rests are exact
+        const DT: f64 = 0.25;
+        assert!(PRELOAD_SETTLE_SECS == 2. * DT);
+        let time = Cell::new(0.);
+        let tick = |held: &mut SceneResidency, wanted: &[String]| { time.set(time.get() + DT); held.preload(wanted, &paths, &load, &is_over, time.get()) };
+        let mut held = SceneResidency::default();
+        held.keep(&ids(&["a"]), &[], &[], &paths, &load);
+        assert_eq!(asked.get(), 2);
+        let wanted = ids(&["e", "b", "c", "d"]);
+        // a rest first, then the nearest map with files (e has none), and only one
+        assert_eq!((tick(&mut held, &wanted), tick(&mut held, &wanted), asked.get()), (0, 0, 2), "nothing starts before the rest is over");
+        assert_eq!(tick(&mut held, &wanted), 1);
+        assert_eq!((held.ahead.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), asked.get()), (ids(&["b"]), 3));
+        // while it loads nothing else starts, until the give-up; then the next map follows after a rest
+        over.set(false);
+        let mut slow = SceneResidency::default();
+        tick(&mut slow, &wanted);
+        tick(&mut slow, &wanted);
+        let base = asked.get();
+        assert_eq!(tick(&mut slow, &wanted), 1);
+        let started_at = time.get();
+        while time.get() - started_at < PRELOAD_GIVE_UP_SECS {
+            assert_eq!(tick(&mut slow, &wanted), 0);
+        }
+        assert_eq!((asked.get(), slow.ahead.len()), (base + 1, 1), "one map is loading and nothing else is asked for");
+        assert_eq!(tick(&mut slow, &wanted), 0, "the give-up starts the rest");
+        assert_eq!((tick(&mut slow, &wanted), slow.ahead.len()), (1, 2), "a file that never lands holds nothing up for ever");
+        // the ring's own loads come first: while one is queued, nothing is asked for ahead
+        over.set(true);
+        let mut held = SceneResidency::default();
+        held.keep(&ids(&["a"]), &ids(&["d"]), &[], &paths, &load);
+        for _ in 0..10 {
+            assert_eq!(tick(&mut held, &wanted), 0, "the ring's d is still queued");
+        }
+        assert_eq!(held.step(3, &paths, &load, &is_over), 1);
+        tick(&mut held, &wanted);
+        tick(&mut held, &wanted);
+        assert_eq!(tick(&mut held, &wanted), 1);
+        assert_eq!(held.ahead.len(), 1, "once the ring has loaded and rested, one map is asked for ahead");
+        let ahead_map = held.ahead[0].0.clone();
+        // turning away lets it go
+        tick(&mut held, &[]);
+        assert!(held.ahead.is_empty() && !held.handles.contains_key(&ahead_map));
+        // a ring file that hangs holds the loads ahead up for PRELOAD_RING_WAIT_SECS, not for ever
+        over.set(false);
+        let mut hung = SceneResidency::default();
+        hung.keep(&ids(&["a"]), &[], &[], &paths, &load);
+        let began = time.get() + DT;
+        let mut started = 0.;
+        while started == 0. && time.get() - began < 4. * PRELOAD_RING_WAIT_SECS {
+            if tick(&mut hung, &wanted) == 1 {
+                started = time.get() - began;
+            }
+        }
+        assert!(started >= PRELOAD_RING_WAIT_SECS && started < PRELOAD_RING_WAIT_SECS + 2., "the loads ahead go on after {started} s");
+        assert!(hung.hang_logged);
+        over.set(true);
+        // a crossing keeps the maps loaded ahead that the new map's borders want, as loaded ahead; a map nothing wants goes
+        let mut held = SceneResidency::default();
+        held.keep(&ids(&["a"]), &[], &[], &paths, &load);
+        tick(&mut held, &ids(&["b"]));
+        tick(&mut held, &ids(&["b"]));
+        assert_eq!(tick(&mut held, &ids(&["b"])), 1);
+        let before = asked.get();
+        held.keep(&ids(&["a"]), &[], &ids(&["b"]), &paths, &load);
+        assert_eq!((held.handles.contains_key("b"), held.ahead.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), asked.get()), (true, ids(&["b"]), before), "kept, still loaded ahead, not read again");
+        assert_eq!(tick(&mut held, &ids(&["b"])), 0, "and not asked for again");
+        // a building: its own way out is queued (`also`) and nothing is let go; out again, the same maps are kept
+        held.also(&ids(&["c"]), &paths);
+        assert!(held.handles.contains_key("b") && held.queue == ids(&["c"]));
+        held.keep(&ids(&["a"]), &[], &ids(&["b"]), &paths, &load);
+        assert_eq!((held.handles.contains_key("b"), asked.get()), (true, before), "a way out of a building reads nothing again");
+        // a map loaded ahead that the ring then holds is a ring map's, read once
+        held.keep(&ids(&["a"]), &ids(&["b"]), &[], &paths, &load);
+        assert_eq!((held.handles.contains_key("b"), held.ahead.is_empty(), held.queue.is_empty(), asked.get()), (true, true, true, before));
+        // and a crossing that does not want a map loaded ahead lets it go
+        held.keep(&ids(&["a"]), &[], &ids(&["b"]), &paths, &load);
+        held.keep(&ids(&["a"]), &[], &[], &paths, &load);
+        assert!(!held.handles.contains_key("b") && held.ahead.is_empty());
     }
     /// S-1, S-2: a made-up height file through the loader the game uses, then `Scenery::ground` over a ledge (FireRed's drop
     /// is half a tile: terrace to terrace, checked against 0.5 itself), across the seam of two maps whose edges meet at
@@ -2558,6 +2921,16 @@ mod tests {
         assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": 0.5, "turn_low_m": 1.0, "turn_high_m": 1.0}"#)), None);
         assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": null, "turn_low_m": 0.0, "turn_high_m": 1.0}"#)), None);
     }
+    /// 0.18.0: the manifest's `clip_warp` is a curve the importer made for a clip that slides; anything else plays the clip as it is.
+    #[test]
+    fn a_clip_warp_is_read_only_when_it_is_a_curve() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let w = super::clip_warps(&j(r#"[null, {"dur": 1.2, "knots": [[0,0],[0.7,0.5],[1,1]]}, {"dur": 1.0, "knots": [[0,0],[1,1]]}]"#));
+        assert!(w[0].is_none() && w[1].is_some() && w[2].is_none(), "Run's curve has too few knots; Idle has none");
+        assert!((w[1].as_ref().unwrap().clip_fraction(0.7) - 0.5).abs() < 1e-6);
+        assert!(super::clip_warps(&j(r#"{}"#)).iter().all(Option::is_none), "an import from before it");
+        assert!(super::clip_warps(&j(r#"[null, {"dur": "x", "knots": 3}]"#)).iter().all(Option::is_none));
+    }
     use std::collections::HashMap;
     /// BL-3183: a model's stride speeds are the importer's measured ones, the recorded speeds where a clip has none, and
     /// nothing a clip could divide by: missing, short, zero, negative, null and text entries are all "none".
@@ -2663,11 +3036,13 @@ mod tests {
             for id in &set {
                 scenery.heights.insert(id.to_string(), made_heights(&world, id, &*shape(id)));
             }
-            scenery.bases = spread_bases(&world, &scenery.heights);
+            let (bases, tree) = super::spread_levels(&world, &scenery.heights);
+            scenery.bases = bases;
             for m in world.maps.iter().filter(|m| !m.indoor) {
                 for c in &m.connections {
                     let nb = world.map(&c.map);
-                    if nb.indoor {
+                    // The borders the levels were spread through are level; the one that closes a ring is the ring's own.
+                    if nb.indoor || !tree.contains(&(m.id.clone(), nb.id.clone())) {
                         continue;
                     }
                     for (p, q, open) in super::shared_edge(m, nb, c).into_iter().filter(|e| e.2) {
@@ -2729,6 +3104,23 @@ mod tests {
         assert_eq!(lru.trim(1), vec!["b".to_string()], "the team and models on screen stay, over budget if need be");
         assert_eq!(lru.trim(0), Vec::<String>::new());
         assert_eq!(lru.first().map(String::as_str), Some("e"));
+    }
+}
+
+#[cfg(test)]
+mod shiny_key_tests {
+    /// SH-3: the team screen, the Summary and the field draw a Pokemon by `mon_key`: its kind's shiny model when its ids pass FireRed's
+    /// shiny test (before the catalog is made every key is held), its kind's own when they do not.
+    #[test]
+    fn a_shiny_pokemon_is_drawn_by_the_shiny_key() {
+        use firered_native_prototype::core::{self, OtId};
+        let data = core::Data::source();
+        let trainer = 0x1234_5678u32;
+        let mut rng = core::Rng { state: 5, calls: 0 };
+        let shiny_personality = ((trainer >> 16) ^ (trainer & 0xFFFF) ^ 2) << 16;
+        let make = |personality: u32, rng: &mut core::Rng| core::Pokemon::create(&data, rng, 25, 5, 32, Some(personality), OtId::Player, trainer).unwrap();
+        assert_eq!(super::mon_key(&data, &make(shiny_personality, &mut rng)), "pikachu_shiny");
+        assert_eq!(super::mon_key(&data, &make(shiny_personality ^ 0x8000_0000, &mut rng)), "pikachu");
     }
 }
 

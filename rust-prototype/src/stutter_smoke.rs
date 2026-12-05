@@ -74,6 +74,9 @@ pub(super) struct Roots {
     loose: u16,
     people: u16,
     other: u16,
+    /// The pieces and the people's models made ahead of a border, hidden (`presentation::SceneAhead`); not in `pieces` and `people`.
+    ahead_pieces: u16,
+    ahead_people: u16,
     /// The entities each source's scenes made (the scene roots and everything under them), in the same order: the scene
     /// spawner's cost follows entities, not roots, so `attributed` shares a frame's scene time by them.
     ents: [u32; 6],
@@ -109,6 +112,106 @@ pub(super) struct RebuildSpans {
     pub total: f32,
     pub scenes_queued: usize,
     pub people_made: usize,
+}
+
+/// The render world's time per frame (`stutter-render.csv`): stamps in the Render schedule's sets, so a frame with little work on the
+/// main thread and a long frame time can be told to be the render side's (extract is the gap before the frame's first stamp).
+static RENDER_BASE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+/// The sets of the Render schedule the frame is cut into (each column is the time between two stamps). `Prepare` is cut into its parts
+/// (`PrepareResources`, `PrepareResourcesCollectPhaseBuffers`, `PrepareResourcesFlush`, `PrepareBindGroups`; `prep_rest` is what is left
+/// of the set after them), as a frame of 60-110 ms in it has to be told to a part.
+const RENDER_SETS: [&str; 13] = ["extract_cmds", "assets", "meshes", "views", "queue", "sort", "prep_res", "prep_phase", "prep_flush", "bindgroups", "prep_rest", "render", "cleanup"];
+const NSTAMP: usize = RENDER_SETS.len() + 1;
+static RENDER: std::sync::Mutex<(Vec<[f32; NSTAMP]>, [f32; NSTAMP])> = std::sync::Mutex::new((Vec::new(), [0.; NSTAMP]));
+static STARTED_MS: std::sync::Mutex<f32> = std::sync::Mutex::new(0.);
+fn clock_ms() -> f32 {
+    RENDER_BASE.get_or_init(Instant::now).elapsed().as_secs_f32() * 1000.
+}
+/// Seconds since the smoke's start (as the frame log's `t_s`), for the log lines of other modules.
+pub(super) fn seconds() -> f32 {
+    (clock_ms() - STARTED_MS.lock().map_or(0., |v| *v)) / 1000.
+}
+fn render_stamp(i: usize) {
+    if let Ok(mut r) = RENDER.lock() {
+        let now = clock_ms();
+        if i == 0 {
+            let done = r.1;
+            if done[NSTAMP - 1] > 0. && r.0.len() < 60000 {
+                r.0.push(done);
+            }
+            r.1 = [0.; NSTAMP];
+        }
+        r.1[i] = now;
+    }
+}
+/// Times the process was late to a 2 ms sleep by more than `STALL_MS` (`stutter-stalls.csv`: when, how late): a thread that does nothing
+/// but sleep and look at the clock. A stall it shares with the frame's slow system is the machine's (the process not given the CPU, or
+/// the whole PC busy), not the system's own work; a slow system with no stall beside it is the system's.
+static STALLS: std::sync::Mutex<Vec<(f32, f32)>> = std::sync::Mutex::new(Vec::new());
+const STALL_MS: f32 = 30.;
+fn start_stall_probe() {
+    let _ = std::thread::Builder::new().name("stall-probe".into()).spawn(|| loop {
+        let t0 = Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let late = t0.elapsed().as_secs_f32() * 1000. - 2.;
+        if late > STALL_MS {
+            if let Ok(mut v) = STALLS.lock() {
+                if v.len() < 20000 {
+                    v.push((clock_ms(), late));
+                }
+            }
+        }
+    });
+}
+fn stalls_csv() -> String {
+    let started = STARTED_MS.lock().map_or(0., |v| *v);
+    let mut out = String::from("t_s,late_ms\n");
+    for (t, late) in STALLS.lock().map(|v| v.clone()).unwrap_or_default() {
+        out.push_str(&format!("{:.4},{:.1}\n", (t - started) / 1000., late));
+    }
+    out
+}
+/// The render world's stamps: only in a smoke run (`true`); in normal play the plugin adds nothing to the render schedule.
+pub(super) struct RenderMarks(pub bool);
+impl Plugin for RenderMarks {
+    fn build(&self, _: &mut App) {}
+    fn finish(&self, app: &mut App) {
+        use bevy::render::{Render, RenderApp, RenderSystems as S};
+        if !self.0 {
+            return;
+        }
+        let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
+        render.add_systems(Render, (|| render_stamp(0)).before(S::ExtractCommands));
+        render.add_systems(Render, (|| render_stamp(1)).after(S::ExtractCommands));
+        render.add_systems(Render, (|| render_stamp(2)).after(S::PrepareAssets));
+        render.add_systems(Render, (|| render_stamp(3)).after(S::PrepareMeshes));
+        render.add_systems(Render, (|| render_stamp(4)).after(S::ManageViews));
+        render.add_systems(Render, (|| render_stamp(5)).after(S::Queue));
+        render.add_systems(Render, (|| render_stamp(6)).after(S::PhaseSort));
+        render.add_systems(Render, (|| render_stamp(7)).after(S::PrepareResources));
+        render.add_systems(Render, (|| render_stamp(8)).after(S::PrepareResourcesCollectPhaseBuffers));
+        render.add_systems(Render, (|| render_stamp(9)).after(S::PrepareResourcesFlush));
+        render.add_systems(Render, (|| render_stamp(10)).after(S::PrepareBindGroups));
+        render.add_systems(Render, (|| render_stamp(11)).after(S::Prepare));
+        render.add_systems(Render, (|| render_stamp(12)).after(S::Render));
+        render.add_systems(Render, (|| render_stamp(13)).after(S::Cleanup));
+    }
+}
+fn render_csv() -> String {
+    let started = STARTED_MS.lock().map_or(0., |v| *v);
+    let mut out = format!("t_s,gap_ms,{},total_ms{}", RENDER_SETS.join(","), "\n");
+    let (mut last_end, frames) = (0f32, RENDER.lock().map(|r| r.0.clone()).unwrap_or_default());
+    for f in frames {
+        let mut line = format!("{:.4},{:.3}", (f[0] - started) / 1000., if last_end > 0. { f[0] - last_end } else { 0. });
+        // set k's time: its stamp less the one before (the first from the frame's start)
+        for k in 0..NSTAMP - 1 {
+            line.push_str(&format!(",{:.3}", f[k + 1] - f[k]));
+        }
+        line.push_str(&format!(",{:.3}\n", f[NSTAMP - 1] - f[0]));
+        out.push_str(&line);
+        last_end = f[NSTAMP - 1];
+    }
+    out
 }
 static SPANS: std::sync::Mutex<Vec<RebuildSpans>> = std::sync::Mutex::new(Vec::new());
 /// Keeps one rebuild's spans for the log (`stutter-spans.csv`, written when the smoke finishes).
@@ -202,6 +305,9 @@ impl StutterSmoke {
         s.push(Step::Wait(2500));
         s.push(Step::Cross { label: "door out: forest gate->route2", key: KeyCode::ArrowDown, to: "route2", then_ms: 1500 });
         s.push(Step::Wait(500));
+        if enabled {
+            start_stall_probe();
+        }
         Self { result: enabled.then_some(result), script: s, ..default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
@@ -261,13 +367,19 @@ fn summarize(sm: &StutterSmoke) -> Summary {
                 *a += b;
             }
         }
+        // What was made ahead of this crossing (the 20 seconds before it), and what its own frames made: the pieces and the people's
+        // models the crossing makes itself are the scenes the build ahead did not get to.
+        let ahead_before = sm.frames.iter().filter(|f| f.t < c.t && f.t >= c.t - 20.).fold((0u32, 0u32), |n, f| (n.0 + u32::from(f.roots.ahead_pieces), n.1 + u32::from(f.roots.ahead_people)));
+        let at_crossing = sm.frames.get(c.row.saturating_sub(1)..(c.row + 2).min(sm.frames.len())).unwrap_or(&[]).iter().fold((0u32, 0u32, String::new()), |n, f| (n.0.max(u32::from(f.roots.pieces)), n.1.max(u32::from(f.roots.people)), format!("{} [{:?}]", n.2, f.roots)));
         let by_source = format!("terrain {:.1}, scenery {:.1}, models {:.1}, other {:.1}", by[0], by[1], by[2], by[3]);
         crossings.push(serde_json::json!({ "label": c.label, "from": c.from, "to": c.to, "t_s": c.t, "frames": window.len(),
             "slowest_ms": max_ms, "slowest_update_ms": worst.map_or(0., |f| f.update_ms), "slowest_post_ms": worst.map_or(0., |f| f.post_ms),
             "slowest_rebuild_ms": worst.map_or(0., |f| f.rebuild_ms), "slowest_scene_ms": worst.map_or(0., |f| f.scene_ms),
             "slowest_hidden_ms": hidden, "slowest_roots": worst.map_or(String::new(), |f| format!("{:?}", f.roots)),
-            "roots_in_window": window.iter().map(|f| u32::from(f.roots.scenes + f.roots.trees + f.roots.pieces + f.roots.loose + f.roots.people + f.roots.other)).sum::<u32>(),
+            "roots_in_window": window.iter().map(|f| u32::from(f.roots.scenes + f.roots.trees + f.roots.pieces + f.roots.loose + f.roots.people + f.roots.other + f.roots.ahead_pieces + f.roots.ahead_people)).sum::<u32>(),
             "window_scene_ms_by_source": by_source,
+            "ahead_pieces_before": ahead_before.0, "ahead_people_before": ahead_before.1,
+            "crossing_frame_pieces": at_crossing.0, "crossing_frame_people": at_crossing.1, "crossing_frame_roots": at_crossing.2,
             "slowest_at_ms_from_crossing": at_ms, "frames_over_limit": over, "within_rule": met, "frame": c.row }));
     }
     let mut spikes: Vec<serde_json::Value> = counted.iter().filter(|f| f.ms > limit).map(|f| {
@@ -294,7 +406,12 @@ pub(super) fn drive(
         return;
     }
     let now = Instant::now();
-    let started = *sm.started.get_or_insert(now);
+    let started = *sm.started.get_or_insert_with(|| {
+        if let Ok(mut v) = STARTED_MS.lock() {
+            *v = clock_ms();
+        }
+        now
+    });
     let t = (now - started).as_secs_f32();
     // The frame that has just ended: the time between two beginnings of the same stage.
     if let Some(last) = sm.last_frame.replace(now) {
@@ -336,20 +453,29 @@ pub(super) fn drive(
         let walked = sm.checks.is_empty() && sm.crossings.len() >= expected;
         sm.check("the whole route was walked", walked, format!("{} crossings of {expected} walks", sm.crossings.len()));
         sm.check("every crossing's slowest frame is within 4 ms of the average", sum.all_met, format!("average {:.2} ms", sum.average_ms));
+        // The build ahead (presentation::SceneAhead) leaves a border's crossing only the budget of kit pieces: the frames around it make no
+        // more of a map's scene roots than `release_pieces` gives in a frame.
+        let over: Vec<String> = sum.crossings.iter()
+            .filter(|c| !c["label"].as_str().is_some_and(|l| l.starts_with("door")) && c["crossing_frame_pieces"].as_u64().unwrap_or(0) > super::presentation::PIECES_PER_FRAME as u64)
+            .map(|c| c["label"].to_string())
+            .collect();
+        sm.check("a border's crossing frames make no more kit pieces than the budget", over.is_empty(), over.join(", "));
         let passed = sm.checks.iter().all(|c| c["passed"] == true);
         let json = serde_json::json!({ "passed": passed, "allowed_over_average_ms": ALLOWED_MS, "average_ms": sum.average_ms, "median_ms": sum.median_ms,
             "p99_ms": sum.p99_ms, "slowest_ms": sum.slowest_ms, "frames_counted": sum.counted, "frames_all": sm.frames.len(),
             "crossings": sum.crossings, "spikes_over_average_plus_allowed": sum.spikes, "checks": sm.checks, "pictures": sm.shots,
             "error": (!session.error.is_empty()).then(|| session.error.clone()) });
-        let mut csv = String::from("t_s,ms,update_ms,post_ms,rebuild_ms,scene_ms,map,counted,dark,scenes,trees,pieces,loose,people,other,e_scenes,e_trees,e_pieces,e_loose,e_people,e_other,scene_ms_terrain,scene_ms_scenery,scene_ms_models,scene_ms_other\n");
+        let mut csv = String::from("t_s,ms,update_ms,post_ms,rebuild_ms,scene_ms,map,counted,dark,scenes,trees,pieces,loose,people,other,e_scenes,e_trees,e_pieces,e_loose,e_people,e_other,scene_ms_terrain,scene_ms_scenery,scene_ms_models,scene_ms_other,ahead_pieces,ahead_people\n");
         for f in &sm.frames {
             let r = f.roots;
             let (e, at) = (r.ents, attributed(f.scene_ms, &r));
-            csv.push_str(&format!("{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3}\n", f.t, f.ms, f.update_ms, f.post_ms, f.rebuild_ms, f.scene_ms, sm.maps[f.map as usize], u8::from(f.counted),
-                u8::from(f.dark), r.scenes, r.trees, r.pieces, r.loose, r.people, r.other, e[0], e[1], e[2], e[3], e[4], e[5], at[0], at[1], at[2], at[3]));
+            csv.push_str(&format!("{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{},{}\n", f.t, f.ms, f.update_ms, f.post_ms, f.rebuild_ms, f.scene_ms, sm.maps[f.map as usize], u8::from(f.counted),
+                u8::from(f.dark), r.scenes, r.trees, r.pieces, r.loose, r.people, r.other, e[0], e[1], e[2], e[3], e[4], e[5], at[0], at[1], at[2], at[3], r.ahead_pieces, r.ahead_people));
         }
         let _ = std::fs::write(path.with_file_name("stutter-frames.csv"), csv);
         let _ = std::fs::write(path.with_file_name("stutter-spans.csv"), spans_csv());
+        let _ = std::fs::write(path.with_file_name("stutter-render.csv"), render_csv());
+        let _ = std::fs::write(path.with_file_name("stutter-stalls.csv"), stalls_csv());
         let _ = crate::smoke_report::write(path.clone(), serde_json::to_string_pretty(&json).unwrap_or_default());
         println!("stutter smoke: {} (average {:.2} ms, slowest {:.2} ms, {} crossings)", if passed { "PASS" } else { "FAIL" }, sum.average_ms, sum.slowest_ms, sm.crossings.len());
         sm.done = true;
@@ -439,14 +565,14 @@ pub(super) fn mark_last(mut sm: ResMut<StutterSmoke>, fade: Res<super::fade::Fad
 /// entities in the SpawnScene schedule that has just run), counted by what made them.
 pub(super) fn count_roots(
     mut sm: ResMut<StutterSmoke>,
-    made: Query<(Entity, Option<&super::presentation::MapPiece>, Option<&super::presentation::BorderTree>, Option<&super::presentation::LetsGoScene>, Option<&super::models::Character>), Added<SceneRoot>>,
+    made: Query<(Entity, Option<&super::presentation::MapPiece>, Option<&super::presentation::BorderTree>, Option<&super::presentation::LetsGoScene>, Option<&super::models::Character>, Option<&super::presentation::AheadPiece>, Option<&super::presentation::AheadPerson>), Added<SceneRoot>>,
     children: Query<&Children>,
 ) {
     if sm.result.is_none() {
         return;
     }
     let mut r = Roots::default();
-    for (e, piece, tree, scene, person) in &made {
+    for (e, piece, tree, scene, person, held_piece, held_person) in &made {
         let made_here = 1 + children.iter_descendants(e).count() as u32;
         let slot = match (scene.is_some(), tree.is_some(), person.is_some(), piece.map(|p| p.0)) {
             (true, ..) => 0,
@@ -460,8 +586,10 @@ pub(super) fn count_roots(
         match slot {
             0 => r.scenes += 1,
             1 => r.trees += 1,
+            4 if held_person.is_some() => r.ahead_people += 1,
             4 => r.people += 1,
             3 => r.loose += 1,
+            2 if held_piece.is_some() => r.ahead_pieces += 1,
             2 => r.pieces += 1,
             _ => r.other += 1,
         }

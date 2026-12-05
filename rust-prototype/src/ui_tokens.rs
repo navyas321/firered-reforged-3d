@@ -116,6 +116,9 @@ pub const STATUS_BRN_EDGE: Color = Color::srgb_u8(0xFF, 0x8B, 0x6A);
 /// FNT: fill index 14, edge index 15.
 pub const STATUS_FNT: Color = Color::srgb_u8(0xB4, 0x20, 0x20);
 pub const STATUS_FNT_EDGE: Color = Color::srgb_u8(0xC5, 0x4A, 0x31);
+/// PKRS (JE-6): the party menu's and the Summary's POKeRUS tag, in a violet of its own beside FireRed's six.
+pub const STATUS_PKRS: Color = Color::srgb_u8(0x7B, 0x4F, 0xB0);
+pub const STATUS_PKRS_EDGE: Color = Color::srgb_u8(0x9A, 0x74, 0xC8);
 /// The letters of every FireRed status icon (palette index 2).
 pub const STATUS_LETTERS: Color = Color::srgb_u8(0xFF, 0xFF, 0xFF);
 /// A soft dark shadow under the letters, as Let's Go's marks have, so white stays readable on the yellow and grey fills.
@@ -332,6 +335,13 @@ pub const TYPE_CHIP_H: f32 = 24.;
 pub const TYPE_CHIP_PAD: f32 = 14.;
 pub const MENU_ICON_ART: f32 = 26.;
 pub const ROW_ICON_ART: f32 = 24.;
+/// A Pokemon's party icon in a list row's disc: FireRed's own 32 by 32 frame, drawn at its size (0.21.0, ICON-1-386).
+pub const ROW_MON_ICON: f32 = 32.;
+/// One frame of a party icon file (`<kind>_icon.png`: two 32 by 32 frames, the first on top).
+pub const MON_ICON_FRAME: f32 = 32.;
+/// The icon in a party card's disc (twice its size) and in the big disc (four times).
+pub const CARD_MON_ICON: f32 = 64.;
+pub const BIG_MON_ICON: f32 = 128.;
 pub const HEADER_ICON_ART: f32 = 26.;
 pub const HEADER_GAP: f32 = 16.;
 pub const GLYPH_PAD: f32 = 9.;
@@ -458,6 +468,19 @@ pub const NATURE_MARK: f32 = 14.;
 /// SKILLS: the stat a nature raises in red and the one it lowers in blue, as the main games and Let's Go show them (SU-6).
 pub const NATURE_UP: Color = Color::srgb_u8(0xC8, 0x32, 0x1E);
 pub const NATURE_DOWN: Color = Color::srgb_u8(0x2A, 0x60, 0xC8);
+/// The EV chart of SKILLS (JE-3), beside the stats: its square box, the full length of a spoke, the thickness of a spoke and of the
+/// ring, how far from the middle a label stands, a label's width and height, the sparkle of a stat at its limit, and the spoke's colour.
+pub const EV_CHART_BOX: f32 = 300.;
+pub const EV_CHART_RADIUS: f32 = 110.;
+pub const EV_SPOKE_W: f32 = 14.;
+pub const EV_RING_W: f32 = 3.;
+pub const EV_LABEL_AT: f32 = 146.;
+pub const EV_LABEL_W: f32 = 56.;
+pub const SKILLS_DISC_GAP: f32 = 8.;
+pub const SKILLS_STAT_GAP: f32 = 2.;
+pub const EV_LABEL_H: f32 = 22.;
+pub const EV_SPARKLE: f32 = 22.;
+pub const EV_SPOKE: Color = Color::srgb_u8(0x3E, 0x86, 0xD8);
 /// The category chips (BL-2989 G2): physical, special, status.
 pub const CATEGORY_PHYSICAL: Color = Color::srgb_u8(0xC0, 0x3A, 0x1E);
 pub const CATEGORY_SPECIAL: Color = Color::srgb_u8(0x2C, 0x5C, 0xB8);
@@ -719,7 +742,7 @@ mod tests {
     /// unreadable (the letters carry a soft shadow besides).
     #[test]
     fn white_letters_stay_readable_on_every_status_badge() {
-        for (name, fill) in [("PSN", STATUS_PSN), ("PAR", STATUS_PAR), ("SLP", STATUS_SLP), ("FRZ", STATUS_FRZ), ("BRN", STATUS_BRN), ("FNT", STATUS_FNT)] {
+        for (name, fill) in [("PSN", STATUS_PSN), ("PAR", STATUS_PAR), ("SLP", STATUS_SLP), ("FRZ", STATUS_FRZ), ("BRN", STATUS_BRN), ("FNT", STATUS_FNT), ("PKRS", STATUS_PKRS)] {
             assert!(contrast(STATUS_LETTERS, fill) >= 2.0, "{name}: {:.2}", contrast(STATUS_LETTERS, fill));
         }
     }
