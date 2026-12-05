@@ -6527,7 +6527,7 @@ mod trainer_battle_tests {
             blend: true,
             ticks: 0,
             accumulator: 0.,
-            controls: Input::default(),
+            controls: firered_native_prototype::Input::default(),
             moving: false,
             dirty: false,
         })
@@ -6535,31 +6535,31 @@ mod trainer_battle_tests {
         .insert_resource(prefs)
         .insert_resource(field)
         .insert_resource(Replay::new(false, Default::default(), false))
-        .insert_resource(super::battle_screen::Screen::new(false))
-        .insert_resource(super::roaming::Roamers::new(1))
-        .insert_resource(super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
-        .init_resource::<super::team_screen::Team>()
-        .init_resource::<super::evolution_screen::Evolution>()
-        .init_resource::<super::script_music::ScriptMusic>()
-        .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
-        .init_resource::<super::boxes_screen::BoxesScreen>()
+        .insert_resource(crate::battle_screen::Screen::new(false))
+        .insert_resource(crate::roaming::Roamers::new(1))
+        .insert_resource(crate::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<crate::team_screen::Team>()
+        .init_resource::<crate::evolution_screen::Evolution>()
+        .init_resource::<crate::script_music::ScriptMusic>()
+        .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<crate::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
         app.world_mut().resource_mut::<Simulation>().game.script_locked = true;
         app.update();
         assert!(app.world().resource::<Session>().error.is_empty(), "{}", app.world().resource::<Session>().error);
-        assert!(app.world().resource::<super::battle_screen::Screen>().active, "the floor's script began the battle");
+        assert!(app.world().resource::<crate::battle_screen::Screen>().active, "the floor's script began the battle");
         assert!(matches!(app.world().resource::<Field>().waiting, Some(Host::TrainerBattle { mode: TOWER_MODE, trainer: TOWER_TRAINER, .. })));
         {
-            let battle = app.world().resource::<super::battle_screen::Screen>();
+            let battle = app.world().resource::<crate::battle_screen::Screen>();
             assert!(battle.battle.no_exp, "BATTLE_TYPE_TRAINER_TOWER gives no experience");
             assert!(!battle.battle.double && battle.battle.mons[1].level > 0);
         }
         // The player wins.
         let experience = app.world().resource::<Session>().state.party[0].experience;
         {
-            let mut battle = app.world_mut().resource_mut::<super::battle_screen::Screen>();
+            let mut battle = app.world_mut().resource_mut::<crate::battle_screen::Screen>();
             battle.battle.winner = Some(0);
             battle.active = false;
         }

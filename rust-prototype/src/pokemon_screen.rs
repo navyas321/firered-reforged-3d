@@ -607,9 +607,9 @@ pub(super) fn draw(
             parts::screen_backdrop(root);
             parts::header(root, &kit, accent, Icon::Pokemon, "POKéMON", |r| {
                 // BR-9: an egg's summary is one page, with no tabs (FireRed's egg summary has no pages).
-                if let (Mode::Summary(page), false) = (team.mode, m.is_egg) {
+                if let (Mode::Summary(page), false) = (&team.mode, m.is_egg) {
                     let (lb, rb) = if pad_ui { (pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { ("Q", "E") };
-                    parts::tabs(r, &kit, accent, &PAGES, page, lb, rb);
+                    parts::tabs(r, &kit, accent, &PAGES, *page, lb, rb);
                 } else if let Some(pc) = &shown.pc {
                     r.spawn(kit.text(t::CHIP, pc.clone(), kit_on_header(accent)));
                 }

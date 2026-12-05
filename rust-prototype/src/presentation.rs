@@ -25,13 +25,6 @@ fn map_tag(id: &str) -> u64 {
     id.hash(&mut h);
     h.finish() | 1
 }
-impl Art {
-    /// Whether this material is the one a ledge's lip is drawn with (one merged mesh for a map's every ledge: a bound that holds the lens
-    /// is no ground, a lip carries none).
-    pub(super) fn is_lip(&self, material: &Handle<StandardMaterial>) -> bool {
-        self.kit_lip == *material
-    }
-}
 /// Geometry, with the map whose pieces are being made (`TAG`).
 fn geo() -> (Geometry, MapPiece) {
     (Geometry, MapPiece(TAG.with(|t| t.get())))
@@ -4133,7 +4126,8 @@ pub(super) fn animate(
         let shake = Vec3::Y * field.lift_shake();
         *camera.0 = Transform::from_translation(eye + shake).looking_at(target + shake, Vec3::Y);
         let (pan_x, pan_y) = field.legend_pan();
-        camera.0.translation += camera.0.right() * pan_x - Vec3::Y * pan_y;
+        let right = camera.0.right();
+        camera.0.translation += right * pan_x - Vec3::Y * pan_y;
         *camera.1 = Projection::Perspective(PerspectiveProjection {
             fov: 60_f32.to_radians(),
             near: 0.05,
@@ -4162,7 +4156,8 @@ pub(super) fn animate(
     let shake = Vec3::Y * field.lift_shake();
     *camera.0 = Transform::from_translation(target + offset + shake).looking_at(target + shake, Vec3::Y);
     let (pan_x, pan_y) = field.legend_pan();
-    camera.0.translation += camera.0.right() * pan_x - Vec3::Y * pan_y;
+    let right = camera.0.right();
+    camera.0.translation += right * pan_x - Vec3::Y * pan_y;
     if let Projection::Orthographic(o) = &mut *camera.1 {
         o.scaling_mode = ScalingMode::FixedVertical {
             viewport_height: if let Some((_, high)) = view.frame {

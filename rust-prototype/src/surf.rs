@@ -107,6 +107,8 @@ pub fn original_script(data: &Data, state: &State, ask: Ask) -> Option<&'static 
     match ask {
         Ask::TooFast => Some(CURRENT_TOO_FAST),
         Ask::Surf => (!field_move::badge_missing(state, SURF)).then_some(USE_SURF_SCRIPT),
+        // A waterfall is answered by the field before this (surf_field.rs).
+        Ask::Waterfall | Ask::WallOfWater => None,
     }
 }
 

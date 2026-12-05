@@ -2834,7 +2834,7 @@ impl State {
 #[cfg(test)]
 mod repel_tests {
     use super::{
-        BoxPokemon, Data, Events, GiveMonResult, IN_BOX_COUNT, OtId, Pokemon, State,
+        BoxPokemon, DEX_FLAG_BYTES, DEX_MAX_BYTES, Data, Events, GiveMonResult, IN_BOX_COUNT, OtId, Pokemon, State,
         TOTAL_BOXES_COUNT, species_to_national_dex,
     };
 

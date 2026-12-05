@@ -4056,7 +4056,8 @@ impl Battle {
     pub fn switch_out_abilities(&mut self, side: usize) {
         let engine = crate::engine::active().is_some();
         // A CASTFORM leaving is its own again (the party's Pokemon is loaded fresh: NORMAL, no look).
-        crate::fr_forms::castform::reset(&mut self.mons[side].types, &mut self.mons[side].castform);
+        let m = &mut self.mons[side];
+        crate::fr_forms::castform::reset(&mut m.types, &mut m.castform);
         if engine && self.mons[side].ability == 30 {
             self.mons[side].status = 0;
         }

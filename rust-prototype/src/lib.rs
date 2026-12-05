@@ -3226,12 +3226,16 @@ mod tests {
         // The map's OnResume (FLAG_SYS_SPECIAL_WILD_BATTLE set): only a catch removes MEWTWO.
         let special = crate::game_flags::id("FLAG_SYS_SPECIAL_WILD_BATTLE");
         for (outcome, removed) in [(B_OUTCOME_CAUGHT, 1), (B_OUTCOME_WON, 0), (B_OUTCOME_RAN, 0)] {
-            let r = mewtwo_run("CeruleanCave_B1F_EventScript_TryRemoveMewtwo", outcome, |s| s.events.flag_set(special));
+            let r = mewtwo_run("CeruleanCave_B1F_EventScript_TryRemoveMewtwo", outcome, |s| {
+                s.events.flag_set(special);
+            });
             assert_eq!(r.removed, removed, "OnResume after outcome {outcome}");
         }
         // The entry script (OnTransition): MEWTWO is shown (its hide flag cleared) until it has been fought; gone for good after (D-134).
         let hide = crate::game_flags::id("FLAG_HIDE_MEWTWO");
-        let fresh = mewtwo_run("CeruleanCave_B1F_OnTransition", 0, |s| s.events.flag_set(hide));
+        let fresh = mewtwo_run("CeruleanCave_B1F_OnTransition", 0, |s| {
+            s.events.flag_set(hide);
+        });
         assert!(!fresh.state.events.flag_get(hide), "not fought yet: MEWTWO is there");
         let after = mewtwo_run("CeruleanCave_B1F_OnTransition", 0, |s| {
             s.events.flag_set(hide);

@@ -64,13 +64,13 @@ impl EasyChat {
     pub fn speech(&self, words: &[crate::tower_sets::Word]) -> String {
         let wide = self.convert(words, 3, 2);
         if self.width(&wide) <= MAX_WIDTH {
-            return wide.replace('\n', "\n");
+            return wide.replace('\n', "\\n");
         }
         let tall = self.convert(words, 2, 3);
         let mut lines: Vec<&str> = tall.split('\n').collect();
         let last = lines.split_off(2);
         // Line 1 and 2 are kept; the break after line 2 is a page break, line 3 follows on the next page.
-        format!("{}\l{}", lines.join("\n"), last.join("\n"))
+        format!("{}\\l{}", lines.join("\\n"), last.join("\\n"))
     }
 }
 
@@ -109,10 +109,10 @@ mod tests {
     fn a_wide_speech_is_laid_out_two_by_three() {
         let ec = EasyChat::source();
         let short = named(&["EC_WORD_YES", "EC_WORD_YES", "EC_WORD_YES", "EC_WORD_YES", "EC_WORD_YES", "EC_WORD_YES"]);
-        assert_eq!(ec.speech(&short), "YES YES YES\nYES YES YES");
+        assert_eq!(ec.speech(&short), "YES YES YES\\nYES YES YES");
         let long = named(&["EC_WORD_ENCYCLOPEDIA"; 6]);
         assert!(ec.width(&ec.convert(&long, 3, 2)) > MAX_WIDTH);
-        assert_eq!(ec.speech(&long), "ENCYCLOPEDIA ENCYCLOPEDIA\nENCYCLOPEDIA ENCYCLOPEDIA\lENCYCLOPEDIA ENCYCLOPEDIA");
+        assert_eq!(ec.speech(&long), "ENCYCLOPEDIA ENCYCLOPEDIA\\nENCYCLOPEDIA ENCYCLOPEDIA\\lENCYCLOPEDIA ENCYCLOPEDIA");
     }
 
     /// An empty word leaves no stray space.
@@ -121,6 +121,6 @@ mod tests {
         let ec = EasyChat::source();
         let mut words = named(&["EC_WORD_YES", "EC_WORD_YES", "EC_WORD_YES", "EC_WORD_YES", "EC_WORD_YES", "EC_WORD_YES"]);
         words[1] = Word::Number(0xFFFF);
-        assert_eq!(ec.speech(&words), "YES YES\nYES YES YES");
+        assert_eq!(ec.speech(&words), "YES YES\\nYES YES YES");
     }
 }
