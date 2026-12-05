@@ -1811,6 +1811,7 @@
     {"label": "MtMoon_B2F_EventScript_MiguelFossilPicked", "to": "OwnScene_MtMoon_Miguel_AfterFossil"},
     {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_RevivedAllFossils", "to": "OwnScene_Lab_AllRevived"},
     {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist", "to": "OwnScene_Lab_Scientist", "skip": 7, "resume": "OwnScene_Lab_Resume"},
+    {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist", "to": "OwnScene_Lab_SecondFossil", "at_text": "CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "resume": "OwnScene_Lab_SecondFossil_Resume"},
     {"label": "SilphCo_11F_EventScript_AlreadyGotMasterBall", "to": "OwnScene_Silph_President_Meltan"},
     {"label": "OneIsland_PokemonCenter_1F_EventScript_GiveCelioSapphire", "to": "OwnScene_Celio_AtLink", "at_text": "OneIsland_PokemonCenter_1F_Text_ManagedToLinkWithHoennThankYou", "resume": "OwnScene_Celio_AtLink_Resume"},
     {"label": "OneIsland_PokemonCenter_1F_EventScript_CelioGiveBillFact", "to": "OwnScene_Celio_Talk", "at_text": "OneIsland_PokemonCenter_1F_Text_CelioHearingRumorsAboutYou", "resume": "OwnScene_Celio_Talk_Resume"},
