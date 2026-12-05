@@ -1159,6 +1159,7 @@ fn main() {
         .init_resource::<presentation::WorldShift>()
         .init_resource::<presentation::RingScenes>()
         .init_resource::<presentation::BorderTrees>()
+        .init_resource::<presentation::TerrainAhead>()
         .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
             focused_mode: UpdateMode::Continuous,
@@ -1470,6 +1471,7 @@ fn main() {
         .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
         .add_systems(Update, presentation::keep_instances.after(presentation::rebuild))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
+        .add_systems(Update, presentation::build_ahead.after(presentation::rebuild))
         .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
         .add_systems(Last, fade::drawn)
         .add_systems(Update, stutter_smoke::mark_rebuild_start.before(presentation::rebuild))

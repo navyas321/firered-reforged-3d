@@ -1251,6 +1251,17 @@ pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
 /// `down` tiles lower (BL-3103: under a model's own ground edge, a hair lower so the two never fight).
 #[allow(clippy::too_many_arguments)]
 fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, rock: bool, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
+    spawn_ground_rows(c, a, meshes, m, g, only, rock, down, tint, beyond, 0, None);
+}
+/// The rows of a map's ground lattice (`spawn_ground`'s).
+fn ground_row_count(m: &firered_native_prototype::Map, g: &models::Heights) -> usize {
+    (m.height() as f32 * g.res()).round() as usize
+}
+/// `spawn_ground` for the rows from `first` on, one set of meshes for the rows it made: it stops after the row in which `until`
+/// passes (a slice of the terrain pre-built ahead of a border, `build_ahead`) and gives the next row, the row count when the
+/// last is made. Whole, in one go, it is the same ground as before (the quads of every row are the same).
+#[allow(clippy::too_many_arguments)]
+fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, rock: bool, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>, first_row: usize, until: Option<std::time::Instant>) -> usize {
     /// A quad rising more than this (tiles) across its corners is a face.
     const STEEP: f32 = 0.2;
     let step = 1. / g.res();
@@ -1264,7 +1275,8 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
     // a path's edge (its own colours: alpha by the soil's weight at each corner)
     let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>); 3] = Default::default();
     let mut soil: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
-    for j in 0..nz {
+    let mut next_row = nz;
+    for j in first_row..nz {
         for i in 0..nx {
             if only.is_some_and(|o| !o.get(j * nx + i).copied().unwrap_or(false)) {
                 continue;
@@ -1325,6 +1337,10 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
                 soil.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
             }
         }
+        if until.is_some_and(|u| std::time::Instant::now() >= u) {
+            next_row = j + 1;
+            break;
+        }
     }
     if !soil.3.is_empty() {
         let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
@@ -1348,6 +1364,7 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
         let material = [&a.kit_grass, &a.kit_path, &a.kit_cliff][k].clone();
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
     }
+    next_row
 }
 /// BL-3103: where the area's own model has no ground (past its edge, short of the map's), the ground is drawn
 /// from the height map, one sample round each hole so it tucks under the model's edge.
@@ -1485,49 +1502,74 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
 }
 /// The least fall across a ledge, in tiles, for which a lip is drawn on the drawn ground.
 const LIP_MIN_DROP: f32 = 0.2;
+/// How far past the map's edge the own-ground floor reaches (tiles), and how far under the lowest corner of its tile it lies.
+const FLOOR_WIDER_OWN: i32 = 12;
+/// The floor of a map drawn by its own ground (`spawn_floor`), for the tile rows from `first_row` on, as one mesh: it stops after
+/// the row in which `until` passes and gives the next row (past the last row when done). One height per tile corner (the lowest
+/// ground within a tile of it) is shared by the four quads round it, so the floor has no steps to see through; a row works out the
+/// corners of its two lines once, not four times.
+fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, first_row: i32, until: Option<std::time::Instant>) -> i32 {
+    const UNDER: f32 = 0.35;
+    const WIDER_OWN: i32 = FLOOR_WIDER_OWN;
+    let (w, h) = (m.width() as i32, m.height() as i32);
+    let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+    let at = |x: f32, z: f32| {
+        let own_h = g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
+        let outside = x < -0.5 || x > w as f32 - 0.5 || z < -0.5 || z > h as f32 - 0.5;
+        if outside { floor_height(own_h, beyond(x, z)) } else { own_h }
+    };
+    let corner = |x: i32, z: i32| {
+        let (cx, cz) = (x as f32 - 0.5, z as f32 - 0.5);
+        let mut low = f32::MAX;
+        for k in 0..=4 {
+            for l in 0..=4 {
+                low = low.min(at(cx - 1. + k as f32 * 0.5, cz - 1. + l as f32 * 0.5));
+            }
+        }
+        low - UNDER
+    };
+    let line = |z: i32| (-WIDER_OWN..=w + WIDER_OWN).map(|x| corner(x, z)).collect::<Vec<f32>>();
+    let mut next = h + WIDER_OWN;
+    let mut upper = line(first_row);
+    for z in first_row..h + WIDER_OWN {
+        let lower = line(z + 1);
+        for x in -WIDER_OWN..w + WIDER_OWN {
+            let i = (x + WIDER_OWN) as usize;
+            let first = pos.len() as u32;
+            for (dx, dz) in [(0, 0), (0, 1), (1, 1), (1, 0)] {
+                let y = if dz == 0 { upper[i + dx as usize] } else { lower[i + dx as usize] };
+                pos.push([(x + dx) as f32 - 0.5, y, (z + dz) as f32 - 0.5]);
+                uv.push([(x + dx) as f32, (z + dz) as f32]);
+            }
+            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        }
+        upper = lower;
+        if until.is_some_and(|u| std::time::Instant::now() >= u) {
+            next = z + 1;
+            break;
+        }
+    }
+    let n = pos.len();
+    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+    next
+}
 fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>, scenery_sea: &[String]) {
     /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
     const DEPTH: f32 = 2.5;
     /// Under ground the game draws itself: how far under its lowest corner in each tile.
     const UNDER: f32 = 0.35;
-    const WIDER_OWN: i32 = 12;
+    const WIDER_OWN: i32 = FLOOR_WIDER_OWN;
     if own {
-        let (w, h) = (m.width() as i32, m.height() as i32);
-        let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-        let at = |x: f32, z: f32| {
-            let own_h = g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
-            let outside = x < -0.5 || x > w as f32 - 0.5 || z < -0.5 || z > h as f32 - 0.5;
-            if outside { floor_height(own_h, beyond(x, z)) } else { own_h }
-        };
-        // One height per tile corner (the lowest ground within a tile of it), shared by the four quads round it, so
-        // the floor has no steps to see through.
-        let corner = |x: i32, z: i32| {
-            let (cx, cz) = (x as f32 - 0.5, z as f32 - 0.5);
-            let mut low = f32::MAX;
-            for k in 0..=4 {
-                for l in 0..=4 {
-                    low = low.min(at(cx - 1. + k as f32 * 0.5, cz - 1. + l as f32 * 0.5));
-                }
-            }
-            low - UNDER
-        };
-        for z in -WIDER_OWN..h + WIDER_OWN {
-            for x in -WIDER_OWN..w + WIDER_OWN {
-                let first = pos.len() as u32;
-                for (dx, dz) in [(0, 0), (0, 1), (1, 1), (1, 0)] {
-                    pos.push([(x + dx) as f32 - 0.5, corner(x + dx, z + dz), (z + dz) as f32 - 0.5]);
-                    uv.push([(x + dx) as f32, (z + dz) as f32]);
-                }
-                idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
-            }
+        let h = m.height() as i32;
+        let mut row = -WIDER_OWN;
+        while row < h + WIDER_OWN {
+            row = floor_rows(c, a, meshes, m, g, beyond, row, None);
         }
-        let n = pos.len();
-        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-            .with_inserted_indices(Indices::U32(idx));
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
         spawn_outer_ground(c, a, meshes, m, g, beyond, scenery_sea);
         return;
     }
@@ -2530,6 +2572,184 @@ pub(super) struct TreeSpec {
     at: Vec3,
     seed: usize,
 }
+/// How close to a border (tiles) the player has to come before the terrain of the maps beyond it is built ahead, and how far he has
+/// to be from it again before what was built is dropped.
+const AHEAD_NEAR: i32 = 8;
+const AHEAD_DROP: i32 = 12;
+/// The most one frame spends making terrain ahead (milliseconds); a slice stops after the row in which it passes this, and a row
+/// of a map's ground costs well under a millisecond.
+const AHEAD_SLICE_MS: f32 = 2.5;
+/// The terrain (own ground and floor) of the maps a border's crossing will bring into view, made a slice a frame while the player
+/// walks toward it, so the crossing only keeps it (`rebuild`). Its pieces carry their map's `MapPiece` like all others, and sit in
+/// the frame of the map the player is on; `rebuild` moves them with the rest.
+#[derive(Resource, Default)]
+pub(super) struct TerrainAhead {
+    /// Maps whose terrain is whole.
+    ready: Vec<u64>,
+    /// The map being made, with the map whose view it comes into, and where it stands.
+    job: Option<AheadJob>,
+    /// Every map with pieces here (whole or not).
+    held: Vec<u64>,
+    /// The map the pieces are in the frame of.
+    frame: String,
+}
+struct AheadJob {
+    id: String,
+    via: String,
+    floor: bool,
+    row: i32,
+}
+impl TerrainAhead {
+    fn holds(&self, tag: u64) -> bool {
+        self.held.contains(&tag)
+    }
+    pub(super) fn clear(&mut self) {
+        self.ready.clear();
+        self.held.clear();
+        self.job = None;
+    }
+}
+/// A map's ground can be pre-built when `rebuild` would draw it by its own model (or, floor only, a Let's Go area).
+fn terrain_wanted(scenery: &models::Scenery, preferences: &Preferences, id: &str) -> bool {
+    preferences.letsgo_scenery && scenery.scenes.contains_key(id) && scenery.heights.contains_key(id)
+}
+/// The maps to make terrain for now, each with the map whose view it comes into: the maps in view of a neighbour across a border the
+/// player is within `limit` tiles of, that are not in view of the map he is on.
+fn ahead_plan(s: &Simulation, scenery: &models::Scenery, preferences: &Preferences, limit: i32) -> Vec<(String, String)> {
+    let world = &s.world;
+    let cur = world.map(&s.game.map);
+    let (px, pz) = (s.game.position.0, s.game.position.1);
+    let (w, h) = (cur.width() as i32, cur.height() as i32);
+    let here: Vec<String> = in_view(world, &cur.id).0.into_iter().map(|(id, _)| id).collect();
+    let mut plan: Vec<(String, String)> = Vec::new();
+    for conn in &cur.connections {
+        let gap = match conn.direction.as_str() {
+            "up" => pz,
+            "down" => h - 1 - pz,
+            "left" => px,
+            _ => w - 1 - px,
+        };
+        if gap > limit || world.map(&conn.map).indoor {
+            continue;
+        }
+        for (id, _) in in_view(world, &conn.map).0 {
+            if !here.contains(&id) && !world.map(&id).indoor && terrain_wanted(scenery, preferences, &id) && !plan.iter().any(|(k, _)| *k == id) {
+                plan.push((id, conn.map.clone()));
+            }
+        }
+    }
+    plan
+}
+/// Makes the terrain of the maps the player is walking toward (`TerrainAhead`), a slice of at most `AHEAD_SLICE_MS` a frame.
+pub(super) fn build_ahead(
+    mut c: Commands,
+    s: Res<Simulation>,
+    a: Res<Art>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    preferences: Res<Preferences>,
+    scenery: Res<models::Scenery>,
+    kit: Res<models::Kit>,
+    mut ahead: ResMut<TerrainAhead>,
+    pieces: Query<(Entity, &MapPiece), With<Geometry>>,
+    fade: Option<Res<super::fade::Fade>>,
+) {
+    if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+        return;
+    }
+    let cur = s.game.map.clone();
+    let plan = if s.world.map(&cur).indoor || !kit.ready { Vec::new() } else { ahead_plan(&s, &scenery, &preferences, if ahead.held.is_empty() { AHEAD_NEAR } else { AHEAD_DROP }) };
+    if ahead.frame != cur {
+        // (the map changed without a rebuild having cleared it: a door; the pieces went with the rebuild)
+        ahead.clear();
+        ahead.frame = cur.clone();
+    }
+    // What is held and no longer planned (the player went back from the border) is let go.
+    let keep: Vec<u64> = plan.iter().map(|(id, _)| map_tag(id)).collect();
+    if ahead.held.iter().any(|t| !keep.contains(t)) {
+        for (e, p) in &pieces {
+            if ahead.holds(p.0) && !keep.contains(&p.0) {
+                c.entity(e).despawn();
+            }
+        }
+        ahead.held.retain(|t| keep.contains(t));
+        ahead.ready.retain(|t| keep.contains(t));
+        if ahead.job.as_ref().is_some_and(|j| !keep.contains(&map_tag(&j.id))) {
+            ahead.job = None;
+        }
+    }
+    if ahead.job.is_none() {
+        if let Some((id, via)) = plan.iter().find(|(id, _)| !ahead.ready.contains(&map_tag(id))) {
+            ahead.job = Some(AheadJob { id: id.clone(), via: via.clone(), floor: false, row: 0 });
+        }
+    }
+    let Some(job) = ahead.job.as_mut() else { return };
+    let started = std::time::Instant::now();
+    let until = started + std::time::Duration::from_secs_f32(AHEAD_SLICE_MS / 1000.);
+    let id = job.id.clone();
+    let tag = map_tag(&id);
+    let world = &s.world;
+    let map = world.map(&id);
+    let Some(g) = scenery.heights.get(id.as_str()) else {
+        ahead.job = None;
+        return;
+    };
+    let own = scenery.own_ground.contains(id.as_str());
+    let overlay = scenery.overlay.contains(id.as_str());
+    // Where the map sits in the frame of the map the player is on, and the maps in view once he is across (for the ground it borders).
+    let here = neighbourhood(world, &cur, usize::MAX);
+    let Some((_, o_cur)) = here.iter().find(|(k, _)| *k == id).cloned() else {
+        ahead.job = None;
+        return;
+    };
+    let maps = in_view(world, &job.via).0;
+    let o = maps.iter().find(|(k, _)| *k == id).map_or(Vec3::ZERO, |(_, o)| *o);
+    let base = scenery.level(&id);
+    ORIGIN.with(|v| v.set(o_cur + Vec3::Y * base));
+    TAG.with(|t| t.set(tag));
+    DEFER.with(|d| d.set(false));
+    let tint = ground_tint(world, &scenery, &id);
+    let beyond = |x: f32, z: f32| {
+        cell_anywhere(world, &maps, x + o.x, z + o.z)
+            .filter(|(n, _, _)| n.id != id)
+            .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
+    };
+    let sea = scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice());
+    let mut done = false;
+    if !ahead.held.contains(&tag) {
+        ahead.held.push(tag);
+    }
+    let job = ahead.job.as_mut().unwrap();
+    loop {
+        if !job.floor {
+            if own && overlay {
+                job.row = spawn_ground_rows(&mut c, &a, &mut meshes, map, g, None, false, 0., &tint, &|_, _| None, job.row as usize, Some(until)) as i32;
+                if job.row < ground_row_count(map, g) as i32 {
+                    break;
+                }
+            }
+            job.floor = true;
+            job.row = -FLOOR_WIDER_OWN;
+        }
+        if own {
+            job.row = floor_rows(&mut c, &a, &mut meshes, map, g, &beyond, job.row, Some(until));
+            if job.row < map.height() as i32 + FLOOR_WIDER_OWN {
+                break;
+            }
+            spawn_outer_ground(&mut c, &a, &mut meshes, map, g, &beyond, sea);
+        } else {
+            spawn_floor(&mut c, &a, &mut meshes, map, g, false, &beyond, sea);
+        }
+        done = true;
+        break;
+    }
+    let ms = started.elapsed().as_secs_f32() * 1000.;
+    eprintln!("[AHEAD] {id}: slice {ms:.2} ms{}", if done { " (whole)" } else { "" });
+    super::stutter_smoke::record_spans(super::stutter_smoke::RebuildSpans { map: format!("ahead:{id}{}", if done { ":whole" } else { "" }), terrain: ms, total: ms, ..default() });
+    if done {
+        ahead.job = None;
+        ahead.ready.push(tag);
+    }
+}
 /// The trees the last `rebuild` wants. `border_trees` makes the missing ones and lets go of the rest.
 #[derive(Resource, Default)]
 pub(super) struct BorderTrees {
@@ -2950,7 +3170,7 @@ pub(super) fn rebuild(
     rooms: Res<models::RoomArt>,
     (mut clear, mut sun): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>),
     (field, session, residency, mut ring): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, ResMut<RingScenes>),
-    (mut trees, fade): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>),
+    (mut trees, fade, mut ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>),
 ) {
     if !s.dirty {
         return;
@@ -2982,8 +3202,22 @@ pub(super) fn rebuild(
     shift.1 = m.id.clone();
     let wanted: Vec<u64> = maps.iter().map(|(id, _)| map_tag(id)).collect();
     let mut drawn: Vec<u64> = Vec::new();
+    // The terrain `build_ahead` made for maps now coming into view stays (and is not made again below); what it made for a map that
+    // did not come into view, or did not finish, goes, with the rest that is not kept.
+    let ready: Vec<u64> = if crossing { ahead.ready.iter().copied().collect() } else { Vec::new() };
+    let mut adopted: Vec<u64> = Vec::new();
     for (e, piece, mut t) in &mut old {
         match piece {
+            Some(p) if ahead.holds(p.0) => {
+                if crossing && wanted.contains(&p.0) && ready.contains(&p.0) {
+                    t.translation += shift.0;
+                    if !adopted.contains(&p.0) {
+                        adopted.push(p.0);
+                    }
+                } else {
+                    c.entity(e).despawn();
+                }
+            }
             Some(p) if crossing && p.0 != 0 && wanted.contains(&p.0) => {
                 t.translation += shift.0;
                 if !drawn.contains(&p.0) {
@@ -2993,6 +3227,7 @@ pub(super) fn rebuild(
             _ => c.entity(e).despawn(),
         }
     }
+    ahead.clear();
     // SW-3: a map's Let's Go scenes are made once and kept while the map is in the ring around the player (RESIDENT_RING
     // connections out), not thrown away when it leaves the view and made again at the next border: making a scene (the whole
     // model's entities) and throwing one away each cost frames. The ring's maps beyond the view are made a map a frame
@@ -3049,7 +3284,7 @@ pub(super) fn rebuild(
             let own = lg && scenery.own_ground.contains(id.as_str());
             let tint = ground_tint(&s.world, &scenery, id);
             if !lg || overlay {
-                if let (true, Some(g)) = (own, ground) {
+                if let (true, Some(g), false) = (own, ground, adopted.contains(&map_tag(id))) {
                     timed!(sp.terrain, spawn_own_ground(&mut c, &a, &mut meshes, map, g, &tint));
                 }
                 // A room built to FireRed's plan in Let's Go's things (0.9.0 C-1); any other keeps today's look.
@@ -3089,7 +3324,9 @@ pub(super) fn rebuild(
                         .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
                 };
                 if let Some(g) = ground {
+                    if !adopted.contains(&map_tag(id)) {
                     timed!(sp.terrain, spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
+                    }
                     timed!(sp.terrain, spawn_ponds(&mut c, &a, &mut meshes, g));
                 }
                 if let (false, Some(g)) = (overlay, ground) {
