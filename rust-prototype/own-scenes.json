@@ -45,6 +45,8 @@
     {"name": "FLAG_GOT_HELIX_FOSSIL", "number": "0x273", "access": "read"},
     {"name": "ITEM_HELIX_FOSSIL", "number": "357", "access": "constant"},
     {"name": "ITEM_DOME_FOSSIL", "number": "358", "access": "constant"},
+    {"name": "ITEM_MEWTWONITE_X", "number": "414", "access": "constant"},
+    {"name": "ITEM_MEWTWONITE_Y", "number": "415", "access": "constant"},
     {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE", "number": "0x406A", "access": "read"}
   ],
   "people": [
@@ -428,6 +430,30 @@
       "script": "OwnScene_MegaStone_Kangaskhan",
       "built": true,
       "why": "0.17.0 Mega Evolution part 2 (D-256, MEGA-evolution.md MG-12a): gives KANGASKHANITE once, in the safari_east_rest_house stretch, after the Celadon Hideout (the player has the KEY STONE by then). A save past the Hideout meets the person the same way."
+    },
+    {
+      "id": "MEWTWO_STONES",
+      "map": "cerulean_cave_b1f",
+      "at": [
+        5,
+        4
+      ],
+      "facing": "south",
+      "kind": "OBJ_EVENT_GFX_BLUE",
+      "local_id": 227,
+      "when": [
+        {
+          "rule": "mega_evolution",
+          "set": true
+        },
+        {
+          "caught": 150,
+          "set": true
+        }
+      ],
+      "script": "OwnScene_MewtwoStones",
+      "built": true,
+      "why": "0.24.0 MEWTWO and its two stones (Modern only): Let's Go has the rival (Green there, BLUE here) give MEWTWONITE X and Y as a pair in Cerulean Cave after MEWTWO is caught (Bulbapedia, Pokemon: Let's Go, Pikachu! and Let's Go, Eevee! walkthrough, section 17). This game has no versions, so one save gets both. He stands in the B1F's upper room, only while the MEGA EVOLUTION rule is on and MEWTWO is in the POKEDEX as caught; each stone has its own flag so a bag with room for one still gets it."
     }
   ],
   "scripts": [
@@ -790,6 +816,9 @@
     {"label": "OwnScene_MegaStone_Kangaskhan", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEGA_STONE_KANGASKHAN, OwnScene_MegaStone_Kangaskhan_Given", "checkitemspace ITEM_KANGASKHANITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MegaStoneKangaskhan", "giveitem_msg OwnScene_Text_MegaStoneReceivedKangaskhan, ITEM_KANGASKHANITE, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEGA_STONE_KANGASKHAN", "release", "end"]},
     {"label": "OwnScene_MegaStone_Kangaskhan_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
     {"label": "OwnScene_MegaStone_NoRoom", "commands": ["msgbox OwnScene_Text_MegaStoneNoRoom", "release", "end"]},
+    {"label": "OwnScene_MewtwoStones", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEWTWO_STONE_X, OwnScene_MewtwoStones_Y", "checkitemspace ITEM_MEWTWONITE_X, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MewtwoStonesOffer", "giveitem_msg OwnScene_Text_MewtwoStoneReceivedX, ITEM_MEWTWONITE_X, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEWTWO_STONE_X", "goto OwnScene_MewtwoStones_Y"]},
+    {"label": "OwnScene_MewtwoStones_Y", "commands": ["goto_if_set FLAG_GAME_MEWTWO_STONE_Y, OwnScene_MewtwoStones_Given", "checkitemspace ITEM_MEWTWONITE_Y, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "giveitem_msg OwnScene_Text_MewtwoStoneReceivedY, ITEM_MEWTWONITE_Y, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEWTWO_STONE_Y", "msgbox OwnScene_Text_MewtwoStonesAfter", "release", "end"]},
+    {"label": "OwnScene_MewtwoStones_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
     {"label": "OwnScene_MtMoon_Miguel_AfterFossil", "commands": ["goto_if_unset FLAG_SYS_GAME_CLEAR, OwnScene_MtMoon_Miguel_Regenerates", "goto_if_set FLAG_GAME_MIGUEL_SECOND_FOSSIL, OwnScene_MtMoon_Miguel_Regenerates", "goto_if_set FLAG_GOT_HELIX_FOSSIL, OwnScene_MtMoon_Miguel_GiveDome", "goto OwnScene_MtMoon_Miguel_GiveHelix"]},
     {"label": "OwnScene_MtMoon_Miguel_Regenerates", "commands": ["msgbox MtMoon_B2F_Text_LabOnCinnabarRegeneratesFossils", "release", "end"]},
     {"label": "OwnScene_MtMoon_Miguel_GiveDome", "commands": ["checkitemspace ITEM_DOME_FOSSIL, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MtMoon_Miguel_NoRoom", "msgbox OwnScene_Text_MiguelSecondFossil", "setflag FLAG_GAME_MIGUEL_SECOND_FOSSIL", "giveitem_msg OwnScene_Text_ObtainedDomeFossil, ITEM_DOME_FOSSIL, 1, MUS_OBTAIN_KEY_ITEM", "release", "end"]},
@@ -849,6 +878,10 @@
     {"label": "OwnScene_Text_MegaStoneReceivedKangaskhan", "line": "{PLAYER} received KANGASKHANITE."},
     {"label": "OwnScene_Text_MegaStoneGiven", "line": "Keep it with its holder.\\nMEGA EVOLUTION needs the\\nKEY STONE, too."},
     {"label": "OwnScene_Text_MegaStoneNoRoom", "line": "Your BAG is full.\\nCome back when you have room."},
+    {"label": "OwnScene_Text_MewtwoStonesOffer", "line": "BLUE: So you caught MEWTWO.\\nI knew you would.\\pI found two odd stones in this\\ncave. They are yours."},
+    {"label": "OwnScene_Text_MewtwoStoneReceivedX", "line": "{PLAYER} received MEWTWONITE X."},
+    {"label": "OwnScene_Text_MewtwoStoneReceivedY", "line": "{PLAYER} received MEWTWONITE Y."},
+    {"label": "OwnScene_Text_MewtwoStonesAfter", "line": "BLUE: A MEWTWO can MEGA EVOLVE\\nholding either one. Pick well."},
     {"label": "OwnScene_Text_MiguelSecondFossil", "line": "You are the CHAMPION now!\\pI have felt bad about the\\nfossil I took at MT. MOON.\\pYou keep the other one. The\\nlab in CINNABAR can revive it."},
     {"label": "OwnScene_Text_ObtainedDomeFossil", "line": "{PLAYER} obtained the\\nDOME FOSSIL!"},
     {"label": "OwnScene_Text_ObtainedHelixFossil", "line": "{PLAYER} obtained the\\nHELIX FOSSIL!"},

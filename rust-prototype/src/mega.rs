@@ -416,6 +416,34 @@ mod tests {
         assert!(b.mega_offer().is_none() && b.mega.used[0]);
     }
 
+    /// 0.24.0 (MG-9): a MEWTWO holding MEWTWONITE X Mega Evolves into MEGA MEWTWO X (PSYCHIC and FIGHTING, STEADFAST) and holding
+    /// MEWTWONITE Y into MEGA MEWTWO Y (PSYCHIC, INSOMNIA): the numbers of the pinned data for a level 50, perfect-IV, neutral MEWTWO
+    /// (ATTACK, DEFENSE, SPEED: 210, 120, 150 and 170, 90, 160), HP unchanged.
+    #[test]
+    fn mewtwo_holding_each_stone_mega_evolves_into_its_own_form() {
+        let (d, all) = data();
+        for (stone, key, shown, types, stats, ability) in [
+            ("ITEM_MEWTWONITE_X", "mewtwo_mega_x", "MEGA MEWTWO X", [14u8, 1], [210u16, 120, 150], "ABILITY_STEADFAST"),
+            ("ITEM_MEWTWONITE_Y", "mewtwo_mega_y", "MEGA MEWTWO Y", [14, 14], [170, 90, 160], "ABILITY_INSOMNIA"),
+        ] {
+            let mewtwo = mon(&d, all, "Mewtwo", 50, Some(stone), &["MOVE_SCRATCH"]);
+            let hp = mewtwo.stats[0];
+            let mut b = fight(mewtwo, mon(&d, all, "Venusaur", 50, None, &["MOVE_SPLASH"]));
+            assert_eq!(b.mega_offer().map(|f| f.key.as_str()), Some(key), "{stone}");
+            b.mega_choose(true);
+            b.play(&d, 0).unwrap();
+            let m = &b.mons[0];
+            assert_eq!(m.mega.as_deref(), Some(key));
+            assert_eq!((m.types, m.stats[0]), (types, hp), "{key}");
+            assert_eq!([m.stats[1], m.stats[2], m.stats[3]], stats, "{key}");
+            assert_eq!(all.abilities[usize::from(m.ability)], ability, "{key}");
+            assert!(said(&b).iter().any(|l| l == &format!("MEWTWO has Mega Evolved into {shown}!")), "{:?}", said(&b));
+        }
+        // The other stone's form is never reached: Y's stone on a MEWTWO is not X's form and a non-MEWTWO's stone is an ordinary item.
+        assert_eq!(form_for("mewtwo", "ITEM_MEWTWONITE_X").unwrap().key, "mewtwo_mega_x");
+        assert!(form_for("mewtwo", "ITEM_CHARIZARDITE_X").is_none() && form_for("charizard", "ITEM_MEWTWONITE_X").is_none());
+    }
+
     /// MG-4 (Showdown battle-queue.ts: Mega Evolution is order 104, before every move, and the Pokemon's new Speed counts in the
     /// same turn): a BEEDRILL that is slower than a level 50 PIDGEOT moves first in the turn it Mega Evolves, and last in the
     /// same turn without the button.

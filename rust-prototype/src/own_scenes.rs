@@ -115,9 +115,12 @@ pub struct When {
     pub op: Option<String>,
     #[serde(default)]
     pub value: Option<u16>,
-    /// A rule of the game (OPTION's RULES group) the person's presence depends on, with `set`: only "regional_forms" (FV-2).
+    /// A rule of the game (OPTION's RULES group) the person's presence depends on, with `set`: "regional_forms" (FV-2) or "mega_evolution" (0.24.0).
     #[serde(default)]
     pub rule: Option<String>,
+    /// A National POKeDEX number the person's presence depends on being caught (`set` true) or not (`set` false): 0.24.0, MEWTWO's stones.
+    #[serde(default)]
+    pub caught: Option<u16>,
 }
 #[derive(Deserialize)]
 pub struct Script {
@@ -174,6 +177,10 @@ pub enum Cond {
     Var { id: u16, op: Cmp, value: u16 },
     /// The REGIONAL FORMS rule (FV-2) is on or off: the Alolan traders are there only while it is on.
     RegionalForms { on: bool },
+    /// The MEGA EVOLUTION rule is on or off (Modern's value is on): MEWTWO's stones are given only while it is on.
+    MegaEvolution { on: bool },
+    /// A kind is caught in the POKeDEX (by National number) or not.
+    Caught { national: u16, on: bool },
 }
 impl Cond {
     pub fn holds(&self, state: &State) -> bool {
@@ -181,6 +188,8 @@ impl Cond {
             Self::Flag { id, set } => state.events.flag_get(id) == set,
             Self::Var { id, op, value } => state.events.var_get(id).is_ok_and(|v| op.holds(v, value)),
             Self::RegionalForms { on } => state.rules().regional_forms() == on,
+            Self::MegaEvolution { on } => state.rules().mega_evolution() == on,
+            Self::Caught { national, on } => state.pokedex.caught_national(national) == on,
         }
     }
 }
@@ -222,8 +231,10 @@ pub fn conditions(p: &Person) -> Result<Vec<Cond>, String> {
     p.when
         .iter()
         .map(|w| match (&w.flag, &w.var, w.rule.as_deref()) {
+            _ if w.caught.is_some() => Ok(Cond::Caught { national: w.caught.unwrap_or(0), on: w.set.ok_or("A caught condition says `set`")? }),
             (Some(flag), None, None) => Ok(Cond::Flag { id: term16(flag, &[Access::Read, Access::Own], "a condition's flag")?, set: w.set.ok_or("A flag condition says `set`")? }),
             (None, None, Some("regional_forms")) => Ok(Cond::RegionalForms { on: w.set.ok_or("A rule condition says `set`")? }),
+            (None, None, Some("mega_evolution")) => Ok(Cond::MegaEvolution { on: w.set.ok_or("A rule condition says `set`")? }),
             (None, Some(var), None) => Ok(Cond::Var {
                 id: term16(var, &[Access::Read, Access::Own, Access::Scratch], "a condition's variable")?,
                 op: Cmp::of(w.op.as_deref().ok_or("A variable condition says `op`")?)?,
@@ -1095,7 +1106,7 @@ mod tests {
             assert_eq!(u32::from(core.ids[&n.name]), term(&n.name).unwrap().0, "{}", n.name);
             seen += 1;
         }
-        assert_eq!(seen, 13, "the KEY STONE, ten stones and the two fossils");
+        assert_eq!(seen, 15, "the KEY STONE, twelve stones and the two fossils");
     }
 
     fn has(core: &CoreData, state: &State, item: &str) -> bool {
@@ -1186,6 +1197,68 @@ mod tests {
             assert_eq!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).unwrap(), [field.labels["OwnScene_Text_MegaStoneGiven"]], "{kind}: once");
             assert_eq!(state.bag.pockets[0].iter().filter(|s| s.item == core.ids[&item]).map(|s| s.quantity).sum::<u16>(), 1);
         }
+    }
+    // ---- 0.24.0: MEWTWO and its two stones (Modern only) ----
+
+    /// Let's Go's placement (Bulbapedia, Let's Go walkthrough, section 17): the rival gives MEWTWONITE X and Y as a pair in Cerulean Cave
+    /// once MEWTWO is caught; this game has no versions, so one save gets both. Through the real path: under the FireRed preset nobody is
+    /// there (MEGA EVOLUTION is off) even with MEWTWO caught; under Modern nobody is there before MEWTWO is caught; once it is caught he
+    /// gives both stones, the flags are set, and talked to again he only says they are given.
+    #[test]
+    fn the_two_mewtwo_stones_are_modern_only_and_wait_for_the_catch() {
+        let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
+        let mut world = world();
+        let p = person("MEWTWO_STONES");
+        assert_eq!(p.map, "cerulean_cave_b1f");
+        let (x, y) = ("ITEM_MEWTWONITE_X", "ITEM_MEWTWONITE_Y");
+        let mewtwo = core.ids["SPECIES_MEWTWO"];
+        let flags = [term("FLAG_GAME_MEWTWO_STONE_X").unwrap().0 as u16, term("FLAG_GAME_MEWTWO_STONE_Y").unwrap().0 as u16];
+        // The FireRed preset: the rule is off, so he is not there, caught or not.
+        let mut state = game(&core, Rules::firered(), &[], 0, 1);
+        state.pokedex.set_caught(mewtwo, 0).unwrap();
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "FireRed: not there");
+        assert!(!has(&core, &state, x) && !has(&core, &state, y));
+        // Modern, MEWTWO not caught: not there; the gate is the catch, not the fight.
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "Modern, MEWTWO not caught: not there");
+        state.pokedex.set_seen(mewtwo, 0).unwrap();
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "seen is not caught");
+        // Modern, MEWTWO caught: both stones, once.
+        state.pokedex.set_caught(mewtwo, 0).unwrap();
+        let shown = talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).expect("there once MEWTWO is caught");
+        for line in ["OwnScene_Text_MewtwoStonesOffer", "OwnScene_Text_MewtwoStoneReceivedX", "OwnScene_Text_MewtwoStoneReceivedY", "OwnScene_Text_MewtwoStonesAfter"] {
+            assert!(shown.contains(&field.labels[line]), "{line}");
+        }
+        assert!(has(&core, &state, x) && has(&core, &state, y) && flags.iter().all(|f| state.events.flag_get(*f)));
+        for stone in [x, y] {
+            assert!(crate::mega::is_stone(stone));
+            assert_eq!(state.bag.pockets[0].iter().filter(|s| s.item == core.ids[stone]).map(|s| s.quantity).sum::<u16>(), 1, "{stone}");
+        }
+        let again = talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).unwrap();
+        assert_eq!(again, [field.labels["OwnScene_Text_MegaStoneGiven"]], "once");
+        // Each stone is its own flag: one already given, the other is still given and the first is not given twice.
+        let mut half = game(&core, Rules::modern(), &[], 0, 1);
+        half.pokedex.set_caught(mewtwo, 0).unwrap();
+        half.events.flag_set(flags[0]);
+        talk(&field, &core, &actor_data, &mut world, &mut half, &p.map, &p.script).unwrap();
+        assert!(!has(&core, &half, x) && has(&core, &half, y) && flags.iter().all(|f| half.events.flag_get(*f)));
+    }
+    /// The stones are the 15-stone table's own, in the order the two Mega forms need, and the person stands where nothing else is.
+    #[test]
+    fn the_mewtwo_stones_are_the_games_two_and_their_giver_has_a_cell() {
+        let core = CoreData::source();
+        for (name, number) in [("ITEM_MEWTWONITE_X", 414), ("ITEM_MEWTWONITE_Y", 415)] {
+            assert_eq!((term(name).unwrap().0, u32::from(core.ids[name])), (number, number), "{name}");
+            assert_eq!(crate::mega::form_for("mewtwo", name).map(|f| f.stone.as_str()), Some(name));
+        }
+        let conditions = conditions(person("MEWTWO_STONES")).unwrap();
+        assert!(conditions.contains(&Cond::MegaEvolution { on: true }) && conditions.contains(&Cond::Caught { national: 150, on: true }), "{conditions:?}");
+        let w = world();
+        let map = w.map("cerulean_cave_b1f");
+        let at = person("MEWTWO_STONES").at;
+        assert!(map.terrain_walkable(at) && map.terrain_walkable(at.offset(Cell(0, 1))), "a walkable cell and a walkable front cell");
+        assert!(map.warps.iter().any(|x| x.map == "cerulean_cave_1f"), "the B1F is reached from the 1F");
+        assert!(w.map("cerulean").warps.iter().any(|x| x.map == "cerulean_cave_1f"), "Cerulean City's cave door leads in");
     }
     // ---- 0.19.0 stretch 7: the second fossil, the Lab's second revive, BILL's trip ----
 
