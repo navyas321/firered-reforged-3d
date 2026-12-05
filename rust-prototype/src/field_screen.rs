@@ -4068,7 +4068,7 @@ pub(super) fn update(
                             let slot = usize::from(session.state.events.var_get(0x8005)?);
                             let index = usize::from(session.state.events.var_get(0x8008)?);
                             let wanted = session.data.in_game_trades.get(index).map_or(0, |row| row.requested_form);
-                            let species = session.state.party.get(slot).filter(|m| m.form == wanted).map_or(0, |m| m.species);
+                            let species = session.state.party.get(slot).filter(|m| m.form == wanted && !m.is_egg).map_or(0, |m| m.species);
                             session.state.events.var_set(destination.unwrap_or(0x800d), species)?;
                         }
                         // CreateInGameTradePokemon (2522): the trade's Pokemon at the offered one's level (Pokemon::from_in_game_trade).

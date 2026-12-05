@@ -754,6 +754,11 @@ pub(super) fn controls(
 /// moves it knows (and the techniques the player has that are chosen here, field_move.rs), SWITCH, NICKNAME, RIDE or GET OFF when the files let him, CANCEL.
 pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon, ride: super::ride_field::Entry, techniques: &[usize]) -> Vec<Action> {
     let mut list = vec![Action::Summary];
+    // BR-9: an egg's card lists SUMMARY, SWITCH and CANCEL only (party_menu.c SetPartyMonSelectionActions: no field moves, no item, no nickname).
+    if m.is_egg {
+        list.extend([Action::Switch, Action::Cancel]);
+        return list;
+    }
     let own = firered_native_prototype::field_move::listed(data, m);
     // The player's own techniques that need a card to be chosen from (FLY), after the Pokemon's own field moves, each once.
     let extra: Vec<usize> = techniques.iter().copied().filter(|k| !own.contains(k)).collect();

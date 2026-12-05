@@ -465,11 +465,12 @@ pub(super) fn draw(
                 },
                 held: firered_native_prototype::held_items::mark(data, p.held_item),
             };
+            let info = if p.is_egg { super::ui_parts::egg_card(info) } else { info };
             let state = if team.picked == Some(i) {
                 CardState::PickedUp
-            } else if p.hp == 0 && i == team.cursor {
+            } else if p.hp == 0 && !p.is_egg && i == team.cursor {
                 CardState::FaintedSelected
-            } else if p.hp == 0 {
+            } else if p.hp == 0 && !p.is_egg {
                 CardState::Fainted
             } else if i == team.cursor {
                 CardState::Selected
@@ -514,6 +515,16 @@ pub(super) fn draw(
                     |p| {
                         if let Mode::Name(entry) = &team.mode {
                             parts::text_entry(p, &kit, entry, accent, Some(portraits.picture(team.cursor)));
+                            return;
+                        }
+                        // BR-9: an egg's panel is its name and FireRed's two lines (how long it will be, where it came from): no level, HP, moves or item.
+                        if m.is_egg {
+                            p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
+                                parts::big_disc(top, &kit, Some(parts::Portrait::Letter('E')));
+                                top.spawn(kit.text(t::DETAIL_NAME, "EGG", t::INK));
+                            });
+                            p.spawn(kit.text(t::BODY, firered_native_prototype::breeding::hatch_line(data, m.friendship), t::INK));
+                            p.spawn(kit.text(t::BODY_SMALL, firered_native_prototype::breeding::origin_line(data), t::INK_SOFT));
                             return;
                         }
                         p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {

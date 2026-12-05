@@ -689,7 +689,7 @@ pub(super) fn draw(
         .party
         .iter()
         .enumerate()
-        .map(|(i, m)| CardInfo {
+        .map(|(i, m)| (i, m, CardInfo {
             name: super::battle_screen::party_name_of(&session.data, m),
             level: m.level,
             hp: m.hp,
@@ -699,7 +699,8 @@ pub(super) fn draw(
             portrait: Some(portraits.picture(i)),
             tag: None,
             held: firered_native_prototype::held_items::mark(&session.data, m.held_item),
-        })
+        }))
+        .map(|(_, m, info)| if m.is_egg { super::ui_parts::egg_card(info) } else { info })
         .collect();
     let time = play_clock(session.state.play_seconds);
     let money = firered_native_prototype::money(session.state.money);

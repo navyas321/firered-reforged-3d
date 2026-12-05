@@ -500,6 +500,31 @@ pub fn compatibility_line(data: &Data, state: &State) -> String {
     data.text.item_words.get(name).cloned().unwrap_or_default()
 }
 
+/// The cycles an egg has left, as the summary words them (pokemon_summary_screen.c PrintEggState): FireRed's four lines by how many are left.
+pub fn hatch_line(data: &Data, cycles: u8) -> String {
+    let key = match cycles {
+        0..=5 => "gText_PokeSum_EggHatch_AlmostReady",
+        6..=10 => "gText_PokeSum_EggHatch_Soon",
+        11..=40 => "gText_PokeSum_EggHatch_SomeTime",
+        _ => "gText_PokeSum_EggHatch_LongTime",
+    };
+    data.text.item_words.get(key).cloned().unwrap_or_default()
+}
+
+/// How lively the egg looks in the party menu (party_menu.c, the egg's icon bob): 2 with 5 cycles or fewer left, 1 with 10 or fewer, else 0.
+pub fn vigor(cycles: u8) -> u8 {
+    match cycles {
+        0..=5 => 2,
+        6..=10 => 1,
+        _ => 0,
+    }
+}
+
+/// Where the egg came from, as the summary says it (PrintEggMemo: gText_PokeSum_EggOrigin_DayCare for an egg from the Day Care).
+pub fn origin_line(data: &Data) -> String {
+    data.text.item_words.get("gText_PokeSum_EggOrigin_DayCare").cloned().unwrap_or_default()
+}
+
 /// The level menu's window (sDaycareLevelMenuWindowTemplate: tile 12, 1) and what it answers for EXIT and for B (DAYCARE_EXITED_LEVEL_MENU).
 pub const LEVEL_MENU_AT: (u8, u8) = (12, 1);
 pub const DAYCARE_EXITED_LEVEL_MENU: u16 = 2;
@@ -1103,5 +1128,20 @@ mod tests {
             walk_step(&data, &mut state);
         }
         assert_eq!(state.party[0].friendship, 3);
+    }
+
+    /// BR-9: FireRed's four lines by cycles left, and the egg's vigor.
+    #[test]
+    fn the_egg_s_state_is_worded_by_its_cycles() {
+        let data = Data::source();
+        let line = |n: u8| hatch_line(&data, n);
+        assert_eq!(line(0), line(5));
+        assert_eq!(line(6), line(10));
+        assert_eq!(line(11), line(40));
+        assert_eq!(line(41), line(255));
+        let all = [line(5), line(10), line(40), line(41)];
+        assert!(all.iter().all(|l| !l.is_empty()) && all.iter().collect::<std::collections::HashSet<_>>().len() == 4, "{all:?}");
+        assert_eq!([vigor(0), vigor(5), vigor(6), vigor(10), vigor(11), vigor(255)], [2, 2, 1, 1, 0, 0]);
+        assert!(!origin_line(&data).is_empty());
     }
 }
