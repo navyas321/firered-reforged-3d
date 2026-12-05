@@ -1,0 +1,989 @@
+{
+  "_about": "The play test's route (0.18.0 piece 1): the 38 legs of the whole story in FireRed's order, read by the runner (tools/playtest.ps1), the watcher (src/story_watch.rs) and the state-maker (src/state_maker.rs) through src/story_route.rs, which checks this file against the chain of the story smoke's beats and the decomp's own flag, variable, item and trainer names in one test. A leg: its id, the leg it starts from (`start`), the beat its start state was left after (`after`, the start leg's `end`), the beat it ends at (`end`), whether the chain holds that beat yet (`written`; the Sevii Islands and the post game are pieces 6 to 8's, until then `end` is the design's own words), the proofs read from the game's state when the end beat is reached (FireRed's own flags and variables: `flag` set or clear, `any` of flags, `var` equal to `value` or at least `min`, `map` the player stands on), and `makes`: what its play would have given (flags, variables, items, the map the player stands on, the lead's level by the smoke's own G-2 rule: `leader` the trainer's highest Pokemon, or `level`; also, as the state-maker reads them, the trainers beaten, the item balls taken, the people removed, the maps stood on, a party, money and the Center healed at), which a made state applies when a bug blocks the leg. A made state's recipe is a seed. Numbers are FireRed's (flags.h, vars.h).",
+  "legs": [
+    {
+      "id": "K01",
+      "title": "NEW GAME to Oak's POKeDEX",
+      "start": "NEW GAME",
+      "after": null,
+      "end": "Oak's POKéDEX",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_SYS_POKEDEX_GET", "number": "0x829"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB", "number": "0x4055", "value": 6}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_SYS_POKEDEX_GET", "number": "0x829"}
+        ],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB", "number": "0x4055", "value": 6}
+        ],
+        "items": [
+          {"item": "ITEM_POKE_BALL", "quantity": 5}
+        ],
+        "place": {"map": "lab"},
+        "team": {"level": 5}
+      }
+    },
+    {
+      "id": "K02",
+      "title": "BROCK's BOULDERBADGE",
+      "start": "K01",
+      "after": "Oak's POKéDEX",
+      "end": "Brock's BOULDERBADGE",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_BADGE01_GET", "number": "0x820"},
+        {"kind": "flag", "name": "FLAG_DEFEATED_BROCK", "number": "0x4B0"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_BADGE01_GET", "number": "0x820"},
+          {"name": "FLAG_DEFEATED_BROCK", "number": "0x4B0"}
+        ],
+        "vars": [],
+        "items": [
+          {"item": "ITEM_TM39", "quantity": 1}
+        ],
+        "place": {"map": "pewter_gym"},
+        "team": {"leader": "TRAINER_LEADER_BROCK"},
+        "trainers": ["TRAINER_LEADER_BROCK"]
+      }
+    },
+    {
+      "id": "K03",
+      "title": "Mt. Moon, a fossil, Cerulean City",
+      "start": "K02",
+      "after": "Brock's BOULDERBADGE",
+      "end": "Cerulean City",
+      "written": true,
+      "proofs": [
+        {
+          "kind": "any",
+          "flags": [
+            {"name": "FLAG_GOT_DOME_FOSSIL", "number": "0x272"},
+            {"name": "FLAG_GOT_HELIX_FOSSIL", "number": "0x273"}
+          ]
+        }
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_GOT_DOME_FOSSIL", "number": "0x272"}
+        ],
+        "vars": [],
+        "items": [
+          {"item": "ITEM_DOME_FOSSIL", "quantity": 1}
+        ],
+        "place": {"map": "cerulean"}
+      }
+    },
+    {
+      "id": "K04",
+      "title": "MISTY's CASCADEBADGE",
+      "start": "K03",
+      "after": "Cerulean City",
+      "end": "MISTY's CASCADEBADGE",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_BADGE02_GET", "number": "0x821"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_BADGE02_GET", "number": "0x821"}
+        ],
+        "vars": [],
+        "items": [
+          {"item": "ITEM_TM03", "quantity": 1}
+        ],
+        "place": {"map": "cerulean_gym"},
+        "team": {"leader": "TRAINER_LEADER_MISTY"},
+        "trainers": ["TRAINER_LEADER_MISTY"]
+      }
+    },
+    {
+      "id": "K05",
+      "title": "BILL, the S.S. TICKET, Routes 5 and 6, Vermilion City",
+      "start": "K04",
+      "after": "MISTY's CASCADEBADGE",
+      "end": "Vermilion City",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_GOT_SS_TICKET", "number": "0x234"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_GOT_SS_TICKET", "number": "0x234"}
+        ],
+        "vars": [],
+        "items": [
+          {"item": "ITEM_SS_TICKET", "quantity": 1},
+          {"item": "ITEM_TM28", "quantity": 1}
+        ],
+        "place": {"map": "vermilion"},
+        "team": {"leader": "TRAINER_RIVAL_CERULEAN_CHARMANDER"},
+        "trainers": ["TRAINER_RIVAL_CERULEAN_CHARMANDER"]
+      }
+    },
+    {
+      "id": "K06",
+      "title": "LT. SURGE's THUNDERBADGE and TM34 (the ship, HM01, CUT)",
+      "start": "K05",
+      "after": "Vermilion City",
+      "end": "LT. SURGE's THUNDERBADGE and TM34",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_GOT_HM01", "number": "0x237"},
+        {"kind": "flag", "name": "FLAG_BADGE03_GET", "number": "0x822"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_GOT_HM01", "number": "0x237"},
+          {"name": "FLAG_BADGE03_GET", "number": "0x822"}
+        ],
+        "vars": [],
+        "items": [
+          {"item": "ITEM_HM01", "quantity": 1},
+          {"item": "ITEM_TM34", "quantity": 1}
+        ],
+        "place": {"map": "vermilion_gym"},
+        "team": {"leader": "TRAINER_LEADER_LT_SURGE"},
+        "trainers": ["TRAINER_LEADER_LT_SURGE"]
+      }
+    },
+    {
+      "id": "K07",
+      "title": "Healed at Celadon's Center (Route 9, Rock Tunnel, Lavender)",
+      "start": "K06",
+      "after": "LT. SURGE's THUNDERBADGE and TM34",
+      "end": "Healed at Celadon's Center",
+      "written": true,
+      "proofs": [
+        {"kind": "map", "map": "celadon_center"}
+      ],
+      "makes": {
+        "flags": [],
+        "vars": [],
+        "items": [],
+        "place": {"map": "celadon_center"}
+      }
+    },
+    {
+      "id": "K08",
+      "title": "GIOVANNI's SILPH SCOPE (the hideout, the LIFT KEY)",
+      "start": "K07",
+      "after": "Healed at Celadon's Center",
+      "end": "GIOVANNI's SILPH SCOPE",
+      "written": true,
+      "proofs": [
+        {
+          "kind": "flag",
+          "name": "FLAG_HIDE_CELADON_ROCKETS",
+          "number": "0x05F",
+          "note": "RocketHideout_B4F/scripts.inc 33: GIOVANNI's defeat hides the Rockets of Celadon"
+        },
+        {
+          "kind": "flag",
+          "name": "FLAG_HIDE_SILPH_SCOPE",
+          "number": "0x037",
+          "note": "GIOVANNI's defeat clears it (scripts.inc 32) and taking the scope sets it again (`removeobject`, line 38): set at the end beat, the scope in the bag"
+        }
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_HIDE_CELADON_ROCKETS", "number": "0x05F"},
+          {"name": "FLAG_HIDE_SILPH_SCOPE", "number": "0x037"}
+        ],
+        "vars": [],
+        "items": [
+          {"item": "ITEM_SILPH_SCOPE", "quantity": 1},
+          {"item": "ITEM_LIFT_KEY", "quantity": 1}
+        ],
+        "place": {"map": "rocket_hideout_b4f"},
+        "team": {"leader": "TRAINER_BOSS_GIOVANNI"},
+        "trainers": ["TRAINER_BOSS_GIOVANNI"]
+      }
+    },
+    {
+      "id": "K09",
+      "title": "ERIKA's RAINBOWBADGE and TM19",
+      "start": "K08",
+      "after": "GIOVANNI's SILPH SCOPE",
+      "end": "ERIKA's RAINBOWBADGE and TM19",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_BADGE04_GET", "number": "0x823"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_BADGE04_GET", "number": "0x823"}
+        ],
+        "vars": [],
+        "items": [
+          {"item": "ITEM_TM19", "quantity": 1}
+        ],
+        "place": {"map": "celadon_gym"},
+        "team": {"leader": "TRAINER_LEADER_ERIKA"},
+        "trainers": ["TRAINER_LEADER_ERIKA"]
+      }
+    },
+    {
+      "id": "K10",
+      "title": "MR. FUJI's POKe FLUTE (the Tower, the GHOST)",
+      "start": "K09",
+      "after": "ERIKA's RAINBOWBADGE and TM19",
+      "end": "MR. FUJI's POKe FLUTE",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_RESCUED_MR_FUJI", "number": "0x23C"},
+        {"kind": "flag", "name": "FLAG_GOT_POKE_FLUTE", "number": "0x23D"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_RESCUED_MR_FUJI", "number": "0x23C"},
+          {"name": "FLAG_GOT_POKE_FLUTE", "number": "0x23D"}
+        ],
+        "vars": [],
+        "items": [
+          {"item": "ITEM_POKE_FLUTE", "quantity": 1}
+        ],
+        "place": {"map": "lavender_volunteer_house"},
+        "team": {"leader": "TRAINER_RIVAL_POKEMON_TOWER_CHARMANDER"},
+        "trainers": ["TRAINER_RIVAL_POKEMON_TOWER_CHARMANDER"]
+      }
+    },
+    {
+      "id": "K11",
+      "title": "KOGA's SOULBADGE and TM06 (both SNORLAX, Routes 12 to 15)",
+      "start": "K10",
+      "after": "MR. FUJI's POKe FLUTE",
+      "end": "KOGA's SOULBADGE and TM06",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_BADGE05_GET", "number": "0x824"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_BADGE05_GET", "number": "0x824"},
+          {"name": "FLAG_HIDE_ROUTE_12_SNORLAX", "number": "0x054"},
+          {"name": "FLAG_HIDE_ROUTE_16_SNORLAX", "number": "0x080"}
+        ],
+        "vars": [],
+        "items": [
+          {"item": "ITEM_TM06", "quantity": 1}
+        ],
+        "place": {"map": "fuchsia_gym"},
+        "team": {"leader": "TRAINER_LEADER_KOGA"},
+        "trainers": ["TRAINER_LEADER_KOGA"]
+      }
+    },
+    {
+      "id": "K12",
+      "title": "The warden's HM04 (the Safari Zone, GOLD TEETH, HM03)",
+      "start": "K11",
+      "after": "KOGA's SOULBADGE and TM06",
+      "end": "The warden's HM04 (STRENGTH) for the GOLD TEETH",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_GOT_HM03", "number": "0x239"},
+        {"kind": "flag", "name": "FLAG_GOT_HM04", "number": "0x23A"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_GOT_HM03", "number": "0x239"},
+          {"name": "FLAG_GOT_HM04", "number": "0x23A"}
+        ],
+        "vars": [],
+        "items": [
+          {"item": "ITEM_HM03", "quantity": 1},
+          {"item": "ITEM_HM04", "quantity": 1}
+        ],
+        "place": {"map": "safari_wardens_house"}
+      }
+    },
+    {
+      "id": "K13",
+      "title": "MR. PSYCHIC's TM29 (the TEA, Saffron, the Fighting Dojo)",
+      "start": "K12",
+      "after": "The warden's HM04 (STRENGTH) for the GOLD TEETH",
+      "end": "MR. PSYCHIC's TM29",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_GOT_TEA", "number": "0x2A6"},
+        {"kind": "flag", "name": "FLAG_GOT_TM29_FROM_MR_PSYCHIC", "number": "0x245"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_GOT_TEA", "number": "0x2A6"},
+          {"name": "FLAG_GOT_TM29_FROM_MR_PSYCHIC", "number": "0x245"}
+        ],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_ROUTE5_ROUTE6_ROUTE7_ROUTE8_GATES", "number": "0x4062", "value": 1}
+        ],
+        "items": [
+          {"item": "ITEM_TM29", "quantity": 1}
+        ],
+        "place": {"map": "saffron_mr_psychic"}
+      }
+    },
+    {
+      "id": "K14",
+      "title": "The president's MASTER BALL (Silph Co., CARD KEY, LAPRAS)",
+      "start": "K13",
+      "after": "MR. PSYCHIC's TM29",
+      "end": "The president's MASTER BALL",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_GOT_LAPRAS_FROM_SILPH", "number": "0x246"},
+        {"kind": "flag", "name": "FLAG_GOT_MASTER_BALL_FROM_SILPH", "number": "0x250"},
+        {"kind": "flag", "name": "FLAG_HIDE_SAFFRON_ROCKETS", "number": "0x03E"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_GOT_LAPRAS_FROM_SILPH", "number": "0x246"},
+          {"name": "FLAG_GOT_MASTER_BALL_FROM_SILPH", "number": "0x250"},
+          {"name": "FLAG_HIDE_SAFFRON_ROCKETS", "number": "0x03E"},
+          {"name": "FLAG_HIDE_SAFFRON_CIVILIANS", "number": "0x03F", "state": "clear"}
+        ],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_SILPH_CO_11F", "number": "0x4060", "value": 1}
+        ],
+        "items": [
+          {"item": "ITEM_CARD_KEY", "quantity": 1},
+          {"item": "ITEM_MASTER_BALL", "quantity": 1}
+        ],
+        "place": {"map": "silph_co_11f"}
+      }
+    },
+    {
+      "id": "K15",
+      "title": "ZAPDOS at level 50 (SABRINA's MARSHBADGE before it)",
+      "start": "K14",
+      "after": "The president's MASTER BALL",
+      "end": "ZAPDOS at level 50",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_BADGE06_GET", "number": "0x825"},
+        {"kind": "flag", "name": "FLAG_FOUGHT_ZAPDOS", "number": "0x2BF"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_BADGE06_GET", "number": "0x825"},
+          {"name": "FLAG_FOUGHT_ZAPDOS", "number": "0x2BF"},
+          {"name": "FLAG_DEFEATED_SABRINA", "number": "0x4B5"},
+          {"name": "FLAG_GOT_TM04_FROM_SABRINA", "number": "0x29A"}
+        ],
+        "vars": [],
+        "items": [
+          {"item": "ITEM_TM04", "quantity": 1}
+        ],
+        "place": {"map": "power_plant"},
+        "team": {"level": 50}
+      }
+    },
+    {
+      "id": "K16",
+      "title": "Out to Cinnabar Island with the SECRET KEY (Seafoam, the Mansion)",
+      "start": "K15",
+      "after": "ZAPDOS at level 50",
+      "end": "Out to Cinnabar Island with the SECRET KEY",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_HIDE_POKEMON_MANSION_B1F_SECRET_KEY", "number": "0x1A8"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_HIDE_POKEMON_MANSION_B1F_SECRET_KEY", "number": "0x1A8"}
+        ],
+        "vars": [],
+        "items": [
+          {"item": "ITEM_SECRET_KEY", "quantity": 1}
+        ],
+        "place": {"map": "cinnabar_island"},
+        "team": {"level": 50}
+      }
+    },
+    {
+      "id": "K17",
+      "title": "BILL's offer on Cinnabar Island (BLAINE's VOLCANOBADGE before it)",
+      "start": "K16",
+      "after": "Out to Cinnabar Island with the SECRET KEY",
+      "end": "BILL's offer on Cinnabar Island: declined, he waits at the Center",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_BADGE07_GET", "number": "0x826"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_CINNABAR_ISLAND",
+          "number": "0x4071",
+          "min": 1,
+          "note": "FireRed sets 1 when BLAINE is beaten (CinnabarIsland_Gym/scripts.inc 61) and 2 once the offer is declined (CinnabarIsland/scripts.inc 141)"
+        }
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_BADGE07_GET", "number": "0x826"},
+          {"name": "FLAG_DEFEATED_BLAINE", "number": "0x4B6"},
+          {"name": "FLAG_GOT_TM38_FROM_BLAINE", "number": "0x24E"},
+          {"name": "FLAG_HIDE_CINNABAR_POKECENTER_BILL", "number": "0x0A2", "state": "clear"}
+        ],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND", "number": "0x4071", "value": 2}
+        ],
+        "items": [
+          {"item": "ITEM_TM38", "quantity": 1}
+        ],
+        "place": {"map": "cinnabar_island"},
+        "team": {"level": 50}
+      }
+    },
+    {
+      "id": "S01",
+      "title": "One Island with the TRI-PASS; the METEORITE carried to Two Island",
+      "start": "K17",
+      "after": "BILL's offer on Cinnabar Island: declined, he waits at the Center",
+      "end": "One Island with the TRI-PASS; the METEORITE carried to Two Island",
+      "written": false,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_SYS_SEVII_MAP_123", "number": "0x845"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+          "number": "0x4076",
+          "min": 1,
+          "note": "FireRed sets 1 when BILL gives the METEORITE (OneIsland_PokemonCenter_1F/scripts.inc 117); handing it over at Two Island (2) waits for the game corner scene, after LOSTELLE (S02)"
+        }
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_SYS_SEVII_MAP_123", "number": "0x845"}
+        ],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 1}
+        ],
+        "items": [
+          {"item": "ITEM_TRI_PASS", "quantity": 1},
+          {"item": "ITEM_METEORITE", "quantity": 1}
+        ],
+        "place": {"map": "two_island_game_corner"}
+      }
+    },
+    {
+      "id": "S02",
+      "title": "LOSTELLE brought home (Three Island's bikers, the Berry Forest's HYPNO)",
+      "start": "S01",
+      "after": "One Island with the TRI-PASS; the METEORITE carried to Two Island",
+      "end": "LOSTELLE brought home (Three Island's bikers, the Berry Forest's HYPNO)",
+      "written": false,
+      "proofs": [
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_THREE_ISLAND",
+          "number": "0x407B",
+          "min": 4,
+          "note": "FireRed sets 4 once the bikers are beaten (ThreeIsland/scripts.inc 260)"
+        },
+        {"kind": "flag", "name": "FLAG_RESCUED_LOSTELLE", "number": "0x2A3"},
+        {"kind": "flag", "name": "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER", "number": "0x2FB"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_RESCUED_LOSTELLE", "number": "0x2A3"},
+          {"name": "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER", "number": "0x2FB"}
+        ],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_THREE_ISLAND", "number": "0x407B", "value": 4},
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 2}
+        ],
+        "items": [
+          {"item": "ITEM_MOON_STONE", "quantity": 1}
+        ],
+        "place": {"map": "two_island_game_corner"}
+      }
+    },
+    {
+      "id": "S03",
+      "title": "Back on Cinnabar Island (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
+      "start": "S02",
+      "after": "LOSTELLE brought home (Three Island's bikers, the Berry Forest's HYPNO)",
+      "end": "Back on Cinnabar Island (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
+      "written": false,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_FOUGHT_MOLTRES", "number": "0x2BD"},
+        {"kind": "flag", "name": "FLAG_GOT_HM06", "number": "0x2EF"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_CINNABAR_ISLAND",
+          "number": "0x4071",
+          "value": 4,
+          "note": "BILL brings the player back to Cinnabar (OneIsland_PokemonCenter_1F/scripts.inc 482 sets 3) and the scene there sets 4 (CinnabarIsland/scripts.inc 73); Vermilion is offered only from 4 on (seagallop.inc 4)"
+        }
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_FOUGHT_MOLTRES", "number": "0x2BD"},
+          {"name": "FLAG_GOT_HM06", "number": "0x2EF"}
+        ],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND", "number": "0x4071", "value": 4}
+        ],
+        "items": [
+          {"item": "ITEM_HM06", "quantity": 1}
+        ],
+        "place": {"map": "cinnabar_island"}
+      }
+    },
+    {
+      "id": "K18",
+      "title": "GIOVANNI's EARTHBADGE and TM26",
+      "start": "S03",
+      "after": "Back on Cinnabar Island (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
+      "end": "GIOVANNI's EARTHBADGE and TM26 (his KANGASKHAN Mega Evolves)",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_BADGE08_GET", "number": "0x827"},
+        {"kind": "flag", "name": "FLAG_GOT_TM26_FROM_GIOVANNI", "number": "0x298"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_BADGE08_GET", "number": "0x827"},
+          {"name": "FLAG_GOT_TM26_FROM_GIOVANNI", "number": "0x298"},
+          {"name": "FLAG_DEFEATED_LEADER_GIOVANNI", "number": "0x4B7"},
+          {"name": "FLAG_HIDE_MISC_KANTO_ROCKETS", "number": "0x0AD"}
+        ],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_ROUTE22", "number": "0x4054", "value": 3}
+        ],
+        "items": [
+          {"item": "ITEM_TM26", "quantity": 1}
+        ],
+        "place": {"map": "viridian_gym"},
+        "team": {"leader": "TRAINER_LEADER_GIOVANNI"},
+        "trainers": ["TRAINER_LEADER_GIOVANNI"]
+      }
+    },
+    {
+      "id": "K19",
+      "title": "The Indigo Plateau's Center (Route 22's rival again, Route 23, Victory Road)",
+      "start": "K18",
+      "after": "GIOVANNI's EARTHBADGE and TM26 (his KANGASKHAN Mega Evolves)",
+      "end": "The Indigo Plateau's Center",
+      "written": true,
+      "proofs": [
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_ROUTE23",
+          "number": "0x405F",
+          "value": 8,
+          "note": "FireRed copies each guard's number into the variable (route23.inc 99-111); the last of the seven guards is the EARTHBADGE's, number 8"
+        },
+        {"kind": "map", "map": "indigo_center"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_ROUTE22",
+          "number": "0x4054",
+          "value": 4,
+          "note": "the rival leaves Route 22 (Route22/scripts.inc 195); the four Victory Road variables are set back to 0 each time Route 23 is entered (Route23/scripts.inc 5-11), so they are not read here"
+        }
+      ],
+      "makes": {
+        "flags": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_ROUTE23", "number": "0x405F", "value": 8},
+          {"name": "VAR_MAP_SCENE_ROUTE22", "number": "0x4054", "value": 4}
+        ],
+        "items": [],
+        "place": {"map": "indigo_center"},
+        "team": {"level": 50}
+      }
+    },
+    {
+      "id": "K20",
+      "title": "The Elite Four, the Champion, the Hall of Fame, home after the credits",
+      "start": "K19",
+      "after": "The Indigo Plateau's Center",
+      "end": "Home in Pallet Town after the credits",
+      "written": true,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_SYS_GAME_CLEAR", "number": "0x82C"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_POKEMON_LEAGUE",
+          "number": "0x4068",
+          "value": 0,
+          "note": "the Hall of Fame's script resets the Elite Four: the five FLAG_DEFEATED_* are clear again and this is 0 (hall_of_fame.inc 24-36)"
+        },
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_PALLET_TOWN_OAK",
+          "number": "0x4050",
+          "value": 2,
+          "note": "the National POKeDEX scene waits (hall_of_fame.inc 11)"
+        }
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_SYS_GAME_CLEAR", "number": "0x82C"}
+        ],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_POKEMON_LEAGUE", "number": "0x4068", "value": 0},
+          {"name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 2}
+        ],
+        "items": [],
+        "place": {"map": "pallet"},
+        "team": {"level": 60}
+      }
+    },
+    {
+      "id": "P01",
+      "title": "OAK's National POKeDEX",
+      "start": "K20",
+      "after": "Home in Pallet Town after the credits",
+      "end": "OAK's National POKeDEX",
+      "written": false,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_SYS_NATIONAL_DEX", "number": "0x840"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_SYS_NATIONAL_DEX", "number": "0x840"}
+        ],
+        "vars": [],
+        "items": [],
+        "place": {"map": "lab"}
+      }
+    },
+    {
+      "id": "P02",
+      "title": "The RAINBOW PASS (the Rockets on Mt. Ember, the Ruby Path, the RUBY to CELIO)",
+      "start": "P01",
+      "after": "OAK's National POKeDEX",
+      "end": "The RAINBOW PASS (the Rockets on Mt. Ember, the Ruby Path, the RUBY to CELIO)",
+      "written": false,
+      "proofs": [
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_MT_EMBER_EXTERIOR",
+          "number": "0x407F",
+          "min": 2,
+          "note": "FireRed sets 2 at the password scene (MtEmber_Exterior/scripts.inc 106)"
+        },
+        {"kind": "flag", "name": "FLAG_GOT_RUBY", "number": "0x2DD"},
+        {"kind": "flag", "name": "FLAG_SYS_SEVII_MAP_4567", "number": "0x846"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_GOT_RUBY", "number": "0x2DD"},
+          {"name": "FLAG_SYS_SEVII_MAP_4567", "number": "0x846"}
+        ],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_MT_EMBER_EXTERIOR", "number": "0x407F", "value": 2}
+        ],
+        "items": [
+          {"item": "ITEM_RAINBOW_PASS", "quantity": 1}
+        ],
+        "place": {"map": "one_island_center"}
+      }
+    },
+    {
+      "id": "P03",
+      "title": "LORELEI and the Rockets in the Icefall Cave (Four Island, HM07)",
+      "start": "P02",
+      "after": "The RAINBOW PASS (the Rockets on Mt. Ember, the Ruby Path, the RUBY to CELIO)",
+      "end": "LORELEI and the Rockets in the Icefall Cave (Four Island, HM07)",
+      "written": false,
+      "proofs": [
+        {"kind": "var", "name": "VAR_MAP_SCENE_ICEFALL_CAVE_BACK", "number": "0x4080", "value": 1}
+      ],
+      "makes": {
+        "flags": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_ICEFALL_CAVE_BACK", "number": "0x4080", "value": 1}
+        ],
+        "items": [
+          {"item": "ITEM_HM07", "quantity": 1}
+        ],
+        "place": {"map": "icefall_cave_back"}
+      }
+    },
+    {
+      "id": "P04",
+      "title": "The SAPPHIRE snatched in the Dotted Hole (Six Island, Ruin Valley's CUT)",
+      "start": "P03",
+      "after": "LORELEI and the Rockets in the Icefall Cave (Four Island, HM07)",
+      "end": "The SAPPHIRE snatched in the Dotted Hole (Six Island, Ruin Valley's CUT)",
+      "written": false,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE", "number": "0x2E3"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE", "number": "0x2E3"}
+        ],
+        "vars": [],
+        "items": [],
+        "place": {"map": "ruin_valley"}
+      }
+    },
+    {
+      "id": "P05",
+      "title": "The SAPPHIRE recovered (Five Island, the Rocket Warehouse)",
+      "start": "P04",
+      "after": "The SAPPHIRE snatched in the Dotted Hole (Six Island, Ruin Valley's CUT)",
+      "end": "The SAPPHIRE recovered (Five Island, the Rocket Warehouse)",
+      "written": false,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_UNLOCKED_ROCKET_WAREHOUSE", "number": "0x2D6"},
+        {"kind": "flag", "name": "FLAG_DEFEATED_ROCKETS_IN_WAREHOUSE", "number": "0x2D5"},
+        {"kind": "flag", "name": "FLAG_RECOVERED_SAPPHIRE", "number": "0x2DC"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_UNLOCKED_ROCKET_WAREHOUSE", "number": "0x2D6"},
+          {"name": "FLAG_DEFEATED_ROCKETS_IN_WAREHOUSE", "number": "0x2D5"},
+          {"name": "FLAG_RECOVERED_SAPPHIRE", "number": "0x2DC"}
+        ],
+        "vars": [],
+        "items": [
+          {"item": "ITEM_SAPPHIRE", "quantity": 1}
+        ],
+        "place": {"map": "rocket_warehouse"}
+      }
+    },
+    {
+      "id": "P06",
+      "title": "The egg from the Water Labyrinth's man (the Lost Cave's girl and Resort Gorgeous before it)",
+      "start": "P05",
+      "after": "The SAPPHIRE recovered (Five Island, the Rocket Warehouse)",
+      "end": "The egg from the Water Labyrinth's man (the Lost Cave's girl and Resort Gorgeous before it)",
+      "written": false,
+      "proofs": [
+        {"kind": "var", "name": "VAR_MAP_SCENE_FIVE_ISLAND_LOST_CAVE_ROOM10", "number": "0x4083", "value": 1},
+        {"kind": "flag", "name": "FLAG_GOT_TOGEPI_EGG", "number": "0x2DA"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_GOT_TOGEPI_EGG", "number": "0x2DA"}
+        ],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_FIVE_ISLAND_LOST_CAVE_ROOM10", "number": "0x4083", "value": 1}
+        ],
+        "items": [],
+        "place": {"map": "water_labyrinth"}
+      }
+    },
+    {
+      "id": "P07",
+      "title": "The Tanoby Ruins woken (Seven Island, Sevault Canyon, the Tanoby Key)",
+      "start": "P06",
+      "after": "The egg from the Water Labyrinth's man (the Lost Cave's girl and Resort Gorgeous before it)",
+      "end": "The Tanoby Ruins woken (Seven Island, Sevault Canyon, the Tanoby Key)",
+      "written": false,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_SYS_UNLOCKED_TANOBY_RUINS", "number": "0x849"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_SYS_UNLOCKED_TANOBY_RUINS", "number": "0x849"}
+        ],
+        "vars": [],
+        "items": [],
+        "place": {"map": "tanoby_ruins"}
+      }
+    },
+    {
+      "id": "P08",
+      "title": "The SAPPHIRE handed to CELIO",
+      "start": "P07",
+      "after": "The Tanoby Ruins woken (Seven Island, Sevault Canyon, the Tanoby Key)",
+      "end": "The SAPPHIRE handed to CELIO",
+      "written": false,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_SYS_CAN_LINK_WITH_RS", "number": "0x844"},
+        {"kind": "flag", "name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_SYS_CAN_LINK_WITH_RS", "number": "0x844"},
+          {"name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"}
+        ],
+        "vars": [],
+        "items": [],
+        "place": {"map": "one_island_center"}
+      }
+    },
+    {
+      "id": "P09",
+      "title": "MEWTWO fought (Cerulean Cave's three floors)",
+      "start": "P08",
+      "after": "The SAPPHIRE handed to CELIO",
+      "end": "MEWTWO fought (Cerulean Cave's three floors)",
+      "written": false,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_FOUGHT_MEWTWO", "number": "0x2BC"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_FOUGHT_MEWTWO", "number": "0x2BC"}
+        ],
+        "vars": [],
+        "items": [],
+        "place": {"map": "cerulean_cave_b1f"}
+      }
+    },
+    {
+      "id": "P10",
+      "title": "The Hall of Fame again (the League's second teams)",
+      "start": "P09",
+      "after": "MEWTWO fought (Cerulean Cave's three floors)",
+      "end": "The Hall of Fame again (the League's second teams)",
+      "written": false,
+      "proofs": [
+        {
+          "kind": "flag",
+          "name": "FLAG_SYS_GAME_CLEAR",
+          "number": "0x82C",
+          "note": "the same proof as K20's cannot tell a second clear from the first: piece 8 reads the Hall of Fame's record count"
+        },
+        {"kind": "var", "name": "VAR_MAP_SCENE_POKEMON_LEAGUE", "number": "0x4068", "value": 0},
+        {"kind": "var", "name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 2}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_SYS_GAME_CLEAR", "number": "0x82C"}
+        ],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_POKEMON_LEAGUE", "number": "0x4068", "value": 0},
+          {"name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 2}
+        ],
+        "items": [],
+        "place": {"map": "hall_of_fame"}
+      }
+    },
+    {
+      "id": "P11",
+      "title": "The Trainer Tower's roof, one mode",
+      "start": "P10",
+      "after": "The Hall of Fame again (the League's second teams)",
+      "end": "The Trainer Tower's roof, one mode",
+      "written": false,
+      "proofs": [
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_TRAINER_TOWER",
+          "number": "0x4082",
+          "value": 1,
+          "note": "FireRed sets 1 when a challenge begins and 0 when it ends (TrainerTower_Lobby/scripts.inc 184, 91): piece 8 settles which end the roof is read at"
+        }
+      ],
+      "makes": {
+        "flags": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_TRAINER_TOWER", "number": "0x4082", "value": 1}
+        ],
+        "items": [],
+        "place": {"map": "trainer_tower_roof"}
+      }
+    },
+    {
+      "id": "P12",
+      "title": "ARTICUNO fought in the Seafoam Islands",
+      "start": "P11",
+      "after": "The Trainer Tower's roof, one mode",
+      "end": "ARTICUNO fought in the Seafoam Islands",
+      "written": false,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_FOUGHT_ARTICUNO", "number": "0x2BE"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_FOUGHT_ARTICUNO", "number": "0x2BE"}
+        ],
+        "vars": [],
+        "items": [],
+        "place": {"map": "seafoam_islands_b4f"}
+      }
+    },
+    {
+      "id": "P13",
+      "title": "Navel Rock and Birth Island (the tickets as the game gives them: check first)",
+      "start": "P12",
+      "after": "ARTICUNO fought in the Seafoam Islands",
+      "end": "Navel Rock and Birth Island (the tickets as the game gives them: check first)",
+      "written": false,
+      "proofs": [
+        {"kind": "flag", "name": "FLAG_FOUGHT_LUGIA", "number": "0x2F2"},
+        {"kind": "flag", "name": "FLAG_FOUGHT_HO_OH", "number": "0x2F3"},
+        {"kind": "flag", "name": "FLAG_FOUGHT_DEOXYS", "number": "0x2E4"}
+      ],
+      "makes": {
+        "flags": [
+          {"name": "FLAG_FOUGHT_LUGIA", "number": "0x2F2"},
+          {"name": "FLAG_FOUGHT_HO_OH", "number": "0x2F3"},
+          {"name": "FLAG_FOUGHT_DEOXYS", "number": "0x2E4"}
+        ],
+        "vars": [],
+        "items": [],
+        "place": {"map": "birth_island_exterior"}
+      }
+    },
+    {
+      "id": "P14",
+      "title": "One Master Trainer beaten (the game's own, master_trainers.rs)",
+      "start": "P13",
+      "after": "Navel Rock and Birth Island (the tickets as the game gives them: check first)",
+      "end": "One Master Trainer beaten (the game's own, master_trainers.rs)",
+      "written": false,
+      "proofs": [],
+      "makes": {"flags": [], "vars": [], "items": []}
+    },
+    {
+      "id": "P15",
+      "title": "MELTAN met (PR #458)",
+      "start": "P14",
+      "after": "One Master Trainer beaten (the game's own, master_trainers.rs)",
+      "end": "MELTAN met (PR #458)",
+      "written": false,
+      "proofs": [],
+      "makes": {"flags": [], "vars": [], "items": []}
+    }
+  ],
+  "seeds": [
+    {
+      "id": "K13",
+      "for_leg": "K13",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12"],
+      "made": true,
+      "note": "First tried as the real state the 0.17.0 chain left after the warden's HM04 (FireRed's HM04 flag); when the game loads it, it counts as real."
+    },
+    {
+      "id": "S01",
+      "for_leg": "S01",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17"],
+      "made": true
+    },
+    {
+      "id": "P01",
+      "for_leg": "P01",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20"],
+      "made": true,
+      "dex_owned": 60,
+      "note": "K20 as it stands with 60 kinds owned, set by the state-maker and marked: no run catches 60."
+    },
+    {
+      "id": "P09",
+      "for_leg": "P09",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08"],
+      "made": true
+    }
+  ],
+  "checks": []
+}

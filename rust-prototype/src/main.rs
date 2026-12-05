@@ -77,6 +77,11 @@ mod story_smoke_marsh;
 mod story_smoke_thunder;
 mod story_smoke_league;
 mod story_smoke_volcano;
+// The play test's route (playtest-route.json) and the watcher that writes a bug's record the moment it is hit (0.18.0). The route's readers
+// for the runner and the state-maker come with their own pieces.
+#[allow(dead_code)]
+mod story_route;
+mod story_watch;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -550,6 +555,10 @@ fn main() {
         .parent()
         .unwrap()
         .to_path_buf();
+    // The play test's watcher: a story-smoke run's panic is written down (story-fault.json) before the game dies.
+    if args.iter().any(|a| a == "--story-smoke") {
+        story_watch::arm_panic_hook(&base);
+    }
     // BL-3107: Setup at work in this folder: say so and close, before any window (never in a test run).
     if setup_marker::stop_if_updating(&base, test_run(&args)) {
         return;
@@ -1141,6 +1150,8 @@ fn main() {
         .add_systems(PreUpdate, launcher_smoke::drive.after(gamepad::translate))
         .insert_resource(story_smoke::StorySmoke::new(args.iter().any(|a| a == "--story-smoke"), base.join("story-smoke-result.json"), base.join("story-smoke-saves")))
         .add_systems(PreUpdate, story_smoke::drive.after(gamepad::translate))
+        .insert_resource(story_watch::StoryWatch::new(args.iter().any(|a| a == "--story-smoke"), base.clone()))
+        .add_systems(PreUpdate, story_watch::watch.after(story_smoke::drive))
         .insert_resource(battle)
         .insert_resource(battle_screen::Replay::new(
             battle_smoke,

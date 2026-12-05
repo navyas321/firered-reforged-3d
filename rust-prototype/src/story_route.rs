@@ -1,0 +1,467 @@
+//! The play test's route (0.18.0, piece 1): `playtest-route.json` read. The whole story is 38 legs in FireRed's order (K01 to K20 in Kanto,
+//! S01 to S03 the Sevii Islands' first visit, P01 to P15 after the Hall of Fame); a leg is played once from a saved state and ends at a named
+//! beat of the story smoke's chain (`story_smoke::chain`) or at a bug record. This file is the one table the runner (tools/playtest.ps1),
+//! the watcher (story_watch.rs: the proofs read when a leg's end beat is reached) and the state-maker (state_maker.rs: `makes` and the
+//! seeds) all read. The test at the foot checks it against the real beats and the decomp's own names, so a renamed beat, a wrong flag number
+//! or a gap in the chain stops the build.
+use serde::Deserialize;
+use std::sync::OnceLock;
+
+const FILE: &str = include_str!("../playtest-route.json");
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Route {
+    #[serde(rename = "_about")]
+    _about: String,
+    pub legs: Vec<Leg>,
+    pub seeds: Vec<Seed>,
+    /// The targeted checks C01 to C14 (piece 9 adds their rows).
+    #[serde(default)]
+    pub checks: Vec<serde_json::Value>,
+}
+
+/// One leg. `start` is the leg its start state is the end of ("NEW GAME" for the first), `after` the beat that state was left after (the start
+/// leg's `end`, FR3D_STORY_AFTER). `written` is true when the chain holds `end` (the islands' beats are pieces 6 to 8's: until then `end` is
+/// the design's words).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Leg {
+    pub id: String,
+    pub title: String,
+    pub start: String,
+    pub after: Option<String>,
+    pub end: String,
+    pub written: bool,
+    pub proofs: Vec<Proof>,
+    pub makes: Makes,
+}
+
+/// What the game's own state must say when the leg's end beat is reached: FireRed's flag or variable, read by number (the file carries the number
+/// and the test checks it against the decomp's flags.h and vars.h).
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(super) enum Proof {
+    /// A flag set (`state` absent) or clear (`"clear"`).
+    Flag { name: String, number: String, state: Option<String>, note: Option<String> },
+    /// One of these flags set.
+    Any { flags: Vec<FlagRow>, note: Option<String> },
+    /// A variable equal to `value`, or at least `min`.
+    Var { name: String, number: String, value: Option<u16>, min: Option<u16>, note: Option<String> },
+    /// The player stands on this map.
+    Map { map: String },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FlagRow {
+    pub name: String,
+    pub number: String,
+    pub state: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct VarRow {
+    pub name: String,
+    pub number: String,
+    pub value: u16,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ItemRow {
+    pub item: String,
+    pub quantity: u16,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Place {
+    pub map: String,
+}
+
+/// The lead's level by the smoke's own G-2 rule (story_smoke::Goal): `leader` is that trainer's highest Pokemon, `level` a level named.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Team {
+    pub leader: Option<String>,
+    pub level: Option<u8>,
+}
+
+/// A Pokemon the state-maker gives (its `party`): the species by the decomp's name, the level, and the moves taught after the level's own.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Give {
+    pub species: String,
+    pub level: u8,
+    #[serde(default)]
+    pub teach: Vec<String>,
+}
+
+/// What the leg's play would have given, applied by the state-maker when a bug blocks the leg (and the proofs of the leg hold in the state it
+/// makes: the test checks that). The last eight keys are the ones the state-maker (state_maker.rs) reads under the same names: what a played leg
+/// also leaves that no flag or item says (trainers beaten, balls taken, people removed, the sky opened, the party, money, the Center).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Makes {
+    pub flags: Vec<FlagRow>,
+    pub vars: Vec<VarRow>,
+    pub items: Vec<ItemRow>,
+    pub place: Option<Place>,
+    pub team: Option<Team>,
+    /// Trainers beaten, by TRAINER_ name.
+    #[serde(default)]
+    pub trainers: Vec<String>,
+    /// Every trainer of these maps beaten.
+    #[serde(default)]
+    pub trainers_on: Vec<String>,
+    /// Item balls picked up: (map, the ball's script after `_EventScript_`).
+    #[serde(default)]
+    pub taken: Vec<(String, String)>,
+    /// People taken off a map by a script: (map, local id).
+    #[serde(default)]
+    pub removed: Vec<(String, u16)>,
+    /// Outdoor maps the player has stood on.
+    #[serde(default)]
+    pub stood_on: Vec<String>,
+    /// The team, replacing the one the state in held.
+    #[serde(default)]
+    pub party: Option<Vec<Give>>,
+    #[serde(default)]
+    pub money: Option<u32>,
+    /// The Pokemon Center last healed at, by its map.
+    #[serde(default)]
+    pub healed_at: Option<String>,
+}
+
+/// A made starting state: the legs before `for_leg`, their `makes` applied in order to a NEW GAME's first Pokemon (`lead`).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Seed {
+    pub id: String,
+    pub for_leg: String,
+    pub from: String,
+    pub lead: String,
+    pub apply: Vec<String>,
+    pub made: bool,
+    pub dex_owned: Option<u16>,
+    pub note: Option<String>,
+}
+
+/// What a proof reads: the game's own state.
+pub(super) trait Facts {
+    fn flag(&self, number: u16) -> bool;
+    fn var(&self, number: u16) -> Option<u16>;
+    fn map(&self) -> &str;
+}
+
+/// The beats a leg plays: its place in the chain, first to last (the end beat).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Span {
+    pub leg: usize,
+    pub first: usize,
+    pub last: usize,
+}
+
+fn number(s: &str) -> u16 {
+    u16::from_str_radix(s.trim_start_matches("0x"), 16).unwrap_or_else(|_| panic!("playtest-route.json: {s} is not a hex number"))
+}
+
+impl FlagRow {
+    pub fn id(&self) -> u16 {
+        number(&self.number)
+    }
+    /// The state the row asks for.
+    pub fn wanted(&self) -> bool {
+        self.state.as_deref() != Some("clear")
+    }
+}
+
+impl VarRow {
+    pub fn id(&self) -> u16 {
+        number(&self.number)
+    }
+}
+
+impl Proof {
+    /// The name a record's signature carries ("the proof's name"): the flag's or variable's, or the map's.
+    pub fn label(&self) -> String {
+        match self {
+            Proof::Flag { name, .. } | Proof::Var { name, .. } => name.clone(),
+            Proof::Any { flags, .. } => flags.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join("+"),
+            Proof::Map { map } => format!("MAP:{map}"),
+        }
+    }
+
+    /// Ok when the state holds it; otherwise the words that say what it holds instead.
+    pub fn check(&self, f: &dyn Facts) -> Result<(), String> {
+        match self {
+            Proof::Flag { name, number: n, state, .. } => {
+                let (id, want) = (number(n), state.as_deref() != Some("clear"));
+                if f.flag(id) == want {
+                    Ok(())
+                } else {
+                    Err(format!("{name} (0x{id:X}) is {}, the leg needs it {}", if want { "clear" } else { "set" }, if want { "set" } else { "clear" }))
+                }
+            }
+            Proof::Any { flags, .. } => {
+                if flags.iter().any(|r| f.flag(r.id()) == r.wanted()) {
+                    Ok(())
+                } else {
+                    Err(format!("none of {} is set", flags.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ")))
+                }
+            }
+            Proof::Var { name, number: n, value, min, .. } => {
+                let id = number(n);
+                let now = f.var(id);
+                let holds = match (value, min, now) {
+                    (Some(v), _, Some(now)) => now == *v,
+                    (None, Some(m), Some(now)) => now >= *m,
+                    _ => false,
+                };
+                if holds {
+                    Ok(())
+                } else {
+                    let need = value.map_or_else(|| format!("at least {}", min.unwrap_or(0)), |v| format!("{v}"));
+                    Err(format!("{name} (0x{id:X}) is {}, the leg needs {need}", now.map_or_else(|| "unreadable".to_string(), |v| v.to_string())))
+                }
+            }
+            Proof::Map { map } => {
+                if f.map() == map {
+                    Ok(())
+                } else {
+                    Err(format!("the player stands on {}, the leg needs {map}", f.map()))
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn route() -> &'static Route {
+    static ROUTE: OnceLock<Route> = OnceLock::new();
+    ROUTE.get_or_init(|| serde_json::from_str(FILE).unwrap_or_else(|e| panic!("playtest-route.json: {e}")))
+}
+
+impl Route {
+    pub fn leg(&self, id: &str) -> Option<&Leg> {
+        self.legs.iter().find(|l| l.id == id)
+    }
+
+    /// The written leg whose end beat has this name.
+    pub fn ending_at(&self, beat: &str) -> Option<&Leg> {
+        self.legs.iter().find(|l| l.written && l.end == beat)
+    }
+
+    /// The written legs' places in the chain (`names`, the beats' names in order), in the file's order: each starts right after the one before
+    /// it and ends at its `end` beat, so together they cover every beat once. Err says which leg breaks that and why.
+    pub fn spans(&self, names: &[&str]) -> Result<Vec<Span>, String> {
+        let at = |n: &str| -> Result<Option<usize>, String> {
+            let found: Vec<usize> = names.iter().enumerate().filter(|(_, b)| **b == n).map(|(i, _)| i).collect();
+            match found.len() {
+                0 | 1 => Ok(found.first().copied()),
+                k => Err(format!("the beat name {n:?} is in the chain {k} times: a run started after it could not say which")),
+            }
+        };
+        let (mut out, mut cursor) = (Vec::new(), 0);
+        for (i, leg) in self.legs.iter().enumerate() {
+            match (leg.written, at(&leg.end)?) {
+                (true, Some(last)) => {
+                    if last < cursor {
+                        return Err(format!("leg {} ends at {:?} (beat {last}), before the beat {cursor} that its first beat would be", leg.id, leg.end));
+                    }
+                    // Its start state was left after the beat before its first, when the chain holds that beat.
+                    match (&leg.after, at(leg.after.as_deref().unwrap_or(""))?) {
+                        (None, _) if cursor != 0 => return Err(format!("leg {} has no `after` but is not the chain's first", leg.id)),
+                        (Some(a), Some(idx)) if idx + 1 != cursor => return Err(format!("leg {} starts after {a:?} (beat {idx}) but the chain's beats before it end at {}", leg.id, cursor.wrapping_sub(1))),
+                        (Some(a), None) if self.leg(&leg.start).is_none_or(|s| s.written) => return Err(format!("leg {} starts after {a:?}, which the chain does not hold", leg.id)),
+                        _ => {}
+                    }
+                    out.push(Span { leg: i, first: cursor, last });
+                    cursor = last + 1;
+                }
+                (true, None) => return Err(format!("leg {} is written but its end beat {:?} is not in the chain", leg.id, leg.end)),
+                (false, Some(_)) => return Err(format!("leg {} is marked not written but the chain holds {:?}", leg.id, leg.end)),
+                (false, None) => {}
+            }
+        }
+        if cursor != names.len() {
+            return Err(format!("the chain has {} beats and the legs end at beat {}: the beats after belong to no leg", names.len(), cursor.wrapping_sub(1)));
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn decomp(file: &str) -> String {
+        std::fs::read_to_string(format!("reference/pokefirered/include/constants/{file}"))
+            .unwrap_or_else(|e| panic!("the decomp's {file} ({e}): the importers' reference folder is needed (tools/fetch-reference.ps1)"))
+    }
+
+    /// A `#define` of the decomp's headers worked out: a number, or sums of numbers and other defines (flags.h' `SYS_FLAGS + 0x20`).
+    fn define(text: &str, name: &str) -> Option<u32> {
+        // SYS_FLAGS is worked out from the trainers' count in another header; its own comment says 0x800.
+        if name == "SYS_FLAGS" {
+            return Some(0x800);
+        }
+        let line = text.lines().find(|l| l.starts_with("#define") && l.split_whitespace().nth(1) == Some(name))?;
+        line.split_whitespace()
+            .skip(2)
+            .take_while(|t| !t.starts_with("//"))
+            .flat_map(|t| t.trim_matches(|c| c == '(' || c == ')').split('+'))
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .try_fold(0u32, |sum, t| {
+                let n = t.strip_prefix("0x").map_or_else(|| t.parse().ok(), |h| u32::from_str_radix(h, 16).ok());
+                Some(sum + n.or_else(|| define(text, t))?)
+            })
+    }
+
+    struct State {
+        flags: Vec<u16>,
+        vars: HashMap<u16, u16>,
+        map: String,
+    }
+    impl Facts for State {
+        fn flag(&self, number: u16) -> bool {
+            self.flags.contains(&number)
+        }
+        fn var(&self, number: u16) -> Option<u16> {
+            self.vars.get(&number).copied()
+        }
+        fn map(&self) -> &str {
+            &self.map
+        }
+    }
+
+    /// The real path: the route file as the game reads it, against the real chain of the story smoke's beats, FireRed's own names and numbers
+    /// (the decomp's flags.h, vars.h, items.h, opponents.h, species.h) and the game's own maps. Every leg's beats exist and the chain has no gap
+    /// (K18's start leg, S03, has no beats yet, so its `after` is only the design's words); a made state carries its proofs.
+    #[test]
+    fn the_route_file_is_the_story_s_own_beats_and_firered_s_own_names() {
+        let route = route();
+        let ids: Vec<&str> = route.legs.iter().map(|l| l.id.as_str()).collect();
+        let want: Vec<String> = (1..=17).map(|n| format!("K{n:02}")).chain((1..=3).map(|n| format!("S{n:02}"))).chain((18..=20).map(|n| format!("K{n}"))).chain((1..=15).map(|n| format!("P{n:02}"))).collect();
+        assert_eq!(ids, want.iter().map(String::as_str).collect::<Vec<_>>(), "38 legs in the order the story is played");
+        // Each leg starts from the one before it, after the beat that one ended at.
+        for (i, leg) in route.legs.iter().enumerate() {
+            let (start, after) = if i == 0 { ("NEW GAME", None) } else { (route.legs[i - 1].id.as_str(), Some(route.legs[i - 1].end.as_str())) };
+            assert_eq!((leg.start.as_str(), leg.after.as_deref()), (start, after), "leg {}", leg.id);
+        }
+        // The real chain: every written leg's beats, no gap, no beat twice.
+        let chain = super::super::story_smoke::chain();
+        let names: Vec<&str> = chain.iter().map(|b| b.name).collect();
+        let spans = route.spans(&names).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(spans.len(), route.legs.iter().filter(|l| l.written).count());
+        assert!(spans.iter().all(|s| route.legs[s.leg].written), "only written legs have beats");
+        assert_eq!(route.legs.iter().filter(|l| l.written).count(), 20, "the twenty Kanto legs are played by beats that exist");
+        assert_eq!(spans.last().map(|s| s.last), Some(names.len() - 1), "K20 ends at the chain's last beat, home in Pallet Town after the credits");
+
+        // FireRed's own names and numbers.
+        let (flags, vars, items, opponents, species) = (decomp("flags.h"), decomp("vars.h"), decomp("items.h"), decomp("opponents.h"), decomp("species.h"));
+        let flag = |name: &str, number: &str| {
+            assert!(name.starts_with("FLAG_"), "{name}");
+            assert_eq!(define(&flags, name), Some(u32::from(super::number(number))), "{name}'s number in flags.h");
+        };
+        let var = |name: &str, number: &str| {
+            assert!(name.starts_with("VAR_"), "{name}");
+            assert_eq!(define(&vars, name), Some(u32::from(super::number(number))), "{name}'s number in vars.h");
+        };
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let is_map = |m: &str| world.maps.iter().any(|x| x.id == m);
+        for leg in &route.legs {
+            let id = &leg.id;
+            for p in &leg.proofs {
+                match p {
+                    Proof::Flag { name, number, state, .. } => {
+                        flag(name, number);
+                        assert!(matches!(state.as_deref(), None | Some("clear")), "{id} {name}: state");
+                    }
+                    Proof::Any { flags, .. } => {
+                        assert!(flags.len() > 1, "{id}: an `any` of one is a flag");
+                        flags.iter().for_each(|f| flag(&f.name, &f.number));
+                    }
+                    Proof::Var { name, number, value, min, .. } => {
+                        var(name, number);
+                        assert!(value.is_some() != min.is_some(), "{id} {name}: exactly one of value and min");
+                    }
+                    Proof::Map { map } => assert!(is_map(map), "{id}: map {map}"),
+                }
+            }
+            let m = &leg.makes;
+            m.flags.iter().for_each(|f| flag(&f.name, &f.number));
+            m.vars.iter().for_each(|v| var(&v.name, &v.number));
+            for i in &m.items {
+                assert!(i.quantity > 0 && define(&items, &i.item).is_some(), "{id}: item {}", i.item);
+            }
+            if let Some(t) = &m.team {
+                assert!(t.leader.is_some() != t.level.is_some(), "{id}: team has one of leader and level");
+                if let Some(l) = &t.leader {
+                    assert!(define(&opponents, l).is_some(), "{id}: trainer {l}");
+                }
+            }
+            if let Some(p) = &m.place {
+                assert!(is_map(&p.map), "{id}: place {}", p.map);
+            }
+            for t in &m.trainers {
+                assert!(define(&opponents, t).is_some(), "{id}: trainer {t}");
+            }
+            for g in m.party.iter().flatten() {
+                assert!(define(&species, &g.species).is_some(), "{id}: party {}", g.species);
+            }
+            for map in m.trainers_on.iter().chain(&m.stood_on).chain(m.healed_at.iter()).chain(m.taken.iter().map(|(map, _)| map)).chain(m.removed.iter().map(|(map, _)| map)) {
+                assert!(is_map(map), "{id}: map {map}");
+            }
+            // A made state passes the proofs of the leg it stands in for.
+            let made = State {
+                flags: m.flags.iter().filter(|f| f.wanted()).map(FlagRow::id).collect(),
+                vars: m.vars.iter().map(|v| (v.id(), v.value)).collect(),
+                map: m.place.as_ref().map(|p| p.map.clone()).unwrap_or_default(),
+            };
+            for p in &leg.proofs {
+                if let Err(e) = p.check(&made) {
+                    panic!("{id}: the state its `makes` gives fails its own proof: {e}");
+                }
+                // A flag asked clear holds in a state that never set it; `makes` lists it as clear so the state-maker clears it on purpose.
+                if let Proof::Flag { name, state: Some(_), .. } = p {
+                    assert!(m.flags.iter().any(|f| &f.name == name && !f.wanted()), "{id}: {name} is asked clear and `makes` does not clear it");
+                }
+            }
+        }
+        // The seeds: the legs before their leg, in order, NEW GAME's first Pokemon.
+        assert_eq!(route.seeds.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["K13", "S01", "P01", "P09"]);
+        for s in &route.seeds {
+            let at = ids.iter().position(|i| *i == s.for_leg).unwrap();
+            assert_eq!(s.apply.iter().map(String::as_str).collect::<Vec<_>>(), ids[..at], "seed {}", s.id);
+            assert!(s.made && s.from == "NEW GAME", "seed {}", s.id);
+            assert!(define(&species, &s.lead).is_some(), "seed {}: {}", s.id, s.lead);
+        }
+        assert_eq!(route.seeds.iter().find(|s| s.id == "P01").and_then(|s| s.dex_owned), Some(60));
+    }
+
+    /// The proofs read a state as FireRed's scripts leave it: a flag set or clear, one of two flags, a variable's value or floor, the map.
+    #[test]
+    fn a_proof_holds_when_the_state_says_so_and_says_what_it_found_when_not() {
+        let route = route();
+        let state = |flags: &[u16], map: &str| State { flags: flags.to_vec(), vars: HashMap::new(), map: map.into() };
+        // RocketHideout_B4F/scripts.inc 33: GIOVANNI's defeat sets FLAG_HIDE_CELADON_ROCKETS (0x05F); taking the scope sets FLAG_HIDE_SILPH_SCOPE (0x037).
+        let k08 = &route.leg("K08").unwrap().proofs;
+        let holds = |flags: &[u16]| k08.iter().map(|p| p.check(&state(flags, "rocket_hideout_b4f"))).collect::<Vec<_>>();
+        assert!(holds(&[0x5F, 0x37]).iter().all(Result::is_ok));
+        assert!(holds(&[0x5F])[1].as_ref().unwrap_err().contains("FLAG_HIDE_SILPH_SCOPE"));
+        assert!(holds(&[0x37])[0].as_ref().unwrap_err().contains("FLAG_HIDE_CELADON_ROCKETS"));
+        let k03 = &route.leg("K03").unwrap().proofs[0];
+        assert!(k03.check(&state(&[0x273], "cerulean")).is_ok() && k03.check(&state(&[], "cerulean")).is_err());
+        let k07 = &route.leg("K07").unwrap().proofs[0];
+        assert!(k07.check(&state(&[], "celadon_center")).is_ok() && k07.check(&state(&[], "celadon")).is_err());
+        let (k01, k17) = (&route.leg("K01").unwrap().proofs[1], &route.leg("K17").unwrap().proofs[1]);
+        let with = |n: u16, v: u16| State { flags: vec![], vars: HashMap::from([(n, v)]), map: String::new() };
+        assert!(k01.check(&with(0x4055, 6)).is_ok() && k01.check(&with(0x4055, 5)).is_err() && k01.check(&state(&[], "")).is_err());
+        // CinnabarIsland_Gym/scripts.inc 61: BLAINE's win sets VAR_MAP_SCENE_CINNABAR_ISLAND (0x4071) to 1; the proof is its floor.
+        assert!(k17.check(&with(0x4071, 1)).is_ok() && k17.check(&with(0x4071, 2)).is_ok() && k17.check(&with(0x4071, 0)).unwrap_err().contains("at least 1"));
+    }
+}
