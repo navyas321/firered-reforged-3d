@@ -94,19 +94,10 @@ NOT_YET_GROUPS = {
     'the PCs (the engine script EventScript_PC)': {
     },
     'the Move Deleter (0.17.0, being built)': {
-        'BufferMoveDeleterNicknameAndMove': 'FuchsiaCity_House3 (the Move Deleter)',
-        'GetNumMovesSelectedMonHas': 'FuchsiaCity_House3 (the Move Deleter)',
-        'IsSelectedMonEgg': 'FuchsiaCity_House3 (the Move Deleter)',
-        'MoveDeleterForgetMove': 'FuchsiaCity_House3 (the Move Deleter)',
-        'SelectMoveDeleterMove': 'FuchsiaCity_House3 (the Move Deleter)',
     },
     'the Safari Zone (0.17.0, being built)': {
-        'EnterSafariMode': 'FuchsiaCity_SafariZone_Entrance: the Safari game',
-        'ExitSafariMode': 'FuchsiaCity_SafariZone_Entrance: the Safari game',
-        'IsThereRoomInAnyBoxForMorePokemon': 'FuchsiaCity_SafariZone_Entrance: the check before the game starts',
     },
     'the Cycling Road (0.17.0, being built)': {
-        'ForcePlayerOntoBike': "Route16 and Route18's map scripts: the Cycling Road puts the player on the bicycle",
     },
     'Seagallop (the Sevii ferry)': {
         'IsPlayerLeftOfVermilionSailor': 'VermilionCity_EventScript_CheckSeagallopPresent (only once VAR_MAP_SCENE_VERMILION_CITY is 3 and the Sevii Islands are reached)',
