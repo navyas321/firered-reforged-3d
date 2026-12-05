@@ -11,7 +11,7 @@ Writes into <out dir> (Setup's group `letsgo_effects`, assets/letsgo_effects):
   models/<name>.glb    the effect models those moves' timelines name, with their animation, by the existing model path
 Only what the shipped moves' rows name is made (tools/letsgo/effects-moves.json lists the moves the game ships): nothing of the
 997 MB of particle files is copied whole, and a file of the game is only read, never copied. Without Let's Go this stage is not
-run and the game does not need its files. Not taken (ML-4): emitter behaviour, cameras, Let's Go's sounds, any record of a
+run and the game does not need its files. Not taken (ML-4): emitter behaviour, the cameras' curves (only which camera a timeline names, and when), Let's Go's sounds, any record of a
 timeline not proved by its text (lg_timeline.py).
 
 --report prints what the design asks to know (counts, the attach-number table, the frame-rate finding, the type materials).
@@ -35,7 +35,7 @@ import lg_particle
 import lg_timeline
 
 WAZA = os.path.join('bin', 'battle', 'waza')
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2   # 2: each part also lists the cameras its timeline names (O4)
 TYPE_PICTURES = 4          # how many pictures a type's material names at most
 TYPE_MIN_MOVES = 2         # a picture counts for a type only when at least this many of the type's moves use it
 
@@ -211,7 +211,7 @@ def build(romfs, out_dir):
                         print('  model not made:', stem, type(e).__name__, e)
             for k, v in s['skipped'].items():
                 skipped_total[k] += v
-            entry['parts'][part] = {k: s[k] for k in ('first', 'last', 'hit', 'particles', 'models', 'skipped')}
+            entry['parts'][part] = {k: s[k] for k in ('first', 'last', 'hit', 'particles', 'models', 'cameras', 'skipped')}
         move_pictures[number] = pics
         moves[str(number)] = entry
     for stem, info in saved.items():

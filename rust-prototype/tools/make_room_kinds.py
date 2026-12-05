@@ -17,7 +17,8 @@ import sys
 
 # The released stretch (FA-15): the indoor maps of these places.
 RELEASED = ("PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_", "CeruleanCity_", "Route25_",
-            "VermilionCity_", "Route5_", "Route6_", "Route11_", "UndergroundPath_", "SSAnne_")
+            "VermilionCity_", "Route5_", "Route6_", "Route11_", "UndergroundPath_", "SSAnne_", "PokemonTower_", "RocketHideout_",
+            "IndigoPlateau_", "PokemonLeague_")
 PRIMARY_COUNT = 0x280
 
 # What each kind is. "structure": built from the grid (walls, floor, ways through); "wall": hung flat on
@@ -25,12 +26,16 @@ PRIMARY_COUNT = 0x280
 # FA-8, one stands on it where FireRed lets one walk. "letsgo": the words of Let's Go's piece and part
 # names that are this kind, best first (research/furniture-facts.md sections 3 and 5; FA-9, RC-4).
 STRUCTURE = ["void", "wall", "floor", "exit mat", "exit opening", "doorway", "stairs", "stairs up",
-             "stairs down", "escalator up", "escalator down", "elevator door", "sea", "pool", "pier",
+             "stairs down", "escalator up", "escalator down", "sea", "pool", "pier",
              "ship hull", "spin arrow", "stop pad", "warp pad", "hole", "gate", "railing"]
 WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map", "picture", "board"],
         "notice": ["calendar", "board", "pamphlet", "picture"], "poster": ["picture", "board", "poster"],
         "blackboard": ["board", "blackboard"], "monitor": ["tv", "monitor"],
-        "porthole": ["window"], "blueprints": ["picture", "board"]}
+        "porthole": ["window"], "blueprints": ["picture", "board"],
+        # 0.18.0 (the Rocket Hideout): the parts Let's Go calls "vent" and "shutter" in its Hideout floors.
+        "vent": ["vent"], "shutter": ["shutter"],
+        # 0.18.0: the Hideout's lift doors are hung on the wall like its other wall things (Let's Go's "elevator" parts).
+        "elevator door": ["elevator"]}
 PIECE = {
     "plant": ["plant", "plant01", "flower"], "counter": ["counter"], "table": ["table", "desk"],
     "rock": ["rock"], "bookshelf": ["bookshelf", "shelf", "books", "book"], "PC": ["pc"], "TV": ["tv"],
@@ -48,7 +53,7 @@ PIECE = {
     "fountain": ["fountain"], "bicycle": ["bike"], "tree": ["tree", "plant"], "machine": ["machine", "machinery"],
     "network machine": ["machine", "machinery"], "generator": ["machine", "machinery"], "quiz machine": ["machine"],
     "record machine": ["machine"], "slot machine": ["machine"], "teleporter": ["machine"], "lamp post": ["lamp"],
-    "rubble": ["rock"], "pillar": ["pillar"], "electric barrier": [], "truck": ["truck"], "cable": ["cable"], "wall computer": ["pc", "machine"],
+    "rubble": ["rock"], "pillar": ["pillar"], "pole": ["pole"], "electric barrier": [], "truck": ["truck"], "cable": ["cable"], "wall computer": ["pc", "machine"],
 }
 STAND = {"bed"}
 PARTS = {"counter": {"center": ["fb2558fe88db4a06964ca92fd6"]}}
@@ -63,7 +68,7 @@ HEAD = {"TV": 1.75}
 # RC-20: a table is a table. Outside a house a table takes no piece under a cloth (the kotatsu, which reads as a bed).
 PLAIN = {"table": ["house"]}
 # RC-19 (i): kinds that repeat are laid as N whole pieces side by side where their cells are longer than one piece.
-REPEAT = {"bookshelf", "counter", "display case", "shelf", "table"}
+REPEAT = {"bookshelf", "counter", "display case", "shelf", "table", "gravestone"}
 # RC-15: rugs and the chairs at a table are pieces like any other, though FireRed lets one walk on them (plain cells,
 # so names.txt, which lists fixture cells only, has none). Named by the rooms helper from FireRed's own room pictures
 # (research/furniture-work/rooms/PalletTown_PlayersHouse_1F.png and _2F.png), for the planning session to confirm.
@@ -72,6 +77,10 @@ WALKABLE = [
      "green rug with a dotted border (Red's house, both floors); walkable"),
     ("GenericBuilding1", [0x296], "rug", "the rug's cell in front of Red's console, with the console's cable; walkable"),
     ("Building", [0x04b, 0x04e], "seat", "blue seat beside the table (Red's house 1F); walkable: a flat cushion (RC-15a)"),
+    # 0.17.1 (the Elite Four's rooms): the metatiles the story's scripts set (setmetatile) are named too, or the room falls back to blocks
+    # the moment the way in shuts (CloseEntry, Lance's SetEntryClosed) or the door opens (SetDoorOpen, OpenDoorLance).
+    ("PokemonLeague", [0x29d, 0x29e, 0x29f, 0x2a5, 0x2a6, 0x2a7], "wall", "0.17.1: the way in, shut behind the player (setmetatile)"),
+    ("PokemonLeague", [0x28e], "doorway", "0.17.1: the top of the opened door (setmetatile)"),
 ]
 
 
@@ -87,6 +96,20 @@ CERULEAN_UNCLEAR = {("CeruleanGym", (0x294,)): "picture", ("BikeShop", (0x28b,))
 VERMILION_UNCLEAR = {("GenericBuilding2", (0x2a8, 0x2a9)): "window", ("SSAnne", (0x291,)): "wall",
                      ("SSAnne", (0x292,)): "wall", ("SSAnne", (0x304,)): "chair", ("SSAnne", (0x377,)): "table",
                      ("FanClubDaycare", (0x2e0,)): "machine", ("VermilionGym", (0x2a0, 0x2a8)): "pillar"}
+
+
+# 0.18.0 (Pokemon Tower, Rocket Hideout): the seven "unclear" Silph Co metatiles of the Hideout's floors, named by the Let's
+# Go part each is drawn as (tools/room_kind_groups.py prints them): the grey grille on the wall is Let's Go's "vent", the white
+# and the orange slatted panels are its "shutter" (the Hideout's fourth floor has one).
+HIDEOUT_UNCLEAR = {("SilphCo", (0x28a, 0x292)): "vent", ("SilphCo", (0x2b8, 0x2b9, 0x2ba)): "shutter",
+                   ("SilphCo", (0x310, 0x311)): "shutter"}
+
+# 0.17.1 (the Elite Four's rooms): the two "unclear" metatiles of the League's rooms. Lance's room has six cells of the primary
+# Building metatile 249 (a grey box with a small screen, standing in rows against his back wall and the way in) and Let's Go's
+# Lance room has exactly six poles (champ05_pole1 to 6): the cells are the poles, a new kind with that word. The Champion's room
+# has six cells of the League's own 3c7 (a white ring on black, two columns of three along the carpet) and Let's Go's champion
+# stage stands on its pillars (stage_pillar): the cells are pillars.
+LEAGUE_UNCLEAR = {("Building", (0x249,)): "pole", ("PokemonLeague", (0x3c7,)): "pillar"}
 
 
 def snake(name):
@@ -147,6 +170,12 @@ def make(names, root):
         if kind == "unclear" and (ts, tuple(ids)) in VERMILION_UNCLEAR:
             kind = VERMILION_UNCLEAR[(ts, tuple(ids))]
             note = "RC-28: " + note
+        if kind == "unclear" and (ts, tuple(ids)) in HIDEOUT_UNCLEAR:
+            kind = HIDEOUT_UNCLEAR[(ts, tuple(ids))]
+            note = "0.18.0: " + note
+        if kind == "unclear" and (ts, tuple(ids)) in LEAGUE_UNCLEAR:
+            kind = LEAGUE_UNCLEAR[(ts, tuple(ids))]
+            note = "0.17.1: " + note
         if ts not in used:
             continue
         folder = sets[ts][0]
@@ -203,6 +232,14 @@ def make(names, root):
             seen[(folder, i)] = kind
         if ids:
             rows.append({"tileset": folder, "ids": ["%03x" % i for i in ids], "kind": kind, "note": note})
+    # 0.18.0 (Pokemon Tower): metatile 285 was listed with the tower's walls, but its cells are open (FireRed lets one walk on
+    # them: the floor's edge where the wall's shadow falls), so the room builder keeps them floor.
+    for r in rows:
+        if r["tileset"] == "secondary/pokemon_tower" and "285" in r["ids"] and r["kind"] == "wall":
+            r["ids"].remove("285")
+            rows.append({"tileset": r["tileset"], "ids": ["285"], "kind": "floor",
+                         "note": "0.18.0: walkable edge of the floor under the wall (listed as a wall; its cells are open)"})
+            break
     missing = sorted({r["kind"] for r in rows} - set(kinds))
     return {
         "_comment": "FA-5: what each FireRed room metatile is (kind; a piece is the touching cells of one kind on a map; its front is toward the cell it is used from, the room builder's rule). Made by tools/make_room_kinds.py from the planning "

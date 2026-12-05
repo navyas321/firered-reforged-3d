@@ -180,7 +180,9 @@ TOP_IMPORTERS = ('import_battle_art.py', 'import_music.py', 'import_sound.py')  
 # shipped, RC-24) was missing from 0.10.5's package: its import of the Let's Go models failed for every player.
 ROOM_DATA = ('rooms.json', 'room-kinds.json', 'room-plans.json', 'room-plans-released.json')
 # Every table Setup stages from rust-prototype itself (tools/test_payload_importers.py holds the importers to it).
-PROTO_DATA = ('people-models.json',) + ROOM_DATA
+# The Master Trainers' table (0.25.0): our own, checked in and compiled into the game (kind, class, level, moves, place, cell: numbers and
+# constants, no Let's Go text); the masters importer reads it to keep the cells already placed.
+PROTO_DATA = ('people-models.json', 'master-trainers.json') + ROOM_DATA
 
 
 def letsgo_released_files():
@@ -214,6 +216,7 @@ def stage_import_tools():
         + ', '.join(f.name for f in wanted if f.suffix != '.py'))
     # The people importer takes who is drawn by which Let's Go pack from the people table (BL-3109, PM-2).
     shutil.copy2(PROTO / 'people-models.json', repo / 'rust-prototype' / 'people-models.json')
+    shutil.copy2(PROTO / 'master-trainers.json', repo / 'rust-prototype' / 'master-trainers.json')
     # The room importer reads the rooms built and the kind table (design 0.9.0 C-1, FA-5).
     for name in ROOM_DATA:
         shutil.copy2(PROTO / name, repo / 'rust-prototype' / name)
