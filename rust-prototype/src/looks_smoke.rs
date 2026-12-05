@@ -199,7 +199,7 @@ fn pair_box(view: &Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>,
         let h = catalog.map_or(0.7, |c| c.height(&ch.key)).max(0.3);
         let (feet, wide) = (tr.translation, Vec3::X * 0.4 * h);
         for p in [feet - wide, feet + wide, feet + Vec3::Y * h - wide, feet + Vec3::Y * h + wide] {
-            if let Ok(n) = camera.world_to_ndc(at, p) {
+            if let Some(n) = camera.world_to_ndc(at, p) {
                 let uv = Vec2::new((n.x + 1.) * 0.5, (1. - n.y) * 0.5);
                 lo = lo.min(uv);
                 hi = hi.max(uv);
