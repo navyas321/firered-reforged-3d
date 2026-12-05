@@ -313,8 +313,10 @@ def test_meltan_and_melmetal_are_read_from_the_pinned_rows_with_their_moves_left
     dex_text = (
         'export const Pokedex = {\n'
         '\tmeltan: {\n\t\tnum: 808,\n\t\tname: "Meltan",\n\t\ttypes: ["Steel"],\n\t\tbaseStats: { hp: 46, atk: 65, def: 65, spa: 55, spd: 35, spe: 34 },\n'
+        '\t\tgender: "N",\n'
         '\t\tabilities: { 0: "Magnet Pull" },\n\t\theightm: 0.2,\n\t\tweightkg: 8,\n\t},\n'
         '\tmelmetal: {\n\t\tnum: 809,\n\t\tname: "Melmetal",\n\t\ttypes: ["Steel"],\n\t\tbaseStats: { hp: 135, atk: 143, def: 143, spa: 80, spd: 65, spe: 34 },\n'
+        '\t\tgender: "N",\n'
         '\t\tabilities: { 0: "Iron Fist" },\n\t\theightm: 2.5,\n\t\tweightkg: 800,\n\t},\n};\n')
     learn_text = (
         'export const Learnsets = {\n'
