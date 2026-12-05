@@ -1,6 +1,6 @@
 //! The story's end row after the RAINBOWBADGE and the POKe FLUTE (0.15.0 R-11) through the field's own path: the player walks off
 //! the south edge of Route 12 and of Route 16 (the roads past the two sleeping SNORLAX) and the field says the line; Saffron
-//! City's gates keep the guard's own refusal.
+//! City's gates (0.19.0) refuse without the TEA and open to it.
 use super::tower_tests::{at, flag, frame, rig, settle, start, var};
 use super::*;
 use firered_native_prototype::{Cell, Input};
@@ -103,10 +103,11 @@ fn walking_past_each_sleeper_says_where_the_story_ends_once() {
     }
 }
 
-/// R-11: a Saffron gate refuses (the guard's own "thirsty ... the road's closed"), TEA in the bag or not: it does not take the TEA nor open
-/// the gate (the scene variable stays 0), at each of the four gates, while Saffron City is not built.
+/// 0.19.0 (Route7_EastEntrance/scripts.inc 26-52 and its three twins): at each of the four gates the trigger tile, through the field's
+/// own path, gives "thirsty ... the road's closed" and leaves the gate shut without the TEA (the scene variable stays 0); with the TEA the
+/// guard says it looks tasty, takes it, and the one variable opens all four gates (1).
 #[test]
-fn a_saffron_gate_refuses_and_keeps_the_tea() {
+fn a_saffron_gate_refuses_without_the_tea_and_opens_with_it() {
     for (map, cell, trigger) in [
         ("route5_gate_south", Cell(4, 5), "Route5_SouthEntrance_EventScript_GuardTriggerMid"),
         ("route6_gate_north", Cell(4, 5), "Route6_NorthEntrance_EventScript_GuardTriggerMid"),
@@ -121,10 +122,16 @@ fn a_saffron_gate_refuses_and_keeps_the_tea() {
             start(&mut app, trigger);
             let mut said = Vec::new();
             settle(&mut app, &mut said);
-            assert!(said.iter().any(|l| l.contains("road's closed")), "{map} tea {tea}: {said:?} / {:?}", app.world().resource::<Session>().error);
-            assert!(!said.iter().any(|l| l.contains("tasty")), "{map} tea {tea}: the guard does not take the TEA: {said:?}");
-            assert_eq!(var(&app, VAR_MAP_SCENE_GATES), 0, "{map} tea {tea}: the gate stays shut");
-            assert_eq!(flag(&app, FLAG_GOT_TEA), tea, "{map}: the TEA is kept");
+            let err = app.world().resource::<Session>().error.clone();
+            if tea {
+                assert!(said.iter().any(|l| l.contains("tasty")), "{map}: the guard looks at the TEA: {said:?} / {err:?}");
+                assert!(!said.iter().any(|l| l.contains("road's closed")), "{map}: no refusal with the TEA: {said:?}");
+                assert_eq!(var(&app, VAR_MAP_SCENE_GATES), 1, "{map}: the gate is open (all four share the one variable)");
+            } else {
+                assert!(said.iter().any(|l| l.contains("road's closed")), "{map}: {said:?} / {err:?}");
+                assert!(!said.iter().any(|l| l.contains("tasty")), "{map}: nothing to take: {said:?}");
+                assert_eq!(var(&app, VAR_MAP_SCENE_GATES), 0, "{map}: the gate stays shut");
+            }
             let _ = std::fs::remove_dir_all(dir);
         }
     }

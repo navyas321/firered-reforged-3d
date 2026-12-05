@@ -1,4 +1,4 @@
-"""The battle pictures from the player's own FireRed file: the first ten, then every Kanto kind's front and back, and the Pokemon Tower's GHOST;
+"""The battle pictures from the player's own FireRed file: the first ten, then every kind's (1 to 386) front and back in normal and shiny colours and its party icon, and the Pokemon Tower's GHOST;
 the twelve mails' cards; the Game Corner's slot machine pictures (assets/battle/slot_machine.json), as FireRed's own slot machine screen draws
 them; and the town map."""
 import hashlib, json, struct, zlib
@@ -36,6 +36,84 @@ def picture(rom,out,name,species,table,ptr,palptr):
     return dict(name=name,species=species,table=table,sprite_pointer=hex(ptr+0x08000000),
         palette_pointer=hex(palptr+0x08000000),source_tiles_sha256=hashlib.sha256(tiles).hexdigest(),
         output_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+def egg_card_icon(rom,out,symbols):
+    """FireRed's egg icon (gMonIcon_Egg, the party menu's picture of an egg): the first of its two 32 by 32 frames as egg_card_icon.png, in the
+    16 colours gMonIconPaletteIndices names for SPECIES_EGG (412) in gMonIconPalettes. Tiles are raw 4 bits a pixel, 4 by 4 tiles."""
+    start=symbols['gMonIcon_Egg'];tiles=rom[start:start+0x400]
+    index=rom[symbols['gMonIconPaletteIndices']+412]
+    values=struct.unpack_from('<16H',rom,symbols['gMonIconPalettes']+32*index)
+    colors=[tuple(((v>>s)&31)*255//31 for s in [0,5,10])+(255 if i else 0,) for i,v in enumerate(values)]
+    pixels=bytearray()
+    for y in range(32):
+        pixels.append(0)
+        for x in range(32):
+            byte=tiles[((y//8)*4+x//8)*32+(y%8)*4+(x%8)//2]
+            pixels.extend(colors[(byte>>(4*(x%2)))&15])
+    png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',32,32,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(pixels))+chunk(b'IEND',b'')
+    path=out/'egg_card_icon.png';path.write_bytes(png)
+    return dict(name='egg_card_icon',species=412,table='gMonIconTable',sprite_pointer=hex(start+0x08000000),palette_index=index,
+        source_tiles_sha256=hashlib.sha256(tiles).hexdigest(),output_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+# ---- species art begin ------------------------------------------------------------------------------------------------------------
+# Every kind's pictures (0.21.0, PIC-152-386 and ICON-1-386). FireRed's tables are indexed by its species NUMBER (not the National number): the
+# 386 kinds are numbers 1 to 251 and 277 to 411 (252 to 276 are the old UNOWN stand-ins and are not kinds). All of it is read from the
+# player's own file that Setup copies to rom/ and from the symbol map Setup ships (data/symbols); nothing else is read.
+# Files, named by the kind's key (models::species_key, battle_screen::sprite_path), in assets/battle:
+#   <key>_front.png, <key>.png (back), <key>_front_shiny.png, <key>_shiny.png: 64 by 64, as the game draws them;
+#   <key>_icon.png: the party icon, 32 wide and 64 high: the two frames (the first on top), the palette the icon table's index names.
+LEGACY_NAMES={('charmander',''):'charmander',('bulbasaur',''):'bulbasaur',('pidgey',''):'pidgey',('rattata',''):'rattata',
+    ('charmander','_front'):'charmander_front',('bulbasaur','_front'):'bulbasaur_front',('pidgey','_front'):'pidgey_front',('rattata','_front'):'rattata_front'}
+FIRST_TEN=[('charmander',4,'gMonBackPicTable'),('squirtle',7,'gMonFrontPicTable'),('bulbasaur',1,'gMonBackPicTable'),('charmander_front',4,'gMonFrontPicTable'),
+    ('squirtle_back',7,'gMonBackPicTable'),('bulbasaur_front',1,'gMonFrontPicTable'),('pidgey',16,'gMonBackPicTable'),('pidgey_front',16,'gMonFrontPicTable'),
+    ('rattata',19,'gMonBackPicTable'),('rattata_front',19,'gMonFrontPicTable')]
+def kinds_of(ids):
+    """The 386 kinds as (key, species number), sorted by number, from core.json's `ids`: numbers 1 to 251 and 277 to 411."""
+    out=sorted((v,k[8:].lower()) for k,v in ids.items() if k.startswith('SPECIES_') and (1<=v<=251 or 277<=v<=411))
+    assert len(out)==386,len(out)
+    return [(k,v) for v,k in out]
+def species_art(rom,symbols,out,kinds):
+    """The pictures and icons of `kinds` ((key, number) pairs) as files in `out`; the records of the pictures (the icons' too)."""
+    records=[]
+    def pointer(table,species,stride):return struct.unpack_from('<I',rom,symbols[table]+stride*species)[0]-0x08000000
+    for name,species,table in FIRST_TEN:
+        records.append(picture(rom,out,name,species,table,pointer(table,species,8),pointer('gMonPaletteTable',species,8)))
+    for key,species in kinds:
+        palptr,shinyptr=pointer('gMonPaletteTable',species,8),pointer('gMonShinyPaletteTable',species,8)
+        for suffix,table in (('_front','gMonFrontPicTable'),('','gMonBackPicTable')):
+            ptr=pointer(table,species,8)
+            # The first ten's names came first (and 'squirtle' is its front, 'squirtle_back' its back).
+            if key!='squirtle' and (key,suffix) not in LEGACY_NAMES:
+                records.append(picture(rom,out,key+suffix,species,table,ptr,palptr))
+            records.append(picture(rom,out,key+suffix+'_shiny',species,table,ptr,shinyptr))
+        records.append(mon_icon(rom,out,key+'_icon',species,symbols))
+    return records
+def icon_png(tiles,palette):
+    """A 32 by 64 PNG of an icon sheet: two frames of 32 by 32 (4 by 4 tiles in a sprite's order, 4 bits a pixel, colour 0 clear), the first on top."""
+    assert len(tiles)>=0x400 and len(palette)==16
+    colors=[tuple(((v>>s)&31)*255//31 for s in [0,5,10])+(255 if i else 0,) for i,v in enumerate(palette)]
+    pixels=bytearray()
+    for y in range(64):
+        pixels.append(0)
+        for x in range(32):
+            frame,fy=divmod(y,32)
+            tile=frame*16+(fy//8)*4+x//8
+            byte=tiles[tile*32+(fy%8)*4+(x%8)//2]
+            pixels.extend(colors[(byte>>(4*(x%2)))&15])
+    return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',32,64,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(bytes(pixels)))+chunk(b'IEND',b'')
+def mon_icon(rom,out,name,species,symbols):
+    """One kind's party icon (gMonIconTable's sheet, the colours gMonIconPaletteIndices names in gMonIconPalettes) as `name`.png; its record."""
+    start=struct.unpack_from('<I',rom,symbols['gMonIconTable']+4*species)[0]-0x08000000
+    index=rom[symbols['gMonIconPaletteIndices']+species]
+    assert index<3,(name,index)
+    pstart=symbols['gMonIconPalettes']+32*index
+    tiles=rom[start:start+0x400]
+    png=icon_png(tiles,list(struct.unpack('<16H',rom[pstart:pstart+32])))
+    path=out/(name+'.png');path.write_bytes(png)
+    return dict(name=name,species=species,table='gMonIconTable',sprite_pointer=hex(start+0x08000000),palette_index=index,
+        source_tiles_sha256=hashlib.sha256(tiles).hexdigest(),output_sha256=hashlib.sha256(png).hexdigest())
+def egg_icon(rom,out,symbols):
+    """FireRed's egg icon (SPECIES_EGG's, number 412, in the same table), as egg_icon.png: the party menu's picture of an egg."""
+    return mon_icon(rom,out,'egg_icon',412,symbols)
+# ---- species art end --------------------------------------------------------------------------------------------------------------
 # ---- town map begin ----------------------------------------------------------------------------------------------------------------
 # FireRed's region map (region_map.c), the picture of the TOWN MAP and of FLY's choice (0.15.0 R-8). Its pictures are `static const`
 # data of that source, so the symbol map names them (sTopBar_Pal ... sKanto_Tilemap): each is the first of its name at or after
@@ -217,32 +295,17 @@ def main():
             every.setdefault(f[-1],[]).append(int(f[0],16)-0x08000000)
     out=ROOT/'assets/battle';out.mkdir(parents=True,exist_ok=True)
     records=[]
-    for name,species,table in [
-        ('charmander',4,'gMonBackPicTable'),
-        ('squirtle',7,'gMonFrontPicTable'),
-        ('bulbasaur',1,'gMonBackPicTable'),
-        ('charmander_front',4,'gMonFrontPicTable'),
-        ('squirtle_back',7,'gMonBackPicTable'),
-        ('bulbasaur_front',1,'gMonFrontPicTable'),
-        ('pidgey',16,'gMonBackPicTable'),
-        ('pidgey_front',16,'gMonFrontPicTable'),
-        ('rattata',19,'gMonBackPicTable'),
-        ('rattata_front',19,'gMonFrontPicTable')
-    ]+[
-        # BL-3026: every Kanto kind's front and back picture, named by its species constant as the game looks for
-        # them (models::species_key, battle_screen::sprite_path), so no screen falls back to a letter.
-        (key+suffix,species,table)
-        for key,species in sorted((k[8:].lower(),v) for k,v in json.loads((ROOT/'data/core.json').read_text(encoding='utf-8'))['ids'].items() if k.startswith('SPECIES_') and 1<=v<=151)
-        for suffix,table in (('_front','gMonFrontPicTable'),('','gMonBackPicTable'))
-        # Squirtle's two came first under other names ('squirtle' is its front, 'squirtle_back' its back).
-        if key!='squirtle' and not (key,suffix) in {('charmander',''),('bulbasaur',''),('pidgey',''),('rattata',''),('charmander','_front'),('bulbasaur','_front'),('pidgey','_front'),('rattata','_front')}
-    ]:
-        ptr=struct.unpack_from('<I',rom,symbols[table]+8*species)[0]-0x08000000
-        palptr=struct.unpack_from('<I',rom,symbols['gMonPaletteTable']+8*species)[0]-0x08000000
-        records.append(picture(rom,out,name,species,table,ptr,palptr))
+    # BL-3026 and 0.21.0 (PIC-152-386, ICON-1-386): every kind's front and back picture in its normal and shiny colours, and its party icon.
+    records.extend(species_art(rom,symbols,out,kinds_of(json.loads((ROOT/'data/core.json').read_text(encoding='utf-8'))['ids'])))
     # Recipe 4: FireRed's own picture of the Pokemon Tower's unidentified GHOST (the ghost case of the opponent's picture load,
     # DecompressGhostFrontPic): a 64 by 64 picture and its palette, each one compressed block of the file, named by its symbol.
     records.append(picture(rom,out,'ghost_front',0,'gGhostFrontPic',symbols['gGhostFrontPic'],symbols['gGhostPalette']))
+    # BR-9: FireRed's egg, in the party menu and the summary: its front picture (SPECIES_EGG's entry of gMonFrontPicTable, gMonFrontPic_Egg with
+    # gMonPalette_Egg) and its icon, named egg_front and egg_card_icon as `battle_screen::sprite_path` and `portraits` look for them.
+    records.append(picture(rom,out,'egg_front',412,'gMonFrontPic_Egg',symbols['gMonFrontPic_Egg'],symbols['gMonPalette_Egg']))
+    records.append(egg_card_icon(rom,out,symbols))
+    # The egg's party icon (the egg itself and its hatch are breeding's, 0.22.0): egg_icon.png, as `portraits` and the party screen look for it.
+    records.append(egg_icon(rom,out,symbols))
     # The twelve mails' cards (mail.c ReadMail, DoInitMailView 8-12; sGfxHeaders): what the BAG's USE on a mail shows. FireRed draws two
     # backgrounds, BG2 filled with tile 1 and BG1 the mail's own map over it, on the backdrop colour; colour 0 of a tile is clear. The
     # card is made here as one 240 x 160 picture, mail_<name>.png, with the two gender colours (sGenderPals, the boy's) in slots 10 and 11.

@@ -116,8 +116,8 @@ pub(super) struct View {
     /// The model key shown and its box.
     pub shown: Option<(String, Vec3)>,
     change: Option<Change>,
-    /// The entities on the stage, and the room's light as it was (restored at the end).
-    pub(super) stage: Option<(Vec<Entity>, f32, f32)>,
+    /// The entities on the stage. The room's dimming is `LightDim`, set while they stand and set back to 1 when they go.
+    pub(super) stage: Option<Vec<Entity>>,
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Change {
@@ -179,7 +179,7 @@ pub(super) fn see_through(
     mut hidden: Local<Vec<Entity>>,
 ) {
     let mut now = Vec::new();
-    if let (Some(look), Some((_, dims)), Some((stage_parts, _, _))) = (view.closeup, view.shown.as_ref(), view.stage.as_ref()) {
+    if let (Some(look), Some((_, dims)), Some(stage_parts)) = (view.closeup, view.shown.as_ref(), view.stage.as_ref()) {
         let centre = stage(&s.game, *dims);
         let ahead = ahead(&s.game);
         let near_face = centre - ahead * (dims.z * 0.5);
@@ -242,20 +242,16 @@ pub(super) fn drive(
     s: Res<Simulation>,
     catalog: Option<Res<models::Catalog>>,
     mut view: ResMut<View>,
-    mut ambient: ResMut<AmbientLight>,
-    mut suns: Query<&mut DirectionalLight, With<presentation::SceneSun>>,
+    mut dim: ResMut<super::daynight_scene::LightDim>,
     mut close: ResMut<presentation::CameraClose>,
 ) {
     let Some(change) = view.change.take() else { return };
     // The old one goes (the light is given back, the camera is the world's again).
-    if let Some((parts, ambient_was, sun_was)) = view.stage.take() {
+    if let Some(parts) = view.stage.take() {
         for e in parts {
             c.entity(e).despawn();
         }
-        ambient.brightness = ambient_was;
-        for mut sun in &mut suns {
-            sun.illuminance = sun_was;
-        }
+        dim.0 = 1.;
         close.0 = false;
     }
     let Change::Open(key, dims) = change else { return };
@@ -281,15 +277,11 @@ pub(super) fn drive(
             Transform::from_translation(view.closeup.map_or(at - ahead * 3., |c| c.eye) + Vec3::Y * 0.8),
         ))
         .id();
-    let ambient_was = ambient.brightness;
-    ambient.brightness = ambient_was * DIM;
-    let mut sun_was = 0.;
-    for mut sun in &mut suns {
-        sun_was = sun.illuminance;
-        sun.illuminance = sun_was * DIM;
-    }
+    // The room is dimmed by a factor the day and night clock multiplies its own light by (daynight_scene::shine is the only writer of
+    // the sun and the ambient light, so the hour and this never fight); closing the view sets it back to 1.
+    dim.0 = DIM;
     close.0 = true;
-    view.stage = Some((vec![model, light], ambient_was, sun_was));
+    view.stage = Some(vec![model, light]);
 }
 
 #[cfg(test)]

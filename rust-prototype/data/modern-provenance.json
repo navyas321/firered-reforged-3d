@@ -1,8 +1,15 @@
 {
  "commit": "51d66c4096cbc62343fd76d075810e5bf269a8d1",
  "counts": {
-  "added_abilities": 18,
+  "added_abilities": 19,
   "added_moves": 182,
+  "added_species": 2,
+  "added_species_level_up_left_out": [
+   [
+    "melmetal",
+    "doubleironbash"
+   ]
+  ],
   "added_with_code": 79,
   "alolan_forms": 18,
   "alolan_level_up_left_out": [],

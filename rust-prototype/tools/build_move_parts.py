@@ -1,0 +1,218 @@
+"""0.26.0 step O1 (design MOVES-animation-overhaul.md MO-2, MO-3, MO-5): writes move-parts.json, the PARTS TABLE: ONE row for
+each of FireRed's effect pictures (sprite templates, 322 as the decompilation's scripts name them), saying what ONE of our own 3D
+parts stands for it: a kit mesh shape (sphere, cone, ring, streak, cylinder, slash, glow) or an emitter's kit picture (puff, spark,
+drop, leaf, shard, ring, streak, soft), the path it takes, its size and how long it lives. A part is data, not code (MO-2); a picture
+that FireRed draws flat (a fist, a five-armed fire sign) becomes a solid shape or a set of streams, never FireRed's picture (MO-3).
+Only names are read from FireRed's scripts (tools/move_facts.py); no picture of any game is copied.
+
+    python -I tools/build_move_parts.py [decomp dir] [out file]    (defaults: reference/pokefirered, move-parts.json)
+
+The row of a template comes from the FIRST rule of RULES that matches its name (a rule says a FORM of FORMS), then the modifiers its
+name carries (Small, Big, Falling, Spiral, ...) change the form's numbers. The output is checked in and never edited by hand.
+The names the tasks and the body of a mon use (a palette blend, a slide, a shake) have no part: they are the stage's and the body's
+own (tools/move_tasks.py), kind "stage" or "body".
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import move_facts as mf
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# A path is where a part goes: `travel` (the user to the target, straight), `arc` (thrown), `homing` (swings in), `at_target`,
+# `at_user`, `rise` (up from where it is), `fall` (down onto the target from above), `orbit` (round the place: several copies),
+# `mid`, `inward` (gathers in to the user), `scatter` (thrown every way from the target).
+FORMS = {
+    # meshes (shape from the kit)
+    'orb':       dict(kind='mesh', shape='sphere', path='travel', r=0.17, life=16, white=0.35),
+    'orb_arc':   dict(kind='mesh', shape='sphere', path='arc', r=0.16, life=22, white=0.3),
+    'orb_homing': dict(kind='mesh', shape='glow', path='homing', r=0.2, life=24, white=0.4),
+    'orb_big':   dict(kind='mesh', shape='sphere', path='travel', r=0.32, life=22, white=0.4),
+    'charge_orb': dict(kind='mesh', shape='glow', path='inward', r=0.3, life=20, white=0.5),
+    'beam':      dict(kind='mesh', shape='streak', path='travel', r=0.09, life=14, white=0.5, tail=0.6),
+    'needle':    dict(kind='mesh', shape='streak', path='travel', r=0.04, life=10, white=0.4, tail=0.3),
+    'bolt':      dict(kind='mesh', shape='streak', path='fall', r=0.06, life=8, white=0.7, tail=1.0),
+    'ring':      dict(kind='mesh', shape='ring', path='at_target', r=0.3, life=16, white=0.2, grow=[0.3, 1.7]),
+    'ring_in':   dict(kind='mesh', shape='ring', path='at_target', r=0.5, life=16, white=0.2, grow=[1.7, 0.3]),
+    'ring_user': dict(kind='mesh', shape='ring', path='at_user', r=0.35, life=18, white=0.2, grow=[0.4, 1.6]),
+    'wave_ring': dict(kind='mesh', shape='ring', path='travel', r=0.28, life=18, white=0.2, grow=[0.6, 1.4]),
+    'slash':     dict(kind='mesh', shape='slash', path='at_target', r=0.5, life=10, white=0.5),
+    'claw':      dict(kind='mesh', shape='slash', path='at_target', r=0.42, life=10, white=0.4, count=3),
+    'fist':      dict(kind='mesh', shape='sphere', path='travel', r=0.16, life=10, white=0.3),
+    'foot':      dict(kind='mesh', shape='cone', path='travel', r=0.2, life=10, white=0.3),
+    'fang':      dict(kind='mesh', shape='cone', path='at_target', r=0.12, life=12, white=0.5, count=2),
+    'horn':      dict(kind='mesh', shape='cone', path='travel', r=0.1, life=12, white=0.4),
+    'wall':      dict(kind='mesh', shape='cylinder', path='at_user', r=0.55, life=24, white=0.1, pulse=True),
+    'glow':      dict(kind='mesh', shape='glow', path='at_target', r=0.3, life=14, white=0.4, pulse=True),
+    'glow_user': dict(kind='mesh', shape='glow', path='at_user', r=0.3, life=16, white=0.4, pulse=True),
+    'splat':     dict(kind='mesh', shape='ring', path='at_target', r=0.25, life=8, white=0.6, grow=[0.2, 1.4]),
+    'star':      dict(kind='mesh', shape='glow', path='orbit', r=0.1, life=14, white=0.7, count=3),
+    'eye':       dict(kind='mesh', shape='glow', path='at_user', r=0.12, life=20, white=0.7, pulse=True),
+    # emitters (a kit picture)
+    'flame':     dict(kind='emitter', picture='puff', path='travel', size=[0.1, 0.2], life=0.3, speed=0.4, spread=14, gravity=-0.6, count=3),
+    'flame_burst': dict(kind='emitter', picture='puff', path='scatter', size=[0.12, 0.05], life=0.35, speed=1.4, spread=170, gravity=-0.9, count=4),
+    'embers':    dict(kind='emitter', picture='spark', path='scatter', size=[0.06, 0.02], life=0.4, speed=1.0, spread=180, gravity=-0.4, count=3),
+    'drops':     dict(kind='emitter', picture='drop', path='travel', size=[0.07, 0.04], life=0.35, speed=1.2, spread=24, gravity=1.6, count=3),
+    'splash':    dict(kind='emitter', picture='drop', path='scatter', size=[0.08, 0.03], life=0.4, speed=1.4, spread=170, gravity=2.0, count=4),
+    'leaves':    dict(kind='emitter', picture='leaf', path='scatter', size=[0.1, 0.08], life=0.5, speed=0.9, spread=180, gravity=0.5, count=3),
+    'leaf_cut':  dict(kind='emitter', picture='leaf', path='travel', size=[0.1, 0.09], life=0.4, speed=0.8, spread=10, gravity=0.0, count=2),
+    'shards':    dict(kind='emitter', picture='shard', path='scatter', size=[0.1, 0.05], life=0.45, speed=1.5, spread=180, gravity=2.2, count=4),
+    'rocks':     dict(kind='emitter', picture='shard', path='fall', size=[0.14, 0.12], life=0.5, speed=0.6, spread=20, gravity=2.6, count=2),
+    'smoke':     dict(kind='emitter', picture='puff', path='at_target', size=[0.12, 0.3], life=0.6, speed=0.3, spread=60, gravity=-0.5, count=4, blend='alpha'),
+    'dust':      dict(kind='emitter', picture='puff', path='at_target', size=[0.1, 0.28], life=0.5, speed=0.5, spread=120, gravity=0.2, count=4, blend='alpha'),
+    'sparkles':  dict(kind='emitter', picture='spark', path='at_target', size=[0.07, 0.03], life=0.6, speed=0.4, spread=180, gravity=-0.2, count=3),
+    'notes':     dict(kind='emitter', picture='ring', path='travel', size=[0.06, 0.1], life=0.6, speed=0.5, spread=30, gravity=-0.3, count=2),
+    'hearts':    dict(kind='emitter', picture='spark', path='rise', size=[0.1, 0.07], life=0.7, speed=0.5, spread=40, gravity=-0.5, count=2),
+    'bubbles':   dict(kind='emitter', picture='ring', path='rise', size=[0.06, 0.1], life=0.7, speed=0.4, spread=50, gravity=-0.4, count=3),
+    'feathers':  dict(kind='emitter', picture='streak', path='scatter', size=[0.1, 0.07], life=0.7, speed=0.7, spread=180, gravity=0.7, count=2),
+    'letters':   dict(kind='emitter', picture='ring', path='rise', size=[0.06, 0.12], life=0.8, speed=0.3, spread=20, gravity=-0.3, count=1),
+    'thread':    dict(kind='emitter', picture='streak', path='travel', size=[0.04, 0.03], life=0.4, speed=1.0, spread=6, gravity=0.0, count=3, trail=True),
+    'coins':     dict(kind='emitter', picture='spark', path='fall', size=[0.08, 0.08], life=0.6, speed=0.5, spread=40, gravity=1.8, count=2),
+    'spores':    dict(kind='emitter', picture='soft', path='at_target', size=[0.06, 0.05], life=0.7, speed=0.3, spread=180, gravity=0.3, count=4),
+    'gas':       dict(kind='emitter', picture='puff', path='travel', size=[0.1, 0.3], life=0.6, speed=0.5, spread=30, gravity=-0.1, count=3, blend='alpha'),
+    'mist':      dict(kind='emitter', picture='soft', path='at_target', size=[0.15, 0.35], life=0.8, speed=0.2, spread=180, gravity=0.0, count=3, blend='alpha'),
+    'whirl':     dict(kind='emitter', picture='streak', path='orbit', size=[0.08, 0.04], life=0.6, speed=0.8, spread=180, gravity=0.0, count=3, trail=True),
+    'fall_stuff': dict(kind='emitter', picture='soft', path='fall', size=[0.08, 0.06], life=0.5, speed=0.6, spread=40, gravity=1.5, count=3),
+    'tint':      dict(kind='emitter', picture='soft', path='at_target', size=[0.2, 0.3], life=0.5, speed=0.1, spread=180, gravity=0.0, count=2),
+    # not parts
+    'stage':     dict(kind='stage'),
+    'body':      dict(kind='body'),
+}
+
+# First match wins. A name is matched without its "gSpriteTemplate" or "SpriteTemplate" decoration, case as written.
+RULES = [
+    (r'PaletteBlend|ShakeMonOrTerrain', 'stage'),
+    (r'^(SlideMon|HorizontalLunge|VerticalDip|SlidingKick|RapidSpin|FlyBallUp|FlyBallAttack|BounceBall|DiveBall)|SlideMonTo', 'body'),
+    (r'HitSplat', 'splat'),
+    (r'AirCutterSlice|AirWaveCrescent|KnockOffStrike', 'slash'),
+    (r'SkyAttackBird', 'orb_big'),
+    (r'PainSplitProjectile|TriAttackTriangle|SharpenSphere', 'orb_arc'),
+    (r'LusterPurgeCircle|Recycle', 'ring'),
+    (r'CurseNail', 'needle'),
+    (r'Lick', 'fist'),
+    (r'Explosion', 'flame_burst'),
+    (r'FireBlastRing|FireSpiral|FireSpin|WillOWispFire', 'whirl'),
+    (r'FireBlastCross|FireSpread', 'flame_burst'),
+    (r'LargeFlame|OverheatFlame|OutrageFlame|DragonBreathFire|DragonRageFire|FlamethrowerFlame|FirePlume|EmberFlare|Ember\b|^Ember|SuperpowerFireball|WeatherBallFireDown', 'flame'),
+    (r'Lightning|ThunderWave|Electricity|ElectricPuff|ZapCannonSpark', 'bolt'),
+    (r'ThunderboltOrb|ZapCannonBall|KinesisZapEnergy|SparkElectricity', 'bolt'),
+    (r'HydroCannonBeam|AuroraBeamRing|IceBeam|SignalBeam|HyperBeamOrb|Beam', 'beam'),
+    (r'SolarBeamBigOrb|GrowingChargeOrb|GrowingShockWaveOrb|HydroCannonCharge|TailGlowOrb|AbsorptionOrb|StockpileAbsorption|PowerAbsorption', 'charge_orb'),
+    (r'Orb', 'orb_homing'),
+    (r'WaterGunProjectile|WaterBubbleProjectile|WaterGunDroplet|SprayWaterDroplet|TearDrop|WaterHitSplat|WaterPulse|DiveWaterSplash', 'drops'),
+    (r'WaterBubble|ToxicBubble|PoisonBubble|SmallBubblePair|SmallDriftingBubbles|AcidPoison|Bubble', 'bubbles'),
+    (r'Whirlpool|MovementWaves|ThinRing|BlendThinRing|Supersonic|Screech|Uproar|HyperVoice|PsywaveRing|Ring', 'ring'),
+    (r'Leaf|Petal|Flower|VineWhip|FrenzyPlant|Root|Seed|BulletSeed|SweetScent', 'leaves'),
+    (r'SleepPowder|StunSpore|PoisonPowder|SporeParticle|Powder', 'spores'),
+    (r'RockBlast|RockTomb|FallingRock|EruptionFalling|AncientPowerRock|SuperpowerRock|RockScatter|RockFragment|TwisterRock|IceBallChunk|IceGroundSpike|Icicle|Shard', 'rocks'),
+    (r'Crystal|Snowball|PowderSnow|IceBall|Ice', 'shards'),
+    (r'Dirt|Mud|Sand|Mound|Plume', 'dust'),
+    (r'Smoke|SmogCloud|MistCloud|PoisonGasCloud|YawnCloud|Cloud|Gas|BreathPuff|Sludge', 'smoke'),
+    (r'Mist|Fog', 'mist'),
+    (r'Heart', 'hearts'),
+    (r'MusicNote|Bell|Metronome|MetalSound|SonicBoom|WavyMusic|Whirlwind|RoarNoise|GustToTarget|EllipticalGust|AirWave|AirCutter|RazorWind|Tornado', 'notes'),
+    (r'Letter|Snore|Z\b|Zzz', 'letters'),
+    (r'Feather|Angel', 'feathers'),
+    (r'Coin|Present|Coin', 'coins'),
+    (r'WebThread|SpiderWeb|StringWrap|ConstrictBinding|Thread|String', 'thread'),
+    (r'Needle|Spike|Pin|Stinger|Fury', 'needle'),
+    (r'Fang|SharpTeeth|ViceGrip|ClampJaw|Guillotine|SuperFang|Teeth', 'fang'),
+    (r'Horn|Megahorn', 'horn'),
+    (r'Scratch|Claw|Slash|Slice|Cutting|Cutter|Swords|Blade|FalseSwipe|Swipe|Cut', 'slash'),
+    (r'Foot|Stomp|Kick', 'foot'),
+    (r'Fist|Punch|Hand|Clap|Chop|Thrust|Bonemerang|SpinningBone|Slam|ArmThrust|Pencil', 'fist'),
+    (r'Wall|Barrier|Protect|Guard|Reflect|LightScreen|MagicCoat|MirrorCoat', 'wall'),
+    (r'Star|Sparkle|Sparkling|Confetti|Halo|Wish|Granting|Spotlight|Sunlight|Moonlight|Moon|Sun', 'sparkles'),
+    (r'Eye|Leer|Opening|Magnify|Alert|Question|Exclamation|Anger|Mark|Kinesis', 'eye'),
+    (r'Egg|Ball|Bomb|Boulder|Pellet|Bag|Bottle|Throw|Coin', 'orb_arc'),
+    (r'Fire|Flame|Burn', 'flame'),
+    (r'Spark|Electric|Zap', 'embers'),
+    (r'Water|Rain|Drop', 'drops'),
+    (r'Impact|Cross|Blast|Burst|Scatter|Random', 'flame_burst'),
+]
+DEFAULT = 'glow'
+
+# Modifiers a name carries: they change the form's numbers (multiplier of the radius or size, of the life, a path word).
+MODIFIERS = [
+    (r'Small', dict(scale=0.7)), (r'Big|Large', dict(scale=1.4)), (r'Medium', dict(scale=1.0)), (r'Fast', dict(life=0.7)),
+    (r'Slow', dict(life=1.4)), (r'Falling|Down', dict(path='fall')), (r'Rising|Up\b|Up$', dict(path='rise')),
+    (r'Spiral|Spin|Orbit|Swirling', dict(path='orbit')), (r'Inward|Shrinking|Absorb', dict(path='inward')),
+    (r'Outward|Expanding|Opening', dict(path='scatter')), (r'Homing|Seek|LockOn', dict(path='homing')),
+    (r'Projectile|ToTarget|Lunge|Flying|Fly\b', dict(path='arc')),
+]
+
+
+def clean(template):
+    t = template
+    t = re.sub(r'^g', '', t)
+    t = re.sub(r'SpriteTemplate$', '', t)
+    t = re.sub(r'^SpriteTemplate_', '', t)
+    return t
+
+
+def form_of(name):
+    for pattern, form in RULES:
+        if re.search(pattern, name):
+            return form, pattern
+    return DEFAULT, None
+
+
+def row_of(template):
+    name = clean(template)
+    form, why = form_of(name)
+    spec = dict(FORMS[form])
+    row = {'form': form}
+    if spec['kind'] in ('stage', 'body'):
+        row['kind'] = spec['kind']
+        return row
+    scale, life = 1.0, 1.0
+    for pattern, mod in MODIFIERS:
+        if re.search(pattern, name):
+            scale *= mod.get('scale', 1.0)
+            life *= mod.get('life', 1.0)
+            if 'path' in mod:
+                spec['path'] = mod['path']
+    for key, value in spec.items():
+        if key == 'r':
+            value = round(value * scale, 4)
+        elif key == 'life' and spec['kind'] == 'mesh':
+            value = max(4, round(value * life))
+        elif key == 'life':
+            value = round(value * life, 3)
+        elif key == 'size':
+            value = [round(value[0] * scale, 4), round(value[1] * scale, 4)]
+        row[key] = value
+    return row
+
+
+def build(template_names):
+    return {t: row_of(t) for t in sorted(template_names)}
+
+
+def main(argv):
+    args = [a for a in argv if not a.startswith('--')]
+    decomp = Path(args[0]) if args else ROOT / 'reference' / 'pokefirered'
+    out = Path(args[1]) if len(args) > 1 else ROOT / 'move-parts.json'
+    moves = mf.facts(decomp)
+    names = {t for m in moves.values() for t in m['all_templates']}
+    table = build(names)
+    doc = {
+        'format': 1,
+        'about': "Made by tools/build_move_parts.py; never edited by hand (MO-2). One row for each effect picture (sprite template) FireRed's "
+                 "move scripts name: the form it stands for in our own 3D kit, a mesh shape or an emitter's picture, its path, size and life. "
+                 "`stage` and `body` rows are tasks of the stage and of the user's body, not parts. Only the names of FireRed's scripts are used.",
+        'forms': FORMS,
+        'templates': table,
+    }
+    out.write_text(json.dumps(doc, indent=1) + '\n', encoding='utf-8', newline='\n')
+    from collections import Counter
+    c = Counter(r['form'] for r in table.values())
+    print(len(table), 'templates;', ', '.join(f'{k} {v}' for k, v in c.most_common()))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
