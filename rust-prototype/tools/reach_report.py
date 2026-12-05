@@ -82,6 +82,8 @@ def own_gifts():
 
 
 def reach(view, data, all_kinds, evo, eggs):
+    if 'script_gives' not in data:
+        raise SystemExit('data/encounters.json is from an older import (no script_gives): run python tools/import_encounters.py')
     got = set(wild(data)) | set(data['script_gives']) | trades() | set(STARTERS) | set(ROAMERS)
     if view == 'modern':
         got |= own_gifts()
