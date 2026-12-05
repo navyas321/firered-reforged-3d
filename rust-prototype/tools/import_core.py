@@ -435,11 +435,16 @@ assert (by_key['INGAME_TRADE_NIDORAN']['nickname'], by_key['INGAME_TRADE_NIDORAN
 assert (by_key['INGAME_TRADE_NIDORINOA']['nickname'], by_key['INGAME_TRADE_NIDORINOA']['species']) == ('NINA', ids['SPECIES_NIDORINA'])
 assert by_key['INGAME_TRADE_LICKITUNG']['requested_species'] == ids['SPECIES_GOLDUCK']
 assert by_key['INGAME_TRADE_MR_MIME']['requested_species'] == ids['SPECIES_ABRA'] and by_key['INGAME_TRADE_MR_MIME']['personality'] == 0x9cae
+# The FAME CHECKER (0.17.0; fame_checker.c, data/text/fame_checker.inc): the sixteen people, their facts and the scripts that unlock them.
+from import_fame import fame_table
+fame_files = sorted(p.relative_to(REF).as_posix() for p in [*REF.glob('data/maps/*/scripts.inc'), *REF.glob('data/scripts/*.inc')]
+    if re.search(r'^\s*famechecker\s', p.read_text(encoding='utf-8'), re.M))
+fame = fame_table(read, fame_files, trainer_ids, trainers)
 data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers, rematches=rematches, encounter_songs=encounter_songs,
-    natures=natures, experience=experience, text=text, choice_lists=choice_lists, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets, tutor_learnsets=tutor_learnsets, tutor_moves=tutor_moves, in_game_trades=in_game_trades, species_labels=species_labels)
+    natures=natures, experience=experience, text=text, choice_lists=choice_lists, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets, tutor_learnsets=tutor_learnsets, tutor_moves=tutor_moves, in_game_trades=in_game_trades, species_labels=species_labels, fame=fame)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 (ROOT/'data/core-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources,
     status='Imported tables; new runtime behaviour unverified against original C.',
-    counts=dict(rematch_rows=len(rematches), species=len(species), moves=len(moves), items=len(item_data), item_effects=len(item_effects), choice_sets=len(multichoice), choice_rows=choice_row_count, choice_list_menus=len(list_menu), in_game_trades=len(in_game_trades))), indent=2)+'\n')
+    counts=dict(rematch_rows=len(rematches), species=len(species), moves=len(moves), items=len(item_data), item_effects=len(item_effects), choice_sets=len(multichoice), choice_rows=choice_row_count, choice_list_menus=len(list_menu), in_game_trades=len(in_game_trades), fame_persons=len(fame['persons']), fame_sites=len(fame['sites']))), indent=2)+'\n')
 print(f'Imported {len(species)} species entries, {len(moves)} moves, {len(item_data)} items and six growth tables.')
 print(f'Imported {len(trainers)} trainers; left out {len(dropped)} with no Pokemon (Ruby and Sapphire leftovers)')

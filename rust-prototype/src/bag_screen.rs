@@ -440,6 +440,7 @@ pub(super) fn controls(
     mut ride: ResMut<super::ride_field::RideAsk>,
     (sim, mut escape, mut fishing, roamers, mut itemfinder, mut seeker): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>, ResMut<super::itemfinder_scene::ItemfinderScene>, ResMut<super::vs_seeker_scene::VsSeekerScene>),
     mut menu: ResMut<super::start_menu::StartMenu>,
+    mut fame: ResMut<super::fame_screen::FameScreen>,
 ) {
     bag.just_closed = false;
     if !bag.open || bag.hidden || evolution.run.is_some() {
@@ -519,6 +520,18 @@ pub(super) fn controls(
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
             if current.is_some_and(|(id, _)| session.data.ids.get("ITEM_COIN_CASE") == Some(&id)) {
                 bag.mode = Mode::Message(coin_case_line(session.state.coins));
+                break;
+            }
+        }
+        // The FAME CHECKER (FieldUseFunc_FameChecker, item_use.c 680): its screens open and the BAG waits behind them, to come back as
+        // FireRed's UseFameCheckerFromBag returns to the bag menu (fame_screen.rs).
+        if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
+            let fame_use = current.is_some_and(|(id, _)| session.data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) == Some("FieldUseFunc_FameChecker"));
+            if fame_use {
+                fame.begin(true);
+                bag.hidden = true;
+                bag.mode = Mode::List;
+                hand.by_key();
                 break;
             }
         }
