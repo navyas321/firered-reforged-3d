@@ -2221,16 +2221,17 @@ pub(super) const STORY_ENDS: [StoryEnd; 5] = [
     // Road and the south). Route 12's SNORLAX at (14, 70) blocks the road south to Route 13 (Route 12's `down` connection); Route
     // 16's at (31, 13) blocks the road west of Celadon City to Route 17 (Route 16's `down` connection, the Cycling Road). Once
     // the FLUTE has woken a SNORLAX the way is open, so arriving on Route 13 or on Route 17 says the line once (a flag each).
-    // Saffron City's four gates are not here: they refuse in their own words (SAFFRON_GATE_CLOSED) until Saffron is built.
+    // Saffron City's four gates open to the TEA (0.19.0: SAFFRON_BUILT).
     StoryEnd { badge: 4, place: "route13", said: "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13", line: STORY_END_LINE, built: true },
     StoryEnd { badge: 4, place: "route17", said: "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17", line: STORY_END_LINE, built: true },
 ];
 
-/// Saffron City is not built: its four gates (Route 5's south gate, Route 6's north, Route 7's east, Route 8's west) keep the guard's
-/// own refusal ("I'm on guard duty. Gee, I'm thirsty, though! Oh, wait there, the road's closed.") whatever the player holds, and
-/// do not take the TEA. Each row: FireRed's three trigger scripts of the gate (the cells in front of the guard) and the own script
-/// that says the refusal as FireRed's `GuardTrigger` does without the TEA. Set to true when Saffron City is in the game.
-pub(super) const SAFFRON_BUILT: bool = false;
+/// Saffron City is built (0.19.0, story stretch 6): its four gates (Route 5's south gate, Route 6's north, Route 7's east, Route 8's
+/// west) run FireRed's own scripts: the guard refuses without the TEA ("Oh, wait there, the road's closed.") and, with it, takes it
+/// and opens all four (VAR_MAP_SCENE_ROUTE5_ROUTE6_ROUTE7_ROUTE8_GATES 1). While it is false (a build without the city) each gate gives
+/// the own refusal whatever the player holds. Each row: FireRed's three trigger scripts of the gate (the cells in front of the guard)
+/// and the own script that says the refusal as FireRed's `GuardTrigger` does without the TEA.
+pub(super) const SAFFRON_BUILT: bool = true;
 pub(super) const SAFFRON_GATES: [([&str; 3], &str); 4] = [
     (["Route5_SouthEntrance_EventScript_GuardTriggerLeft", "Route5_SouthEntrance_EventScript_GuardTriggerMid", "Route5_SouthEntrance_EventScript_GuardTriggerRight"], "OwnScene_Route5Gate_Closed"),
     (["Route6_NorthEntrance_EventScript_GuardTriggerLeft", "Route6_NorthEntrance_EventScript_GuardTriggerMid", "Route6_NorthEntrance_EventScript_GuardTriggerRight"], "OwnScene_Route6Gate_Closed"),
@@ -5370,8 +5371,8 @@ mod trainer_battle_tests {
         assert!(story_end_in(&all, "route13", st).is_none(), "once");
     }
 
-    /// R-11, the Saffron gates: while Saffron City is not built, a trigger of each of the four gates gives the guard's own refusal and
-    /// any other script is left as it is (the table names FireRed's scripts, and the own script each gives).
+    /// R-11, the Saffron gates: a build without Saffron City gives a trigger of each of the four gates the guard's own refusal and
+    /// any other script is left as it is (the table names FireRed's scripts, and the own script each gives); this build has the city.
     #[test]
     fn a_saffron_gate_gives_its_refusal_until_saffron_is_built() {
         let scripts = firered_native_prototype::field::Data::source();
@@ -5384,7 +5385,7 @@ mod trainer_battle_tests {
             }
         }
         assert_eq!(saffron_gate_in("Route5_SouthEntrance_EventScript_Guard".to_string(), false), "Route5_SouthEntrance_EventScript_Guard", "the guard's talk is FireRed's");
-        assert!(!SAFFRON_BUILT);
+        assert!(SAFFRON_BUILT, "0.19.0 built Saffron City: the gates run FireRed's own scripts");
     }
 
     /// R-2 D-2 (C-1 to C-6): the Twins of Route 8 are double trainers (trainerbattle mode 4). With one usable Pokemon,

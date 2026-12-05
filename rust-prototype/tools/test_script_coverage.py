@@ -36,11 +36,15 @@ STRETCH = re.compile(r'^(Route5|UndergroundPath|Route6|VermilionCity|SSAnne|Rout
 # The Pokemon Tower (0.15.0, R-6): the decompilation's seven floors, 1F to 7F (the ghosts, the purified zone, the MAROWAK battle, the
 # three ROCKET grunts, MR. FUJI).
 TOWER = re.compile(r'^PokemonTower(_|$)')
+# Stretch 6 (0.19.0): Saffron City with its buildings (the Gym, the Dojo, the Fan Club) and Silph Co.'s eleven floors with the lift: 24 of the
+# decompilation, less the Center's Cable Club floor.
+MARSH = re.compile(r'^(SaffronCity|SilphCo)(_|$)')
 # Maps of the patterns above that are NOT in the game (data/world.json has no map with that source): not walked. The test fails
 # when a map is missing from the game and not named here, and when a map named here is in the game after all.
 NOT_IN_THE_GAME = {
     'CeruleanCity_PokemonCenter_2F': "the Center's second floor (Cable Club): Cerulean has no 2F in the game (three Centers have one: Viridian, Pewter, Route 4)",
     'VermilionCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
+    'SaffronCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
     'Route6_UnusedHouse': 'the unused house of Route 6 (FireRed never links a door to it)',
 }
 # Scripts the ENGINE starts with no map event (T-2): FireRed's C names them (field_control_avatar.c, field_specials.c, the
@@ -102,6 +106,12 @@ NOT_YET_GROUPS = {
         'movement:rock_smash_break': 'EventScript_FldEffRockSmash / EventScript_RockSmash: the rock breaking (MOVEMENT_ACTION_ROCK_SMASH_BREAK)',
     },
     'the PCs (the engine script EventScript_PC)': {
+    },
+    'the Fan Club (0.19.0, being built)': {
+        'Script_IsFanClubMemberFanOfPlayer': 'SaffronCity_PokemonTrainerFanClub: which members are fans of the player',
+        'Script_GetNumFansOfPlayerInTrainerFanClub': 'SaffronCity_PokemonTrainerFanClub: the number of fans',
+        'Script_BufferFanClubTrainerName': 'SaffronCity_PokemonTrainerFanClub: the member names',
+        'Script_TryLoseFansFromPlayTime': 'SaffronCity_PokemonTrainerFanClub: fans lost with play time',
     },
     'Seagallop (the Sevii ferry)': {
         'IsPlayerLeftOfVermilionSailor': 'VermilionCity_EventScript_CheckSeagallopPresent (only once VAR_MAP_SCENE_VERMILION_CITY is 3 and the Sevii Islands are reached)',
@@ -443,7 +453,7 @@ def walk_scripts(starts, archive, seen=None):
     return gaps, seen
 
 
-def coverage(pattern_list=(FIRST_PART, STRETCH, TOWER)):
+def coverage(pattern_list=(FIRST_PART, STRETCH, TOWER, MARSH)):
     """The walk over the covered maps and the engine's scripts. Returns a dict: maps (walked), absent (decomp maps of the
     patterns that are not in the game), starts, gaps (commands, specials, movement), uses (stand-ins reached: dofieldeffect),
     reached (every command and special reached), seen, labels, missing (events naming a label the archive lacks), engine
@@ -490,9 +500,11 @@ class Coverage(unittest.TestCase):
         first = [m for m in self.maps if FIRST_PART.match(m)]
         stretch = [m for m in self.maps if STRETCH.match(m)]
         tower = [m for m in self.maps if TOWER.match(m)]
+        marsh = [m for m in self.maps if MARSH.match(m)]
         self.assertEqual(len(first), 50, "the built story's maps in the game: the first part's 37 and 0.12.0's stretch's 13 (Cerulean City, Routes 24 and 25)")
         self.assertEqual(len(stretch), 51, "the stretch to the THUNDERBADGE in the game: 53 of the decompilation, less two named in NOT_IN_THE_GAME")
         self.assertEqual(len(tower), 7, "the Pokemon Tower's floors in the game: 1F to 7F, all of the decompilation's")
+        self.assertEqual(len(marsh), 23, "stretch 6 in the game: 24 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
         self.assertEqual(sorted(self.c['absent']), sorted(NOT_IN_THE_GAME), 'a covered map that is not in the game is named in NOT_IN_THE_GAME, and none named there is in the game')
         self.assertGreater(len(self.c['starts']), 1400, 'their scripts: the table entries, objects, signs, triggers, labels and the engine\'s')
         self.assertEqual(self.c['missing'], [], 'an event names a script label the archive does not have')
@@ -503,7 +515,7 @@ class Coverage(unittest.TestCase):
         # CLOSED_FOR_NOW), but the pieces other open work builds now.
         words = (ROOT / 'src/own_words.rs').read_text(encoding='utf-8')
         listed = set(re.findall(r'"(\w+)",', words[words.index('pub const CLOSED_FOR_NOW:'):words.index('pub fn closed_line')]))
-        being_built = ('ROCK SMASH (field moves)', 'berry powder')
+        being_built = ('ROCK SMASH (field moves)', 'berry powder', 'the Fan Club')
         open_gap = sorted(k for k, why in NOT_YET.items() if k in self.gaps and not why.startswith(being_built) and k not in listed)
         self.assertEqual(open_gap, [], 'in NOT_YET and reachable, but no closed-for-now line answers it: add it to CLOSED_FOR_NOW in src/own_words.rs')
         gone = sorted(k for k in NOT_YET if k not in self.gaps)

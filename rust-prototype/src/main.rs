@@ -61,6 +61,7 @@ mod launcher_smoke;
 mod story_smoke;
 mod story_smoke_cascade;
 mod story_smoke_flute;
+mod story_smoke_marsh;
 mod story_smoke_thunder;
 mod menu_repeat;
 mod prompt_keys;
