@@ -1571,6 +1571,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     manifest = {"recipe": RECIPE, "rooms": {}}
     scaled = []
     unbound = {}   # (room, kind) -> the whole-piece scale of a piece that fits nowhere within the bound (RC-19)
+    thawed = set()  # (room, kind) of a released room's pin let go because its part was squeezed under the bound (D-505)
     whole = {}
     walls = []
     left = []
@@ -1720,6 +1721,22 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 if "whole" in pin:
                     whole[(name, kind)] = tuple(pin["whole"])
                 found = (mdl, bone, mdl.extent([bone] + ([under] if under is not None else [])), under, pin.get("joins"), 1.0, "pinned: as the release shipped it")
+                # D-505 (the owner, 2026-12-04: "just fix them all"), RC-24 amended: a pin is kept only while the part it names is not
+                # squeezed below the bound (RC-19) on the cells the plan lays for it. A squeezed pin is let go and the piece is chosen
+                # again by today's rules (the next candidate that fits within the bound), so no released room keeps a squeezed piece.
+                # (A way up is the one exception: it keeps its full height and its squeeze is listed, RC-19 ii; and a pin that holds a
+                # whole-group size says so with "whole".)
+                if info["class"] == "piece" and not stairs and "whole" not in pin:
+                    _, e_pin, q_pin, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
+                    if e_pin is not None:
+                        worst_pin = min(min(squeeze(e_pin, q_pin, w_)[:2]) for w_ in (wants_of.get(kind) or [want]))
+                        if worst_pin < 0.5:
+                            log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is squeezed to {worst_pin:.2f}, under the bound (D-505): chosen again by today's rules")
+                            found = None
+                            pin = None
+                            thawed.add((name, kind))
+            if found is not None:
+                pass
             elif hand:
                 key, bone_name = hand[0]["piece"].split(":")
                 mdl = model(key)
@@ -1816,7 +1833,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                         if place == "own room" and info["class"] == "piece":
                             for rank0, o, _ in list(cands):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
-                                cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, want[:2], contain=not frozen(name))]
+                                cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, want[:2], contain=not (frozen(name) and (name, kind) not in thawed))]
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
@@ -1853,7 +1870,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                                 if across > 0.05 and cells[0] / across < 0.75:
                                     continue
                             # (a room the newest release shipped keeps its pieces as shipped, RC-24: no repeat, no lump containment)
-                            if info.get("repeat") and not frozen(name) and cells is want and (name, kind) not in whole and not info.get("group"):
+                            if info.get("repeat") and not (frozen(name) and (name, kind) not in thawed) and cells is want and (name, kind) not in whole and not info.get("group"):
                                 sqs = [repeat_squeeze(ext_m, q, w) for w in (wants_of.get(kind) or [want])]
                                 sq = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
                             elif cells is want and len(wants_of.get(kind, [])) > 1:
@@ -2002,7 +2019,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 item["want"] = [round(v, 3) for v in want_of.get(kind, (0.0, 0.0))]
                 item["counted"] = [round(v, 3) for v in ch["counted"]]
                 # (a group laid as one piece over its box is squeezed as the box says, RC-11k)
-                if info.get("repeat") and not frozen(name) and (name, kind) not in whole:
+                if info.get("repeat") and not (frozen(name) and (name, kind) not in thawed) and (name, kind) not in whole:
                     item["repeat"] = True
                 item["worst"] = round(min(min(repeat_squeeze(e, q, w)[:2]) for w in (wants_of.get(kind) or [want_of.get(kind, (1, 1))])) if item.get("repeat") else min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
             if (name, kind) in whole:
@@ -2043,7 +2060,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                     item["lamp"] = {"material": extras["lamp_material"], **framed(ltris)}
             entry["pieces"][kind] = item
             pin_size = pinned.get(name, {}).get("pieces", {}).get(kind, {}).get("size")
-            if pin_size and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):
+            if pin_size and (name, kind) not in thawed and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):
                 raise SystemExit(f"rooms: {name} is a released room: its {kind} was {pin_size} as shipped and the importer made {item['size']}: a rule changed it")
             log(f"rooms: {name}: {kind} <- {item['source']} ({place}), {item['size']}")
         if left_why:

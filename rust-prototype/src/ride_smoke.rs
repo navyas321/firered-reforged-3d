@@ -94,12 +94,27 @@ enum Step {
     UntilBattle,
     /// The rematch is won as the field reads it.
     WinBattle,
+    /// 0.17.0 (`FR3D_RIDE_SMOKE=daycare`): a Story game with a CHARMANDER and a PIDGEY of level 5 in Route 5's Day Care.
+    SetupDayCare,
+    /// Stand beside the person whose script this is, facing him, and press A.
+    TalkTo(&'static str),
+    /// A pressed every few frames until the script has ended and the field is free (the questions are answered by their first row, the
+    /// chooser by its first Pokemon).
+    Mash,
+    /// Walk left and right in the room until the Day Care has counted this many steps.
+    WalkUntilSteps(u32),
+    /// 0.17.0 (`FR3D_RIDE_SMOKE=daycare`): the Move Deleter's room: the CHARMANDER knows CUT, SCRATCH, GROWL and EMBER.
+    SetupDeleter,
     /// 0.17.0 (`FR3D_RIDE_SMOKE=fame`): a Story game with the FAME CHECKER in the bag, at the foot of the sign of OAK's lab in Pallet Town.
     SetupFame,
     /// A key at the sign: the player faces it and presses A.
     SignA,
     /// The BAG, to the FAME CHECKER and USE (the start menu's own rows, then the pocket, A, A on USE).
     UseFame,
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=flight`): a Story game with a CHARIZARD in the team, the THUNDERBADGE and the HM of FLY in the bag.
+    SetupFlight,
+    /// Hold a key for this many frames (a direction to fly, X for the hold that flies him back).
+    Hold(KeyCode, u32),
 }
 
 #[derive(Resource, Default)]
@@ -130,6 +145,8 @@ pub(super) struct RideSmoke {
     push_seen: bool,
     /// Frames the field has been free in a row (Dismiss).
     free_for: u32,
+    /// What the run noted for its checks (the money and the experience before).
+    money: u32,
     /// Checks the script must have made to pass.
     min_checks: usize,
 }
@@ -148,8 +165,14 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look45") {
             return Self { result: enabled.then_some(result), script: look45_script(), min_checks: 8, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("daycare") {
+            return Self { result: enabled.then_some(result), script: daycare_script(), min_checks: 4, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("fame") {
             return Self { result: enabled.then_some(result), script: fame_script(), min_checks: 4, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("flight") {
+            return Self { result: enabled.then_some(result), script: flight_script(), min_checks: 9, ..default() };
         }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60),
             // The map the run starts on is built before the scenery is known to the field; a placement builds it again with it.
@@ -246,6 +269,20 @@ fn seeker_script() -> Vec<Step> {
     v
 }
 
+/// 0.17.0, Route 5's Day Care and the Move Deleter from the player's own A press on the person: FireRed's scripts, the party chooser,
+/// the steps walked, the fee. Pictures ride-daycare-*.png.
+fn daycare_script() -> Vec<Step> {
+    const MAN: &str = "Route5_PokemonDayCare_EventScript_DaycareMan";
+    const DELETER: &str = "FuchsiaCity_House3_EventScript_MoveDeleter";
+    let mut v = vec![Step::Wait(40), Step::SetupDayCare, Step::Wait(60), Step::ScriptsOn, Step::Place("route5_daycare", 3, 5, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Shot("ride-daycare-01-room")];
+    v.extend([Step::TalkTo(MAN), Step::Wait(60), Step::Shot("ride-daycare-02-man-asks"), Step::Mash, Step::Check("one POKeMON left with the man, CHARMANDER out of the team")]);
+    v.extend([Step::WalkUntilSteps(110), Step::Check("one point of experience for every step")]);
+    v.extend([Step::TalkTo(MAN), Step::Wait(60), Step::Shot("ride-daycare-03-man-returns"), Step::Mash, Step::Check("taken back at level 7 for 300, in full HP"), Step::Shot("ride-daycare-04-back")]);
+    // The Move Deleter of Fuchsia.
+    v.extend([Step::SetupDeleter, Step::Wait(60), Step::Place("fuchsia_house3", 3, 5, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::TalkTo(DELETER), Step::Wait(60), Step::Shot("ride-daycare-05-deleter-asks"), Step::Mash, Step::Check("CUT forgotten completely, the others moved up"), Step::Shot("ride-daycare-06-deleter-done"), Step::Wait(10)]);
+    v
+}
+
 /// 0.17.0, the FAME CHECKER from the player's own keys: A on the sign of OAK's lab (FAMECHECKER_OAK), the start menu's BAG, the FAME
 /// CHECKER and USE, A on OAK for his facts, B back out to the BAG. Pictures ride-fame-*.png.
 fn fame_script() -> Vec<Step> {
@@ -292,6 +329,23 @@ fn look45_script() -> Vec<Step> {
     v
 }
 
+/// 0.18.0, FL-1 to FL-13 played with real key events from Pallet's shore: the CHARIZARD carries him (the ride button), flies low and is
+/// stopped by the pond as a walker is; X rises into the sky over the pond; X over the water is refused ("You can't land here yet.", no
+/// SURF); X over the shore lands; the sky over Route 1 (not yet stood on) turns him round with its line; holding X flies him back to the
+/// tile he rose from. Pictures ride-flight-*.png.
+fn flight_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::SetupFlight, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
+    v.extend([Step::BikeAsk, Step::Wait(150), Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
+    v.extend([Step::Hold(KeyCode::ArrowDown, 60), Step::Check("the pond stops a low flyer"), Step::Shot("ride-flight-02-shore")]);
+    v.extend([Step::Press(KeyCode::KeyX), Step::Wait(40), Step::Shot("ride-flight-03-rising"), Step::Wait(110), Step::Check("high in the sky"), Step::Shot("ride-flight-04-high")]);
+    v.extend([Step::Hold(KeyCode::ArrowDown, 12), Step::Wait(10), Step::Check("over the pond, nothing in the way"), Step::Shot("ride-flight-05-over-the-pond")]);
+    v.extend([Step::Press(KeyCode::KeyX), Step::Wait(20), Step::Check("no landing on the water"), Step::Dismiss, Step::Wait(20)]);
+    v.extend([Step::Hold(KeyCode::ArrowUp, 12), Step::Wait(10), Step::Press(KeyCode::KeyX), Step::Wait(140), Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
+    v.extend([Step::Press(KeyCode::KeyX), Step::Wait(140), Step::Hold(KeyCode::ArrowUp, 140), Step::Wait(20), Step::Check("a closed sky turns him round"), Step::Shot("ride-flight-07-closed-sky"), Step::Dismiss, Step::Wait(20)]);
+    v.extend([Step::Hold(KeyCode::KeyX, 60), Step::Wait(150), Step::Check("held X: back on the tile he rose from"), Step::Shot("ride-flight-08-home"), Step::Wait(10)]);
+    v
+}
+
 fn member(session: &mut persistence::Session, species: &str) {
     let id = session.data.ids[species];
     let m = Pokemon::create(&session.data, &mut session.state.rng, id, 20, 31, None, OtId::Player, session.state.trainer_id).expect("a Pokemon");
@@ -322,7 +376,7 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.t += 1;
-    for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ShiftLeft, KeyCode::KeyE] {
+    for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ShiftLeft, KeyCode::KeyE, KeyCode::KeyX] {
         keys.release(k);
     }
     let shot = |sm: &mut RideSmoke, c: &mut Commands, name: &str| {
@@ -472,6 +526,76 @@ pub(super) fn drive(
                 sm.next();
             } else {
                 keys.press(k);
+            }
+        }
+        Step::SetupDayCare => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = false;
+            p.roaming = false;
+            for species in ["SPECIES_CHARMANDER", "SPECIES_PIDGEY"] {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let id = data.ids[species];
+                let m = Pokemon::create(data, &mut state.rng, id, 5, 31, None, OtId::Player, state.trainer_id).expect("a Pokemon");
+                state.party.push(m);
+            }
+            sm.money = session.state.money;
+            s.place("route5_daycare", Cell(3, 5), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::SetupDeleter => {
+            let persistence::Session { data, state, .. } = &mut *session;
+            let (cut, scratch, growl, ember) = (data.ids["MOVE_CUT"], data.ids["MOVE_SCRATCH"], data.ids["MOVE_GROWL"], data.ids["MOVE_EMBER"]);
+            if let Some(m) = state.party.first_mut() {
+                m.moves = [cut, scratch, growl, ember];
+                m.pp = [30, 35, 40, 25];
+            }
+            sm.next();
+        }
+        Step::TalkTo(script) => {
+            let person = field.actors.actors.iter().find(|a| a.present && a.object.script == script).map(|a| a.at);
+            let map = s.world.map(&s.game.map);
+            let found = person.and_then(|at| {
+                [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].into_iter().find_map(|d| {
+                    let c = Cell(at.0 + d.0, at.1 + d.1);
+                    (map.terrain_walkable(c) && !map.npcs.iter().any(|n| n.at == c)).then_some((c, Cell(-d.0, -d.1)))
+                })
+            });
+            if sm.t == 1 {
+                match found {
+                    Some((c, face)) => {
+                        let id = s.game.map.clone();
+                        s.place(&id, c, Some(face));
+                    }
+                    None => sm.check("someone to talk to", false, format!("{script}: person {person:?}")),
+                }
+            } else if sm.t == 20 {
+                keys.press(KeyCode::Space);
+                sm.next();
+            }
+        }
+        Step::Mash => {
+            let busy = s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some() || field.active() || team.open;
+            if busy {
+                sm.free_for = 0;
+                if sm.t % 20 == 10 {
+                    keys.press(KeyCode::Space);
+                }
+            } else {
+                sm.free_for += 1;
+            }
+            if sm.free_for > 60 && sm.t > 40 {
+                sm.next();
+            } else if sm.t > 2400 {
+                sm.check("the script ends", false, format!("still busy: dialogue {} locked {} team {}", s.game.dialogue.is_some(), s.game.script_locked, team.open));
+                sm.next();
+            }
+        }
+        Step::WalkUntilSteps(n) => {
+            let steps = session.state.route5_day_care.as_ref().map_or(0, |d| d.steps);
+            if steps >= n || sm.t > 9000 {
+                sm.next();
+            } else {
+                keys.press(if (sm.t / 40) % 2 == 0 { KeyCode::ArrowRight } else { KeyCode::ArrowLeft });
             }
         }
         Step::SetupFame => {
@@ -664,6 +788,29 @@ pub(super) fn drive(
                     sm.sub += 1;
                 }
                 _ => sm.next(),
+            }
+        }
+        Step::SetupFlight => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = false;
+            p.roaming = false;
+            member(&mut session, "SPECIES_CHARIZARD");
+            let persistence::Session { data, state, .. } = &mut *session;
+            // The THUNDERBADGE (FLY's badge, field move 2) and FLY's HM: the save of a player who has been given them (FH-15). Not SURF.
+            state.events.flag_set(0x820 + field_move::FLY as u16);
+            let hm = data.ids["ITEM_HM02"];
+            let _ = state.bag.add(data, &mut state.events, hm, 1);
+            s.place("pallet", Cell(8, 16), Some(Cell(0, 1)));
+            sm.next();
+        }
+        Step::Hold(k, frames) => {
+            if sm.t == 1 {
+                sm.cell_from = Some(s.game.position);
+            }
+            if sm.t > frames {
+                sm.next();
+            } else {
+                keys.press(k);
             }
         }
         Step::Place(map, x, y, facing) => {
@@ -891,6 +1038,25 @@ pub(super) fn drive(
             sm.check(name, ok, detail);
             sm.next();
         }
+        Step::Check(name) if name.starts_with("one POKeMON left") || name.starts_with("one point") || name.starts_with("taken back") || name.starts_with("CUT forgotten") => {
+            let st = &session.state;
+            let (ok, detail) = match name {
+                "one POKeMON left with the man, CHARMANDER out of the team" => (st.party.len() == 1 && st.route5_day_care.as_ref().is_some_and(|d| d.mon.species == session.data.ids["SPECIES_CHARMANDER"]), format!("team {} kept {:?}", st.party.len(), st.route5_day_care.as_ref().map(|d| (d.mon.species, d.steps)))),
+                "one point of experience for every step" => (st.route5_day_care.as_ref().is_some_and(|d| d.steps >= 110), format!("{:?}", st.route5_day_care.as_ref().map(|d| d.steps))),
+                "taken back at level 7 for 300, in full HP" => {
+                    let back = st.party.iter().find(|m| m.species == session.data.ids["SPECIES_CHARMANDER"]);
+                    (st.route5_day_care.is_none() && st.party.len() == 2 && back.is_some_and(|b| b.level >= 7 && b.hp == b.stats[0]) && st.money == sm.money - 100 - 100 * (back.map_or(0, |b| u32::from(b.level) - 5)), format!("kept {} team {} money {} -> {}, back {:?}", st.route5_day_care.is_some(), st.party.len(), sm.money, st.money, back.map(|b| (b.level, b.hp, b.stats[0]))))
+                }
+                "CUT forgotten completely, the others moved up" => {
+                    let ids = &session.data.ids;
+                    let m = st.party.first().map(|m| (m.moves, m.pp));
+                    (m == Some(([ids["MOVE_SCRATCH"], ids["MOVE_GROWL"], ids["MOVE_EMBER"], 0], [35, 40, 25, 0])), format!("{m:?}"))
+                }
+                other => (false, format!("no such check {other}")),
+            };
+            sm.check(name, ok, detail);
+            sm.next();
+        }
         Step::Check(name) if name.starts_with("USE on the FAME") || name.starts_with("A on OAK") || name.starts_with("B ") => {
             let shown = super::fame_screen::shown(&session, &fame);
             let (ok, detail) = match name {
@@ -898,6 +1064,25 @@ pub(super) fn drive(
                 "A on OAK shows his first fact" => (fame.open && fame.page == super::fame_screen::Page::Facts && shown.found.first() == Some(&true) && shown.words.get(2).is_some_and(|w| w == "What does this person do?") && shown.words.get(3).is_some_and(|w| w.contains("RESEARCH LAB")), format!("{shown:?}")),
                 "B goes back to the list" => (fame.open && fame.page == super::fame_screen::Page::List, format!("open {} page {:?}", fame.open, fame.page)),
                 "B closes it and the BAG is back" => (!fame.open && bag.open && !bag.hidden, format!("fame open {} bag open {} hidden {}", fame.open, bag.open, bag.hidden)),
+                other => (false, format!("no such check {other}")),
+            };
+            sm.check(name, ok, detail);
+            sm.next();
+        }
+        Step::Check(name) if name.starts_with("on the CHARIZARD") || name.starts_with("the pond stops") || name.starts_with("high in the sky") || name.starts_with("over the pond")
+            || name.starts_with("no landing") || name.starts_with("landed on") || name.starts_with("a closed sky") || name.starts_with("held X") => {
+            use firered_native_prototype::flight;
+            let at = |x: i32, y: i32| s.game.position == Cell(x, y);
+            let said = s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned()).unwrap_or_default();
+            let (ok, detail) = match name {
+                "on the CHARIZARD, a metre up" => (s.game.mount.is_some_and(|m| flight::is_flyer(m.species)) && s.game.sky.is_none() && (flight::lift_m(&s.game) - flight::LOW_M).abs() < 1e-3, format!("{:?} lift {}", s.game.mount, flight::lift_m(&s.game))),
+                "the pond stops a low flyer" => (at(8, 16) && s.game.sky.is_none() && !s.game.sky_pass.surf, format!("at {:?}", s.game.position)),
+                "high in the sky" => (s.game.sky.as_ref().is_some_and(|k| !k.moving() && k.rising) && (flight::lift_m(&s.game) - flight::HIGH_M).abs() < 0.05, format!("{:?} lift {}", s.game.sky, flight::lift_m(&s.game))),
+                "over the pond, nothing in the way" => (s.game.sky.is_some() && s.game.position.1 >= 17 && s.game.map == "pallet" && !battle.active, format!("at {:?} on {}", s.game.position, s.game.map)),
+                "no landing on the water" => (s.game.sky.as_ref().is_some_and(|k| k.rising) && said == flight::CANT_LAND, format!("said {said:?}")),
+                "landed on the shore, low again" => (s.game.sky.is_none() && s.game.mount.is_some() && s.game.position.1 <= 16 && s.game.position.1 >= 14 && (flight::lift_m(&s.game) - flight::LOW_M).abs() < 1e-3, format!("at {:?} sky {:?}", s.game.position, s.game.sky)),
+                "a closed sky turns him round" => (s.game.map == "pallet" && s.game.sky.is_some() && said == "You have not been there on foot yet.", format!("on {} at {:?}, said {said:?}", s.game.map, s.game.position)),
+                "held X: back on the tile he rose from" => (s.game.sky.is_none() && s.game.map == "pallet" && at(8, 16) && s.game.mount.is_some(), format!("on {} at {:?} sky {:?}", s.game.map, s.game.position, s.game.sky)),
                 other => (false, format!("no such check {other}")),
             };
             sm.check(name, ok, detail);

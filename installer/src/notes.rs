@@ -31,6 +31,8 @@ pub fn recipes() -> Vec<Recipe> {
         .as_array()
         .into_iter()
         .flatten()
+        // A group with "enabled": false is only described (`optional_row`): never made, never given a note.
+        .filter(|r| r["enabled"].as_bool().unwrap_or(true))
         .map(|r| {
             let mut r = Recipe {
             group: r["group"].as_str().unwrap_or_default().into(),
@@ -58,6 +60,21 @@ pub fn recipes() -> Vec<Recipe> {
             r
         })
         .collect()
+}
+
+/// The row Setup shows for a group that is switched off in recipes.json: the file it takes, what it will add and what the
+/// player sees without it (the owner's rule, road item 9: every extra game is optional and says what it adds).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OptionalRow {
+    pub takes: String,
+    pub adds: String,
+    pub without: String,
+}
+
+pub fn optional_row(group: &str) -> Option<OptionalRow> {
+    let v: serde_json::Value = serde_json::from_str(RECIPES_JSON).ok()?;
+    let r = v["recipes"].as_array()?.iter().find(|r| r["group"] == group && r["enabled"] == false)?;
+    Some(OptionalRow { takes: r["takes"].as_str()?.into(), adds: r["adds"].as_str()?.into(), without: r["without"].as_str()?.into() })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -410,8 +427,8 @@ mod tests {
         }
         let st = status(&dir);
         let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.clone()).unwrap();
-        assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions and the riding motions of every Pokémon Let's Go lets you ride".into(), "Flames drawn whole, not in holes: Charmander's, Charmeleon's and Charizard's tails, Ponyta's and Rapidash's manes, Magmar and Moltres".into(), "The 15 Mega Evolutions Let's Go has (Venusaur, Charizard X and Y, Blastoise, Beedrill, Pidgeot, Alakazam, Slowbro, Gengar, Kangaskhan, Pinsir, Gyarados, Aerodactyl, Mewtwo X and Y) with their battle motions, their shiny colours and the stats, types, height and weight Let's Go lists for them, and the 18 Alolan forms (Rattata to Marowak) the same way, each beside its Kanto form".into(), "The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them".into()]));
-        assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into(), "The music FireRed plays when you catch a Pokémon".into(), "The music of NEW GAME's opening and the songs trainers play when they spot you (your game's music is made again, about twenty seconds)".into(), "The songs the scenes play: the rival's themes, OAK's song and the others the story asks for".into(), "The song you hear while you ride".into()]));
+        assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions and the riding motions of every Pokémon Let's Go lets you ride".into(), "Flames drawn whole, not in holes: Charmander's, Charmeleon's and Charizard's tails, Ponyta's and Rapidash's manes, Magmar and Moltres".into(), "The 15 Mega Evolutions Let's Go has (Venusaur, Charizard X and Y, Blastoise, Beedrill, Pidgeot, Alakazam, Slowbro, Gengar, Kangaskhan, Pinsir, Gyarados, Aerodactyl, Mewtwo X and Y) with their battle motions, their shiny colours and the stats, types, height and weight Let's Go lists for them, and the 18 Alolan forms (Rattata to Marowak) the same way, each beside its Kanto form".into(), "The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them".into(), "Every Pokémon's shiny colours, for the rare ones you meet".into()]));
+        assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into(), "The music FireRed plays when you catch a Pokémon".into(), "The music of NEW GAME's opening and the songs trainers play when they spot you (your game's music is made again, about twenty seconds)".into(), "The songs the scenes play: the rival's themes, OAK's song and the others the story asks for".into(), "The song you hear while you ride".into(), "The songs of Silph Co. and Cinnabar Island, and of the fight with a legendary Pokémon".into(), "The songs of One, Two and Three Island, Kindle Road and Mt. Ember".into(), "The songs of Route 23, Victory Road, the Indigo Plateau and the Pokémon League, and of the credits".into(), "The song of the fight with MEWTWO".into()]));
         // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
         // everyone (BL-3109, PM-11).
         assert_eq!(of("letsgo_people"), State::CanBeImproved(vec!["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into(), "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes".into()]));
@@ -525,6 +542,21 @@ mod tests {
         assert_eq!(stages_of(&effects, &crate::install::LETSGO_SCRIPTS), ["import_letsgo_effects.py"]);
         assert_eq!(effects[0].folder, "assets/letsgo_effects");
         assert!(effects[0].needs.is_empty());
+    }
+
+    /// 0.18.0: the Brilliant Diamond importer is in the recipe table but switched off. Setup describes it and never makes it, and
+    /// the README says the same words (road item 9).
+    #[test]
+    fn a_recipe_that_is_off_is_described_and_never_made() {
+        assert!(recipes().iter().all(|r| r.group != "bdsp_pokemon" && r.from != "Brilliant Diamond"));
+        let row = optional_row("bdsp_pokemon").expect("the Brilliant Diamond row");
+        assert!(row.takes.contains(".nsp") && !row.adds.is_empty() && !row.without.is_empty());
+        assert_eq!(optional_row("letsgo_pokemon"), None, "a group that is on has no optional row");
+        assert_eq!(optional_row("nothing"), None);
+        let readme = include_str!("../../README.md");
+        for text in [&row.takes, &row.adds, &row.without] {
+            assert!(readme.contains(text.as_str()), "the README must say: {text}");
+        }
     }
 
     fn of_after(dir: &Path, g: &str) -> State {

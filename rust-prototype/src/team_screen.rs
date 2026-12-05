@@ -27,6 +27,10 @@ pub(super) enum Action {
     /// RIDE (R6): in the list of a Pokemon that may carry him here, before CANCEL; GET OFF in its place while he rides that one.
     Ride,
     GetOff,
+    /// FOLLOW (FP-1): this Pokemon walks behind the player; WALK ALONE in its place on the one that does. Offered under the rules that have
+    /// a follower (Rules::following_pokemon), after ITEM.
+    Follow,
+    WalkAlone,
     Cancel,
     /// A field move the Pokemon knows (field_move.rs): its number in FIELD_MOVES, listed after SUMMARY as FireRed lists it.
     Field(usize),
@@ -54,6 +58,8 @@ impl Action {
             Action::Item => "ITEM",
             Action::Ride => "RIDE",
             Action::GetOff => "GET OFF",
+            Action::Follow => "FOLLOW",
+            Action::WalkAlone => "WALK ALONE",
             Action::Cancel => "CANCEL",
             Action::Field(k) => firered_native_prototype::field_move::FIELD_MOVES[k].1,
         }
@@ -130,6 +136,9 @@ pub(super) struct Team {
     /// A move tutor's lesson (`special ChooseMonForMoveTutor`): the tutor number (0 MEGA PUNCH ... 14 SUBSTITUTE). The screen is then
     /// the item flow's with `TUTOR_ITEM` as its item: the same chooser, the same "Forget which move?", no item used up.
     pub tutor: Option<usize>,
+    /// FireRed's Cape Brink tutor (tutor numbers 15 to 17 under FireRed original, party_menu.c 5793-5815): no choice is made; the lesson goes straight
+    /// to the lead Pokemon the script named (`gPartyMenu.slotId = gSpecialVar_0x8007`, TryTutorSelectedMon). The screen presses A once for it.
+    pub auto_pick: bool,
     /// The lines after the one in `note`, said one by one with A.
     pub pages: std::collections::VecDeque<String>,
     /// Moves waiting on "Forget which move?": (party slot, move).
@@ -149,6 +158,14 @@ pub(super) struct Team {
     pub give: bool,
     /// The GIVE began on this screen's ITEM menu (the item came from the BAG's pick): when it is done the party list is back, not the BAG.
     pub from_party: bool,
+    /// A script's `special SelectMoveDeleterMove` opened the screen on one Pokemon's moves (PSS_MODE_FORGET_MOVE): A on a move
+    /// answers with its slot and closes the screen, B closes it with "none". The Move Deleter's script asks the rest.
+    pub deleter: bool,
+    /// The slot the Move Deleter's chooser has answered this press (MAX_MON_MOVES for none), for `controls` to put in VAR_0x8005.
+    pub deleter_answer: Option<u16>,
+    /// The JUDGE is on (JE-1): the SKILLS page shows each stat's word in place of its number. A on SKILLS turns it on and off (once
+    /// `judge::unlocked`); any other page, or closing the screen, ends it.
+    pub judge: bool,
 }
 
 /// One press on the open screen.
@@ -237,6 +254,8 @@ pub(super) enum Effect {
     GiveFromBag(usize),
     /// ITEM, TAKE on this card.
     Take(usize),
+    /// FOLLOW or WALK ALONE on this card (FP-1): `controls` says what the world answers.
+    Follow(usize),
 }
 
 /// The item a move tutor's lesson stands in for in the item flow (no item has this number).
@@ -257,6 +276,14 @@ pub(super) fn answer_choice(state: &mut firered_native_prototype::core::State, e
     let _ = state.events.var_set(0x8004, slot);
 }
 
+/// The Move Deleter's chooser has answered (`special SelectMoveDeleterMove`): the slot chosen, or MAX_MON_MOVES for none, in
+/// VAR_0x8005 for the script that waits (party_menu_specials.c 44: the summary screen leaves it there).
+pub(super) fn answer_deleter(state: &mut firered_native_prototype::core::State, team: &mut Team) {
+    if let Some(slot) = team.deleter_answer.take() {
+        let _ = state.events.var_set(0x8005, slot);
+    }
+}
+
 impl Team {
     /// Opens on slot 1: from the start menu with the actions (`order` false), or into party order.
     pub fn open_at(&mut self, order: bool) {
@@ -268,6 +295,17 @@ impl Team {
         self.note = None;
         self.give = false;
         self.from_party = false;
+        self.deleter = false;
+        self.deleter_answer = None;
+    }
+    /// A script's Move Deleter (`special SelectMoveDeleterMove`, party_menu_specials.c 44): the moves of the Pokemon in `slot`, "Which
+    /// move should be forgotten?", the cursor on the first.
+    pub fn open_for_deleter(&mut self, slot: usize) {
+        self.open_at(false);
+        self.cursor = slot;
+        self.move_cursor = 0;
+        self.mode = Mode::Forget(0);
+        self.deleter = true;
     }
     /// A script's naming screen for the team's Pokemon in `slot` (field_specials.c ChangePokemonNickname: the naming
     /// screen opens empty, with the Pokemon's picture; naming_screen.h NAMING_SCREEN_NICKNAME, ten letters).
@@ -288,6 +326,12 @@ impl Team {
         self.open_for_item(TUTOR_ITEM);
         self.tutor = Some(tutor);
     }
+    /// The Cape Brink tutor under FireRed original: the lesson is taught to the party slot the script named, with no choice.
+    pub fn open_for_tutor_slot(&mut self, tutor: usize, slot: usize) {
+        self.open_for_tutor(tutor);
+        self.cursor = slot;
+        self.auto_pick = true;
+    }
     /// Opens as the chooser for an item from the BAG ("Use on which POKéMON?").
     pub fn open_for_item(&mut self, item: u16) {
         self.open_at(false);
@@ -307,6 +351,7 @@ impl Team {
         self.open = false;
         self.picked = None;
         self.mode = Mode::List;
+        self.deleter = false;
     }
     /// Applies a press on a team of `len`; `name` is the highlighted Pokemon's shown name (for NICKNAME).
     pub fn press(&mut self, press: Press, len: usize, name: &str) -> Effect {
@@ -375,6 +420,10 @@ impl Team {
                     let slot = self.cursor;
                     self.close();
                     return Effect::Ride(slot);
+                }
+                Action::Follow | Action::WalkAlone => {
+                    self.mode = Mode::List;
+                    return Effect::Follow(self.cursor);
                 }
                 Action::Cancel => self.mode = Mode::List,
             },
@@ -590,10 +639,12 @@ pub(super) fn controls(
     // An item from the BAG is being used (item_flow.rs): its keys, and the BAG comes back when it is done.
     if team.item.is_some() {
         let runnable = battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
+        let auto = std::mem::take(&mut team.auto_pick);
         for (key, press) in item_presses() {
-            if !keys.just_pressed(key) {
+            if !auto && !keys.just_pressed(key) {
                 continue;
             }
+            let press = if auto { Press::Confirm } else { press };
             let persistence::Session { data, state, .. } = &mut *session;
             match super::item_flow::press(&mut team, press, state, data, &runnable) {
                 super::item_flow::Then::Stay => {}
@@ -635,9 +686,17 @@ pub(super) fn controls(
         boxes.open_from_menu();
         return;
     }
+    if team.mode != Mode::Summary(1) {
+        team.judge = false;
+    }
     for (key, press) in KEY_PRESSES {
         if !keys.just_pressed(key) {
             continue;
+        }
+        // JE-1: A on SKILLS is the JUDGE's button once the aide has given it (Modern); before that A does nothing there.
+        if team.mode == Mode::Summary(1) && press == Press::Confirm && firered_native_prototype::judge::unlocked(&session.state) {
+            team.judge = !team.judge;
+            break;
         }
         // A line that replaces the help line (what was forgotten, or why not) goes at the next key; A or B only dismiss it.
         if matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Actions(_) | Mode::List) && team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
@@ -664,6 +723,7 @@ pub(super) fn controls(
                 let name = m.nickname.clone().unwrap_or_else(|| species_name(data, m.species));
                 menu_press(&mut team, press, m, &name, data);
             }
+            answer_deleter(&mut session.state, &mut team);
             break;
         }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
@@ -706,6 +766,18 @@ pub(super) fn controls(
             }
             effect @ (Effect::Chosen(_) | Effect::Cancelled) => answer_choice(&mut session.state, &effect),
             Effect::FieldMove(k) => use_field_move(&mut team, &mut field, &mut s, &session, k),
+            Effect::Follow(slot) => {
+                let model = session.state.party.get(slot).is_some_and(|m| {
+                    let key = super::models::species_form_key(&session.data, m.species, m.form);
+                    catalog.as_ref().is_some_and(|c| c.has(&key))
+                });
+                let persistence::Session { data, state, .. } = &mut *session;
+                let (line, done) = choose_follower(&mut state.party, data, slot, model);
+                if !done {
+                    super::sound_device::ask("menu.refuse");
+                }
+                team.note = Some(line);
+            }
             _ => {}
         }
         // One press a frame: a key that opened the name entry must not also type in it.
@@ -718,7 +790,8 @@ pub(super) fn controls(
     team.cursor = team.cursor.min(len.saturating_sub(1));
     // The choices of the card the cursor is on (the field moves its Pokemon knows, after SUMMARY; RIDE or GET OFF before CANCEL).
     team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
-    let listed = session.state.party.get(team.cursor).map(|m| card_actions(&session.data, m, team.ride_entry, &firered_native_prototype::field_move::on_card(&session.data, &session.state))).unwrap_or_default();
+    let following = session.state.rules().following_pokemon();
+    let listed = session.state.party.get(team.cursor).map(|m| card_actions(&session.data, m, team.ride_entry, &firered_native_prototype::field_move::on_card(&session.data, &session.state), following.then_some(m.follows))).unwrap_or_default();
     if team.actions != listed {
         team.actions = listed;
     }
@@ -726,13 +799,24 @@ pub(super) fn controls(
 
 /// The card's choices for a Pokemon as FireRed lists them (party_menu.c SetPartyMonFieldSelectionActions): SUMMARY, the field
 /// moves it knows (and the techniques the player has that are chosen here, field_move.rs), SWITCH, NICKNAME, RIDE or GET OFF when the files let him, CANCEL.
-pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon, ride: super::ride_field::Entry, techniques: &[usize]) -> Vec<Action> {
+pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon, ride: super::ride_field::Entry, techniques: &[usize], follow: Option<bool>) -> Vec<Action> {
     let mut list = vec![Action::Summary];
+    // BR-9: an egg's card lists SUMMARY, SWITCH and CANCEL only (party_menu.c SetPartyMonSelectionActions: no field moves, no item, no nickname).
+    if m.is_egg {
+        list.extend([Action::Switch, Action::Cancel]);
+        return list;
+    }
     let own = firered_native_prototype::field_move::listed(data, m);
     // The player's own techniques that need a card to be chosen from (FLY), after the Pokemon's own field moves, each once.
     let extra: Vec<usize> = techniques.iter().copied().filter(|k| !own.contains(k)).collect();
     list.extend(own.into_iter().chain(extra).map(Action::Field));
     list.extend([Action::Switch, Action::Nickname, Action::Item]);
+    // FP-1: FOLLOW, or WALK ALONE on the one that follows (None: the rules have no follower).
+    match follow {
+        Some(false) => list.push(Action::Follow),
+        Some(true) => list.push(Action::WalkAlone),
+        None => {}
+    }
     match ride {
         super::ride_field::Entry::None => {}
         super::ride_field::Entry::Ride => list.push(Action::Ride),
@@ -740,6 +824,23 @@ pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Poke
     }
     list.push(Action::Cancel);
     list
+}
+
+/// FOLLOW or WALK ALONE on the card in `slot` (FP-1, FP-2, FP-14): who walks behind the player is the Pokemon itself. A Pokemon whose model is
+/// not installed cannot follow: the line says why and nothing changes (not a stand-in marker trailing behind). The line to show, and whether
+/// it was done.
+pub(super) fn choose_follower(party: &mut [Pokemon], data: &firered_native_prototype::core::Data, slot: usize, model: bool) -> (String, bool) {
+    use firered_native_prototype::follower::{Chosen, choose};
+    let Some(mon) = party.get(slot) else { return (String::new(), false) };
+    let name = super::battle_screen::party_name_of(data, mon);
+    if !model && !mon.follows {
+        return (format!("{name} can't follow: its model isn't installed."), false);
+    }
+    match choose(party, slot) {
+        Some(Chosen::Follows) => (format!("{name} will walk behind you."), true),
+        Some(Chosen::WalksAlone) => (format!("{name} will walk alone again."), true),
+        None => (String::new(), false),
+    }
 }
 
 /// A field move chosen in the card (CursorCB_FieldMove, party_menu.c): the badge, then what the world allows. CUT in front of a
@@ -773,6 +874,21 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
                 None
             }
             None => line(fm::NOTHING_TO_CUT),
+        }
+    } else if k == fm::ROCK_SMASH {
+        // SetUpFieldMove_RockSmash (fldeff_rocksmash.c): in front of a breakable rock the card closes and the rock's own script runs from its
+        // field-effect entry (EventScript_FldEffRockSmash) with this Pokemon's slot, on either preset. Else FireRed's "Can't use that here."
+        let ahead = s.game.position.offset(s.game.facing);
+        match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_ROCK_SMASH_ROCK") {
+            Some(rock) => {
+                field.field_move = Some((rock.object.local_id, slot));
+                field.field_lent = lent;
+                s.game.pending_script = Some(("EventScript_FldEffRockSmash".into(), String::new()));
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
+            None => line(fm::CANT_USE_HERE),
         }
     } else if k == fm::DIG {
         // SetUpFieldMove_Dig (fldeff_dig.c): where the map allows escaping and there is an escape warp to go to, the card closes and
@@ -816,15 +932,43 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
             (Err(refusal), _) => line(refusal.line()),
             (Ok(()), None) => line(fm::CANT_USE_HERE),
         }
-    } else if k == fm::SURF && fm::is_on(&session.data, &session.state, k) {
+    } else if k == fm::SURF && (fm::is_on(&session.data, &session.state, k) || !session.state.rules().no_hms()) {
         // SetUpFieldMove_Surf (party_menu.c 4061) and DisplayCantUseSurfMessage: where he faces water to surf on, the card closes and the
-        // Pokemon's scene plays; its release is the jump onto the water (surf_field.rs). Else FireRed's line for why not.
+        // Pokemon's scene plays; its release is the jump onto the water (surf_field.rs). Else FireRed's line for why not. FireRed original:
+        // the card's own Pokemon (it knows SURF, or the card would not list it).
+        let who = if session.state.rules().no_hms() { who } else { Some(fm::Doer::Team(team.cursor)) };
         match (firered_native_prototype::surf::card(&s.world, &s.game), who) {
             (Ok(()), Some(who)) if super::surf_field::begin(field, s, &session.data, &session.state.party, who) => {
                 team.close();
                 None
             }
             (Err(why), _) => line(why),
+            _ => line(fm::CANT_USE_HERE),
+        }
+    } else if k == fm::WATERFALL && (fm::is_on(&session.data, &session.state, k) || !session.state.rules().no_hms()) {
+        // SetUpFieldMove_Waterfall (party_menu.c 4118): a waterfall ahead and he surfs north: the card closes and the Pokemon's scene plays;
+        // its release is the climb (surf_field.rs). Else FireRed's "Can't use that here." FireRed original: the card's own Pokemon does it.
+        let who = if session.state.rules().no_hms() { who } else { Some(fm::Doer::Team(team.cursor)) };
+        match who {
+            Some(who) if firered_native_prototype::waterfall::card(&s.world, &s.game) && super::surf_field::begin_waterfall(field, s, &session.data, &session.state.party, who) => {
+                team.close();
+                None
+            }
+            _ => line(fm::CANT_USE_HERE),
+        }
+    } else if k == fm::STRENGTH && !session.state.rules().no_hms() {
+        // SetUpFieldMove_Strength (fldeff_strength.c), FireRed original: in front of a boulder and not surfing the card closes and the boulder's
+        // field-effect script runs (EventScript_FldEffStrength) with this Pokemon's slot; it sets FLAG_SYS_USE_STRENGTH. Else "Can't use that here."
+        let ahead = s.game.position.offset(s.game.facing);
+        match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_PUSHABLE_BOULDER") {
+            Some(boulder) if s.game.surf.is_none() => {
+                field.field_move = Some((boulder.object.local_id, slot));
+                field.field_lent = None;
+                s.game.pending_script = Some(("EventScript_FldEffStrength".into(), String::new()));
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
             _ => line(fm::CANT_USE_HERE),
         }
     } else if k == fm::STRENGTH && fm::is_on(&session.data, &session.state, k) {
@@ -909,6 +1053,15 @@ pub(super) fn menu_press(team: &mut Team, press: Press, m: &mut Pokemon, name: &
         }
         (Mode::Forget(c), Press::Up) => team.mode = Mode::Forget(step(c, slots.len(), true)),
         (Mode::Forget(c), Press::Down) => team.mode = Mode::Forget(step(c, slots.len(), false)),
+        // The Move Deleter's chooser answers at once (its script asks "…should be forgotten?" itself, FireRed's own question).
+        (Mode::Forget(c), Press::Confirm) if team.deleter && c < slots.len() => {
+            team.deleter_answer = Some(slots[c] as u16);
+            team.close();
+        }
+        (Mode::Forget(_), Press::Back) if team.deleter => {
+            team.deleter_answer = Some(firered_native_prototype::day_care::MAX_MON_MOVES);
+            team.close();
+        }
         (Mode::Forget(c), Press::Confirm) if c < slots.len() => team.mode = Mode::ForgetAsk(c, true),
         (Mode::Forget(_), Press::Back) => team.mode = Mode::MovesMenu(1),
         (Mode::ForgetAsk(c, yes), Press::Up | Press::Down | Press::Left | Press::Right) => team.mode = Mode::ForgetAsk(c, press.dir().map_or(yes, |d| answer(yes, d))),
@@ -1062,15 +1215,15 @@ mod tests {
         let mut rng = core::Rng { state: 3, calls: 0 };
         let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
         m.moves = [d.ids["MOVE_TACKLE"], d.ids["MOVE_CUT"], 0, 0];
-        let list = card_actions(&d, &m, super::super::ride_field::Entry::None, &[]);
+        let list = card_actions(&d, &m, super::super::ride_field::Entry::None, &[], None);
         assert_eq!(list, vec![Action::Summary, Action::Field(field_move::CUT), Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
         assert_eq!(list[1].label(), "CUT");
         m.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
-        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[]), vec![Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[], None), vec![Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
         // A technique the player has that is chosen from a card (FLY) is listed after the Pokemon's own field moves, once.
-        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY]), vec![Action::Summary, Action::Field(field_move::FLY), Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY], None), vec![Action::Summary, Action::Field(field_move::FLY), Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
         m.moves = [d.ids["MOVE_FLY"], 0, 0, 0];
-        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY]).iter().filter(|a| **a == Action::Field(field_move::FLY)).count(), 1);
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY], None).iter().filter(|a| **a == Action::Field(field_move::FLY)).count(), 1);
         let mut t = Team::default();
         t.open_at(false);
         t.actions = list;
@@ -1078,6 +1231,72 @@ mod tests {
         assert_eq!(t.mode, Mode::Actions(0));
         t.press(Press::Right, 1, "SKY");
         assert_eq!(t.press(Press::Confirm, 1, "SKY"), Effect::FieldMove(field_move::CUT));
+    }
+
+    /// FOLLOW from the POKéMON screen, then RED walks from Pallet Town up over the edge onto Route 1: after every step the Pokemon stands on
+    /// the tile he left (never nearer, never further), also after the step that crosses the map's edge (the design's test 3; FP-2, FP-3, FP-5).
+    #[test]
+    fn follow_picked_in_the_team_screen_stands_on_the_tile_red_left_after_each_step() {
+        use super::super::follow_field;
+        use firered_native_prototype::{Cell, Game, Input, NORTH, World, core, follower};
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let d = core::Data::source();
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mut mon = |name: &str| Pokemon::create(&d, &mut rng, d.ids[name], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
+        session.state.party = vec![mon("SPECIES_BULBASAUR"), mon("SPECIES_SQUIRTLE")];
+        assert_eq!(follower::who(&session.state.party), None, "nobody follows until the player chooses (FP-2)");
+
+        // The player's own keys: open the card of the second Pokemon, move to FOLLOW, A.
+        let mut team = Team::default();
+        team.open_at(false);
+        team.cursor = 1;
+        let following = session.state.rules().following_pokemon();
+        assert!(following, "Modern is the default and has the follower");
+        team.actions = card_actions(&d, &session.state.party[1], super::super::ride_field::Entry::None, &[], following.then_some(false));
+        team.press(Press::Confirm, 2, "SQUIRTLE");
+        let at = team.list().iter().position(|a| *a == Action::Follow).expect("FOLLOW is on the card");
+        for _ in 0..at {
+            team.press(Press::Right, 2, "SQUIRTLE");
+        }
+        let effect = team.press(Press::Confirm, 2, "SQUIRTLE");
+        assert_eq!(effect, Effect::Follow(1));
+        let (line, done) = choose_follower(&mut session.state.party, &d, 1, true);
+        assert!(done, "{line}");
+        assert_eq!(follower::who(&session.state.party), Some(1));
+
+        // A straight way north from Pallet Town onto Route 1: a column free from the town's fourth cell up through the edge and on.
+        let free = |x: i32, y: i32| world.destination("pallet", Cell(x, y)).is_some_and(|(m, c)| world.map(&m).walkable(c));
+        let x = (0..world.map("pallet").width() as i32).find(|x| (-5..=4).all(|y| free(*x, y))).expect("a column from Pallet Town to Route 1");
+        game.map = "pallet".into();
+        game.position = Cell(x, 4);
+        game.facing = NORTH;
+        let steps = 8;
+        let mut trail = follower::Trail::default();
+        let mut rests = vec![game.position];
+        let mut crossed = false;
+        for tick in 0..steps * 16 + 20 {
+            game.tick(&world, Input { direction: (tick < steps * 16).then_some(NORTH), run: false, interact: false });
+            let at = match &game.motion {
+                Some(m) if m.target_map == game.map => [m.from.0 as f32 + (m.to.0 - m.from.0) as f32 * m.progress(), m.from.1 as f32 + (m.to.1 - m.from.1) as f32 * m.progress()],
+                _ => [game.position.0 as f32, game.position.1 as f32],
+            };
+            follow_field::look(&mut trail, &world, &game, at);
+            crossed |= game.map == "route1";
+            if game.motion.is_none() && rests.last() != Some(&game.position) {
+                rests.push(game.position);
+                // The tile he left: one south of where he stands now, in this map's own numbers.
+                let left = [game.position.0 as f32, (game.position.1 + 1) as f32];
+                let there = trail.at();
+                assert!((there[0] - left[0]).hypot(there[1] - left[1]) < 1e-3, "after step {} on {}: it stands at {there:?}, the tile he left is {left:?}", rests.len() - 1, game.map);
+                assert_eq!(trail.map(), game.map);
+            }
+            let it = trail.at();
+            assert!((at[0] - it[0]).hypot(at[1] - it[1]) < 2., "never more than two tiles from him");
+        }
+        assert_eq!(rests.len() - 1, steps as usize, "all the steps were taken");
+        assert!(crossed, "the walk crossed onto Route 1");
     }
 
     #[test]

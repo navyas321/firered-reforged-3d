@@ -31,6 +31,8 @@ pub(super) struct Fade {
     white: bool,
     /// Ways through seen so far (for the smokes).
     pub count: u32,
+    /// The darkness was started this frame and has not been drawn yet: the new place is not built before it has been (`drawn`).
+    pub fresh: bool,
 }
 
 impl Fade {
@@ -58,6 +60,7 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
         fade.lift = None;
         fade.calm = 0;
         fade.white = field.fade.take_white();
+        fade.fresh = true;
         if fade.root.is_none() {
             let root = c
                 .spawn((
@@ -99,6 +102,11 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
     if let Ok(mut fill) = fills.get_mut(root) {
         fill.0 = (if fade.white { Color::WHITE } else { Color::BLACK }).with_alpha(a);
     }
+}
+
+/// The end of the frame that started the darkness: it has been drawn, the new place may be built in the next frame.
+pub(super) fn drawn(mut fade: ResMut<Fade>) {
+    fade.fresh = false;
 }
 
 /// The people of the arriving map in the picture whose models are still loading: indoors all of them, outdoors those within

@@ -516,10 +516,10 @@
    "area": "area04",
    "model": "road024_00",
    "root": [
-    -95.75,
-    47.25
+    -94.25,
+    48.5
    ],
-   "how": "chain from cerulean, same model carried",
+   "how": "chain from cerulean, settled",
    "band": [
     0,
     24,
@@ -527,7 +527,7 @@
     30
    ],
    "cave": false,
-   "score": 0.341,
+   "score": 0.572,
    "registration": [
     -94.25,
     48.5
@@ -600,8 +600,8 @@
    ],
    "sharpness": 0.288,
    "chain_start": [
-    -119.75,
-    47.25
+    -118.25,
+    48.5
    ]
   },
   {

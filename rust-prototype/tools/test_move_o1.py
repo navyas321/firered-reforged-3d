@@ -1,0 +1,342 @@
+"""Tests for steps O1 and O2 of the move overhaul (design MOVES-animation-overhaul.md): the parts table (MO-2), the 18 type languages
+(MO-10 to MO-13), the five steps of strength (MO-14 to MO-17), the ceilings (MO-32), the dark blend (MO-11) and the NO-TWINS check
+over the move table (MO-4). Everything here reads only files that are checked in (move-facts.json, move-parts.json, move-languages.json,
+move-steps.json, move-looks.json, move-o1.json); the one test that compares move-facts.json with FireRed's own scripts SKIPS, printing
+why, when reference/pokefirered is not on this PC (CI has no such checkout at this step), and never fails for it.
+Run from rust-prototype: python -I tools/test_move_o1.py"""
+import json
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+import build_move_parts as bp
+import gen_move_looks as g
+import gen_move_o1 as o1
+import move_facts as mf
+import move_recount as rc
+
+DECOMP = ROOT / 'reference' / 'pokefirered'
+
+
+def load(name):
+    return json.loads((ROOT / name).read_text(encoding='utf-8'))
+
+
+FACTS = load('move-facts.json')['moves']
+LOOKS = load('move-looks.json')['moves']
+O1 = load('move-o1.json')['moves']
+ALL = list(LOOKS)   # all 536 moves: FireRed's 354 and the 182 added
+
+
+class Facts(unittest.TestCase):
+    def test_file_is_what_the_tool_reads_from_firered_s_scripts(self):
+        if not (DECOMP / 'data' / 'battle_anim_scripts.s').exists():
+            print('SKIP Facts: reference/pokefirered is not here, so move-facts.json is not compared with the scripts', file=sys.stderr)
+            self.skipTest('reference/pokefirered is not on this PC')
+        self.assertEqual(mf.dump(mf.facts(DECOMP)), (ROOT / 'move-facts.json').read_text(encoding='utf-8'))
+
+    def test_354_moves(self):
+        self.assertEqual(len(FACTS), 354)
+        self.assertEqual(load('move-facts.json')['counts'], mf.recount(FACTS))
+
+
+class Languages(unittest.TestCase):
+    def setUp(self):
+        self.lang = load('move-languages.json')['types']
+
+    def test_eighteen_types_each_with_two_colours(self):
+        self.assertEqual(set(self.lang), set(g.TYPE_COLOURS))
+        self.assertEqual(len(self.lang), 18)
+        for t, row in self.lang.items():
+            self.assertEqual(row['own'], list(g.TYPE_COLOURS[t]), t)
+            self.assertEqual(len(row['accent']), 3, t)
+            self.assertNotEqual(row['own'], row['accent'], t)
+            self.assertTrue(row['signature'], f'{t} has no signature parts')
+
+    def test_only_dark_and_ghost_blend_dark(self):
+        dark = {t for t, r in self.lang.items() if r['blend'] == 'dark'}
+        self.assertEqual(dark, {'DARK', 'GHOST'})
+
+    def test_no_two_types_share_a_language(self):
+        keys = {json.dumps([r['picture'], r['aim'], r['path'], r['tempo'], r['accent'], r['own']]) for r in self.lang.values()}
+        self.assertEqual(len(keys), 18)
+
+    def test_signature_parts_stay_under_the_ceilings(self):
+        for t, r in self.lang.items():
+            self.assertLessEqual(len(r['signature']), 16, t)
+            for p in r['signature']:
+                self.assertLessEqual(p.get('count', 0), 40, t)
+
+
+class Steps(unittest.TestCase):
+    def setUp(self):
+        self.steps = load('move-steps.json')
+
+    def test_five_steps_grow_and_step_five_is_its_own(self):
+        rows = self.steps['steps']
+        self.assertEqual([r['step'] for r in rows], [1, 2, 3, 4, 5])
+        scales = [r['scale'] for r in rows]
+        self.assertEqual(scales, sorted(scales))
+        self.assertEqual(len(set(scales)), 5)
+        for a, b in zip(rows, rows[1:]):
+            self.assertLessEqual(a['windup'], b['windup'])
+            self.assertLessEqual(a['aftermath'], b['aftermath'])
+        self.assertTrue(rows[4].get('big'))
+        # step 5 is not step 4 again (O2): its own pieces, wind-up, aftermath, marks and answer
+        for key in ('pieces', 'windup', 'aftermath', 'marks', 'answer', 'scale'):
+            self.assertNotEqual(rows[3][key], rows[4][key], key)
+        # MO-27: a big moment adds at most 0.6 s
+        self.assertLessEqual(rows[4]['windup'] + rows[4]['aftermath'], 0.6 + 1e-9)
+
+    def test_edges(self):
+        s = lambda mid, p, c='Physical': o1.step_of(mid, p, c, self.steps)
+        for power, step in [(0, 1), (40, 1), (41, 2), (70, 2), (71, 3), (99, 3), (100, 4), (119, 4), (120, 5), (250, 5)]:
+            self.assertEqual(s('MOVE_X', power), step, power)
+        self.assertEqual(s('MOVE_X', 0, 'Status'), 1)
+        self.assertEqual(s('MOVE_FISSURE', 0), 5)
+        for mid in o1.SIGNATURE_MOVES:
+            self.assertEqual(s(mid, 20), 5, mid)
+
+
+class PartsTable(unittest.TestCase):
+    def test_file_is_what_the_builder_makes_from_the_facts(self):
+        names = {t for m in FACTS.values() for t in m['all_templates']}
+        table = load('move-parts.json')
+        self.assertEqual(table['templates'], json.loads(json.dumps(bp.build(names))))
+        self.assertEqual(table['forms'], json.loads(json.dumps(bp.FORMS)))
+
+    def test_every_template_has_a_row_and_a_known_form(self):
+        table = load('move-parts.json')
+        for mid, m in FACTS.items():
+            for t in m['all_templates']:
+                self.assertIn(t, table['templates'], f'{mid}: {t}')
+        for t, row in table['templates'].items():
+            self.assertIn(row['form'], table['forms'], t)
+            self.assertIn(row['kind'], ('mesh', 'emitter', 'stage', 'body'), t)
+            if row['kind'] == 'emitter':
+                self.assertLessEqual(row.get('count', 1), 40, t)
+
+
+class Recount(unittest.TestCase):
+    def test_numbers_and_file(self):
+        doc = load('move-recount.json')
+        self.assertEqual(doc['1b'], {k: {'recount': v, 'design_page': mf.DESIGN[k]} for k, v in mf.recount(FACTS).items()})
+        self.assertEqual(doc['1a'], rc.section_1a(load('move-looks.json'), FACTS))
+        # before O2 a third of the moves shared a drawn look; after it none does
+        self.assertGreater(doc['1a_before_o2']['moves_sharing_a_look'], 100)
+        self.assertEqual(doc['1a']['moves_sharing_a_look'], 0)
+
+
+class NoTwins(unittest.TestCase):
+    def test_table_has_536_moves_and_no_two_look_alike(self):
+        self.assertEqual(len(O1), 536)
+        self.assertEqual(len({r['signature'] for r in O1.values()}), 536, 'two moves share a signature (MO-4)')
+        for mid, r in O1.items():
+            self.assertGreater(r['settled_at'], 0, mid)
+            self.assertIn(r['step'], (1, 2, 3, 4, 5), mid)
+            self.assertLessEqual(len(set(r['forms'])), 16, f'{mid}: more than 16 kinds of part (MO-32)')
+            self.assertEqual(LOOKS[mid]['signature'], r['signature'], mid)
+            self.assertEqual(LOOKS[mid]['step'], r['step'], mid)
+
+    def test_what_is_drawn_is_never_the_same_for_two_moves(self):
+        seen = {}
+        for mid in ALL:
+            r = LOOKS[mid]
+            key = json.dumps([r['parts'], r['hit'], r['length'], r['body'], r['view'], r['motion']], sort_keys=True)
+            self.assertNotIn(key, seen, f'{mid} draws what {seen.get(key)} draws (MO-4)')
+            seen[key] = mid
+
+    def test_most_moves_are_told_apart_by_what_they_show_first(self):
+        self.assertGreaterEqual(sum(1 for r in O1.values() if r['settled_at'] == 1), 150)
+
+    def test_the_weak_to_strong_sheet_has_its_moves(self):
+        for t in ('FIRE', 'WATER', 'ELECTRIC', 'GRASS', 'PSYCHIC', 'FIGHTING'):
+            for step in (1, 3, 5):
+                self.assertTrue([m for m, r in O1.items() if r['type'] == t and r['step'] == step], f'{t} step {step}')
+
+    def test_steps_follow_power(self):
+        self.assertEqual(O1['MOVE_HYPER_BEAM']['step'], 5)
+        self.assertEqual(O1['MOVE_TACKLE']['step'], 1)
+        self.assertEqual(O1['MOVE_SURF']['step'], 3)
+        self.assertEqual(O1['MOVE_FISSURE']['step'], 5)
+
+
+class Variety(unittest.TestCase):
+    """MO-5 and the floors: moves of one family (a type's moves of one step) differ in at least two of shape, count, path, origin and
+    length; a step 1 look has 4 parts at least, a step 2 and over 5; none has more than 16 (MO-32)."""
+
+    def test_two_of_five_between_every_two_moves_of_a_family(self):
+        fam = {}
+        for mid in ALL:
+            fam.setdefault((LOOKS[mid]['type'], LOOKS[mid]['step']), []).append(mid)
+        for key, moves in fam.items():
+            axes = {m: o1.axes_of(LOOKS[m]) for m in moves}
+            for i, a in enumerate(moves):
+                for b in moves[i + 1:]:
+                    self.assertGreaterEqual(o1.axes_differing(axes[a], axes[b]), 2, f'{a} and {b} ({key}) differ in fewer than two of shape, count, path, origin, length')
+
+    def test_the_floors(self):
+        for mid in ALL:
+            r = LOOKS[mid]
+            self.assertGreaterEqual(len(r['parts']), 4 if r['step'] == 1 else 5, mid)
+            self.assertLessEqual(len(r['parts']), 16, mid)
+
+    def test_the_size_nudge_is_never_needed(self):
+        # the generator counts the moves it had to nudge in size (the last resort) and writes them down: none
+        self.assertEqual(load('move-o1.json')['nudged'], [])
+
+
+class BigMoments(unittest.TestCase):
+    """O2, Big moments (MO-18 to MO-22, MO-27): the big-move table the game plays (move-big.json) and what it adds to the looks."""
+
+    BIG = load('move-big.json')
+
+    def test_the_six_named_moves_are_there_with_a_hold_and_a_mark(self):
+        for name in ('HYPER_BEAM', 'BLIZZARD', 'FIRE_BLAST', 'THUNDER', 'EARTHQUAKE', 'SOLAR_BEAM'):
+            row = self.BIG['moves']['MOVE_' + name]
+            self.assertGreaterEqual(row['hold'], 4, name)
+            self.assertTrue(row['mark'], name)
+
+    def test_nothing_adds_more_than_six_tenths_of_a_second_and_the_marks_stay_few(self):
+        for mid, row in self.BIG['moves'].items():
+            self.assertLessEqual(row['windup'] + row['aftermath'], 0.6 + 1e-9, mid)
+            self.assertTrue(row['style'], mid)
+        for name, row in self.BIG['moments'].items():
+            self.assertLessEqual(row['added'], 0.6 + 1e-9, name)
+        self.assertLessEqual(self.BIG['most_marks'], 6)
+        self.assertLessEqual(self.BIG['fade_secs'], 8)
+        self.assertLessEqual(self.BIG['ease_secs'], 0.3)
+
+    def test_holds_by_moment(self):
+        m = self.BIG['moments']
+        self.assertEqual(m['crit']['hold'], 6)
+        self.assertEqual(m['ending']['hold'], 10)
+        self.assertEqual(m['ending']['slow_secs'], 0.3)
+        for mid, row in self.BIG['moves'].items():
+            self.assertIn(row['hold'], (4, 6, 10), mid)
+
+    def test_every_big_move_is_a_step_four_or_five_ohko_or_signature_and_its_row_carries_the_time(self):
+        for mid, row in self.BIG['moves'].items():
+            r = LOOKS[mid]
+            self.assertTrue(r['step'] >= 4 or row['category'] in ('ohko', 'signature'), mid)
+            self.assertEqual(r.get('windup'), row['windup'], mid)
+            self.assertEqual(r.get('aftermath'), row['aftermath'], mid)
+
+    def test_earthquake_is_the_short_wind_up(self):
+        row = self.BIG['moves']['MOVE_EARTHQUAKE']
+        self.assertEqual(row['windup'] + row['aftermath'], 0.4)
+
+
+class LetsGoNumbers(unittest.TestCase):
+    """O4 (MO-37): each row carries the game's own number of its move, the one Let's Go's files and Setup's importer are numbered by."""
+
+    def test_every_row_has_its_number_and_they_are_the_importers(self):
+        nums = {str(LOOKS[m]['num']) for m in ALL}
+        self.assertEqual(len(nums), 536)
+        effects = json.loads((HERE / 'letsgo' / 'effects-moves.json').read_text(encoding='utf-8'))['moves']
+        self.assertEqual(nums, set(effects))
+        self.assertEqual(LOOKS['MOVE_EMBER']['num'], 52)
+        for m in ALL:
+            self.assertEqual(effects[str(LOOKS[m]['num'])], LOOKS[m]['type'], m)
+
+
+class Wiring(unittest.TestCase):
+    """What the game plays (move-looks.json, compiled in) is O1's data: ceilings, dark blend, steps, the wind-up and the added moves."""
+
+    def test_ceilings_and_times(self):
+        for mid in ALL:
+            r = LOOKS[mid]
+            self.assertLessEqual(len(r['parts']), 16, mid)
+            self.assertTrue(0 < r['hit'] <= r['length'] <= g.MAX_FRAMES, mid)
+            self.assertLessEqual(sum(p['count'] for p in r['parts'] if p['kind'] == 'emitter'), 400, mid)
+            for p in r['parts']:
+                self.assertTrue(0 <= p['t0'] <= p['t1'] <= 1, (mid, p['t0'], p['t1']))
+                if p['kind'] == 'emitter':
+                    self.assertTrue(1 <= p['count'] <= 40 and p['t1'] <= 0.97, mid)
+                else:
+                    self.assertGreater(max(p['alpha']), 0, mid)
+
+    def test_dark_blend_is_for_dark_and_ghost_only(self):
+        for mid in ALL:
+            r = LOOKS[mid]
+            dark = r['type'] in ('DARK', 'GHOST')
+            for p in r['parts']:
+                if p['kind'] == 'mesh':
+                    self.assertEqual(p['blend'], 'dark' if dark else 'add', mid)
+                elif dark:
+                    self.assertEqual(p['blend'], 'alpha', mid)
+
+    def test_steps_grow_the_look_and_the_wind_up_never_cuts_the_script(self):
+        steps = load('move-steps.json')['steps']
+        for mid in ALL:
+            r = LOOKS[mid]
+            row = steps[r['step'] - 1]
+            self.assertEqual(r['marks'], row['marks'], mid)
+            if r['step'] == 5:
+                self.assertTrue(any(p['kind'] == 'mesh' and p['shape'] == 'ring' and p.get('plane') == 'ground' for p in r['parts']), mid)
+        step5 = [LOOKS[m] for m in ALL if LOOKS[m]['step'] == 5]
+        step4 = [LOOKS[m] for m in ALL if LOOKS[m]['step'] == 4]
+        self.assertTrue(step5 and step4)
+
+    def test_the_added_moves_take_their_pair_s_parts_and_are_told_apart(self):
+        """MO-6: the 182 added moves start from the FireRed move nearest to them (the sounds' own pairing) and have a step of their own."""
+        sounds = load('data/move-sounds.json')['moves']
+        added = [m for m in LOOKS if m not in FACTS]
+        self.assertEqual(len(added), 182)
+        for m in added:
+            self.assertEqual(LOOKS[m]['like'], sounds[m]['like'], m)
+            self.assertIn(LOOKS[m]['like'], FACTS, m)
+            self.assertIn(LOOKS[m]['step'], (1, 2, 3, 4, 5), m)
+            self.assertEqual(O1[m]['like'], LOOKS[m]['like'], m)
+            self.assertTrue(O1[m]['forms'], m)
+
+
+class Bodies(unittest.TestCase):
+    """O3, Bodies (MO-7, MO-8, MO-28): the part that strikes, the seven answers of the target, the signature moves' own legendaries."""
+
+    def test_the_striking_part_is_named_for_many_moves_and_every_key_has_clips(self):
+        motions = load('move-looks.json')['motions']
+        keys = {LOOKS[m]['motion'] for m in ALL}
+        self.assertTrue({'tail', 'horn', 'kick', 'bite', 'wing', 'punch', 'slice', 'plain'} <= keys)
+        for k in keys:
+            self.assertIn(k, motions)
+            self.assertEqual(motions[k][-1], 'Attack' if k != 'breath' else 'Special', k)
+        self.assertGreaterEqual(sum(1 for m in ALL if LOOKS[m]['motion'] != 'plain'), 100)
+        for m, key in (('MOVE_IRON_TAIL', 'tail'), ('MOVE_MEGAHORN', 'horn'), ('MOVE_HI_JUMP_KICK', 'kick'), ('MOVE_CRUNCH', 'bite'), ('MOVE_WING_ATTACK', 'wing')):
+            self.assertEqual(LOOKS[m]['motion'], key, m)
+
+    def test_the_seven_answers_are_all_used_and_none_is_unknown(self):
+        import gen_move_o3
+        seen = {LOOKS[m]['reaction'] for m in ALL}
+        self.assertEqual(seen, set(gen_move_o3.ANSWERS))
+        self.assertEqual(LOOKS['MOVE_ABSORB']['reaction'], 'pulled')
+        self.assertEqual(LOOKS['MOVE_GIGA_DRAIN']['reaction'], 'pulled')
+
+    def test_the_signature_moves_belong_to_their_legendaries_and_are_big_for_anyone(self):
+        big = load('move-big.json')['moves']
+        for mid in ('MOVE_AEROBLAST', 'MOVE_SACRED_FIRE', 'MOVE_DOOM_DESIRE', 'MOVE_PSYCHO_BOOST', 'MOVE_LUSTER_PURGE', 'MOVE_MIST_BALL'):
+            self.assertTrue(big[mid]['face'] and big[mid]['legend'], mid)
+            self.assertEqual(LOOKS[mid]['step'], 5, mid)
+        self.assertEqual(big['MOVE_AEROBLAST']['legend'], ['LUGIA'])
+
+    def test_the_mega_scene_has_its_camera_field_and_hold(self):
+        big = load('move-big.json')
+        mega = big['moments']['mega']
+        self.assertEqual((mega['hold'], mega['added']), (18, 0.0))
+        self.assertTrue(0 < mega['orbit'] <= 1.5708 + 1e-6)
+        for name in mega['marks']:
+            self.assertIn(name, big['marks'])
+
+    def test_big_moves_cover_the_added_ones_by_the_same_rule(self):
+        big = load('move-big.json')['moves']
+        added = [m for m in big if m not in FACTS]
+        self.assertTrue(added)
+        for m in added:
+            self.assertTrue(LOOKS[m]['step'] >= 4, m)
+
+
+if __name__ == '__main__':
+    unittest.main()

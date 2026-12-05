@@ -92,6 +92,26 @@ pub fn give_move(data: &Data, mon: &mut Pokemon, move_id: u16) -> Result<Option<
     Ok(Some(slot))
 }
 
+/// DeleteFirstMoveAndGiveMoveToMon (pokemon.c 2320): with four moves, the first goes, the other three move up one place with their
+/// PP, the PP Ups shift down with them (`ppBonuses >>= 2`), and `move_id` takes the last place at its own PP. The move that went is
+/// remembered as forgotten (REMEMBER MOVES). The Day Care teaches this way (daycare.c ApplyDaycareExperience): it never asks.
+pub fn give_move_replacing_first(data: &Data, mon: &mut Pokemon, move_id: u16) -> Result<(), String> {
+    let pp = full_pp(data, move_id)?;
+    let old = mon.moves[0];
+    for i in 0..3 {
+        mon.moves[i] = mon.moves[i + 1];
+        mon.pp[i] = mon.pp[i + 1];
+    }
+    mon.pp_bonuses >>= 2;
+    mon.moves[3] = move_id;
+    mon.pp[3] = pp;
+    if old != 0 && !mon.forgotten.contains(&old) {
+        mon.forgotten.push(old);
+    }
+    mon.forgotten.retain(|&m| m != move_id);
+    Ok(())
+}
+
 /// A level-up from `from` to the Pokémon's level now: first the owed moves the battles now run, in the
 /// order they were due, then the new moves of each level. Learned and owed moves are applied to `mon`;
 /// `Ask` steps are left for the caller to put to the player, in order, through [`answer`]. Once a move

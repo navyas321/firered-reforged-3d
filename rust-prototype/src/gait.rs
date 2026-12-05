@@ -74,6 +74,46 @@ pub fn keep_or_choose(stride: [f32; 3], pace: f32, playing: Option<usize>) -> Ch
 const KEEP_MARGIN: f32 = 0.6;
 const KEEP_BAND: f32 = 1.3;
 
+/// A clip's own time against the walk's phase (tools/letsgo/stride_speed.py, `choose_warp`): a planted foot of a clip does not travel
+/// back at one speed through its stance, so no single playback rate keeps it still. The clip is played through this curve instead: the
+/// phase of the walk goes round at the playback rate over the clip's length, as it always did, and the clip is shown at the moment the
+/// curve gives for that phase, which is slower where the foot is planted and quicker in the swing. Only the timing inside a cycle
+/// changes; the cycle takes as long as before.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Warp {
+    /// The clip's length in seconds.
+    pub dur: f32,
+    /// (phase, clip fraction) pairs, both rising from (0, 0) to (1, 1).
+    knots: Vec<(f32, f32)>,
+}
+
+impl Warp {
+    /// None unless the knots make a curve: at least 3, from (0, 0) to (1, 1), neither coordinate ever falling, and a clip with a length.
+    pub fn new(dur: f32, knots: Vec<(f32, f32)>) -> Option<Self> {
+        let ok = dur.is_finite() && dur > 0.05 && knots.len() >= 3 && knots[0] == (0., 0.) && knots[knots.len() - 1] == (1., 1.)
+            && knots.windows(2).all(|w| w[0].0.is_finite() && w[1].0.is_finite() && w[1].0 >= w[0].0 && w[1].1 >= w[0].1 && w[1].1.is_finite());
+        ok.then_some(Self { dur, knots })
+    }
+    fn at(&self, x: f32, from: fn(&(f32, f32)) -> f32, to: fn(&(f32, f32)) -> f32) -> f32 {
+        let i = self.knots.partition_point(|k| from(k) <= x).clamp(1, self.knots.len() - 1);
+        let (a, b) = (self.knots[i - 1], self.knots[i]);
+        let span = from(&b) - from(&a);
+        if span <= 1e-9 { to(&b) } else { to(&a) + (to(&b) - to(&a)) * ((x - from(&a)) / span).clamp(0., 1.) }
+    }
+    /// The moment of the clip (a fraction of its length, 0 to 1) shown at `phase` (any number: the walk goes round).
+    pub fn clip_fraction(&self, phase: f32) -> f32 {
+        self.at(phase.rem_euclid(1.), |k| k.0, |k| k.1)
+    }
+    /// The phase at which a moment of the clip (a fraction of its length) is shown: where a walk that starts at a foot's landing starts.
+    pub fn phase_of(&self, fraction: f32) -> f32 {
+        self.at(fraction.clamp(0., 1.), |k| k.1, |k| k.0)
+    }
+    /// The phase `dt` seconds on, with the clip playing at `rate`.
+    pub fn advance(&self, phase: f32, rate: f32, dt: f32) -> f32 {
+        (phase + rate * dt / self.dur).rem_euclid(1.)
+    }
+}
+
 /// What one model plays while it moves: Idle (0), Walk (1) or Run (2) at a rate, chosen once for a movement.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mover {
@@ -117,6 +157,35 @@ mod tests {
     use super::*;
 
     const RED: [f32; 3] = [0., 1.125, 4.76];
+
+    /// The curve a warped clip is played through: the cycle takes as long as before (the phase goes round at the rate over the clip's
+    /// length), the clip's moments are visited in order and all of them, and a moment of the clip is found again at its own phase.
+    #[test]
+    fn a_warped_clip_goes_round_in_the_same_time_and_visits_the_clip_in_order() {
+        // the first half of the cycle (planted) takes 0.7 of the phase for the first 0.5 of the clip, the swing the rest
+        let w = Warp::new(1.2, vec![(0., 0.), (0.7, 0.5), (1., 1.)]).unwrap();
+        assert!((w.clip_fraction(0.35) - 0.25).abs() < 1e-6 && (w.clip_fraction(0.7) - 0.5).abs() < 1e-6 && (w.clip_fraction(0.85) - 0.75).abs() < 1e-6);
+        assert!((w.clip_fraction(1.35) - 0.25).abs() < 1e-5, "the walk goes round");
+        // a walk at rate 2 over a clip of 1.2 s goes round in 0.6 s, warped or not
+        let (mut phase, mut t, mut last) = (0f32, 0f32, 0f32);
+        while phase < 0.999 && t < 3. {
+            phase = w.advance(phase, 2., 0.01);
+            t += 0.01;
+            let f = w.clip_fraction(phase);
+            assert!(f >= last - 1e-6 || phase < 0.02, "the clip only goes forward");
+            last = f;
+            if phase < 0.02 && t > 0.1 { break; }
+        }
+        assert!((t - 0.6).abs() < 0.02, "one cycle took {t} s");
+        for f in [0., 0.1, 0.5, 0.9] {
+            assert!((w.clip_fraction(w.phase_of(f)) - f).abs() < 1e-5, "{f}");
+        }
+        // a curve that is not one is not used: wrong ends, a knot going back, one too few, a clip without a length
+        assert!(Warp::new(1., vec![(0., 0.), (1., 1.)]).is_none());
+        assert!(Warp::new(1., vec![(0., 0.), (0.6, 0.5), (0.5, 0.7), (1., 1.)]).is_none());
+        assert!(Warp::new(1., vec![(0.1, 0.), (0.5, 0.5), (1., 1.)]).is_none());
+        assert!(Warp::new(0., vec![(0., 0.), (0.5, 0.5), (1., 1.)]).is_none());
+    }
 
     #[test]
     fn a_walking_step_of_firered_plays_the_clip_whose_rate_is_inside_the_range() {

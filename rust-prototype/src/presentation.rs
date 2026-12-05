@@ -42,6 +42,8 @@ pub(super) struct NpcPart {
     pub(super) kind: u8,
     /// A mark of the VS SEEKER's (kind 1 and 2) is turned to the camera and tilted by this much (the bars of the "X").
     tilt: f32,
+    /// 0.25.0 MT-6: a Master Trainer's speech bubble over the head, seen within MARKER_RANGE tiles while the person is there.
+    marker: bool,
     model: Option<Entity>,
     /// A Pokemon placed as an object: its model follows the POKEMON models setting, not the people's (BL-3184).
     pokemon: bool,
@@ -50,6 +52,10 @@ impl Art {
     /// Whether this material is the one a ledge's lip is drawn with (a battle on the world hides the lips near its lens).
     pub(super) fn is_lip(&self, material: &Handle<StandardMaterial>) -> bool {
         self.kit_lip == *material
+    }
+    /// The water the field's ponds and pools are drawn with (the Seagallop's crossing lays the sea with it).
+    pub(super) fn water(&self) -> Handle<StandardMaterial> {
+        self.colors[WATER].clone()
     }
 }
 #[derive(Resource)]
@@ -116,6 +122,51 @@ thread_local! {
     static ORIGIN: std::cell::Cell<Vec3> = const { std::cell::Cell::new(Vec3::ZERO) };
     /// The map whose pieces are being made (`map_tag`), 0 between maps.
     static TAG: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// A border's crossing frame is making the pieces (`spawn_scene`): their scenes are made over the next frames.
+    static DEFER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The pieces being made are made ahead of a border (`SceneAhead`): hidden, and held back from `release_pieces`.
+    static HIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Adds the time of an expression to a span (milliseconds), and gives the expression's value.
+macro_rules! timed {
+    ($acc:expr, $e:expr) => {{
+        let started = std::time::Instant::now();
+        let value = $e;
+        $acc += started.elapsed().as_secs_f32() * 1000.;
+        value
+    }};
+}
+/// A kit piece waiting for its scene (area-change stutter): the scene spawner makes every entity of a scene in the frame its root
+/// is added, so the pieces a border brings into view are spawned without it and `release_pieces` adds the roots a few frames at a
+/// time, nearest the player first. Only a border's crossing defers (`DEFER`); a door, a setting or a new game adds them at once.
+#[derive(Component)]
+pub(super) struct Deferred(Handle<Scene>);
+/// How many deferred pieces get their scene in one frame during a crossing (each one is a whole glTF scene).
+pub(super) const PIECES_PER_FRAME: usize = 24;
+/// Spawns a piece of the map being made: with its scene now, or (in a border's crossing) with the scene to be added later.
+fn spawn_scene(c: &mut Commands, scene: &Handle<Scene>, rest: impl Bundle) {
+    if DEFER.with(|d| d.get()) {
+        if HIDE.with(|h| h.get()) {
+            c.spawn((Deferred(scene.clone()), AheadPiece, Visibility::Hidden, rest));
+        } else {
+            c.spawn((Deferred(scene.clone()), rest));
+        }
+    } else {
+        c.spawn((SceneRoot(scene.clone()), rest));
+    }
+}
+/// Gives the deferred pieces their scenes: all at once unless the last rebuild was a border's (`BorderTrees::all_at_once`).
+pub(super) fn release_pieces(mut c: Commands, s: Res<Simulation>, trees: Res<BorderTrees>, waiting: Query<(Entity, &Deferred, &Transform), Without<AheadPiece>>) {
+    let _slow = Slow::new("release_pieces");
+    if waiting.is_empty() {
+        return;
+    }
+    let budget = if trees.all_at_once { usize::MAX } else { PIECES_PER_FRAME };
+    let mut list: Vec<(f32, Entity, Handle<Scene>)> = waiting.iter().map(|(e, d, t)| (t.translation.distance_squared(s.displayed), e, d.0.clone())).collect();
+    list.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, e, scene) in list.into_iter().take(budget) {
+        c.entity(e).remove::<Deferred>().insert(SceneRoot(scene));
+    }
 }
 fn origin() -> Vec3 {
     ORIGIN.with(|o| o.get())
@@ -1002,7 +1053,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     } else {
         block(c, a, base + offset, size, STONE)
     };
-    c.entity(part).insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., model, pokemon });
+    c.entity(part).insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., marker: false, model, pokemon });
 }
 fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model: Option<Entity>) {
     let parts = [
@@ -1061,6 +1112,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                 emote: false,
                 kind: 0,
                 tilt: 0.,
+                marker: false,
                 model,
                 pokemon: false,
             });
@@ -1088,6 +1140,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
             emote: false,
             kind: 0,
             tilt: 0.,
+            marker: false,
             model, // the imported model casts a real shadow; hide the block plate with it
             pokemon: false,
         });
@@ -1102,12 +1155,31 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                         emote: true,
                         kind,
                         tilt,
+                        marker: false,
                         model: None,
                         pokemon: false,
                     },
                     Visibility::Hidden,
                 ));
             });
+        }
+        // MT-6: the Master Trainers (local ids from 300) carry a speech bubble.
+        if npc >= MASTER_LOCAL_ID {
+            for (material, grow) in [(&a.mat_mark, 0.), (&a.mat_mark_edge, 0.07)] {
+                let part = c
+                    .spawn((
+                        geo(),
+                        Mesh3d(a.cube.clone()),
+                        MeshMaterial3d(material.clone()),
+                        Transform::from_translation(pos + MARKER_AT + origin()).with_scale(MARKER_SIZE + Vec3::splat(grow)),
+                        NotShadowCaster,
+                        NotShadowReceiver,
+                        NpcPart { id: npc, offset: MARKER_AT, emote: false, kind: 0, tilt: 0., marker: true, model: None, pokemon: false },
+                        Visibility::Hidden,
+                    ))
+                    .id();
+                let _ = part;
+            }
         }
     }
 }
@@ -1132,6 +1204,17 @@ fn emote_marks(c: &mut Commands, a: &Art, pos: Vec3, marks: &[(Vec3, Vec3, f32)]
         }
     }
 }
+/// MT-6: the first local id of the Master Trainers (own-scenes.json: 300 and the kind), the bubble over their heads and how far it is seen.
+const MASTER_LOCAL_ID: u16 = 300;
+const MARKER_AT: Vec3 = Vec3::new(0., 1.95, 0.);
+/// ICON HOOK (MT-6): the kind-icon picture goes on the bubble's front face when the icon import lands. The kind is the local id minus
+/// MASTER_LOCAL_ID (`marker_kind`); until then the bubble is plain.
+#[allow(dead_code)]
+fn marker_kind(local_id: u16) -> Option<u16> {
+    local_id.checked_sub(MASTER_LOCAL_ID).filter(|k| *k > 0)
+}
+const MARKER_SIZE: Vec3 = Vec3::new(0.34, 0.28, 0.08);
+const MARKER_RANGE: f32 = 10.;
 /// The "!" over a head: its bar and its dot (offset from the feet, size).
 const EMOTE_BANG: [(Vec3, Vec3, f32); 2] = [(Vec3::new(0., 1.7, 0.), Vec3::new(0.1, 0.3, 0.1), 0.), (Vec3::new(0., 1.46, 0.), Vec3::splat(0.1), 0.)];
 /// The "!!" over a head (MOVEMENT_ACTION_EMOTE_DOUBLE_EXCL_MARK): two of the "!" side by side, turned to the camera.
@@ -1174,6 +1257,8 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
     const CAVE_FLOOR_TINT: [f32; 3] = [0.65, 0.65, 1.5];
     let m = world.map(id);
     let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
+    // D-505: the cave model's own floor colour when the import measured it, else the fixed tint.
+    let cave_tint = scenery.heights.get(id).and_then(|g| g.floor_tint).unwrap_or(CAVE_FLOOR_TINT);
     let (w, h) = (m.width() as f32, m.height() as f32);
     // (direction of this map's edge, tint, fade over ROWS or not)
     let mut edges: Vec<(String, [f32; 3], bool)> = Vec::new();
@@ -1194,7 +1279,7 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
         let depth = |dir: &str| match dir { "up" => z + 0.5, "down" => h - 0.5 - z, "left" => x + 0.5, _ => w - 0.5 - x };
         let nearest = edges.iter().min_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
         match nearest {
-            None => if cave { CAVE_FLOOR_TINT } else { [1., 1., 1.] },
+            None => if cave { cave_tint } else { [1., 1., 1.] },
             Some((_, t, false)) => *t,
             Some((dir, t, true)) => {
                 let k = (1. - depth(dir) / ROWS).clamp(0., 1.);
@@ -1213,6 +1298,17 @@ pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
 /// `down` tiles lower (BL-3103: under a model's own ground edge, a hair lower so the two never fight).
 #[allow(clippy::too_many_arguments)]
 fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, rock: bool, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
+    spawn_ground_rows(c, a, meshes, m, g, only, rock, down, tint, beyond, 0, None);
+}
+/// The rows of a map's ground lattice (`spawn_ground`'s).
+fn ground_row_count(m: &firered_native_prototype::Map, g: &models::Heights) -> usize {
+    (m.height() as f32 * g.res()).round() as usize
+}
+/// `spawn_ground` for the rows from `first` on, one set of meshes for the rows it made: it stops after the row in which `until`
+/// passes (a slice of the terrain pre-built ahead of a border, `build_ahead`) and gives the next row, the row count when the
+/// last is made. Whole, in one go, it is the same ground as before (the quads of every row are the same).
+#[allow(clippy::too_many_arguments)]
+fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, rock: bool, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>, first_row: usize, until: Option<std::time::Instant>) -> usize {
     /// A quad rising more than this (tiles) across its corners is a face.
     const STEEP: f32 = 0.2;
     let step = 1. / g.res();
@@ -1226,7 +1322,8 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
     // a path's edge (its own colours: alpha by the soil's weight at each corner)
     let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>); 3] = Default::default();
     let mut soil: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
-    for j in 0..nz {
+    let mut next_row = nz;
+    for j in first_row..nz {
         for i in 0..nx {
             if only.is_some_and(|o| !o.get(j * nx + i).copied().unwrap_or(false)) {
                 continue;
@@ -1287,6 +1384,10 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
                 soil.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
             }
         }
+        if until.is_some_and(|u| std::time::Instant::now() >= u) {
+            next_row = j + 1;
+            break;
+        }
     }
     if !soil.3.is_empty() {
         let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
@@ -1310,6 +1411,7 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
         let material = [&a.kit_grass, &a.kit_path, &a.kit_cliff][k].clone();
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
     }
+    next_row
 }
 /// BL-3103: where the area's own model has no ground (past its edge, short of the map's), the ground is drawn
 /// from the height map, one sample round each hole so it tucks under the model's edge.
@@ -1447,49 +1549,74 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
 }
 /// The least fall across a ledge, in tiles, for which a lip is drawn on the drawn ground.
 const LIP_MIN_DROP: f32 = 0.2;
+/// How far past the map's edge the own-ground floor reaches (tiles), and how far under the lowest corner of its tile it lies.
+const FLOOR_WIDER_OWN: i32 = 12;
+/// The floor of a map drawn by its own ground (`spawn_floor`), for the tile rows from `first_row` on, as one mesh: it stops after
+/// the row in which `until` passes and gives the next row (past the last row when done). One height per tile corner (the lowest
+/// ground within a tile of it) is shared by the four quads round it, so the floor has no steps to see through; a row works out the
+/// corners of its two lines once, not four times.
+fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, first_row: i32, until: Option<std::time::Instant>) -> i32 {
+    const UNDER: f32 = 0.35;
+    const WIDER_OWN: i32 = FLOOR_WIDER_OWN;
+    let (w, h) = (m.width() as i32, m.height() as i32);
+    let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+    let at = |x: f32, z: f32| {
+        let own_h = g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
+        let outside = x < -0.5 || x > w as f32 - 0.5 || z < -0.5 || z > h as f32 - 0.5;
+        if outside { floor_height(own_h, beyond(x, z)) } else { own_h }
+    };
+    let corner = |x: i32, z: i32| {
+        let (cx, cz) = (x as f32 - 0.5, z as f32 - 0.5);
+        let mut low = f32::MAX;
+        for k in 0..=4 {
+            for l in 0..=4 {
+                low = low.min(at(cx - 1. + k as f32 * 0.5, cz - 1. + l as f32 * 0.5));
+            }
+        }
+        low - UNDER
+    };
+    let line = |z: i32| (-WIDER_OWN..=w + WIDER_OWN).map(|x| corner(x, z)).collect::<Vec<f32>>();
+    let mut next = h + WIDER_OWN;
+    let mut upper = line(first_row);
+    for z in first_row..h + WIDER_OWN {
+        let lower = line(z + 1);
+        for x in -WIDER_OWN..w + WIDER_OWN {
+            let i = (x + WIDER_OWN) as usize;
+            let first = pos.len() as u32;
+            for (dx, dz) in [(0, 0), (0, 1), (1, 1), (1, 0)] {
+                let y = if dz == 0 { upper[i + dx as usize] } else { lower[i + dx as usize] };
+                pos.push([(x + dx) as f32 - 0.5, y, (z + dz) as f32 - 0.5]);
+                uv.push([(x + dx) as f32, (z + dz) as f32]);
+            }
+            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        }
+        upper = lower;
+        if until.is_some_and(|u| std::time::Instant::now() >= u) {
+            next = z + 1;
+            break;
+        }
+    }
+    let n = pos.len();
+    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+    next
+}
 fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>, scenery_sea: &[String]) {
     /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
     const DEPTH: f32 = 2.5;
     /// Under ground the game draws itself: how far under its lowest corner in each tile.
     const UNDER: f32 = 0.35;
-    const WIDER_OWN: i32 = 12;
+    const WIDER_OWN: i32 = FLOOR_WIDER_OWN;
     if own {
-        let (w, h) = (m.width() as i32, m.height() as i32);
-        let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-        let at = |x: f32, z: f32| {
-            let own_h = g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
-            let outside = x < -0.5 || x > w as f32 - 0.5 || z < -0.5 || z > h as f32 - 0.5;
-            if outside { floor_height(own_h, beyond(x, z)) } else { own_h }
-        };
-        // One height per tile corner (the lowest ground within a tile of it), shared by the four quads round it, so
-        // the floor has no steps to see through.
-        let corner = |x: i32, z: i32| {
-            let (cx, cz) = (x as f32 - 0.5, z as f32 - 0.5);
-            let mut low = f32::MAX;
-            for k in 0..=4 {
-                for l in 0..=4 {
-                    low = low.min(at(cx - 1. + k as f32 * 0.5, cz - 1. + l as f32 * 0.5));
-                }
-            }
-            low - UNDER
-        };
-        for z in -WIDER_OWN..h + WIDER_OWN {
-            for x in -WIDER_OWN..w + WIDER_OWN {
-                let first = pos.len() as u32;
-                for (dx, dz) in [(0, 0), (0, 1), (1, 1), (1, 0)] {
-                    pos.push([(x + dx) as f32 - 0.5, corner(x + dx, z + dz), (z + dz) as f32 - 0.5]);
-                    uv.push([(x + dx) as f32, (z + dz) as f32]);
-                }
-                idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
-            }
+        let h = m.height() as i32;
+        let mut row = -WIDER_OWN;
+        while row < h + WIDER_OWN {
+            row = floor_rows(c, a, meshes, m, g, beyond, row, None);
         }
-        let n = pos.len();
-        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-            .with_inserted_indices(Indices::U32(idx));
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
         spawn_outer_ground(c, a, meshes, m, g, beyond, scenery_sea);
         return;
     }
@@ -1548,12 +1675,12 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
             Filler::Fence { along_x } => {
                 if let Some((fence, len)) = &a.kit_fence {
                     let turn = if along_x { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
-                    c.spawn((geo(), SceneRoot(fence.clone()), Transform::from_translation(at + origin()).with_rotation(turn).with_scale(Vec3::new(1. / len.max(0.1), 1., 1.))));
+                    spawn_scene(c, fence, (geo(), Transform::from_translation(at + origin()).with_rotation(turn).with_scale(Vec3::new(1. / len.max(0.1), 1., 1.))));
                 }
             }
             Filler::Sign => {
                 if let Some(sign) = &a.kit_signpost {
-                    c.spawn((geo(), SceneRoot(sign.clone()), Transform::from_translation(at + origin())));
+                    spawn_scene(c, sign, (geo(), Transform::from_translation(at + origin())));
                 }
             }
         }
@@ -1699,7 +1826,7 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
 /// blocks as trees (Let's Go's kinds with the kit). The pattern repeats from the map's own corner, as in
 /// FireRed.
 #[allow(clippy::too_many_arguments)]
-fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world: &firered_native_prototype::World, maps: &[(String, Vec3)], around: &[(String, Vec3)], scenery: &models::Scenery, preferences: &Preferences, kit: &models::Kit) {
+fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world: &firered_native_prototype::World, maps: &[(String, Vec3)], around: &[(String, Vec3)], scenery: &models::Scenery, preferences: &Preferences, kit: &models::Kit, trees: &mut Vec<TreeSpec>) {
     // Beside a map drawn by Let's Go's own area model (Pallet Town), the model has land of its own past the
     // edge: the fill lies a little lower, without trees, and shows only where the model has none.
     let modelled = |id: &str| preferences.letsgo_scenery && scenery.scenes.contains_key(id) && !scenery.own_ground.contains(id);
@@ -1734,7 +1861,7 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
             let (tx, tz) = (x as f32 + 0.5, z as f32 + 0.5);
             if kit_on {
                 let tree = if kind == 0 { &a.kit_tree } else { &a.kit_trees_more[kind - 1] };
-                piece(c, tree, Vec3::new(tx, y, tz), seed, 0.8, 0.012);
+                trees.push(TreeSpec { key: (map_tag(id), lx, lz, tree.id()), scene: tree.clone(), at: Vec3::new(tx, y, tz), seed });
             } else {
                 ORIGIN.with(|v| v.set(Vec3::Y * y));
                 super::presentation::tree(c, a, tx, tz);
@@ -2025,11 +2152,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 let mid = s + each / 2.;
                 let (x, z) = if run.along_x { (mid, run.line as f32) } else { (run.line as f32, mid) };
                 let turn = if run.along_x { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
-                c.spawn((
-                    geo(),
-                    SceneRoot(fence.clone()),
-                    Transform::from_translation(Vec3::new(x, lift(x, z), z) + origin()).with_rotation(turn).with_scale(Vec3::new(factor, 1., 1.)),
-                ));
+                spawn_scene(c, fence, (geo(), Transform::from_translation(Vec3::new(x, lift(x, z), z) + origin()).with_rotation(turn).with_scale(Vec3::new(factor, 1., 1.))));
             }
         }
     }
@@ -2063,7 +2186,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             "sign" if kit && a.kit_signpost.is_some() => {
                 let at = cell_position(p.at);
                 let at = Vec3::new(at.x, lift(at.x, at.z), at.z);
-                c.spawn((geo(), SceneRoot(a.kit_signpost.clone().unwrap()), Transform::from_translation(at + origin())));
+                if let Some(sign) = &a.kit_signpost {
+                    spawn_scene(c, sign, (geo(), Transform::from_translation(at + origin())));
+                }
             }
             "sign" => {
                 let p = cell_position(p.at);
@@ -2509,12 +2634,623 @@ fn wall_piece_lift(plan: &firered_native_prototype::rooms::Plan, look: &models::
 /// The height of a stairs' first step, in cells (Let's Go's stairs rise about this much a step).
 const STEP_RISE: f32 = 0.18;
 fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) {
-    // Small deterministic yaw / scale jitter so repeated pieces read as natural.
+    let (_, sway, transform) = piece_parts(scene, at + origin(), seed, size, sway);
+    spawn_scene(c, scene, (geo(), sway, transform));
+}
+/// What a kit piece is made of: its scene, its sway and its place, with the small deterministic yaw and scale jitter that
+/// makes repeated pieces read as natural. The one rule for a piece, whoever keeps it (`piece`, the border fill's trees).
+fn piece_parts(scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) -> (SceneRoot, Sway, Transform) {
     let yaw = (seed % 12) as f32 * 0.52;
     let scale = size * (0.92 + (seed % 5) as f32 * 0.04);
     let rotation = Quat::from_rotation_y(yaw);
-    c.spawn((geo(), SceneRoot(scene.clone()), Sway { base: rotation, phase: (seed % 97) as f32 * 0.37, amount: sway },
-        Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(Vec3::splat(scale))));
+    (SceneRoot(scene.clone()), Sway { base: rotation, phase: (seed % 97) as f32 * 0.37, amount: sway },
+        Transform::from_translation(at).with_rotation(rotation).with_scale(Vec3::splat(scale)))
+}
+/// One tree of the border fill, kept across crossings (area-change stutter): a tree is the owner map's own cell, so the same
+/// cell is the same tree whichever map the player stands on, and a border moves it instead of making it again.
+pub(super) type TreeKey = (u64, i32, i32, AssetId<Scene>);
+#[derive(Component)]
+pub(super) struct BorderTree(TreeKey);
+/// A tree the border fill wants, in the current map's frame.
+pub(super) struct TreeSpec {
+    key: TreeKey,
+    scene: Handle<Scene>,
+    at: Vec3,
+    seed: usize,
+}
+/// How close to a border (tiles) the player has to come before the terrain of the maps beyond it is built ahead, and how far he has
+/// to be from it again before what was built is dropped.
+/// Logs the time of a system that took over 3 ms (`[SLOW]`), when it ends.
+struct Slow(&'static str, std::time::Instant);
+impl Slow {
+    fn new(name: &'static str) -> Self {
+        Slow(name, std::time::Instant::now())
+    }
+}
+impl Drop for Slow {
+    fn drop(&mut self) {
+        let ms = self.1.elapsed().as_secs_f32() * 1000.;
+        if ms > 3. {
+            eprintln!("[SLOW] t={:.3} {} {ms:.1} ms", super::stutter_smoke::seconds(), self.0);
+        }
+    }
+}
+const AHEAD_NEAR: i32 = 8;
+const AHEAD_DROP: i32 = 12;
+/// The most one frame spends making terrain ahead (milliseconds); a slice stops after the row in which it passes this, and a row
+/// of a map's ground costs well under a millisecond.
+const AHEAD_SLICE_MS: f32 = 2.0;
+/// The terrain (own ground and floor) of the maps a border's crossing will bring into view, made a slice a frame while the player
+/// walks toward it, so the crossing only keeps it (`rebuild`). Its pieces carry their map's `MapPiece` like all others, and sit in
+/// the frame of the map the player is on; `rebuild` moves them with the rest.
+#[derive(Resource, Default)]
+pub(super) struct TerrainAhead {
+    /// Maps whose terrain is whole.
+    ready: Vec<u64>,
+    /// The map being made, with the map whose view it comes into, and where it stands.
+    job: Option<AheadJob>,
+    /// Every map with pieces here (whole or not).
+    held: Vec<u64>,
+    /// The map the pieces are in the frame of.
+    frame: String,
+}
+struct AheadJob {
+    id: String,
+    via: String,
+    floor: bool,
+    row: i32,
+    /// The floor's rows are all made; the strips past the map's edge are the next slice's.
+    outer: bool,
+}
+impl TerrainAhead {
+    fn holds(&self, tag: u64) -> bool {
+        self.held.contains(&tag)
+    }
+    pub(super) fn clear(&mut self) {
+        self.ready.clear();
+        self.held.clear();
+        self.job = None;
+    }
+}
+/// A map's ground can be pre-built when `rebuild` would draw it by its own model (or, floor only, a Let's Go area).
+fn terrain_wanted(scenery: &models::Scenery, preferences: &Preferences, id: &str) -> bool {
+    preferences.letsgo_scenery && scenery.scenes.contains_key(id) && scenery.heights.contains_key(id)
+}
+/// The maps to make terrain for now, each with the map whose view it comes into: the maps in view of a neighbour across a border the
+/// player is within `limit` tiles of, that are not in view of the map he is on.
+fn ahead_plan(s: &Simulation, scenery: &models::Scenery, preferences: &Preferences, limit: i32) -> Vec<(String, String)> {
+    plan_for(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), limit, &|id| terrain_wanted(scenery, preferences, id))
+}
+/// `ahead_plan` for a player at a place on a map, with `wanted` saying which maps are made ahead at all.
+fn plan_for(world: &firered_native_prototype::World, map: &str, at: (i32, i32), limit: i32, wanted: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
+    let cur = world.map(map);
+    let (px, pz) = at;
+    let (w, h) = (cur.width() as i32, cur.height() as i32);
+    let here: Vec<String> = in_view(world, &cur.id).0.into_iter().map(|(id, _)| id).collect();
+    let mut plan: Vec<(String, String)> = Vec::new();
+    for conn in &cur.connections {
+        let gap = match conn.direction.as_str() {
+            "up" => pz,
+            "down" => h - 1 - pz,
+            "left" => px,
+            _ => w - 1 - px,
+        };
+        if gap > limit || world.map(&conn.map).indoor {
+            continue;
+        }
+        for (id, _) in in_view(world, &conn.map).0 {
+            if !here.contains(&id) && !world.map(&id).indoor && wanted(id.as_str()) && !plan.iter().any(|(k, _)| *k == id) {
+                plan.push((id, conn.map.clone()));
+            }
+        }
+    }
+    plan
+}
+/// The map the pieces being made belong to (`TAG`, `ORIGIN`) while `build_ahead` makes terrain for a map that is not drawn; dropped, it
+/// puts both back to the state between maps (no map, no offset), whichever way `build_ahead` is left.
+struct AheadStamp;
+impl AheadStamp {
+    fn set(origin: Vec3, tag: u64) -> Self {
+        ORIGIN.with(|v| v.set(origin));
+        TAG.with(|t| t.set(tag));
+        DEFER.with(|d| d.set(false));
+        HIDE.with(|h| h.set(false));
+        AheadStamp
+    }
+    /// The pieces made while it stands are held back for the crossing: scenes deferred, everything hidden (`AheadPiece`).
+    fn held_back(self) -> Self {
+        DEFER.with(|d| d.set(true));
+        HIDE.with(|h| h.set(true));
+        self
+    }
+}
+impl Drop for AheadStamp {
+    fn drop(&mut self) {
+        ORIGIN.with(|v| v.set(Vec3::ZERO));
+        TAG.with(|t| t.set(0));
+        DEFER.with(|d| d.set(false));
+        HIDE.with(|h| h.set(false));
+    }
+}
+/// Makes the terrain of the maps the player is walking toward (`TerrainAhead`), a slice of at most `AHEAD_SLICE_MS` a frame.
+pub(super) fn build_ahead(
+    mut c: Commands,
+    s: Res<Simulation>,
+    a: Res<Art>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    preferences: Res<Preferences>,
+    scenery: Res<models::Scenery>,
+    kit: Res<models::Kit>,
+    mut ahead: ResMut<TerrainAhead>,
+    pieces: Query<(Entity, &MapPiece), With<Geometry>>,
+    fade: Option<Res<super::fade::Fade>>,
+) {
+    let _slow = Slow::new("build_ahead");
+    if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+        return;
+    }
+    let cur = s.game.map.clone();
+    let plan = if s.world.map(&cur).indoor || !kit.ready { Vec::new() } else { ahead_plan(&s, &scenery, &preferences, if ahead.held.is_empty() { AHEAD_NEAR } else { AHEAD_DROP }) };
+    if ahead.frame != cur {
+        // (the map changed without a rebuild having cleared it: a door; the pieces went with the rebuild)
+        ahead.clear();
+        ahead.frame = cur.clone();
+    }
+    // What is held and no longer planned (the player went back from the border) is let go.
+    let keep: Vec<u64> = plan.iter().map(|(id, _)| map_tag(id)).collect();
+    if ahead.held.iter().any(|t| !keep.contains(t)) {
+        for (e, p) in &pieces {
+            if ahead.holds(p.0) && !keep.contains(&p.0) {
+                c.entity(e).despawn();
+            }
+        }
+        ahead.held.retain(|t| keep.contains(t));
+        ahead.ready.retain(|t| keep.contains(t));
+        if ahead.job.as_ref().is_some_and(|j| !keep.contains(&map_tag(&j.id))) {
+            ahead.job = None;
+        }
+    }
+    if ahead.job.is_none() {
+        if let Some((id, via)) = plan.iter().find(|(id, _)| !ahead.ready.contains(&map_tag(id))) {
+            ahead.job = Some(AheadJob { id: id.clone(), via: via.clone(), floor: false, row: 0, outer: false });
+        }
+    }
+    let Some(job) = ahead.job.as_mut() else { return };
+    let started = std::time::Instant::now();
+    let until = started + std::time::Duration::from_secs_f32(AHEAD_SLICE_MS / 1000.);
+    let id = job.id.clone();
+    let tag = map_tag(&id);
+    let world = &s.world;
+    let map = world.map(&id);
+    let Some(g) = scenery.heights.get(id.as_str()) else {
+        ahead.job = None;
+        return;
+    };
+    let own = scenery.own_ground.contains(id.as_str());
+    let overlay = scenery.overlay.contains(id.as_str());
+    // Where the map sits in the frame of the map the player is on, and the maps in view once he is across (for the ground it borders).
+    let here = neighbourhood(world, &cur, usize::MAX);
+    let Some((_, o_cur)) = here.iter().find(|(k, _)| *k == id).cloned() else {
+        ahead.job = None;
+        return;
+    };
+    let maps = in_view(world, &job.via).0;
+    let o = maps.iter().find(|(k, _)| *k == id).map_or(Vec3::ZERO, |(_, o)| *o);
+    let base = scenery.level(&id);
+    // (every way out of here puts them back: a person, a marker or the player made later by `rebuild` would be stamped with this map)
+    let _stamp = AheadStamp::set(o_cur + Vec3::Y * base, tag);
+    let tint = ground_tint(world, &scenery, &id);
+    let beyond = |x: f32, z: f32| {
+        cell_anywhere(world, &maps, x + o.x, z + o.z)
+            .filter(|(n, _, _)| n.id != id)
+            .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
+    };
+    let sea = scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice());
+    let mut done = false;
+    if !ahead.held.contains(&tag) {
+        ahead.held.push(tag);
+    }
+    let job = ahead.job.as_mut().unwrap();
+    loop {
+        if !job.floor {
+            if own && overlay {
+                job.row = spawn_ground_rows(&mut c, &a, &mut meshes, map, g, None, false, 0., &tint, &|_, _| None, job.row as usize, Some(until)) as i32;
+                if job.row < ground_row_count(map, g) as i32 {
+                    break;
+                }
+            }
+            job.floor = true;
+            job.row = -FLOOR_WIDER_OWN;
+        }
+        if own {
+            if !job.outer {
+                job.row = floor_rows(&mut c, &a, &mut meshes, map, g, &beyond, job.row, Some(until));
+                if job.row >= map.height() as i32 + FLOOR_WIDER_OWN {
+                    job.outer = true;
+                }
+                break;
+            }
+            spawn_outer_ground(&mut c, &a, &mut meshes, map, g, &beyond, sea);
+        } else {
+            spawn_floor(&mut c, &a, &mut meshes, map, g, false, &beyond, sea);
+        }
+        done = true;
+        break;
+    }
+    let ms = started.elapsed().as_secs_f32() * 1000.;
+    eprintln!("[AHEAD] {id}: slice {ms:.2} ms{}", if done { " (whole)" } else { "" });
+    super::stutter_smoke::record_spans(super::stutter_smoke::RebuildSpans { map: format!("ahead:{id}{}", if done { ":whole" } else { "" }), terrain: ms, total: ms, ..default() });
+    if done {
+        ahead.job = None;
+        ahead.ready.push(tag);
+    }
+}
+/// How many people's models one frame makes ahead of a border (each is a whole glTF scene: skin, clips, materials).
+const PEOPLE_AHEAD_PER_FRAME: usize = 2;
+/// Whether a crossing carries a person's model over: its map is still drawn (the people of the map the player was on and of the one
+/// he is on now are the same models, in the other part: `carry_person`); at a crossing only.
+fn person_kept(key: PersonKey, crossing: bool, wanted: &[u64]) -> bool {
+    crossing && wanted.contains(&key.0)
+}
+/// A person's model carried over a crossing takes its new part (`id`: 0 for a neighbour's, the person's number on the map the player is
+/// on) and its place there, and is shown (it is no longer held back).
+fn carry_person(c: &mut Commands, roles: &mut Query<&mut models::Character>, entity: Entity, id: u16, place: Vec3) {
+    if let Ok(mut character) = roles.get_mut(entity) {
+        character.set_npc(id);
+    }
+    c.entity(entity).remove::<AheadPerson>().entry::<Transform>().and_modify(move |mut t| t.translation = place);
+}
+/// A person standing in a map: the map's tag (`map_tag`) and the person's number in it.
+pub(super) type PersonKey = (u64, u16);
+/// A piece (a kit piece, a block, a sign) made ahead of a border: hidden, its scene given by `build_ahead_scenery` a budget a frame
+/// and not by `release_pieces`, until the crossing keeps it (`rebuild`).
+#[derive(Component)]
+pub(super) struct AheadPiece;
+/// A person's model made ahead of a border: `models::update` keeps it hidden while this stands, `rebuild` takes it off at the crossing.
+#[derive(Component)]
+pub(super) struct AheadPerson;
+/// A neighbouring map's person standing (a model with no number: `Role::Npc(0)`), by its key: a crossing keeps it when its map is
+/// still a neighbour, and the people of the maps newly in view are given theirs from `SceneAhead`.
+#[derive(Component)]
+pub(super) struct PersonModel(pub PersonKey);
+/// The kit pieces and the people of the maps a border's crossing will bring into view, made while the player walks toward it so the
+/// crossing keeps them (`rebuild`) and makes none of their scenes itself. As `TerrainAhead`: made when the player is within
+/// `AHEAD_NEAR` tiles of the border, let go beyond `AHEAD_DROP`. The pieces carry the map's `ahead_tag` (not its `map_tag`, so no
+/// rebuild takes them for a drawn map's pieces) and are made under `AheadStamp`.
+#[derive(Resource, Default)]
+pub(super) struct SceneAhead {
+    /// The maps whose pieces were made (all of a map's in the frame that made them), by `ahead_tag`.
+    maps: Vec<u64>,
+    /// The people's models made, by key.
+    people: Vec<(PersonKey, Entity)>,
+    /// The map the pieces are in the frame of.
+    frame: String,
+}
+impl SceneAhead {
+    fn holds(&self, tag: u64) -> bool {
+        self.maps.contains(&tag)
+    }
+    pub(super) fn clear(&mut self) {
+        self.maps.clear();
+        self.people.clear();
+    }
+}
+/// The tag of the pieces made ahead for a map (its `map_tag` with a bit turned over, so it is never a drawn map's).
+fn ahead_tag(id: &str) -> u64 {
+    map_tag(id) ^ 2
+}
+/// How far from a border (tiles) the player has to be for maps to be planned: `AHEAD_NEAR` until something is held, then `AHEAD_DROP`.
+fn ahead_limit(held: bool) -> i32 {
+    if held { AHEAD_DROP } else { AHEAD_NEAR }
+}
+/// What `build_ahead_scenery` does about the maps' pieces: the tags held that are no longer planned (let go), and the first planned map
+/// whose pieces are not made yet (one map a frame).
+fn scene_moves(held: &[u64], plan: &[(String, String)]) -> (Vec<u64>, Option<usize>) {
+    let planned: Vec<u64> = plan.iter().map(|(id, _)| ahead_tag(id)).collect();
+    let gone = held.iter().copied().filter(|t| !planned.contains(t)).collect();
+    let make = planned.iter().position(|t| !held.contains(t));
+    (gone, make)
+}
+/// At a crossing: whether the pieces made ahead with this tag are kept (their map is drawn from the new place).
+fn adopts(tag: u64, wanted: &[u64]) -> bool {
+    wanted.contains(&(tag ^ 2))
+}
+/// A person wanted ahead: its key, where it stands in the frame of the map the player is on (the height is added by the maker), its
+/// graphics, and its map and cell (for the ground it stands on).
+struct AheadPersonSpec {
+    key: PersonKey,
+    at: Vec3,
+    graphics: String,
+    map: String,
+    cell: (i32, i32),
+}
+/// The people (with a model) of the planned maps, standing at their places in the frame of the map the player is on (`frame`, the
+/// offsets of every map in it). `seen(map, person)`: whether the person is drawn from outside its map (`actors::seen_from_outside`);
+/// `model(graphics)`: whether there is a model for it.
+fn people_ahead(
+    world: &firered_native_prototype::World,
+    plan: &[(String, String)],
+    frame: &[(String, Vec3)],
+    seen: &dyn Fn(&str, &firered_native_prototype::Npc) -> bool,
+    model: &dyn Fn(&str) -> bool,
+) -> Vec<AheadPersonSpec> {
+    let table = firered_native_prototype::people_models::table();
+    let mut out = Vec::new();
+    for (id, _) in plan {
+        let Some((_, o)) = frame.iter().find(|(k, _)| k == id) else { continue };
+        for n in world.map(id).npcs.iter().filter(|n| !n.invisible && seen(id.as_str(), *n) && table.is_person(&n.graphics) && model(n.graphics.as_str())) {
+            out.push(AheadPersonSpec {
+                key: (map_tag(id), n.local_id),
+                at: Vec3::new(o.x.round() + n.at.0 as f32, 0., o.z.round() + n.at.1 as f32),
+                graphics: n.graphics.clone(),
+                map: id.clone(),
+                cell: (n.at.0, n.at.1),
+            });
+        }
+    }
+    out
+}
+/// Makes the kit pieces and the people of the maps the player is walking toward (`SceneAhead`): the pieces of one map a frame, hidden,
+/// their scenes given `PIECES_PER_FRAME` a frame nearest the player first, the people's models `PEOPLE_AHEAD_PER_FRAME` a frame
+/// nearest first (`tree_plan`, as the border trees).
+pub(super) fn build_ahead_scenery(
+    mut c: Commands,
+    s: Res<Simulation>,
+    a: Res<Art>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    (preferences, scenery, kit, rooms, catalog): (Res<Preferences>, Res<models::Scenery>, Res<models::Kit>, Res<models::RoomArt>, Res<models::Catalog>),
+    mut ahead: ResMut<SceneAhead>,
+    (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
+    (pieces, waiting): (Query<(Entity, &MapPiece), With<Geometry>>, Query<(Entity, &Deferred, &Transform), With<AheadPiece>>),
+    fade: Option<Res<super::fade::Fade>>,
+) {
+    let _slow = Slow::new("build_ahead_scenery");
+    if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+        return;
+    }
+    let cur = s.game.map.clone();
+    let world = &s.world;
+    let held = !ahead.maps.is_empty() || !ahead.people.is_empty();
+    let plan = if world.map(&cur).indoor || !kit.ready { Vec::new() } else { ahead_plan(&s, &scenery, &preferences, ahead_limit(held)) };
+    if ahead.frame != cur {
+        // (the map changed without a rebuild having cleared it: a door; the pieces went with the rebuild)
+        ahead.clear();
+        ahead.frame = cur.clone();
+    }
+    // Of the pieces made that wait for their scenes, the nearest PIECES_PER_FRAME get them now.
+    if !waiting.is_empty() {
+        let mut list: Vec<(f32, Entity, Handle<Scene>)> = waiting.iter().map(|(e, d, t)| (t.translation.distance_squared(s.displayed), e, d.0.clone())).collect();
+        list.sort_by(|x, y| x.0.total_cmp(&y.0));
+        for (_, e, scene) in list.into_iter().take(PIECES_PER_FRAME) {
+            c.entity(e).remove::<Deferred>().insert(SceneRoot(scene));
+        }
+    }
+    // What is held and no longer planned (the player went back from the border) is let go; one planned map's pieces are made a frame.
+    let (gone, make) = scene_moves(&ahead.maps, &plan);
+    if !gone.is_empty() {
+        for (e, p) in &pieces {
+            if gone.contains(&p.0) {
+                c.entity(e).despawn();
+            }
+        }
+        ahead.maps.retain(|t| !gone.contains(t));
+    }
+    if let Some(n) = make {
+        let (id, via) = &plan[n];
+        let tag = ahead_tag(id);
+        let frame = neighbourhood(world, &cur, usize::MAX);
+        let maps = in_view(world, via).0;
+        let place = frame.iter().find(|(k, _)| k == id).map(|(_, o)| *o);
+        let o = maps.iter().find(|(k, _)| k == id).map(|(_, o)| *o);
+        if let (Some(at), Some(o)) = (place, o) {
+            let started = std::time::Instant::now();
+            let mut sp = super::stutter_smoke::RebuildSpans { map: format!("ahead-scenery:{id}"), ..default() };
+            {
+                // (every way out of here puts the stamp back: a person or marker made later would carry this map)
+                let _stamp = AheadStamp::set(at + Vec3::Y * scenery.level(id), tag).held_back();
+                spawn_scenery(&mut c, &a, &mut meshes, world, &maps, id, &o, &preferences, &scenery, &kit, &rooms, &mut sp);
+            }
+            let ms = started.elapsed().as_secs_f32() * 1000.;
+            eprintln!("[AHEAD] {id}: scenery {ms:.2} ms");
+            sp.total = ms;
+            super::stutter_smoke::record_spans(sp);
+        }
+        ahead.maps.push(tag);
+    }
+    // The people.
+    if plan.is_empty() && ahead.people.is_empty() {
+        return;
+    }
+    let flag = |f: u16| session.state.events.flag_get(f);
+    let scenes = preferences.actor_scenes && preferences.field_scripts;
+    let seen = |map: &str, n: &firered_native_prototype::Npc| field.actor_data.seen_from_outside(map, n, scenes.then_some(&flag as &dyn Fn(u16) -> bool));
+    let frame = neighbourhood(world, &cur, usize::MAX);
+    let want = people_ahead(world, &plan, &frame, &seen, &|g| models::npc_key(g).is_some_and(|k| catalog.has(k)));
+    let keys: Vec<PersonKey> = ahead.people.iter().map(|p| p.0).collect();
+    let spots: Vec<(PersonKey, Vec3)> = want.iter().map(|w| (w.key, w.at)).collect();
+    let moves = tree_plan(&keys, &spots, s.displayed, PEOPLE_AHEAD_PER_FRAME);
+    if moves.drop.is_empty() && moves.make.is_empty() {
+        return;
+    }
+    let mut next: Vec<(PersonKey, Entity)> = moves.keep.iter().map(|(n, _)| ahead.people[*n]).collect();
+    for n in &moves.drop {
+        c.entity(ahead.people[*n].1).despawn();
+    }
+    for i in &moves.make {
+        let w = &want[*i];
+        let Some(model) = models::npc_key(&w.graphics) else { continue };
+        let lift = scenery.ground(preferences.letsgo_scenery, &w.map, w.cell.0 as f32, w.cell.1 as f32);
+        let entity = models::spawn(&mut c, &catalog, model, models::Role::Npc(0), Vec3::new(w.at.x, 0.025 + lift, w.at.z));
+        c.entity(entity).insert((Geometry, PersonModel(w.key), AheadPerson));
+        next.push((w.key, entity));
+    }
+    ahead.people = next;
+}
+/// Hides what `build_ahead_scenery` made that is not a scene piece (blocks, meshes: the scene pieces are made hidden by `spawn_scene`).
+pub(super) fn hide_ahead_pieces(mut c: Commands, ahead: Res<SceneAhead>, fresh: Query<(Entity, &MapPiece), (Added<MapPiece>, With<Geometry>, Without<AheadPiece>)>) {
+    if ahead.maps.is_empty() {
+        return;
+    }
+    for (e, p) in &fresh {
+        if ahead.holds(p.0) {
+            c.entity(e).insert((AheadPiece, Visibility::Hidden));
+        }
+    }
+}
+/// What a map is dressed with, apart from its own ground and its floor (the terrain `build_ahead` makes): its blocks, kit pieces, doors,
+/// ponds, ledge lips and the rest, in the frame the stamp (`ORIGIN`, `TAG`) says. `maps` are the maps in view and `o` the map's place
+/// among them. One function for `rebuild` and for `build_ahead_scenery`, which makes it before a border's crossing.
+fn spawn_scenery(
+    c: &mut Commands,
+    a: &Art,
+    meshes: &mut Assets<Mesh>,
+    world: &firered_native_prototype::World,
+    maps: &[(String, Vec3)],
+    id: &String,
+    o: &Vec3,
+    preferences: &Preferences,
+    scenery: &models::Scenery,
+    kit: &models::Kit,
+    rooms: &models::RoomArt,
+    sp: &mut super::stutter_smoke::RebuildSpans,
+) {
+    let map = world.map(id);
+    let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
+    let overlay = scenery.overlay.contains(id.as_str());
+    let base = if preferences.letsgo_scenery { scenery.level(id) } else { 0. };
+    let ground = if lg { scenery.heights.get(id.as_str()) } else { None };
+    let own = lg && scenery.own_ground.contains(id.as_str());
+    let tint = ground_tint(world, scenery, id);
+    if !lg || overlay {
+        // A room built to FireRed's plan in Let's Go's things (0.9.0 C-1); any other keeps today's look.
+        let built = rooms.look(map).filter(|_| preferences.letsgo_scenery && map.indoor);
+        // A built room with the gym's panels draws the spin and stop tiles with them (spawn_room); every other map gets our marks.
+        let panelled = built.as_ref().is_some_and(|(look, _)| !look.panels.is_empty());
+        // A room drawn as one whole Let's Go scene (the S.S. Anne's deck) stands in place of the builder and the blocks.
+        let whole = rooms.scene(map).filter(|_| preferences.letsgo_scenery && map.indoor);
+        if let Some((scene, at, turn)) = whole {
+            c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
+        } else {
+            timed!(sp.terrain, match built {
+                Some((look, plan)) => spawn_room(c, a, meshes, map, look, &plan),
+                None => spawn_map_blocks(c, a, meshes, map, preferences, kit, ground, own),
+            });
+        }
+        if !panelled {
+            timed!(sp.terrain, spawn_spin_marks(c, a, meshes, map));
+        }
+    }
+    timed!(sp.scenery, spawn_slot_machines(c, a, map));
+    let kit_on = kit.ready && preferences.letsgo_scenery && !map.indoor;
+    // W2, a map dressed with the kit alone: what blocked cells nothing shows (the same rule as below), and
+    // a lip along the top of each south ledge's block (BL-3101, BL-3102).
+    let scenery_doors = scenery.doors.get(id.as_str()).map_or(&[][..], |v| v.as_slice());
+    let bodies = if kit_on && (!lg || overlay) { door_bodies(map, world, scenery_doors) } else { Vec::new() };
+    if kit_on && !lg {
+        use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
+        timed!(sp.scenery, spawn_fillers(c, a, map, None, true, &bodies, &[]));
+        timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.));
+    }
+    // The kit's door table, on every map dressed with kit pieces (BL-3104).
+    if kit_on && (!lg || overlay) {
+        timed!(sp.scenery, spawn_kit_doors(c, a, map, world, ground, scenery_doors));
+    }
+    // A map drawn from a Let's Go area (its own model, or kit pieces on its ground): the ground its model
+    // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).
+    if lg && kit.ready {
+        // The ground of the map beside this one at a point of this map's frame.
+        let beyond = |x: f32, z: f32| {
+            cell_anywhere(world, maps, x + o.x, z + o.z)
+                .filter(|(n, _, _)| n.id != *id)
+                .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
+        };
+        if let Some(g) = ground {
+            timed!(sp.terrain, spawn_ponds(c, a, meshes, g));
+        }
+        if let (false, Some(g)) = (overlay, ground) {
+            timed!(sp.terrain, spawn_hole_ground(c, a, meshes, map, g, &tint, &beyond));
+        }
+        timed!(sp.scenery, spawn_fillers(c, a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
+        if let (false, Some(cells)) = (overlay, ground.and_then(|g| g.grass_missing.as_ref())) {
+            // SF-8: a map drawn by its own model gets the kit's grass on the tall-grass cells it has none on.
+            timed!(sp.scenery, for &(x, z) in cells {
+                let p = Vec3::new(x as f32, ground.map_or(0., |g| g.at(x as f32, z as f32)), z as f32);
+                piece(c, &a.kit_grass_piece, p, (x * 7 + z * 13) as usize, 1., 0.07);
+            });
+        }
+        // (a map made before the new importer keeps its old rule: lips only on its own ground)
+        if let Some(g) = ground.filter(|g| own || g.walked_ground) {
+            timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|x, z| g.at(x, z), 0.5, 0., LIP_MIN_DROP));
+        }
+    }
+    // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).
+    if let Some(beams) = firered_native_prototype::gym_beams::Beams::of(map) {
+        timed!(sp.scenery, spawn_gym_beams(c, a, &beams));
+    }
+
+}
+/// The trees the last `rebuild` wants. `border_trees` makes the missing ones and lets go of the rest.
+#[derive(Resource, Default)]
+pub(super) struct BorderTrees {
+    want: Vec<TreeSpec>,
+    dirty: bool,
+    /// A rebuild that is not a border (a door, a setting, a new game) makes them all at once, under its fade or its load; a
+    /// border makes `TREES_PER_FRAME` a frame, nearest the player first, so the frame of the crossing makes none of them.
+    all_at_once: bool,
+}
+/// How many new border trees one frame makes (each is a whole glTF scene made by the scene spawner).
+pub(super) const TREES_PER_FRAME: usize = 12;
+/// What to do with the trees held and the trees wanted (key, place): the held ones still wanted stay, at the place wanted
+/// (`keep`: held index, wanted index); the rest go (`drop`); of the wanted ones missing, the `budget` nearest `here` are
+/// made now (`make`, wanted indexes); `done` is whether every wanted tree then stands.
+pub(super) struct TreePlan {
+    pub keep: Vec<(usize, usize)>,
+    pub drop: Vec<usize>,
+    pub make: Vec<usize>,
+    pub done: bool,
+}
+pub(super) fn tree_plan<K: Copy + Eq + std::hash::Hash>(held: &[K], want: &[(K, Vec3)], here: Vec3, budget: usize) -> TreePlan {
+    let index: HashMap<K, usize> = want.iter().enumerate().map(|(i, w)| (w.0, i)).collect();
+    let mut present = vec![false; want.len()];
+    let (mut keep, mut drop) = (Vec::new(), Vec::new());
+    for (n, key) in held.iter().enumerate() {
+        match index.get(key).filter(|i| !present[**i]) {
+            Some(i) => {
+                present[*i] = true;
+                keep.push((n, *i));
+            }
+            None => drop.push(n),
+        }
+    }
+    let mut make: Vec<usize> = (0..want.len()).filter(|i| !present[*i]).collect();
+    make.sort_by(|a, b| want[*a].1.distance_squared(here).total_cmp(&want[*b].1.distance_squared(here)));
+    let done = make.len() <= budget;
+    make.truncate(budget);
+    TreePlan { keep, drop, make, done }
+}
+/// Keeps the border fill's trees: those still wanted are moved to their place in the new frame, those no longer wanted go, and
+/// the missing ones are made within the frame budget (`BorderTrees::all_at_once` lifts it).
+pub(super) fn border_trees(mut c: Commands, mut trees: ResMut<BorderTrees>, s: Res<Simulation>, mut have: Query<(Entity, &BorderTree, &mut Transform)>) {
+    let _slow = Slow::new("border_trees");
+    if !trees.dirty {
+        return;
+    }
+    let trees = &mut *trees;
+    let mut held: Vec<(Entity, TreeKey, Mut<Transform>)> = have.iter_mut().map(|(e, t, at)| (e, t.0, at)).collect();
+    let keys: Vec<TreeKey> = held.iter().map(|h| h.1).collect();
+    let want: Vec<(TreeKey, Vec3)> = trees.want.iter().map(|w| (w.key, w.at)).collect();
+    let plan = tree_plan(&keys, &want, s.displayed, if trees.all_at_once { usize::MAX } else { TREES_PER_FRAME });
+    for n in &plan.drop {
+        c.entity(held[*n].0).despawn();
+    }
+    for (n, i) in &plan.keep {
+        held[*n].2.translation = trees.want[*i].at;
+    }
+    for i in &plan.make {
+        let w = &trees.want[*i];
+        c.spawn((BorderTree(w.key), piece_parts(&w.scene, w.at, w.seed, 0.8, 0.012)));
+    }
+    trees.dirty = !plan.done;
 }
 /// Gentle wind on kit foliage (pivot at the base of each piece).
 #[derive(Component)]
@@ -2523,14 +3259,59 @@ pub(super) struct Sway {
     phase: f32,
     amount: f32,
 }
-pub(super) fn sway(time: Res<Time>, p: Res<Preferences>, mut q: Query<(&Sway, &mut Transform)>) {
+/// The blast of the last big hit of a battle on the world (BS-7): where, when and how hard.
+#[derive(Resource, Default)]
+pub(super) struct Gust {
+    at: Vec3,
+    born: f32,
+    strength: f32,
+    seen: u32,
+}
+
+/// Takes a new hit's mark event into the gust (the event's serial counts up once for each; `at` is where its Pokemon stands).
+fn take_mark(gust: &mut Gust, mark: Option<&super::battle_director::MarkEvent>, at: impl FnOnce(usize) -> Vec3, now: f32) {
+    let Some(ev) = mark.filter(|m| m.serial != gust.seen) else { return };
+    gust.seen = ev.serial;
+    gust.at = at(ev.side);
+    gust.born = now;
+    gust.strength = ev.marks.iter().map(|(_, k)| *k).fold(0., f32::max);
+}
+
+/// A piece of foliage as the gust leaves it: its own rotation, tilted away from the hit (a tree sways instead) by `big_moments::gust`.
+fn blown(s: &Sway, at: Vec3, pos: Vec3, gust: &Gust, now: f32) -> Quat {
+    let from = Vec3::new(pos.x - gust.at.x, 0., pos.z - gust.at.z);
+    let bend = firered_native_prototype::big_moments::gust(gust.strength, from.length(), now - gust.born, s.amount < 0.02);
+    if bend == 0. {
+        return Quat::IDENTITY;
+    }
+    let away = from.normalize_or_zero();
+    Quat::from_axis_angle(Vec3::Y.cross(away).normalize_or_zero(), bend)
+}
+
+pub(super) fn sway(
+    time: Res<Time>,
+    p: Res<Preferences>,
+    screen: Res<battle_screen::Screen>,
+    director: Res<battle_director::Director>,
+    mut gust: ResMut<Gust>,
+    mut q: Query<(&Sway, &mut Transform)>,
+) {
     if !p.effects {
         return;
     }
     let t = time.elapsed_secs();
+    // BS-7: in a battle on the world, a big hit's blast bends the grass away and sways the trees near it; the offset is the view's only.
+    if screen.active && battle_strip::world_battle() {
+        let layout = battle_stage::Layout::of(&screen);
+        take_mark(&mut gust, director.player.mark.as_ref(), |side| layout.battler(side.min(layout.count() - 1)), t);
+    } else if gust.strength > 0. {
+        gust.strength = 0.;
+    }
+    let blowing = gust.strength > 0. && t - gust.born < firered_native_prototype::big_moments::GUST_SECS;
     for (s, mut transform) in &mut q {
         let a = (t * 1.4 + s.phase).sin() * s.amount + (t * 2.3 + s.phase * 1.7).sin() * s.amount * 0.35;
-        transform.rotation = s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
+        let bent = if blowing { blown(s, gust.at, transform.translation, &gust, t) } else { Quat::IDENTITY };
+        transform.rotation = bent * s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
     }
 }
 /// RC-14, MC-7: how a map is lit, by whether it is closed over: a room (FireRed's indoor mark) or under the ground
@@ -2550,11 +3331,13 @@ pub(super) fn effects(
     s: Res<Simulation>,
     camera: Single<Entity, With<SceneCamera>>,
     mut tonemap: Query<&mut Tonemapping, With<SceneCamera>>,
-    mut state: Local<Option<(bool, Option<Color>)>>,
+    mut state: Local<Option<(bool, bool)>>,
+    look: Res<super::daynight_scene::DayLook>,
 ) {
     let m = s.world.map(&s.game.map);
-    let haze = map_light(m.indoor, &m.map_type).0;
-    let want = (p.effects, haze);
+    // Whether there is haze is the map's; its colour is the hour's (daynight_scene::haze keeps it).
+    let haze = map_light(m.indoor, &m.map_type).0.map(|_| look.haze());
+    let want = (p.effects, haze.is_some());
     if *state == Some(want) {
         return;
     }
@@ -2704,6 +3487,12 @@ pub(super) fn cell_anywhere<'a>(world: &'a firered_native_prototype::World, near
         m.in_bounds(cell).then_some((m, cell, *o))
     })
 }
+/// FL-18: how many connections further out the world is drawn while the player is high in the sky (the camera sees more land from
+/// there). 0 on the ground; set by flight_field::widen.
+pub(super) static SKY_EXTRA: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn sky_extra() -> usize {
+    SKY_EXTRA.load(std::sync::atomic::Ordering::Relaxed)
+}
 pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str, depth: usize) -> Vec<(String, Vec3)> {
     let mut out = vec![(start.to_string(), Vec3::ZERO)];
     let mut level = vec![0usize];
@@ -2741,7 +3530,7 @@ pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str
 pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (Vec<(String, Vec3)>, Vec<(String, Vec3)>) {
     use super::world_fill::FILL;
     let all = neighbourhood(world, start, usize::MAX);
-    let two: Vec<String> = neighbourhood(world, start, 2).into_iter().map(|(id, _)| id).collect();
+    let two: Vec<String> = neighbourhood(world, start, 2 + sky_extra()).into_iter().map(|(id, _)| id).collect();
     let rect = |(id, o): &(String, Vec3)| {
         let m = world.map(id);
         (o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
@@ -2784,7 +3573,7 @@ pub(super) fn warp_exits(world: &firered_native_prototype::World, map: &str) -> 
 /// the connection ring, then the maps a warp of a drawn map leads to.
 pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str) -> (Vec<String>, Vec<String>) {
     let now: Vec<String> = in_view(world, start).0.into_iter().map(|(id, _)| id).collect();
-    let mut ring: Vec<String> = neighbourhood(world, start, RESIDENT_RING).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
+    let mut ring: Vec<String> = neighbourhood(world, start, RESIDENT_RING + sky_extra()).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
     for id in &now {
         for exit in warp_exits(world, id) {
             if !now.contains(&exit) && !ring.contains(&exit) {
@@ -2803,10 +3592,11 @@ pub(super) fn keep_scenes(
     mut held: ResMut<models::SceneResidency>,
     preferences: Res<Preferences>,
     server: Res<AssetServer>,
-    mut last: Local<Option<(String, bool)>>,
+    mut last: Local<Option<(String, bool, usize)>>,
 ) {
+    let _slow = Slow::new("keep_scenes");
     let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
-    let key = (s.game.map.clone(), preferences.letsgo_scenery);
+    let key = (s.game.map.clone(), preferences.letsgo_scenery, sky_extra());
     if last.as_ref() != Some(&key) {
         *last = Some(key);
         if !preferences.letsgo_scenery {
@@ -2822,24 +3612,69 @@ pub(super) fn keep_scenes(
     }
     held.step(models::RING_LOADS_IN_FLIGHT, &scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
 }
+/// The maps of the ring around the player that are not in view, nearest first, with their offsets in the player's map's frame
+/// (set by `rebuild` at every border): the maps whose Let's Go scenes `keep_instances` makes ready before they are needed.
+#[derive(Resource, Default)]
+pub(super) struct RingScenes {
+    pub list: Vec<(String, Vec3)>,
+}
+/// SW-3: makes the Let's Go scenes of the ring's maps ready, hidden, one map a frame, once their files have loaded (a scene's
+/// entities are made in the frame it is spawned: all the ring's at the border was the hitch). Runs after `rebuild`, which
+/// shows them (and moves them with the origin) when a border brings them into view.
+pub(super) fn keep_instances(
+    mut c: Commands,
+    ring: Res<RingScenes>,
+    residency: Res<models::SceneResidency>,
+    scenery: Res<models::Scenery>,
+    preferences: Res<Preferences>,
+    server: Res<AssetServer>,
+    existing: Query<&LetsGoScene>,
+    (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
+) {
+    let _slow = Slow::new("keep_instances");
+    if !preferences.letsgo_scenery {
+        return;
+    }
+    for (id, o) in &ring.list {
+        let Some(handles) = residency.handles.get(id.as_str()) else { continue };
+        let missing: Vec<usize> = (0..handles.len())
+            .filter(|i| !scene_gone(&scenery, &field, &session, &preferences, id, *i) && !existing.iter().any(|e| e.0 == *id && e.1 == *i))
+            .collect();
+        if missing.is_empty() || !missing.iter().all(|i| server.is_loaded_with_dependencies(&handles[*i])) {
+            continue;
+        }
+        for i in missing {
+            c.spawn((SceneRoot(handles[i].clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), Visibility::Hidden, LetsGoScene(id.clone(), i)));
+        }
+        return;
+    }
+}
 pub(super) fn rebuild(
     mut c: Commands,
     mut s: ResMut<Simulation>,
     a: Res<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut old: Query<(Entity, Option<&MapPiece>, &mut Transform), (With<Geometry>, Without<LetsGoScene>)>,
+    mut old: Query<(Entity, Option<&MapPiece>, Option<&PersonModel>, &mut Transform), (With<Geometry>, Without<LetsGoScene>)>,
     mut last_settings: Local<Option<(bool, bool)>>,
     preferences: Res<Preferences>,
     catalog: Res<models::Catalog>,
     scenery: Res<models::Scenery>,
-    mut scenes: Query<(Entity, &LetsGoScene, &mut Transform)>,
+    mut scenes: Query<(Entity, &LetsGoScene, &mut Transform, &mut Visibility)>,
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
-    (mut clear, mut sun): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>),
-    (field, session, residency): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>),
+    (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
+    (field, session, residency, mut ring): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, ResMut<RingScenes>),
+    (mut trees, fade, mut ahead, mut scene_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>),
 ) {
+    let _slow = Slow::new("rebuild");
     if !s.dirty {
+        return;
+    }
+    // V-12: a way through (a door, a stair) is built under its darkness, which has to be on the screen first: the frame that
+    // starts it is a cheap one, the frame that makes the new place is the next, and the player sees black instead of a frozen
+    // picture while it is made.
+    if fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
     s.dirty = false;
@@ -2863,8 +3698,49 @@ pub(super) fn rebuild(
     shift.1 = m.id.clone();
     let wanted: Vec<u64> = maps.iter().map(|(id, _)| map_tag(id)).collect();
     let mut drawn: Vec<u64> = Vec::new();
-    for (e, piece, mut t) in &mut old {
+    // The terrain `build_ahead` made for maps now coming into view stays (and is not made again below); what it made for a map that
+    // did not come into view, or did not finish, goes, with the rest that is not kept.
+    let ready: Vec<u64> = if crossing { ahead.ready.iter().copied().collect() } else { Vec::new() };
+    let mut adopted: Vec<u64> = Vec::new();
+    // The kit pieces `build_ahead_scenery` made for the maps coming into view are kept the same way, and shown; so are the models of
+    // people standing in maps that are still drawn (`PersonModel`: made ahead, or by the rebuild before), carried over to
+    // their places and parts instead of made again (a neighbour's person is the map's own person across the border, and back).
+    let mut scenery_adopted: Vec<u64> = Vec::new();
+    let cur_tag = map_tag(&m.id);
+    let mut kept_people: Vec<(PersonKey, Entity)> = Vec::new();
+    for (e, piece, person, mut t) in &mut old {
+        if let Some(PersonModel(key)) = person {
+            if person_kept(*key, crossing, &wanted) {
+                t.translation += shift.0;
+                kept_people.push((*key, e));
+            } else {
+                c.entity(e).despawn();
+            }
+            continue;
+        }
         match piece {
+            Some(p) if scene_ahead.holds(p.0) => {
+                if crossing && adopts(p.0, &wanted) {
+                    t.translation += shift.0;
+                    let real = p.0 ^ 2;
+                    c.entity(e).insert((MapPiece(real), Visibility::Inherited)).remove::<AheadPiece>();
+                    if !scenery_adopted.contains(&real) {
+                        scenery_adopted.push(real);
+                    }
+                } else {
+                    c.entity(e).despawn();
+                }
+            }
+            Some(p) if ahead.holds(p.0) => {
+                if crossing && wanted.contains(&p.0) && ready.contains(&p.0) {
+                    t.translation += shift.0;
+                    if !adopted.contains(&p.0) {
+                        adopted.push(p.0);
+                    }
+                } else {
+                    c.entity(e).despawn();
+                }
+            }
             Some(p) if crossing && p.0 != 0 && wanted.contains(&p.0) => {
                 t.translation += shift.0;
                 if !drawn.contains(&p.0) {
@@ -2874,19 +3750,38 @@ pub(super) fn rebuild(
             _ => c.entity(e).despawn(),
         }
     }
+    ahead.clear();
+    scene_ahead.clear();
+    // SW-3: a map's Let's Go scenes are made once and kept while the map is in the ring around the player (RESIDENT_RING
+    // connections out), not thrown away when it leaves the view and made again at the next border: making a scene (the whole
+    // model's entities) and throwing one away each cost frames. The ring's maps beyond the view are made a map a frame
+    // (`keep_instances`), hidden, and shown by the crossing that brings them into view.
+    ring.list = if inside || !preferences.letsgo_scenery {
+        Vec::new()
+    } else {
+        neighbourhood(&s.world, &m.id, RESIDENT_RING).into_iter().filter(|(id, _)| !maps.iter().any(|(k, _)| k == id)).collect()
+    };
     let mut kept = Vec::new();
-    for (e, scene, mut transform) in &mut scenes {
-        match maps.iter().find(|(id, _)| *id == scene.0) {
+    for (e, scene, mut transform, mut visibility) in &mut scenes {
+        let place = maps.iter().map(|x| (x, true)).chain(ring.list.iter().map(|x| (x, false))).find(|((id, _), _)| *id == scene.0);
+        match place {
             Some(_) if scene_gone(&scenery, &field, &session, &preferences, &scene.0, scene.1) => c.entity(e).despawn(),
-            Some((_, o)) if preferences.letsgo_scenery => {
+            Some(((_, o), in_view)) if preferences.letsgo_scenery => {
                 transform.translation = *o + Vec3::Y * scenery.level(&scene.0);
+                *visibility = if in_view { Visibility::Inherited } else { Visibility::Hidden };
                 kept.push((scene.0.clone(), scene.1));
             }
             _ => c.entity(e).despawn(),
         }
     }
     let started = std::time::Instant::now();
+    // The spans of this rebuild, by source (stutter_smoke::RebuildSpans); the pieces of a border's crossing are given their scenes
+    // over the next frames (`release_pieces`).
+    let mut sp = super::stutter_smoke::RebuildSpans { map: m.id.clone(), crossing, ..default() };
+    DEFER.with(|d| d.set(crossing));
+    let (mut t_scene, mut t_geo, mut made_scenes) = (0f32, 0f32, 0usize);
     for (id, o) in &maps {
+        let t0 = std::time::Instant::now();
         let map = s.world.map(id);
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
         if lg {
@@ -2895,10 +3790,14 @@ pub(super) fn rebuild(
                     continue;
                 }
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
+                    made_scenes += 1;
                     c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), LetsGoScene(id.clone(), i)));
                 }
             }
         }
+        t_scene += t0.elapsed().as_secs_f32() * 1000.;
+        sp.scene_queue += t0.elapsed().as_secs_f32() * 1000.;
+        let t1 = std::time::Instant::now();
         let overlay = scenery.overlay.contains(id.as_str());
         if !drawn.contains(&map_tag(id)) {
             // A map stands at its level (S2a, BL-3258), level with its neighbours; a height map's heights are above it.
@@ -2908,84 +3807,46 @@ pub(super) fn rebuild(
             let ground = if lg { scenery.heights.get(id.as_str()) } else { None };
             let own = lg && scenery.own_ground.contains(id.as_str());
             let tint = ground_tint(&s.world, &scenery, id);
-            if !lg || overlay {
+            if (!lg || overlay) && !adopted.contains(&map_tag(id)) {
                 if let (true, Some(g)) = (own, ground) {
-                    spawn_own_ground(&mut c, &a, &mut meshes, map, g, &tint);
-                }
-                // A room built to FireRed's plan in Let's Go's things (0.9.0 C-1); any other keeps today's look.
-                let built = rooms.look(map).filter(|_| preferences.letsgo_scenery && map.indoor);
-                // A built room with the gym's panels draws the spin and stop tiles with them (spawn_room); every other map gets our marks.
-                let panelled = built.as_ref().is_some_and(|(look, _)| !look.panels.is_empty());
-                // A room drawn as one whole Let's Go scene (the S.S. Anne's deck) stands in place of the builder and the blocks.
-                let whole = rooms.scene(map).filter(|_| preferences.letsgo_scenery && map.indoor);
-                if let Some((scene, at, turn)) = whole {
-                    c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
-                } else {
-                match built {
-                    Some((look, plan)) => spawn_room(&mut c, &a, &mut meshes, map, look, &plan),
-                    None => spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground, own),
-                }
-                }
-                if !panelled {
-                    spawn_spin_marks(&mut c, &a, &mut meshes, map);
+                    timed!(sp.terrain, spawn_own_ground(&mut c, &a, &mut meshes, map, g, &tint));
                 }
             }
-            spawn_slot_machines(&mut c, &a, map);
-            let kit_on = kit.ready && preferences.letsgo_scenery && !map.indoor;
-            // W2, a map dressed with the kit alone: what blocked cells nothing shows (the same rule as below), and
-            // a lip along the top of each south ledge's block (BL-3101, BL-3102).
-            let scenery_doors = scenery.doors.get(id.as_str()).map_or(&[][..], |v| v.as_slice());
-            let bodies = if kit_on && (!lg || overlay) { door_bodies(map, &s.world, scenery_doors) } else { Vec::new() };
-            if kit_on && !lg {
-                use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
-                spawn_fillers(&mut c, &a, map, None, true, &bodies, &[]);
-                spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.);
-            }
-            // The kit's door table, on every map dressed with kit pieces (BL-3104).
-            if kit_on && (!lg || overlay) {
-                spawn_kit_doors(&mut c, &a, map, &s.world, ground, scenery_doors);
-            }
-            // A map drawn from a Let's Go area (its own model, or kit pieces on its ground): the ground its model
-            // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).
-            if lg && kit.ready {
+            if let (true, Some(g), false) = (lg && kit.ready, ground, adopted.contains(&map_tag(id))) {
                 // The ground of the map beside this one at a point of this map's frame.
                 let beyond = |x: f32, z: f32| {
                     cell_anywhere(&s.world, &maps, x + o.x, z + o.z)
                         .filter(|(n, _, _)| n.id != *id)
                         .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
                 };
-                if let Some(g) = ground {
-                    spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice()));
-                    spawn_ponds(&mut c, &a, &mut meshes, g);
-                }
-                if let (false, Some(g)) = (overlay, ground) {
-                    spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
-                }
-                spawn_fillers(&mut c, &a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice()));
-                if let (false, Some(cells)) = (overlay, ground.and_then(|g| g.grass_missing.as_ref())) {
-                    // SF-8: a map drawn by its own model gets the kit's grass on the tall-grass cells it has none on.
-                    for &(x, z) in cells {
-                        let p = Vec3::new(x as f32, ground.map_or(0., |g| g.at(x as f32, z as f32)), z as f32);
-                        piece(&mut c, &a.kit_grass_piece, p, (x * 7 + z * 13) as usize, 1., 0.07);
-                    }
-                }
-                // (a map made before the new importer keeps its old rule: lips only on its own ground)
-                if let Some(g) = ground.filter(|g| own || g.walked_ground) {
-                    spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0., LIP_MIN_DROP);
-                }
+                timed!(sp.terrain, spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
             }
-            // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).
-            if let Some(beams) = firered_native_prototype::gym_beams::Beams::of(map) {
-                spawn_gym_beams(&mut c, &a, &beams);
+            // Everything else: made ahead of the border (`SceneAhead`) when it could be, else here.
+            if !scenery_adopted.contains(&map_tag(id)) {
+                spawn_scenery(&mut c, &a, &mut meshes, &s.world, &maps, id, o, &preferences, &scenery, &kit, &rooms, &mut sp);
             }
             ORIGIN.with(|v| v.set(Vec3::ZERO));
             TAG.with(|t| t.set(0));
         }
+        t_geo += t1.elapsed().as_secs_f32() * 1000.;
     }
+    let t2 = std::time::Instant::now();
+    let mut specs = Vec::new();
     if !inside {
-        spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit);
+        spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit, &mut specs);
     }
-    match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
+    // (one tree to a key: `tree_plan` keeps one index to a key, and a second tree with it would be made again every frame)
+    let mut seen = std::collections::HashSet::new();
+    specs.retain(|w| seen.insert(w.key));
+    trees.want = specs;
+    trees.dirty = true;
+    trees.all_at_once = !crossing;
+    let t_border = t2.elapsed().as_secs_f32() * 1000.;
+    sp.border_fill = t_border;
+    sp.scenery += t_border;
+    sp.scenes_queued = made_scenes;
+    sp.scenery += sp.scene_queue;
+    timed!(sp.terrain, match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
         // A built room draws one mat per doorway itself (RC-16); the other ways through (stairs) keep theirs.
         Some((_, plan)) => {
             // RC-15: a stairs' own first step (the cell that warps beside the stairwell) is drawn as stairs, not as a mat.
@@ -3002,26 +3863,26 @@ pub(super) fn rebuild(
             }
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
-    }
+    });
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
-    clear.0 = super::letsgo_material::outside(m.indoor, false);
-    for mut sun in &mut sun {
-        sun.color = map_light(m.indoor, &m.map_type).1;
-    }
+    // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground: map_light).
+    clear.0 = super::letsgo_material::outside_at(m.indoor, false, look.sky());
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
-        eprintln!("[S1] crossed into {}: {} map(s) kept, {} made, {ms:.1} ms", m.id, drawn.len(), maps.len() - drawn.len().min(maps.len()));
+        eprintln!("[S1] crossed into {}: {} map(s) kept, {} made, {ms:.1} ms [parts: scene-queue {t_scene:.1} ({made_scenes} spawned), geometry {t_geo:.1}, border-fill {t_border:.1}]", m.id, drawn.len(), maps.len() - drawn.len().min(maps.len()));
     } else if !inside {
         eprintln!("[S1] full rebuild at {}: {} map(s) made, {ms:.1} ms", m.id, maps.len());
     }
     // RC-10 (BL-3140): the people of every drawn neighbouring map stand at their places (world_fill::people_in_view);
     // they move once the player is in their map. Drawn with no id, so nothing moves them.
     // By the hide flag as it stands with MAP SCENES on; everyone of the exploration fixture with it off.
+    let people_from = std::time::Instant::now();
     let flag = |f: u16| session.state.events.flag_get(f);
     let scenes = preferences.actor_scenes && preferences.field_scripts;
     let seen = |map: &str, n: &firered_native_prototype::Npc| field.actor_data.seen_from_outside(map, n, scenes.then_some(&flag as &dyn Fn(u16) -> bool));
+    let mut claimed: Vec<Entity> = Vec::new();
     for p in super::world_fill::people_in_view(&s.world, &m.id, &maps, &seen).into_iter().filter(|p| p.map != m.id) {
         let at = Vec3::new(p.at.0 as f32, 0., p.at.1 as f32);
         let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
@@ -3030,9 +3891,19 @@ pub(super) fn rebuild(
             thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None);
             continue;
         }
+        let pkey = (map_tag(&p.map), p.local_id);
+        // (this person's model stands already: kept from the walk toward the border, or from before it)
+        let standing = kept_people.iter().find(|(k, e)| *k == pkey && !claimed.contains(e)).map(|(_, e)| *e);
+        if let Some(entity) = standing {
+            claimed.push(entity);
+            carry_person(&mut c, &mut roles, entity, 0, at + Vec3::Y * (0.025 + lift));
+            character(&mut c, &a, at, false, 0, Some(entity));
+            continue;
+        }
+        sp.people_made += 1;
         let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
-            let entity = models::spawn(&mut c, &catalog, key, models::Role::Npc(0), at + Vec3::Y * (0.025 + lift));
-            c.entity(entity).insert(Geometry);
+            let entity = timed!(sp.models, models::spawn(&mut c, &catalog, key, models::Role::Npc(0), at + Vec3::Y * (0.025 + lift)));
+            c.entity(entity).insert((Geometry, PersonModel(pkey)));
             entity
         });
         character(&mut c, &a, at, false, 0, model);
@@ -3054,14 +3925,36 @@ pub(super) fn rebuild(
             thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p));
             continue;
         }
+        let pkey = (cur_tag, n.local_id);
+        let spot = cell_position(n.at) + Vec3::Y * (0.025 + scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32));
+        // (a model that stood as a neighbour's person until now, or was made ahead: it is this person now)
+        let standing = kept_people.iter().find(|(k, e)| *k == pkey && !claimed.contains(e)).map(|(_, e)| *e);
+        if let Some(entity) = standing {
+            claimed.push(entity);
+            carry_person(&mut c, &mut roles, entity, n.local_id, spot);
+            character(&mut c, &a, cell_position(n.at), false, n.local_id, Some(entity));
+            continue;
+        }
+        sp.people_made += 1;
         let model = models::npc_key(&n.graphics).filter(|key| catalog.has(key)).map(|key| {
-            let entity = models::spawn(&mut c, &catalog, key, models::Role::Npc(n.local_id), cell_position(n.at) + Vec3::Y * (0.025 + scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32)));
-            c.entity(entity).insert(Geometry);
+            let entity = timed!(sp.models, models::spawn(&mut c, &catalog, key, models::Role::Npc(n.local_id), spot));
+            c.entity(entity).insert((Geometry, PersonModel(pkey)));
             entity
         });
         character(&mut c, &a, cell_position(n.at), false, n.local_id, model);
     }
+    // The models carried over that nobody stands for any more (a person who is gone, or hidden by its flag) go.
+    for (_, e) in &kept_people {
+        if !claimed.contains(e) {
+            c.entity(*e).despawn();
+        }
+    }
     character(&mut c, &a, s.displayed, true, 0, None);
+    DEFER.with(|d| d.set(false));
+    sp.people = (people_from.elapsed().as_secs_f32() * 1000. - sp.models).max(0.);
+    sp.total = started.elapsed().as_secs_f32() * 1000.;
+    eprintln!("[SPANS] {}{}: total {:.1} ms = terrain {:.1} + scenery {:.1} (scene-queue {:.1}, border-fill {:.1}) + people {:.1} + models {:.1} (queue time; the scenes they name are made later)", m.id, if crossing { " (crossing)" } else { "" }, sp.total, sp.terrain, sp.scenery, sp.scene_queue, sp.border_fill, sp.people, sp.models);
+    super::stutter_smoke::record_spans(sp);
 }
 /// The stand-in block of a person or a placed Pokemon is drawn when there is no model for it, when its models are off, or when its
 /// load FAILED; never while the model is loading (nobody is seen as a block that turns into a person) and not once it is drawn.
@@ -3101,6 +3994,11 @@ pub(super) fn animate(
     let (frame_height, frame_boom) = firered_native_prototype::riding::framing(
         catalog.carrier(&s.game).map_or(0., |(_, r)| r.top),
     );
+    // A flyer ridden is a metre up and in the sky much higher: the camera follows it, and in the sky stands further off and tilts
+    // further down (flight.rs, FL-7).
+    let (sky_boom, sky_pitch) = firered_native_prototype::flight::camera_extra(&s.game);
+    let (frame_height, frame_boom) = (frame_height + firered_native_prototype::flight::lift_m(&s.game), frame_boom + sky_boom);
+    let pitch = p.pitch + sky_pitch;
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -3114,7 +4012,10 @@ pub(super) fn animate(
             let load = part.model.map(|e| models.get(e).map_or(models::Load::Failed, |m| m.load()));
             *visible = if block_shown(models_on, load) { Visibility::Inherited } else { Visibility::Hidden };
         }
-        if part.emote {
+        if part.marker {
+            let near = field.actors.displayed(part.id).is_some_and(|(at, _)| (at[0] - s.displayed.x).hypot(at[1] - s.displayed.z) <= MARKER_RANGE);
+            *visible = if near && field.actors.actors.iter().any(|a| a.object.local_id == part.id && a.present) { Visibility::Inherited } else { Visibility::Hidden };
+        } else if part.emote {
             *visible = if field
                 .actors
                 .actors
@@ -3206,10 +4107,10 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, p.pitch, frame_boom);
-        let lift = lifted - p.pitch;
+        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, pitch, frame_boom);
+        let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 12. } else { 3.5 }) * dt).exp()) };
-        let direction = boom_direction(p.angle, p.pitch + rig.3);
+        let direction = boom_direction(p.angle, pitch + rig.3);
         // While it is still being lifted the boom is what that way gives.
         let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
@@ -3224,6 +4125,9 @@ pub(super) fn animate(
         // The lift's ride shakes the picture a pixel up and down (Task_ElevatorShake's SetCameraPanning).
         let shake = Vec3::Y * field.lift_shake();
         *camera.0 = Transform::from_translation(eye + shake).looking_at(target + shake, Vec3::Y);
+        let (pan_x, pan_y) = field.legend_pan();
+        let right = camera.0.right();
+        camera.0.translation += right * pan_x - Vec3::Y * pan_y;
         *camera.1 = Projection::Perspective(PerspectiveProjection {
             fov: 60_f32.to_radians(),
             near: 0.05,
@@ -3251,6 +4155,9 @@ pub(super) fn animate(
     let offset = Vec3::new(p.angle.sin() * 22., 24., p.angle.cos() * 22.);
     let shake = Vec3::Y * field.lift_shake();
     *camera.0 = Transform::from_translation(target + offset + shake).looking_at(target + shake, Vec3::Y);
+    let (pan_x, pan_y) = field.legend_pan();
+    let right = camera.0.right();
+    camera.0.translation += right * pan_x - Vec3::Y * pan_y;
     if let Projection::Orthographic(o) = &mut *camera.1 {
         o.scaling_mode = ScalingMode::FixedVertical {
             viewport_height: if let Some((_, high)) = view.frame {
@@ -3266,6 +4173,32 @@ pub(super) fn animate(
 
 #[cfg(test)]
 mod tests {
+    /// BS-7, through the real path of the gust: a big hit's mark event is taken into the gust, grass near it leans away and a tree sways, one
+    /// beyond the radius is not touched, and when the seconds are over every piece is exactly as the wind alone leaves it.
+    #[test]
+    fn a_big_hit_bends_the_grass_away_and_sways_the_trees_and_leaves_no_trace() {
+        use super::super::battle_director::MarkEvent;
+        let grass = Sway { base: Quat::IDENTITY, phase: 0., amount: 0.07 };
+        let tree = Sway { base: Quat::IDENTITY, phase: 0., amount: 0.012 };
+        let mut gust = Gust::default();
+        let ev = MarkEvent { serial: 1, marks: vec![("scorch".into(), 1.0)], side: 1, kind: "FIRE".into() };
+        take_mark(&mut gust, Some(&ev), |side| {
+            assert_eq!(side, 1);
+            Vec3::new(10., 0., 10.)
+        }, 5.);
+        assert!(gust.strength > 0. && gust.born == 5.);
+        // The same event is not taken twice.
+        take_mark(&mut gust, Some(&ev), |_| panic!("taken twice"), 6.);
+        let near = Vec3::new(12., 0., 10.);
+        let bent = blown(&grass, gust.at, near, &gust, 5.4);
+        assert!(bent != Quat::IDENTITY, "grass near the hit leans");
+        // Away from the hit: the grass's top moves further from it (+x), not toward it.
+        assert!((bent * Vec3::Y).x > 0., "the grass bends away from the hit");
+        assert!(blown(&tree, gust.at, near, &gust, 5.4) != Quat::IDENTITY, "a tree near it sways");
+        assert_eq!(blown(&grass, gust.at, Vec3::new(30., 0., 10.), &gust, 5.4), Quat::IDENTITY, "nothing beyond the radius");
+        assert_eq!(blown(&grass, gust.at, near, &gust, 5. + firered_native_prototype::big_moments::GUST_SECS + 0.01), Quat::IDENTITY, "gone when the seconds are over");
+    }
+
     use super::*;
 
     /// Diglett's Cave's south entrance: underground a flat floor is soil, never grass or the cliff picture's green band; a face stays cliff.
@@ -3441,5 +4374,338 @@ mod tests {
                 assert!(in_picture(&camera, red) && in_picture(&camera, trainer), "{map} step {step}: RED or the trainer is out of the picture (eye {eye:?}, goal {goal:?})");
             }
         }
+    }
+    /// Area-change stutter, the walk a player takes: from Pallet Town up over its border into Route 1 by the game's own steps. The
+    /// border fill's trees the player had before the border are the trees the map beyond wants too (a tree is the owner map's own
+    /// cell), so the crossing frame makes at most a frame's budget of them (each is a scene the scene spawner makes in that frame:
+    /// the 21-30 ms of the measured notes), the rest follow over the next frames nearest first, and the end state is exactly the
+    /// trees wanted. Without keeping, every wanted tree was made in the crossing frame.
+    #[test]
+    fn a_border_walk_makes_at_most_a_frames_budget_of_trees_and_the_rest_follow() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let scene = AssetId::<Scene>::default();
+        let wanted = |map: &str| -> Vec<(TreeKey, Vec3)> {
+            let (maps, around) = in_view(&world, map);
+            let drawn: Vec<String> = maps.iter().map(|(id, _)| id.clone()).collect();
+            super::world_fill::border_cells(&world, &drawn, &around, &|_| false, 3)
+                .into_iter()
+                .filter(|cell| cell.tree.is_some())
+                .map(|cell| {
+                    let id = around[cell.owner].0.as_str();
+                    ((map_tag(id), cell.local.0, cell.local.1, scene), Vec3::new(cell.at.0 as f32 + 0.5, 0., cell.at.1 as f32 + 0.5))
+                })
+                .collect()
+        };
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        game.position = Cell(12, 4);
+        let before = wanted("pallet");
+        let mut held: Vec<TreeKey> = before.iter().map(|w| w.0).collect();
+        let up = firered_native_prototype::Input { direction: Some(Cell(0, -1)), run: false, interact: false };
+        for _ in 0..600 {
+            if game.map != "pallet" {
+                break;
+            }
+            game.tick(&world, up);
+        }
+        assert_eq!(game.map, "route1", "the walk crosses the border");
+        let after = wanted(&game.map);
+        let here = Vec3::new(game.position.0 as f32, 0., game.position.1 as f32);
+        let plan = tree_plan(&held, &after, here, TREES_PER_FRAME);
+        assert!(after.len() > 4 * TREES_PER_FRAME, "Route 1 has a fill of trees worth keeping: {}", after.len());
+        assert!(plan.make.len() <= TREES_PER_FRAME, "the crossing frame makes {} trees", plan.make.len());
+        assert!(plan.keep.len() > after.len() / 4, "trees kept {} of {} wanted", plan.keep.len(), after.len());
+        eprintln!("border trees: {} wanted at Pallet Town, {} wanted on Route 1; at the crossing {} kept, {} made now (without keeping: {})", before.len(), after.len(), plan.keep.len(), plan.make.len(), after.len());
+        // The frames after the crossing: apply the plan until every wanted tree stands.
+        let mut frames = 0;
+        let mut plan = plan;
+        loop {
+            let mut next: Vec<TreeKey> = plan.keep.iter().map(|(n, _)| held[*n]).collect();
+            next.extend(plan.make.iter().map(|i| after[*i].0));
+            held = next;
+            frames += 1;
+            if plan.done {
+                break;
+            }
+            plan = tree_plan(&held, &after, here, TREES_PER_FRAME);
+            assert!(plan.make.len() <= TREES_PER_FRAME && frames < 2000);
+        }
+        let mut have = held.clone();
+        let mut want: Vec<TreeKey> = after.iter().map(|w| w.0).collect();
+        have.sort_by_key(|k| (k.0, k.1, k.2));
+        want.sort_by_key(|k| (k.0, k.1, k.2));
+        eprintln!("border trees: all stand after {frames} frames");
+        assert_eq!(have, want, "after {frames} frames exactly the wanted trees stand");
+    }
+
+    /// The reviewer's fault in #433: `build_ahead` left TAG and ORIGIN at the map it built terrain for, so a rebuild whose per-map
+    /// block never ran (every map in view already drawn) stamped its people, markers and the player with that map, and the next
+    /// crossing kept and shifted them instead of making them again. Walks the real path of it: build ahead (early return and done),
+    /// then what a rebuild makes next carries no map, and the pieces of the crossing and of the crossing back are one set.
+    #[test]
+    fn building_ahead_leaves_no_map_stamp_on_what_is_made_next() {
+        let route2 = map_tag("route2");
+        // the ways out of `build_ahead`: an early return while the stamp is set, and the end of the function
+        let early = |bail: bool| {
+            let _stamp = AheadStamp::set(Vec3::new(5., 2., -7.), route2);
+            assert_eq!(geo().1.0, route2, "while it builds, its pieces carry the map");
+            assert_eq!(origin(), Vec3::new(5., 2., -7.));
+            if bail {
+                return;
+            }
+        };
+        for bail in [true, false] {
+            early(bail);
+            assert_eq!(geo().1.0, 0, "bail {bail}: a person or marker made after is nobody's map piece");
+            assert_eq!(origin(), Vec3::ZERO, "bail {bail}");
+        }
+        // Crossing with all maps drawn, and back: only pieces that carry a map are kept; those carrying 0 are made again. After a
+        // build-ahead the stamp is 0, so the marker made by a rebuild whose map block did not run is not kept by the next crossing.
+        let wanted = [map_tag("pallet"), map_tag("route1")];
+        let keeps = |piece: MapPiece, crossing: bool| crossing && piece.0 != 0 && wanted.contains(&piece.0);
+        {
+            let _stamp = AheadStamp::set(Vec3::ZERO, route2);
+        }
+        let marker = geo().1;
+        assert!(!keeps(marker, true), "a marker made after building ahead is despawned and made again, not kept (doubled)");
+        assert!(keeps(MapPiece(map_tag("route1")), true));
+    }
+
+    /// The reviewer's question about `border_cells`: the trees wanted have one key each (the map owning the cell, the cell, the
+    /// scene), whichever map the player is on, so `tree_plan`'s index loses none and nothing is made again every frame.
+    #[test]
+    fn the_border_fill_wants_each_tree_once() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut checked = 0;
+        for m in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
+            let (maps, around) = in_view(&world, &m.id);
+            let drawn: Vec<String> = maps.iter().map(|(id, _)| id.clone()).collect();
+            let cells = super::world_fill::border_cells(&world, &drawn, &around, &|_| false, 3);
+            let mut keys: Vec<(u64, i32, i32)> = cells.iter().map(|c| (map_tag(&around[c.owner].0), c.local.0, c.local.1)).collect();
+            let n = keys.len();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), n, "{}: a cell of the border fill is wanted twice", m.id);
+            checked += 1;
+        }
+        assert!(checked > 10, "{checked} maps checked");
+    }
+
+    /// The scenery ahead (`SceneAhead`) on the real world's borders: walking from far to a border and back, `build_ahead_scenery`'s
+    /// rule (`plan_for`, `scene_moves`: within `AHEAD_NEAR` made, beyond `AHEAD_DROP` let go, one map a frame) holds each planned map's
+    /// pieces once, holds nothing that is not planned, makes all of them at the border, and leaves none behind far from it.
+    #[test]
+    fn walking_to_a_border_and_back_makes_each_maps_pieces_once_and_leaves_none_behind() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let (mut walks, mut made_total) = (0, 0);
+        for m in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
+            let (w, h) = (m.width() as i32, m.height() as i32);
+            let gap = |dir: &str, at: (i32, i32)| match dir {
+                "up" => at.1,
+                "down" => h - 1 - at.1,
+                "left" => at.0,
+                _ => w - 1 - at.0,
+            };
+            for conn in &m.connections {
+                let toward: Vec<(i32, i32)> = match conn.direction.as_str() {
+                    "up" => (0..h).rev().map(|z| (w / 2, z)).collect(),
+                    "down" => (0..h).map(|z| (w / 2, z)).collect(),
+                    "left" => (0..w).rev().map(|x| (x, h / 2)).collect(),
+                    _ => (0..w).map(|x| (x, h / 2)).collect(),
+                };
+                let walk: Vec<(i32, i32)> = toward.iter().chain(toward.iter().rev()).copied().collect();
+                let mut held: Vec<u64> = Vec::new();
+                for (step, at) in walk.iter().enumerate() {
+                    let plan = plan_for(&world, &m.id, *at, ahead_limit(!held.is_empty()), &|_| true);
+                    let (gone, make) = scene_moves(&held, &plan);
+                    held.retain(|t| !gone.contains(t));
+                    if let Some(n) = make {
+                        assert!(!held.contains(&ahead_tag(&plan[n].0)), "{}: {} is made while it is held", m.id, plan[n].0);
+                        held.push(ahead_tag(&plan[n].0));
+                        made_total += 1;
+                    }
+                    let mut planned: Vec<u64> = plan.iter().map(|(id, _)| ahead_tag(id)).collect();
+                    let mut sorted = held.clone();
+                    sorted.sort_unstable();
+                    sorted.dedup();
+                    assert_eq!(sorted.len(), held.len(), "{} step {step}: a map's pieces are held twice", m.id);
+                    assert!(held.iter().all(|t| planned.contains(t)), "{} step {step}: pieces are held for a map that is not planned", m.id);
+                    // beyond AHEAD_DROP of every border nothing is planned, so nothing is left behind there
+                    let near = m.connections.iter().any(|c| gap(c.direction.as_str(), *at) <= AHEAD_DROP);
+                    if !near {
+                        assert!(plan.is_empty() && held.is_empty(), "{} step {step}: {} maps planned and {} held far from every border", m.id, plan.len(), held.len());
+                    }
+                    // at the border itself, as many frames as there are maps make them all
+                    if step + 1 == toward.len() {
+                        for _ in 0..=plan.len() {
+                            let (gone, make) = scene_moves(&held, &plan);
+                            held.retain(|t| !gone.contains(t));
+                            if let Some(n) = make {
+                                held.push(ahead_tag(&plan[n].0));
+                            }
+                        }
+                        held.sort_unstable();
+                        planned.sort_unstable();
+                        planned.dedup();
+                        assert_eq!(held, planned, "{} at the border: every planned map's pieces are made", m.id);
+                    }
+                }
+                walks += 1;
+            }
+        }
+        assert!(walks > 20 && made_total > 5, "{walks} walks made {made_total} maps' pieces");
+    }
+
+    /// What a crossing does with what was made ahead, on every border of the real world: it keeps the pieces of exactly the maps it
+    /// draws and lets go of the rest, every map it brings into view was planned, and every person of those maps was wanted ahead,
+    /// standing where the crossing's own rebuild puts it (the place ahead, moved by the crossing's shift).
+    #[test]
+    fn a_crossing_keeps_what_was_made_ahead_for_the_maps_it_brings_into_view() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let seen = |_: &str, _: &firered_native_prototype::Npc| true;
+        let (mut pieces_checked, mut people_checked) = (0, 0);
+        for m in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
+            let before = in_view(&world, &m.id).0;
+            let (w, h) = (m.width() as i32, m.height() as i32);
+            for conn in m.connections.iter().filter(|c| !world.map(&c.map).indoor) {
+                let at = match conn.direction.as_str() {
+                    "up" => (w / 2, 0),
+                    "down" => (w / 2, h - 1),
+                    "left" => (0, h / 2),
+                    _ => (w - 1, h / 2),
+                };
+                let plan = plan_for(&world, &m.id, at, AHEAD_NEAR, &|_| true);
+                let after = in_view(&world, &conn.map).0;
+                let wanted: Vec<u64> = after.iter().map(|(id, _)| map_tag(id)).collect();
+                let newly: Vec<&String> = after.iter().map(|(id, _)| id).filter(|id| !before.iter().any(|(k, _)| k == *id) && !world.map(id).indoor).collect();
+                for id in &newly {
+                    assert!(plan.iter().any(|(k, _)| k == *id), "{} -> {}: {id} comes into view and was not planned", m.id, conn.map);
+                }
+                for (id, _) in &plan {
+                    assert_eq!(adopts(ahead_tag(id), &wanted), after.iter().any(|(k, _)| k == id), "{} -> {}: {id} is kept exactly when it is drawn", m.id, conn.map);
+                }
+                pieces_checked += newly.len();
+                let frame = neighbourhood(&world, &m.id, usize::MAX);
+                let want = people_ahead(&world, &plan, &frame, &seen, &|_| true);
+                let mut keys: Vec<PersonKey> = want.iter().map(|w| w.key).collect();
+                keys.sort_unstable();
+                keys.dedup();
+                assert_eq!(keys.len(), want.len(), "{}: a person is wanted ahead twice", m.id);
+                let back = after.iter().find(|(id, _)| *id == m.id).map(|(_, o)| *o);
+                for p in super::world_fill::people_in_view(&world, &conn.map, &after, &seen).into_iter().filter(|p| p.map != conn.map && newly.iter().any(|id| **id == p.map)) {
+                    if !firered_native_prototype::people_models::table().is_person(&p.graphics) {
+                        continue;
+                    }
+                    let spec = want.iter().find(|w| w.key == (map_tag(&p.map), p.local_id));
+                    let spec = spec.unwrap_or_else(|| panic!("{} -> {}: {} #{} is drawn after the crossing and was not made ahead", m.id, conn.map, p.map, p.local_id));
+                    if let Some(back) = back {
+                        let place = spec.at + back;
+                        assert!((place.x - p.at.0 as f32).abs() < 1e-3 && (place.z - p.at.1 as f32).abs() < 1e-3, "{} -> {}: {} #{} stands at {place:?}, the rebuild puts it at {:?}", m.id, conn.map, p.map, p.local_id, p.at);
+                    }
+                    people_checked += 1;
+                }
+            }
+        }
+        assert!(pieces_checked > 5 && people_checked > 0, "{pieces_checked} maps and {people_checked} people checked");
+    }
+
+    /// The real path: the game's own movement (`Game::tick`) walks from Pallet Town over the border to Route 1 and back, and at every
+    /// tick the ahead systems' rules run on where the player stands: the people's models made `PEOPLE_AHEAD_PER_FRAME` a frame at most
+    /// (`tree_plan`), the maps' pieces one map a frame. At each crossing the people a rebuild draws are those standing (kept: `person_kept`)
+    /// and the ones made then, nothing is doubled or left over, the pieces kept are the drawn maps' alone, and the crossing frame makes
+    /// at most the budget of people.
+    #[test]
+    fn walking_across_a_border_and_back_doubles_nothing_and_the_crossing_frame_stays_in_the_budget() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let seen = |_: &str, _: &firered_native_prototype::Npc| true;
+        let table = firered_native_prototype::people_models::table();
+        let drawn_people = |map: &str| -> Vec<PersonKey> {
+            let maps = in_view(&world, map).0;
+            let mut keys: Vec<PersonKey> = super::world_fill::people_in_view(&world, map, &maps, &seen).iter().filter(|p| table.is_person(&p.graphics)).map(|p| (map_tag(&p.map), p.local_id)).collect();
+            keys.sort_unstable();
+            keys
+        };
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        game.position = Cell(12, 4);
+        // the people's models standing (every one: the map's own, the neighbours', and those made ahead), and the ones made ahead, hidden
+        let mut standing: Vec<PersonKey> = drawn_people("pallet");
+        let mut ahead_people: Vec<PersonKey> = Vec::new();
+        let mut ahead_pieces: Vec<u64> = Vec::new();
+        let mut crossings = 0;
+        for (goal, direction) in [("route1", Cell(0, -1)), ("pallet", Cell(0, 1))] {
+            let input = firered_native_prototype::Input { direction: Some(direction), run: false, interact: false };
+            let mut ticks_near = 0;
+            for _ in 0..1200 {
+                let from = game.map.clone();
+                game.tick(&world, input);
+                if game.map == from {
+                    // a frame of the systems on this place
+                    let at = (game.position.0, game.position.1);
+                    let here = Vec3::new(at.0 as f32, 0., at.1 as f32);
+                    let plan = plan_for(&world, &game.map, at, ahead_limit(!ahead_pieces.is_empty() || !ahead_people.is_empty()), &|_| true);
+                    ticks_near += usize::from(!plan.is_empty());
+                    let (gone, make) = scene_moves(&ahead_pieces, &plan);
+                    ahead_pieces.retain(|t| !gone.contains(t));
+                    if let Some(n) = make {
+                        ahead_pieces.push(ahead_tag(&plan[n].0));
+                    }
+                    let frame = neighbourhood(&world, &game.map, usize::MAX);
+                    let want = people_ahead(&world, &plan, &frame, &seen, &|_| true);
+                    let spots: Vec<(PersonKey, Vec3)> = want.iter().map(|w| (w.key, w.at)).collect();
+                    let moves = tree_plan(&ahead_people, &spots, here, PEOPLE_AHEAD_PER_FRAME);
+                    assert!(moves.make.len() <= PEOPLE_AHEAD_PER_FRAME, "a frame makes {} people's models ahead", moves.make.len());
+                    let dropped: Vec<PersonKey> = moves.drop.iter().map(|n| ahead_people[*n]).collect();
+                    standing.retain(|k| !dropped.contains(k));
+                    let mut next: Vec<PersonKey> = moves.keep.iter().map(|(n, _)| ahead_people[*n]).collect();
+                    for i in &moves.make {
+                        assert!(!standing.contains(&want[*i].key), "a person's model is made ahead while one stands for it");
+                        next.push(want[*i].key);
+                        standing.push(want[*i].key);
+                    }
+                    ahead_people = next;
+                    continue;
+                }
+                // the crossing: `rebuild` keeps the models standing whose map is still drawn, and makes the rest of the people drawn
+                let mut once = standing.clone();
+                once.sort_unstable();
+                once.dedup();
+                assert_eq!(once.len(), standing.len(), "a person's model stands twice before the crossing");
+                crossings += 1;
+                assert_eq!(game.map, goal);
+                let after = in_view(&world, &game.map).0;
+                let wanted: Vec<u64> = after.iter().map(|(id, _)| map_tag(id)).collect();
+                let drawn = drawn_people(&game.map);
+                let kept: Vec<PersonKey> = standing.iter().copied().filter(|k| person_kept(*k, true, &wanted)).collect();
+                let mut claimed: Vec<PersonKey> = Vec::new();
+                let mut made: Vec<PersonKey> = Vec::new();
+                for k in &drawn {
+                    if kept.contains(k) && !claimed.contains(k) {
+                        claimed.push(*k);
+                    } else {
+                        made.push(*k);
+                    }
+                }
+                let left_over: Vec<PersonKey> = kept.iter().copied().filter(|k| !claimed.contains(k) && !drawn.contains(k)).collect();
+                eprintln!("crossing into {}: {} people drawn, {} carried over, {} made now, {} let go; {ticks_near} ticks within reach of a border", game.map, drawn.len(), claimed.len(), made.len(), left_over.len());
+                assert!(made.len() <= PEOPLE_AHEAD_PER_FRAME, "the crossing into {} makes {} people's models: {made:?}", game.map, made.len());
+                // nothing doubled, nothing left standing but the drawn
+                let mut now: Vec<PersonKey> = claimed.iter().chain(made.iter()).copied().collect();
+                now.sort_unstable();
+                assert_eq!(now, drawn, "after the crossing exactly the people drawn stand, each once");
+                // the pieces: kept exactly those of drawn maps
+                for t in &ahead_pieces {
+                    let drawn_map = after.iter().any(|(id, _)| ahead_tag(id) == *t);
+                    assert_eq!(adopts(*t, &wanted), drawn_map);
+                }
+                let mut pieces: Vec<u64> = ahead_pieces.iter().copied().filter(|t| adopts(*t, &wanted)).collect();
+                pieces.sort_unstable();
+                pieces.dedup();
+                assert_eq!(pieces.len(), ahead_pieces.iter().filter(|t| adopts(**t, &wanted)).count(), "pieces of a map are kept twice");
+                standing = drawn;
+                ahead_people.clear();
+                ahead_pieces.clear();
+                break;
+            }
+        }
+        assert_eq!(crossings, 2, "the walk crosses the border and comes back");
     }
 }
