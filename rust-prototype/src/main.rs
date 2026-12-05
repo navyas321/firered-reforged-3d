@@ -598,6 +598,14 @@ fn main() {
     } else {
         PathBuf::from("assets")
     };
+    // O4 (MO-37, MO-39): a player with Let's Go has its effects manifest Setup made on this PC (assets/letsgo_effects): the rows it dresses are
+    // installed before anything draws. With FireRed alone there is no manifest and every row plays as the file has it.
+    if let Some(fx) = firered_native_prototype::letsgo_dress::read(&asset_root) {
+        let rows = firered_native_prototype::letsgo_dress::dress_all(firered_native_prototype::move_looks::looks(), &fx);
+        let (pictures, _) = firered_native_prototype::letsgo_dress::needed(&rows);
+        move_kit::set_external(pictures.iter().map(|s| format!("{}{s}", firered_native_prototype::letsgo_dress::PICTURE_PREFIX)).collect());
+        firered_native_prototype::move_looks::install_dress(rows);
+    }
     if args.iter().any(|v| v == "--check") {
         persistence::check_world(&world, &base).expect("Native field startup/integration");
         field_screen::check_walking(&world).expect("Native walking encounters/Repel integration");
@@ -659,7 +667,8 @@ fn main() {
     // Every battle ending through the director, see battle_flow_smoke (W4).
     let battle_flow = args.iter().any(|a| a == "--battle-flow-smoke");
     // 0.11.0 L1: every move's look, played in a hidden battle, see looks_smoke.
-    let battle_looks = args.iter().any(|a| a == "--battle-looks-smoke");
+    // The picture runs (`--battle-looks-pictures`, `--battle-looks-sheet`) are this smoke playing for stills: they start it too.
+    let battle_looks = args.iter().any(|a| matches!(a.as_str(), "--battle-looks-smoke" | "--battle-looks-pictures" | "--battle-looks-sheet"));
     // The Team screen end to end, see team_smoke (T7).
     let team_smoke = args.iter().any(|a| a == "--team-smoke");
     // The nurse, Mom and shop clerks with story scripts off, see service_smoke (T6).
@@ -1187,6 +1196,7 @@ fn main() {
         .init_resource::<presentation::BorderTrees>()
         .init_resource::<presentation::TerrainAhead>()
         .init_resource::<presentation::SceneAhead>()
+        .init_resource::<presentation::Gust>()
         .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
             focused_mode: UpdateMode::Continuous,
@@ -1442,6 +1452,8 @@ fn main() {
         .add_systems(Update, size_aura::field_auras.after(roaming::update))
         .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
+        .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
+        .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
@@ -1923,6 +1935,12 @@ fn input(
         if pick == Some(KeyCode::F7) {
             let mut r = session.state.rules();
             r.badge_boost = Some(!r.badge_boost());
+            session.state.rules = Some(r);
+        }
+        // BATTLE SCENES (MO-26): FULL, PLAIN, OFF, FULL.
+        if pick == Some(KeyCode::Convert) {
+            let mut r = session.state.rules();
+            r.battle_scenes = Some(firered_native_prototype::big_moments::Scenes::from_index(r.battle_scenes()).next().index());
             session.state.rules = Some(r);
         }
         // MEGA EVOLUTION (MG-1): stones and the KEY STONE work in battle, or do nothing.

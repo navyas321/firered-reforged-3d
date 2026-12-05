@@ -43,6 +43,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F33, "MEGA EVOLUTION", "ON: with the KEY STONE, a POKéMON holding its MEGA STONE can Mega Evolve once in a battle. OFF: as in FireRed, stones do nothing and nobody Mega Evolves."),
         // The Modern rows (RULES-modern-mechanics section 4): FireRed's badge boosts in battle, or none as in today's games.
         row(KeyCode::F7, "BADGE STAT BOOSTS", "ON: as in FireRed, the badges raise your POKéMON's stats by a tenth in battle. OFF: as in today's games, a badge boosts nothing."),
+        // MO-26 (step O2): FULL with Modern, PLAIN with FireRed original, OFF by the player's own choice.
+        row(KeyCode::Convert, "BATTLE SCENES", "FULL: moves play with their big moments (a camera, a pause at the hit, a wind-up). PLAIN: each move plays at its own pace, nothing added. OFF: no move animation, as FireRed's BATTLE SCENE OFF."),
         // CATCHING. D-253 (CT-6a): the newest generation's catch, or FireRed's own.
         row(KeyCode::F27, "CATCH FORMULA", "MODERN: a catch is worked out as in the newest games, with critical captures. FIRERED: FireRed's own formula."),
         // CT-3: FireRed's nickname question after every catch, or none.
@@ -137,8 +139,8 @@ const RULES_GROUP: &str = "RULES";
 /// can carry five headings, and the page's height holds the PRESET row, six rows, four headings and the scroll line.
 pub(super) const RULES_SHOWN: usize = 5;
 /// The headings of the RULES page and the rules under each, in the order the rows are in.
-pub(super) const SECTIONS: [(&str, &[&str]); 6] = [
-    ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES", "MEGA EVOLUTION", "BADGE STAT BOOSTS"]),
+pub(super) const SECTIONS: [(&str, &[&str]); 7] = [
+    ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES", "MEGA EVOLUTION", "BADGE STAT BOOSTS", "BATTLE SCENES"]),
     ("CATCHING", &["CATCH FORMULA", "NICKNAME AFTER A CATCH", "FREE PREMIER BALL"]),
     ("BAG", &["TMS NOT USED UP", "NO BAG LIMIT", "REPEL: USE ANOTHER"]),
     ("TEAM", &["BOXES FROM THE MENU", "MOVE MEMORY", "REGIONAL FORMS"]),
@@ -179,6 +181,7 @@ fn rule_value(label: &str, r: firered_native_prototype::core::Rules) -> Option<b
         "WILD SIZE AND AURA" => r.wild_size(),
         // The row has three values; the dot and the CUSTOM comparison ask whether it is Modern's (GAME TIME).
         "DAY AND NIGHT" => r.day_night() == firered_native_prototype::daynight::DayNight::GameTime,
+        "BATTLE SCENES" => r.battle_scenes() == 0,
         _ => return None,
     })
 }
@@ -412,6 +415,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "BADGE STAT BOOSTS" => Some(on_off(rules.badge_boost())),
         "WILD SIZE AND AURA" => Some(on_off(rules.wild_size())),
         "DAY AND NIGHT" => Some(rules.day_night().label().into()),
+        "BATTLE SCENES" => Some(firered_native_prototype::big_moments::Scenes::from_index(rules.battle_scenes()).label().into()),
         _ => None,
     }
 }
@@ -664,12 +668,12 @@ mod tests {
         assert_eq!(s.rows[1], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
         assert!(!s.rows.iter().any(|r| r.0 == "WILD ENCOUNTERS"));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 3 to 28, EGG CYCLES the last: BL-3218, NICKNAME AFTER A CATCH CT-3, REGIONAL FORMS FV-2, MEGA EVOLUTION MG-1, DAY AND NIGHT TD-1, MASTER TRAINERS MT-1, BADGE STAT BOOSTS, the BAG rows (TMS NOT USED UP, NO BAG LIMIT, REPEL: USE ANOTHER), the six egg rows BR-6, AUTOSAVE row 16): up from its first row wraps
+        // RULES (rows 3 to 29, EGG CYCLES the last: BL-3218, NICKNAME AFTER A CATCH CT-3, REGIONAL FORMS FV-2, MEGA EVOLUTION MG-1, DAY AND NIGHT TD-1, MASTER TRAINERS MT-1, BADGE STAT BOOSTS, BATTLE SCENES (MO-26), the BAG rows (TMS NOT USED UP, NO BAG LIMIT, REPEL: USE ANOTHER), the six egg rows BR-6, AUTOSAVE row 16): up from its first row wraps
         // to its last; PRESET shows the preset's name.
-        assert_eq!(step(3, -1), 28);
-        assert_eq!(step(28, 1), 3);
+        assert_eq!(step(3, -1), 29);
+        assert_eq!(step(29, 1), 3);
         assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("EGG CYCLES"));
-        assert_eq!(at(22).label, "AUTOSAVE");
+        assert_eq!(at(23).label, "AUTOSAVE");
         let find = |s: &Shown, l: &str| s.rows.iter().find(|r| r.0 == l).cloned().unwrap_or_default();
         // ABILITIES shows MODERN or FIRERED, not ON or OFF (AB-1).
         let modern = |at: usize| shown(at, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
@@ -677,17 +681,19 @@ mod tests {
         // MEGA EVOLUTION (MG-1) shows ON in Modern and OFF in FireRed original, under ABILITIES.
         assert_eq!(find(&modern(7), "MEGA EVOLUTION"), ("MEGA EVOLUTION".to_string(), "ON".to_string(), true));
         assert_eq!(GROUPS[1].1[GROUPS[1].1.iter().position(|r| r.label == "ABILITIES").unwrap() + 1].label, "MEGA EVOLUTION");
+        // A row's place by its label (rows are added: BATTLE SCENES came in the BATTLES section).
+        let at = |label: &str| all().position(|r| r.label == label).expect(label);
         // POISON IN THE FIELD shows ON or OFF: OFF in Modern, ON in FireRed original (BL-3217).
-        assert_eq!(find(&modern(18), "POISON IN THE FIELD"), ("POISON IN THE FIELD".to_string(), "OFF".to_string(), true));
+        assert_eq!(find(&modern(at("POISON IN THE FIELD")), "POISON IN THE FIELD"), ("POISON IN THE FIELD".to_string(), "OFF".to_string(), true));
         // WILD SIZE AND AURA (SZ-6) shows ON in Modern and OFF in FireRed original, under POISON IN THE FIELD.
-        assert_eq!(find(&modern(19), "WILD SIZE AND AURA"), ("WILD SIZE AND AURA".to_string(), "ON".to_string(), true));
+        assert_eq!(find(&modern(at("WILD SIZE AND AURA")), "WILD SIZE AND AURA"), ("WILD SIZE AND AURA".to_string(), "ON".to_string(), true));
         assert_eq!(special_value("WILD SIZE AND AURA", false, 1, true, firered_native_prototype::core::Rules::firered()).as_deref(), Some("OFF"));
         assert_eq!(GROUPS[1].1[GROUPS[1].1.iter().position(|r| r.label == "POISON IN THE FIELD").unwrap() + 1].label, "WILD SIZE AND AURA");
         let pfirst = shown(3, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(pfirst.rows[0], ("PRESET".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(pfirst.rows[1].1, "OFF");
-        let plast = shown(21, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
-        let catching = shown(9, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        let plast = shown(at("AUTOSAVE"), |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        let catching = shown(at("CATCH FORMULA"), |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(find(&catching, "CATCH FORMULA"), ("CATCH FORMULA".to_string(), "FIRERED".to_string(), true));
         assert_eq!(find(&shown(7, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default()), "MEGA EVOLUTION"), ("MEGA EVOLUTION".to_string(), "OFF".to_string(), true));
         assert_eq!(find(&plast, "AUTOSAVE"), ("AUTOSAVE".to_string(), "OFF".to_string(), true));
@@ -716,21 +722,21 @@ mod tests {
         assert_eq!(first.hidden_mark(), (advanced > ROWS_SHOWN).then_some("More below"));
         assert_eq!(shown(0, |_| true, |_| None, false, &Pad::default()).hidden_mark(), None);
         // DAY AND NIGHT (TD-1) shows its three values by name: GAME TIME in Modern, ALWAYS DAY in FireRed original, PC CLOCK between.
-        assert_eq!(find(&modern(20), "DAY AND NIGHT").1, "GAME TIME");
+        assert_eq!(find(&modern(at("DAY AND NIGHT")), "DAY AND NIGHT").1, "GAME TIME");
         assert_eq!(special_value("DAY AND NIGHT", false, 1, true, firered_native_prototype::core::Rules::firered()).as_deref(), Some("ALWAYS DAY"));
         let pc = firered_native_prototype::core::Rules { day_night: Some(firered_native_prototype::daynight::DayNight::PcClock), ..firered_native_prototype::core::Rules::modern() };
         assert_eq!(special_value("DAY AND NIGHT", false, 1, true, pc).as_deref(), Some("PC CLOCK"));
         assert_eq!(special_value("PRESET", false, 1, true, pc).as_deref(), Some("CUSTOM"), "one change from a preset shows CUSTOM");
         assert!(differs("DAY AND NIGHT", pc) && all().filter(|r| differs(r.label, pc)).count() == 1, "and only its row is marked");
-        // RULES has 24 rules where 5 are shown under PRESET: its last row hides the first nineteen, its first row the last nineteen.
-        assert_eq!(find(&modern(17), "REGIONAL FORMS"), ("REGIONAL FORMS".to_string(), "ON".to_string(), true));
+        // RULES has 25 rules where 5 are shown under PRESET: its last row hides the first twenty, its first row the last twenty.
+        assert_eq!(find(&modern(at("REGIONAL FORMS")), "REGIONAL FORMS"), ("REGIONAL FORMS".to_string(), "ON".to_string(), true));
         assert_eq!(special_value("REGIONAL FORMS", false, 1, true, firered_native_prototype::core::Rules::firered()).as_deref(), Some("OFF"));
-        // AUTOSAVE (row 21) has the egg rows below it; the last row (EGG CYCLES, 27) has none and shows the last five rules, the egg rows' values ON in Modern and OFF in FireRed original.
+        // AUTOSAVE has the egg rows below it; the last row (EGG CYCLES) has none and shows the last five rules, the egg rows' values ON in Modern and OFF in FireRed original.
         assert!(plast.more_above && plast.more_below && plast.hidden_mark() == Some("More above and below"));
-        let end = shown(27, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        let end = shown(at("EGG CYCLES"), |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert!(end.more_above && !end.more_below && end.hidden_mark() == Some("More above"));
         assert_eq!(find(&end, "EGG CYCLES"), ("EGG CYCLES".to_string(), "OFF".to_string(), true));
-        assert_eq!(find(&modern(27), "EGG IVS"), ("EGG IVS".to_string(), "ON".to_string(), false));
+        assert_eq!(find(&modern(at("EGG CYCLES")), "EGG IVS"), ("EGG IVS".to_string(), "ON".to_string(), false));
         assert_eq!(end.rows.iter().skip(1).map(|r| r.0.as_str()).collect::<Vec<_>>(), ["EGG IVS", "EGG MOVES FROM THE MOTHER", "EGG BALL", "EGG ABILITY", "EGG CYCLES"]);
         assert!(!pfirst.more_above && pfirst.more_below);
         let both = Shown { more_above: true, more_below: true, ..Default::default() };

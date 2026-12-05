@@ -1935,7 +1935,9 @@ pub(super) fn update(
                     // On the stage: real clips only, facing the other side.
                     let pose = if directed { director.player.mon_pose[i] } else { firered_native_prototype::move_tasks::Pose::REST };
                     transform.translation = layout.battler(i) + if directed { director.player.body[i] + layout.frame.dir(Vec3::Z * director.player.lunge[i]) } else { Vec3::ZERO } + Vec3::from(pose.offset);
-                    transform.rotation = battle_stage::facing(i) * Quat::from_rotation_y(pose.yaw) * Quat::from_rotation_z(pose.roll);
+                    // The target's answer to a hit (MO-8): its turn and lean on top of the screen tasks' own.
+                    let answer = if directed { director.player.answer[i] } else { firered_native_prototype::move_tasks::Pose::REST };
+                    transform.rotation = battle_stage::facing(i) * Quat::from_rotation_y(pose.yaw + answer.yaw) * Quat::from_rotation_z(pose.roll + answer.roll);
                     // Inside the ball during a catch (W3), it shrinks away.
                     let inside = if directed { director.player.inside[i] } else { 0. };
                     let gone: f32 = if directed && director.player.gone[i] { 0. } else { 1. };
@@ -1943,7 +1945,7 @@ pub(super) fn update(
                     let width = if directed { (1. - director.player.squeezed[i]).max(0.02) } else { 1. };
                     // SZ-3: its height scalar's factor (average: 1), the wild foe's as the spawner made it.
                     let size = firered_native_prototype::size::factor(battle.battle.mons[i].size);
-                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001) * size) * Vec3::new(width, 1., 1.) * Vec3::from(pose.scale);
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001) * size) * Vec3::new(width, 1., 1.) * Vec3::from(pose.scale) * Vec3::from(answer.scale);
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };

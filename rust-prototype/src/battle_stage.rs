@@ -1039,6 +1039,16 @@ pub(super) fn close_view(feet: Vec3, toward: Vec3, height: f32) -> (Vec3, Vec3) 
     best
 }
 
+/// A close view of one Pokemon from in front of it, on the side `toward` (the foe it faces), low: the user's wind-up shot or the target's
+/// hit shot (MO-20). As far from it as its own height needs.
+pub(super) fn front_view(feet: Vec3, toward: Vec3, height: f32) -> (Vec3, Vec3) {
+    let height = height.max(0.2);
+    let dir = (toward - feet).with_y(0.).normalize_or_zero();
+    let d = (2.4 * height).max(1.0);
+    let eye = feet + dir * d + Vec3::X * 0.2 * d + Vec3::Y * 0.35 * height;
+    (eye, feet + Vec3::Y * 0.5 * height)
+}
+
 /// A standing thing the camera must neither stand in nor look through (a Pokemon or a person): a cylinder on its feet.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Body {
@@ -1277,6 +1287,7 @@ pub(super) fn camera(
     catalog: Res<models::Catalog>,
     heads: Res<Heads>,
     mut latched: Local<(Option<super::battle_director::View>, [Option<f32>; 3])>,
+    mut big: Local<(f32, Vec3, Vec3)>,
     time: Res<Time>,
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
     ball: Query<(&BallPart, &Transform), Without<SceneCamera>>,
@@ -1352,6 +1363,7 @@ pub(super) fn camera(
     let cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
     let (eye, look) = main_view(layout.eye(), layout.aim(), &subjects, cards.as_ref());
     let (mut eye, mut look) = (eye, look);
+    let main = (eye, look);
     // The three views (WS-4): the main one, the attacker's side while its clip plays, and back for the hit. The camera
     // moves only as the director's events change the view, and eases there.
     let (want_side, side) = match director.player.view {
@@ -1384,6 +1396,50 @@ pub(super) fn camera(
         };
         eye = eye.lerp(side_eye, state.side_k);
         look = look.lerp(side_look, state.side_k);
+    }
+    // MO-20, MO-28 (step O2): a big move's three shots (close and low on the user, wide, the target) or a moment's one, blended by the
+    // director's weights, eased in and out so the camera is back on the battle's own view when the look ends or is cut. Only the view
+    // changes (MO-34): the clock and the draw cost nothing.
+    {
+        let want = f32::from(director.player.shot.is_some());
+        let dt = time.delta_secs().min(0.1);
+        big.0 += (want - big.0).clamp(-dt / 0.25, dt / 0.25);
+        if let Some(shot) = director.player.shot.as_ref() {
+            use firered_native_prototype::big_moments::Pick;
+            let (s, t) = (shot.side.min(layout.count() - 1), shot.target.min(layout.count() - 1));
+            let (mut e_sum, mut l_sum) = (Vec3::ZERO, Vec3::ZERO);
+            for (m, w) in shot.mods.iter().zip(shot.weights) {
+                if w < 1e-4 {
+                    continue;
+                }
+                let (mut e, mut l) = match m.pick {
+                    Pick::Wide => main,
+                    Pick::Side => close_view(layout.battler(s), layout.battler(t), heights[s]),
+                    Pick::UserFront => front_view(layout.battler(s), layout.battler(t), heights[s]),
+                    Pick::TargetFront => front_view(layout.battler(t), layout.battler(s), heights[t]),
+                };
+                let (back, up, tilt) = (m.back * shot.amount, m.up * shot.amount, m.tilt * shot.amount);
+                e = l + (e - l) * (1. + back);
+                e.y += up * heights[s];
+                l.y += tilt * heights[s];
+                e_sum += e * w;
+                l_sum += l * w;
+            }
+            // The Mega scene's quarter circle: the eye turns round what it looks at.
+            if shot.swing != 0. {
+                e_sum = l_sum + Quat::from_rotation_y(shot.swing) * (e_sum - l_sum);
+            }
+            if e_sum.is_finite() && l_sum.is_finite() {
+                big.1 = e_sum;
+                big.2 = l_sum;
+            }
+        }
+        // The last shot is blended in by how far the camera has eased to it; once the shots are over it eases back to the battle's own view.
+        if big.0 > 0.001 {
+            let k = big.0 * big.0 * (3. - 2. * big.0);
+            eye = eye.lerp(big.1, k);
+            look = look.lerp(big.2, k);
+        }
     }
     // Idle drift and a short shake when a hit is shown.
     eye += Vec3::new((t * 0.35).sin() * 0.25, (t * 0.5).sin() * 0.05, 0.);

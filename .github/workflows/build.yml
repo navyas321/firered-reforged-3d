@@ -446,6 +446,10 @@ jobs:
           # move-looks.json is what the generator makes from this run's data (this test FAILS, never skips, when CI is set).
           python -I tools/test_gen_move_looks.py
           if ($LASTEXITCODE) { throw 'test_gen_move_looks.py failed, or move-looks.json differs from what tools/gen_move_looks.py makes' }
+          # 0.26.0 O1 (MO-2, MO-4, MO-10 to MO-17): the parts table, the recount, the 18 type languages, the five steps and the no-twins
+          # table are what their tools make from this run's FireRed scripts, and no two of the 354 moves look alike (fails, never skips, under CI).
+          python -I tools/test_move_o1.py
+          if ($LASTEXITCODE) { throw 'test_move_o1.py failed: a move-o1, move-parts or move-recount file differs from its tool, or two moves look alike' }
           # Setup's payload stages every file an importer imports or runs (the released scenery importer included).
           python -I tools/test_payload_importers.py
           if ($LASTEXITCODE) { throw 'an importer needs a file Setup does not stage (test_payload_importers.py)' }

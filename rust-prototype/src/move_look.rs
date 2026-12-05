@@ -38,11 +38,95 @@ const MIN_HEIGHT_M: f32 = 0.3;
 const UNKNOWN_HEIGHT_M: f32 = 0.7;
 
 /// Makes the kit and the shared materials once, at the game's start: nothing is built when a look begins.
-pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut assets: ResMut<Assets<StandardMaterial>>) {
-    let kit = Kit::new(&mut meshes, &mut images);
+pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut assets: ResMut<Assets<StandardMaterial>>, server: Res<AssetServer>) {
+    let mut kit = Kit::new(&mut meshes, &mut images);
+    // O4 (MO-37): for a player with Let's Go, the pictures and effect models its dressed rows ask for are started loading now, from the files
+    // Setup made on this PC (nothing is loaded while a look plays); without Let's Go there are none.
+    let mut scenes = LookScenes::default();
+    if let Some(rows) = move_looks::dress() {
+        let (pictures, models) = firered_native_prototype::letsgo_dress::needed(rows);
+        for stem in pictures {
+            kit.external.insert(format!("{}{stem}", firered_native_prototype::letsgo_dress::PICTURE_PREFIX), server.load(format!("letsgo_effects/pictures/{stem}.png")));
+        }
+        for file in models {
+            let scene = server.load(GltfAssetLabel::Scene(0).from_asset(file.clone()));
+            scenes.0.insert(file, scene);
+        }
+    }
+    c.insert_resource(scenes);
     c.insert_resource(Materials::new(&mut assets));
     c.insert_resource(DrawStats::default());
     c.insert_resource(kit);
+}
+
+/// Let's Go's effect models the dressed rows ask for, loaded at the game's start (O4); empty without Let's Go.
+#[derive(Resource, Default)]
+pub(super) struct LookScenes(pub HashMap<String, Handle<Scene>>);
+
+/// One of Let's Go's effect models on the look playing: which look (its serial) and which of the row's models.
+#[derive(Component)]
+pub(super) struct LookModel {
+    serial: u32,
+    index: usize,
+}
+
+/// Draws the effect models of a dressed look (O4): each is made when its look begins, shown from its `t0` to its `t1` at its place, and gone
+/// with the look. A row with none (every row without Let's Go) costs one query over nothing.
+pub(super) fn models_on_look(
+    mut c: Commands,
+    screen: Res<battle_screen::Screen>,
+    director: Res<battle_director::Director>,
+    scenes: Res<LookScenes>,
+    catalog: Option<Res<models::Catalog>>,
+    characters: Query<&models::Character>,
+    mut live: Query<(Entity, &LookModel, &mut Transform, &mut Visibility)>,
+    mut last: Local<[f32; 4]>,
+) {
+    let look = director.player.look.clone().filter(|l| screen.active && l.delay <= 0.);
+    let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging)).filter(|r| !r.models.is_empty());
+    let (Some(look), Some(row)) = (look, row) else {
+        for (e, ..) in &live {
+            c.entity(e).despawn();
+        }
+        return;
+    };
+    for (e, m, ..) in &live {
+        if m.serial != look.serial {
+            c.entity(e).despawn();
+        }
+    }
+    if !live.iter().any(|(_, m, ..)| m.serial == look.serial) {
+        for (index, part) in row.models.iter().enumerate() {
+            if let Some(scene) = scenes.0.get(&part.file) {
+                c.spawn((LookModel { serial: look.serial, index }, SceneRoot(scene.clone()), Transform::default(), Visibility::Hidden));
+            }
+        }
+        return;
+    }
+    let layout = battle_stage::Layout::of(&screen);
+    let heights = heights_now(&characters, &catalog, &mut last);
+    let target_side = if look.at_self { look.side } else { look.target };
+    let spot = |side: usize| layout.battler(side) + director.player.body[side];
+    let (user, target) = (spot(look.side), spot(target_side));
+    let u = (look.t / look.row_length.max(0.01)).clamp(0., 1.);
+    for (_, m, mut tr, mut vis) in &mut live {
+        let Some(part) = row.models.get(m.index).filter(|_| m.serial == look.serial) else { continue };
+        if u < part.t0 || u > part.t1 {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        let w = (u - part.t0) / (part.t1 - part.t0).max(0.01);
+        let place = |p: Place| match p {
+            Place::Start => user + Vec3::Y * heights[look.side] * 0.5,
+            Place::End => target + Vec3::Y * heights[target_side] * 0.5,
+            Place::Over => target + Vec3::Y * heights[target_side] * 2.,
+            Place::Mid => (user + target) * 0.5 + Vec3::Y * heights[look.side] * 0.5,
+        };
+        let height = if part.on == Side::User { heights[look.side] } else { heights[target_side] };
+        tr.translation = place(part.from).lerp(place(part.to), w);
+        tr.scale = Vec3::splat((part.r * height).max(0.1));
+        *vis = Visibility::Inherited;
+    }
 }
 
 /// A tiny piece drawn once at a battle's start for each pipeline variant (shape, picture, blend) the rows can ask for.
@@ -65,13 +149,16 @@ pub(super) fn warm_set() -> &'static WarmSet {
         let mut variants: Vec<(Option<Shape>, Option<String>, bool)> = Vec::new();
         let mut keys: std::collections::HashSet<move_kit::Key> = std::collections::HashSet::new();
         let stats = move_looks::stat_rows();
-        let mut rows: Vec<(&str, &[Piece])> = looks.moves.values().chain(stats.iter()).map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
+        // MO-21, MO-31: the ground marks are drawn from the same shared materials as any mesh part, so every mark of every type is in the set.
+        let mark_pieces: Vec<Piece> = firered_native_prototype::big_moments::mark_names().into_iter().filter_map(|n| firered_native_prototype::big_moments::mark_part(n, 1.0)).map(Piece::Mesh).collect();
+        let mut rows: Vec<(&str, &[Piece])> = looks.playing().chain(stats.iter()).map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
         // The charge turn is worn by a move of any type: its parts take that move's type's colour.
         let kinds: std::collections::BTreeSet<&str> = looks.moves.values().map(|r| r.kind.as_str()).collect();
         for kind in kinds {
             rows.push((kind, looks.charge_turn.parts.as_slice()));
             // The Mega Evolution scene is worn in the colour of its form's first type.
             rows.push((kind, move_looks::mega_scene_parts()));
+            rows.push((kind, mark_pieces.as_slice()));
         }
         for (kind, parts) in rows {
             let ramp = move_looks::type_ramp(kind);
@@ -79,15 +166,14 @@ pub(super) fn warm_set() -> &'static WarmSet {
                 match piece {
                     Piece::Mesh(m) => {
                         let picture = (m.shape == Shape::Glow).then_some("soft");
-                        let v = (Some(m.shape), picture.map(str::to_string), true);
+                        let v = (Some(m.shape), picture.map(str::to_string), m.additive());
                         if !variants.contains(&v) {
                             variants.push(v);
                         }
-                        let k = m.white.clamp(0., 1.);
-                        let rgb = [ramp[1][0] + (1. - ramp[1][0]) * k, ramp[1][1] + (1. - ramp[1][1]) * k, ramp[1][2] + (1. - ramp[1][2]) * k];
+                        let rgb = m.colour(ramp[1]);
                         for i in 0..=move_kit::AGE_STEPS {
                             let alpha = mesh_alpha(m, i as f32 / move_kit::AGE_STEPS as f32);
-                            keys.extend(move_kit::key_of(picture, 0, true, rgb, alpha));
+                            keys.extend(move_kit::key_of(picture, 0, m.additive(), rgb, alpha));
                         }
                     }
                     Piece::Emitter(e) => {
@@ -228,20 +314,30 @@ pub(super) fn body(
         if director.player.body != [Vec3::ZERO; 4] {
             director.player.body = [Vec3::ZERO; 4];
         }
+        if director.player.answer != [firered_native_prototype::move_tasks::Pose::REST; 4] {
+            director.player.answer = [firered_native_prototype::move_tasks::Pose::REST; 4];
+        }
         return;
     };
     let layout = battle_stage::Layout::of(&screen);
     let heights = heights_now(&roots, &catalog, &mut last);
     let target_side = if look.at_self { look.side } else { look.target };
     let u = (look.t / look.row_length.max(0.01)).clamp(0., 1.);
-    let (mine, theirs) = body_offsets(&row, look.at_self, layout.battler(look.side), layout.battler(target_side), [heights[look.side], heights[target_side]], u);
+    let size = director.player.size.unwrap_or(1);
+    let (mine, theirs, pose) = body_offsets_sized(&row, look.at_self, layout.battler(look.side), layout.battler(target_side), [heights[look.side], heights[target_side]], u, size);
     let mut body = [Vec3::ZERO; 4];
+    let mut answer = [firered_native_prototype::move_tasks::Pose::REST; 4];
     body[look.side] += mine;
     if target_side != look.side {
         body[target_side] += theirs;
+        // The turn, the press and the lean of the answer (its offset is `theirs`, already in `body`).
+        answer[target_side] = firered_native_prototype::move_tasks::Pose { offset: [0.; 3], ..pose };
     }
     if director.player.body != body {
         director.player.body = body;
+    }
+    if director.player.answer != answer {
+        director.player.answer = answer;
     }
 }
 
@@ -263,20 +359,23 @@ fn lunge_k(u: f32, h: f32, fast: bool) -> f32 {
 fn step_k(u: f32, h: f32) -> f32 {
     if u < h { (u / h.max(0.01)).clamp(0., 1.).powi(2) } else { (1. - (u - h) / (1. - h).max(0.05)).clamp(0., 1.) }
 }
-/// The target's push: nothing before the hit, a quick shove at it, settling back.
-fn push_k(u: f32, h: f32) -> f32 {
-    let x = (u - h) / 0.25;
-    if (0. ..1.).contains(&x) { (1. - x).powi(2) * (x * 8.).min(1.) } else { 0. }
+/// Where each side's Pokemon is away from its spot at `u` (the user, then the target), by the row's body word and its answer (MO-8): a hit of the
+/// middle size (MO-17).
+pub(super) fn body_offsets(row: &move_looks::Row, at_self: bool, user: Vec3, target: Vec3, heights: [f32; 2], u: f32) -> (Vec3, Vec3) {
+    let (mine, theirs, _) = body_offsets_sized(row, at_self, user, target, heights, u, 1);
+    (mine, theirs)
 }
 
-/// Where each side's Pokemon is away from its spot at `u` (the user, then the target), by the row's body word.
-pub(super) fn body_offsets(row: &move_looks::Row, at_self: bool, user: Vec3, target: Vec3, heights: [f32; 2], u: f32) -> (Vec3, Vec3) {
+/// The same with the size of the hit (MO-17: 0 under a quarter of the target's HP lost, 1 under a half, 2 more) and the target's whole pose:
+/// its offset (the second value) and the turn, press and lean the answer adds.
+pub(super) fn body_offsets_sized(row: &move_looks::Row, at_self: bool, user: Vec3, target: Vec3, heights: [f32; 2], u: f32, size: u8) -> (Vec3, Vec3, firered_native_prototype::move_tasks::Pose) {
+    use firered_native_prototype::{answers, move_tasks::Pose};
     let way = Vec3::new(target.x - user.x, 0., target.z - user.z);
     let gap = way.length();
     let dir = if gap > 0.01 { way / gap } else { Vec3::ZERO };
     let h = row.hit as f32 / row.length as f32;
     if at_self {
-        return (Vec3::ZERO, Vec3::ZERO);
+        return (Vec3::ZERO, Vec3::ZERO, Pose::REST);
     }
     let mine = match row.body.as_str() {
         // Striking distance by both models' sizes, a hand's breadth between them.
@@ -284,9 +383,17 @@ pub(super) fn body_offsets(row: &move_looks::Row, at_self: bool, user: Vec3, tar
         "step" => dir * ((0.25 * heights[0]).clamp(0.1, 0.5) * step_k(u, h)),
         _ => Vec3::ZERO,
     };
-    // The push is a field of the row (a part of the target's height; none for a move that does no damage).
-    let theirs = if row.push > 0. { dir * ((row.push * heights[1]).clamp(0.08, 0.5) * push_k(u, h)) } else { Vec3::ZERO };
-    (mine, theirs)
+    // The answer is a field of the row (a move that does no damage has none: its push is 0).
+    if row.push <= 0. {
+        return (mine, Vec3::ZERO, Pose::REST);
+    }
+    let answer = answers::Answer::named(&row.reaction);
+    let reach = (row.push * heights[1]).clamp(0.08, 0.5);
+    let pose = match answers::progress(answer, u, h) {
+        Some(x) => answers::pose(answer, size, [dir.x, dir.y, dir.z], heights[1], reach, x),
+        None => Pose::REST,
+    };
+    (mine, Vec3::from(pose.offset), pose)
 }
 
 /// Makes every piece of a row as an entity (hidden, wearing the clear material, until it is drawn): a mesh part and its copies,
@@ -533,7 +640,9 @@ pub(super) fn draw(
                 if u < s || u > e || e - s < 0.02 {
                     None
                 } else {
-                    draw_mesh(part, lp, (u - s) / (e - s), &row, &at, (user.feet, height_of(part.on)), &floor, tint, facing, (&kit, &mut mats, &mut assets))
+                    // MO-17: what lands on the target at the hit is as big as the damage it did (the middle size is unchanged).
+                    let burst = if part.on == Side::Target && part.from == Place::End && part.to == Place::End { firered_native_prototype::answers::burst_k(director.player.size.unwrap_or(1)) } else { 1. };
+                    draw_mesh(part, lp, (u - s) / (e - s), &row, &at, (user.feet, height_of(part.on) * burst), &floor, tint, facing, (&kit, &mut mats, &mut assets))
                 }
             }
         };
@@ -646,10 +755,9 @@ fn draw_mesh(
     let r = wanted.max(least).min(1.8f32.max(least));
     // Colour and opacity.
     let alpha = mesh_alpha(part, move_kit::age_step(w));
-    let k = part.white.clamp(0., 1.);
-    let rgb = [tint[0] + (1. - tint[0]) * k, tint[1] + (1. - tint[1]) * k, tint[2] + (1. - tint[2]) * k];
+    let rgb = part.colour(tint);
     let picture = (part.shape == Shape::Glow).then_some("soft");
-    let material = mats.get(assets, kit, picture, 0, true, rgb, alpha)?;
+    let material = mats.get(assets, kit, picture, 0, part.additive(), rgb, alpha)?;
     // Where: along the mover's path, round a circle for copies, rising.
     let mut p = move_kit::path_point(part.path, part.bend, from, to, w);
     if part.spread > 0. && part.count > 1 {
@@ -689,6 +797,84 @@ fn draw_mesh(
         }
     };
     Some((transform, material))
+}
+
+/// One mark on the ground (MO-21, BS-7): one flat piece, born at `born` (the clock's seconds), gone by the fade. At most six are alive (MO-30).
+#[derive(Component)]
+pub(super) struct LookMark {
+    part: Part,
+    born: f32,
+    at: Vec3,
+    tint: [f32; 3],
+}
+
+/// The marks a hit leaves (the director's `mark`, once for each): a scorch, a puddle, frost, a crack, cut grass, dust. They are the one thing
+/// of a look that outlasts it, fade within eight seconds, change nothing a player can walk on, and go with the battle.
+pub(super) fn marks(
+    mut c: Commands,
+    time: Res<Time>,
+    screen: Res<battle_screen::Screen>,
+    director: Res<battle_director::Director>,
+    (kit, mut mats, mut assets): (Res<Kit>, ResMut<Materials>, ResMut<Assets<StandardMaterial>>),
+    mut live: Query<(Entity, &LookMark, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility)>,
+    mut seen: Local<u32>,
+) {
+    use firered_native_prototype::big_moments;
+    let now = time.elapsed_secs();
+    if !screen.active {
+        for (e, ..) in &live {
+            c.entity(e).despawn();
+        }
+        *seen = director.player.mark.as_ref().map_or(*seen, |m| m.serial);
+        return;
+    }
+    if let Some(ev) = director.player.mark.as_ref().filter(|m| m.serial != *seen) {
+        *seen = ev.serial;
+        let layout = battle_stage::Layout::of(&screen);
+        let at = layout.battler(ev.side.min(layout.count() - 1));
+        let tint = move_looks::type_ramp(if ev.kind.is_empty() { "NORMAL" } else { ev.kind.as_str() })[1];
+        // MO-30: at most six alive; the oldest go first.
+        let mut alive: Vec<(f32, Entity)> = live.iter().map(|(e, m, ..)| (m.born, e)).collect();
+        alive.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let room = big_moments::most_marks().saturating_sub(ev.marks.len());
+        while alive.len() > room {
+            let (_, e) = alive.remove(0);
+            c.entity(e).despawn();
+        }
+        for (name, scale) in &ev.marks {
+            let Some(part) = big_moments::mark_part(name, *scale) else { continue };
+            c.spawn((
+                LookMark { part, born: now, at, tint },
+                Mesh3d(kit.ring.clone()),
+                MeshMaterial3d(mats.clear.clone()),
+                Transform::default(),
+                GlobalTransform::default(),
+                Visibility::Hidden,
+                bevy::light::NotShadowCaster,
+                bevy::light::NotShadowReceiver,
+            ));
+        }
+        // (They are drawn from the next frame on.)
+        return;
+    }
+    for (e, mark, mut tr, mut handle, mut vis) in &mut live {
+        let w = (now - mark.born) / big_moments::fade_secs();
+        if !(0. ..=1.).contains(&w) {
+            c.entity(e).despawn();
+            continue;
+        }
+        let w = move_kit::age_step(w);
+        let grow = mark.part.grow[0] + (mark.part.grow[1] - mark.part.grow[0]) * w;
+        let material = mats.get(&mut assets, &kit, None, 0, mark.part.additive(), mark.part.colour(mark.tint), mesh_alpha(&mark.part, w));
+        match material {
+            Some(m) => {
+                *handle = MeshMaterial3d(m);
+                *vis = Visibility::Inherited;
+            }
+            None => *vis = Visibility::Hidden,
+        }
+        *tr = Transform::from_translation(mark.at + Vec3::Y * 0.04).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)).with_scale(Vec3::splat(mark.part.r * 0.8 * grow));
+    }
 }
 
 #[cfg(test)]
@@ -776,35 +962,86 @@ mod spawn_tests {
         let all: usize = row.parts.iter().map(|p| match p { Piece::Mesh(m) => m.count.max(1) as usize, Piece::Emitter(e) => e.count as usize }).sum();
         let dense_quads: usize = row.parts.iter().map(|p| match p { Piece::Emitter(e) if e.dense => e.count as usize, _ => 0 }).sum();
         assert!(dense_quads > 0, "EMBER has dense emitters");
+        // The row's own dense emitters' times (generated, so read here and not written down): who is alive at a moment of the look.
+        let mut dense_times: Vec<(f32, f32)> = row.parts.iter().filter_map(|p| if let Piece::Emitter(e) = p { Some(e).filter(|e| e.dense) } else { None }).map(|e| (e.t0, e.t1)).collect();
+        dense_times.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let n = dense_times.len();
+        let alive = |u: f32| dense_times.iter().filter(|(a, b)| u >= *a && u <= *b).count();
+        let early = (dense_times[0].0 + dense_times[0].1) * 0.5;
+        let late = dense_times[n - 1].0 + 0.01;
+        assert!(alive(early) >= 1 && alive(late) >= 1);
         // Off: the kit draws every emitter, the library none.
-        world.resource_mut::<battle_director::Director>().player.look = Some(look(1, 0.2));
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(1, early));
         schedule.run(&mut world);
         schedule.run(&mut world);
         assert_eq!((quads(&mut world), anchors(&mut world)), (all, 0));
         world.resource_mut::<battle_director::Director>().player.look = None;
         schedule.run(&mut world);
-        // On: the dense emitters have no quads, and the first one (its time is 0.08 to 0.66) is alive at 0.2.
+        // On: the dense emitters have no quads, and the ones whose time has come are alive.
         world.insert_resource(dense::DenseSettings { enabled: true, usable: true });
-        world.resource_mut::<battle_director::Director>().player.look = Some(look(2, 0.2));
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(2, early));
         schedule.run(&mut world);
         schedule.run(&mut world);
-        assert_eq!((quads(&mut world), anchors(&mut world)), (all - dense_quads, 1));
-        world.resource_mut::<battle_director::Director>().player.look = Some(look(2, 0.5));
+        assert_eq!((quads(&mut world), anchors(&mut world)), (all - dense_quads, alive(early)));
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(2, late));
         schedule.run(&mut world);
-        assert_eq!(anchors(&mut world), 2, "the second one's time (0.4 to 0.85) has come, the first is still alive");
-        // Their time is over: both let go of the look and finish by themselves.
-        world.resource_mut::<battle_director::Director>().player.look = Some(look(2, 0.9));
+        assert_eq!(anchors(&mut world), alive(late), "the last one's time has come, the ones whose time is over are gone");
+        // Their time is over (every emitter's is before the look's end): all let go of the look and finish by themselves.
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(2, 0.99));
         schedule.run(&mut world);
         schedule.run(&mut world);
-        assert_eq!((anchors(&mut world), finishing(&mut world)), (0, 2));
+        assert_eq!((anchors(&mut world), finishing(&mut world)), (0, n));
         // A look cut with its screen gone takes a live emitter at once, none is left finishing.
-        world.resource_mut::<battle_director::Director>().player.look = Some(look(3, 0.2));
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(3, early));
         schedule.run(&mut world);
         schedule.run(&mut world);
-        assert_eq!(anchors(&mut world), 1);
+        assert_eq!(anchors(&mut world), alive(early));
         world.resource_mut::<battle_screen::Screen>().active = false;
         schedule.run(&mut world);
-        assert_eq!((quads(&mut world), anchors(&mut world), world.query::<&dense::DenseEmitter>().iter(&world).count()), (0, 0, 2));
+        assert_eq!((quads(&mut world), anchors(&mut world), world.query::<&dense::DenseEmitter>().iter(&world).count()), (0, 0, n));
+    }
+
+    /// 0.26.0 O2, ONE test through the real path: the rows the game plays (the compiled move-looks.json, by `row_for`, as the director asks) are
+    /// FireRed's 354 moves dressed by their step of strength with a signature no other move has (MO-4); DARK and GHOST draw every mesh part with
+    /// the dark blend and no other type does; and the mesh drawer makes an alpha-blend material for a dark part and an additive one for the rest.
+    #[test]
+    fn the_rows_the_game_plays_are_dressed_by_step_and_type_and_the_dark_types_take_light_away() {
+        let looks = move_looks::looks();
+        let table = firered_native_prototype::battle::modern_table();
+        let (mut meshes, mut images, mut assets) = (Assets::<Mesh>::default(), Assets::<Image>::default(), Assets::<StandardMaterial>::default());
+        let kit = Kit::new(&mut meshes, &mut images);
+        let mut mats = Materials::new(&mut assets);
+        let mut signatures = std::collections::HashSet::new();
+        let mut steps = [0usize; 6];
+        // O3: all 536 moves, FireRed's 354 and the 182 added ones, are dressed and told apart.
+        for id in table["moves"].as_object().unwrap().keys().chain(table["added_moves"].as_object().unwrap().keys()) {
+            let row = looks.row_for(id, false).unwrap();
+            assert!((1..=5).contains(&row.step), "{id}: step {}", row.step);
+            steps[usize::from(row.step)] += 1;
+            assert!(!row.signature.is_empty() && signatures.insert(row.signature.clone()), "{id}: two moves share a signature");
+            assert!(row.parts.len() <= 16, "{id}: more than 16 parts");
+            let dark = matches!(row.kind.as_str(), "DARK" | "GHOST");
+            for piece in &row.parts {
+                if let Piece::Mesh(m) = piece {
+                    assert_eq!(m.additive(), !dark, "{id}: a {} part in a {} look", m.blend, row.kind);
+                }
+            }
+            if row.step == 5 {
+                assert!(row.parts.iter().any(|p| matches!(p, Piece::Mesh(m) if m.shape == Shape::Ring && m.plane == Plane::Ground)), "{id}: step 5 has its own shock ring");
+            }
+        }
+        assert_eq!(signatures.len(), 536);
+        assert!(steps[1..].iter().all(|n| *n > 0), "every step has moves: {steps:?}");
+        // The real drawer: a GHOST move's first mesh part is an alpha-blend material, a NORMAL move's an additive one.
+        let at = |p: Place| if p == Place::Start { Vec3::ZERO } else { Vec3::X };
+        for (id, mode) in [("MOVE_SHADOW_BALL", AlphaMode::Blend), ("MOVE_TACKLE", AlphaMode::Add)] {
+            let row = looks.row_for(id, false).unwrap();
+            let ramp = move_looks::type_ramp(&row.kind);
+            let part = row.parts.iter().find_map(|p| if let Piece::Mesh(m) = p { Some(m) } else { None }).unwrap();
+            let lp = LookPart { piece: 0, copy: 0 };
+            let (_, handle) = draw_mesh(part, &lp, 0.5, &row, &at, (Vec3::ZERO, 1.), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets)).unwrap();
+            assert_eq!(assets.get(&handle).unwrap().alpha_mode, mode, "{id}");
+        }
     }
 
     /// After a battle's start made the warm-up's set, no move's look (its own turn or its charge turn) makes a material at any

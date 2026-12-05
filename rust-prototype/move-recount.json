@@ -1,0 +1,128 @@
+{
+ "format": 1,
+ "about": "Made by tools/move_recount.py; never edited by hand. 1a counts today's move-looks.json over the 354 FireRed moves; 1b counts FireRed's own scripts, beside the numbers the design page gave (MOVES-animation-overhaul.md section 1b).",
+ "1a": {
+  "moves": 354,
+  "drawn_looks": 354,
+  "moves_sharing_a_look": 0,
+  "largest_shared_group": 1,
+  "recipes_used": 26,
+  "recipe_sizes": {
+   "strike": 69,
+   "cloud": 48,
+   "projectile": 35,
+   "aura": 32,
+   "kick": 18,
+   "wave": 16,
+   "sound": 13,
+   "punch": 12,
+   "stat_down": 10,
+   "burst": 10,
+   "heal": 10,
+   "stat_up": 9,
+   "stream": 9,
+   "beam": 9,
+   "slice": 7,
+   "bind": 7,
+   "weather": 7,
+   "screen": 5,
+   "drain": 5,
+   "bite": 4,
+   "bolt": 4,
+   "rise": 4,
+   "protect": 4,
+   "fall": 3,
+   "blast": 3,
+   "hazard": 1
+  },
+  "parts_per_row_median": 4.0,
+  "parts_per_row_most": 11,
+  "rows_of_three_parts_or_fewer": 0,
+  "sizes": {
+   "small": 230,
+   "medium": 84,
+   "large": 40
+  }
+ },
+ "1a_before_o2": {
+  "moves": 354,
+  "drawn_looks": 193,
+  "moves_sharing_a_look": 213,
+  "largest_shared_group": 24,
+  "recipes_used": 26,
+  "recipe_sizes": {
+   "strike": 69,
+   "cloud": 48,
+   "projectile": 35,
+   "aura": 32,
+   "kick": 18,
+   "wave": 16,
+   "sound": 13,
+   "punch": 12,
+   "stat_down": 10,
+   "burst": 10,
+   "heal": 10,
+   "beam": 9,
+   "stat_up": 9,
+   "stream": 9,
+   "slice": 7,
+   "bind": 7,
+   "weather": 7,
+   "drain": 5,
+   "screen": 5,
+   "bite": 4,
+   "rise": 4,
+   "protect": 4,
+   "bolt": 4,
+   "blast": 3,
+   "fall": 3,
+   "hazard": 1
+  },
+  "parts_per_row_median": 4.0,
+  "parts_per_row_most": 6,
+  "rows_of_three_parts_or_fewer": 155,
+  "sizes": {
+   "small": 230,
+   "medium": 84,
+   "large": 40
+  }
+ },
+ "1b": {
+  "moves": {
+   "recount": 354,
+   "design_page": 354
+  },
+  "templates": {
+   "recount": 322,
+   "design_page": 321
+  },
+  "templates_used_by_one_move": {
+   "recount": 242,
+   "design_page": 245
+  },
+  "visual_tasks": {
+   "recount": 181,
+   "design_page": 180
+  },
+  "sprites_median": {
+   "recount": 4,
+   "design_page": 5
+  },
+  "moves_with_no_sprites": {
+   "recount": 40,
+   "design_page": 42
+  },
+  "moves_with_12_or_more": {
+   "recount": 83,
+   "design_page": 90
+  },
+  "sprites_most": {
+   "recount": 60,
+   "design_page": 62
+  },
+  "moves_that_change_the_backdrop": {
+   "recount": 52,
+   "design_page": 49
+  }
+ }
+}

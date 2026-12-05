@@ -8,7 +8,7 @@
 //!
 //! `--battle-looks-pictures MOVE_A,MOVE_B` instead takes six stills of each move's look (400 px a tile once strung) at set
 //! moments of it, with the game's time slowed: `--battle-looks-foe ONIX` (the foe's kind, default CATERPIE) and
-//! `--battle-looks-user 0|1` (which side uses the move). Pictures: looks-<move>-<n>.png next to the exe.
+//! `--battle-looks-user 0|1` (which side uses the move), `--battle-looks-scenes full|plain|off` (BATTLE SCENES). Pictures: looks-<move>-<n>.png next to the exe.
 use super::{Simulation, battle_director, battle_screen, battle_stage, field_screen, models, move_look, move_screen, persistence};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -326,14 +326,31 @@ pub(super) fn drive(
                 return;
             }
             {
-                session.state.rules = Some(firered_native_prototype::core::Rules::firered());
+                let mut rules = firered_native_prototype::core::Rules::firered();
+                // `--battle-looks-scenes full|plain|off`: the O2 strips (MO-26); without it the run is FireRed's own (PLAIN).
+                let args: Vec<String> = std::env::args().collect();
+                if let Some(v) = args.iter().position(|a| a == "--battle-looks-scenes").and_then(|i| args.get(i + 1)) {
+                    rules.battle_scenes = Some(match v.as_str() { "full" => 0, "off" => 2, _ => 1 });
+                }
+                session.state.rules = Some(rules);
                 session.follow_rules();
                 let persistence::Session { data, state, .. } = &mut *session;
                 if let Some(m) = state.party.first_mut() {
                     m.set_moves(data, data.initial_moves(m.species, m.level));
                 }
             }
-            s.place("route1", Cell(10, 6), None);
+            // `--battle-looks-at MAP:X:Y`: where the battle is fought (a place with no clear strip of ground gets the far stage).
+            let args: Vec<String> = std::env::args().collect();
+            let (at_map, at_cell) = args
+                .iter()
+                .position(|a| a == "--battle-looks-at")
+                .and_then(|i| args.get(i + 1))
+                .and_then(|v| {
+                    let mut p = v.split(':');
+                    Some((p.next()?.to_string(), Cell(p.next()?.parse().ok()?, p.next()?.parse().ok()?)))
+                })
+                .unwrap_or(("route1".to_string(), Cell(10, 6)));
+            s.place(&at_map, at_cell, None);
             if sm.shiny {
                 // The lead is a shiny one (its OT id equals its personality: the shiny value is 0).
                 let persistence::Session { data, state, .. } = &mut *session;
@@ -558,7 +575,8 @@ pub(super) fn drive(
                 return;
             }
             let (id, class, at_self) = sm.moves[sm.at].clone();
-            let side = sm.user.unwrap_or(sm.at % 2);
+            // A sheet shoots the player's own Pokemon using the move (the near one); the checks alternate the side.
+            let side = sm.user.unwrap_or(if sm.sheet { 0 } else { sm.at % 2 });
             // A status condition's own look (`STATUS_BRN`, `_PSN`, `_PRZ`, `_SLP`, `_FRZ`, `_CNF`): the engine's event, played on the side.
             if let Some(key) = id.strip_prefix("STATUS_") {
                 if !sm.injected {
@@ -675,6 +693,13 @@ pub(super) fn drive(
                     Kind::Multi => (0..3).map(|n| event(false, true, n)).collect(),
                     Kind::TwoTurn => vec![event(true, true, 0), event(false, true, 1)],
                 };
+                // A picture run shows the move's own words in the box (FireRed's "<name> used <MOVE>!"), not the real turn's last line.
+                let mut events = events;
+                if sm.pictures && matches!(kind, Kind::Plain) && !move_looks::is_stat_look(&id) && scene.is_none() {
+                    let user = battle.battle.mons.get(side).map_or_else(String::new, |m| if side == 1 { format!("Wild {}", m.name) } else { m.name.clone() });
+                    let words = id.trim_start_matches("MOVE_").replace('_', " ");
+                    events.insert(0, ShowEvent::Line { text: format!("{user} used {words}!"), id: None });
+                }
                 if kind == Kind::Plain {
                     *sm.recipes.entry(row.recipe.clone()).or_default() += 1;
                 }
@@ -739,7 +764,8 @@ pub(super) fn drive(
                 sm.parts_max = sm.parts_max.max(parts.iter().count() + usize::from(director.player.screen_fx.stripe.as_ref().is_some_and(|s| s.alpha > 0.)));
                 if sm.pictures {
                     // Both models in frame: the pictures are all taken from the main view.
-                    force_main = true;
+                    // `--battle-looks-own-view`: the stills keep the camera the director gives the look (the attacker's side), not the wide shot.
+                    force_main = !std::env::args().any(|a| a == "--battle-looks-own-view");
                     let u = (l.t / l.length).clamp(0., 1.);
                     let hit = l.hit_secs / l.length;
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
@@ -749,7 +775,7 @@ pub(super) fn drive(
                         sm.shots.push(name);
                         sm.times_done += 1;
                     }
-                    let plan: &[f32] = if !sm.times.is_empty() { &[] } else if scene.is_some() { &SCENE_STILLS } else if sm.late { &[-1.0] } else if sm.sheet || sm.when == "hit" { &[0.0] } else { &STILLS };
+                    let plan: &[f32] = if !sm.times.is_empty() { &[] } else if scene.is_some() { &SCENE_STILLS } else if sm.late { &[-1.0] } else if sm.sheet { &[0.0, 0.7] } else if sm.when == "hit" { &[0.0] } else { &STILLS };
                     // `--battle-looks-when`: the one still is taken when the asked screen task shows (or, if it never does, near the end).
                     let fx = &director.player.screen_fx;
                     let shaking = fx.camera != [0.; 3] || fx.ground != [0.; 3] || director.player.mon_pose.iter().any(|p| p.offset.iter().any(|v| v.abs() > 0.05));
