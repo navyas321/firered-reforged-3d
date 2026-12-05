@@ -70,64 +70,6 @@ pub fn master() -> Master {
     serde_json::from_str(include_str!("../master-trainers.json")).expect("master-trainers.json")
 }
 
-/// The trainer number of kind `n` (1000 + n): FireRed's own end at 743.
-pub const TRAINER_BASE: u16 = 1000;
-/// The battle mode of the duel (past FireRed's 0-6 and the 10-series the field uses).
-pub const DUEL_MODE: u8 = 20;
-/// The lowest level of the show-me Pokemon (MT-5).
-pub const SHOW_ME_LEVEL: u8 = 70;
-/// How many titles make the GRAND MASTER: the 145 battlers and the 8 show-me trainers.
-pub const ALL: usize = 153;
-/// `Book::shown` when the GRAND MASTER is the title on the card.
-pub const GRAND: u16 = 0xFFFF;
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct Battler {
-    pub kind: u16,
-    pub species: String,
-    pub class: String,
-    pub pic: String,
-    pub level: u8,
-    pub moves: Vec<String>,
-    pub place: String,
-    pub map: String,
-    #[serde(default)]
-    pub pending: bool,
-    #[serde(default)]
-    pub at: Option<[i32; 2]>,
-    #[serde(default)]
-    pub facing: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct ShowMe {
-    pub kind: u16,
-    pub species: String,
-    #[serde(default)]
-    pub class: String,
-    #[serde(default)]
-    pub pic: String,
-    pub place: String,
-    pub map: String,
-    #[serde(default)]
-    pub pending: bool,
-    #[serde(default)]
-    pub at: Option<[i32; 2]>,
-    #[serde(default)]
-    pub facing: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct Master {
-    pub battlers: Vec<Battler>,
-    pub show_me: Vec<ShowMe>,
-}
-
-/// The shipped numbers.
-pub fn master() -> Master {
-    serde_json::from_str(include_str!("../master-trainers.json")).expect("master-trainers.json")
-}
-
 /// The trainer number of kind `kind`.
 pub fn trainer_number(kind: u16) -> u16 {
     TRAINER_BASE + kind
