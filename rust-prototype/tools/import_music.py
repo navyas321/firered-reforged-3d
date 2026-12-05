@@ -81,6 +81,9 @@ MAP_SONGS+=[282]
 # Recipe 10: the songs of Silph Co. (MUS_SILPH, 307) and Cinnabar Island with its Lab (MUS_CINNABAR, 279), the maps of stretches 6 and 7
 # (music.rs MAP_SONGS names them).
 MAP_SONGS+=[279,307]
+# Recipe 11: MUS_VICTORY_ROAD (295: Route 23, the Indigo Plateau, Lance's and the Champion's rooms) and MUS_SLOW_PALLET (345: the Hall of Fame),
+# the songs of stretch 8's maps (music.rs MAP_SONGS names them).
+MAP_SONGS+=[295,345]
 # Recipe 8's scene songs include jingles shorter than a map's loop (MUS_JIGGLYPUFF is a few seconds): any length over a
 # second is believable for them; 10 s stopped Setup's music on the player's own file (0.11.0). script_songs.py reads the
 # MAP_SONGS lines above as written, so they stay plain lists.
