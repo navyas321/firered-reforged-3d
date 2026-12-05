@@ -24,7 +24,7 @@ pub(super) const BEATS: &[Beat] = &[
             let trainers = w.field.stands_on("cerulean_gym", &w.session.state);
             trainers.len() == 2 && trainers.iter().all(|t| w.session.state.events.flag_get(0x500 + t.trainer))
         },
-        acts: &[Act::Spar],
+        acts: &[Act::Spar("cerulean_gym")],
     },
     Beat {
         name: "MISTY's CASCADEBADGE",
