@@ -11,12 +11,14 @@ without it, prints both lists and checks the design's own count of what FireRed 
 usage: python -I tools/reach_report.py [--write]   (needs data/encounters.json and reference/pokefirered)
 """
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-REF = ROOT / 'reference' / 'pokefirered'
+REF = Path(os.environ.get('FIRERED_REF') or ROOT / 'reference' / 'pokefirered')
+ENCOUNTERS = Path(os.environ.get('REACH_ENCOUNTERS') or ROOT / 'data/encounters.json')
 TRADE = ('EVO_TRADE', 'EVO_TRADE_ITEM')
 NEVER_HERE = ('EVO_FRIENDSHIP_DAY', 'EVO_FRIENDSHIP_NIGHT', 'EVO_BEAUTY')
 # The three starters of OAK's lab (VAR_STARTER_MON picks one) and the roamers the SAPPHIRE's scene starts (InitRoamer picks one by the starter).
@@ -55,14 +57,35 @@ def egg_groups():
     return out
 
 
-def wild(data):
+def wild(data, view):
+    """Every kind of a wild table; under Modern the ALTERING CAVE holds each of its nine tables in turn (PX-9), FireRed's holds the first."""
     seen = set()
-    for table in data['encounters'].values():
-        for kind in ('land', 'water', 'rock_smash', 'fishing'):
-            group = table.get(kind)
-            for slot in (group or {}).get('slots', []):
-                seen.add('SPECIES_' + slot['species'].upper().replace(' ', '_').replace('.', '').replace("'", ''))
+    for top in data['encounters'].values():
+        tables = [top] + (top.get('variants', {}).get('tables', []) if view == 'modern' else [])
+        for table in tables:
+            for kind in ('land', 'water', 'rock_smash', 'fishing'):
+                group = table.get(kind)
+                for slot in (group or {}).get('slots', []):
+                    seen.add('SPECIES_' + slot['species'].upper().replace(' ', '_').replace('.', '').replace("'", ''))
     return seen
+
+
+def event_battles():
+    """The kinds FireRed's own scripts meet in an event battle (seteventmon: LUGIA, HO-OH, DEOXYS); only the event tickets reach them, so only Modern does."""
+    out = set()
+    for script in (REF / 'data').rglob('*.inc'):
+        out |= set(re.findall(r'^\s*seteventmon\s+(SPECIES_\w+)', script.read_text(encoding='utf-8', errors='replace'), re.M))
+    return out
+
+
+def modern_places():
+    """The kinds Modern puts on the map: the Johto and Hoenn visitors of src/visitors.rs and the roaming pair of the later games."""
+    text = (ROOT / 'src' / 'visitors.rs').read_text(encoding='utf-8')
+    out = {'SPECIES_LATIAS', 'SPECIES_LATIOS'}
+    for table in ('HOENN', 'JOHTO'):
+        block = text.split('pub const %s: &[Place] = &[' % table, 1)[1].split('\n];', 1)[0]
+        out |= {'SPECIES_' + name for name in re.findall(r'\b(?:k|rare)\("([A-Z0-9_]+)"\)', block)}
+    return out
 
 
 def trades():
@@ -70,12 +93,12 @@ def trades():
 
 
 def own_gifts():
-    """The species the game's own scripts give by `givemon` (own-scenes.json): the three gift starters and the Alolan trades' kinds are FireRed's own."""
+    """The species the game's own scripts give by `givemon` or meet by `seteventmon` (own-scenes.json): the starters, the fossils, the legends."""
     file = json.loads((ROOT / 'own-scenes.json').read_text(encoding='utf-8'))
     out = set()
     for script in file['scripts']:
         for line in script['commands']:
-            m = re.match(r'givemon (SPECIES_\w+)', line)
+            m = re.match(r'(?:givemon|seteventmon) (SPECIES_\w+)', line)
             if m:
                 out.add(m[1])
     return out
@@ -84,9 +107,11 @@ def own_gifts():
 def reach(view, data, all_kinds, evo, eggs):
     if 'script_gives' not in data:
         raise SystemExit('data/encounters.json is from an older import (no script_gives): run python tools/import_encounters.py')
-    got = set(wild(data)) | set(data['script_gives']) | trades() | set(STARTERS) | set(ROAMERS)
+    # A kind only an event battle gives (LUGIA, HO-OH, DEOXYS) is Modern's: FireRed's cartridge has no way to the event tickets.
+    gives = {k for k, how in data['script_gives'].items() if view == 'modern' or set(how) != {'seteventmon'}} - (set() if view == 'modern' else event_battles())
+    got = set(wild(data, view)) | gives | trades() | set(STARTERS) | set(ROAMERS)
     if view == 'modern':
-        got |= own_gifts()
+        got |= own_gifts() | event_battles() | modern_places()
     got &= set(all_kinds)
     root_of = {}
     for sid, rows in evo.items():
@@ -122,7 +147,7 @@ def reach(view, data, all_kinds, evo, eggs):
 
 
 def main():
-    data = json.loads((ROOT / 'data/encounters.json').read_text(encoding='utf-8'))
+    data = json.loads(ENCOUNTERS.read_text(encoding='utf-8'))
     all_kinds, evo, eggs = kinds(), evolutions(), egg_groups()
     out = {}
     for view in ('firered', 'modern'):
@@ -132,7 +157,7 @@ def main():
         print(f'{view}: {len(got)} reachable, {len(names)} not')
         print('  ' + ' '.join(n[8:] for n in names))
     result = {
-        '_about': 'PX-16: the kinds (by internal species number) no source of the decomposition and of this game gives, per view (tools/reach_report.py). The Rust test src/reach.rs computes the same from the game\'s own data and compares: FireRed\'s list must be equal, Modern\'s may only be inside its list. A release that lands a source deletes the kinds it reaches from `modern`. Counted per some playthrough: the 13 kinds of a choice made once (design section 1) (two starter lines, the other fossil, the other Hitmon, two of the three roamers) are reachable here and unreachable per save; the doc has no 204, its rows sum to 217.',
+        '_about': 'PX-16: the kinds (by internal species number) no source of the decomposition and of this game gives, per view (tools/reach_report.py). The Rust test src/reach.rs computes the same from the game\'s own data and compares: FireRed\'s list must be equal, Modern\'s may only be inside its list. A release that lands a source deletes the kinds it reaches from `modern`. Counted per some playthrough: the 13 kinds of a choice made once (design section 1) (two starter lines, the other fossil, the other Hitmon, two of the three roamers) are reachable here and unreachable per save; the doc has no 204, its rows sum to 217. Modern counts the Johto and Hoenn visitors (src/visitors.rs), the ALTERING CAVE\'s nine tables, the later games\' legends and LATIAS and LATIOS. On the line that holds 0.23.0 and 0.24.0 the 27 kinds left wait for: the Johto starters from OAK and the clock\'s ESPEON and UMBREON (0.21.0, line-0210), the LeafGreen half of every wild table (PX-1: BELLSPROUT, SANDSHREW, VULPIX, STARYU, SLOWPOKE and MAGMAR with their lines), PINSIR at the Game Corner (PX-4) and the PRISM SCALE for MILOTIC (PX-3).',
         'firered': out['firered'], 'modern': out['modern'],
     }
     if '--write' in sys.argv:

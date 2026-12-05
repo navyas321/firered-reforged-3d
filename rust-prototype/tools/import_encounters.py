@@ -87,14 +87,15 @@ for map_key, entries in by_map.items():
     encounters[map_key] = entry
 
 # The kinds FireRed's scripts hand out or fight outside the wild tables (PX-16's reach test reads them): a gift (givemon, giveegg), a fixed
-# battle (setwildbattle) and the kind a revived fossil is (setvar VAR_TEMP_1 before its givemon). Read from every script of the decomp.
+# battle (setwildbattle), an event battle (seteventmon: LUGIA, HO-OH and DEOXYS, which FireRed's own cartridge reaches only by the event tickets) and the
+# kind a revived fossil is (setvar VAR_TEMP_1 before its givemon). Read from every script of the decomp.
 script_gives = {}
 for script in sorted((REF / 'data').rglob('*.inc')):
     for line in script.read_text(encoding='utf-8', errors='replace').splitlines():
         # LeafGreen's prize (the Game Corner's PINSIR) is in the script beside FireRed's; a FireRed build never offers it.
         if script.parent.name == 'CeladonCity_GameCorner_PrizeRoom' and 'SPECIES_PINSIR' in line:
             continue
-        m = re.match(r'^\s*(givemon|giveegg|setwildbattle)\s+(SPECIES_\w+)', line) or re.match(r'^\s*setvar VAR_TEMP_1,\s+(SPECIES_\w+)', line)
+        m = re.match(r'^\s*(givemon|giveegg|setwildbattle|seteventmon)\s+(SPECIES_\w+)', line) or re.match(r'^\s*setvar VAR_TEMP_1,\s+(SPECIES_\w+)', line)
         if m:
             how, species = (m[1], m[2]) if m.lastindex == 2 else ('fossil', m[1])
             script_gives.setdefault(species, set()).add(how)
