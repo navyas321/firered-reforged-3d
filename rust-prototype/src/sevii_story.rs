@@ -232,7 +232,8 @@ mod tests {
                         "GetLeadMonFriendship" => if state.party.first().is_some_and(|m| m.friendship == 255) { 6 } else { 1 },
                         _ => 0,
                     };
-                    if let Some(dest) = destination {
+                    // goto_if_questlog is a plain `special GetQuestLogState`: the answer goes to VAR_RESULT as the field writes it.
+                    if let Some(dest) = destination.or((name == "GetQuestLogState").then_some(0x800d)) {
                         state.events.var_set(dest, answer).unwrap();
                     }
                     t.specials.push(name);
@@ -253,7 +254,6 @@ mod tests {
     /// CELIO's machine: the Hoenn link with the champion save-warp flag and ONE InitRoamer, and CELIO's last two states. The flags, the
     /// scene variables and the passes are checked at each step.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: ADMIN_2 (544) still gives no trainer battle after ADMIN_1 (fought ends at 543); cause not found"]
     fn the_story_runs_from_the_tri_pass_to_the_hoenn_link() {
         let (field, core) = (Scripts::source(), Data::source());
         for rules in [Rules::firered(), Rules::modern()] {
