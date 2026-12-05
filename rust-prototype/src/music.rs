@@ -308,10 +308,10 @@ pub(super) fn update(
         }
     }
     // When the scene ends the map's song starts again from the top, whatever the scene left playing (BL-3263).
-    if music.evolving && evolution.run.is_none() {
+    if music.evolving && evolution.run.is_none() && evolution.hatch.is_none() {
         music.stop(&mut sound);
     }
-    music.evolving = evolution.run.is_some();
+    music.evolving = evolution.run.is_some() || evolution.hatch.is_some();
     // The evolution scene's own music: silence, then FireRed's evolution song (a missing file leaves the map's song as it is).
     if let Some(own) = evolution.theme().filter(|t| *t == NO_SONG || music.base.join("music").join(format!("{t}.wav")).exists()) {
         theme = own;

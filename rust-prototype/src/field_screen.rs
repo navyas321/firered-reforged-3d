@@ -2701,7 +2701,7 @@ pub(super) fn update(
         simulation.game.player_name = session.state.player_name().into();
     }
     // The team screen as a chooser and a trade's scene hold the script (it waits as `waitstate` does); an evolution after a battle does not.
-    if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) {
+    if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
     // Who waves for a rematch is who the save has a mark for (the people's own movement reads it).
@@ -3154,7 +3154,9 @@ pub(super) fn update(
                 }
             }
             // POISON IN THE FIELD (BL-3217): off, walking never hurts and nothing is shown or played.
-            if session.state.rules().poison_in_field() && !firered_native_prototype::encounter::forced_movement(behavior) {
+            let forced = firered_native_prototype::encounter::forced_movement(behavior);
+            let mut poison_script = false;
+            if session.state.rules().poison_in_field() && !forced {
                 let poison = match {
                     let Session { data, state, .. } = &mut *session;
                     state.field_poison_step(data, secret_base)
@@ -3169,6 +3171,7 @@ pub(super) fn update(
                 if poison.poisoned > 0 {
                     field.poison_fx = true;
                     sound.sounds.hook("field.poison");
+                    poison_script = true;
                 }
                 if !poison.fainted.is_empty() {
                     // Task_TryFieldPoisonWhiteOut: gText_PkmnFainted3 for each, in the team's order, then the whiteout.
@@ -3189,6 +3192,26 @@ pub(super) fn update(
                     }
                     simulation.game.dialogue = Some(("Poison".into(), pages, 0));
                     // EventScript_FieldPoison preempts Repel and encounter checks.
+                    return;
+                }
+            }
+            // TryStartStepCountScript (field_control_avatar.c 649-675): a step on a forced-movement tile, and a step that started the
+            // poison script, never reach ShouldEggHatch, whose first line (daycare.c 1187) counts the step for the Route 5 Day Care.
+            if !forced && !poison_script {
+                firered_native_prototype::day_care::walk_step(&mut session.state);
+                // Four Island's Day Care (breeding.rs; daycare.c ShouldEggHatch -> TryProduceOrHatchEgg): the egg roll and the egg cycles. An egg that
+                // hatches starts FireRed's script (field_control_avatar.c 664-675) in place of any encounter.
+                let hatching = {
+                    let Session { data, state, .. } = &mut *session;
+                    firered_native_prototype::breeding::walk_step(data, state)
+                };
+                if let Some(slot) = hatching {
+                    if let Err(e) = session.state.events.var_set(0x8004, slot as u16) {
+                        session.error = e;
+                        return;
+                    }
+                    simulation.game.pending_script = Some(("EventScript_EggHatch".into(), String::new()));
+                    simulation.game.script_locked = true;
                     return;
                 }
             }
@@ -4235,13 +4258,64 @@ pub(super) fn update(
                         // ChoosePartyMon (party_menu_specials.c:14, PARTY_ACTION_CHOOSE_AND_CLOSE) opens the party screen as a
                         // chooser and the script waits (`waitstate`): the team screen's Choose mode answers in VAR_0x8004
                         // (the slot, or SLOT_CANCEL: team_screen::answer_choice) when it closes, and the script goes on.
-                        "ChoosePartyMon" => {
+                        // ChooseSendDaycareMon (daycare.c 1555, ChooseMonForDaycare party_menu.c 6315) is the same chooser with the same line
+                        // (PARTY_MSG_CHOOSE_MON_2, gText_ChoosePokemon2 "Choose a POKéMON.") and the same answer in VAR_0x8004.
+                        "ChoosePartyMon" | "ChooseSendDaycareMon" => {
                             if session.state.party.is_empty() {
                                 session.state.events.var_set(0x8004, super::team_screen::CHOOSE_CANCEL)?;
                             } else {
                                 team.open_for_choice();
                                 return Ok(());
                             }
+                        }
+                        // TakePokemonFromRoute5Daycare (daycare.c 1588, day_care::take): the Pokemon left at Route 5 comes back, grown by the steps
+                        // walked since and taught what it passed; its kind is the answer and its nickname goes in the first string.
+                        "TakePokemonFromRoute5Daycare" => {
+                            let runnable = super::battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
+                            let Session { data, state, .. } = &mut *session;
+                            let species = firered_native_prototype::day_care::take(data, state, &|m| runnable.contains(&m))?;
+                            state.events.var_set(destination.unwrap_or(0x800d), species)?;
+                            let name = state.party.last().map(|m| mon_name(data, m)).unwrap_or_default();
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = name;
+                            }
+                        }
+                        // TakePokemonFromDaycare (daycare.c 546): the same for the Pokemon of Four Island's Day Care slot VAR_0x8004; the other
+                        // one moves up (breeding::take).
+                        "TakePokemonFromDaycare" => {
+                            let runnable = super::battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            let Session { data, state, .. } = &mut *session;
+                            let species = firered_native_prototype::breeding::take(data, state, slot, &|m| runnable.contains(&m))?;
+                            state.events.var_set(destination.unwrap_or(0x800d), species)?;
+                            let name = state.party.last().map(|m| mon_name(data, m)).unwrap_or_default();
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = name;
+                            }
+                        }
+                        // ShowDaycareLevelMenu (daycare.c 1531): the two Pokemon and the levels they would be, and EXIT; its answer is the row (0, 1) or
+                        // DAYCARE_EXITED_LEVEL_MENU (2, B too), in VAR_RESULT.
+                        "ShowDaycareLevelMenu" => {
+                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
+                            if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
+                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                            }
+                            field.choice = Some(firered_native_prototype::breeding::level_menu(&session.data, &session.state)?);
+                            field.choice_answer = None;
+                            field.waiting = Some(Host::Choice(Request::DaycareMenu));
+                            return Ok(());
+                        }
+                        // SelectMoveDeleterMove (party_menu_specials.c 44): the Pokemon VAR_0x8004's moves open to choose the one to forget
+                        // (PSS_MODE_FORGET_MOVE); VAR_0x8005 is the slot chosen, MAX_MON_MOVES when the player backs out. The script goes
+                        // on when the screen closes.
+                        "SelectMoveDeleterMove" => {
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            if session.state.party.get(slot).is_none() {
+                                return Err(format!("The Move Deleter has no Pokemon in slot {slot}"));
+                            }
+                            session.state.events.var_set(0x8005, firered_native_prototype::day_care::MAX_MON_MOVES)?;
+                            team.open_for_deleter(slot);
+                            return Ok(());
                         }
                         // The in-game trades (trade_scene.c; the script's VAR_0x8004 is the trade's number, VAR_0x8005 the party slot offered).
                         // IsMonOTIDNotPlayers (field_specials.c 1677): VAR_RESULT is whether the original trainer's NUMBER of the party Pokemon in
@@ -4278,7 +4352,7 @@ pub(super) fn update(
                             let slot = usize::from(session.state.events.var_get(0x8005)?);
                             let index = usize::from(session.state.events.var_get(0x8008)?);
                             let wanted = session.data.in_game_trades.get(index).map_or(0, |row| row.requested_form);
-                            let species = session.state.party.get(slot).filter(|m| m.form == wanted).map_or(0, |m| m.species);
+                            let species = session.state.party.get(slot).filter(|m| m.form == wanted && !m.is_egg).map_or(0, |m| m.species);
                             session.state.events.var_set(destination.unwrap_or(0x800d), species)?;
                         }
                         // CreateInGameTradePokemon (2522): the trade's Pokemon at the offered one's level (Pokemon::from_in_game_trade).
@@ -4310,6 +4384,12 @@ pub(super) fn update(
                                 trade: Some(super::evolution_screen::Trade { ot_name: row.ot_name.clone(), new_name: row.nickname.clone(), balls: [sent.poke_ball, ball_poke], into_form: mon.form }),
                             });
                             evolution.incoming = Some(mon);
+                            return Ok(());
+                        }
+                        // EggHatch (daycare.c): the egg in party slot VAR_0x8004 hatches (hatch_screen.rs); the script waits for the scene.
+                        "EggHatch" => {
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            super::hatch_screen::start(&mut evolution, &mut session, slot)?;
                             return Ok(());
                         }
                         // GetPartyMonSpecies (field_specials.c:524): the species of party slot 0x8004.
@@ -6393,7 +6473,7 @@ mod trainer_battle_tests {
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![ENDS_EARLY.to_string()]));
         assert!(field.blocked.contains("PalletTown_EventScript_Test"));
     }
-    /// Review row 9: a place reachable but not built (the Day Care man, a link attendant, the ferry) ends with the plain
+    /// Review row 9: a place reachable but not built (a link attendant, the ferry) ends with the plain
     /// "closed for now" line, never the story's line and never nothing.
     #[test]
     fn an_unbuilt_place_says_it_is_closed_for_now() {
@@ -6401,10 +6481,10 @@ mod trainer_battle_tests {
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mut field = Field::new(0);
-        field.script_label = "Route5_PokemonDayCare_EventScript_DaycareMan".into();
+        field.script_label = "VermilionCity_EventScript_CheckSeagallopPresent".into();
         field.before = Some(session.state.clone());
         game.script_locked = true;
-        end_early(&mut field, &session, &mut game, "Unported original special: IsThereMonInRoute5Daycare");
+        end_early(&mut field, &session, &mut game, "Unported original special: GetSeagallopNumber");
         assert!(!game.script_locked && !field.active());
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE.to_string()]));
     }
@@ -6746,11 +6826,13 @@ mod chooser_tests {
 
     /// What the player does at the chooser.
     #[derive(Clone, Copy)]
-    enum Pick {
+    pub(super) enum Pick {
         /// Down this many cards, then A.
         Slot(usize),
         /// B.
         Cancel,
+        /// The Move Deleter: down `slot` cards and A at the chooser, then at the move chooser down `move_at` moves and A (B when None).
+        Forget { slot: usize, move_at: Option<usize> },
     }
 
     /// A game standing on the map whose decomp name is `source` (a house, a town) with `team` (kind, level) and variables set.
@@ -6816,16 +6898,16 @@ mod chooser_tests {
     }
 
     /// What the player and the game did in one talk.
-    struct Talk {
+    pub(super) struct Talk {
         /// Every line the box and the trade's scene said, in order.
-        said: Vec<String>,
+        pub(super) said: Vec<String>,
         /// The kind in the traded slot when the scene's last line waited for A: still the one sent (the C swaps when A ends it).
         at_a: Option<u16>,
     }
 
     /// The player walks up to the person whose script is `script` and presses A (`Game::interact`), then plays the talk to its end:
     /// A through the lines, `answers` to the YES / NO questions in order (YES when they run out), `pick` at the chooser.
-    fn talk(app: &mut App, script: &str, answers: &[u16], pick: Pick) -> Talk {
+    pub(super) fn talk(app: &mut App, script: &str, answers: &[u16], pick: Pick) -> Talk {
         {
             let mut sim = app.world_mut().resource_mut::<Simulation>();
             let map = sim.world.map(&sim.game.map);
@@ -6874,6 +6956,26 @@ mod chooser_tests {
                 app.world_mut().resource_mut::<Field>().answer_choice(answers.get(answered).copied().unwrap_or(1), true);
                 answered += 1;
             }
+            // The Move Deleter's second screen: the moves of the Pokemon chosen, A on one (Team's own keys, then the answer the script reads).
+            if app.world().resource::<Team>().deleter {
+                let world = app.world_mut();
+                let mut team = std::mem::take(&mut *world.resource_mut::<Team>());
+                let Pick::Forget { move_at, .. } = pick else { panic!("the Move Deleter's chooser opened for a pick that is not his") };
+                {
+                    let mut session = world.resource_mut::<Session>();
+                    let session = &mut *session;
+                    let slot = team.cursor;
+                    let (data, mon) = (&session.data, &mut session.state.party[slot]);
+                    let name = mon.nickname.clone().unwrap_or_default();
+                    for _ in 0..move_at.unwrap_or(0) {
+                        team_screen::menu_press(&mut team, Press::Down, mon, &name, data);
+                    }
+                    team_screen::menu_press(&mut team, if move_at.is_some() { Press::Confirm } else { Press::Back }, mon, &name, data);
+                    assert!(!team.open, "A or B closes the move chooser");
+                    team_screen::answer_deleter(&mut session.state, &mut team);
+                }
+                *world.resource_mut::<Team>() = team;
+            }
             if app.world().resource::<Team>().open {
                 // The script waits while the chooser is open: the field does not run (waitstate).
                 assert!(app.world().resource::<Team>().mode == Mode::Choose && app.world().resource::<Field>().active());
@@ -6882,7 +6984,7 @@ mod chooser_tests {
                 assert_eq!(team.cursor, 0, "InitPartyMenu leaves the cursor on the first card");
                 let len = world.resource::<Session>().state.party.len();
                 let effect = match pick {
-                    Pick::Slot(down) => {
+                    Pick::Slot(down) | Pick::Forget { slot: down, .. } => {
                         for _ in 0..down {
                             team.press(Press::Down, len, "");
                         }
@@ -8548,6 +8650,8 @@ mod flute_tests;
 mod fame_tests;
 #[cfg(test)]
 mod end_row_tests;
+#[cfg(test)]
+mod day_care_tests;
 
 #[cfg(test)]
 mod safari_tests;

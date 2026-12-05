@@ -405,6 +405,8 @@ pub(super) struct Evolution {
     cues: Cues,
     /// A trade's Pokémon that comes (CreateInGameTradePokemon's gEnemyParty[0]): it takes the sent one's place when the ball opens.
     pub incoming: Option<firered_native_prototype::core::Pokemon>,
+    /// An egg hatching (hatch_screen.rs): its own scene, held here so the field and the music see one scene at a time.
+    pub hatch: Option<super::hatch_screen::HatchRun>,
 }
 
 impl Evolution {
@@ -423,7 +425,7 @@ impl Evolution {
     }
 
     pub fn blocks_field(&self) -> bool {
-        self.run.is_some() || self.just_closed
+        self.run.is_some() || self.hatch.is_some() || self.just_closed
     }
 
     /// The song the scene wants (music.rs): silence until FireRed's evolution song comes in after its intro, and silence again
@@ -431,6 +433,9 @@ impl Evolution {
     /// cry and the fanfare) or stopped; None when no scene runs, and then the map's own song is wanted again (BL-3262,
     /// BL-3263: the evolution song never plays on through the lines that wait or into the overworld).
     pub fn theme(&self) -> Option<&'static str> {
+        if let Some(hatch) = &self.hatch {
+            return Some(hatch.theme());
+        }
         let run = self.run.as_ref()?;
         // FireRed's STATE_START: PlayNewMapMusic(MUS_EVOLUTION) for the whole trade.
         if run.trade.is_some() {
@@ -690,16 +695,16 @@ const VIEW: Vec3 = Vec3::new(0.25, 0.14, 0.96);
 const PICTURE_HEIGHT: f32 = 1.0;
 
 /// One of the two kinds on the stage: its live model, or (a kind without one) its picture on a card.
-struct Actor {
-    entity: Entity,
+pub(super) struct Actor {
+    pub(super) entity: Entity,
     /// Its height and the height of its middle above its feet, in metres.
-    height: f32,
-    middle: f32,
+    pub(super) height: f32,
+    pub(super) middle: f32,
     /// Its size as spawned, read once.
-    base: Option<Vec3>,
+    pub(super) base: Option<Vec3>,
     /// A picture's material (it goes white by brightening); a model's own copies of its materials (it goes white in the shader).
-    picture: Option<Handle<StandardMaterial>>,
-    owned: HashMap<Entity, Handle<FieldMaterial>>,
+    pub(super) picture: Option<Handle<StandardMaterial>>,
+    pub(super) owned: HashMap<Entity, Handle<FieldMaterial>>,
 }
 
 struct Parts {
@@ -803,7 +808,7 @@ const BALL_SIZE: f32 = 0.085;
 /// A trade's ball is drawn this share of the height of the Pokémon in view across.
 const TRADE_BALL_SHARE: f32 = 0.25;
 
-fn spawn_actor(c: &mut Commands, catalog: Option<&Catalog>, server: &AssetServer, mats: &mut Assets<StandardMaterial>, card: &Handle<Mesh>, layers: &RenderLayers, key: &str, at: Vec3) -> Actor {
+pub(super) fn spawn_actor(c: &mut Commands, catalog: Option<&Catalog>, server: &AssetServer, mats: &mut Assets<StandardMaterial>, card: &Handle<Mesh>, layers: &RenderLayers, key: &str, at: Vec3) -> Actor {
     if let Some(catalog) = catalog.filter(|cat| cat.has(key)) {
         let entity = models::spawn(c, catalog, key, Role::Portrait(SLOT), at);
         let height = catalog.height(key).max(0.3);

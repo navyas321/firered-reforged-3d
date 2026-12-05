@@ -191,6 +191,9 @@ pub struct Data {
     /// build shows them: tools/import_core.py, choice_list.rs.
     #[serde(default)]
     pub choice_lists: crate::choice_list::Lists,
+    /// The egg moves of every kind and the egg's colours (breeding.rs; tools/import_core.py).
+    #[serde(default)]
+    pub breeding: crate::breeding::Tables,
     /// E-2 and E-2b (D-308 point 2, D-360): the kinds' base stats and types and the moves' type, power and accuracy
     /// are Modern's (`use_modern_numbers`); FireRed's own are kept here meanwhile, to go back to.
     #[serde(skip)]
@@ -553,9 +556,20 @@ pub struct Pokemon {
     /// made before it was kept: no place, so no extra.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met_place: Option<String>,
+    /// MON_DATA_IS_EGG (BR-2): an egg, with its remaining egg cycles in `friendship` as FireRed keeps them (daycare.c SetInitialEggData). An egg
+    /// has no HP and cannot battle; every question "is it an egg" reads this field. Optional in the save: absent for every Pokemon
+    /// that is not an egg, so every older save loads unchanged.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_egg: bool,
 }
 fn is_kanto(form: &u8) -> bool {
     *form == 0
+}
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
+}
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 /// GetCurrentRegionMapSectionId (region_map.c): the map section the player stands in, which the field keeps up to date as FireRed's
 /// global is (town_map.rs section_of). Pokemon made and friendship changes read it.
@@ -745,6 +759,7 @@ impl Pokemon {
             forgotten: Vec::new(),
             form,
             met_place: region_section(),
+            is_egg: false,
         };
         // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order (the rules' list: level_up_moves).
         for &[learn_level, move_id] in data.level_up_moves_of(species, form) {
@@ -891,6 +906,9 @@ pub struct BoxPokemon {
     /// own PC keeps neither). Optional in the save: absent for FireRed's way and for older saves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<(u16, u32)>,
+    /// As on `Pokemon`: an egg stays an egg in the PC.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_egg: bool,
 }
 impl BoxPokemon {
     /// Out of a box (FireRed's withdraw): stats worked out again from its experience; full HP and no status
@@ -920,11 +938,16 @@ impl BoxPokemon {
             forgotten: self.forgotten,
             form: self.form,
             met_place: self.met_place,
+            is_egg: self.is_egg,
         };
         mon.recalculate(data)?;
         if let Some((hp, status)) = self.kept {
             mon.hp = hp.min(mon.stats[0]);
             mon.status = status;
+        }
+        // An egg has no HP (BR-2): recalculate fills the HP of a Pokemon that has none, so it is taken away again.
+        if mon.is_egg {
+            mon.hp = 0;
         }
         Ok(mon)
     }
@@ -961,6 +984,7 @@ impl From<Pokemon> for BoxPokemon {
             form: mon.form,
             met_place: mon.met_place,
             kept: None,
+            is_egg: mon.is_egg,
         }
     }
 }
@@ -1479,6 +1503,44 @@ pub struct State {
     /// before the FAME CHECKER was built: `fame_checker::catch_up_save` gives it what the save's story flags say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fame_checker: Option<crate::fame_checker::FameChecker>,
+    /// gSaveBlock1Ptr->route5DayCareMon (daycare.c; day_care.rs): the Pokemon left at the Route 5 Day Care, with the steps
+    /// the player has walked since. Absent in a save made before it: nothing is left there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route5_day_care: Option<DayCareMon>,
+    /// gSaveBlock1Ptr->daycare (daycare.c; breeding.rs, BR-1): Four Island's Day Care, the only one that breeds: two Pokemon, the egg
+    /// waiting (its personality, 0 for none) and the step counter of the egg cycles. Absent in a save made before it: empty.
+    #[serde(default, skip_serializing_if = "DayCare::is_unused")]
+    pub day_care: DayCare,
+    /// GAME_STAT_HATCHED_EGGS (daycare.c AddHatchedMonToParty's scene): the eggs hatched. Absent in a save made before it: none.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub hatched_eggs: u32,
+}
+/// struct DaycareMon (global.h) of the Route 5 Day Care, without the mail slot (no Pokemon holds mail in this game): the
+/// Pokemon as it went in (a box Pokemon: its level and stats are worked out when it comes out) and `steps`, one for every
+/// step the player has walked since, each of them one point of experience when it is taken back.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DayCareMon {
+    pub mon: BoxPokemon,
+    pub steps: u32,
+}
+
+/// struct DayCare (global.h 549-556), Four Island's: `mons` the two slots (each a box Pokemon and the steps walked since it went in),
+/// `offspring` the egg waiting for the Day Care Man (offspringPersonality: its personality's low half, 0 for none) and `step_counter` the
+/// egg cycles' counter (a u8 that counts every step the player walks, whoever is in the Day Care).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DayCare {
+    #[serde(default)]
+    pub mons: [Option<DayCareMon>; 2],
+    #[serde(default)]
+    pub offspring: u16,
+    #[serde(default)]
+    pub step_counter: u8,
+}
+impl DayCare {
+    /// Nothing in it, no egg waiting and the counter at its start: what a save from before it holds (it is then not written).
+    pub fn is_unused(&self) -> bool {
+        self.mons.iter().all(Option::is_none) && self.offspring == 0 && self.step_counter == 0
+    }
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1550,6 +1612,24 @@ pub struct Rules {
     /// original. Missing from a save made before it: it follows MODERN BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regional_forms: Option<bool>,
+    /// EGG NATURE (BR-6, ST-13): ON, an EVERSTONE held by a parent hands its nature to the egg (today's games); OFF, the egg's nature is random, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_nature: Option<bool>,
+    /// EGG IVS (BR-6, ST-13): ON, a DESTINY KNOT held by a parent hands five of its IVs to the egg; OFF, FireRed's three, always. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_ivs: Option<bool>,
+    /// EGG MOVES FROM THE MOTHER (BR-6): ON, the egg's moves are chosen from the mother's egg moves too; OFF, the father's alone, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_mother_moves: Option<bool>,
+    /// EGG BALL (BR-6): ON, the egg is in the mother's ball (the non-DITTO parent's with a DITTO; a MASTER BALL becomes a POKE BALL); OFF, always a POKE BALL, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_ball: Option<bool>,
+    /// EGG ABILITY (BR-6, HA-15): ON, a hidden ability passes to the egg, 60 in 100 from the mother (or the non-DITTO parent with a DITTO); OFF, none, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_ability: Option<bool>,
+    /// EGG CYCLES (BR-6): ON, a FLAME BODY or MAGMA ARMOR in the team halves the steps an egg needs; OFF, no ability does, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_cycles: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -1566,10 +1646,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true), egg_nature: Some(true), egg_ivs: Some(true), egg_mother_moves: Some(true), egg_ball: Some(true), egg_ability: Some(true), egg_cycles: Some(true) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false), egg_nature: Some(false), egg_ivs: Some(false), egg_mother_moves: Some(false), egg_ball: Some(false), egg_ability: Some(false), egg_cycles: Some(false) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -1596,7 +1676,7 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), egg_nature: Some(self.egg_nature()), egg_ivs: Some(self.egg_ivs()), egg_mother_moves: Some(self.egg_mother_moves()), egg_ball: Some(self.egg_ball()), egg_ability: Some(self.egg_ability()), egg_cycles: Some(self.egg_cycles()), ..self }
     }
     /// REGIONAL FORMS' value (FV-2): the row's own, else what MODERN BATTLES says (a save from before the row).
     pub fn regional_forms(self) -> bool {
@@ -1605,6 +1685,30 @@ impl Rules {
     /// MEGA EVOLUTION's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn mega_evolution(self) -> bool {
         self.mega.unwrap_or(self.split)
+    }
+    /// EGG NATURE's value (BR-6): the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn egg_nature(self) -> bool {
+        self.egg_nature.unwrap_or(self.split)
+    }
+    /// EGG IVS' value (BR-6): the row's own, else MODERN BATTLES'.
+    pub fn egg_ivs(self) -> bool {
+        self.egg_ivs.unwrap_or(self.split)
+    }
+    /// EGG MOVES FROM THE MOTHER's value (BR-6): the row's own, else MODERN BATTLES'.
+    pub fn egg_mother_moves(self) -> bool {
+        self.egg_mother_moves.unwrap_or(self.split)
+    }
+    /// EGG BALL's value (BR-6): the row's own, else MODERN BATTLES'.
+    pub fn egg_ball(self) -> bool {
+        self.egg_ball.unwrap_or(self.split)
+    }
+    /// EGG ABILITY's value (BR-6, HA-15): the row's own, else MODERN BATTLES'.
+    pub fn egg_ability(self) -> bool {
+        self.egg_ability.unwrap_or(self.split)
+    }
+    /// EGG CYCLES' value (BR-6): the row's own, else MODERN BATTLES'.
+    pub fn egg_cycles(self) -> bool {
+        self.egg_cycles.unwrap_or(self.split)
     }
     /// FREE PREMIER BALL's value: the row's own, else CATCH FORMULA's (a save from before the row).
     pub fn premier_ball_bonus(self) -> bool {
@@ -2002,7 +2106,10 @@ impl State {
     /// script_pokemon_util.c HealPlayerParty and CalculatePPWithBonus.
     pub fn heal_party(&mut self, data: &Data) -> Result<(), String> {
         for mon in &mut self.party {
-            mon.hp = mon.stats[0];
+            // An egg is not healed into a fighter (BR-2).
+            if !mon.is_egg {
+                mon.hp = mon.stats[0];
+            }
             mon.status = 0;
             for i in 0..4 {
                 let pp = u16::from(
@@ -2087,6 +2194,9 @@ impl State {
             safari_balls: 0,
             safari_steps: 0,
             vs_seeker: Default::default(),
+            route5_day_care: None,
+            day_care: DayCare::default(),
+            hatched_eggs: 0,
             // NewGameInitData: ResetFameChecker.
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
             pc_box_to_send_mon: 0,
@@ -2627,6 +2737,45 @@ mod repel_tests {
         assert_eq!(absent.mega, None, "a missing row is not written");
         let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { mega: Some(false), ..Rules::modern() }).unwrap()).unwrap();
         assert_eq!(kept.mega, Some(false));
+    }
+    /// BR-5, BR-6: the six egg rows (EGG NATURE, EGG IVS, EGG MOVES FROM THE MOTHER, EGG BALL, EGG ABILITY, EGG CYCLES) are ON in Modern and OFF
+    /// in FireRed original, each its own row (one change shows Custom); a save from before them follows MODERN BATTLES and writes nothing for them.
+    #[test]
+    fn the_egg_rows_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        type Row = (fn(Rules) -> bool, fn(&mut Rules, bool));
+        let rows: [Row; 6] = [
+            (Rules::egg_nature, |r, v| r.egg_nature = Some(v)),
+            (Rules::egg_ivs, |r, v| r.egg_ivs = Some(v)),
+            (Rules::egg_mother_moves, |r, v| r.egg_mother_moves = Some(v)),
+            (Rules::egg_ball, |r, v| r.egg_ball = Some(v)),
+            (Rules::egg_ability, |r, v| r.egg_ability = Some(v)),
+            (Rules::egg_cycles, |r, v| r.egg_cycles = Some(v)),
+        ];
+        for (get, set) in rows {
+            assert!(get(Rules::modern()) && !get(Rules::firered()));
+            let (mut off, mut on) = (Rules::modern(), Rules::firered());
+            set(&mut off, false);
+            set(&mut on, true);
+            assert_eq!((off.preset(), on.preset()), (Preset::Custom, Preset::Custom));
+            set(&mut off, true);
+            assert_eq!(off.preset(), Preset::Modern);
+        }
+        // A save from before the rows: the rows follow MODERN BATTLES, so Modern's rows are Modern's all through.
+        let mut old = Rules::modern();
+        (old.egg_nature, old.egg_ivs, old.egg_mother_moves, old.egg_ball, old.egg_ability, old.egg_cycles) = (None, None, None, None, None, None);
+        assert_eq!(old.preset(), Preset::Modern);
+        assert!(rows.iter().all(|(get, _)| get(old)));
+        let old_firered = Rules { egg_nature: None, egg_ivs: None, egg_mother_moves: None, egg_ball: None, egg_ability: None, egg_cycles: None, ..Rules::firered() };
+        assert_eq!(old_firered.preset(), Preset::FireRed);
+        let text = r#"{"boxes_from_menu":true,"remember_moves":true,"split":true,"autosave":true,"exp_share":true}"#;
+        let loaded: Rules = serde_json::from_str(text).unwrap();
+        assert_eq!((loaded.egg_nature, loaded.egg_cycles), (None, None));
+        assert!(loaded.egg_ivs());
+        let absent = serde_json::to_string(&old).unwrap();
+        assert!(!absent.contains("egg_"), "a missing row is not written");
+        let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { egg_ball: Some(false), ..Rules::modern() }).unwrap()).unwrap();
+        assert_eq!(kept.egg_ball, Some(false));
     }
     /// CT-6a, CH-9: the CATCH FORMULA row is MODERN in Modern and FIRERED in FireRed original; a save from before it gets
     /// MODERN only when its other rows are exactly Modern's (and says so once), else FIRERED; a row missing is not written.
@@ -3357,5 +3506,43 @@ mod players_work_tests {
         assert_eq!(abandoned.bag.pockets[0].iter().filter(|s| s.item == potion).map(|s| s.quantity).sum::<u16>(), before, "the item the script gave is not kept");
         // Without the keep, the move would have been lost.
         assert_eq!(snapshot.party.len(), 2);
+    }
+
+    /// BR-1, BR-2: the Four Island Day Care and the egg flag are in the save with serde defaults. A save made before them has neither and
+    /// loads with an empty Day Care and no egg; an empty one and a Pokemon that is no egg write nothing; an egg and a kept Pokemon round-trip.
+    #[test]
+    fn the_day_care_and_the_egg_flag_are_in_the_save_with_defaults() {
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        let mon = Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_PIDGEY"], 5, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+        state.party.push(mon.clone());
+        let saved = serde_json::to_value(&state).unwrap();
+        assert!(saved.get("day_care").is_none(), "an empty Day Care writes nothing");
+        assert!(saved["party"][0].get("is_egg").is_none(), "a Pokemon that is no egg writes no flag");
+        // A save from before them loads empty and no egg.
+        let old: State = serde_json::from_value(saved).unwrap();
+        assert!(old.day_care.is_unused() && old.day_care.mons.iter().all(Option::is_none) && !old.party[0].is_egg);
+        // Two kept, an egg waiting and the counter running: all of it comes back, in the order of the slots.
+        let mut egg = mon.clone();
+        egg.is_egg = true;
+        egg.friendship = 20;
+        state.party.push(egg);
+        state.day_care.mons = [Some(DayCareMon { mon: BoxPokemon::from(mon.clone()), steps: 7 }), None];
+        state.day_care.mons[1] = Some(DayCareMon { mon: BoxPokemon::from(state.party[1].clone()), steps: 300 });
+        state.day_care.offspring = 0x8123;
+        state.day_care.step_counter = 99;
+        let back: State = serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
+        assert_eq!((back.day_care.offspring, back.day_care.step_counter), (0x8123, 99));
+        assert_eq!(back.day_care.mons.iter().map(|m| m.as_ref().map(|m| (m.steps, m.mon.is_egg))).collect::<Vec<_>>(), [Some((7, false)), Some((300, true))]);
+        assert!(back.party[1].is_egg && back.party[1].friendship == 20 && !back.party[0].is_egg);
+        // An egg in the PC is still an egg, comes out with no HP, and a heal does not make it a fighter.
+        let boxed = BoxPokemon::from(back.party[1].clone());
+        assert!(boxed.is_egg);
+        let out = boxed.into_pokemon(&data).unwrap();
+        assert!(out.is_egg && out.hp == 0 && out.stats[0] > 0);
+        let mut healed = back.clone();
+        healed.party[1].hp = 0;
+        healed.heal_party(&data).unwrap();
+        assert_eq!((healed.party[0].hp > 0, healed.party[1].hp), (true, 0));
     }
 }

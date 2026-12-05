@@ -60,7 +60,10 @@ NOT_IN_THE_GAME = {
 ENGINE_FILES = ('flavor_text.inc', 'field_moves.inc')
 ENGINE_LABELS = ('EventScript_HiddenItemScript', 'EventScript_PC', 'EventScript_PokemartSign', 'EventScript_PokecenterSign',
                  'EventScript_UseSurf', 'EventScript_CurrentTooFast', 'EventScript_Waterfall', 'EventScript_CantUseWaterfall',
-                 'EventScript_TrashBin', 'EventScript_WallTownMap', 'EventScript_ItemfinderDigUpUnderfootItem')
+                 'EventScript_TrashBin', 'EventScript_WallTownMap', 'EventScript_ItemfinderDigUpUnderfootItem',
+                 # BR-1 to BR-8: Four Island's Day Care (its maps are not in the game yet, the unit test runs these through the runner): the
+                 # man outside, the woman inside, and the hatch script the step counter starts (field_control_avatar.c 664-675).
+                 'FourIsland_EventScript_DaycareMan', 'FourIsland_PokemonDayCare_EventScript_DaycareWoman', 'EventScript_EggHatch')
 
 # Known gaps, grouped by the piece that will build them; each name with the script that uses it and why it waits. Commands and
 # specials by their FireRed names; a movement action as `movement:` and its name in asm/macros/movement.inc.
@@ -94,19 +97,6 @@ NOT_YET_GROUPS = {
     "Bill's teleporter": {
     },
     'the S.S. ANNE (0.13.0 R3)': {
-    },
-    'the Day Care (0.13.0)': {
-        'GetNumLevelsGainedForRoute5DaycareMon': 'Route5_PokemonDayCare_EventScript_CheckOnMon (data/scripts/day_care.inc)',
-        'GetCostToWithdrawRoute5DaycareMon': 'Route5_PokemonDayCare_EventScript_CheckOnMon',
-        'IsEnoughForCostInVar0x8005': 'Route5_PokemonDayCare_EventScript_CheckOnMon (RetrieveMon)',
-        'SubtractMoneyFromVar0x8005': 'Route5_PokemonDayCare_EventScript_RetrieveMon',
-        'TakePokemonFromRoute5Daycare': 'Route5_PokemonDayCare_EventScript_RetrieveMon',
-        'IsThereMonInRoute5Daycare': 'Route5_PokemonDayCare_EventScript_DaycareMan',
-        'CountPartyNonEggMons': "Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon); also Common_EventScript_UnionRoomAttendant of the Centers' 2F (so it also waits on the Cable Club)",
-        'ChooseSendDaycareMon': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon): the party chooser',
-        'CountPartyAliveNonEggMons_IgnoreVar0x8004Slot': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
-        'GetSelectedMonNicknameAndSpecies': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
-        'PutMonInRoute5Daycare': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
     },
     'the PCs (the engine script EventScript_PC)': {
     },

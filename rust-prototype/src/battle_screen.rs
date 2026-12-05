@@ -244,6 +244,10 @@ pub(super) fn party_name(session: &super::persistence::Session, slot: usize) -> 
 
 /// A Pokémon's name as the battle shows it: the nickname, or the kind ("PIDGEY").
 pub(super) fn party_name_of(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
+    // BR-9: an egg's name is EGG, whatever it will be (FireRed's GetMonNickname of an egg).
+    if m.is_egg {
+        return "EGG".into();
+    }
     m.nickname.clone().unwrap_or_else(|| data.species_label(m.species))
 }
 
@@ -621,7 +625,7 @@ impl Screen {
         team.cursor = slot;
         let name = party_name(session, slot);
         team.note = if m.hp == 0 {
-            Some(format!("{name} has no energy left to battle!"))
+            Some(if m.is_egg { "An EGG can't battle!".to_string() } else { format!("{name} has no energy left to battle!") })
         } else if slot == self.party_slot {
             Some(format!("{name} is already in battle!"))
         } else if firered_native_prototype::battle::Mon::from_pokemon(&self.data, &session.data, m).is_err() {
@@ -662,7 +666,7 @@ impl Screen {
         team.note = if out {
             Some(format!("{name} is already in battle!"))
         } else if m.hp == 0 {
-            Some(format!("{name} has no energy left to battle!"))
+            Some(if m.is_egg { "An EGG can't battle!".to_string() } else { format!("{name} has no energy left to battle!") })
         } else if firered_native_prototype::battle::Mon::from_pokemon(&self.data, &session.data, m).is_err() {
             Some(format!("{name} can't battle yet."))
         } else {

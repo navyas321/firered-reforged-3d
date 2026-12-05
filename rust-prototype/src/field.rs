@@ -61,7 +61,7 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 28] = [
+pub const VM_SPECIALS: [&str; 52] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -90,6 +90,30 @@ pub const VM_SPECIALS: [&str; 28] = [
     "ExitSafariMode",
     "IsThereRoomInAnyBoxForMorePokemon",
     "CreateEnemyEventMon",
+    "IsThereMonInRoute5Daycare",
+    "CountPartyNonEggMons",
+    "CountPartyAliveNonEggMons_IgnoreVar0x8004Slot",
+    "GetSelectedMonNicknameAndSpecies",
+    "PutMonInRoute5Daycare",
+    "GetNumLevelsGainedForRoute5DaycareMon",
+    "GetCostToWithdrawRoute5DaycareMon",
+    "IsEnoughForCostInVar0x8005",
+    "SubtractMoneyFromVar0x8005",
+    "IsSelectedMonEgg",
+    "GetNumMovesSelectedMonHas",
+    "BufferMoveDeleterNicknameAndMove",
+    "MoveDeleterForgetMove",
+    "GetDaycareState",
+    "GetDaycarePokemonCount",
+    "GetDaycareMonNicknames",
+    "StoreSelectedPokemonInDaycare",
+    "GetNumLevelsGainedFromDaycare",
+    "GetDaycareCost",
+    "DaycareMonReceivedMail",
+    "RejectEggFromDayCare",
+    "GiveEggFromDaycare",
+    "SetDaycareCompatibilityString",
+    "ShowFieldMessageStringVar4",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -286,7 +310,7 @@ pub fn mons_state_to_doubles(party: &[crate::core::Pokemon]) -> u16 {
     if party.len() == 1 {
         return PLAYER_HAS_ONE_MON;
     }
-    let alive = party.iter().filter(|p| p.hp != 0 && p.species != 0 && p.species != SPECIES_EGG).count();
+    let alive = party.iter().filter(|p| p.hp != 0 && p.species != 0 && p.species != SPECIES_EGG && !p.is_egg).count();
     if alive > 1 {
         PLAYER_HAS_TWO_USABLE_MONS
     } else {
@@ -320,6 +344,8 @@ pub struct Vm {
     /// A text the script shows in place of an original one (its address), as raw script text: Oak's aide's last line
     /// under the EXP. SHARE row ON (D-297, A-149). None otherwise.
     pub text_override: Option<(u32, String)>,
+    /// gStringVar4 as the Four Island Day Care woman's compatibility line leaves it (breeding.rs): what `ShowFieldMessageStringVar4` shows. None otherwise.
+    pub string_var4: Option<String>,
     /// gFieldEffectArguments (field_effect.c): what `setfieldeffectargument` stored for the field effect that follows
     /// (a field move's party slot is argument 0).
     pub field_effect_arguments: [i16; 8],
@@ -414,6 +440,7 @@ impl Vm {
             battle_not_enough_text: 0,
             intro_stage: 0,
             text_override: None,
+            string_var4: None,
             field_effect_arguments: [0; 8],
             lent: None,
             wild: None,
@@ -1171,6 +1198,52 @@ impl Vm {
                             state.events.var_set(result, u16::from(took))?;
                         }
                         return Ok(None);
+                    }
+                    // The Route 5 Day Care man's specials and the Move Deleter's (day_care.rs; daycare.c, party_menu_specials.c): they read and
+                    // change the save and fill the script's string buffers.
+                    "IsThereMonInRoute5Daycare"
+                    | "CountPartyNonEggMons"
+                    | "CountPartyAliveNonEggMons_IgnoreVar0x8004Slot"
+                    | "GetSelectedMonNicknameAndSpecies"
+                    | "PutMonInRoute5Daycare"
+                    | "GetNumLevelsGainedForRoute5DaycareMon"
+                    | "GetCostToWithdrawRoute5DaycareMon"
+                    | "IsEnoughForCostInVar0x8005"
+                    | "SubtractMoneyFromVar0x8005"
+                    | "IsSelectedMonEgg"
+                    | "GetNumMovesSelectedMonHas"
+                    | "BufferMoveDeleterNicknameAndMove"
+                    | "MoveDeleterForgetMove" => {
+                        if let Some(answer) = crate::day_care::special(&name, core, state, &mut self.strings)? {
+                            state.events.var_set(result, answer)?;
+                        }
+                        return Ok(None);
+                    }
+                    // Four Island's Day Care (breeding.rs; daycare.c): the two kept Pokemon, the egg and the woman's words.
+                    "GetDaycareState"
+                    | "GetDaycarePokemonCount"
+                    | "GetDaycareMonNicknames"
+                    | "StoreSelectedPokemonInDaycare"
+                    | "GetNumLevelsGainedFromDaycare"
+                    | "GetDaycareCost"
+                    | "DaycareMonReceivedMail"
+                    | "RejectEggFromDayCare"
+                    | "GiveEggFromDaycare" => {
+                        if let Some(answer) = crate::breeding::special(&name, core, state, &mut self.strings)? {
+                            state.events.var_set(result, answer)?;
+                        }
+                        return Ok(None);
+                    }
+                    // SetDaycareCompatibilityString (daycare.c 1338): gStringVar4 is the line of the pair's score; ShowFieldMessageStringVar4
+                    // (field_specials.c 120) shows it as the script's message, in the place of an original text the script does not use after it.
+                    "SetDaycareCompatibilityString" => {
+                        self.string_var4 = Some(crate::breeding::compatibility_line(core, state));
+                        return Ok(None);
+                    }
+                    "ShowFieldMessageStringVar4" if self.string_var4.is_some() => {
+                        let at = data.label("DayCare_Text_Huh")?;
+                        self.text_override = Some((at, self.string_var4.take().unwrap_or_default() + "$"));
+                        return Ok(Some(Host::Message(at)));
                     }
                     // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
                     // HasEnoughMonsForDoubleBattle (script_pokemon_util.c 91-108): GetMonsStateToDoubles in VAR_RESULT.

@@ -305,7 +305,13 @@ item_word_names = ['gText_WontHaveEffect', 'gText_UseOnWhichPokemon', 'gText_Res
     'gText_WhichMoveToForget', 'gText_StopLearningMove2', 'gText_MoveNotLearned', 'gText_12PoofForgotMove',
     'gText_TeachWhichPokemon', 'gText_Var1IsSelected', 'gOtherText_Use', 'gOtherText_Exit', 'gText_TmCase',
     'gText_PokeSum_HmMovesCantBeForgotten', 'gText_BoxFull',
-    'gText_PlayedPokeFlute', 'gText_PlayedPokeFluteCatchy', 'gText_PokeFluteAwakenedMon']
+    'gText_PlayedPokeFlute', 'gText_PlayedPokeFluteCatchy', 'gText_PokeFluteAwakenedMon',
+    # Breeding (0.22.0): the Day Care woman's four lines on how well the two get along (daycare.c sCompatibilityMessages), the hatch
+    # scene's two lines, the egg's name, the summary's four hatch-time lines and the day-care origin, the battle and trade refusals.
+    'gDaycareText_GetAlongVeryWell', 'gDaycareText_GetAlong', 'gDaycareText_DontLikeOther', 'gDaycareText_PlayOther',
+    'gText_HatchedFromEgg', 'gText_NickHatchPrompt', 'gText_EggNickname', 'gText_PokeSum_EggHatch_LongTime',
+    'gText_PokeSum_EggHatch_SomeTime', 'gText_PokeSum_EggHatch_Soon', 'gText_PokeSum_EggHatch_AlmostReady',
+    'gText_PokeSum_EggOrigin_DayCare', 'gText_EggCantBattle', 'gText_EggCantBeTradedNow']
 item_words = {}
 for name in item_word_names:
     found = re.search(r'const u8 ' + name + r'\[\]\s*=\s*_\("((?:[^"\\]|\\.)*)"\)', strings_c)
@@ -440,11 +446,24 @@ from import_fame import fame_table
 fame_files = sorted(p.relative_to(REF).as_posix() for p in [*REF.glob('data/maps/*/scripts.inc'), *REF.glob('data/scripts/*.inc')]
     if re.search(r'^\s*famechecker\s', p.read_text(encoding='utf-8'), re.M))
 fame = fame_table(read, fame_files, trainer_ids, trainers)
+# Breeding (0.22.0, BR-4 and BR-8): every kind's egg moves (src/data/pokemon/egg_moves.h, one `egg_moves(KIND, MOVE...)` row each, at most 10
+# moves: EGG_MOVES_ARRAY_COUNT) and the colours of the egg's sprite (graphics/pokemon/egg/normal.pal, JASC, 16 colours) the hatch scene's egg is painted
+# with. One table for both presets.
+egg_moves = {}
+for kind, body in re.findall(r'egg_moves\(([A-Z0-9_]+),(.*?)\)', read('src/data/pokemon/egg_moves.h'), re.S):
+    egg_moves[str(ids['SPECIES_' + kind])] = [ids[m] for m in re.findall(r'MOVE_\w+', body)]
+assert len(egg_moves) == 165 and all(1 <= len(v) <= 10 for v in egg_moves.values()), len(egg_moves)
+assert egg_moves[str(ids['SPECIES_BULBASAUR'])][0] == ids['MOVE_LIGHT_SCREEN'] and egg_moves[str(ids['SPECIES_CHARMANDER'])][-1] == ids['MOVE_DRAGON_DANCE']
+_pal = read('graphics/pokemon/egg/normal.pal').split()
+assert _pal[:3] == ['JASC-PAL', '0100', '16'] and len(_pal) == 3 + 48, _pal[:4]
+egg_palette = [[int(c) for c in _pal[3 + 3 * i:6 + 3 * i]] for i in range(16)]
+assert egg_palette[3] == [246, 246, 213]
+breeding = dict(egg_moves=egg_moves, egg_palette=egg_palette)
 data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers, rematches=rematches, encounter_songs=encounter_songs,
-    natures=natures, experience=experience, text=text, choice_lists=choice_lists, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets, tutor_learnsets=tutor_learnsets, tutor_moves=tutor_moves, in_game_trades=in_game_trades, species_labels=species_labels, fame=fame)
+    natures=natures, experience=experience, text=text, choice_lists=choice_lists, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets, tutor_learnsets=tutor_learnsets, tutor_moves=tutor_moves, in_game_trades=in_game_trades, species_labels=species_labels, fame=fame, breeding=breeding)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 (ROOT/'data/core-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources,
     status='Imported tables; new runtime behaviour unverified against original C.',
-    counts=dict(rematch_rows=len(rematches), species=len(species), moves=len(moves), items=len(item_data), item_effects=len(item_effects), choice_sets=len(multichoice), choice_rows=choice_row_count, choice_list_menus=len(list_menu), in_game_trades=len(in_game_trades), fame_persons=len(fame['persons']), fame_sites=len(fame['sites']))), indent=2)+'\n')
+    counts=dict(rematch_rows=len(rematches), species=len(species), moves=len(moves), items=len(item_data), item_effects=len(item_effects), choice_sets=len(multichoice), choice_rows=choice_row_count, choice_list_menus=len(list_menu), in_game_trades=len(in_game_trades), fame_persons=len(fame['persons']), fame_sites=len(fame['sites']), egg_move_kinds=len(egg_moves))), indent=2)+'\n')
 print(f'Imported {len(species)} species entries, {len(moves)} moves, {len(item_data)} items and six growth tables.')
 print(f'Imported {len(trainers)} trainers; left out {len(dropped)} with no Pokemon (Ruby and Sapphire leftovers)')
