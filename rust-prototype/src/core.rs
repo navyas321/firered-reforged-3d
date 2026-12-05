@@ -553,9 +553,17 @@ pub struct Pokemon {
     /// made before it was kept: no place, so no extra.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met_place: Option<String>,
+    /// MON_DATA_IS_EGG (BR-2): an egg, with its remaining egg cycles in `friendship` as FireRed keeps them (daycare.c SetInitialEggData). An egg
+    /// has no HP and cannot battle; every question "is it an egg" reads this field. Optional in the save: absent for every Pokemon
+    /// that is not an egg, so every older save loads unchanged.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_egg: bool,
 }
 fn is_kanto(form: &u8) -> bool {
     *form == 0
+}
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 /// GetCurrentRegionMapSectionId (region_map.c): the map section the player stands in, which the field keeps up to date as FireRed's
 /// global is (town_map.rs section_of). Pokemon made and friendship changes read it.
@@ -745,6 +753,7 @@ impl Pokemon {
             forgotten: Vec::new(),
             form,
             met_place: region_section(),
+            is_egg: false,
         };
         // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order (the rules' list: level_up_moves).
         for &[learn_level, move_id] in data.level_up_moves_of(species, form) {
@@ -891,6 +900,9 @@ pub struct BoxPokemon {
     /// own PC keeps neither). Optional in the save: absent for FireRed's way and for older saves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<(u16, u32)>,
+    /// As on `Pokemon`: an egg stays an egg in the PC.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_egg: bool,
 }
 impl BoxPokemon {
     /// Out of a box (FireRed's withdraw): stats worked out again from its experience; full HP and no status
@@ -920,11 +932,16 @@ impl BoxPokemon {
             forgotten: self.forgotten,
             form: self.form,
             met_place: self.met_place,
+            is_egg: self.is_egg,
         };
         mon.recalculate(data)?;
         if let Some((hp, status)) = self.kept {
             mon.hp = hp.min(mon.stats[0]);
             mon.status = status;
+        }
+        // An egg has no HP (BR-2): recalculate fills the HP of a Pokemon that has none, so it is taken away again.
+        if mon.is_egg {
+            mon.hp = 0;
         }
         Ok(mon)
     }
@@ -961,6 +978,7 @@ impl From<Pokemon> for BoxPokemon {
             form: mon.form,
             met_place: mon.met_place,
             kept: None,
+            is_egg: mon.is_egg,
         }
     }
 }
@@ -1476,6 +1494,10 @@ pub struct State {
     /// the player has walked since. Absent in a save made before it: nothing is left there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route5_day_care: Option<DayCareMon>,
+    /// gSaveBlock1Ptr->daycare (daycare.c; breeding.rs, BR-1): Four Island's Day Care, the only one that breeds: two Pokemon, the egg
+    /// waiting (its personality, 0 for none) and the step counter of the egg cycles. Absent in a save made before it: empty.
+    #[serde(default, skip_serializing_if = "DayCare::is_unused")]
+    pub day_care: DayCare,
 }
 /// struct DaycareMon (global.h) of the Route 5 Day Care, without the mail slot (no Pokemon holds mail in this game): the
 /// Pokemon as it went in (a box Pokemon: its level and stats are worked out when it comes out) and `steps`, one for every
@@ -1484,6 +1506,25 @@ pub struct State {
 pub struct DayCareMon {
     pub mon: BoxPokemon,
     pub steps: u32,
+}
+
+/// struct DayCare (global.h 549-556), Four Island's: `mons` the two slots (each a box Pokemon and the steps walked since it went in),
+/// `offspring` the egg waiting for the Day Care Man (offspringPersonality: its personality's low half, 0 for none) and `step_counter` the
+/// egg cycles' counter (a u8 that counts every step the player walks, whoever is in the Day Care).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DayCare {
+    #[serde(default)]
+    pub mons: [Option<DayCareMon>; 2],
+    #[serde(default)]
+    pub offspring: u16,
+    #[serde(default)]
+    pub step_counter: u8,
+}
+impl DayCare {
+    /// Nothing in it, no egg waiting and the counter at its start: what a save from before it holds (it is then not written).
+    pub fn is_unused(&self) -> bool {
+        self.mons.iter().all(Option::is_none) && self.offspring == 0 && self.step_counter == 0
+    }
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -2007,7 +2048,10 @@ impl State {
     /// script_pokemon_util.c HealPlayerParty and CalculatePPWithBonus.
     pub fn heal_party(&mut self, data: &Data) -> Result<(), String> {
         for mon in &mut self.party {
-            mon.hp = mon.stats[0];
+            // An egg is not healed into a fighter (BR-2).
+            if !mon.is_egg {
+                mon.hp = mon.stats[0];
+            }
             mon.status = 0;
             for i in 0..4 {
                 let pp = u16::from(
@@ -2091,6 +2135,7 @@ impl State {
             berry_powder: 0,
             vs_seeker: Default::default(),
             route5_day_care: None,
+            day_care: DayCare::default(),
             // NewGameInitData: ResetFameChecker.
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
             pc_box_to_send_mon: 0,
@@ -3361,5 +3406,43 @@ mod players_work_tests {
         assert_eq!(abandoned.bag.pockets[0].iter().filter(|s| s.item == potion).map(|s| s.quantity).sum::<u16>(), before, "the item the script gave is not kept");
         // Without the keep, the move would have been lost.
         assert_eq!(snapshot.party.len(), 2);
+    }
+
+    /// BR-1, BR-2: the Four Island Day Care and the egg flag are in the save with serde defaults. A save made before them has neither and
+    /// loads with an empty Day Care and no egg; an empty one and a Pokemon that is no egg write nothing; an egg and a kept Pokemon round-trip.
+    #[test]
+    fn the_day_care_and_the_egg_flag_are_in_the_save_with_defaults() {
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        let mon = Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_PIDGEY"], 5, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+        state.party.push(mon.clone());
+        let saved = serde_json::to_value(&state).unwrap();
+        assert!(saved.get("day_care").is_none(), "an empty Day Care writes nothing");
+        assert!(saved["party"][0].get("is_egg").is_none(), "a Pokemon that is no egg writes no flag");
+        // A save from before them loads empty and no egg.
+        let old: State = serde_json::from_value(saved).unwrap();
+        assert!(old.day_care.is_unused() && old.day_care.mons.iter().all(Option::is_none) && !old.party[0].is_egg);
+        // Two kept, an egg waiting and the counter running: all of it comes back, in the order of the slots.
+        let mut egg = mon.clone();
+        egg.is_egg = true;
+        egg.friendship = 20;
+        state.party.push(egg);
+        state.day_care.mons = [Some(DayCareMon { mon: BoxPokemon::from(mon.clone()), steps: 7 }), None];
+        state.day_care.mons[1] = Some(DayCareMon { mon: BoxPokemon::from(state.party[1].clone()), steps: 300 });
+        state.day_care.offspring = 0x8123;
+        state.day_care.step_counter = 99;
+        let back: State = serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
+        assert_eq!((back.day_care.offspring, back.day_care.step_counter), (0x8123, 99));
+        assert_eq!(back.day_care.mons.iter().map(|m| m.as_ref().map(|m| (m.steps, m.mon.is_egg))).collect::<Vec<_>>(), [Some((7, false)), Some((300, true))]);
+        assert!(back.party[1].is_egg && back.party[1].friendship == 20 && !back.party[0].is_egg);
+        // An egg in the PC is still an egg, comes out with no HP, and a heal does not make it a fighter.
+        let boxed = BoxPokemon::from(back.party[1].clone());
+        assert!(boxed.is_egg);
+        let out = boxed.into_pokemon(&data).unwrap();
+        assert!(out.is_egg && out.hp == 0 && out.stats[0] > 0);
+        let mut healed = back.clone();
+        healed.party[1].hp = 0;
+        healed.heal_party(&data).unwrap();
+        assert_eq!((healed.party[0].hp > 0, healed.party[1].hp), (true, 0));
     }
 }

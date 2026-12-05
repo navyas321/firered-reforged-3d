@@ -293,7 +293,7 @@ pub fn mons_state_to_doubles(party: &[crate::core::Pokemon]) -> u16 {
     if party.len() == 1 {
         return PLAYER_HAS_ONE_MON;
     }
-    let alive = party.iter().filter(|p| p.hp != 0 && p.species != 0 && p.species != SPECIES_EGG).count();
+    let alive = party.iter().filter(|p| p.hp != 0 && p.species != 0 && p.species != SPECIES_EGG && !p.is_egg).count();
     if alive > 1 {
         PLAYER_HAS_TWO_USABLE_MONS
     } else {
