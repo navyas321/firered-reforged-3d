@@ -62,7 +62,7 @@ fn button_wait(waiting: Option<&Host>) -> bool {
 
 #[derive(Resource)]
 pub(super) struct Field {
-    data: Data,
+    pub(super) data: Data,
     vm: Option<Vm>,
     before: Option<State>,
     name: String,
@@ -170,6 +170,9 @@ pub(super) struct Field {
     pub last_step_cell: Option<(String, firered_native_prototype::Cell)>,
     /// FldEffPoison_Start was called this frame: the mosaic pulse begins (mosaic.rs takes it).
     pub(super) poison_fx: bool,
+    /// Who was waving for a rematch when an offer of the VS SEEKER ended on a step: EventScript_VsSeekerChargingDone turns each to a
+    /// random facing (VsSeekerResetObjectMovementAfterChargeComplete).
+    seeker_waved: Vec<u16>,
     encounters: firered_native_prototype::encounter::EncounterState,
     wild_mon: Option<firered_native_prototype::core::Pokemon>,
     wild_party_slot: usize,
@@ -337,6 +340,7 @@ impl Field {
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
             poison_fx: false,
+            seeker_waved: Vec::new(),
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
             wild_mon: None,
             wild_party_slot: 0,
@@ -607,15 +611,8 @@ impl Field {
         let cell = (map.clone(), simulation.game.position);
         if address.is_none() && self.coord_cell.as_ref() != Some(&cell) {
             self.coord_cell = Some(cell);
-            for coord in &self.actor_data.maps[&map].coords {
-                if coord.at == simulation.game.position
-                    && (coord.elevation == 0 || coord.elevation == simulation.game.elevation)
-                    && (coord.variable == 0
-                        || session.state.events.var_get(coord.variable)? == coord.value)
-                {
-                    address = Some(self.data.label(&coord.script)?);
-                    break;
-                }
+            if let Some(coord) = self.actor_data.maps[&map].coord_at(simulation.game.position, simulation.game.elevation, &session.state)? {
+                address = Some(self.data.label(&coord.script)?);
             }
             if address.is_none() {
                 if let Some((i, distance)) = first_seeing(&self.actors, &self.data, &simulation.world, &map, simulation.game.position, &session.state) {
@@ -730,7 +727,7 @@ fn note_text_song(field: &mut Field, simulation: &Simulation, script_music: &mut
 /// bar never disagree (OW-3).
 pub(super) fn note_device(mut field: ResMut<Field>, pad: Res<super::gamepad::Pad>) {
     let named: std::collections::HashMap<String, String> =
-        super::field_hud::prompts(pad.shows_pad(), &pad, false, None).into_iter().map(|(glyph, action)| (action, glyph)).collect();
+        super::field_hud::prompts(pad.shows_pad(), &pad, false, None, true).into_iter().map(|(glyph, action)| (action, glyph)).collect();
     if field.buttons != named {
         field.buttons = named;
     }
@@ -2555,6 +2552,8 @@ pub(super) fn update(
     if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) {
         return;
     }
+    // Who waves for a rematch is who the save has a mark for (the people's own movement reads it).
+    field.actors.set_waving(&session.state.vs_seeker.ready);
     // battle_setup.c resets immunity when entering any battle.
     if battle.active && !replay.active {
         // A battle's start ends the field poison's pulse (BL-3217): one that was asked for never begins (mosaic.rs ends
@@ -2924,6 +2923,18 @@ pub(super) fn update(
                     return;
                 }
             }
+            // The VS SEEKER's steps (UpdateVsSeekerStepCounter, field_control_avatar.c 649-668): before the poison count, never on a
+            // forced-move tile. The end of an offer runs FireRed's own script and counts no poison for the step.
+            if !firered_native_prototype::encounter::forced_movement(behavior) {
+                let has_item = session.data.ids.get("ITEM_VS_SEEKER").is_some_and(|&item| session.state.bag.has(&session.data, item, 1));
+                let waving: Vec<u16> = session.state.vs_seeker.ready.iter().map(|(id, _)| *id).collect();
+                if firered_native_prototype::vs_seeker::count_step(&mut session.state, has_item) {
+                    field.seeker_waved = waving;
+                    simulation.game.pending_script = Some(("EventScript_VsSeekerChargingDone".into(), String::new()));
+                    simulation.game.script_locked = true;
+                    return;
+                }
+            }
             // POISON IN THE FIELD (BL-3217): off, walking never hurts and nothing is shown or played.
             if session.state.rules().poison_in_field() && !firered_native_prototype::encounter::forced_movement(behavior) {
                 let poison = match {
@@ -3116,6 +3127,17 @@ pub(super) fn update(
                     }
                     if let Some(winner) = battle.battle.winner {
                         session.state.rng.state = battle.battle.rng.state;
+                        // ClearRematchStateByTrainerId (battle_main.c 3848): the end of any trainer battle clears the marks of the
+                        // opponent's row, his pair's too; a rematch won also clears the mark of the object talked to
+                        // (ClearRematchStateOfLastTalked, battle_setup.c 954-979; its flag is the rematch trainer's own, set below).
+                        {
+                            let near: Vec<(u16, u16)> = firered_native_prototype::vs_seeker::gather(&field.actors, &field.data).iter().map(|s| (s.local_id, s.trainer)).collect();
+                            let Session { data, state, .. } = &mut *session;
+                            firered_native_prototype::vs_seeker::clear_after_battle(&data.rematches, state, trainer, &near);
+                            if winner == 0 && matches!(mode, 5 | 7) {
+                                state.vs_seeker.clear(field.selected);
+                            }
+                        }
                         // E-1b (#97's read): a HEAL BELL on the battle's last turn still reaches the team.
                         party_heal_back(&mut field, &mut battle.battle, &mut session.state);
                         session.state.rng.calls = session
@@ -3675,8 +3697,8 @@ pub(super) fn update(
                         trainer,
                         flags,
                     } => {
-                        // Mode 4 is a double battle (trainerbattle_double, R-2 C-6): two places a side.
-                        if mode == 4 {
+                        // Mode 4 is a double battle (trainerbattle_double, R-2 C-6): two places a side; mode 7 is the rematch's double.
+                        if mode == 4 || mode == 7 {
                             start_double_battle(&mut field, &mut battle, &mut session, trainer)?;
                         } else {
                             start_trainer_battle(&mut field, &mut battle, &mut session, trainer)?;
@@ -3829,10 +3851,19 @@ pub(super) fn update(
                             let dest = destination.unwrap_or(0x800d);
                             session.state.events.var_set(dest, 0)?;
                         }
-                        "UpdatePickStateFromSpecialVar8005" => {
-                            if replay.scene {
-                                return Err("Oak's still-unported Fame Checker boundary".into());
+                        // The FAME CHECKER's two specials (fame_checker.rs; fame_checker.c 1222-1244): VAR_0x8004 the person, VAR_0x8005 the
+                        // fact (SetFlavorTextFlagFromSpecialVars, which leaves VAR_0x8005 at FCPICKSTATE_SILHOUETTE as FireRed does) or the
+                        // pick state (UpdatePickStateFromSpecialVar8005).
+                        "SetFlavorTextFlagFromSpecialVars" => {
+                            let (who, fact) = (session.state.events.var_get(0x8004)?, session.state.events.var_get(0x8005)?);
+                            let fame = session.state.fame_checker.get_or_insert_with(firered_native_prototype::fame_checker::FameChecker::new);
+                            if fame.set_flavor(who, fact) {
+                                session.state.events.var_set(0x8005, u16::from(firered_native_prototype::fame_checker::SILHOUETTE))?;
                             }
+                        }
+                        "UpdatePickStateFromSpecialVar8005" => {
+                            let (who, state) = (session.state.events.var_get(0x8004)?, session.state.events.var_get(0x8005)?);
+                            session.state.fame_checker.get_or_insert_with(firered_native_prototype::fame_checker::FameChecker::new).update_pick(who, state);
                         }
                         "SetVermilionTrashCans" => {
                             let first = ((session.state.rng.next16() % 15) + 1) as i16;
@@ -4144,6 +4175,19 @@ pub(super) fn update(
                                 return Ok(());
                             }
                         }
+                        // The end of an offer on a step (data/event_scripts.s 1228-1233): everyone is held already (a script runs); then each
+                        // trainer who was waving turns to a random facing (vs_seeker.c 598-662: GetRandomFaceDirectionMovementType).
+                        "VsSeekerFreezeObjectsAfterChargeComplete" => {}
+                        "VsSeekerResetObjectMovementAfterChargeComplete" => {
+                            use firered_native_prototype::{EAST, NORTH, SOUTH, WEST};
+                            for id in std::mem::take(&mut field.seeker_waved) {
+                                let face = [NORTH, SOUTH, WEST, EAST][usize::from(session.state.rng.next16() % 4)];
+                                if let Some(a) = field.actors.object(id) {
+                                    a.facing = face;
+                                    a.original = face;
+                                }
+                            }
+                        }
                         "PlayTrainerEncounterMusic" => {
                             let (trainer, mode) = field.vm.as_ref().map_or((0, 0), |vm| (vm.battle_trainer, vm.battle_mode));
                             field.start_encounter_music(&session.data, trainer, mode);
@@ -4153,7 +4197,6 @@ pub(super) fn update(
                         "NullFieldSpecial"
                         | "SetUpTrainerMovement"
                         | "ShowTrainerIntroSpeech"
-                        | "SetFlavorTextFlagFromSpecialVars"
                         | "QuestLog_CutRecording"
                         | "SetUsedPkmnCenterQuestLogEvent"
                         | "DrawWholeMapView"
@@ -4979,8 +5022,8 @@ pub(super) fn replay(
                 } else if simulation.game.dialogue.is_some() {
                     fail = Some("Repeat sign-lady event failed");
                 } else {
-                    // Exercise automatic original coordinate dispatch and the safe end (Y-11)
-                    // at Oak's still-unported Fame Checker boundary.
+                    // Exercise automatic original coordinate dispatch: Oak's trigger starts by itself (the safe end of a
+                    // script that cannot finish (Y-11) has its own test, a_script_that_cannot_finish_ends_safely_keeping_what_it_did).
                     simulation.game.position = firered_native_prototype::Cell(13, 1);
                     simulation.game.facing = firered_native_prototype::Cell(0, -1);
                     simulation.free =
@@ -4988,12 +5031,11 @@ pub(super) fn replay(
                     replay.phase = 3;
                 }
             }
-            3 if !field.active() && simulation.game.dialogue.is_some() => {
-                let ended = simulation.game.dialogue.as_ref().is_some_and(|(_, pages, _)| pages.first().map(String::as_str) == Some(ENDS_EARLY));
-                if simulation.game.script_locked || !ended || !session.state.events.flag_get(2) {
-                    fail = Some("Coordinate script's safe end failed");
+            3 if field.active() && field.script_label.starts_with("PalletTown_EventScript_OakTrigger") => {
+                if !session.state.events.flag_get(2) {
+                    fail = Some("Coordinate script's dispatch failed");
                 } else {
-                    let _=crate::smoke_report::write(&replay.path,serde_json::json!({"passed":true,"sign_lady_first_and_repeat":true,"actor_step_and_template":true,"map_transition":true,"coordinate_dispatch_and_safe_end":true,"frames":replay.frame}).to_string());
+                    let _=crate::smoke_report::write(&replay.path,serde_json::json!({"passed":true,"sign_lady_first_and_repeat":true,"actor_step_and_template":true,"map_transition":true,"coordinate_dispatch":true,"frames":replay.frame}).to_string());
                     replay.active = false;
                     exit.write(AppExit::Success);
                 }
@@ -6233,7 +6275,7 @@ mod chooser_tests {
     }
 
     /// A game standing on the map whose decomp name is `source` (a house, a town) with `team` (kind, level) and variables set.
-    fn app_in(source: &str, team: &[(&str, u8)], flags: &[u16], vars: &[(u16, u16)]) -> App {
+    pub(super) fn app_in(source: &str, team: &[(&str, u8)], flags: &[u16], vars: &[(u16, u16)]) -> App {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let id = world.maps.iter().find(|m| m.source == source).unwrap_or_else(|| panic!("{source} is not in the world")).id.clone();
         let mut game = Game::new(&world, &id);
@@ -7064,6 +7106,7 @@ mod no_save_tests {
         .init_resource::<super::super::start_menu::StartMenu>()
         .init_resource::<super::super::bag_screen::BagScreen>()
         .init_resource::<super::super::trainer_card::TrainerCard>()
+        .init_resource::<super::super::fame_screen::FameScreen>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
@@ -7739,6 +7782,7 @@ mod pc_back_out_tests {
         .init_resource::<super::super::start_menu::StartMenu>()
         .init_resource::<super::super::bag_screen::BagScreen>()
         .init_resource::<super::super::trainer_card::TrainerCard>()
+        .init_resource::<super::super::fame_screen::FameScreen>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
@@ -8021,6 +8065,8 @@ mod tower_tests;
 
 #[cfg(test)]
 mod flute_tests;
+#[cfg(test)]
+mod fame_tests;
 #[cfg(test)]
 mod end_row_tests;
 
@@ -8639,5 +8685,129 @@ mod twins_battle_tests {
         assert!(!screen.battle.case6_due, "case 6 ran once the place was filled");
         assert!(screen.error.is_empty(), "{}", screen.error);
         assert!(screen.double_pick.is_some(), "the next turn's choices begin");
+    }
+}
+
+/// The VS SEEKER as the player meets it (design VS-SEEKER-and-rematches.md T-3, T-6, T-9). The proof starts at the use of the device
+/// (`vs_seeker_scene::use_it`, which the BAG's USE row and SELECT call), and ends at what the player sees: the marks, the battery, a
+/// rematch battle begun by a talk and its win.
+#[cfg(test)]
+mod seeker_tests {
+    use super::*;
+    use super::super::vs_seeker_scene::{self, VsSeekerScene};
+    use firered_native_prototype::Cell;
+
+    const FLAG_GOT_VS_SEEKER: u16 = 0x292;
+    /// BEN (trainer 89, Route3_EventScript_Ben), who has a stronger team 101 from the VS SEEKER's first slot.
+    const BEN: u16 = 89;
+    const BEN_LOCAL: u16 = 9;
+    const BEN_2: u16 = 101;
+
+    fn route3() -> App {
+        let mut app = super::chooser_tests::app_in("Route3", &[("CHARMANDER", 50)], &[FLAG_GOT_VS_SEEKER, 0x500 + BEN], &[]);
+        app.init_resource::<VsSeekerScene>().add_systems(Update, vs_seeker_scene::drive);
+        // RED stands beside BEN, with every other trainer of Route 3 who is in reach unfought.
+        app.world_mut().resource_mut::<Preferences>().actor_scenes = true;
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        sim.game.position = Cell(17, 5);
+        sim.game.facing = Cell(0, -1);
+        app
+    }
+    fn frame(app: &mut App, press: bool) {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset_all();
+        if press {
+            keys.press(KeyCode::Space);
+        }
+        drop(keys);
+        app.update();
+    }
+    fn use_device(app: &mut App) -> bool {
+        app.world_mut().resource_scope(|world, mut scene: Mut<VsSeekerScene>| {
+            let sim = world.resource::<Simulation>();
+            vs_seeker_scene::use_it(world.resource::<Session>(), sim, &mut scene)
+        })
+    }
+    fn run_use(app: &mut App) -> Vec<String> {
+        let mut said = Vec::new();
+        for _ in 0..1000 {
+            frame(app, false);
+            if let Some((_, pages, _)) = &app.world().resource::<Simulation>().game.dialogue {
+                let all = pages.join(" | ");
+                if said.last() != Some(&all) {
+                    said.push(all);
+                }
+            }
+            if !app.world().resource::<VsSeekerScene>().busy() {
+                break;
+            }
+        }
+        said
+    }
+
+    /// T-6: a battery of 99 says how many steps are missing and changes nothing; indoors the device is refused.
+    #[test]
+    fn a_battery_not_full_says_the_steps_still_needed() {
+        let mut app = route3();
+        app.world_mut().resource_mut::<Session>().state.vs_seeker.battery = 99;
+        assert!(use_device(&mut app), "on a route the use begins");
+        let said = run_use(&mut app);
+        assert!(said.iter().any(|l| l.contains("battery: 1")), "{said:?}");
+        let session = app.world().resource::<Session>();
+        assert_eq!(session.state.vs_seeker.battery, 99);
+        assert!(!app.world().resource::<Simulation>().game.script_locked);
+    }
+
+    /// T-3, T-6 and T-9: a full battery beside BEN (fought, the device in hand): the use empties the battery and BEN answers "X" or
+    /// "!!" (the draw), the rest in reach "!"; a trainer made ready then fights his stronger team when talked to, and a win sets that
+    /// team's flag and takes his readiness away.
+    #[test]
+    fn the_device_shows_the_marks_and_a_ready_trainer_is_rematched() {
+        let mut app = route3();
+        app.world_mut().resource_mut::<Session>().state.vs_seeker.battery = 100;
+        assert!(use_device(&mut app));
+        run_use(&mut app);
+        {
+            let state = &app.world().resource::<Session>().state;
+            assert_eq!(state.vs_seeker.battery, 0, "the use empties the battery whatever the answers");
+            assert!(!app.world().resource::<Simulation>().game.script_locked, "RED is free");
+            let kind = app.world().resource::<Field>().actors.actors.iter().find(|a| a.object.local_id == BEN_LOCAL).map(|a| a.emote_kind).unwrap();
+            assert_eq!(state.vs_seeker.is_ready(BEN_LOCAL), kind == firered_native_prototype::actors::EMOTE_DOUBLE_EXCLAMATION, "the mark and the state agree");
+            assert!(kind != 0, "BEN, fought, answers X or !!, never !");
+        }
+        // BEN is made ready (the 30 percent the draw gave him is not left to chance), and A on him begins the rematch.
+        app.world_mut().resource_mut::<Session>().state.vs_seeker.mark(BEN_LOCAL, 1);
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            sim.game.position = Cell(17, 5);
+            sim.game.facing = Cell(0, -1);
+            let world = sim.world.clone();
+            sim.game.interact(&world);
+            assert_eq!(sim.game.pending_script.as_ref().map(|s| s.0.as_str()), Some("Route3_EventScript_Ben"));
+        }
+        for n in 0..3000 {
+            frame(&mut app, n % 4 == 0);
+            if app.world().resource::<super::super::battle_screen::Screen>().active {
+                break;
+            }
+        }
+        assert!(app.world().resource::<super::super::battle_screen::Screen>().active, "the rematch began: {}", app.world().resource::<Field>().waiting_on());
+        assert!(app.world().resource::<Field>().waiting_on().contains(&format!("trainer: {BEN_2}")), "{}", app.world().resource::<Field>().waiting_on());
+        // The win: the end of the battle as the field reads it.
+        {
+            let mut screen = app.world_mut().resource_mut::<super::super::battle_screen::Screen>();
+            screen.battle.winner = Some(0);
+            screen.active = false;
+        }
+        for n in 0..1200 {
+            frame(&mut app, n % 4 == 0);
+            if app.world().resource::<Session>().state.events.flag_get(0x500 + BEN_2) {
+                break;
+            }
+        }
+        let state = &app.world().resource::<Session>().state;
+        assert!(state.events.flag_get(0x500 + BEN_2), "the stronger team is beaten: its flag is set");
+        assert!(!state.vs_seeker.is_ready(BEN_LOCAL), "a won rematch takes his readiness away");
     }
 }

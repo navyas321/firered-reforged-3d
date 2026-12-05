@@ -169,6 +169,9 @@ pub struct Data {
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
+    /// The VS SEEKER's table (vs_seeker.c sRematches, VS-6): 221 rows of six trainer numbers, SKIP (0xFFFF) or 0 for none.
+    #[serde(default)]
+    pub rematches: Vec<[u16; 6]>,
     /// PlayTrainerEncounterMusic's switch (battle_setup.c): the song of each kind of encounter music, and the default.
     #[serde(default)]
     pub encounter_songs: EncounterSongs,
@@ -181,6 +184,9 @@ pub struct Data {
     /// gSpeciesNames (species_names.h) by species: the names FireRed's own texts say ("MR. MIME").
     #[serde(default)]
     pub species_labels: HashMap<u16, String>,
+    /// The FAME CHECKER's sixteen people, their facts and the scripts that unlock them (fame_checker.rs; tools/import_fame.py).
+    #[serde(default)]
+    pub fame: crate::fame_checker::FameData,
     /// Every list a script asks (script_menu.c's multichoice sets and field_specials.c's ListMenu lists), rows as FireRed's
     /// build shows them: tools/import_core.py, choice_list.rs.
     #[serde(default)]
@@ -1006,6 +1012,14 @@ pub const VAR_PC_BOX_TO_SEND_MON: u16 = 0x4037;
 pub const FLAG_SHOWN_BOX_WAS_FULL_MESSAGE: u16 = 0x843;
 /// FLAG_SYS_NOT_SOMEONES_PC (flags.h 1386: SYS_FLAGS + 0x34): set once Bill's PC is the one the player uses.
 pub const FLAG_SYS_NOT_SOMEONES_PC: u16 = 0x834;
+/// FLAG_SYS_B_DASH (flags.h 1381: SYS_FLAGS + 0x2F): the RUNNING SHOES are the player's; PewterCity_EventScript_AideGiveRunningShoes sets it
+/// (PewterCity/scripts.inc 722) and field_player_avatar.c 516 lets the B button run only while it is set.
+pub const FLAG_SYS_B_DASH: u16 = 0x82F;
+/// VAR_MAP_SCENE_PEWTER_CITY (vars.h 160): 0 before BROCK is beaten, 1 once he is (PewterCity_Gym/scripts.inc 16; the three coord events of the
+/// aide's scene at (46,21..23) fire on 1), 2 after the aide's scene (scripts.inc 723).
+pub const VAR_MAP_SCENE_PEWTER_CITY: u16 = 0x406C;
+/// FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY (flags.h 162): the aide is hidden while it is set; BROCK's win clears it (PewterCity_Gym/scripts.inc 18).
+pub const FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY: u16 = 0x092;
 
 /// ResetPokemonStorageSystem (pokemon_storage_system_menu.c 415-416): a box is named gText_Box ("BOX", strings.c 684)
 /// and its number, BOX1 to BOX14.
@@ -1450,6 +1464,14 @@ pub struct State {
     /// way to earn it and needs two players, so it stays what it was: 0. Absent in an older save.
     #[serde(default)]
     pub berry_powder: u32,
+    /// The VS SEEKER's battery, offer count and marks (vs_seeker.rs; FireRed's trainerRematchStepCounter and trainerRematches). Absent in an
+    /// older save: empty, FireRed's new-game state.
+    #[serde(default)]
+    pub vs_seeker: crate::vs_seeker::Saved,
+    /// gSaveBlock1Ptr->fameChecker (fame_checker.rs): what the FAME CHECKER holds of each of sixteen people. Absent in a save made
+    /// before the FAME CHECKER was built: `fame_checker::catch_up_save` gives it what the save's story flags say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fame_checker: Option<crate::fame_checker::FameChecker>,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1545,6 +1567,12 @@ impl Rules {
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
     pub fn no_hms(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
+    /// RUNNING SHOES FROM THE START (the owner's choice, 2026-12-04, split by preset): under Modern (and Custom, as NO HMs) the B button runs from the
+    /// first step and FireRed's RUNNING SHOES flag is the player's with it; under FireRed original running is FireRed's: from the aide in Pewter
+    /// City. It has no row of its own: it follows the preset.
+    pub fn shoes_from_start(self) -> bool {
         self.preset() != Preset::FireRed
     }
     /// AUTOSAVE's value (on until a save says otherwise).
@@ -1736,6 +1764,47 @@ impl State {
             PlayersScreen::Naming => self.party = now.party.clone(),
         }
     }
+    /// The RUNNING SHOES are the player's (FLAG_SYS_B_DASH): FireRed's one mark, however they came (the aide's scene or the rules).
+    pub fn has_running_shoes(&self) -> bool {
+        self.events.flag_get(FLAG_SYS_B_DASH)
+    }
+    /// Gives the RUNNING SHOES as the rules do (Rules::shoes_from_start): FireRed's flag set, and the aide's scene done without playing:
+    /// its scene variable at 2 and the aide hidden, so the three trigger cells of Pewter City never fire and FireRed's text is never
+    /// changed. Run whenever the flag is set, so BROCK's win (which sets the variable to 1 and shows the aide) is settled at once;
+    /// where FireRed's own scene ran, the variable is already 2 and nothing changes. True when the flag was set just now.
+    pub fn give_running_shoes(&mut self) -> bool {
+        let new = !self.has_running_shoes();
+        self.events.flag_set(FLAG_SYS_B_DASH);
+        self.settle_aide_scene();
+        new
+    }
+    /// The rules' side of the RUNNING SHOES, the one rule every frame and every load asks (Session::follow_shoes): not FireRed original's, the
+    /// shoes are given; FireRed original's own are only ever FireRed's (the aide sets the flag), and a flag set by either way settles the aide's
+    /// scene. True when the shoes were given just now.
+    pub fn follow_running_shoes(&mut self) -> bool {
+        if self.rules().shoes_from_start() {
+            return self.give_running_shoes();
+        }
+        self.settle_aide_scene();
+        false
+    }
+    /// The player's own switch from Modern to FireRed original (D-557): before the aide's scene point (BROCK not yet beaten, FLAG_BADGE01_GET;
+    /// the aide's trigger cells are not live before it) the shoes the rules gave are taken back, so FireRed's scene plays and gives them;
+    /// after it they stay. A Free play game has no story to play the scene in and keeps them. Never run by a load. True when taken back.
+    pub fn take_back_rules_shoes(&mut self) -> bool {
+        if self.play() != Play::Story || !self.has_running_shoes() || self.events.flag_get(0x820) {
+            return false;
+        }
+        self.events.flag_clear(FLAG_SYS_B_DASH);
+        true
+    }
+    /// With the flag set the aide has nothing to give (see give_running_shoes).
+    pub fn settle_aide_scene(&mut self) {
+        if self.has_running_shoes() && self.events.var_get(VAR_MAP_SCENE_PEWTER_CITY) == Ok(1) {
+            let _ = self.events.var_set(VAR_MAP_SCENE_PEWTER_CITY, 2);
+            self.events.flag_set(FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY);
+        }
+    }
     /// CountItemsInPC (item.c 353).
     pub fn pc_count(&self) -> usize {
         self.pc_items.iter().filter(|s| s.holds()).count()
@@ -1775,6 +1844,8 @@ impl State {
     /// ClearTempFieldEventData (overworld.c 762 and 797), so a temporary flag lives one map visit as the scripts expect.
     pub fn map_loaded(&mut self) {
         self.events.clear_temp();
+        // MapResetTrainerRematches (overworld.c 765 and 800): any map load ends an offer of the VS SEEKER.
+        crate::vs_seeker::map_loaded(self);
     }
     /// event_data.c:EnableNationalPokedex/IsNationalPokedexEnabled keeps three
     /// redundant markers and requires all of them when reading the state.
@@ -2006,6 +2077,9 @@ impl State {
             registered_item: 0,
             coins: 0,
             berry_powder: 0,
+            vs_seeker: Default::default(),
+            // NewGameInitData: ResetFameChecker.
+            fame_checker: Some(crate::fame_checker::FameChecker::new()),
             pc_box_to_send_mon: 0,
         }
     }
