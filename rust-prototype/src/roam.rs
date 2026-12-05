@@ -1938,10 +1938,11 @@ mod tests {
         fewer.moves.remove("MOVE_TACKLE");
         fewer.moves.remove("MOVE_TAIL_WHIP");
         assert!(battle_ready(&core, &fewer, "Rattata", 2, 4), "the engine's claim decides");
-        // A kind with an ability the engine has not built whole is not ready (WONDER GUARD, 25, is not on the list).
-        assert!(!crate::engine::ability_whole(25));
+        // A kind with an ability the engine has not built whole is not ready (the sixteen of 0.17.2 are built; the first number
+        // the list lacks stands for one that is not).
+        let unbuilt = (1u8..=255).find(|a| !crate::engine::ability_whole(*a)).expect("some ability is still not built");
         let mut odd = crate::battle::Data::source();
-        odd.species.iter_mut().find(|s| s.name == "Rattata").unwrap().abilities = [25, 0];
+        odd.species.iter_mut().find(|s| s.name == "Rattata").unwrap().abilities = [unbuilt, 0];
         assert!(!battle_ready(&core, &odd, "Rattata", 2, 4), "an ability not built whole");
         assert!(!roamable("pallet_town", table("pallet_town"), has), "no land table");
     }

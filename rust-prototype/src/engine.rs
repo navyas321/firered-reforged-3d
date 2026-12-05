@@ -245,6 +245,16 @@ fn modulate(damage: &mut i64, result: &mut u8, mul: u8, power: u32) {
     }
 }
 
+/// AttacksThisTurn (battle_script_commands.c 7846-7863) == 2: not a charging turn of a two-turn move (SOLAR BEAM in sun attacks at once).
+fn attacks_this_turn(b: &Battle, data: &BattleData, r: &Run) -> bool {
+    let effect = data.moves.get(&r.move_id).map_or("", |m| m.effect.as_str());
+    if effect == "EFFECT_SOLAR_BEAM" && b.weather & WEATHER_SUN != 0 {
+        return true;
+    }
+    let two_turn = matches!(effect, "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE" | "EFFECT_BIDE");
+    !(two_turn && r.hit_marker & hit_marker_bit("HITMARKER_CHARGING").unwrap_or(0) != 0)
+}
+
 /// Cmd_typecalc's walk over gTypeEffectiveness for a move of `move_type` against `types` (the second only when it
 /// differs), stopping at TYPE_FORESIGHT for a target under FORESIGHT.
 fn type_walk(table: &[(u8, u8, u8)], mut damage: i64, mut result: u8, move_type: u8, types: [u8; 2], foresight: bool, power: u32) -> (i64, u8) {
@@ -570,6 +580,23 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (70, "DROUGHT: battle_util.c 1766-1773 (ABILITYEFFECT_ON_SWITCHIN: gBattleWeather = B_WEATHER_SUN, permanent), battle_scripts_1.s 4013 (BattleScript_DroughtActivates); today's form (AB-1, AB-6 b): five turns, none when the sun is already up, data/abilities.ts 1088-1096, data/conditions.ts sunnyday duration 5"),
     (23, "SHADOW TAG: battle_main.c 3018-3030 (IsRunningFromBattleImpossible), 3202 (switching, Battle::switch_blocked); today's form (AB-1): a GHOST or another SHADOW TAG holder is not held, data/abilities.ts 4157-4170, sim/pokemon.ts runTrappingImmunity 2291-2296"),
     (104, "MOLD BREAKER: its holder's move ignores the abilities of the table MOLD_BREAKABLE (data/abilities.ts 2690-2700, the `breakable` flag; sim/pokemon.ts ignoringAbility), \"breaks the mold\" as it comes in (onStart)"),
+    // 0.17.2, the abilities of the kinds past 151: the sixteen. Each has a test through the real battle path (engine::tests, `ab386_*`).
+    (2, "DRIZZLE: battle_util.c 1744-1752 (ON_SWITCHIN: rain, permanent), battle_scripts_1.s BattleScript_DrizzleActivates; today's form: 5 turns, nothing when rain is up (data/abilities.ts drizzle)"),
+    (45, "SAND STREAM: battle_util.c 1754-1763 (ON_SWITCHIN: sandstorm, permanent), BattleScript_SandstreamActivates; today's form: 5 turns (data/abilities.ts sandstream)"),
+    (37, "HUGE POWER: pokemon.c 2437 (CalculateBaseDamage: the ATTACK doubled for a physical move); data/abilities.ts hugepower"),
+    (74, "PURE POWER: pokemon.c 2438 (the same as HUGE POWER); data/abilities.ts purepower"),
+    (63, "MARVEL SCALE: pokemon.c 2490-2491 (a physical move's DEFENSE x1.5 at a Pokemon with a status); data/abilities.ts marvelscale"),
+    (57, "PLUS: pokemon.c 2484-2487 (SP. ATK x1.5 with a MINUS holder on the field, a foe too); today's form: an ally with PLUS or MINUS only, a 6144/4096 chain (data/abilities.ts plus)"),
+    (58, "MINUS: pokemon.c 2484-2487 (the same with PLUS); data/abilities.ts minus"),
+    (24, "ROUGH SKIN: battle_util.c 1981-1996 (ON_DAMAGE: a contact attacker loses max HP / 16), BattleScript_RoughSkinActivates; today's form: / 8 (data/abilities.ts roughskin)"),
+    (16, "COLOR CHANGE: battle_util.c 1966-1980 (ON_DAMAGE: the holder takes the type of the move that damaged it), BattleScript_ColorChangeActivates; data/abilities.ts colorchange"),
+    (25, "WONDER GUARD: battle_script_commands.c 1328-1337 (typecalc), 1409-1418 (typecalc2): a damaging move that is not super effective misses; data/abilities.ts wonderguard"),
+    (40, "MAGMA ARMOR: battle_script_commands.c 2266 (SetMoveEffect: no freeze), battle_util.c 2129 (moveend's cure of a freeze); data/abilities.ts magmaarmor"),
+    (21, "SUCTION CUPS: BattleScript_AbilityPreventsPhasingOut (battle_scripts_1.s 599: WHIRLWIND, ROAR and the forced switch do not move its holder); data/abilities.ts suctioncups"),
+    (73, "WHITE SMOKE: battle_script_commands.c 3989, 6706 (no stat drop from a foe), battle_scripts_1.s 3993 (INTIMIDATE); data/abilities.ts whitesmoke"),
+    (54, "TRUANT: battle_script_commands.c 5003, battle_util.c 1868 (every other turn the holder loafs); data/abilities.ts truant"),
+    (59, "FORECAST: battle_util.c 1739-1742, 2290 (CASTFORM's form follows the weather); data/abilities.ts forecast"),
+    (77, "AIR LOCK: weather_has_effect (battle_util.c: no weather effect while it is on the field); data/abilities.ts airlock"),
     (185, "PARENTAL BOND: a damaging single-target move hits twice, the second at a quarter of the damage (data/abilities.ts 3171-3188; sim/battle-actions.ts 1796-1800 modifyDamage: the bond modifier 0.25 after the +2), on the scripts that end in BattleScript_EffectHit and its entries (BattleScript_ModernParentalBond)"),
 ];
 
@@ -605,7 +632,7 @@ pub enum Forms {
 /// behaviour change for a `Same` row: `data/mods/<gen>/abilities.ts`) and against the pinned data/abilities.ts.
 pub const ABILITY_FORMS: [(u8, &str, Forms); 77] = [
     (1, "STENCH", Forms::Both),
-    (2, "DRIZZLE", Forms::Waiting),
+    (2, "DRIZZLE", Forms::Both),
     (3, "SPEED BOOST", Forms::Same),
     (4, "BATTLE ARMOR", Forms::Same),
     (5, "STURDY", Forms::Both),
@@ -619,7 +646,7 @@ pub const ABILITY_FORMS: [(u8, &str, Forms); 77] = [
     (13, "CLOUD NINE", Forms::Same),
     (14, "COMPOUND EYES", Forms::Both),
     (15, "INSOMNIA", Forms::Same),
-    (16, "COLOR CHANGE", Forms::Waiting),
+    (16, "COLOR CHANGE", Forms::Same),
     (17, "IMMUNITY", Forms::Same),
     (18, "FLASH FIRE", Forms::Both),
     (19, "SHIELD DUST", Forms::Same),
@@ -627,8 +654,8 @@ pub const ABILITY_FORMS: [(u8, &str, Forms); 77] = [
     (21, "SUCTION CUPS", Forms::Same),
     (22, "INTIMIDATE", Forms::Both),
     (23, "SHADOW TAG", Forms::Both),
-    (24, "ROUGH SKIN", Forms::Waiting),
-    (25, "WONDER GUARD", Forms::Waiting),
+    (24, "ROUGH SKIN", Forms::Both),
+    (25, "WONDER GUARD", Forms::Same),
     (26, "LEVITATE", Forms::Same),
     (27, "EFFECT SPORE", Forms::Both),
     (28, "SYNCHRONIZE", Forms::Both),
@@ -648,7 +675,7 @@ pub const ABILITY_FORMS: [(u8, &str, Forms); 77] = [
     (42, "MAGNET PULL", Forms::Same),
     (43, "SOUNDPROOF", Forms::Both),
     (44, "RAIN DISH", Forms::Same),
-    (45, "SAND STREAM", Forms::Waiting),
+    (45, "SAND STREAM", Forms::Both),
     (46, "PRESSURE", Forms::Same),
     (47, "THICK FAT", Forms::Both),
     (48, "EARLY BIRD", Forms::Same),
@@ -657,12 +684,12 @@ pub const ABILITY_FORMS: [(u8, &str, Forms); 77] = [
     (51, "KEEN EYE", Forms::Both),
     (52, "HYPER CUTTER", Forms::Same),
     (53, "PICKUP", Forms::Both),
-    (54, "TRUANT", Forms::Waiting),
+    (54, "TRUANT", Forms::Same),
     (55, "HUSTLE", Forms::Same),
     (56, "CUTE CHARM", Forms::Both),
-    (57, "PLUS", Forms::Waiting),
-    (58, "MINUS", Forms::Waiting),
-    (59, "FORECAST", Forms::Waiting),
+    (57, "PLUS", Forms::Both),
+    (58, "MINUS", Forms::Both),
+    (59, "FORECAST", Forms::Same),
     (60, "STICKY HOLD", Forms::Same),
     (61, "SHED SKIN", Forms::Both),
     (62, "GUTS", Forms::Same),
@@ -680,7 +707,7 @@ pub const ABILITY_FORMS: [(u8, &str, Forms); 77] = [
     (74, "PURE POWER", Forms::Same),
     (75, "SHELL ARMOR", Forms::Same),
     (76, "CACOPHONY", Forms::Same),
-    (77, "AIR LOCK", Forms::Waiting),
+    (77, "AIR LOCK", Forms::Same),
 ];
 
 
@@ -1583,7 +1610,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 r.chooser = 1;
                 r.foe = a;
                 r.self_hit = true;
-                r.damage = i64::from(battle::base_damage(&b.mons[a], &b.mons[a], 40, 0, false));
+                r.damage = i64::from(if b.modern_abilities { battle::base_damage(&b.mons[a], &b.mons[a], 40, 0, false) } else { battle::base_damage_self_hit(&b.mons[a]) });
                 b.unable[a] = true;
                 return Some(Then::Goto("BattleScript_MoveUsedIsConfused"));
             }
@@ -1858,7 +1885,7 @@ fn add_effects(b: &mut Battle, data: &BattleData, r: &mut Run) -> Result<(), Str
 /// EFFECT SPORE (one in ten: sleep, poison or paralysis), POISON POINT, STATIC, FLAME BODY (one in three each),
 /// on a contact move that had an effect and damaged the target in this action, the user still standing and not hit by
 /// itself in confusion. The draws only once the rest holds, in the source's order. Sets the effect on the user
-/// with the ability's marker; COLOR CHANGE and ROUGH SKIN are not built (not on ABILITIES_WHOLE). CUTE CHARM's love
+/// with the ability's marker; COLOR CHANGE and ROUGH SKIN (0.17.2) run their own scripts. CUTE CHARM's love
 /// is below. AB-2: FireRed's lines first, today's form (`modern_abilities`) beside them in
 /// `on_damage_ability_today`.
 fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&'static str> {
@@ -1868,6 +1895,24 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&
     if b.mons[t].ability == 130 && r.out.result & NO_EFFECT == 0 && b.mons[a].hp != 0 && !r.self_hit && r.damaged[t] {
         cursed_body(b, data, r);
     }
+    // COLOR CHANGE (battle_util.c 1966-1980; data/abilities.ts colorchange onAfterMoveSecondary, the same rule): a damaging move that
+    // took effect, not STRUGGLE, that damaged the holder who still stands and is not of the move's type: the holder becomes that
+    // type (contact or not). BattleScript_ColorChangeActivates says it.
+    if b.mons[t].ability == 16
+        && r.out.result & NO_EFFECT == 0
+        && r.move_id != battle::STRUGGLE
+        && r.mv.power != 0
+        && r.damaged[t]
+        && !b.mons[t].types.contains(&r.mv.move_type)
+        && b.mons[t].hp != 0
+        && !r.self_hit
+    {
+        let ty = r.mv.move_type;
+        b.mons[t].types = [ty, ty];
+        r.buff1 = TYPE_SHORT_NAMES.get(usize::from(ty)).copied().unwrap_or("???").into();
+        record_ability(b, t, 16);
+        return Some("BattleScript_ColorChangeActivates");
+    }
     let holds = r.out.result & NO_EFFECT == 0
         && b.mons[a].hp != 0
         && !r.self_hit
@@ -1875,6 +1920,14 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&
         && contact;
     if !holds {
         return None;
+    }
+    // ROUGH SKIN (battle_util.c 1981-1996): the attacker loses a sixteenth of its largest HP (at least 1); today's form
+    // (data/abilities.ts roughskin: baseMaxhp / 8) an eighth. Passive damage through BattleScript_RoughSkinActivates.
+    if b.mons[t].ability == 24 {
+        let max = i64::from(b.mons[a].stats[0]);
+        r.damage = (max / if b.modern_abilities { 8 } else { 16 }).max(1);
+        record_ability(b, t, 24);
+        return Some("BattleScript_RoughSkinActivates");
     }
     // TANGLING HAIR (data/abilities.ts tanglinghair onDamagingHit): no roll; the attacker's SPEED down one, as a stat change it is
     // given (CLEAR BODY, MIST and the rest stop it as they stop any). Under both rule sets: an Alolan form already owned keeps it (FV-6f).
@@ -2913,11 +2966,6 @@ fn run_script_with(b: &mut Battle, data: &BattleData, label: &str, attacker: usi
 /// damagecalc multiplies it; SPIT UP (stockpiletobasedamage) takes it times the stockpile.
 fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usize) -> Result<u32, String> {
     let physical = physical(b, r)?;
-    // PLUS and MINUS (pokemon.c 2484-2487) read the whole field for the other ability; in a double battle that is the partner's:
-    // not on the engine yet (the ability itself is not built in a single battle).
-    if b.double && matches!(b.mons[actor].ability, 57 | 58) {
-        return Err(format!("{}: PLUS and MINUS have a double battle branch (ABILITY_ON_FIELD2, pokemon.c 2484-2487) that is not on the engine yet", r.move_id));
-    }
     let weather = if weather_has_effect2(b) { b.weather } else { 0 };
     let mut power = if r.dynamic_power != 0 { r.dynamic_power } else { r.mv.power };
     // CalculateBaseDamage (pokemon.c 2492-2495): MUD SPORT on any battler halves an ELECTRIC move's
@@ -2974,6 +3022,18 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
     // category, by the move's type: x0.5), then the holder's FLASH FIRE (1342-1381: x1.5 on a FIRE move) and the pinch
     // abilities (x1.5).
     let mut today = battle::Today::default();
+    // PLUS and MINUS (pokemon.c 2484-2487, ABILITY_ON_FIELD2 over every battler): FireRed's form pairs the attacker's with ANY battler on
+    // the field holding the other (a foe too, a fainted one too); today's form (data/abilities.ts plus, minus: onModifySpA) needs an
+    // ally holding either, standing (sim/pokemon.ts allies), so a single battle never has one.
+    if !physical && b.modern_abilities {
+        let ally = battle::partner(actor);
+        if matches!(user.ability, 57 | 58) && b.double && ally < b.mons.len() && b.mons[ally].hp != 0 && !b.absent[ally] && matches!(b.mons[ally].ability, 57 | 58) {
+            today.on = true;
+            today = today.chained(6144);
+        }
+    } else if !physical {
+        today.plus_minus = (user.ability == 57 && b.mons.iter().any(|m| m.ability == 58)) || (user.ability == 58 && b.mons.iter().any(|m| m.ability == 57));
+    }
     if b.modern_abilities {
         today.on = true;
         if b.mons[r.foe].ability == 47 && matches!(r.mv.move_type, 10 | 15) {
@@ -2984,6 +3044,10 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
         }
         if pinch {
             today = today.chained(6144);
+        }
+        // HUGE POWER and PURE POWER, today's form (data/abilities.ts hugepower, purepower: onModifyAtk, chainModify(2)): on the stat after its stage.
+        if physical && matches!(user.ability, 37 | 74) {
+            today = today.chained(8192);
         }
     }
     // REFLECT halves the physical branch, LIGHT SCREEN the special (by the split's branch, RULES s3).
@@ -3005,6 +3069,10 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
             def.stats[5] = def.stats[2];
             def.stages[4] = def.stages[1];
         }
+    }
+    // HUGE POWER and PURE POWER (pokemon.c 2437-2438): the ATTACK doubled, before the badges and the items.
+    if physical && !b.modern_abilities && matches!(atk.ability, 37 | 74) {
+        atk.stats[1] = (2 * u32::from(atk.stats[1])).min(u32::from(u16::MAX)) as u16;
     }
     // S-8, the badges (CalculateBaseDamage, pokemon.c 2440-2447; ShouldGetStatBadgeBoost 2381-2382): on the player's
     // Pokemon only, before the held items and the stages, each times 1.1: BOULDERBADGE the attacker's ATTACK,
@@ -3032,6 +3100,11 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
     // E-1b: SELF-DESTRUCT and EXPLOSION halve the target's DEFENSE (CalculateBaseDamage, pokemon.c 2505-2507), after its
     // items and before its stages; not with the newest games' formula.
     if !b.modern_formula && r.mv.effect == "EFFECT_EXPLOSION" {
+        // MARVEL SCALE's x1.5 comes first (pokemon.c 2490-2491), then the half (2505-2507): take it here and let the core skip it.
+        if physical && !b.modern_abilities && def.ability == 63 && def.status != 0 {
+            def.stats[2] = (150 * u32::from(def.stats[2]) / 100).min(u32::from(u16::MAX)) as u16;
+            def.status = 0;
+        }
         def.stats[2] /= 2;
     }
     let base = if b.modern_formula {
@@ -3966,7 +4039,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_typecalc (battle_script_commands.c 1274-1342): not for STRUGGLE. STAB (x 15 / 10); LEVITATE
             // against GROUND; else every gTypeEffectiveness entry for the move's type in the table's order, each
             // rounding (ModulateDmgByType), the ones after TYPE_FORESIGHT skipped for a target under FORESIGHT.
-            // WONDER GUARD is not built (a named stop).
+            // WONDER GUARD (1328-1337) is at the end of this arm.
             "typecalc" => {
                 if r.move_id != "MOVE_STRUGGLE" {
                     let move_type = r.mv.move_type;
@@ -3998,8 +4071,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             (r.damage, r.out.result) = type_walk(&type_table(data)?, r.damage, r.out.result, move_type, t.types, foresight, power);
                         }
                     }
-                    if t.ability == 25 && r.out.result & NO_EFFECT == 0 {
-                        return Err(format!("{}: WONDER GUARD is not built yet", r.move_id));
+                    // WONDER GUARD (1328-1337): a damaging move that is not super effective (super and not very effective
+                    // cancelled already) misses, "avoided damage"; today's form (data/abilities.ts wonderguard onTryHit) is the same.
+                    if t.ability == 25 && attacks_this_turn(b, data, &r) && r.out.result & SUPER_EFFECTIVE == 0 && r.mv.power != 0 {
+                        r.out.result |= MISSED;
+                        r.miss_type = 3; // B_MSG_AVOIDED_DMG
+                        record_ability(b, r.foe, 25);
                     }
                     if r.out.result & DOESNT_AFFECT_FOE != 0 {
                         b.unable[actor] = true; // gProtectStructs[].targetNotAffected
@@ -4234,16 +4311,17 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_adjustsetdamage: FOCUS BAND and ENDURE only, neither in a battle yet.
             "adjustsetdamage" => hang_on(b, data, &mut r, true),
             // Cmd_typecalc2: LEVITATE against GROUND, and "doesn't affect" (the other flags come with damagecalc).
-            // WONDER GUARD waits for its ability.
             "typecalc2" => {
-                let t = &b.mons[r.foe];
+                let t = b.mons[r.foe].clone();
                 // gBattleMoves[].type (not a dynamic type); a 0 for either type ends the walk with DOESNT_AFFECT_FOE;
-                // the SE / NVE flags it gathers only feed WONDER GUARD (not built: a named stop).
-                let move_type = move_of(data, &r.move_id)?.move_type;
+                // the SE / NVE flags it gathers feed WONDER GUARD (4423-4433).
+                let mv = move_of(data, &r.move_id)?;
+                let move_type = mv.move_type;
                 if t.ability == 26 && move_type == 4 {
                     r.out.result |= MISSED | DOESNT_AFFECT_FOE;
                     r.miss_type = 4; // B_MSG_GROUND_MISS
                 } else {
+                    let (mut se, mut nve) = (false, false);
                     for (atk, def, mul) in type_table(data)? {
                         if atk == FORESIGHT {
                             if t.status2 & STATUS2_FORESIGHT != 0 {
@@ -4251,13 +4329,22 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             }
                             continue;
                         }
-                        if atk == move_type && mul == 0 && (def == t.types[0] || (def == t.types[1] && t.types[0] != t.types[1])) {
-                            r.out.result |= DOESNT_AFFECT_FOE;
-                            break;
+                        if atk == move_type && (def == t.types[0] || (def == t.types[1] && t.types[0] != t.types[1])) {
+                            match mul {
+                                0 => {
+                                    r.out.result |= DOESNT_AFFECT_FOE;
+                                    break;
+                                }
+                                5 => nve = true,
+                                20 => se = true,
+                                _ => {}
+                            }
                         }
                     }
-                    if t.ability == 25 {
-                        return Err(format!("{}: WONDER GUARD is not built yet", r.move_id));
+                    if t.ability == 25 && attacks_this_turn(b, data, &r) && (!se || nve) && mv.power != 0 {
+                        r.out.result |= MISSED;
+                        r.miss_type = 3; // B_MSG_AVOIDED_DMG
+                        record_ability(b, r.foe, 25);
                     }
                 }
                 if r.out.result & DOESNT_AFFECT_FOE != 0 {
@@ -6999,7 +7086,7 @@ pub fn replacement_effects(b: &mut Battle, data: &BattleData, side: usize) -> Re
 
 /// HandleFaintedMonActions case 6 (battle_util.c 1206-1215): AbilityBattleEffects(ABILITYEFFECT_INTIMIDATE1), then ABILITYEFFECT_TRACE,
 /// then ItemBattleEffects(ITEMEFFECT_NORMAL, 0, TRUE) (battler 0's held item, with moveTurn TRUE), then ABILITYEFFECT_FORECAST
-/// (FORECAST is not built: ability table, Forms::Waiting). Each repeats while it acts, as the case does.
+/// (FORECAST: ability table, Forms::Same). Each repeats while it acts, as the case does.
 pub fn fainted_actions_case6(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     intimidate(b, data)?;
     trace(b, data)?;
@@ -7070,7 +7157,7 @@ fn items_switch_in(b: &mut Battle, data: &BattleData, side: usize) -> Result<(),
 /// none when the sun is up already) and MOLD BREAKER's line (MODERN only, data/abilities.ts onStart).
 /// CastformDataTypeChange for one battler and, when it changes, BattleScript_CastformChange (the animation is the picture's: the look's key,
 /// `Mon::form_key`; then "{CASTFORM} transformed!"). True when it changed. FireRed's code, whatever the abilities rule (the MODERN FORECAST
-/// is not built: ability table, Forms::Waiting).
+/// : ability table, Forms::Same).
 fn castform_change(b: &mut Battle, data: &BattleData, side: usize) -> Result<bool, String> {
     let m = &b.mons[side];
     let Some(look) = crate::fr_forms::castform::change(&m.species, m.ability, m.hp, m.types, b.weather, weather_has_effect(b)) else { return Ok(false) };
@@ -7107,17 +7194,27 @@ fn announce_abilities(b: &mut Battle, data: &BattleData, side: usize) -> Result<
         _ => {}
     }
     match b.mons[side].ability {
-        70 => {
+        // ABILITYEFFECT_ON_SWITCHIN (battle_util.c 1744-1773): DRIZZLE, SAND STREAM and DROUGHT set their weather unless it is permanent
+        // already (FireRed's form: the weather stays for good, a temporary one becomes permanent); today's form (data/abilities.ts
+        // 1078-1096, 3998-4006; sim/field.ts setWeather): five turns, and nothing when that weather is up already.
+        weather_ability @ (2 | 45 | 70) => {
+            let (group, temporary, permanent, script) = match weather_ability {
+                2 => (WEATHER_RAIN, 1u16, 1u16 << 2, "BattleScript_DrizzleActivates"),
+                45 => (WEATHER_SANDSTORM, 1 << 3, 1 << 4, "BattleScript_SandstreamActivates"),
+                _ => (WEATHER_SUN, 1 << 5, 1 << 6, "BattleScript_DroughtActivates"),
+            };
             let modern = b.modern_abilities;
-            if modern && b.weather & WEATHER_SUN != 0 || !modern && b.weather & (1 << 6) != 0 {
+            if modern && b.weather & group != 0 || !modern && b.weather & permanent != 0 {
                 return Ok(());
             }
             if modern {
-                (b.weather, b.weather_turns) = (1 << 5, 5);
+                (b.weather, b.weather_turns) = (temporary, 5);
             } else {
-                b.weather = WEATHER_SUN;
+                // The decomp sets the permanent and the temporary bit (battle_util.c 1750, 1760, 1769), not the whole group: RAIN's
+                // downpour bit stays clear.
+                b.weather = temporary | permanent;
             }
-            run_script(b, data, "BattleScript_DroughtActivates", side, 0)?;
+            run_script(b, data, script, side, 0)?;
         }
         104 if b.modern_abilities => {
             let mut r = script_run(data, "BattleScript_ModernSwitchEnd", side, 0)?;
@@ -14237,11 +14334,8 @@ mod tests {
         // of FireRed's table, so the kinds past the 151 bring abilities no battle builds yet. They are this list, which only
         // shrinks (an ability built leaves it): a battle with one is not the engine's whole play (abilities_whole), and
         // roam::battle_ready keeps a kind that holds one off the roaming maps; the kind itself battles.
-        const NOT_YET_BUILT: [&str; 16] = [
-            "ABILITY_AIR_LOCK", "ABILITY_COLOR_CHANGE", "ABILITY_DRIZZLE", "ABILITY_FORECAST", "ABILITY_HUGE_POWER", "ABILITY_MAGMA_ARMOR",
-            "ABILITY_MARVEL_SCALE", "ABILITY_MINUS", "ABILITY_PLUS", "ABILITY_PURE_POWER", "ABILITY_ROUGH_SKIN", "ABILITY_SAND_STREAM",
-            "ABILITY_SUCTION_CUPS", "ABILITY_TRUANT", "ABILITY_WHITE_SMOKE", "ABILITY_WONDER_GUARD",
-        ];
+        // The list is empty since the abilities of the kinds past 151 were built (0.17.2); an ability not built again would be named here.
+        const NOT_YET_BUILT: [&str; 0] = [];
         assert!(NOT_YET_BUILT.iter().all(|a| !built(a)), "an ability on the list is built: take it off");
         for s in d.species.iter().take(151) {
             let key = format!("SPECIES_{}", s.name.to_uppercase().replace(['\'', '.'], "").replace([' ', '-'], "_"));
@@ -14284,13 +14378,14 @@ mod tests {
             "STENCH", "STURDY", "STATIC", "EFFECT SPORE", "SYNCHRONIZE", "POISON POINT", "ILLUMINATE", "FLAME BODY", "CUTE CHARM", "KEEN EYE",
             "VOLT ABSORB", "OBLIVIOUS", "FLASH FIRE", "OWN TEMPO", "INTIMIDATE", "LIGHTNING ROD", "INNER FOCUS", "SOUNDPROOF", "THICK FAT",
             "SERENE GRACE", "TRACE", "PICKUP", "LIQUID OOZE", "SAND VEIL", "COMPOUND EYES", "SHED SKIN", "OVERGROW", "BLAZE", "TORRENT", "SWARM", "SHADOW TAG", "DROUGHT",
+            "DRIZZLE", "SAND STREAM", "ROUGH SKIN", "PLUS", "MINUS",
         ];
         let mut got = both.clone();
         want.sort_unstable();
         got.sort_unstable();
         assert_eq!(got, want);
         // What waits only shrinks: the abilities not built, with a difference.
-        assert!(count(Forms::Waiting) <= 11, "the unbuilt abilities with a difference: DRIZZLE, COLOR CHANGE, ROUGH SKIN, WONDER GUARD, SAND STREAM, TRUANT, HUSTLE, PLUS, MINUS, FORECAST, AIR LOCK");
+        assert!(count(Forms::Waiting) <= 11, "abilities that wait unbuilt with a difference (none since 0.17.2; the count only shrinks)");
         assert_eq!(count(Forms::Same) + count(Forms::Both) + count(Forms::Waiting), 77);
         // The abilities of the kinds in the game (the first 151 among them) are each `Same` or `Both` or built: none waits.
         let (d, _) = data();
@@ -15190,7 +15285,7 @@ mod tests {
         b.mons[0].ability = 65;
         b.mons[1].ability = 51;
         assert!(abilities_whole(&b));
-        b.mons[1].ability = 2; // DRIZZLE, not built
+        b.mons[1].ability = (1u8..=255).find(|a| !ability_whole(*a)).expect("an ability not built"); // one the list lacks
         assert!(!abilities_whole(&b));
         let hit = |m: &str, ability: u8, hp: u16| {
             let mut b = Battle::new(&d, 9);
@@ -15508,5 +15603,303 @@ and found its ORAN BERRY!"), "{:?}", go(true));
             let cloaked = reach(81, true);
             assert!(cloaked * 100 >= plain * 79 && cloaked * 100 <= plain * 81, "accuracy at 3277 in 4096 in hail (modern {modern}): {plain} {cloaked}");
         }
+    }
+
+    // 0.17.2, the abilities of the kinds past 151: each through the real battle path (run_move_in_turn, switch_in_effects).
+
+    /// A battle of two mons at level 50 (battler 0 the user), the foe's and the user's abilities set, rule set chosen; a fixed seed.
+    fn ab386_battle(d: &battle::Data, all: &BattleData, seed: u32, modern: bool, user: (&str, u8, &[&str]), foe: (&str, u8)) -> Battle {
+        let mut b = Battle::new(d, seed);
+        (b.flags, b.modern_abilities) = (3, modern);
+        b.mons[0] = mon(d, user.0, 50, user.2, all);
+        b.mons[0].ability = user.1;
+        b.mons[1] = mon(d, foe.0, 50, &["MOVE_GROWL"], all);
+        b.mons[1].ability = foe.1;
+        b.log.clear();
+        b
+    }
+
+    /// The damage the user's first move does at the foe in a fresh battle on one seed (the same seed gives the same rolls).
+    fn ab386_damage(d: &battle::Data, all: &BattleData, modern: bool, user: (&str, u8, &[&str]), foe: (&str, u8), status: u32) -> u16 {
+        let mut b = ab386_battle(d, all, 7, modern, user, foe);
+        b.mons[1].status = status;
+        let out = run_move_in_turn(&mut b, all, 0, 0, true).unwrap();
+        assert!(out.hit && out.damage > 0, "the move hit: {:?} {:?}", out, b.log);
+        out.damage
+    }
+
+    /// DRIZZLE and SAND STREAM as their holder comes in, like DROUGHT: FireRed's form the weather for good (a temporary one becomes
+    /// permanent), today's five turns and nothing when that weather is up; each said once.
+    #[test]
+    fn ab386_drizzle_and_sand_stream_by_form() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        for (ability, group, temporary, permanent) in [(2u8, WEATHER_RAIN, 1u16, 1u16 << 2), (45, WEATHER_SANDSTORM, 1 << 3, 1 << 4)] {
+            let come_in = |modern: bool, before: (u16, u8), via_start: bool| {
+                let mut b = ab386_battle(&d, &all, 1, modern, ("Rattata", ability, &["MOVE_TACKLE"]), ("Pidgey", 0));
+                (b.weather, b.weather_turns) = before;
+                if via_start { start_ability(&mut b, &all, 0).unwrap() } else { switch_in_effects(&mut b, &all, 0).unwrap() }
+                (b.weather, b.weather_turns, b.log.len())
+            };
+            for via_start in [false, true] {
+                assert_eq!(come_in(false, (0, 0), via_start), (temporary | permanent, 0, 1), "FireRed: for good, said ({ability})");
+                assert_eq!(come_in(true, (0, 0), via_start), (temporary, 5, 1), "today: five turns ({ability})");
+                assert_eq!(come_in(false, (temporary, 2), via_start), (temporary | permanent, 2, 1), "FireRed: a temporary one becomes permanent ({ability})");
+                assert_eq!(come_in(true, (temporary, 2), via_start), (temporary, 2, 0), "today: it is up already ({ability})");
+                assert_eq!(come_in(false, (permanent, 0), via_start).2, 0, "FireRed: permanent already, nothing ({ability})");
+                // The decomp sets permanent + temporary only: RAIN's downpour bit (0b10) stays clear (battle_util.c 1750).
+                assert_eq!(come_in(false, (0, 0), via_start).0 & 0b10, 0, "no downpour bit ({ability})");
+                assert_eq!(come_in(true, (WEATHER_HAIL, 3), via_start).0, temporary, "another weather is replaced ({ability})");
+            }
+        }
+    }
+
+    /// HUGE POWER and PURE POWER double the ATTACK of a physical move (pokemon.c 2437-2438), not a special move's.
+    #[test]
+    fn ab386_huge_and_pure_power_double_attack() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        for modern in [false, true] {
+            let plain = ab386_damage(&d, &all, modern, ("Machop", 62, &["MOVE_TACKLE"]), ("Snorlax", 0), 0);
+            for ability in [37u8, 74] {
+                let doubled = ab386_damage(&d, &all, modern, ("Machop", ability, &["MOVE_TACKLE"]), ("Snorlax", 0), 0);
+                assert!(doubled * 10 >= plain * 17 && doubled * 10 <= plain * 21, "physical doubled ({ability}, modern {modern}): {plain} {doubled}");
+                let special_plain = ab386_damage(&d, &all, modern, ("Machop", 0, &["MOVE_WATER_GUN"]), ("Snorlax", 0), 0);
+                let special = ab386_damage(&d, &all, modern, ("Machop", ability, &["MOVE_WATER_GUN"]), ("Snorlax", 0), 0);
+                assert_eq!(special, special_plain, "a special move is not doubled ({ability}, modern {modern})");
+            }
+        }
+    }
+
+    /// MARVEL SCALE: a physical move's DEFENSE x1.5 at a holder with a status, not without one, not a special move's.
+    #[test]
+    fn ab386_marvel_scale_needs_a_status() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        for modern in [false, true] {
+            let plain = ab386_damage(&d, &all, modern, ("Machop", 0, &["MOVE_TACKLE"]), ("Milotic", 0), 8);
+            let scaled = ab386_damage(&d, &all, modern, ("Machop", 0, &["MOVE_TACKLE"]), ("Milotic", 63), 8);
+            assert!(scaled < plain && scaled * 10 >= plain * 6, "a poisoned holder takes less ({modern}): {plain} {scaled}");
+            let healthy = ab386_damage(&d, &all, modern, ("Machop", 0, &["MOVE_TACKLE"]), ("Milotic", 63), 0);
+            assert_eq!(healthy, ab386_damage(&d, &all, modern, ("Machop", 0, &["MOVE_TACKLE"]), ("Milotic", 0), 0), "no status, no change ({modern})");
+            let special = ab386_damage(&d, &all, modern, ("Machop", 0, &["MOVE_WATER_GUN"]), ("Milotic", 63), 8);
+            assert_eq!(special, ab386_damage(&d, &all, modern, ("Machop", 0, &["MOVE_WATER_GUN"]), ("Milotic", 0), 8), "special: no change ({modern})");
+        }
+    }
+
+    /// PLUS and MINUS: FireRed's form (pokemon.c 2484-2487) is the SP. ATK x1.5 with the other ability on any battler of the field, a
+    /// foe too; today's form (data/abilities.ts plus, minus) needs an ally, which a single battle has none of.
+    #[test]
+    fn ab386_plus_and_minus_by_form() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        let hit = |modern: bool, user: u8, foe: u8| ab386_damage(&d, &all, modern, ("Machop", user, &["MOVE_WATER_GUN"]), ("Snorlax", foe), 0);
+        let plain = hit(false, 0, 0);
+        for (user, foe) in [(57u8, 58u8), (58, 57)] {
+            let paired = hit(false, user, foe);
+            assert!(paired * 10 >= plain * 13 && paired * 10 <= plain * 17, "FireRed: x1.5 with the other on the field ({user},{foe}): {plain} {paired}");
+            assert_eq!(hit(true, user, foe), hit(true, 0, 0), "today: a foe does not count ({user},{foe})");
+            assert_eq!(hit(false, user, user), plain, "the same ability does not pair ({user})");
+            assert_eq!(hit(false, user, 0), plain, "alone, nothing ({user})");
+        }
+        // A physical move is not changed.
+        let phys = |user: u8, foe: u8| ab386_damage(&d, &all, false, ("Machop", user, &["MOVE_TACKLE"]), ("Snorlax", foe), 0);
+        assert_eq!(phys(57, 58), phys(0, 0));
+    }
+
+    /// ROUGH SKIN: a contact move at the holder costs the attacker a sixteenth of its largest HP (FireRed), an eighth (today); a move
+    /// without contact costs nothing.
+    #[test]
+    fn ab386_rough_skin_hurts_a_contact_attacker() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        for (modern, part) in [(false, 16u16), (true, 8)] {
+            for (mv, hurt) in [("MOVE_TACKLE", true), ("MOVE_WATER_GUN", false)] {
+                let mut b = ab386_battle(&d, &all, 7, modern, ("Machop", 0, &[mv]), ("Snorlax", 24));
+                let (before, max) = (b.mons[0].hp, b.mons[0].stats[0]);
+                let out = run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+                assert!(out.hit, "{:?}", b.log);
+                let lost = before - b.mons[0].hp;
+                assert_eq!(lost, if hurt { (max / part).max(1) } else { 0 }, "{mv}, modern {modern}: {:?}", b.log);
+                assert_eq!(b.log.iter().any(|l| l.contains("ROUGH SKIN")), hurt, "{:?}", b.log);
+            }
+        }
+    }
+
+    /// COLOR CHANGE: a damaging hit that took effect makes the holder the move's type (once it is that type already, nothing).
+    #[test]
+    fn ab386_color_change_takes_the_hit_type() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        for modern in [false, true] {
+            let mut b = ab386_battle(&d, &all, 7, modern, ("Machop", 0, &["MOVE_TACKLE", "MOVE_WATER_GUN", "MOVE_GROWL"]), ("Snorlax", 16));
+            assert_eq!(b.mons[1].types, [0, 0]);
+            let out = run_move_in_turn(&mut b, &all, 0, 1, true).unwrap();
+            assert!(out.hit, "{:?}", b.log);
+            assert_eq!(b.mons[1].types, [11, 11], "WATER GUN made it WATER ({modern}): {:?}", b.log);
+            assert!(b.log.iter().any(|l| l.contains("COLOR CHANGE")), "{:?}", b.log);
+            let before = b.log.len();
+            run_move_in_turn(&mut b, &all, 0, 1, true).unwrap();
+            assert!(!b.log[before..].iter().any(|l| l.contains("COLOR CHANGE")), "already WATER: no second line");
+            // A status move (GROWL, power 0) changes nothing.
+            run_move_in_turn(&mut b, &all, 0, 2, true).unwrap();
+            assert_eq!(b.mons[1].types, [11, 11]);
+        }
+    }
+
+    /// WONDER GUARD: only a super effective move touches the holder (a damaging move: a move without power is not stopped).
+    #[test]
+    fn ab386_wonder_guard_lets_only_super_effective_in() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        for modern in [false, true] {
+            for (mv, lands) in [("MOVE_TACKLE", false), ("MOVE_QUICK_ATTACK", false), ("MOVE_THUNDER_SHOCK", true), ("MOVE_ROCK_THROW", true), ("MOVE_DRAGON_RAGE", false), ("MOVE_SEISMIC_TOSS", false)] {
+                let mut seen_line = false;
+                let mut landed = false;
+                for seed in 1..60 {
+                    let mut b = ab386_battle(&d, &all, seed, modern, ("Machop", 0, &[mv]), ("Pidgey", 25));
+                    let before = b.mons[1].hp;
+                    let out = run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+                    seen_line |= b.log.iter().any(|l| l.contains("WONDER GUARD"));
+                    landed |= b.mons[1].hp < before;
+                    if !lands {
+                        assert_eq!(b.mons[1].hp, before, "{mv} seed {seed}: {:?} {:?}", out, b.log);
+                    }
+                }
+                assert_eq!(landed, lands, "{mv} (modern {modern})");
+                assert_eq!(seen_line, !lands, "{mv}: the ability is said when it stops the move (modern {modern})");
+            }
+        }
+    }
+
+    /// MAGMA ARMOR cures a freeze at once (battle_util.c 2129); WHITE SMOKE keeps a foe's STAT drop off (3989).
+    #[test]
+    fn ab386_magma_armor_and_white_smoke() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        for modern in [false, true] {
+            let mut b = ab386_battle(&d, &all, 7, modern, ("Machop", 0, &["MOVE_TACKLE", "MOVE_GROWL"]), ("Snorlax", 40));
+            b.mons[1].status = 1 << 5;
+            run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+            assert_eq!(b.mons[1].status & (1 << 5), 0, "a frozen MAGMA ARMOR holder is cured ({modern}): {:?}", b.log);
+            let mut b = ab386_battle(&d, &all, 7, modern, ("Machop", 0, &["MOVE_TACKLE", "MOVE_GROWL"]), ("Snorlax", 0));
+            b.mons[1].status = 1 << 5;
+            run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+            assert_ne!(b.mons[1].status & (1 << 5), 0, "no ability: still frozen ({modern})");
+            let growl = |ability: u8| {
+                let mut b = ab386_battle(&d, &all, 7, modern, ("Machop", 0, &["MOVE_GROWL"]), ("Snorlax", ability));
+                let before = b.mons[1].stages;
+                run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+                (before, b.mons[1].stages)
+            };
+            let (before, after) = growl(73);
+            assert_eq!(before, after, "WHITE SMOKE stops the drop ({modern})");
+            let (before, after) = growl(0);
+            assert_ne!(before, after, "without it the drop lands ({modern})");
+        }
+    }
+
+    /// FORECAST: a CASTFORM coming in takes the weather's look; AIR LOCK on the field stops the weather's effect (a rain that does
+    /// not change it).
+    #[test]
+    fn ab386_forecast_and_air_lock() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        let mut b = ab386_battle(&d, &all, 1, false, ("Castform", 59, &["MOVE_TACKLE"]), ("Pidgey", 0));
+        b.weather = WEATHER_RAIN;
+        switch_in_effects(&mut b, &all, 0).unwrap();
+        assert_eq!(b.mons[0].types, [11, 11], "rain: WATER");
+        let mut b = ab386_battle(&d, &all, 1, false, ("Castform", 59, &["MOVE_TACKLE"]), ("Pidgey", 77));
+        b.weather = WEATHER_RAIN;
+        switch_in_effects(&mut b, &all, 0).unwrap();
+        assert_ne!(b.mons[0].types, [11, 11], "AIR LOCK on the field: the rain has no effect");
+    }
+
+    /// Fable's read of #475, the damage paths beside the move's own: the confusion self-hit (FireRed's form) has HUGE POWER, PURE POWER,
+    /// HUSTLE, GUTS and MARVEL SCALE; the trainer AI's damage has HUGE POWER, PURE POWER, PLUS and MINUS; EXPLOSION halves the DEFENSE
+    /// after MARVEL SCALE; today's HUGE POWER and MARVEL SCALE are chains on the stat after its stage.
+    #[test]
+    fn ab386_damage_paths_beside_the_move() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        // The self-hit.
+        let hit = |ability: u8, status: u32| {
+            let mut m = mon(&d, "Machop", 50, &["MOVE_TACKLE"], &all);
+            m.ability = ability;
+            m.status = status;
+            battle::base_damage_self_hit(&m)
+        };
+        let plain = hit(0, 0);
+        for ability in [37u8, 74] {
+            let doubled = hit(ability, 0);
+            assert!(doubled * 10 >= plain * 17 && doubled * 10 <= plain * 21, "{ability}: {plain} {doubled}");
+        }
+        assert!(hit(55, 0) > plain, "HUSTLE");
+        assert!(hit(62, 8) > hit(0, 8), "GUTS with a status");
+        assert!(hit(63, 8) < hit(0, 8), "MARVEL SCALE with a status, the Pokemon its own target");
+        assert_eq!(hit(63, 0), plain);
+        // Through the real path: a confused HUGE POWER holder hurts itself for more than a plain one, in FireRed's form only.
+        let confused = |ability: u8, modern: bool| {
+            let mut b = ab386_battle(&d, &all, 7, modern, ("Machop", ability, &["MOVE_TACKLE"]), ("Snorlax", 0));
+            b.mons[0].status2 |= 3;
+            for _ in 0..40 {
+                let before = b.mons[0].hp;
+                b.mons[0].hp = b.mons[0].stats[0];
+                let _ = before;
+                b.mons[0].status2 |= 3;
+                run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+                if b.log.iter().any(|l| l.contains("hurt itself")) {
+                    return b.mons[0].stats[0] - b.mons[0].hp;
+                }
+                b.log.clear();
+            }
+            panic!("never hurt itself");
+        };
+        assert!(confused(37, false) > confused(0, false), "FireRed's self-hit has HUGE POWER");
+        assert_eq!(confused(37, true), confused(0, true), "today's confusion reads no ability");
+        // The trainer AI.
+        let ai = |user: &str, ability: u8, foe_ability: u8, mv: &str| {
+            let mut u = mon(&d, user, 50, &[mv], &all);
+            u.ability = ability;
+            let mut f = mon(&d, "Snorlax", 50, &["MOVE_TACKLE"], &all);
+            f.ability = foe_ability;
+            ai_damage(&all, &u, &f, mv, false, 0, 0).unwrap()
+        };
+        let (p, h) = (ai("Machop", 0, 0, "MOVE_TACKLE"), ai("Machop", 37, 0, "MOVE_TACKLE"));
+        assert!(h * 10 >= p * 17, "the AI sees HUGE POWER: {p} {h}");
+        assert!(ai("Machop", 57, 58, "MOVE_WATER_GUN") * 10 >= ai("Machop", 0, 0, "MOVE_WATER_GUN") * 13, "the AI sees PLUS against MINUS");
+        assert_eq!(ai("Machop", 57, 0, "MOVE_WATER_GUN"), ai("Machop", 0, 0, "MOVE_WATER_GUN"));
+        // EXPLOSION at a statused MARVEL SCALE holder: DEFENSE 103 -> 154 -> 77, as a plain DEFENSE of 77 (not 51 -> 76).
+        let boom = |ability: u8, status: u32, defense: u16| {
+            let mut b = ab386_battle(&d, &all, 7, false, ("Machop", 0, &["MOVE_EXPLOSION"]), ("Milotic", ability));
+            b.mons[1].status = status;
+            b.mons[1].stats[2] = defense;
+            b.mons[1].hp = b.mons[1].stats[0];
+            run_move_in_turn(&mut b, &all, 0, 0, true).unwrap().damage
+        };
+        assert_eq!(boom(63, 8, 103), boom(0, 0, 154), "MARVEL SCALE first, then EXPLOSION's half (both read 77)");
+        assert_ne!(boom(0, 0, 154), boom(0, 0, 152), "the check can tell 77 from 76");
+        // Today's form: HUGE POWER and MARVEL SCALE on the stat after its stage.
+        let today = |seed: u32, attack: (u16, u8, u8), defense: (u16, u8, u8, u32)| {
+            let mut b = ab386_battle(&d, &all, seed, true, ("Machop", attack.2, &["MOVE_TACKLE"]), ("Snorlax", defense.2));
+            (b.mons[0].stats[1], b.mons[0].stages[0]) = (attack.0, attack.1);
+            (b.mons[1].stats[2], b.mons[1].stages[1], b.mons[1].status) = (defense.0, defense.1, defense.3);
+            let out = run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+            (out.damage, out.critical)
+        };
+        // A seed without a critical hit (it ignores the target's raised stages) for both sides of each comparison.
+        let same = |a: (u16, u8, u8), da: (u16, u8, u8, u32), b: (u16, u8, u8), db: (u16, u8, u8, u32)| {
+            (1..60).any(|seed| {
+                let (x, y) = (today(seed, a, da), today(seed, b, db));
+                if !x.1 && !y.1 {
+                    assert_eq!(x.0, y.0);
+                    true
+                } else {
+                    false
+                }
+            })
+        };
+        assert!(same((101, 7, 37), (200, 6, 0, 0), (302, 6, 0), (200, 6, 0, 0)), "ATTACK 101 at +1: 151, then x2 = 302");
+        assert!(same((200, 6, 0), (101, 7, 63, 8), (200, 6, 0), (226, 6, 0, 0)), "DEFENSE 101 at +1: 151, then x1.5 = 226");
     }
 }
