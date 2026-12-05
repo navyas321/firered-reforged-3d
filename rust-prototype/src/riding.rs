@@ -18,8 +18,9 @@
 //!   (BikeTransition_TurnDirection = PlayerFaceDirection: one frame) and the next frame he moves; an input while he is moving
 //!   moves him at once in that direction;
 //! - the avatar's state (on the bike) is kept in the save (the owner's ruling for 0.13.0): the mount is saved with the Pokemon's\n//!   own identity (slot, kind, personality), and a load puts him on it only while that Pokemon is still in that slot and has not\n//!   fainted (still_ridden, RD-8), and the map allows cycling; else on foot;
-//! - NOT built here, said plainly: gText_CantDismountBike ("You can't dismount your BIKE here.") and the cycling road's
-//!   pull-down tiles (MB_CYCLING_ROAD_PULL_DOWN, BikeTransition_Downhill) go with the Cycling Road step; the rails likewise.
+//! - item_use.c FieldUseFunc_Bike: while FLAG_SYS_ON_CYCLING_ROAD is set the bike cannot be got off: gText_CantDismountBike
+//!   ("You can't dismount your BIKE here."), `cant_dismount`; the road's pull-down tiles are Game::slope_step (lib.rs);
+//! - NOT built here, said plainly: the rails (MetatileBehavior_IsVerticalRail and the rest) that give the same line.
 //! The speed a kind moves at comes from the ride-walk speed its pack carries (riding.json's one line, `fast_line_mps`).
 use serde::{Deserialize, Serialize};
 
@@ -72,6 +73,16 @@ impl Mount {
         self.species == Self::BICYCLE
             || party.get(usize::from(self.slot)).is_some_and(|&(species, pid, hp)| species == self.species && pid == self.pid && hp > 0)
     }
+}
+
+/// FLAG_SYS_ON_CYCLING_ROAD (include/constants/flags.h: SYS_FLAGS + 0x30): set by the Cycling Road's maps, cleared at its gates.
+pub const FLAG_SYS_ON_CYCLING_ROAD: u16 = 0x830;
+/// gText_CantDismountBike (strings.c 189).
+pub const CANT_DISMOUNT: &str = "You can't dismount your BIKE here.";
+/// FieldUseFunc_Bike (item_use.c 254-266): on the Cycling Road a rider cannot get off, whatever asks (the BICYCLE, a card's GET OFF, the
+/// ride button); `on_road` is the flag. Nothing is said while a script runs or a line is up (the field's controls are locked then).
+pub fn cant_dismount(on_road: bool, mounted: bool, busy: bool) -> bool {
+    on_road && mounted && !busy
 }
 
 /// What a tile does to a bike (FieldUseFunc_Bike and GetBikeCollisionAt as one table): MB_RUNNING_DISALLOWED forbids riding on it
