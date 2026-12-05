@@ -2,7 +2,7 @@
 
 **Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
 
-It is still being made. The story runs from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; past the SOULBADGE it has not been played through yet, so expect faults there. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
+It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story runs from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; past the SOULBADGE it has not been played through yet, so expect faults there. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
 
 <img src="docs/screenshots/reforged-hero.jpg" width="100%" alt="Wild Pidgey fly over the tall grass of Route 1 in front of the player">
 
