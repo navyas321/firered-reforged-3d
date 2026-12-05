@@ -9,6 +9,15 @@ use std::collections::HashMap;
 
 /// Seconds the touched Pokémon turns to the player before the battle starts.
 const TURN_BEFORE_BATTLE: f32 = 0.25;
+/// Seconds a Pokemon takes to fade out of a battle's picture (and back).
+const FADE_SECS: f32 = 0.4;
+/// Below this share it is not drawn at all.
+const MIN_SHOWN: f32 = 0.02;
+
+/// One step of `step` (a share of the whole fade) from `now` toward `target`, never past it.
+pub(super) fn ease_to(now: f32, target: f32, step: f32) -> f32 {
+    if now < target { (now + step).min(target) } else { (now - step).max(target) }
+}
 
 #[derive(Resource)]
 pub(super) struct Roamers {
@@ -31,6 +40,9 @@ pub(super) struct Roamers {
     /// SH-1, SH-5: each roaming Pokemon as it was made when it appeared (its personality, so whether it is shiny, is known before its
     /// battle, which starts with this very Pokemon). A kind the made Pokemon cannot be built for has none: its battle makes it.
     pub made: HashMap<u32, firered_native_prototype::core::Pokemon>,
+    /// How much of each roaming Pokemon is shown (1 whole, 0 gone): the ones standing in a battle's picture fade out as it starts and back as it
+    /// ends, the foe of the running battle is not drawn at all (C23). Only what is drawn: nothing here is read by the roaming rules.
+    fade: HashMap<u32, f32>,
     /// `roam::roamable` for the current map, worked out once per map.
     roamable: Option<(String, bool)>,
     marker: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
@@ -55,6 +67,7 @@ impl Roamers {
             battles: 0,
             cost_us: 0.,
             made: HashMap::new(),
+            fade: HashMap::new(),
             roamable: None,
             marker: None,
             rules: {
@@ -75,6 +88,21 @@ impl Roamers {
     /// SZ-4: the roaming Pokemon that carry an aura (XL red, XS blue), by number.
     pub fn auras(&self) -> Vec<(u32, firered_native_prototype::size::Aura)> {
         self.made.iter().filter_map(|(id, m)| firered_native_prototype::size::aura_of(m.size).map(|a| (*id, a))).collect()
+    }
+    /// How much of roaming Pokemon `id` is shown now: 0 for the foe of the running battle (its battle's own model stands there, and after the
+    /// battle it is the one that was caught or beaten, never drawn again), the eased amount for the others.
+    pub fn shown(&self, id: u32) -> f32 {
+        if self.in_battle == Some(id) { 0. } else { self.fade.get(&id).copied().unwrap_or(1.) }
+    }
+    /// The battle with roaming Pokemon `id` is over: that one is gone (the grace time starts), and everything of the others is left as it was.
+    /// Gives the entity that drew it, to despawn.
+    pub fn end_battle(&mut self, id: u32) -> Option<Entity> {
+        self.state.battle_finished(id);
+        self.made.remove(&id);
+        self.prev.remove(&id);
+        self.fade.remove(&id);
+        self.in_battle = None;
+        self.entities.remove(&id)
     }
     /// The entity drawing roaming Pokémon `id` (its model or marker).
     pub fn entity(&self, id: u32) -> Option<Entity> {
@@ -115,7 +143,7 @@ pub(super) fn update(
     scenery: Res<models::Scenery>,
     mut markers: Query<(Entity, &Marker, &mut Transform, &mut Visibility, Option<&billboard::BoardSize>)>,
     characters: Query<&models::Character>,
-    team: Res<super::team_screen::Team>,
+    up: Res<super::screens_up::ScreensUp>,
     server: Res<AssetServer>,
 ) {
     let started = std::time::Instant::now();
@@ -123,13 +151,9 @@ pub(super) fn update(
     // A battle started by a touch has ended: that Pokémon is gone, the grace time starts.
     if let Some(id) = roamers.in_battle {
         if !battle.active && !field.waiting_on_host() {
-            roamers.state.battle_finished(id);
-            roamers.made.remove(&id);
-            if let Some(e) = roamers.entities.remove(&id) {
+            if let Some(e) = roamers.end_battle(id) {
                 c.entity(e).despawn();
             }
-            roamers.prev.remove(&id);
-            roamers.in_battle = None;
         }
     }
     let map_id = s.game.map.clone();
@@ -177,8 +201,7 @@ pub(super) fn update(
             roamable,
             both: session.state.rules().beyond_kanto(),
             enabled,
-            frozen: p.menu
-                || team.open
+            frozen: up.0
                 || battle.active
                 || roamers.in_battle.is_some()
                 || roamers.contact.is_some()
@@ -269,7 +292,8 @@ pub(super) fn update(
     if let Some((id, wait)) = roamers.contact {
         let wait = wait - time.delta_secs();
         roamers.contact = Some((id, wait));
-        if wait <= 0. && !battle.active {
+        // No battle starts while a menu or screen is up: the turned Pokemon waits for it to close (C26).
+        if wait <= 0. && !battle.active && !up.0 {
             roamers.contact = None;
             let picked = roamers.state.get(id).map(|r| (r.species.clone(), r.level, r.legend));
             match (picked, party_slot) {
@@ -298,6 +322,24 @@ pub(super) fn update(
             }
         }
     }
+    // C23: in a battle on the world, the ones standing in its picture fade out; everyone else stays, standing still (the rules are frozen); after
+    // it they fade back. Nothing pops.
+    {
+        let frame = battle_strip::current();
+        let in_picture = battle.active && battle_strip::in_world();
+        let step = time.delta_secs() / FADE_SECS;
+        let ids: Vec<u32> = roamers.state.roamers.iter().map(|r| r.id).collect();
+        roamers.fade.retain(|id, _| ids.contains(id));
+        for r in &roamers.state.roamers {
+            let at = Vec3::new(r.pos()[0], 0., r.pos()[1]);
+            let target = if in_picture && battle_strip::in_strip(frame, Vec3::new(at.x, frame.origin.y, at.z), battle.battle.double) { 0. } else { 1. };
+            let now = roamers.fade.get(&r.id).copied().unwrap_or(1.);
+            let next = ease_to(now, target, step);
+            if next != now || !roamers.fade.contains_key(&r.id) {
+                roamers.fade.insert(r.id, next);
+            }
+        }
+    }
     roamers.cost_us = started.elapsed().as_secs_f32() * 1e6;
     // Markers follow their roaming Pokémon and shake.
     let t = time.elapsed_secs();
@@ -313,13 +355,16 @@ pub(super) fn update(
             let grown = size * r.scale();
             transform.translation = Vec3::new(pos[0], ground + grown * 0.5, pos[1]);
             transform.scale = Vec3::new(grown, grown, 1.);
-            *visibility = if battle.active { Visibility::Hidden } else { Visibility::Inherited };
+            let shown = roamers.shown(*id);
+            transform.scale = Vec3::new(grown * shown, grown * shown, 1.);
+            *visibility = if shown < MIN_SHOWN { Visibility::Hidden } else { Visibility::Inherited };
             continue;
         }
         let shake = if r.moving() { 0.25 } else { 0.08 + 0.06 * (t * 1.7 + *id as f32).sin().max(0.) };
         transform.rotation = Quat::from_rotation_z((t * 22. + *id as f32).sin() * shake);
-        transform.scale = Vec3::splat(r.scale());
-        *visibility = if battle.active { Visibility::Hidden } else { Visibility::Inherited };
+        let shown = roamers.shown(*id);
+        transform.scale = Vec3::splat(r.scale() * shown);
+        *visibility = if shown < MIN_SHOWN { Visibility::Hidden } else { Visibility::Inherited };
     }
 }
 
@@ -357,6 +402,55 @@ fn watched(actors: &firered_native_prototype::actors::Actors, data: &firered_nat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C23: the picture's fade eases (one step at a time, never past its target, never a jump), and the foe of the running battle is not drawn.
+    #[test]
+    fn the_fade_eases_and_the_foe_is_not_drawn() {
+        let (mut f, mut frames) = (1., 0);
+        while f > 0. {
+            let next = ease_to(f, 0., 0.1);
+            assert!(f - next <= 0.1 + 1e-6 && next >= 0., "{f} -> {next}");
+            f = next;
+            frames += 1;
+        }
+        assert_eq!(frames, 10);
+        assert_eq!(ease_to(0., 1., 0.4), 0.4);
+        assert_eq!(ease_to(0.9, 1., 0.4), 1.);
+        let mut roamers = Roamers::new(1);
+        roamers.fade.insert(7, 0.5);
+        assert_eq!((roamers.shown(7), roamers.shown(8)), (0.5, 1.));
+        roamers.in_battle = Some(7);
+        assert_eq!((roamers.shown(7), roamers.shown(8)), (0., 1.), "the foe stays undrawn until its battle is over, as the field goes on after a catch");
+    }
+
+    /// C23: a battle's end takes the one that fought and nothing of the others: id, kind, cell, shiny (the Pokemon made as it appeared), what
+    /// draws it, and the roaming rules' own state (the refill clock, the grace and no-spawn times come from `battle_finished`, as before).
+    #[test]
+    fn a_battle_ends_for_its_own_roamer_only_and_a_shiny_one_survives_it() {
+        let data = firered_native_prototype::core::Data::source();
+        let mut state = firered_native_prototype::core::State::new(&data, 42, 1234);
+        let mut roamers = Roamers::new(1);
+        let a = roamers.state.place("Pidgey", 4, Cell(3, 3), roam::Movement::Walk(1.5));
+        let b = roamers.state.place("Rattata", 4, Cell(6, 3), roam::Movement::Walk(1.5));
+        for (id, shiny) in [(a, false), (b, true)] {
+            let mut mon = firered_native_prototype::encounter::create_land_mon(&data, &mut state, "Pidgey", 4).unwrap();
+            if shiny {
+                (mon.ot_id, mon.personality) = (0, 0);
+            }
+            roamers.made.insert(id, mon);
+            roamers.prev.insert(id, [1., 1.]);
+            roamers.fade.insert(id, 1.);
+        }
+        assert_eq!(roamers.shiny_ids(), vec![b]);
+        let others: Vec<_> = roamers.state.roamers.iter().filter(|r| r.id == b).map(|r| (r.id, r.species.clone(), r.level, r.cell, r.phase)).collect();
+        roamers.in_battle = Some(a);
+        assert!(roamers.end_battle(a).is_none());
+        let after: Vec<_> = roamers.state.roamers.iter().map(|r| (r.id, r.species.clone(), r.level, r.cell, r.phase)).collect();
+        assert_eq!(after, others, "only the one that fought is gone");
+        assert_eq!(roamers.shiny_ids(), vec![b], "the shiny one is still shiny");
+        assert!(roamers.prev.contains_key(&b) && roamers.fade.contains_key(&b) && !roamers.fade.contains_key(&a));
+        assert_eq!(roamers.in_battle, None);
+    }
 
     /// SZ-4, SZ-8: a wild Pokemon the spawner made XL (scalar 250) is drawn 1.19 times and carries the red aura, an XS the blue one, an average
     /// one neither; with the rule off the spawner makes none of them. Starts where the field does: the Pokemon `create_land_mon` makes as it appears.

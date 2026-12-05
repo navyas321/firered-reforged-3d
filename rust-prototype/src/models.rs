@@ -2160,8 +2160,9 @@ pub(super) fn update(
                 let goal = Quat::from_rotation_y((r.facing.0 as f32).atan2(r.facing.1 as f32));
                 transform.rotation = transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp());
                 // SZ-3: larger or smaller by its height scalar (average: exactly X57's size).
-                transform.scale = Vec3::splat(r.scale().max(0.001) * firered_native_prototype::size::factor(roamers.size_of(id)));
-                p.pokemon_models && !battle.active
+                let shown = roamers.shown(id);
+                transform.scale = Vec3::splat((r.scale() * shown).max(0.001) * firered_native_prototype::size::factor(roamers.size_of(id)));
+                p.pokemon_models && shown >= 0.02
             }
             Role::Follower => {
                 // Where the trail of the player's way has it, turned the way it walks; a kind that hops (no walking clip) lifts at the

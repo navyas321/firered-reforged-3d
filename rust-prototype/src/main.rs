@@ -128,6 +128,7 @@ mod world_shots;
 mod world_fill;
 mod portraits;
 mod start_menu;
+mod screens_up;
 mod style_sheet;
 mod ui_icons;
 mod ui_parts;
@@ -1388,6 +1389,9 @@ fn main() {
         .init_resource::<gamepad::Pad>()
         .init_resource::<team_screen::Team>()
         .init_resource::<start_menu::StartMenu>()
+        .init_resource::<screens_up::ScreensUp>()
+        .add_systems(PreUpdate, screens_up::sample.after(gamepad::translate))
+        .add_systems(Update, screens_up::shut_for_battle.before(roaming::update).before(models::update))
         .init_resource::<pokemon_screen::PokemonScreen>()
         .init_resource::<hand_back::HandBack>()
         .init_resource::<bag_screen::BagScreen>()
@@ -2192,10 +2196,10 @@ fn advance(
     replay: Res<smoke::Replay>,
     battle: Res<battle_screen::Screen>,
     scenery: Res<models::Scenery>,
-    team: Res<team_screen::Team>,
+    up: Res<screens_up::ScreensUp>,
 ) {
     s.ticks = 0;
-    if p.menu || battle.active || team.open {
+    if up.0 || battle.active {
         return;
     }
     let free_mode = p.free_move && p.third_person;
