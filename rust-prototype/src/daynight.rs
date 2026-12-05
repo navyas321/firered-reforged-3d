@@ -116,6 +116,24 @@ pub fn phase(hour: f32) -> Phase {
     }
 }
 
+// ---- the mark (TD-14) ---------------------------------------------------------------------------------------------------
+
+/// The small mark beside the place name: no digits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Sun,
+    Moon,
+}
+
+/// TD-14: a sun while the sun is up (06:00 to 19:00, the middle of dawn and of dusk), a moon the rest of the day; none under ALWAYS DAY
+/// (FireRed has no hour to show).
+pub fn mark(mode: DayNight, hour: f32) -> Option<Mark> {
+    if mode == DayNight::AlwaysDay {
+        return None;
+    }
+    Some(if (SUNRISE..SUNSET).contains(&hour.rem_euclid(24.)) { Mark::Sun } else { Mark::Moon })
+}
+
 // ---- the bed (TD-5) -------------------------------------------------------------------------------------------------------
 
 /// TD-5: the bed at home lets the player rest until morning or until night, and heals nothing. Morning is 07:00 (the day's band
@@ -438,6 +456,14 @@ mod tests {
                 assert!((look.haze[i] - look.sky[i]).abs() < 0.2, "the haze takes the sky's colour at {h}");
             }
         }
+    }
+
+    /// TD-14: the mark is the sun between its rising and setting, the moon after, nothing under ALWAYS DAY.
+    #[test]
+    fn the_mark_is_a_sun_by_day_and_a_moon_at_night() {
+        assert_eq!([5.9, 6., 12.5, 18.9, 19., 23., 0.].map(|h| mark(DayNight::GameTime, h)), [Some(Mark::Moon), Some(Mark::Sun), Some(Mark::Sun), Some(Mark::Sun), Some(Mark::Moon), Some(Mark::Moon), Some(Mark::Moon)]);
+        assert_eq!(mark(DayNight::PcClock, 12.), Some(Mark::Sun));
+        assert_eq!(mark(DayNight::AlwaysDay, 2.), None);
     }
 
     /// TD-5: the bed offers night in the day and morning at night, and only under GAME TIME; the rest lands on 20:00 or 07:00.
