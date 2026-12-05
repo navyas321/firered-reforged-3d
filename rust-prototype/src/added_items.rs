@@ -11,6 +11,12 @@ pub const LINKING_CORD: &str = "ITEM_LINKING_CORD";
 /// FireRed's ITEMS_COUNT: the LINKING CORD is the first number above FireRed's last item.
 pub const LINKING_CORD_ID: u16 = 375;
 
+/// The DESTINY KNOT (BR-6): a held item of the later games, the one Modern's EGG IVS row reads (breeding.rs: a parent holding it passes five
+/// IVs instead of three). It has FireRed's number after the LINKING CORD's; no FireRed hold effect (the rule reads the item itself). It is
+/// in no shop and no place in the world yet: 0.23.0's design puts it (a Modern-only reward) where it decides.
+pub const DESTINY_KNOT: &str = "ITEM_DESTINY_KNOT";
+pub const DESTINY_KNOT_ID: u16 = 376;
+
 /// One added item's row of the table, in the shape of FireRed's own rows (the fields `Data::items` readers look at).
 fn key_item(name: &str, id: &str, description: &str) -> Item {
     let mut fields: HashMap<String, serde_json::Value> = HashMap::new();
@@ -45,6 +51,19 @@ pub fn add_to(data: &mut Data) -> Result<(), String> {
         LINKING_CORD_ID,
         key_item("LINKING CORD", LINKING_CORD, "A strange cord that makes a\nPOK\u{e9}MON that evolves by trade\nevolve when it is used on it."),
     );
+    if data.items.contains_key(&DESTINY_KNOT_ID) || data.ids.insert(DESTINY_KNOT.into(), DESTINY_KNOT_ID).is_some() {
+        return Err(format!("{DESTINY_KNOT}: already in the tables"));
+    }
+    let row = serde_json::json!({
+        "pocket": "POCKET_ITEMS", "english": "DESTINY KNOT", "itemId": DESTINY_KNOT, "price": 0, "holdEffect": "HOLD_EFFECT_NONE", "holdEffectParam": 0,
+        // The later games' words (the held item that binds a baby to its parents' stats), in FireRed's three lines of 36 characters.
+        "description_english": "A long, thin, bright red string. If
+the holder is infatuated, so is the foe.
+It passes on five IVs to a baby.",
+        "importance": 0, "registrability": 0, "type": "ITEM_TYPE_BAG_MENU", "fieldUseFunc": "FieldUseFunc_OakStopsYou", "battleUsage": 0,
+        "battleUseFunc": "NULL", "secondaryId": 0,
+    });
+    data.items.insert(DESTINY_KNOT_ID, serde_json::from_value(row).map_err(|e| format!("{DESTINY_KNOT}: {e}"))?);
     Ok(())
 }
 
@@ -67,5 +86,17 @@ mod tests {
         assert_eq!(firered_ids, 1, "no other item has the number");
         // The KEY STONE and the Mega Stones (mega.rs) are numbered above this one, from 400.
         assert!(data.items.keys().filter(|k| **k != id && **k < crate::mega::KEY_STONE_ITEM).all(|k| *k < id), "above every item FireRed has");
+    }
+
+    /// BR-6: the DESTINY KNOT is an item of the game's data, in the ITEMS pocket, under a number of its own, held by nobody and sold nowhere.
+    #[test]
+    fn the_destiny_knot_is_in_the_data_with_a_number_of_its_own() {
+        let data = Data::source();
+        assert_eq!(data.ids[DESTINY_KNOT], DESTINY_KNOT_ID);
+        assert_eq!(data.items[&DESTINY_KNOT_ID].fields["english"], "DESTINY KNOT");
+        assert_eq!(data.pocket(DESTINY_KNOT_ID), Some(0), "ITEMS");
+        assert_eq!(data.ids.iter().filter(|(k, v)| k.starts_with("ITEM_") && **v == DESTINY_KNOT_ID).count(), 1);
+        let line = data.items[&DESTINY_KNOT_ID].fields["description_english"].as_str().unwrap();
+        assert!(line.lines().count() == 3 && line.lines().all(|l| l.chars().count() <= 36), "{line}");
     }
 }
