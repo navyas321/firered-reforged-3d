@@ -90,6 +90,7 @@ assert len(prize_items) == len(prize_names) == 15
 for f in floors.values():
     f['challenge_type'] = challenge[f['challenge_type'].removeprefix('CHALLENGE_TYPE_')]
     f['prize'] = prize_names.index(f['prize']) if isinstance(f['prize'], str) else f['prize']
+    f['floor_idx'] = consts[f['floor_idx']] if isinstance(f['floor_idx'], str) else f['floor_idx']  # every floor writes MAX_TRAINER_TOWER_FLOORS
 
 # Which of a trainer's six Pokemon fight, by floor (0 to 7): single (two of one trainer), double (one of each of two),
 # knockout (one of each of three).

@@ -139,6 +139,17 @@ class Sets(unittest.TestCase):
         songs = {look['music'] for look in self.d['looks'].values()}
         self.assertEqual(songs, {'MUS_ENCOUNTER_BOY', 'MUS_ENCOUNTER_GIRL', 'MUS_ENCOUNTER_ROCKET'})
 
+    def test_every_number_is_a_number(self):
+        """The floors write MAX_TRAINER_TOWER_FLOORS as their floorIdx: a name left unread would not load as a number."""
+        for name, f in self.d['floors'].items():
+            for k in ('id', 'floor_idx', 'challenge_type', 'prize'):
+                self.assertIsInstance(f[k], int, (name, k))
+            self.assertEqual(f['floor_idx'], 8, name)
+            for t in f['trainers']:
+                for m in (t['mons'] if t else []):
+                    for k in ('ability_num', 'personality', 'ot_id', 'friendship'):
+                        self.assertIsInstance(m[k], int, (name, k))
+
 
 if __name__ == '__main__':
     unittest.main()
