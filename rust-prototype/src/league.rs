@@ -158,6 +158,18 @@ mod tests {
     }
 
     #[test]
+    fn the_hall_of_fame_keeps_fifty_teams_the_newest_last() {
+        let core = crate::core::Data::source();
+        let mut state = crate::core::State::new(&core, 1, 2);
+        for seconds in 0..60u64 {
+            state.play_seconds = seconds;
+            state.enter_hall_of_fame();
+        }
+        assert_eq!(state.hall_of_fame.len(), crate::core::HOF_RECORDS);
+        assert_eq!((state.hall_of_fame[0].play_seconds, state.hall_of_fame[49].play_seconds), (10, 59));
+    }
+
+    #[test]
     fn lance_draws_one_of_three_and_never_the_last_one_twice() {
         for last in 0..=3u16 {
             for roll in 0..50u32 {

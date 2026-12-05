@@ -137,7 +137,7 @@ STUB_GROUPS = {
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
     },
     'the PCs in the field': {
-        'HallOfFamePCBeginFade': 'the PC menu HALL OF FAME row (only after the game is cleared, which the game has no end for yet): one line, then LOG OFF',
+        'HallOfFamePCBeginFade': 'the PC menu HALL OF FAME row with no team recorded (cannot happen once the game is cleared): one line, then LOG OFF; with records the screen opens',
         'ChangeBoxPokemonNickname': "the naming screen of a Pokemon sent to a box after a catch (the Centers' PC and pc_transfer.inc) does not open",
     },
 }

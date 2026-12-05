@@ -127,6 +127,10 @@ pub(super) struct Field {
     /// none; a script's `waitstate` waits while it is not 0. `town_map_fly` is the party slot of a FLY.
     pub(super) town_map: u8,
     pub(super) town_map_fly: Option<usize>,
+    /// The HALL OF FAME's record screen (hall_of_fame_screen.rs): 1 asked for (`EnterHallOfFame`, or the PC's row), 2 open, 0 none; a script's
+    /// `waitstate` waits while it is not 0. `hof_pc` is set when it was asked for by the PC (the other teams can be turned to).
+    pub(super) hall_of_fame: u8,
+    pub(super) hof_pc: bool,
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
@@ -339,6 +343,8 @@ impl Field {
             dig: None,
             town_map: 0,
             town_map_fly: None,
+            hall_of_fame: 0,
+            hof_pc: false,
             flash_use: false,
             surf_use: None,
             flash_open: None,
@@ -3281,7 +3287,7 @@ pub(super) fn update(
                 }
                 // A field move's scene: the script (`waitstate`, `waitfieldeffect`) goes on when the effect is released.
                 Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
-                    if field.town_map != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                    if field.town_map != 0 || field.hall_of_fame != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                         return Ok(());
                     }
                 }
@@ -3674,7 +3680,7 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WaitState => {
-                        if field.town_map != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                        if field.town_map != 0 || field.hall_of_fame != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                             field.waiting = Some(Host::WaitState);
                             return Ok(());
                         }
@@ -3820,11 +3826,17 @@ pub(super) fn update(
                             item_pc_show(&mut field, &mut simulation, &session);
                             return Ok(());
                         }
-                        // The HALL OF FAME (only after the game is cleared, which the game has no end for yet): one honest line, then its
-                        // own exit's answer, 4 (LOG OFF). tools/test_script_coverage.py lists it in STUBS while it stands in.
+                        // The PC's HALL OF FAME row (only after the game is cleared): the teams recorded, newest first (hall_of_fame_screen.rs), then its
+                        // own exit's answer, 4 (LOG OFF); with none recorded one line stands in. tools/test_script_coverage.py lists the stand-in.
                         "HallOfFamePCBeginFade" => {
                             session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 4)?;
-                            stand_in(&mut field, &mut simulation, "The HALL OF FAME is not in the game yet.");
+                            if session.state.hall_of_fame.is_empty() {
+                                stand_in(&mut field, &mut simulation, "No team is recorded in the HALL OF FAME yet.");
+                            } else {
+                                // The record screen (hall_of_fame_screen.rs); the script's waitstate holds until it is closed.
+                                field.hall_of_fame = 1;
+                                field.hof_pc = true;
+                            }
                             return Ok(());
                         }
                         // FireRed's DoSSAnneDepartureCutscene (ss_anne.c): the horn at once, then the ship slides out on the task's frames
@@ -4329,14 +4341,10 @@ pub(super) fn update(
                         "EnterHallOfFame" => {
                             session.state.events.flag_set(0x82c);
                             session.state.events.var_set(0x4085, 1)?;
-                            let mut pages = vec!["HALL OF FAME".to_string()];
-                            for m in session.state.party.iter().take(6) {
-                                pages.push(format!("{}  Lv. {}", mon_name(&session.data, m), m.level));
-                            }
-                            pages.push(format!("{} and the team have entered the HALL OF FAME!", session.state.player_name()));
-                            simulation.game.dialogue = Some((field.name.clone(), pages, 0));
-                            field.message_ack = false;
-                            field.waiting = Some(Host::WaitButton);
+                            session.state.enter_hall_of_fame();
+                            field.hall_of_fame = 1;
+                            field.hof_pc = false;
+                            field.waiting = Some(Host::WaitState);
                             if let Field { vm: Some(vm), data, .. } = &mut *field {
                                 vm.call_label(data, "OwnScene_HallOfFame_Warp")?;
                             }
@@ -7322,6 +7330,7 @@ mod no_save_tests {
         .init_resource::<super::super::trainer_card::TrainerCard>()
         .init_resource::<super::super::fame_screen::FameScreen>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
+        .init_resource::<super::super::hall_of_fame_screen::HallOfFameScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
@@ -7998,6 +8007,7 @@ mod pc_back_out_tests {
         .init_resource::<super::super::trainer_card::TrainerCard>()
         .init_resource::<super::super::fame_screen::FameScreen>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
+        .init_resource::<super::super::hall_of_fame_screen::HallOfFameScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::report::ReportScreen>()
