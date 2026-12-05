@@ -51,6 +51,10 @@ impl Art {
     pub(super) fn is_lip(&self, material: &Handle<StandardMaterial>) -> bool {
         self.kit_lip == *material
     }
+    /// The water the field's ponds and pools are drawn with (the Seagallop's crossing lays the sea with it).
+    pub(super) fn water(&self) -> Handle<StandardMaterial> {
+        self.colors[WATER].clone()
+    }
 }
 #[derive(Resource)]
 pub(super) struct Art {

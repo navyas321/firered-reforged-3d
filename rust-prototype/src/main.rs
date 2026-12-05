@@ -25,6 +25,7 @@ mod choice_smoke;
 mod bill_smoke;
 mod pc_smoke;
 mod teleporter_screen;
+mod ferry_screen;
 mod ss_anne_screen;
 mod battle_director;
 mod battle_flow_smoke;
@@ -60,11 +61,14 @@ mod files;
 mod imports;
 mod launcher;
 mod launcher_smoke;
+mod battle_blur;
 mod story_smoke;
+mod story_smoke_boulders;
 mod story_smoke_cascade;
 mod story_smoke_flute;
 mod story_smoke_marsh;
 mod story_smoke_thunder;
+mod story_smoke_volcano;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -1321,6 +1325,7 @@ fn main() {
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
         .add_systems(Update, battle_stage::track_safe_bottom)
         .add_systems(Update, fade::update.after(advance))
+        .add_systems(Update, battle_blur::update)
         .add_systems(Update, script_music::draw.after(field_screen::update))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
@@ -1428,6 +1433,8 @@ fn main() {
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .init_resource::<ss_anne_screen::ShipDraw>()
         .add_systems(Update, ss_anne_screen::update.after(models::update))
+        .init_resource::<ferry_screen::FerryDraw>()
+        .add_systems(Update, ferry_screen::update.after(presentation::animate).after(battle_stage::camera))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
@@ -1438,6 +1445,8 @@ fn main() {
         .init_resource::<menu_repeat::MenuRepeat>()
         .init_resource::<dex_model::DexModel>()
         .init_resource::<fade::Fade>()
+        .init_resource::<battle_blur::Blur>()
+
         .init_resource::<after_catch::DexPage>()
         .init_resource::<script_music::ScriptMusic>()
         .init_resource::<models::KindGraphs>()

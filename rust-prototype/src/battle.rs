@@ -2376,6 +2376,9 @@ pub struct Battle {
     pub foe_decided: Option<usize>,
     #[serde(default)]
     pub is_wild: bool,
+    /// BATTLE_TYPE_LEGENDARY (StartLegendaryBattle): the song is MUS_VS_LEGEND and the way in is the blur (battle_blur.rs).
+    #[serde(default)]
+    pub legendary: bool,
     /// BATTLE_TYPE_DOUBLE: four battlers (0 player left, 1 foe left, 2 player right, 3 foe right). Set only by `Battle::from_double`.
     #[serde(default)]
     pub double: bool,
@@ -2851,6 +2854,7 @@ impl Battle {
                 "OAK: A battle is won by reducing your opponent's HP to zero.".into(),
             ],
             is_wild: false,
+            legendary: false,
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
@@ -3004,6 +3008,7 @@ impl Battle {
                 "OAK: A battle is won by reducing your opponent's HP to zero.".into(),
             ],
             is_wild: false,
+            legendary: false,
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
@@ -3144,6 +3149,7 @@ impl Battle {
             foe_decided: None,
             log: vec![format!("Wild {w_name} appeared! Go, {p_name}!")],
             is_wild: true,
+            legendary: false,
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
