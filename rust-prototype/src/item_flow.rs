@@ -286,10 +286,6 @@ fn choose_mon(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnab
     if data.ids.get("ITEM_LINKING_CORD") == Some(&item) {
         return cord_begin(team, state, data, runnable, slot);
     }
-    // D-540: the METAL COAT is USED on MELTAN as a stone is (MELMETAL); on any other kind it would have no effect.
-    if iu::used_for_evolution(data, item) {
-        return use_for_evolution(team, state, data, runnable, item, slot);
-    }
     // A move tutor's lesson (TryTutorSelectedMon): the tutor's move, taught as a TM's is.
     if let Some(tutor) = team.tutor {
         tutor_begin(team, state, data, runnable, tutor, slot);
@@ -307,23 +303,6 @@ fn choose_mon(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnab
         return Then::Stay;
     }
     use_plain(team, state, data, runnable, item, slot, 0)
-}
-
-/// An item used for the evolution a kind has by it (`iu::stone_target`), refused before the National POKéDEX for a kind past the first 151, as a stone is
-/// (MonCanEvolve); the item is used up when the scene starts.
-fn use_for_evolution(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, item: u16, slot: usize) -> Then {
-    let Some(into) = state.party.get(slot).and_then(|m| iu::stone_target(data, m.species, item)) else {
-        say(team, vec![iu::wont_have_effect(data)]);
-        return Then::Stay;
-    };
-    if iu::evolution_gated(data, into, state.national_pokedex_enabled()) {
-        say(team, vec![iu::wont_have_effect(data)]);
-        return Then::Stay;
-    }
-    use_up(state, data, item);
-    team.evolve = Some((slot, into));
-    team.note = None;
-    finish_note(team, state, data, runnable)
 }
 
 /// A on a move for a PP item.
@@ -710,37 +689,6 @@ mod tests {
         assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Evolve(0, steelix));
         assert_eq!(state.party[0].held_item, 0, "the METAL COAT goes with the evolution");
         assert!(state.bag.has(&data, cord, 1));
-    }
-
-    /// 0.25.0 (D-540) through the real path: a METAL COAT used on MELTAN makes MELMETAL as a stone does, once the National POKéDEX is on (before it
-    /// the evolution is refused and the COAT kept); used on any other kind it would have no effect, and is kept.
-    #[test]
-    fn a_metal_coat_used_on_meltan_makes_melmetal() {
-        let (data, mut state, run) = setup();
-        let coat = give(&mut state, &data, "ITEM_METAL_COAT", 2);
-        assert_eq!(iu::field_use(&data, coat), iu::FieldUse::Party);
-        let (meltan, melmetal) = (data.ids["SPECIES_MELTAN"], data.ids["SPECIES_MELMETAL"]);
-        state.party = vec![mon_of(&data, "SPECIES_ONIX", 30), mon_of(&data, "SPECIES_MELTAN", 50)];
-        let mut team = Team::default();
-        // ONIX: nothing happens, the COAT is kept.
-        begin(&mut team, &mut state, &data, coat);
-        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
-        assert_eq!(lines(&team), vec![iu::wont_have_effect(&data)]);
-        assert!(state.bag.has(&data, coat, 2));
-        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Left);
-        // MELTAN before the National POKéDEX: refused, kept.
-        begin(&mut team, &mut state, &data, coat);
-        press(&mut team, Press::Down, &mut state, &data, &run);
-        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
-        assert_eq!((lines(&team), state.party[1].species), (vec![iu::wont_have_effect(&data)], meltan));
-        assert!(state.bag.has(&data, coat, 2));
-        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Left);
-        // With it: the scene follows and one COAT is used up.
-        state.enable_national_pokedex().unwrap();
-        begin(&mut team, &mut state, &data, coat);
-        press(&mut team, Press::Down, &mut state, &data, &run);
-        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Evolve(1, melmetal));
-        assert!(state.bag.has(&data, coat, 1) && !state.bag.has(&data, coat, 2));
     }
 
     #[test]
