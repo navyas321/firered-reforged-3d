@@ -448,6 +448,8 @@ pub(super) struct MarkEvent {
     pub marks: Vec<(String, f32)>,
     pub side: usize,
     pub kind: String,
+    /// The ground under `side`'s Pokemon is cleared of its marks (a faint begins): `marks` is empty.
+    pub clear: bool,
 }
 
 /// The staging of the look playing (BATTLE SCENES FULL): its big-move table row if it is one, its step, and whether its hit has been
@@ -1599,7 +1601,16 @@ impl Player {
             return;
         }
         self.mark_serial = self.mark_serial.wrapping_add(1);
-        self.mark = Some(MarkEvent { serial: self.mark_serial, marks, side, kind });
+        self.mark = Some(MarkEvent { serial: self.mark_serial, marks, side, kind, clear: false });
+    }
+    /// A Pokemon that goes down is no one's halo: its side's marks are taken off the ground as its faint begins.
+    fn clear_marks(&mut self, side: usize) {
+        self.mark_serial = self.mark_serial.wrapping_add(1);
+        self.mark = Some(MarkEvent { serial: self.mark_serial, marks: vec![], side, kind: String::new(), clear: true });
+    }
+    /// Whether the beats still queued after the playing move's look faint the Pokemon on `side` (up to the next move's look).
+    fn faints_after_this_hit(&self, side: usize) -> bool {
+        self.queue.iter().take_while(|b| !matches!(b, Beat::MoveLook { plays: true, .. })).any(|b| matches!(b, Beat::Act(Act::Faint { side: s }) if *s == side))
     }
     /// The camera's shots of this frame (MO-20): a big move's three, or a moment's one, scaled by how far the moment has come.
     fn update_shot(&mut self) {
@@ -1717,7 +1728,9 @@ impl Player {
                         let m = big_moments::moment("crit").expect("move-big.json has the critical hit");
                         self.clock.arm(m.hold, 0.);
                         self.moment = Some(MomentRun { kind, t: 0., secs: m.added.max(0.2), side });
-                        self.leave_marks(vec![(m.mark.clone(), 1.0)], side, String::new());
+                        if !self.faints_after_this_hit(side) {
+                            self.leave_marks(vec![(m.mark.clone(), 1.0)], side, String::new());
+                        }
                     }
                     MomentKind::Ending => {
                         let m = big_moments::moment("ending").expect("move-big.json has the ending hit");
@@ -1747,10 +1760,10 @@ impl Player {
                     Act::Faint { side } => {
                         self.view = Some(View::Main);
                         self.held_gone[*side] = false;
-                        // MO-21, MO-22: wide and a little low, dust where it falls; no hold.
+                        // MO-22: wide and a little low; no hold. No ring under it as it falls: its marks are cleared.
                         if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full {
                             self.moment = Some(MomentRun { kind: MomentKind::Faint, t: 0., secs: 0.9, side: *side });
-                            self.leave_marks(vec![("dust".to_string(), 1.0)], *side, String::new());
+                            self.clear_marks(*side);
                         }
                     }
                 }
@@ -1896,7 +1909,9 @@ impl Player {
             let (hold, mark, marks_side, step, kind, own) = (b.mv.as_ref().map_or(0, |m| m.hold), b.mv.as_ref().map(|m| m.mark.clone()), b.target, b.step, b.kind.clone(), b.mv.is_some());
             self.clock.arm(hold, 0.);
             let marks = firered_native_prototype::big_moments::marks_for(step, &kind, mark.as_deref().filter(|_| own));
-            self.leave_marks(marks, marks_side, kind);
+            if !self.faints_after_this_hit(marks_side) {
+                self.leave_marks(marks, marks_side, kind);
+            }
         }
         if self.look.is_none() {
             self.big = None;
@@ -4174,6 +4189,43 @@ fainted!".into(), id: None },
                 Beat::Choose,
             ]
         );
+    }
+
+    /// 0.17.1: no ring under a Pokemon as it faints (the owner's photo: a trainer's KAKUNA with a pale ring at its feet before it fell). A hit
+    /// the target survives leaves its mark under it as MO-21 designs; the hit that faints it leaves none, and the faint's beginning clears
+    /// the side's marks (a clear event, no marks of its own). Through the director's own beats for a turn, BATTLE SCENES FULL.
+    #[test]
+    fn no_mark_is_left_under_a_pokemon_that_faints() {
+        let play = |to: u16| {
+            let mut p = Player::default();
+            p.battle_scenes = firered_native_prototype::big_moments::Scenes::Full;
+            p.boxes = four([mon(0, "Pidgey", 20, 20, 0), mon(1, "Kakuna", 20, 20, 0)]);
+            let mut ev = vec![
+                ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_FLAMETHROWER".into(), class: AttackClass::Special, at_self: false, plays: true, charging: false, turn: 0 },
+                ShowEvent::WaitAnimation,
+                ShowEvent::HitAnimation { side: 1, plays: true },
+                ShowEvent::WaitState,
+                ShowEvent::HealthBarUpdate { side: 1, from: 20, to, max: 20, plays: true },
+                ShowEvent::DataHpUpdate { side: 1, from: 20, to, max: 20, substitute: false },
+            ];
+            if to == 0 {
+                ev.push(ShowEvent::FaintAnimation { side: 1 });
+            }
+            p.chosen(turn_beats(&ev, false, "", true));
+            let mut seen: Vec<MarkEvent> = vec![];
+            for _ in 0..1800 {
+                p.step(1. / 60., false, false);
+                if let Some(m) = p.mark.clone().filter(|m| seen.last().is_none_or(|l| l.serial != m.serial)) {
+                    seen.push(m);
+                }
+            }
+            seen
+        };
+        let survived = play(5);
+        assert!(survived.iter().any(|m| !m.clear && m.side == 1 && !m.marks.is_empty()), "a hit the target survives leaves its mark: {survived:?}");
+        let fainted = play(0);
+        assert!(fainted.iter().all(|m| m.clear), "the hit that faints leaves no mark under its target: {fainted:?}");
+        assert!(fainted.last().is_some_and(|m| m.clear && m.side == 1), "the faint clears the side's marks: {fainted:?}");
     }
 
     /// The engine says a side is back before its release look; the Pokemon is shown after that look, not before it (and a cancelled
