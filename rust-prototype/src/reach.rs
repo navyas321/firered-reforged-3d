@@ -29,20 +29,26 @@ fn from_table(data: &Data, name: &str) -> Option<u16> {
     data.ids.get(&format!("SPECIES_{key}")).copied()
 }
 
-/// The kinds the own scenes give by `givemon` (own-scenes.json).
+/// The kinds the own scenes give by `givemon` or meet in a fixed battle by `seteventmon` (own-scenes.json: the starters, the fossils, the nine
+/// legends of the later games).
 fn own_gifts(data: &Data) -> BTreeSet<u16> {
     let file: serde_json::Value = serde_json::from_str(include_str!("../own-scenes.json")).expect("own-scenes.json");
     let mut out = BTreeSet::new();
     for script in file["scripts"].as_array().into_iter().flatten() {
         for line in script["commands"].as_array().into_iter().flatten().filter_map(|l| l.as_str()) {
-            if let Some(name) = line.strip_prefix("givemon SPECIES_") {
-                if let Some(v) = data.ids.get(&format!("SPECIES_{}", name.split([',', ' ']).next().unwrap_or(""))) {
-                    out.insert(*v);
-                }
+            let name = line.strip_prefix("givemon SPECIES_").or_else(|| line.strip_prefix("seteventmon SPECIES_"));
+            if let Some(v) = name.and_then(|n| data.ids.get(&format!("SPECIES_{}", n.split([',', ' ']).next().unwrap_or("")))) {
+                out.insert(*v);
             }
         }
     }
     out
+}
+
+/// The kinds Modern adds on the map: the Johto and Hoenn visitors of visitors.rs and the roaming pair of the later games (roamer::LATI_ORDER).
+fn modern_places(data: &Data) -> BTreeSet<u16> {
+    let visitors = crate::visitors::HOENN.iter().chain(crate::visitors::JOHTO).flat_map(|p| p.kinds.iter().map(|k| k.species));
+    visitors.chain(crate::roamer::LATI_ORDER).filter_map(|n| data.ids.get(&format!("SPECIES_{n}")).copied()).collect()
 }
 
 /// The kinds a player can reach: `modern` adds the LINKING CORD's trade evolutions and the own scenes' gifts.
@@ -50,17 +56,28 @@ pub fn reachable(data: &Data, wild: &encounter::Data, modern: bool) -> BTreeSet<
     let all = kinds(data);
     let mut got: BTreeSet<u16> = BTreeSet::new();
     for table in wild.encounters.values() {
-        let slots = [&table.land, &table.water, &table.rock_smash].into_iter().flatten().flat_map(|g| g.slots.iter());
-        let fishing = table.fishing.iter().flat_map(|g| g.slots.iter());
-        got.extend(slots.chain(fishing).filter_map(|s| from_table(data, &s.species)));
+        // PX-9: under Modern the ALTERING CAVE holds each of its nine tables in turn; FireRed's holds the first.
+        let mut tables = vec![table];
+        if modern {
+            tables.extend(table.variants.iter().flat_map(|v| v.tables.iter()));
+        }
+        for table in tables {
+            let slots = [&table.land, &table.water, &table.rock_smash].into_iter().flatten().flat_map(|g| g.slots.iter());
+            let fishing = table.fishing.iter().flat_map(|g| g.slots.iter());
+            // PX-1: Modern takes both versions' Pokemon, so a slot's LeafGreen kind is reached too; FireRed original has FireRed's alone.
+            got.extend(slots.chain(fishing).flat_map(|s| s.kinds(modern)).filter_map(|name| from_table(data, name)));
+        }
     }
-    got.extend(wild.script_gives.keys().filter_map(|k| data.ids.get(k).copied()));
+    // FireRed's own cartridge reaches LUGIA, HO-OH and DEOXYS only by event tickets nobody can get: a kind only an event battle gives is Modern's.
+    got.extend(wild.script_gives.iter().filter(|(_, how)| modern || how.iter().any(|h| h != "seteventmon")).filter_map(|(k, _)| data.ids.get(k).copied()));
+
     // A trade gives a kind the player does not have only when it asks for another: the Alolan traders (forms.rs) ask for the Kanto form of
     // the kind they give the Alolan form of, so they reach nothing (FireRed's own nine trades, ingame_trades.h, are the sources).
     got.extend(data.in_game_trades.iter().filter(|t| t.species != t.requested_species).map(|t| t.species));
     got.extend(FIXED.iter().map(|n| id(data, n)));
     if modern {
         got.extend(own_gifts(data));
+        got.extend(modern_places(data));
     }
     got.retain(|k| all.contains(k));
     // The first stage a kind comes from, by evolution.h.
@@ -77,8 +94,10 @@ pub fn reachable(data: &Data, wild: &encounter::Data, modern: bool) -> BTreeSet<
         let snapshot: Vec<u16> = got.iter().copied().collect();
         for sid in snapshot {
             let Some(kind) = data.species.get(&sid) else { continue };
-            for (method, _, to) in &kind.evolutions {
-                if NEVER_HERE.contains(&method.as_str()) || (TRADE.contains(&method.as_str()) && !modern) {
+            for (method, param, to) in &kind.evolutions {
+                // MILOTIC comes by the PRISM SCALE's EVO_ITEM row (added_items.rs), Modern only; EVO_BEAUTY's own row stays unreachable.
+                let scale = method == "EVO_ITEM" && !modern && data.ids.get(crate::added_items::PRISM_SCALE) == Some(param);
+                if NEVER_HERE.contains(&method.as_str()) || (TRADE.contains(&method.as_str()) && !modern) || scale {
                     continue;
                 }
                 if all.contains(to) {

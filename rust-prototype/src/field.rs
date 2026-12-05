@@ -2536,8 +2536,8 @@ mod tests {
         assert_eq!(cannot, Vec::<String>::new(), "every one can be picked up");
         assert!(tms > 0, "a TM ball says its move");
         // The counts of the maps the game has: FireRed's map.json files hold 178 balls (168 with an `_EventScript_Item` script, 10 of the story),
-        // all of them here; the two more story balls are the game's own scenes' (own-scenes.json). Hidden: 164 to find, 6 underfoot, 12 coin spots.
-        assert_eq!((balls, story_balls), (168, 12), "the 180 balls");
+        // all of them here; the three more story balls (two, and MELTAN's in the Power Plant) are the game's own scenes' (own-scenes.json). Hidden: 164 to find, 6 underfoot, 12 coin spots.
+        assert_eq!((balls, story_balls), (168, 13), "the 181 balls");
         assert_eq!((hidden, underfoot, coins), (164, 6, 12), "the 182 hidden items");
     }
 
