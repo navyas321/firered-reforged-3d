@@ -1837,12 +1837,13 @@ def make_exterior(mid, models, out):
         for i2 in range(len(grid[0])):
             cx, cz = int(math.floor((i2 + 0.5) / res - 0.5 + 0.5)), int(math.floor((j + 0.5) / res - 0.5 + 0.5))
             if holes[j][i2] and not t_holes[j][i2] and dry_cell(cx, cz):
-                grid[j][i2] = t_grid[j][i2]
-                holes[j][i2] = False
+                grid[j][i2] = t_grid[j][i2]      # the walking height; the sample stays a hole (the game draws no kit ground on a neighbour's cells, and sea where the model has no piece)
                 taken += 1
     heights['grid'] = grid
     heights['holes'] = [''.join('1' if v else '0' for v in r) for r in holes]
     s = SCALE
+
+    drawn_cells = set()
 
     def town_drop(name, c):
         if scenery_kinds.kind(name) == 'water':
@@ -1850,10 +1851,14 @@ def make_exterior(mid, models, out):
         # A triangle stays only if its middle and its three corners (pulled a tenth in) lie over dry cells the pier leaves bare: its
         # edge then ends on the cell's edge, never in a long wedge over the water.
         points = [(c[0], c[1])] + [(k[0] + (c[0] - k[0]) * 0.1, k[1] + (c[1] - k[1]) * 0.1) for k in c[3]]
-        for px, pz in points:
+        for n, (px, pz) in enumerate(points):
             cx, cz = area_rules.cell_of(px * s + root[0], pz * s + root[1])
-            if not dry_cell(cx, cz) or not heights_holes_at(*sample_of(cx, cz)):
+            # Every point lies over a dry cell; its middle also over a cell the pier leaves bare, so a triangle across the pier's edge is kept
+            # (dropping it left a black cell where neither the town's piece nor the pier's reached).
+            if not dry_cell(cx, cz) or (n == 0 and not heights_holes_at(*sample_of(cx, cz))):
                 return True
+        for px, pz in points:
+            drawn_cells.add(area_rules.cell_of(px * s + root[0], pz * s + root[1]))
         return False
 
     pier_holes = [[bool(v) for v in r] for r in heights_orig_holes]
@@ -1864,6 +1869,8 @@ def make_exterior(mid, models, out):
     gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop)
     extra.append(dict(path='letsgo/%s' % os.path.basename(town_dst), source='bin/archive/field/%s/%s.gfpak (the town the harbour is the south edge of, only where the pier has no ground)' % (town_row['area'], town_row['model']),
                       sha256=hashlib.sha256(open(town_dst, 'rb').read()).hexdigest()))
+    # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
+    heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     return dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right'],
                 fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
