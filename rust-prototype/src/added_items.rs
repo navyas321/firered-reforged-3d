@@ -22,6 +22,24 @@ pub const DESTINY_KNOT_ID: u16 = 376;
 pub const PRISM_SCALE: &str = "ITEM_PRISM_SCALE";
 pub const PRISM_SCALE_ID: u16 = 377;
 
+/// PX-4: the number of the Game Corner's Pokemon prize list that holds both versions' prizes (script_menu.c sMultichoiceList_GameCornerPokemonPrizes
+/// has FireRed's five and LeafGreen's five): it follows FireRed's set (14) with PINSIR, LeafGreen's, between DRATINI and SCYTHER, and is asked by
+/// the clerk's own script (own-scenes.json OwnScene_Prize_Choose) under Modern and Custom; FireRed original asks set 14 as ever.
+pub const PRIZES_BOTH_SET: u8 = 65;
+
+/// Adds that set to the game's multichoice lists (called by `Data::source`).
+pub fn add_prize_list(data: &mut Data) -> Result<(), String> {
+    let firered = data.choice_lists.set(14).ok_or("no multichoice set 14")?.clone();
+    if usize::from(PRIZES_BOTH_SET) != data.choice_lists.multichoice.len() || firered.rows.len() != 6 {
+        return Err(format!("the prize list: {} sets, set 14 has {} rows", data.choice_lists.multichoice.len(), firered.rows.len()));
+    }
+    let mut rows = firered.rows;
+    // LeafGreen's price (gText_Pinsir_2500Coins) beside FireRed's own rows: DRATINI 2,800, SCYTHER 5,500.
+    rows.insert(3, crate::choice_list::Row { left: "PINSIR".into(), right: "2,500 COINS".into() });
+    data.choice_lists.multichoice.push(crate::choice_list::Set { id: PRIZES_BOTH_SET, name: "GameCornerPokemonPrizesBoth".into(), rows });
+    Ok(())
+}
+
 /// One added item's row of the table, in the shape of FireRed's own rows (the fields `Data::items` readers look at).
 fn key_item(name: &str, id: &str, description: &str) -> Item {
     let mut fields: HashMap<String, serde_json::Value> = HashMap::new();

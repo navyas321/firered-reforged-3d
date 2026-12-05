@@ -18,6 +18,9 @@
     {"name": "MUS_OBTAIN_KEY_ITEM", "number": "318", "access": "constant"},
     {"name": "ITEM_LINKING_CORD", "number": "375", "access": "constant"},
     {"name": "ITEM_PRISM_SCALE", "number": "377", "access": "constant"},
+    {"name": "VAR_TEMP_2", "number": "0x4002", "access": "scratch"},
+    {"name": "SPECIES_PINSIR", "number": "127", "access": "constant"},
+    {"name": "MULTICHOICE_GAME_CORNER_POKEMON_PRIZES_BOTH", "number": "65", "access": "constant"},
     {"name": "MUS_OBTAIN_ITEM", "number": "258", "access": "constant"},
     {"name": "ITEM_KEY_STONE", "number": "400", "access": "constant"},
     {"name": "ITEM_VENUSAURITE", "number": "401", "access": "constant"},
@@ -1275,6 +1278,9 @@
     {"label": "OwnScene_Celio_ToPC", "commands": ["call EventScript_TransferredToPC", "goto OwnScene_Celio_Booked"]},
     {"label": "OwnScene_Celio_Booked", "commands": ["addvar VAR_GAME_CELIO_GIFTS, 1", "setvar VAR_0x8004, 1", "specialvar VAR_RESULT, GetPokedexCount", "copyvar VAR_GAME_CELIO_MARK, VAR_0x8006", "return"]},
     {"label": "OwnScene_Celio_Scale", "commands": ["goto_if_set FLAG_GAME_PRISM_SCALE, OwnScene_Celio_Return", "checkitemspace ITEM_PRISM_SCALE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_Celio_Return", "msgbox OwnScene_Text_CelioPrismScale", "giveitem_msg OwnScene_Text_ReceivedPrismScale, ITEM_PRISM_SCALE, 1, MUS_OBTAIN_ITEM", "setflag FLAG_GAME_PRISM_SCALE", "return"]},
+    {"label": "OwnScene_Prize_Intro", "commands": ["msgbox CeladonCity_GameCorner_PrizeRoom_Text_WeExchangeCoinsForPrizes", "goto_if_eq VAR_GAME_MODERN_WORLD, 0, OwnScene_Prize_Resume", "goto OwnScene_Prize_Choose"]},
+    {"label": "OwnScene_Prize_Choose", "commands": ["message CeladonCity_GameCorner_PrizeRoom_Text_WhichPrize", "waitmessage", "multichoice 11, 0, MULTICHOICE_GAME_CORNER_POKEMON_PRIZES_BOTH, FALSE", "goto_if_eq VAR_RESULT, 0, CeladonCity_GameCorner_PrizeRoom_EventScript_Abra", "goto_if_eq VAR_RESULT, 1, CeladonCity_GameCorner_PrizeRoom_EventScript_Clefairy", "goto_if_eq VAR_RESULT, 2, CeladonCity_GameCorner_PrizeRoom_EventScript_DratiniPinsir", "goto_if_eq VAR_RESULT, 3, OwnScene_Prize_Pinsir", "goto_if_eq VAR_RESULT, 4, CeladonCity_GameCorner_PrizeRoom_EventScript_ScytherDratini", "goto_if_eq VAR_RESULT, 5, CeladonCity_GameCorner_PrizeRoom_EventScript_Porygon", "goto CeladonCity_GameCorner_PrizeRoom_EventScript_EndPrizeExchange"]},
+    {"label": "OwnScene_Prize_Pinsir", "commands": ["setvar VAR_TEMP_1, SPECIES_PINSIR", "setvar VAR_TEMP_2, 2500", "goto CeladonCity_GameCorner_PrizeRoom_EventScript_ConfirmPrizeMon"]},
     {"label": "OwnScene_Celio_Tickets", "commands": ["goto_if_set FLAG_GAME_EVENT_TICKETS, OwnScene_Celio_Return", "checkitemspace ITEM_MYSTIC_TICKET, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_Celio_Return", "checkitemspace ITEM_AURORA_TICKET, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_Celio_Return", "msgbox OwnScene_Text_CelioTickets", "giveitem_msg OwnScene_Text_ReceivedMysticTicket, ITEM_MYSTIC_TICKET, 1, MUS_OBTAIN_KEY_ITEM", "giveitem_msg OwnScene_Text_ReceivedAuroraTicket, ITEM_AURORA_TICKET, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_EVENT_TICKETS", "return"]},
     {"label": "OwnScene_RuinValley_RootFossil", "commands": ["lock", "checkitemspace ITEM_ROOT_FOSSIL, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_RuinValley_FossilNoRoom", "giveitem_msg OwnScene_Text_FoundRootFossil, ITEM_ROOT_FOSSIL, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_FOSSIL_ROOT", "release", "end"]},
     {"label": "OwnScene_RuinValley_ClawFossil", "commands": ["lock", "checkitemspace ITEM_CLAW_FOSSIL, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_RuinValley_FossilNoRoom", "giveitem_msg OwnScene_Text_FoundClawFossil, ITEM_CLAW_FOSSIL, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_FOSSIL_CLAW", "release", "end"]},
@@ -1550,6 +1556,12 @@
     {"label": "OwnScene_Text_ShowMeHello2", "line": "Show me a {STR_VAR_1}, level 70\\nor higher, for the title!"}
   ],
   "hooks": [
+    {
+      "label": "CeladonCity_GameCorner_PrizeRoom_EventScript_PrizeClerkMons",
+      "to": "OwnScene_Prize_Intro",
+      "at_text": "CeladonCity_GameCorner_PrizeRoom_Text_WeExchangeCoinsForPrizes",
+      "resume": "OwnScene_Prize_Resume"
+    },
     {"label": "Route25_SeaCottage_EventScript_BillGoToSSAnne", "to": "OwnScene_Route25_Bill_AfterTicket"},
     {"label": "Route25_SeaCottage_EventScript_BillGoLookAtPC", "to": "OwnScene_Route25_Bill_AtPC"},
     {"label": "RocketHideout_B4F_EventScript_Giovanni", "to": "OwnScene_Hideout_Giovanni_AfterBattle", "at_text": "RocketHideout_B4F_Text_GiovanniPostBattle", "resume": "OwnScene_Hideout_Giovanni_Resume"},

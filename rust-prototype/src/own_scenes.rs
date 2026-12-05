@@ -58,7 +58,7 @@ pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// 0x0C8, which is left).
 /// 0.23.0 (SV-12 to SV-14): 0x0E0 to 0x0E5, the three starters CELIO gave, the two fossils taken in Ruin Valley and the event tickets (0x0C2 to 0x0DF are left
 /// for the work of the other branches; the scan finds a false hit on 0x0C8, 0x0D3, 0x0DC and 0x0DE).
-pub const EXTRA_FLAGS: [u16; 36] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C4, 0x0C5, 0x0C6, 0x0C7, 0x0C9, 0x0CA, 0x0CB, 0x0CC, 0x0CD, 0x0CE, 0x0CF, 0x0D0, 0x0D1, 0x0E0, 0x0E1, 0x0E2, 0x0E3, 0x0E4, 0x0E5];
+pub const EXTRA_FLAGS: [u16; 37] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C4, 0x0C5, 0x0C6, 0x0C7, 0x0C9, 0x0CA, 0x0CB, 0x0CC, 0x0CD, 0x0CE, 0x0CF, 0x0D0, 0x0D1, 0x0E0, 0x0E1, 0x0E2, 0x0E3, 0x0E4, 0x0E5, 0x0E6];
 /// Whether a number is one of the game's own flags' places (the range or the list beside it).
 pub fn is_reserved_flag(n: u16) -> bool {
     FLAGS.contains(&n) || EXTRA_FLAGS.contains(&n)
@@ -440,6 +440,14 @@ impl Asm<'_> {
                 let (x, y) = (term16(args[2], &[Constant], "a cell")?, term16(args[3], &[Constant], "a cell")?);
                 self.half(x);
                 self.half(y);
+            }
+            "multichoice" => {
+                want(4)?;
+                self.op(cmd)?;
+                for a in &args {
+                    let n = term16(a, &[Constant], "a number")?;
+                    self.bytes.push(n as u8);
+                }
             }
             "waitstate" | "waitmoncry" => {
                 want(0)?;
@@ -1876,6 +1884,51 @@ mod tests {
         own_kinds(&mut original, 30);
         run_script(&field, &core, &mut original, CELIO_LINK, &[true, false]);
         assert_eq!(scales(&original), 0, "FireRed original has no scale");
+    }
+
+    /// PX-4: the Game Corner's Pokemon prize clerk. Under Modern his list holds both versions' prizes (PINSIR, LeafGreen's, between DRATINI and
+    /// SCYTHER) and PINSIR is bought for 2,500 coins at level 18 through FireRed's own confirm and give scripts; under FireRed original he asks
+    /// FireRed's list (set 14) as ever.
+    #[test]
+    fn the_prize_clerk_offers_pinsir_beside_scyther_under_modern_and_firereds_list_under_firered_original() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        const CLERK: &str = "CeladonCity_GameCorner_PrizeRoom_EventScript_PrizeClerkMons";
+        let buy = |rules: Rules, row: u16| {
+            let mut state = game(&core, rules, &[], 0, 0);
+            state.events.flag_set(0x243);
+            state.coins = 3000;
+            let (mut vm, mut sets, mut asked) = (Vm::start(&field, CLERK).unwrap(), Vec::new(), 0);
+            for _ in 0..4096 {
+                match vm.run(&field, &core, &mut state, 64) {
+                    Err(_) | Ok(Step::End) => break,
+                    Ok(Step::Host(Host::Choice(crate::field::Request::Multichoice { id, .. }))) => {
+                        sets.push(id);
+                        state.events.var_set(0x800d, row).unwrap();
+                    }
+                    // The first question is "You want this prize?" (YES); the nickname after it is answered NO.
+                    Ok(Step::Host(Host::Choice(crate::field::Request::YesNo { .. }))) => {
+                        state.events.var_set(0x800d, u16::from(asked == 0)).unwrap();
+                        asked += 1;
+                    }
+                    Ok(_) => {}
+                }
+            }
+            (state, sets)
+        };
+        // Modern: row 3 is PINSIR for 2,500 coins.
+        let (state, sets) = buy(Rules::modern(), 3);
+        assert_eq!(sets, vec![crate::added_items::PRIZES_BOTH_SET]);
+        assert_eq!((state.coins, state.party.len()), (500, 1));
+        assert_eq!((state.party[0].species, state.party[0].level), (core.ids["SPECIES_PINSIR"], 18));
+        // Row 4 is SCYTHER, which stays 5,500 coins and level 25 (3,000 coins are not enough: nothing is given).
+        let (state, _) = buy(Rules::modern(), 4);
+        assert_eq!((state.coins, state.party.len()), (3000, 0));
+        // FireRed original: FireRed's own list (14); its row 3 is SCYTHER, 5,500 coins: not enough either, and no PINSIR anywhere.
+        let (state, sets) = buy(Rules::firered(), 3);
+        assert_eq!(sets, vec![14]);
+        assert_eq!(state.party.len(), 0);
+        let (state, _) = buy(Rules::firered(), 2);
+        assert_eq!((state.coins, state.party[0].species), (200, core.ids["SPECIES_DRATINI"]));
     }
 
     /// A refused offer gives nothing and counts nothing: the offer comes again on his next talk.
