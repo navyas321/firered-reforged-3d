@@ -57,6 +57,16 @@ pub struct Map {
     pub hidden: Vec<crate::HiddenItem>,
 }
 impl Map {
+    /// The trigger FireRed fires for a player standing on `at` at `elevation` (the coord events of the map's header: the cell, the
+    /// elevation 0 for any, and the variable at its value; field_control_avatar.c TryStartCoordEventScript): the one lookup the field asks.
+    pub fn coord_at(&self, at: Cell, elevation: u8, state: &State) -> Result<Option<&Coord>, String> {
+        for coord in &self.coords {
+            if coord.at == at && (coord.elevation == 0 || coord.elevation == elevation) && (coord.variable == 0 || state.events.var_get(coord.variable)? == coord.value) {
+                return Ok(Some(coord));
+            }
+        }
+        Ok(None)
+    }
     /// The object a drawn person is: by local id, else by cell and script (the exploration fixture).
     pub fn object_of(&self, n: &Npc) -> Option<&Object> {
         self.objects.iter().find(|o| if n.local_id != 0 { o.local_id == n.local_id } else { o.at == n.at && o.script == n.script })
@@ -1962,5 +1972,43 @@ mod tests {
         let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
         assert!(v.asked && v.effect_slot == Some(0), "FireRed original, a Pokemon that knows CUT: the question");
         assert_eq!((v.strings[0].as_str(), v.strings[1].as_str()), ("SKY", "CUT"));
+    }
+
+    /// RUNNING SHOES by preset (the owner's choice, 2026-12-04): the aide's scene in Pewter City is FireRed's own, and under Modern it never
+    /// plays. Through the real lookup (Map::coord_at, the one the field asks): BROCK's win sets the scene variable to 1 and shows the aide
+    /// (PewterCity_Gym/scripts.inc 16 and 18); under FireRed original the three trigger cells (46,21), (46,22), (46,23) fire the aide's own
+    /// scripts and the aide stands; under Modern, where the rules have given the shoes (FLAG_SYS_B_DASH, the rule every frame asks), no
+    /// cell fires and he is gone, whatever order BROCK's win and the grant came in.
+    #[test]
+    fn the_aide_s_trigger_cells_fire_under_firered_original_and_never_under_modern() {
+        use crate::field::{Step, Vm};
+        use crate::core::{Rules, FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY, VAR_MAP_SCENE_PEWTER_CITY};
+        let (data, scripts, core) = (Data::source(), Scripts::source(), crate::core::Data::source());
+        let pewter = &data.maps["pewter"];
+        let aide = pewter.objects.iter().find(|o| o.script == "PewterCity_EventScript_RunningShoesAide").expect("the aide is on the map");
+        assert_eq!(aide.flag, FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY, "FireRed's hide flag");
+        let cells = [(Cell(46, 21), "PewterCity_EventScript_RunningShoesAideTriggerTop"), (Cell(46, 22), "PewterCity_EventScript_RunningShoesAideTriggerMid"), (Cell(46, 23), "PewterCity_EventScript_RunningShoesAideTriggerBottom")];
+        for (rules, scene) in [(Rules::firered(), true), (Rules::modern(), false)] {
+            for grant_first in [false, true] {
+                let mut state = State::new(&core, 42, 1234);
+                let mut reset = Vm::start(&scripts, "EventScript_ResetAllMapFlags").unwrap();
+                assert_eq!(reset.run(&scripts, &core, &mut state, 1024).unwrap(), Step::End);
+                state.rules = Some(rules);
+                assert!(!aide.here(&state), "the aide is hidden until BROCK is beaten");
+                if grant_first {
+                    state.follow_running_shoes();
+                }
+                // BROCK's win, as PewterCity_Gym's script does it (a variable, a flag), then the frame's rule.
+                state.events.var_set(VAR_MAP_SCENE_PEWTER_CITY, 1).unwrap();
+                state.events.flag_clear(FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY);
+                state.follow_running_shoes();
+                for (cell, label) in cells {
+                    let fired = pewter.coord_at(cell, 3, &state).unwrap().map(|c| c.script.as_str());
+                    assert_eq!(fired, scene.then_some(label), "{rules:?} grant first {grant_first}: {cell:?}");
+                }
+                assert_eq!(aide.here(&state), scene, "{rules:?}: the aide stands only where his scene plays");
+                assert_eq!(state.has_running_shoes(), !scene, "{rules:?}: the flag is the player's only without the scene");
+            }
+        }
     }
 }
