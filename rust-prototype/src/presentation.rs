@@ -3455,6 +3455,7 @@ pub(super) fn keep_scenes(
     preferences: Res<Preferences>,
     server: Res<AssetServer>,
     mut last: Local<Option<(String, bool)>>,
+    mut ahead: Local<Vec<String>>,
 ) {
     let _slow = Slow::new("keep_scenes");
     let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
@@ -3470,7 +3471,29 @@ pub(super) fn keep_scenes(
             // Indoors the outdoor maps stay held; the maps this building's own ways out lead to are queued too.
             held.also(&warp_exits(&s.world, &s.game.map), &scenery.scenes);
         }
-        held.for_map = s.game.map.clone();
+        held.for_map = s.game.map.clone();
+        ahead.clear();
+    }
+    // Near a border (`AHEAD_DROP` tiles) the maps the crossing will bring into the ring are queued behind the ring, so their files are read
+    // and put on the GPU while the player walks to the border, not in the frames after it (each of a map's files cost 100 ms and more).
+    let here = s.world.map(&s.game.map);
+    if preferences.letsgo_scenery && !here.indoor {
+        let (px, pz) = (s.game.position.0, s.game.position.1);
+        let (w, h) = (here.width() as i32, here.height() as i32);
+        for conn in &here.connections {
+            let gap = match conn.direction.as_str() {
+                "up" => pz,
+                "down" => h - 1 - pz,
+                "left" => px,
+                _ => w - 1 - px,
+            };
+            if gap <= AHEAD_DROP && !s.world.map(&conn.map).indoor && !ahead.contains(&conn.map) {
+                ahead.push(conn.map.clone());
+                let (now, ring) = resident_maps(&s.world, &conn.map);
+                let extra: Vec<String> = now.into_iter().chain(ring).collect();
+                held.also(&extra, &scenery.scenes);
+            }
+        }
     }
     held.step(models::RING_LOADS_IN_FLIGHT, &scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
 }
