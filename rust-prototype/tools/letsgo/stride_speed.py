@@ -407,6 +407,132 @@ def slide_cm_warped(paths, dur, ground, rate, gains, length=1.0):
     return 100.0 * float(np.mean(totals)) if totals else None
 
 
+# --- foot planting: the planted foot's ankle held where it came down (0.18.0, try 2) -------------------------------------------------
+# For the legs of a wild Pokemon's walk that slide even through the warp, the game holds each planted foot's ankle where it came down
+# while the body goes past, by turning the leg's two bones (hip -> knee -> ankle; `Rig.leg_chains`), blended in over RAMP_S at foot-down
+# and out at lift-off. This is the same arithmetic done on the clip's own paths, so the slide can be measured through it.
+RAMP_S = 0.05          # seconds: about 3 frames at 60 fps
+STANCE_TOL = 0.4       # a frame is stance when the ankle's backward speed is within this share of the stride speed
+STRETCH_MAX = 0.05     # a leg is never asked to reach further than its rest length (it is not stretched; a foot that cannot be held lags)
+
+
+def leg_chains(rig):
+    """[(hip node, knee node, ankle node)] for each foot bone that is the child of a knee that is the child of a hip bone."""
+    out = []
+    for f in rig.feet():
+        k = rig.parent.get(f)
+        h = rig.parent.get(k) if k is not None else None
+        if k is not None and h is not None:
+            out.append((h, k, f))
+    return out
+
+
+def node_path(rig, clip, node):
+    """The position of a node's origin in the model's frame at each of the clip's SAMPLES frames."""
+    dur, tracks = rig.clips[clip]
+    times = np.arange(SAMPLES) * dur / SAMPLES
+    return np.array([rig.world(node, tracks, t)[:3, 3] for t in times])
+
+
+def stance_runs(mask):
+    """[(first frame, length)] of the runs of True in a cycle (a run may wrap past the last frame)."""
+    n = len(mask)
+    if mask.all():
+        return [(0, n)]
+    out, k = [], 0
+    start = next((i for i in range(n) if mask[i] and not mask[i - 1]), None)
+    if start is None:
+        return []
+    i = start
+    while i < start + n:
+        if mask[i % n]:
+            j = i
+            while j < start + n and mask[j % n]:
+                j += 1
+            out.append((i % n, j - i))
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def foot_plan(rig, clip, paths, dur):
+    """What the importer writes for the clip's planted feet: for each leg the names of its hip, knee and ankle bones and the frames
+    (first, length, of SAMPLES) of its stance: where the foot's soles are planted and the ankle goes back at about the stride speed
+    (not a sole near the ground on its way forward). [] when no leg has one."""
+    stride, _ = analyse(paths, dur)
+    if not stride:
+        return []
+    masks = planted_masks(paths)
+    out = []
+    for hip, knee, foot in leg_chains(rig):
+        mine = [m for nme, m in masks.items() if nme.split('#')[0] == rig.names[foot]]
+        if not mine:
+            continue
+        planted = np.mean(np.array(mine), axis=0) >= 0.5
+        sole = np.mean([paths[nme] for nme in paths if nme.split('#')[0] == rig.names[foot]], axis=0)
+        back = _back_speed(sole, dur)
+        stance = planted & (np.abs(back - stride) <= STANCE_TOL * stride)
+        runs = [(a, b) for a, b in stance_runs(stance) if b >= 4]
+        if runs:
+            out.append(dict(hip=rig.names[hip], knee=rig.names[knee], foot=rig.names[foot], stance=[list(r) for r in runs]))
+    return out
+
+
+def planted_paths(paths, rig, clip, plan, dur, ground, rate, gains):
+    """`paths` (sole points) as they move when each planned leg's ankle is held where it came down during its stance (horizontally; the
+    clip's own height), with the lock blended in and out over RAMP_S, and the leg's reach kept to its rest length. Returns (new paths,
+    report): the report has, per leg, the number of frames the leg could not reach the held ankle ('short') and the worst stretch
+    (always 0: a leg is not stretched) and the worst knee flip (the angle in degrees between the solved knee side and the clip's)."""
+    n = SAMPLES
+    dt = dur / n
+    out = {k: v.copy() for k, v in paths.items()}
+    report = dict(short=0, frames=0, stretch=0.0, flip_deg=0.0)
+    names = {rig.names[i]: i for i in range(len(rig.names))}
+    for leg in plan:
+        H, K, A = (node_path(rig, clip, names[leg[w]]) for w in ('hip', 'knee', 'foot'))
+        # what is held is the foot's sole (the middle of its sole points), not the ankle bone: a foot rolling over its sole turns about it
+        R = np.mean([paths[nme] for nme in paths if nme.split('#')[0] == leg['foot']], axis=0)
+        l1, l2 = float(np.mean(np.linalg.norm(K - H, axis=1))), float(np.mean(np.linalg.norm(A - K, axis=1)))
+        reach = (l1 + l2) * (1.0 + 0.0)
+        moved = np.zeros((n, 3))
+        for first, length in leg['stance']:
+            # real seconds since foot-down at each frame of the stance, and to lift-off
+            t = np.zeros(length + 1)
+            for j in range(length):
+                t[j + 1] = t[j] + dt * gains[(first + j) % n] / rate
+            for j in range(length):
+                k = (first + j) % n
+                w = min(1.0, t[j] / RAMP_S, (t[length] - t[j]) / RAMP_S)
+                w = max(w, 0.0)
+                held_sole = np.array([R[first][0], R[k][1], R[first][2] - ground * t[j]])
+                held = A[k] + (held_sole - R[k])   # the ankle that puts the sole there
+                rel = held - H[k]
+                d = float(np.linalg.norm(rel))
+                report['frames'] += 1
+                if d > reach:
+                    held = H[k] + rel * (reach / d)
+                    report['short'] += 1
+                    d = reach
+                moved[k] = (held - A[k]) * w
+                # the knee the two bones make for the held ankle, on the side the clip bends it
+                u = (held - H[k]) / max(d, 1e-9)
+                perp = (K[k] - H[k]) - u * float(np.dot(K[k] - H[k], u))
+                if np.linalg.norm(perp) > 1e-6:
+                    pole = perp / np.linalg.norm(perp)
+                    a = (l1 * l1 - l2 * l2 + d * d) / (2 * max(d, 1e-9))
+                    knee = H[k] + u * a + pole * math.sqrt(max(l1 * l1 - a * a, 0.0))
+                    clip_side = (K[k] - (H[k] + A[k]) / 2)
+                    solved_side = knee - (H[k] + A[k] + moved[k]) / 2
+                    if np.linalg.norm(clip_side) > 1e-6 and np.linalg.norm(solved_side) > 1e-6:
+                        cosv = float(np.dot(clip_side, solved_side) / (np.linalg.norm(clip_side) * np.linalg.norm(solved_side)))
+                        report['flip_deg'] = max(report['flip_deg'], math.degrees(math.acos(max(-1.0, min(1.0, cosv)))))
+        for nme in out:
+            if nme.split('#')[0] == leg['foot']:
+                out[nme] = out[nme] + moved
+    return out, report
+
+
 def choose_warp(paths, dur, bound=SLIDE_BOUND_CM):
     """What the importer writes for a clip: the knots of its warp when the clip, at the rate that is right on average, slides over
     `bound` over a tile step AND the warp brings it under the bound or takes WARP_WORTH off it; else None (a clip that stands as it is is not touched)."""

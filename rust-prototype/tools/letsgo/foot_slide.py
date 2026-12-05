@@ -92,6 +92,8 @@ def summarise(rows, bound):
         warped=sum(1 for r in played if r.get('warped')),
         over_after=sum(1 for r in played if verdict_after(r, bound) == 'over'),
         worst_after_cm=max((r['slide_after'] for r in played if r.get('slide_after') is not None), default=None),
+        over_ik=sum(1 for r in played if (r.get('slide_ik') if r.get('slide_ik') is not None else r.get('slide_after') or 0) > bound),
+        worst_ik_cm=max((r['slide_ik'] for r in played if r.get('slide_ik') is not None), default=None),
     )
 
 
@@ -138,6 +140,16 @@ def rows_for(models_dir, entry, step, S, bound=DEFAULT_BOUND_CM):
         row['slide_after'] = row['slide_game']
         if warp and game_idx == idx:
             row['slide_after'] = round(S.slide_cm_warped(paths, dur, pace, game_rate, S.gains_of_knots(warp['knots'])), 2)
+        # Try 2: the planted foot's sole held where it came down through each leg's stance (stride_speed.planted_paths: two-bone legs,
+        # blended in over RAMP_S), on top of the warp where the clip has one. Measured for the clips the game plays that slide over the bound.
+        row['slide_ik'] = row['slide_after']
+        if game_idx == idx and row['slide_after'] is not None and row['slide_after'] > bound:
+            plan = S.foot_plan(rig, clip, paths, dur)
+            gains = S.gains_of_knots(warp['knots']) if warp else S.np.ones(S.SAMPLES)
+            if plan:
+                held, rep = S.planted_paths(paths, rig, clip, plan, dur, pace, game_rate, gains)
+                row['slide_ik'] = round(S.slide_cm_warped(held, dur, pace, game_rate, gains), 2)
+                row['ik_legs'], row['ik_short'], row['ik_stretch_pct'], row['ik_flip_deg'] = len(plan), rep['short'], round(100 * rep['stretch'], 1), round(rep['flip_deg'], 1)
         ideal = pace / stride
         row['ideal_rate'] = round(ideal, 3)
         row['slide_ideal'] = round(S.slide_cm(paths, dur, pace, ideal), 2) if 0.1 <= ideal <= 10 else None
@@ -150,9 +162,9 @@ def rows_for(models_dir, entry, step, S, bound=DEFAULT_BOUND_CM):
 def markdown(rows, summary):
     lines = ['# Foot slide per model and clip', '',
              'Bound %.1f cm over one tile step. %d rows, %d played by the game, %d over the bound; median %s cm, 90th percentile %s cm, worst %s cm. '
-             'Through the warp (%s clips warped): %s over the bound, worst %s cm.'
+             'Through the warp (%s clips warped): %s over the bound, worst %s cm. With the foot held as well: %s over, worst %s cm. '
              % (summary['bound_cm'], summary['rows'], summary['played'], summary['over'], summary['median_cm'], summary['p90_cm'], summary['worst_cm'],
-                summary.get('warped'), summary.get('over_after'), summary.get('worst_after_cm')), '',
+                summary.get('warped'), summary.get('over_after'), summary.get('worst_after_cm'), summary.get('over_ik'), summary.get('worst_ik_cm')), '',
              '| model | clip | pace | recorded | stride | game clip, rate | slide (game) | ideal rate, slide | best rate, slide | verdict | warped, slide after |',
              '|---|---|---|---|---|---|---|---|---|---|---|']
     order = {'over': 0, 'ok': 1, 'unused': 2, 'unmeasured': 3}
@@ -163,7 +175,8 @@ def markdown(rows, summary):
         lines.append('| %s | %s | %.2f | %s | %s | %s %.2f%s | %s | %s %s | %s %s | %s | %s %s %s |' % (
             r['key'], r['clip'], r['pace'], r['recorded'], r['stride'], r['game_clip'], r['game_rate'], ' (listed)' if r.get('listed') else '',
             r['slide_game'], r['ideal_rate'], r['slide_ideal'], r['best_rate'], r['slide_best'], r['verdict'],
-            'warped' if r.get('warped') else 'as is', r.get('slide_after'), verdict_after(r, summary['bound_cm'])))
+            'warped' if r.get('warped') else 'as is', r.get('slide_after'), verdict_after(r, summary['bound_cm'])) +
+            (' ik %s (legs %s, short %s, stretch %s%%, flip %s deg)' % (r['slide_ik'], r['ik_legs'], r['ik_short'], r['ik_stretch_pct'], r['ik_flip_deg']) if 'ik_legs' in r else ''))
     return '\n'.join(lines) + '\n'
 
 
