@@ -1804,7 +1804,7 @@ def main(romfs, out, work, only=None, log=print):
         order = [m for m in plan() if m in only]
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
-        subprocess.run([sys.executable, '-I', released, romfs, out], check=True)
+        subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. A part made alone is what a whole run makes (a map is levelled to the maps made before it, read back from
         # `out`; one made later is not yet there either way), so the files are the same ones.
@@ -1816,7 +1816,7 @@ def main(romfs, out, work, only=None, log=print):
         done = 0
         for part in [order[:cut], v1] + [later[i:i + 4] for i in range(0, len(later), 4)]:
             if part:
-                subprocess.run([sys.executable, '-I', os.path.abspath(__file__), romfs, out] + part, check=True,
+                subprocess.run([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, out] + part, check=True,
                                env=dict(os.environ, FR3D_LETSGO_NO_WALLS='1', FR3D_LETSGO_FIELD_BASE=str(done),
                                         FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
                 done += len(part)

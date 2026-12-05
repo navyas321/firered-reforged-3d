@@ -1589,10 +1589,14 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     whole = {}
     walls = []
     left = []
+    # One flushed line per room as it begins: Setup counts each as progress (a long run is not taken for a stuck one)
+    # and shows it.
+    todo = [r["map"] for r in rooms_data["rooms"] if not ONLY or r["map"] in ONLY]
     for room in rooms_data["rooms"]:
         name = room["map"]
         if ONLY and name not in ONLY:
             continue
+        print(f"rooms: {name} ({todo.index(name) + 1} of {len(todo)})", flush=True)
         if room.get("scene"):
             fr = world.get(name)
             if fr is None:
