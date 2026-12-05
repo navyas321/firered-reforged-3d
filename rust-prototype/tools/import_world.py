@@ -212,6 +212,21 @@ NAMES = {
     'PokemonMansion_2F': 'pokemon_mansion_2f',
     'PokemonMansion_3F': 'pokemon_mansion_3f',
     'PokemonMansion_B1F': 'pokemon_mansion_b1f',
+    # 0.21.0 (stretch 8): Route 23, Victory Road (3 floors), the Indigo Plateau with its Center, the Elite Four's rooms, the Champion's room and
+    # the Hall of Fame. Route 22 and its gate and the Viridian Gym were already in. Route23_UnusedHouse is never linked to.
+    'Route23': 'route23',
+    'VictoryRoad_1F': 'victory_road_1f',
+    'VictoryRoad_2F': 'victory_road_2f',
+    'VictoryRoad_3F': 'victory_road_3f',
+    'IndigoPlateau_Exterior': 'indigo_plateau',
+    'IndigoPlateau_PokemonCenter_1F': 'indigo_center',
+    'IndigoPlateau_PokemonCenter_2F': 'indigo_center_2f',
+    'PokemonLeague_LoreleisRoom': 'league_lorelei',
+    'PokemonLeague_BrunosRoom': 'league_bruno',
+    'PokemonLeague_AgathasRoom': 'league_agatha',
+    'PokemonLeague_LancesRoom': 'league_lance',
+    'PokemonLeague_ChampionsRoom': 'league_champion',
+    'PokemonLeague_HallOfFame': 'hall_of_fame',
 }
 TILESETS = {
     'gTileset_General': 'primary/general', 'gTileset_PalletTown': 'secondary/pallet_town',
@@ -256,6 +271,9 @@ TILESETS = {
     'gTileset_CinnabarGym': 'secondary/cinnabar_gym',
     'gTileset_SeafoamIslands': 'secondary/seafoam_islands',
     'gTileset_PokemonMansion': 'secondary/pokemon_mansion',
+    'gTileset_IndigoPlateau': 'secondary/indigo_plateau',
+    'gTileset_PokemonLeague': 'secondary/pokemon_league',
+    'gTileset_HallOfFame': 'secondary/hall_of_fame',
 }
 assert subprocess.check_output(['git','-C',str(REF),'rev-parse','HEAD'], text=True).strip() == REV
 layouts = {x['id']:x for x in json.loads((REF/'data/layouts/layouts.json').read_text())['layouts'] if 'id' in x}
@@ -528,6 +546,19 @@ for name,id in NAMES.items():
         'pokemon_mansion_2f': [9, 4],
         'pokemon_mansion_3f': [8, 4],
         'pokemon_mansion_b1f': [34, 30],
+        'route23': [8, 152],
+        'victory_road_1f': [11, 19],
+        'victory_road_2f': [1, 9],
+        'victory_road_3f': [5, 3],
+        'indigo_plateau': [11, 7],
+        'indigo_center': [11, 16],
+        'indigo_center_2f': [1, 6],
+        'league_lorelei': [6, 10],
+        'league_bruno': [6, 10],
+        'league_agatha': [6, 10],
+        'league_lance': [23, 13],
+        'league_champion': [6, 19],
+        'hall_of_fame': [5, 12],
     }[id]
     name_map = {
         'pallet': 'Pallet Town', 'route1': 'Route 1', 'home': 'Your home - downstairs',
@@ -727,6 +758,19 @@ for name,id in NAMES.items():
         'pokemon_mansion_2f': 'Pokémon Mansion 2F',
         'pokemon_mansion_3f': 'Pokémon Mansion 3F',
         'pokemon_mansion_b1f': 'Pokémon Mansion B1F',
+        'route23': 'Route 23',
+        'victory_road_1f': 'Victory Road 1F',
+        'victory_road_2f': 'Victory Road 2F',
+        'victory_road_3f': 'Victory Road 3F',
+        'indigo_plateau': 'Indigo Plateau',
+        'indigo_center': 'Indigo Plateau Pokémon Center',
+        'indigo_center_2f': 'Indigo Plateau Pokémon Center 2F',
+        'league_lorelei': "Lorelei's Room",
+        'league_bruno': "Bruno's Room",
+        'league_agatha': "Agatha's Room",
+        'league_lance': "Lance's Room",
+        'league_champion': "Champion's Room",
+        'hall_of_fame': 'Hall of Fame',
     }
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,
                      indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,alt_layouts=second_layouts(name,original),
