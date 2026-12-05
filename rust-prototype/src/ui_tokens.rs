@@ -635,6 +635,9 @@ pub const BATTLE_INK: Color = Color::WHITE;
 /// highlighted look.
 pub const BATTLE_BUTTON_NEW: Color = Color::srgb_u8(110, 74, 38);
 pub const BATTLE_BUTTON_NEW_PICKED: Color = Color::srgb_u8(148, 100, 48);
+/// The edge round the card the choice is on, and the edge and tag of the NEW move's card ("Forget which move?").
+pub const BATTLE_EDGE_PICKED: Color = Color::WHITE;
+pub const BATTLE_EDGE_NEW: Color = Color::srgb_u8(242, 176, 30);
 pub const BATTLE_INK_SOFT: Color = Color::srgb_u8(168, 191, 209);
 /// The battle text: the old warm white.
 pub const BATTLE_INK_LOG: Color = Color::srgb_u8(255, 244, 211);
@@ -673,6 +676,9 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("a battle button".into(), BATTLE_INK, BATTLE_BUTTON, PANEL_BUTTON),
         ("the NEW move's card".into(), BATTLE_INK, BATTLE_BUTTON_NEW, PANEL_BUTTON),
         ("the NEW move's card, highlighted".into(), BATTLE_INK, BATTLE_BUTTON_NEW_PICKED, PANEL_BUTTON),
+        ("the NEW tag".into(), INK, BATTLE_EDGE_NEW, SMALL_CHIP),
+        ("the compare panel's small text".into(), BATTLE_INK_SOFT, BATTLE_INFO_FILL, BODY_SMALL),
+        ("the compare panel's numbers".into(), BATTLE_INK, BATTLE_INFO_FILL, BODY),
         ("a battle card".into(), BATTLE_CARD_INK, BATTLE_CARD_FILL.with_alpha(1.), BODY),
         ("the battle text".into(), BATTLE_INK_LOG, BATTLE_INFO_FILL, BODY),
         ("the flat battle screen's small text".into(), BATTLE_INK_SOFT, BATTLE_GROUND, BODY),

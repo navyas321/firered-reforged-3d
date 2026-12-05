@@ -65,10 +65,13 @@ fn max_pp(data: &Data, m: &Pokemon, slot: usize) -> u8 {
     data.max_pp(m.moves[slot], m.pp_bonuses, slot)
 }
 
-/// A move's power and accuracy as FireRed's summary shows them: "---" for none.
+/// What a move's power or accuracy reads when it has none (a status move's power): one dash.
+pub(super) const NO_NUMBER: &str = "\u{2014}";
+
+/// A move's power and accuracy as FireRed's summary shows them: a dash for none.
 fn power_accuracy(data: &Data, id: u16) -> (String, String) {
     let field = |k: &str| data.moves.get(&id).and_then(|mv| mv.fields.get(k)).and_then(|v| v.trim().parse::<u16>().ok()).filter(|v| *v > 1);
-    (field("power").map_or("---".into(), |v| v.to_string()), field("accuracy").map_or("---".into(), |v| v.to_string()))
+    (field("power").map_or(NO_NUMBER.into(), |v| v.to_string()), field("accuracy").map_or(NO_NUMBER.into(), |v| v.to_string()))
 }
 
 /// A move's type index.
@@ -84,21 +87,60 @@ fn move_type(data: &Data, id: u16) -> usize {
 pub(super) struct ForgetCard {
     /// The move being learned (the fifth card): marked NEW, in its own colour, and its button is "do not learn".
     pub new: bool,
+    /// The move's name alone; the NEW card's mark is `title`'s (or the battle's tag).
     pub name: String,
     /// The type and the PP: "FLYING  PP 35/35" (the new move shows its full PP).
     pub count: String,
-    /// The move's POWER, ACCURACY and FireRed's description line, shown for the focused card and the NEW one.
-    pub detail: String,
 }
 impl ForgetCard {
+    /// The name as a list row says it: the NEW card carries its mark.
+    pub fn title(&self) -> String {
+        if self.new { format!("NEW  {}", self.name) } else { self.name.clone() }
+    }
     /// The card's words on one line.
     pub fn words(&self) -> String {
-        format!("{}  {}", self.name, self.count)
+        format!("{}  {}", self.title(), self.count)
     }
 }
-fn move_detail(data: &Data, id: u16) -> String {
+
+/// One move as the compare panel shows it: its name, type, POWER, ACCURACY, PP and FireRed's line.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct MoveFacts {
+    pub name: String,
+    /// FireRed's type index.
+    pub ty: usize,
+    pub power: String,
+    pub accuracy: String,
+    /// The PP as the card says it: "29/30" for a known move, the full "30" for the new one.
+    pub pp: String,
+    pub line: String,
+}
+impl MoveFacts {
+    /// The numbers' row: "POWER 40   ACCURACY 100   PP 29/30".
+    pub fn numbers(&self) -> String {
+        format!("POWER {}   ACCURACY {}   PP {}", self.power, self.accuracy, self.pp)
+    }
+}
+/// The compare panel's two columns: FORGET (the focused old move) and LEARN (the new one). `forget` is None while the
+/// NEW card itself is focused: nothing is forgotten and `learn_name` is not learned.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Compare {
+    pub forget: Option<MoveFacts>,
+    pub learn: MoveFacts,
+    /// What the FORGET column says when no move is chosen to go.
+    pub kept: String,
+}
+fn move_facts(data: &Data, id: u16, pp: String) -> MoveFacts {
     let (power, accuracy) = power_accuracy(data, id);
-    format!("{}: POWER {power}  ACCURACY {accuracy}  {}", move_name(data, id), data.text.move_description(id).unwrap_or_default())
+    MoveFacts { name: move_name(data, id), ty: move_type(data, id), power, accuracy, pp, line: data.text.move_description(id).unwrap_or_default().to_string() }
+}
+/// The compare panel for `m` learning `new_id` with card `cursor` focused (0-3 an old move, 4 the new one). The one function
+/// the battle's screen and the team screen's both read, so the two say the same.
+pub(super) fn forget_compare(data: &Data, m: &Pokemon, new_id: u16, cursor: usize) -> Compare {
+    let learn = move_facts(data, new_id, data.moves.get(&new_id).map_or(0, |x| x.pp).to_string());
+    let forget = (cursor < 4 && m.moves[cursor] != 0).then(|| move_facts(data, m.moves[cursor], format!("{}/{}", m.pp[cursor], max_pp(data, m, cursor))));
+    let kept = format!("{} keeps all four of its moves, and {} is not learned.", super::battle_screen::party_name_of(data, m), learn.name);
+    Compare { forget, learn, kept }
 }
 fn move_type_word(data: &Data, id: u16) -> &'static str {
     t::TYPE_NAMES[move_type(data, id).min(18)]
@@ -108,14 +150,13 @@ pub(super) fn forget_cards(data: &Data, m: &Pokemon, new_id: u16) -> Vec<ForgetC
     let mut cards: Vec<ForgetCard> = (0..4)
         .map(|slot| {
             let id = m.moves[slot];
-            ForgetCard { new: false, name: move_name(data, id), count: format!("{}  PP {}/{}", move_type_word(data, id), m.pp[slot], max_pp(data, m, slot)), detail: move_detail(data, id) }
+            ForgetCard { new: false, name: move_name(data, id), count: format!("{}  PP {}/{}", move_type_word(data, id), m.pp[slot], max_pp(data, m, slot)) }
         })
         .collect();
     cards.push(ForgetCard {
         new: true,
-        name: format!("NEW  {}", move_name(data, new_id)),
+        name: move_name(data, new_id),
         count: format!("{}  PP {}", move_type_word(data, new_id), data.moves.get(&new_id).map_or(0, |x| x.pp)),
-        detail: format!("NEW {}", move_detail(data, new_id)),
     });
     cards
 }
@@ -307,6 +348,27 @@ fn ev_chart(p: &mut ChildSpawnerCommands, kit: &Kit, evs: [u8; 6]) {
     });
 }
 
+/// One column of the compare panel: the head word, then the move's name with its type badge, its numbers and its line, wrapped in
+/// the column. `facts` None is the FORGET column of the NEW card: `kept` says nothing is forgotten.
+fn compare_column(p: &mut ChildSpawnerCommands, kit: &Kit, head: &str, facts: Option<&MoveFacts>, kept: &str) {
+    p.spawn(Node { flex_grow: 1., flex_basis: px(0.), min_width: px(0.), flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|col| {
+        col.spawn(kit.text(t::NUMBER, head, t::INK_SOFT));
+        match facts {
+            Some(f) => {
+                col.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
+                    r.spawn(kit.text(t::ROW_NAME, f.name.clone(), t::INK));
+                    parts::type_chip(r, kit, f.ty);
+                });
+                col.spawn(kit.text(t::NUMBER, f.numbers(), t::INK));
+                col.spawn(kit.text(t::BODY_SMALL, f.line.clone(), t::INK_SOFT));
+            }
+            None => {
+                col.spawn(kit.text(t::BODY_SMALL, kept.to_string(), t::INK_SOFT));
+            }
+        }
+    });
+}
+
 /// The highlighted move on the MOVES page and its menus: the Summary's own cursor, or the one FORGET A MOVE is on.
 fn highlighted(team: &Team, known: usize) -> usize {
     match team.mode {
@@ -391,7 +453,7 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
             let boost = team.item.and_then(|i| firered_native_prototype::item_use::row(data, i)).is_some_and(|r| firered_native_prototype::item_use::kind(r) != firered_native_prototype::item_use::Kind::HealPp);
             words(if boost { "gText_BoostPp" } else { "gText_RestoreWhichMove" })
         }
-        Mode::Teach(..) => "Which move should be forgotten?".into(),
+        Mode::Teach(new_id, _) | Mode::RememberForget(new_id, _) => format!("{name} wants to learn {}. Which move should it forget?", move_name(data, *new_id)),
         Mode::List if team.picked.is_some() => "Move to where?".into(),
         // gText_ChoosePokemon (strings.c 309): the line of the list and of the script's chooser.
         Mode::List | Mode::Choose => "Choose a POKéMON.".into(),
@@ -402,7 +464,7 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
         Mode::Summary(_) => format!("{name}'s summary."),
         Mode::Name(_) => format!("{name}'s nickname?"),
         Mode::Remember(_) => format!("Which move should {name} remember?"),
-        Mode::RememberForget(..) | Mode::Forget(_) => "Which move should be forgotten?".into(),
+        Mode::Forget(_) => "Which move should be forgotten?".into(),
         Mode::MovesMenu(_) => format!("Do what with {name}'s moves?"),
         // FireRed's question (FuchsiaCity_House3_Text_MonsMoveShouldBeForgotten).
         Mode::ForgetAsk(c, _) => {
@@ -462,7 +524,9 @@ fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<Strin
             let cards = forget_cards(data, m, *new_id);
             let cursor = *cursor;
             out.extend(cards.iter().map(ForgetCard::words));
-            out.extend(cards.iter().enumerate().filter(|(i, c)| *i == cursor || c.new).map(|(_, c)| c.detail.clone()));
+            let compare = forget_compare(data, m, *new_id, cursor);
+            out.push(compare.forget.as_ref().map_or_else(|| compare.kept.clone(), |f| format!("{}  {}  {}  {}", f.name, f.numbers(), t::TYPE_NAMES[f.ty.min(18)], f.line)));
+            out.push(format!("{}  {}  {}  {}", compare.learn.name, compare.learn.numbers(), t::TYPE_NAMES[compare.learn.ty.min(18)], compare.learn.line));
         }
         _ => {
             for slot in (0..4).filter(|s| m.moves[*s] != 0) {
@@ -801,13 +865,14 @@ pub(super) fn draw(
                                     for (k, card) in cards.iter().enumerate() {
                                         // The NEW card keeps its own colour (gold); "do not learn" is B, or A on it.
                                         let count = if card.new && k == cursor { "DO NOT LEARN".to_string() } else { card.count.clone() };
-                                        parts::list_row(low, &kit, super::ui_icons::Icon::Tm, &card.name, &count, card.new || k == cursor, if card.new { Accent::Gold } else { accent }, t::REMEMBER_ROW_W);
+                                        parts::list_row(low, &kit, super::ui_icons::Icon::Tm, &card.title(), &count, card.new || k == cursor, if card.new { Accent::Gold } else { accent }, t::REMEMBER_ROW_W);
                                     }
-                                    for (k, card) in cards.iter().enumerate() {
-                                        if k == cursor || card.new {
-                                            low.spawn(kit.text(t::BODY_SMALL, card.detail.clone(), t::INK_SOFT));
-                                        }
-                                    }
+                                    // One compare panel: FORGET the focused old move, LEARN the new one, two aligned columns.
+                                    let compare = forget_compare(data, m, new_id, cursor);
+                                    low.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), margin: UiRect::top(px(t::CARD_ROW_GAP)), ..default() }).with_children(|cols| {
+                                        compare_column(cols, &kit, "FORGET", compare.forget.as_ref(), &compare.kept);
+                                        compare_column(cols, &kit, "LEARN", Some(&compare.learn), "");
+                                    });
                                 }
                                 Mode::UseMove(cursor) => {
                                     for slot in 0..4 {
@@ -936,7 +1001,7 @@ mod tests {
             assert_eq!(power_accuracy(&data, air), ("75".to_string(), "95".to_string()));
             assert_eq!(max_pp(&data, &p, 0), 18, "15 and one PP UP");
             assert_eq!(move_type(&data, moon), 18, "MOONBLAST FAIRY");
-            assert_eq!(power_accuracy(&data, plot), ("---".to_string(), "---".to_string()));
+            assert_eq!(power_accuracy(&data, plot), (NO_NUMBER.to_string(), NO_NUMBER.to_string()));
             assert_eq!(max_pp(&data, &p, 2), 20);
             assert!(data.text.move_description(air).is_some_and(|l| !l.is_empty()));
             let class = |m| category_chip(&data, m, modern).map(|c| c.0);
