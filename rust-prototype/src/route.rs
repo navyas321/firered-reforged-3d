@@ -81,6 +81,89 @@ fn arrive(world: &World, map: String, cell: Cell, elevation: u8) -> At {
     At { map, cell, elevation }
 }
 
+/// Every map the walk from `from` can reach and how many cells of it, in the order they were found (a smoke that is stuck says it).
+pub fn reach_report(world: &World, from: &At) -> Vec<(String, usize)> {
+    let mut seen: std::collections::HashSet<At> = std::collections::HashSet::from([from.clone()]);
+    let mut queue = VecDeque::from([from.clone()]);
+    let mut counts: Vec<(String, usize)> = vec![(from.map.clone(), 1)];
+    while let Some(at) = queue.pop_front() {
+        if seen.len() > LIMIT {
+            break;
+        }
+        for d in [NORTH, SOUTH, WEST, EAST] {
+            let Some(next) = step(world, &at, d) else { continue };
+            if seen.insert(next.clone()) {
+                match counts.iter_mut().find(|(m, _)| *m == next.map) {
+                    Some(c) => c.1 += 1,
+                    None => counts.push((next.map.clone(), 1)),
+                }
+                queue.push_back(next);
+            }
+        }
+    }
+    counts
+}
+
+/// Where the walk from `from` is stopped inside `map` by a person or an elevation (not by a wall): the reached cell, the direction and what
+/// stands there, with every person of the map as the walk sees it (a smoke that is stuck says it).
+pub fn frontier_report(world: &World, from: &At, map: &str) -> Vec<String> {
+    let mut seen: std::collections::HashSet<At> = std::collections::HashSet::from([from.clone()]);
+    let mut queue = VecDeque::from([from.clone()]);
+    let mut out = Vec::new();
+    while let Some(at) = queue.pop_front() {
+        if seen.len() > LIMIT {
+            break;
+        }
+        for d in [NORTH, SOUTH, WEST, EAST] {
+            if at.map == map {
+                let c = collision(world, &at.map, at.cell, at.elevation, d);
+                if matches!(c, Collision::Npc | Collision::Elevation) {
+                    out.push(format!("{:?} {:?} {:?} el{}", at.cell, d, c, at.elevation));
+                }
+            }
+            let Some(next) = step(world, &at, d) else { continue };
+            if seen.insert(next.clone()) {
+                queue.push_back(next);
+            }
+        }
+    }
+    out.push(format!(
+        "people of {map}: {}",
+        world.map(map).npcs.iter().map(|n| format!("{} {:?} leaving {:?} el{} invisible {}", n.name, n.at, n.leaving, n.elevation, n.invisible)).collect::<Vec<_>>().join("; ")
+    ));
+    out
+}
+
+/// The item balls that shut the way: the scripts of the balls on `from`'s map that stand beside a cell the walk reaches there and leave
+/// something beyond them unreached, nearest first. A ball is taken by talking to it and is gone after, so a player whose way is shut
+/// by one takes it and walks on (FireRed's Hideout B2F has balls in its corridors).
+pub fn blocking_items(world: &World, from: &At) -> Vec<(String, String)> {
+    let mut seen: std::collections::HashSet<At> = std::collections::HashSet::from([from.clone()]);
+    let mut queue = VecDeque::from([from.clone()]);
+    let mut out: Vec<(String, String)> = Vec::new();
+    while let Some(at) = queue.pop_front() {
+        if seen.len() > LIMIT {
+            break;
+        }
+        for d in [NORTH, SOUTH, WEST, EAST] {
+            if collision(world, &at.map, at.cell, at.elevation, d) == Collision::Npc {
+                let q = at.cell.offset(d);
+                if let Some(n) = world.map(&at.map).npcs.iter().find(|n| n.claims(q) && n.graphics == "OBJ_EVENT_GFX_ITEM_BALL") {
+                    let found = (at.map.clone(), n.script.clone());
+                    if !out.contains(&found) {
+                        out.push(found);
+                    }
+                }
+            }
+            let Some(next) = step(world, &at, d) else { continue };
+            if seen.insert(next.clone()) {
+                queue.push_back(next);
+            }
+        }
+    }
+    out
+}
+
 /// The directions from `from` to `map` (to `cell` on it, or anywhere on it when None), shortest in steps; None
 /// when there is no way. An empty list: already there.
 pub fn route(world: &World, from: &At, map: &str, cell: Option<Cell>) -> Option<Vec<Cell>> {
@@ -145,6 +228,36 @@ mod tests {
         // Route 1's ledges are jumped one way only: the way back up from Viridian goes round them.
         assert!(route(&w, &at, "pallet", None).is_some());
         assert_eq!(route(&w, &start, "bedroom", Some(Cell(6, 6))), Some(vec![]));
+    }
+    /// The Rocket Hideout's B4F (0.17.0): the stairs side does not join the barrier side (FireRed's map; the LIFT KEY from the grunt by the
+    /// stairs and the lift from B1F lead to the side where the two grunts at the barrier stand), so no way leads from the stairs at 11,15
+    /// to a cell beside either of them on this floor; from the lift's side, one does.
+    #[test]
+    fn the_hideout_s_b4f_stairs_side_is_cut_off_from_the_barrier_side() {
+        let w = world();
+        let at = |c: Cell| At { map: "rocket_hideout_b4f".into(), cell: c, elevation: w.map("rocket_hideout_b4f").elevation(c) };
+        for spot in [Cell(16, 15), Cell(17, 14), Cell(19, 15), Cell(20, 14)] {
+            assert!(route(&w, &at(Cell(11, 15)), "rocket_hideout_b4f", Some(spot)).is_none(), "{spot:?} reached from the stairs");
+        }
+        assert!(route(&w, &at(Cell(17, 16)), "rocket_hideout_b4f", Some(Cell(16, 15))).is_some(), "the lift's side reaches the grunt");
+    }
+    /// The Rocket Hideout's lift (0.17.0): from B1F's stairs a way leads over B2F and B1F's lower half to the lift, with no person in
+    /// the halls; and an item ball that stands in B2F's corridor shuts it until it is taken (the finder names it, the smoke takes it).
+    #[test]
+    fn the_way_to_the_hideout_s_lift() {
+        let mut w = world();
+        let from = At { map: "rocket_hideout_b1f".into(), cell: Cell(17, 2), elevation: 3 };
+        assert!(route(&w, &from, "rocket_hideout_elevator", None).is_some(), "a way from B1F's stairs to the lift");
+        assert!(blocking_items(&w, &from).is_empty());
+        let ball = |c: Cell| serde_json::from_value::<crate::Npc>(serde_json::json!({
+            "at": [c.0, c.1], "name": "ITEM BALL", "lines": [], "script": "RocketHideout_B2F_EventScript_ItemTest", "elevation": 3,
+            "movement": "MOVEMENT_TYPE_FACE_DOWN", "graphics": "OBJ_EVENT_GFX_ITEM_BALL"
+        })).unwrap();
+        let b2f = w.maps.iter_mut().find(|m| m.id == "rocket_hideout_b2f").unwrap();
+        b2f.npcs.push(ball(Cell(15, 3)));
+        let on_b2f = At { map: "rocket_hideout_b2f".into(), cell: Cell(14, 3), elevation: 3 };
+        let found = blocking_items(&w, &on_b2f);
+        assert_eq!(found.first(), Some(&("rocket_hideout_b2f".to_string(), "RocketHideout_B2F_EventScript_ItemTest".to_string())), "the ball in the corridor shuts the way");
     }
     /// The Rocket Hideout's spinner floor (B2F and B3F) is part of the way down to GIOVANNI (0.16.0 R-12): a way from B1F's entrance to
     /// B4F exists, every step of it is one the game takes (`step` slides the player on a spinner tile as `Game::spin_step` does), and

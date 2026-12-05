@@ -50,6 +50,7 @@ pub mod move_sounds;
 pub mod move_tasks;
 pub mod roam;
 pub mod shops;
+pub mod size_record;
 pub mod slot_art;
 pub mod slots;
 pub mod talk;
