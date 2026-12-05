@@ -4312,6 +4312,19 @@ pub(super) fn update(
                             session.state.pokedex.set_seen(species, 0)?;
                         }
                         // IsPlayerNotInTrainerTowerLobby (field_specials.c): FALSE in the Tower's lobby, TRUE anywhere else.
+                        // ShowBattleRecords (battle_records.c 83-87, 129-137): the lobby's board (TrainerTower_Lobby_EventScript_ShowRecords sets
+                        // VAR_0x8004 to 1) is the TIME BOARD, a row for each mode's best time (PrintTrainerTowerRecords); the script's waitstate
+                        // holds until the player closes it. The cable club's records (VAR_0x8004 0) are not in the game.
+                        "ShowBattleRecords" => {
+                            if session.state.events.var_get(0x8004)? == 0 {
+                                return Err("The battle records of the cable club are not in the game".into());
+                            }
+                            let rows = session.state.tower.board(firered_native_prototype::trainer_tower::sets());
+                            let page = format!("TIME BOARD\n{}", firered_native_prototype::trainer_tower::board_text(&rows));
+                            simulation.game.dialogue = Some(("TIME BOARD".into(), vec![page], 0));
+                            field.waiting = Some(Host::WaitButton);
+                            return Ok(());
+                        }
                         "IsPlayerNotInTrainerTowerLobby" => {
                             let dest = destination.unwrap_or(0x800d);
                             let not_lobby = simulation.game.map != "trainer_tower_lobby";

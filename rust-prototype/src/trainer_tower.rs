@@ -22,7 +22,7 @@
 //! - HOOK(timer) DONE: `Tower::tick` is called with the real seconds passed, once a frame, next to the play-time chip (start_menu.rs).
 //! - HOOK(board) DONE (a box of `board_text`): `Out::board` is the results board's rows; `close_board` takes it down.
 //! - HOOK(music) DONE: `Out::song` is the encounter song to play (PlayNewMapMusic).
-//! - HOOK(eggs): `usable` and `party_max_level` count every Pokemon that has a species; when eggs are in the party (0.22.0 breeding) an
+//! - HOOK(eggs) one switch left (`is_egg`, until work/breeding-0220's `Pokemon::is_egg` merges): `usable` and `party_max_level` count every Pokemon that has a species; when eggs are in the party (0.22.0 breeding) an
 //!   egg must not count in either (FireRed: SPECIES_OR_EGG).
 use crate::core::{Data, OtId, Pokemon, Rng, State};
 use crate::easy_chat::EasyChat;
@@ -263,13 +263,21 @@ pub fn time_text(frames: u32) -> String {
     format!("{m:>2}MIN. {s:>2}.{c:02}SEC.")
 }
 
-/// `GetMonsStateToDoubles`: ONE_MON for a party of one, else TWO_USABLE when two or more can fight, else ONE_USABLE.
+/// FireRed's `MON_DATA_SPECIES_OR_EGG == SPECIES_EGG`. HOOK(eggs): this line has no egg yet (breeding is work/breeding-0220's `Pokemon::is_egg`);
+/// when that merges this is `p.is_egg`, and the three counts below, which are the decomp's own (GetMonsStateToDoubles, GetPartyMaxLevel),
+/// then leave eggs out as FireRed's do. It is the one place to change.
+fn is_egg(_p: &Pokemon) -> bool {
+    false
+}
+
+/// `GetMonsStateToDoubles`: ONE_MON for a party of one (an egg counts here, as CalculatePlayerPartyCount counts it), else TWO_USABLE when two
+/// or more can fight (an egg never can), else ONE_USABLE.
 pub fn doubles_state(party: &[Pokemon]) -> u16 {
     let count = party.iter().filter(|p| p.species != 0).count();
     if count == 1 {
         return ONE_MON;
     }
-    if party.iter().filter(|p| p.species != 0 && p.hp != 0).count() > 1 {
+    if party.iter().filter(|p| p.species != 0 && p.hp != 0 && !is_egg(p)).count() > 1 {
         TWO_USABLE
     } else {
         ONE_USABLE
@@ -278,7 +286,7 @@ pub fn doubles_state(party: &[Pokemon]) -> u16 {
 
 /// `GetPartyMaxLevel`: every foe is made at this level (F-57).
 pub fn party_max_level(party: &[Pokemon]) -> u8 {
-    party.iter().filter(|p| p.species != 0).map(|p| p.level).max().unwrap_or(0)
+    party.iter().filter(|p| p.species != 0 && !is_egg(p)).map(|p| p.level).max().unwrap_or(0)
 }
 
 /// `CreateBattleTowerMon` (TT-7): the Pokemon of a Tower trainer's pool at `level`: its stored personality (so its nature), original trainer
