@@ -6,6 +6,7 @@ pub mod escape;
 pub mod photo;
 pub mod town_map;
 pub mod lift;
+pub mod seagallop;
 pub mod spin_marks;
 pub mod fishing;
 pub mod added_items;
@@ -352,6 +353,9 @@ pub struct HiddenItem {
 #[derive(Clone, Debug, Deserialize)]
 pub struct AltLayout {
     pub name: String,
+    /// FireRed's LAYOUT_ number (the table counted from 1): what a script's `setmaplayoutindex` carries. 0 in an import from before it.
+    #[serde(default)]
+    pub id: u16,
     pub tiles: Vec<String>,
     pub cells: Vec<u16>,
     pub behaviors: Vec<u16>,
@@ -564,6 +568,9 @@ impl World {
 pub fn surfable_behavior(b: u16) -> bool {
     matches!(b, 0x10 | 0x11 | 0x12 | 0x13 | 0x15 | 0x1A | 0x1B | 0x50..=0x53)
 }
+/// MB_FALL_WARP (metatile_behaviors.h): a hole. A player who steps on it falls to the map its warp leads to (EventScript_DoFallWarp), and a
+/// boulder pushed onto it falls through (HandleBoulderFallThroughHole).
+pub const MB_FALL_WARP: u16 = 0x66;
 /// MB_WATERFALL: surfable, but never fished (CanFish refuses it first).
 pub const MB_WATERFALL: u16 = 0x13;
 
@@ -699,6 +706,18 @@ impl Map {
                 row.replace_range(at..at + old.len_utf8(), &letter.to_string());
             }
         }
+    }
+    /// setmaplayoutindex (scrcmd.c ScrCmd_setmaplayoutindex, overworld.c SetCurrentMapLayout): the map's cells, behaviours, terrains and
+    /// letters are the layout of that number's (the Seafoam Islands' stopped currents); the people, warps and signs stay. False, and
+    /// nothing changes, when the map has no second layout of that number.
+    pub fn set_layout(&mut self, layout_id: u16) -> bool {
+        let Some(alt) = self.alt_layouts.iter().find(|a| a.id == layout_id).cloned() else { return false };
+        self.cells = alt.cells;
+        self.behaviors = alt.behaviors;
+        self.terrains = alt.terrains;
+        self.encounter_types = alt.encounter_types;
+        self.tiles = alt.tiles;
+        true
     }
     pub fn terrain_walkable(&self, p: Cell) -> bool {
         self.in_bounds(p) && ((self.cell(p) >> 10) & 3) == 0
@@ -948,6 +967,9 @@ pub struct Game {
     /// way into a lift (the cell the player stood on, SetupWarp: the floor he came from) and by the lift's script
     /// (`setdynamicwarp`: the floor he chose). The save keeps it (core::State::dynamic_warp).
     pub dynamic_warp: Option<(String, Cell)>,
+    /// The last warp the player took was a fall through a hole (the cell he stepped on has MB_FALL_WARP, 0x66): the field reads it once
+    /// when the map is made (FieldCB_FallWarpExit: landing on the water of the Seafoam Islands' B3F or B4F sets VAR_TEMP_1).
+    pub fell: bool,
     /// The way the spinner floor is carrying the player (FireRed's PLAYER_AVATAR_FLAG_FORCED with its lastSpinTile): set when a
     /// step ends on a spinner tile, kept over the plain floor between, ended by a stopping tile or a wall.
     spin: Option<Cell>,
@@ -987,6 +1009,7 @@ impl Game {
         Self {
             escape_warp: None,
             dynamic_warp: None,
+            fell: false,
             spin: None,
             spun: false,
             climbing: false,
@@ -1193,6 +1216,7 @@ impl Game {
                 self.dynamic_warp = Some((self.map.clone(), self.position));
             }
             self.update_escape_warp(world, &to_map);
+            self.fell = here.behavior(self.position) == MB_FALL_WARP;
             self.map = to_map;
             self.position = to;
             self.spin = None;
@@ -1485,6 +1509,26 @@ mod tests {
         m.set_metatile(p, 0x2a5, false);
         assert!(m.terrain_walkable(p));
         m.set_metatile(Cell(-1, 99), 1, true);
+    }
+    /// 0.19.0 (Seafoam): every second layout carries FireRed's own LAYOUT_ number (the importer's `id`), `set_layout` swaps the cells by
+    /// it and refuses a number the map has no layout for; the Seafoam 1F's two holes are fall warps (MB_FALL_WARP).
+    #[test]
+    fn second_layouts_swap_by_their_number_and_the_seafoam_holes_are_fall_warps() {
+        let mut w = world();
+        let with: Vec<usize> = (0..w.maps.len()).filter(|&i| !w.maps[i].alt_layouts.is_empty()).collect();
+        assert!(!with.is_empty(), "the Seafoam Islands' stopped currents are second layouts");
+        for i in with {
+            let m = &mut w.maps[i];
+            assert!(m.alt_layouts.iter().all(|a| a.id != 0), "{}: a second layout without its number (import the world again)", m.id);
+            let alt = m.alt_layouts[0].clone();
+            assert!(m.set_layout(alt.id), "{}", m.id);
+            assert_eq!((&m.cells, &m.behaviors), (&alt.cells, &alt.behaviors), "{}", m.id);
+            assert!(!m.set_layout(0), "{}: no layout is number 0", m.id);
+        }
+        let one = w.maps.iter().find(|m| m.id == "seafoam_islands_1f").unwrap();
+        for hole in [Cell(21, 8), Cell(30, 8)] {
+            assert_eq!(one.behavior(hole), MB_FALL_WARP, "{hole:?}");
+        }
     }
     /// S-1 (BL-3017; SO-1, SO-7): world.json keeps every object with its flag; Free play places only those without
     /// one, exactly the ones it placed before; the script runner's objects are the world's, by local id.
@@ -2789,5 +2833,66 @@ mod tests {
         assert_eq!(run(&mut game, &mut state, "RocketHideout_Elevator_EventScript_FloorSelect", 2), 1);
         leave(&mut game);
         assert_eq!(game.map, "rocket_hideout_b4f");
+
+        // Silph Co. (0.19.0): the list's rows run 11F (row 0) to 1F (row 10); the cursor opens on the row of the floor the player came
+        // from (InitElevatorFloorSelectMenuPos: 3F is scroll 4 and cursor 4 = row 8); 3F up to 11F, then down to 1F, then 1F again (no ride).
+        let silph = "silph_co_elevator";
+        let mut game = enter("silph_co_3f", silph);
+        assert_eq!(crate::lift::menu_row(game.dynamic_warp.as_ref().map(|(m, _)| m.as_str())), 8);
+        assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 0), 1);
+        assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 14, "11F is floor 14 of the name table");
+        leave(&mut game);
+        assert_eq!((game.map.as_str(), game.position), ("silph_co_11f", Cell(13, 3)), "SilphCo_Elevator_EventScript_To11F's setdynamicwarp");
+        state.events.flag_clear(0x02);
+        let mut game = enter("silph_co_11f", silph);
+        assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 10), 1);
+        assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 4);
+        leave(&mut game);
+        assert_eq!((game.map.as_str(), game.position), ("silph_co_1f", Cell(22, 3)));
+        state.events.flag_clear(0x02);
+        let mut game = enter("silph_co_1f", silph);
+        assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 10), 1);
+        leave(&mut game);
+        assert_eq!(game.map, "silph_co_1f", "the floor he is on takes him back to it");
+    }
+
+    /// 0.19.0 (silphco_doors.inc): a Silph Co. door stays shut until the CARD KEY has been taken from 5F's item ball (the door script's
+    /// own test is the key's hide flag), then the player's reading of the door says it is open, sets the floor's door flag and opens the
+    /// barrier (setmetatile on the door's cells); read again it only says it is open.
+    #[test]
+    fn a_silph_door_opens_once_the_card_key_is_taken() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        // Runs a script to its end as the field would, the lines and the metatiles it asks for collected.
+        let run = |state: &mut crate::core::State, label: &str| -> Vec<(u16, u16)> {
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut tiles = Vec::new();
+            for _ in 0..4096 {
+                match vm.run(&field, &core, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => return tiles,
+                    Step::Budget => {}
+                    Step::Host(Host::SetMetatile { x, y, .. }) => tiles.push((x, y)),
+                    Step::Host(Host::Special { name, destination }) => {
+                        // The door's flag is set by FireRed's SetHiddenItemFlag (the flag in VAR_0x8004), in the one place the field uses.
+                        crate::field::item_special(&name, destination, &mut Default::default(), &core, state);
+                    }
+                    Step::Host(_) => {}
+                }
+            }
+            panic!("{label} did not end")
+        };
+        let door = crate::game_flags::id("FLAG_SILPH_2F_DOOR_1");
+        let tiles = run(&mut state, "SilphCo_2F_EventScript_Door1");
+        assert!(tiles.is_empty() && !state.events.flag_get(door), "without the CARD KEY the door stays shut");
+        // Taking the ball removes its object, and the field sets the object's hide flag (map.json: FLAG_HIDE_SILPH_CO_5F_CARD_KEY).
+        state.events.flag_set(crate::game_flags::id("FLAG_HIDE_SILPH_CO_5F_CARD_KEY"));
+        let tiles = run(&mut state, "SilphCo_2F_EventScript_Door1");
+        assert!(state.events.flag_get(door), "with the CARD KEY the door's flag is set");
+        for cell in [(5, 8), (6, 8), (5, 9), (6, 9), (6, 10)] {
+            assert!(tiles.contains(&cell), "EventScript_Open2FDoor1 sets the metatile at {cell:?}: {tiles:?}");
+        }
+        let tiles = run(&mut state, "SilphCo_2F_EventScript_Door1");
+        assert!(tiles.is_empty(), "an open door is only said to be open");
     }
 }

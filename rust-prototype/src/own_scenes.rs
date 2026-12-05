@@ -47,7 +47,8 @@ pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// BILL); every flag of this list is added here with its row in game-flags.json.
 /// Taken since: 0x0B0 to 0x0B5 and 0x0B7 to 0x0BA (the ten Alolan traders; 0x0B6 is skipped, the scan finds a false hit on it).
 /// 0.17.0: 0x0BB to 0x0BE, 0x0C0 and 0x0C1 (0x0BF is a number FireRed's scripts happen to hold; the six Mega Stones given by people of the Fuchsia stretch, mega_stones in own-scenes.json).
-pub const EXTRA_FLAGS: [u16; 17] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1];
+/// 0.19.0: 0x0C4 (the second fossil, given by the man in Mt. Moon after the League; the scan finds nothing on it).
+pub const EXTRA_FLAGS: [u16; 18] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C4];
 /// Whether a number is one of the game's own flags' places (the range or the list beside it).
 pub fn is_reserved_flag(n: u16) -> bool {
     FLAGS.contains(&n) || EXTRA_FLAGS.contains(&n)
@@ -328,6 +329,18 @@ impl Asm<'_> {
                 let id = term16(args[0], &[Constant], "an object's local id")?;
                 self.half(id);
             }
+            // asm/macros/event.inc: warp map group (a byte), map number (a byte), warp id (a byte), x and y (halfwords).
+            "warp" => {
+                want(4)?;
+                self.op(cmd)?;
+                let (group, num) = (term16(args[0], &[Constant], "a map group")?, term16(args[1], &[Constant], "a map number")?);
+                self.bytes.push(group as u8);
+                self.bytes.push(num as u8);
+                self.bytes.push(0xFF);
+                let (x, y) = (term16(args[2], &[Constant], "a cell")?, term16(args[3], &[Constant], "a cell")?);
+                self.half(x);
+                self.half(y);
+            }
             "playfanfare" | "delay" => {
                 want(1)?;
                 self.op(cmd)?;
@@ -373,8 +386,8 @@ impl Asm<'_> {
                 let a = self.label(args[0])?;
                 self.word(a);
             }
-            // asm/macros/event.inc checkitemspace: itemId (a halfword), quantity (a halfword); the answer is VAR_RESULT.
-            "checkitemspace" => {
+            // asm/macros/event.inc checkitemspace and checkitem: itemId (a halfword), quantity (a halfword); the answer is VAR_RESULT.
+            "checkitemspace" | "checkitem" => {
                 want(2)?;
                 self.op(cmd)?;
                 let (item, amount) = (term16(args[0], &[Constant], "an item")?, term16(args[1], &[Constant], "a count")?);
@@ -1079,7 +1092,7 @@ mod tests {
             assert_eq!(u32::from(core.ids[&n.name]), term(&n.name).unwrap().0, "{}", n.name);
             seen += 1;
         }
-        assert_eq!(seen, 11, "the KEY STONE and ten stones");
+        assert_eq!(seen, 13, "the KEY STONE, ten stones and the two fossils");
     }
 
     fn has(core: &CoreData, state: &State, item: &str) -> bool {
@@ -1169,6 +1182,249 @@ mod tests {
             assert!(shown.contains(&field.labels[receipt]), "{kind}: its receipt line");
             assert_eq!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).unwrap(), [field.labels["OwnScene_Text_MegaStoneGiven"]], "{kind}: once");
             assert_eq!(state.bag.pockets[0].iter().filter(|s| s.item == core.ids[&item]).map(|s| s.quantity).sum::<u16>(), 1);
+        }
+    }
+    // ---- 0.19.0 stretch 7: the second fossil, the Lab's second revive, BILL's trip ----
+
+    /// Runs the script at `label` as a player would, with the first `yes` questions answered YES and the rest NO (the specials answer
+    /// 0). The texts shown by address, and the specials asked, in order.
+    fn play(field: &Scripts, core: &CoreData, state: &mut State, label: &str, yes: usize) -> (Vec<u32>, Vec<String>) {
+        let mut vm = Vm::start(field, label).unwrap();
+        let (mut shown, mut specials, mut questions) = (Vec::new(), Vec::new(), 0);
+        for _ in 0..4096 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return (shown, specials),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Choice(crate::field::Request::YesNo { .. })) => {
+                    state.events.var_set(0x800d, u16::from(questions < yes)).unwrap();
+                    questions += 1;
+                }
+                Step::Host(Host::Special { name, destination }) => {
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                    specials.push(name);
+                }
+                _ => {}
+            }
+        }
+        panic!("{label} did not end");
+    }
+
+    /// PX-4: the man in Mt. Moon, who took the fossil the player left, gives it after the League and only then, once. He gives the one
+    /// the player did not take (HELIX FOSSIL to a player of the DOME FOSSIL and the other way round).
+    #[test]
+    fn the_man_in_mt_moon_gives_the_fossil_he_took_after_the_league_once() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let (clear, got_helix, got_dome) = (term("FLAG_SYS_GAME_CLEAR").unwrap().0 as u16, term("FLAG_GOT_HELIX_FOSSIL").unwrap().0 as u16, term("FLAG_GOT_DOME_FOSSIL").unwrap().0 as u16);
+        let (once, picked) = (term("FLAG_GAME_MIGUEL_SECOND_FOSSIL").unwrap().0 as u16, "MtMoon_B2F_EventScript_MiguelFossilPicked");
+        for (took, gives) in [(got_helix, "ITEM_DOME_FOSSIL"), (got_dome, "ITEM_HELIX_FOSSIL")] {
+            let mut state = game(&core, Rules::modern(), &[], 0, 1);
+            state.events.flag_set(took);
+            let (shown, _) = play(&field, &core, &mut state, picked, 0);
+            assert_eq!(shown, [field.labels["MtMoon_B2F_Text_LabOnCinnabarRegeneratesFossils"]], "before the League he only talks");
+            assert!(!has(&core, &state, gives) && !state.events.flag_get(once));
+            state.events.flag_set(clear);
+            let (shown, _) = play(&field, &core, &mut state, picked, 0);
+            assert!(shown.contains(&field.labels["OwnScene_Text_MiguelSecondFossil"]), "{shown:?}");
+            assert!(has(&core, &state, gives) && state.events.flag_get(once), "{gives}");
+            let (shown, _) = play(&field, &core, &mut state, picked, 0);
+            assert_eq!(shown, [field.labels["MtMoon_B2F_Text_LabOnCinnabarRegeneratesFossils"]], "once");
+            assert_eq!(state.bag.pockets.iter().flatten().filter(|s| s.item == core.ids[gives]).map(|s| s.quantity).sum::<u16>(), 1);
+        }
+    }
+
+    /// PX-4: the Cinnabar Lab revives the second fossil of the pair too: a player who revived the first and holds the other is offered it
+    /// (FireRed's own show and revive scripts), it takes its time, and the Pokemon comes back (KABUTO from the DOME FOSSIL). A player
+    /// with both revived and nothing in the bag hears FireRed's own goodbye.
+    #[test]
+    fn the_lab_revives_the_second_fossil_of_the_pair() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let scientist = "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist";
+        let (state_var, which_var) = (term("VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE").unwrap().0 as u16, 0x4069);
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        // The HELIX FOSSIL was revived already (the player took it at Mt. Moon); the DOME FOSSIL came from the man after the League.
+        state.events.flag_set(term("FLAG_GOT_HELIX_FOSSIL").unwrap().0 as u16);
+        state.events.flag_set(0x2ED);
+        let dome = core.ids["ITEM_DOME_FOSSIL"];
+        assert!(state.bag.add(&core, &mut state.events, dome, 1));
+        let (shown, _) = play(&field, &core, &mut state, scientist, 1);
+        assert!(shown.contains(&field.labels["CinnabarIsland_PokemonLab_ExperimentRoom_Text_ThatFossilIsOfMonMakeItLiveAgain"]), "{shown:?}");
+        assert!(!state.bag.has(&core, dome, 1), "handed over");
+        assert_eq!((state.events.var_get(state_var).unwrap(), state.events.var_get(which_var).unwrap()), (1, 2), "reviving; the DOME FOSSIL is the second kind");
+        // Still reviving: the scientist says it takes time. Then (the Entrance's walk turns 1 into 2) the Pokemon is given.
+        let (shown, _) = play(&field, &core, &mut state, scientist, 0);
+        assert_eq!(shown, [field.labels["CinnabarIsland_PokemonLab_ExperimentRoom_Text_TakesTimeGoForWalk"]]);
+        state.events.var_set(state_var, 2).unwrap();
+        let before = state.party.len();
+        let (shown, _) = play(&field, &core, &mut state, scientist, 0);
+        assert!(shown.contains(&field.labels["CinnabarIsland_PokemonLab_ExperimentRoom_Text_FossilMonBackToLife"]), "{shown:?}");
+        assert_eq!(state.party.len(), before + 1);
+        assert_eq!(state.party.last().unwrap().species, core.ids["SPECIES_KABUTO"]);
+        assert!(state.events.flag_get(0x2EC), "FLAG_REVIVED_DOME");
+        // Both revived and the bag empty of fossils: FireRed's own goodbye.
+        state.events.flag_set(0x2EE); // FLAG_REVIVED_AMBER
+        let (shown, _) = play(&field, &core, &mut state, scientist, 0);
+        assert_eq!(shown, [field.labels["CinnabarIsland_PokemonLab_ExperimentRoom_Text_YouComeAgain"]]);
+    }
+
+    /// BILL's trip after the seventh badge: his YES outside is FireRed's own script to the Seagallop (his words, the boat's
+    /// arrival, then `special DoSeagallopFerryScene` from CINNABAR to ONE ISLAND), and the NO is FireRed's own too.
+    #[test]
+    fn bills_yes_on_cinnabar_sails_the_seagallop_to_one_island() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        let (shown, specials) = play(&field, &core, &mut state, "CinnabarIsland_EventScript_AgreeSailToOneIsland", 0);
+        assert_eq!(shown.first(), Some(&field.labels["CinnabarIsland_Text_AllRightLetsGo"]));
+        assert!(shown.contains(&field.labels["CinnabarIsland_Text_MyPalsBoatArrived"]), "{shown:?}");
+        assert_eq!(specials.last().map(String::as_str), Some("DoSeagallopFerryScene"), "{specials:?}");
+        assert_eq!((state.events.var_get(0x8004).unwrap(), state.events.var_get(0x8006).unwrap()), (8, 1), "from CINNABAR to ONE ISLAND");
+        let (shown, specials) = play(&field, &core, &mut state, "CinnabarIsland_EventScript_DeclineSailToOneIsland", 0);
+        assert_eq!(shown, [field.labels["CinnabarIsland_Text_IllBeWaitingInPokeCenter"]]);
+        assert!(!specials.iter().any(|s| s == "DoSeagallopFerryScene"));
+    }
+
+    /// Runs a sailor's script from the real data until the ferry sails (or the script ends): the player answers each list with the next of
+    /// `answers` (the row it is asked for), the specials of the ferry answer as the field answers them (seagallop.rs; the player stands
+    /// at `at` of `map`). Returns the texts shown, the rows of the menus the player was shown, and the sailing (VAR_0x8004 and VAR_0x8006)
+    /// if the boat set out.
+    fn sail(field: &Scripts, core: &CoreData, state: &mut State, label: &str, answers: &[u16], map: &str, x: i32) -> (Vec<u32>, Vec<Vec<String>>, Option<(u16, u16)>) {
+        use crate::seagallop as sea;
+        let mut vm = Vm::start(field, label).unwrap();
+        let (mut shown, mut menus, mut next) = (Vec::new(), Vec::new(), 0);
+        let answer = |next: &mut usize| {
+            let a = answers[*next];
+            *next += 1;
+            a
+        };
+        for _ in 0..4096 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return (shown, menus, None),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Choice(crate::field::Request::Multichoice { id, .. })) => {
+                    menus.push(core.choice_lists.set(id).unwrap().rows.iter().map(|r| r.left.clone()).collect());
+                    let a = answer(&mut next);
+                    state.events.var_set(0x800d, a).unwrap();
+                }
+                Step::Host(Host::Special { name, destination }) => {
+                    let var = |state: &State, n: u16| state.events.var_get(n).unwrap();
+                    let result = match name.as_str() {
+                        "DrawSeagallopDestinationMenu" => {
+                            menus.push(sea::destination_rows(var(state, 0x8004), var(state, 0x8005)).0);
+                            let a = answer(&mut next);
+                            state.events.var_set(0x800d, a).unwrap();
+                            continue;
+                        }
+                        "GetSelectedSeagallopDestination" => sea::selected_destination(var(state, 0x8004), var(state, 0x8005), var(state, 0x800d)),
+                        "GetSeagallopNumber" => sea::number(var(state, 0x8004), var(state, 0x8006)),
+                        "IsPlayerLeftOfVermilionSailor" => u16::from(sea::left_of_vermilion_sailor(map, x)),
+                        "DoSeagallopFerryScene" => return (shown, menus, Some((var(state, 0x8004), var(state, 0x8006)))),
+                        _ => 0,
+                    };
+                    state.events.var_set(destination.unwrap_or(0x800d), result).unwrap();
+                }
+                _ => {}
+            }
+        }
+        panic!("{label} did not end");
+    }
+
+    /// ONE ISLAND's harbour before the RAINBOW PASS: the sailor asks FireRed's own list (the TRI-PASS's), each row sails where it says with the
+    /// boat's own number, and the last row (and B) cancels.
+    #[test]
+    fn the_sailor_of_one_island_offers_the_tri_pass_places_and_sails() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        let one_island_scene = term("VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F").unwrap().0 as u16;
+        state.events.var_set(one_island_scene, 1).unwrap();
+        let sailor = "OneIsland_Harbor_EventScript_Sailor";
+        let (shown, menus, sailing) = sail(&field, &core, &mut state, sailor, &[0], "one_island_harbor", 8);
+        assert_eq!(menus, [["TWO ISLAND", "THREE ISLAND", "EXIT"].map(String::from).to_vec()]);
+        assert_eq!(sailing, Some((1, 2)), "ONE ISLAND to TWO ISLAND");
+        assert!(shown.contains(&field.labels["Text_AllAboardSeagallopNum"]), "{shown:?}");
+        let (_, _, sailing) = sail(&field, &core, &mut state, sailor, &[1], "one_island_harbor", 8);
+        assert_eq!(sailing, Some((1, 3)));
+        for cancel in [2, 127] {
+            let (_, _, sailing) = sail(&field, &core, &mut state, sailor, &[cancel], "one_island_harbor", 8);
+            assert_eq!(sailing, None, "{cancel}");
+        }
+    }
+
+    /// The RAINBOW PASS (the Center's scene at 5): the sailor of any harbour shows the paged list of FireRed's DrawSeagallopDestinationMenu,
+    /// OTHER turns the page, and a choice sails there; from VERMILION the player asked left of the pier walks back up on EXIT.
+    #[test]
+    fn the_rainbow_pass_lists_every_place_and_vermilions_sailor_walks_the_player_back() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        state.events.var_set(term("VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F").unwrap().0 as u16, 5).unwrap();
+        let sailor = "TwoIsland_Harbor_EventScript_Sailor";
+        // The first page from TWO ISLAND, OTHER, the second page, OTHER back, the first page again, and THREE ISLAND (row 2 of VERMILION, ONE, THREE, FOUR).
+        let (shown, menus, sailing) = sail(&field, &core, &mut state, sailor, &[4, 3, 4, 2], "two_island_harbor", 8);
+        let first = ["VERMILION", "ONE ISLAND", "THREE ISLAND", "FOUR ISLAND", "OTHER", "EXIT"].map(String::from).to_vec();
+        let second = ["FIVE ISLAND", "SIX ISLAND", "SEVEN ISLAND", "OTHER", "EXIT"].map(String::from).to_vec();
+        assert_eq!(menus, [first.clone(), second, first]);
+        assert_eq!(sailing, Some((2, 3)), "TWO ISLAND to THREE ISLAND");
+        assert!(shown.contains(&field.labels["Text_AllAboardSeagallopNum"]));
+        // VERMILION is the first row of the first page.
+        let (_, _, sailing) = sail(&field, &core, &mut state, sailor, &[0], "two_island_harbor", 8);
+        assert_eq!(sailing, Some((2, 0)), "VERMILION");
+        // VERMILION's sailor: the boat is 7; EXIT with the player left of the pier makes him walk up, from the pier he just stays.
+        state.events.var_set(term("VAR_MAP_SCENE_VERMILION_CITY").unwrap().0 as u16, 3).unwrap();
+        let ferry = "VermilionCity_EventScript_FerrySailor";
+        let (shown, menus, sailing) = sail(&field, &core, &mut state, ferry, &[0], "vermilion", 23);
+        assert_eq!(menus.len(), 1);
+        assert_eq!(menus[0][..4], ["ONE ISLAND", "TWO ISLAND", "THREE ISLAND", "FOUR ISLAND"]);
+        assert_eq!(sailing, Some((0, 1)));
+        assert!(shown.contains(&field.labels["VermilionCity_Text_Seagallop7Departing"]), "{shown:?}");
+        let (_, _, sailing) = sail(&field, &core, &mut state, ferry, &[5], "vermilion", 23);
+        assert_eq!(sailing, None, "EXIT");
+    }
+
+    /// One harbour's arrival, from FireRed's sSeag table (seagallop.c): a warp to the harbour's map (its group and number) at (8, 5).
+    fn lands_at(place: u16, map: [u8; 2], at: (u16, u16)) {
+        let field = Scripts::source();
+        let core = CoreData::source();
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        let label = crate::seagallop::arrival_script(place).expect("the place has its arrival");
+        let mut vm = Vm::start(&field, label).unwrap();
+        match vm.run(&field, &core, &mut state, 64).unwrap() {
+            Step::Host(Host::Warp { map: m, x, y, .. }) => assert_eq!((m, (x, y)), (map, at), "{label}"),
+            other => panic!("{label}: {other:?}"),
+        }
+    }
+
+    /// FOUR ISLAND's harbour (SEAGALLOP_FOUR_ISLAND: MAP_FOUR_ISLAND_HARBOR, 8, 5), 0.23.0.
+    #[test]
+    fn the_seagallop_lands_at_four_island_harbor() {
+        lands_at(crate::seagallop::FOUR_ISLAND, [35, 5], (8, 5));
+    }
+    /// FIVE ISLAND's harbour (MAP_FIVE_ISLAND_HARBOR, 8, 5).
+    #[test]
+    fn the_seagallop_lands_at_five_island_harbor() {
+        lands_at(crate::seagallop::FIVE_ISLAND, [36, 2], (8, 5));
+    }
+    /// SIX ISLAND's harbour (MAP_SIX_ISLAND_HARBOR, 8, 5).
+    #[test]
+    fn the_seagallop_lands_at_six_island_harbor() {
+        lands_at(crate::seagallop::SIX_ISLAND, [37, 2], (8, 5));
+    }
+    /// SEVEN ISLAND's harbour (MAP_SEVEN_ISLAND_HARBOR, 8, 5).
+    #[test]
+    fn the_seagallop_lands_at_seven_island_harbor() {
+        lands_at(crate::seagallop::SEVEN_ISLAND, [31, 6], (8, 5));
+    }
+
+    /// The ferry lands where it sailed: each arrival is a warp to the harbour of the place (the SEAGALLOP's own table).
+    #[test]
+    fn the_seagallop_lands_at_the_harbour_it_sailed_to() {
+        let field = Scripts::source();
+        let core = CoreData::source();
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        for (place, map, at) in [(0, [3, 5], (23, 32)), (1, [32, 4], (8, 5)), (2, [33, 4], (8, 5)), (3, [38, 0], (8, 5)), (8, [3, 8], (21, 7))] {
+            let label = crate::seagallop::arrival_script(place).unwrap();
+            let mut vm = Vm::start(&field, label).unwrap();
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::Host(Host::Warp { map: m, x, y, .. }) => assert_eq!((m, (x, y)), (map, at), "{label}"),
+                other => panic!("{label}: {other:?}"),
+            }
         }
     }
 }

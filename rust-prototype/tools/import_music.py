@@ -81,6 +81,8 @@ MAP_SONGS+=[282]
 # Recipe 10: the songs of Silph Co. (MUS_SILPH, 307) and Cinnabar Island with its Lab (MUS_CINNABAR, 279), the maps of stretches 6 and 7
 # (music.rs MAP_SONGS names them).
 MAP_SONGS+=[279,307]
+# Recipe 10 too: MUS_VS_LEGEND (341), the song StartLegendaryBattle plays for ARTICUNO, ZAPDOS and MOLTRES (music.rs LEGEND_SONG).
+MAP_SONGS+=[341]
 # Recipe 11: the songs of One, Two and Three Island with their Pokemon Center (MUS_SEVII_123, 335, and MUS_NET_CENTER, 328, One Island's) and of
 # Mt. Ember's caves (MUS_SEVII_CAVE, 331), the maps of the first Sevii visit (music.rs MAP_SONGS names them).
 MAP_SONGS+=[328,331,335]

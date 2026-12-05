@@ -49,7 +49,7 @@ fn ask_waterfall(game: &firered_native_prototype::Game) -> Option<surf::Ask> {
 
 pub(super) fn drive(
     mut s: ResMut<Simulation>,
-    session: Res<persistence::Session>,
+    mut session: ResMut<persistence::Session>,
     mut field: ResMut<field_screen::Field>,
     catalog: Res<models::Catalog>,
     battle: Res<battle_screen::Screen>,
@@ -86,6 +86,13 @@ pub(super) fn drive(
                 s.game.script_locked = true;
             }
         }
+    }
+    // A boulder that has come to rest on a hole falls through (HandleBoulderFallThroughHole): the room below shows its own.
+    field.actors.advance_falls();
+    for flag in field.actors.boulders_through_holes(&s.world) {
+        session.state.events.flag_clear(flag);
+        sound.sounds.effect("SE_FALL");
+        s.dirty = true;
     }
     // A at the water.
     if let Some(ask) = s.game.pending_surf.take() {

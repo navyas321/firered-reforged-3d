@@ -1,0 +1,250 @@
+//! The SEAGALLOP ferry (seagallop.c, data/scripts/seagallop.inc): the answers of its specials and where each sailing lands. The scripts
+//! are FireRed's own (`EventScript_SetSail`: a pause, a fade to black, `special DoSeagallopFerryScene`, `waitstate`); the ferry's scene
+//! is the water scrolling for 140 frames under its sound, then the screen fades out and the player is set down at the destination.
+//! The ferry's picture is drawn by ferry_scene.rs.
+//!
+//! The destinations the game has are Vermilion City, Cinnabar Island and the harbours of One, Two and Three Island; the RAINBOW PASS's
+//! list shows the rest as FireRed does, and a sailing to one of them (Four to Seven Island, Navel Rock, Birth Island) answers as closed
+//! for now (own_words.rs) until their maps are in the game.
+
+/// The origin and destination numbers (include/constants/seagallop.h): VAR_0x8004 and VAR_0x8006.
+pub const VERMILION_CITY: u16 = 0;
+pub const ONE_ISLAND: u16 = 1;
+pub const TWO_ISLAND: u16 = 2;
+pub const THREE_ISLAND: u16 = 3;
+pub const FOUR_ISLAND: u16 = 4;
+pub const FIVE_ISLAND: u16 = 5;
+pub const SIX_ISLAND: u16 = 6;
+pub const SEVEN_ISLAND: u16 = 7;
+pub const CINNABAR_ISLAND: u16 = 8;
+pub const NAVEL_ROCK: u16 = 9;
+pub const BIRTH_ISLAND: u16 = 10;
+
+/// The frames the ferry's water scrolls before the screen fades out (Task_Seagallop_1: `++task->data[1] == 140`).
+pub const FERRY_FRAMES: u32 = 140;
+
+/// The screen fades from black over this many frames as the scene opens, and to black over the same many as it ends (the palette
+/// fades: BeginNormalPaletteFade 0 to 16, and WarpFadeOutScreen); the fade out is added to the 140 frames of the crossing.
+pub const FADE_FRAMES: u32 = 16;
+/// The scene's frames in all: the crossing's 140 and the fade out.
+pub const TOTAL_FRAMES: u32 = FERRY_FRAMES + FADE_FRAMES;
+/// How far the water scrolls each frame (ChangeBgX 0x600 in 8.8: 6 pixels) and the boat moves (data[0] 48 a frame, x2 = data[1] >> 4: 3 pixels).
+pub const WATER_PX: i32 = 6;
+pub const FERRY_PX: i32 = 3;
+/// The ferry's last frame on the screen (it is destroyed at |x2| over 300 pixels) and the screen's width, in GBA pixels.
+pub const FERRY_LAST_FRAME: u32 = 100;
+pub const SCREEN_PX: i32 = 240;
+/// A wake lives its three pictures (0x14, 0x14, 0x0f frames) and one is made every 5th frame of the ferry's.
+pub const WAKE_LIFE: u32 = 55;
+pub const WAKE_EVERY: u32 = 5;
+
+/// sTravelDirectionMatrix (seagallop.c): bit `destination` of the row of `origin` is set for a sailing east.
+const TRAVEL_EAST: [u16; 11] = [0x6fe, 0x6fc, 0x6f8, 0x6f0, 0x6e0, 0x4c0, 0x400, 0x440, 0x7ff, 0x6e0, 0x000];
+
+/// GetDirectionOfTravel: whether the boat sails east (the water scrolls to the left of the picture, the boat's bow to the right).
+pub fn eastbound(origin: u16, destination: u16) -> bool {
+    TRAVEL_EAST.get(usize::from(origin)).map_or(true, |row| destination < 16 && (row >> destination) & 1 == 1)
+}
+
+/// Where the ferry's middle is on the 240-pixel screen at frame `frame` of the crossing (1 is the first): it starts at the edge it comes
+/// from and moves 3 pixels a frame (SpriteCB_Ferry); none before the first frame and after its last (it is destroyed).
+pub fn ferry_x(east: bool, frame: u32) -> Option<i32> {
+    if frame == 0 || frame > FERRY_LAST_FRAME {
+        return None;
+    }
+    let moved = FERRY_PX * frame as i32;
+    Some(if east { moved } else { SCREEN_PX - moved })
+}
+
+/// How far the water has scrolled at frame `frame`, in pixels: to the right (positive) for a boat sailing east, so the sea passes the
+/// other way (ScrollBG).
+pub fn water_scroll(east: bool, frame: u32) -> i32 {
+    WATER_PX * frame as i32 * if east { 1 } else { -1 }
+}
+
+/// The wakes alive at frame `frame`: where each was made (the ferry's middle then) and its age in frames, oldest first. One is made on the
+/// ferry's first frame and each 5th after (SpriteCB_Ferry: `data[2] % 5 == 0`), and lives 55 frames.
+pub fn wakes(east: bool, frame: u32) -> Vec<(i32, u32)> {
+    (1..=FERRY_LAST_FRAME).step_by(WAKE_EVERY as usize).filter(|made| *made <= frame && frame - made < WAKE_LIFE).filter_map(|made| ferry_x(east, made).map(|x| (x, frame - made))).collect()
+}
+
+/// How black the screen is at frame `frame` of the scene: from black as it opens, to black over the last frames.
+pub fn blackness(frame: u32) -> f32 {
+    let opening = 1. - frame as f32 / FADE_FRAMES as f32;
+    let closing = frame.saturating_sub(FERRY_FRAMES) as f32 / FADE_FRAMES as f32;
+    opening.max(closing).clamp(0., 1.)
+}
+
+/// "All aboard SEAGALLOP HI-SPEED ##": the boat's number (GetSeagallopNumber), by where it sails from and to.
+pub fn number(origin: u16, destination: u16) -> u16 {
+    let either = |n: u16| origin == n || destination == n;
+    if either(CINNABAR_ISLAND) {
+        return 1;
+    }
+    if either(VERMILION_CITY) {
+        return 7;
+    }
+    if either(NAVEL_ROCK) {
+        return 10;
+    }
+    if either(BIRTH_ISLAND) {
+        return 12;
+    }
+    let among = |n: u16, set: &[u16]| set.contains(&n);
+    if among(origin, &[ONE_ISLAND, TWO_ISLAND, THREE_ISLAND]) && among(destination, &[ONE_ISLAND, TWO_ISLAND, THREE_ISLAND]) {
+        return 2;
+    }
+    if among(origin, &[FOUR_ISLAND, FIVE_ISLAND]) && among(destination, &[FOUR_ISLAND, FIVE_ISLAND]) {
+        return 3;
+    }
+    if among(origin, &[SIX_ISLAND, SEVEN_ISLAND]) && among(destination, &[SIX_ISLAND, SEVEN_ISLAND]) {
+        return 5;
+    }
+    6
+}
+
+/// The own script that sets the player down at a destination (own-scenes.json: a `warp` to sSeag's map and cell, by FireRed's own group
+/// and number), none for a place the game does not have.
+pub fn arrival_script(destination: u16) -> Option<&'static str> {
+    match destination {
+        VERMILION_CITY => Some("OwnScene_Seagallop_ToVermilion"),
+        ONE_ISLAND => Some("OwnScene_Seagallop_ToOneIsland"),
+        TWO_ISLAND => Some("OwnScene_Seagallop_ToTwoIsland"),
+        THREE_ISLAND => Some("OwnScene_Seagallop_ToThreeIsland"),
+        FOUR_ISLAND => Some("OwnScene_Seagallop_ToFourIsland"),
+        FIVE_ISLAND => Some("OwnScene_Seagallop_ToFiveIsland"),
+        SIX_ISLAND => Some("OwnScene_Seagallop_ToSixIsland"),
+        SEVEN_ISLAND => Some("OwnScene_Seagallop_ToSevenIsland"),
+        CINNABAR_ISLAND => Some("OwnScene_Seagallop_ToCinnabar"),
+        _ => None,
+    }
+}
+
+/// The RAINBOW PASS's destination list (script_menu.c DrawSeagallopDestinationMenu): the rows of `page` (0 or 1) for a boat that sails
+/// from `origin`, the last two always OTHER and EXIT. Page 0 offers the first four of VERMILION to FOUR ISLAND but the origin, page 1
+/// the islands from FIVE (or FOUR for a boat from FIVE ISLAND on) to SEVEN ISLAND. Also the window's top row (0 or 2).
+pub fn destination_rows(origin: u16, page: u16) -> (Vec<String>, u8) {
+    const NAMES: [&str; 8] = ["VERMILION", "ONE ISLAND", "TWO ISLAND", "THREE ISLAND", "FOUR ISLAND", "FIVE ISLAND", "SIX ISLAND", "SEVEN ISLAND"];
+    let (mut destination, items, top) = if page == 1 { (if origin < FIVE_ISLAND { FIVE_ISLAND } else { FOUR_ISLAND }, 3, 2) } else { (VERMILION_CITY, 4, 0) };
+    let mut rows = Vec::new();
+    while rows.len() < items {
+        if destination != origin {
+            rows.push(NAMES[usize::from(destination)].to_string());
+        }
+        destination += 1;
+        if destination == SEVEN_ISLAND + 1 {
+            destination = VERMILION_CITY;
+        }
+    }
+    rows.push("OTHER".into());
+    rows.push("EXIT".into());
+    (rows, top)
+}
+
+/// SEAGALLOP_MORE (constants/seagallop.h): the OTHER row's answer.
+pub const MORE: u16 = 254;
+/// SCR_MENU_CANCEL: B, and the EXIT row.
+pub const CANCEL: u16 = 127;
+
+/// GetSelectedSeagallopDestination: the place the row `result` of the menu on `page` (for a boat from `origin`) names.
+pub fn selected_destination(origin: u16, page: u16, result: u16) -> u16 {
+    if result == CANCEL {
+        return CANCEL;
+    }
+    if page == 1 {
+        return match result {
+            3 => MORE,
+            4 => CANCEL,
+            0 => if origin > FOUR_ISLAND { FOUR_ISLAND } else { FIVE_ISLAND },
+            1 => if origin > FIVE_ISLAND { FIVE_ISLAND } else { SIX_ISLAND },
+            2 => if origin > SIX_ISLAND { SIX_ISLAND } else { SEVEN_ISLAND },
+            _ => VERMILION_CITY,
+        };
+    }
+    match result {
+        4 => MORE,
+        5 => CANCEL,
+        r if r >= origin => r + 1,
+        r => r,
+    }
+}
+
+/// IsPlayerLeftOfVermilionSailor: the player stands in Vermilion City west of the pier (x under 24).
+pub fn left_of_vermilion_sailor(map: &str, x: i32) -> bool {
+    map == "vermilion" && x < 24
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// seagallop.c GetSeagallopNumber: Cinnabar's boat is 1, Vermilion's 7, the three islands' own 2.
+    #[test]
+    fn the_boats_are_numbered_as_firered_numbers_them() {
+        assert_eq!(number(CINNABAR_ISLAND, ONE_ISLAND), 1);
+        assert_eq!(number(ONE_ISLAND, CINNABAR_ISLAND), 1);
+        assert_eq!(number(VERMILION_CITY, TWO_ISLAND), 7);
+        assert_eq!(number(THREE_ISLAND, VERMILION_CITY), 7);
+        assert_eq!(number(ONE_ISLAND, THREE_ISLAND), 2);
+        assert_eq!(number(TWO_ISLAND, ONE_ISLAND), 2);
+        assert_eq!(number(FOUR_ISLAND, FIVE_ISLAND), 3);
+        assert_eq!(number(SIX_ISLAND, SEVEN_ISLAND), 5);
+        assert_eq!(number(VERMILION_CITY, NAVEL_ROCK), 7, "Vermilion is checked before Navel Rock");
+        assert_eq!(number(ONE_ISLAND, FIVE_ISLAND), 6);
+    }
+
+    /// The places the game has each have their arrival; the ones it does not have, none.
+    #[test]
+    fn the_places_the_game_has_have_their_arrival() {
+        for n in [VERMILION_CITY, ONE_ISLAND, TWO_ISLAND, THREE_ISLAND, FOUR_ISLAND, FIVE_ISLAND, SIX_ISLAND, SEVEN_ISLAND, CINNABAR_ISLAND] {
+            assert!(arrival_script(n).is_some(), "{n}");
+        }
+        for n in [NAVEL_ROCK, BIRTH_ISLAND, 11] {
+            assert_eq!(arrival_script(n), None, "{n}");
+        }
+        assert!(left_of_vermilion_sailor("vermilion", 23) && !left_of_vermilion_sailor("vermilion", 24) && !left_of_vermilion_sailor("pallet", 3));
+    }
+
+    /// The directions, the ferry's course and its wakes are FireRed's own.
+    #[test]
+    fn the_ferry_sails_the_way_firered_has_it_sail() {
+        assert!(eastbound(CINNABAR_ISLAND, ONE_ISLAND) && eastbound(VERMILION_CITY, ONE_ISLAND) && eastbound(ONE_ISLAND, TWO_ISLAND));
+        assert!(!eastbound(ONE_ISLAND, CINNABAR_ISLAND) && !eastbound(ONE_ISLAND, VERMILION_CITY) && !eastbound(TWO_ISLAND, ONE_ISLAND));
+        assert!(eastbound(11, 0), "an origin past the table sails east");
+        assert_eq!((ferry_x(true, 0), ferry_x(true, 1), ferry_x(true, 100), ferry_x(true, 101)), (None, Some(3), Some(300), None));
+        assert_eq!((ferry_x(false, 1), ferry_x(false, 100)), (Some(237), Some(-60)));
+        assert_eq!((water_scroll(true, 10), water_scroll(false, 10)), (60, -60));
+        assert_eq!(wakes(true, 1), [(3, 0)]);
+        assert_eq!(wakes(true, 6), [(3, 5), (18, 0)]);
+        assert_eq!(wakes(true, 56), [(18, 50), (33, 45), (48, 40), (63, 35), (78, 30), (93, 25), (108, 20), (123, 15), (138, 10), (153, 5), (168, 0)]);
+        assert!(wakes(true, 140).iter().all(|(_, age)| *age < WAKE_LIFE));
+        assert_eq!((blackness(0), blackness(FADE_FRAMES), blackness(FERRY_FRAMES), blackness(TOTAL_FRAMES)), (1., 0., 0., 1.));
+    }
+
+    /// The RAINBOW PASS's list and its answers (DrawSeagallopDestinationMenu and GetSelectedSeagallopDestination), from every harbour.
+    #[test]
+    fn the_destination_menu_lists_the_other_places_and_answers_with_them() {
+        for origin in [VERMILION_CITY, ONE_ISLAND, TWO_ISLAND, THREE_ISLAND, FOUR_ISLAND, FIVE_ISLAND, SIX_ISLAND, SEVEN_ISLAND] {
+            for page in [0, 1] {
+                let (rows, top) = destination_rows(origin, page);
+                assert_eq!(top, if page == 1 { 2 } else { 0 });
+                assert_eq!(rows.len(), if page == 1 { 5 } else { 6 });
+                assert_eq!(&rows[rows.len() - 2..], ["OTHER", "EXIT"]);
+                let mut named = Vec::new();
+                for (i, row) in rows[..rows.len() - 2].iter().enumerate() {
+                    let place = selected_destination(origin, page, i as u16);
+                    assert_ne!(place, origin, "never the harbour it sails from");
+                    named.push(place);
+                    let name = ["VERMILION", "ONE ISLAND", "TWO ISLAND", "THREE ISLAND", "FOUR ISLAND", "FIVE ISLAND", "SIX ISLAND", "SEVEN ISLAND"][usize::from(place)];
+                    assert_eq!(row, name, "origin {origin} page {page} row {i}");
+                }
+                let more = rows.len() as u16 - 2;
+                assert_eq!((selected_destination(origin, page, more), selected_destination(origin, page, more + 1), selected_destination(origin, page, CANCEL)), (MORE, CANCEL, CANCEL));
+            }
+        }
+        assert_eq!(destination_rows(VERMILION_CITY, 0).0[..4], ["ONE ISLAND", "TWO ISLAND", "THREE ISLAND", "FOUR ISLAND"]);
+        assert_eq!(destination_rows(THREE_ISLAND, 0).0[..4], ["VERMILION", "ONE ISLAND", "TWO ISLAND", "FOUR ISLAND"]);
+        assert_eq!(destination_rows(FIVE_ISLAND, 1).0[..3], ["FOUR ISLAND", "SIX ISLAND", "SEVEN ISLAND"]);
+    }
+}
+

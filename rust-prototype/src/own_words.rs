@@ -42,8 +42,9 @@ pub fn fill(line: &str, button: &dyn Fn(&str) -> Option<String>) -> Result<Strin
 /// its ferry just work), so the one shared line serves. tools/test_script_coverage.py checks that every name of its
 /// NOT_YET list (but the pieces other open work builds now) is on this list.
 pub const CLOSED_FOR_NOW_LINE: &str = "Sorry, this is closed for now.";
-pub const CLOSED_FOR_NOW: [&str; 38] = [
+pub const CLOSED_FOR_NOW: [&str; 35] = [
     "messageautoscroll",
+    "setwarp",
     "CloseLink",
     "DoCableClubWarp",
     "DoesPartyHaveEnigmaBerry",
@@ -76,11 +77,7 @@ pub const CLOSED_FOR_NOW: [&str; 38] = [
     "CountPartyAliveNonEggMons_IgnoreVar0x8004Slot",
     "GetSelectedMonNicknameAndSpecies",
     "PutMonInRoute5Daycare",
-    "IsPlayerLeftOfVermilionSailor",
-    "GetSeagallopNumber",
     "DoSeagallopFerryScene",
-    "DrawSeagallopDestinationMenu",
-    "GetSelectedSeagallopDestination",
 ];
 
 /// The closed line for the error a script ended with ("Unported original command X", "Unported original special: X"), when X
