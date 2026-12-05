@@ -1006,8 +1006,14 @@ pub(super) fn drive(
         }
         Step::Scenery => {
             // Every scene of the map is fitted (a map with none, indoors, is not waited for past a moment).
-            let all = scenes.iter().all(|(_, fitted)| fitted.is_some());
-            if (all && !scenes.is_empty() && sm.t >= 30) || (scenes.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 120) || sm.t > 1800 {
+            // One rule for every place: the scenes of THIS map (not the map he came from) are all there and fitted, for 30 frames;
+            // a map with none, indoors, is waited for 240 frames. At 1800 frames the place failed to load and the run says so.
+            let mine: Vec<bool> = scenes.iter().filter(|(sc, _)| sc.0 == s.game.map).map(|(_, fitted)| fitted.is_some()).collect();
+            let ready = (!mine.is_empty() && mine.iter().all(|f| *f) && sm.t >= 30) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
+            if ready {
+                sm.next();
+            } else if sm.t > 1800 {
+                sm.check(&format!("the scenery of {} is loaded", s.game.map), false, format!("{} scene(s) of this map, {} fitted, after {} frames", mine.len(), mine.iter().filter(|f| **f).count(), sm.t));
                 sm.next();
             }
         }
