@@ -385,7 +385,7 @@ jobs:
 
       - name: Generate game data from the decomp (no ROM)
         run: |
-          foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower') {
+          foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower', 'easy_chat') {
             python "tools/import_$step.py"
             if ($LASTEXITCODE) { throw "import_$step failed" }
           }
@@ -395,7 +395,7 @@ jobs:
           python -I tools/import_modern.py
           if ($LASTEXITCODE) { throw 'import_modern failed' }
           # The Modern importers' own tests: an added ability whose number the engine cannot hold stops the import.
-          foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists', 'test_version_conditionals', 'test_slot_art', 'test_import_trainer_tower') {
+          foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists', 'test_version_conditionals', 'test_slot_art', 'test_import_trainer_tower', 'test_import_easy_chat') {
             python -I "tools/$t.py"
             if ($LASTEXITCODE) { throw "$t failed" }
           }
