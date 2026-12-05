@@ -21,6 +21,7 @@
 #   -Brief [-Id BUG-x] [-Class code|pc] [-Line 0.18.0]    write briefs for every open record (or the one named)
 #   -Take -Id BUG-x [-By who]    the planner hands a record out: brief written if missing, record moves open -> taken
 #   -Release -Id BUG-x           a record goes back from taken to open
+#   -Release -Leg K01            frees a row held by the same fault outside the game twice in a row
 #   -Close -Id BUG-x -Reason t   a record moves to closed
 #   -Prove -Id BUG-x -Exe <the pull request's build> [-Wt <its worktree>] [-Queue] [-NoLegs] [-Pr n]
 #                                plays the record's leg from its state_before in a place of the next hold; -Queue only
@@ -39,7 +40,7 @@
 #   story-progress.json  {build, leg, beat, act, frame, map, cell, last_line, script_label, battle_turn}
 #   story-fault.json     {kind, text, map, cell, script_label, beat, act, picture, state_at, ...} or {"faults":[...]}
 #       with kind one of panic, script-error, stuck, battle-endless, warp-unwalkable, flag-not-set, beat-timeout, spike.
-#   The game gets FR3D_STORY_FROM, _AFTER, _STOP_AFTER, _LEG_SECONDS and RUST_BACKTRACE=1, and FR3D_STORY_LEG_ID.
+#   The game gets FR3D_STORY_FROM, _AFTER, _STOP_AFTER, _LEG_SECONDS and RUST_BACKTRACE=1, and FR3D_STORY_LEG (the watcher's name for the leg).
 #
 # The machine: one heavy hold per round (tools\pc-lock.ps1), at most two games in it, none over 20 minutes
 # (run-smoke -TimeoutSeconds 1140 with the game's own clock at 840 s); every game goes through tools\run-smoke.ps1.
@@ -134,8 +135,9 @@ function Get-CleanStamp([string]$Stamp) { return ($Stamp -replace '-dirty-.*$', 
 
 # ---------------------------------------------------------------- the route and the table
 
+function Get-RoutePath { Join-Path $Wt 'rust-prototype\playtest-route.json' }
 function Get-Route {
-    $p = Join-Path $Wt 'rust-prototype\playtest-route.json'
+    $p = Get-RoutePath
     if (-not (Test-Path -LiteralPath $p)) { throw "playtest-route.json is not in $Wt\rust-prototype (piece 1, branch work/playtest-route-watch)" }
     $doc = Read-Json $p
     if ($null -eq $doc) { throw "playtest-route.json could not be read: $p" }
@@ -155,6 +157,7 @@ function Get-Route {
                 end = "$(Pick $r @('end', 'end_beat', 'ends_at', 'until') '')"
                 proofs = @(Pick $r @('proofs', 'proof') @())
                 makes = $(if ($r.PSObject.Properties['makes']) { $r.makes } else { $null })
+                written = $(if ($r.PSObject.Properties['written']) { [bool]$r.written } else { $true })
             })
         }
     }
@@ -273,6 +276,7 @@ function Move-Record($Found, [string]$To) {
     return [pscustomobject]@{ Folder = $To; Path = $dest; Rec = $Found.Rec }
 }
 function Get-Signature($F) {
+    if ($F.PSObject.Properties['signature'] -and "$($F.signature)") { return "$($F.signature)" }
     $k = "$($F.kind)"
     $map = "$($F.map)"
     $label = "$($F.label)"
@@ -321,8 +325,12 @@ function Test-HoldsFix($Rec, [string]$HitCommit) {
     $hit = Get-CleanStamp $HitCommit
     if (-not $fixCommit -or -not $hit) { return $false }
     if ($fixCommit -eq $hit) { return $true }
-    $null = & git -C $Wt merge-base --is-ancestor $fixCommit $hit 2>$null
-    return ($LASTEXITCODE -eq 0)
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $null = & git -C $Wt merge-base --is-ancestor $fixCommit $hit 2>&1
+        return ($LASTEXITCODE -eq 0)
+    } catch { return $false } finally { $ErrorActionPreference = $old }
 }
 # Files one fault: a new record in open\, or a seen row on the record that has this signature (open, taken, fixed, closed).
 # $Ctx: leg, commit, run_dir, state_before, after, next_beat, start_made, source, probe (seconds), pr
@@ -443,6 +451,8 @@ if ($RunOne) {
 
 # ---------------------------------------------------------------- reading a run's own folder
 
+# The words of an act: the watcher's act_text when it has one (its act is a number), else the act as given.
+function Get-ActWord($O) { return "$(Pick $O @('act_text', 'act') '')" }
 function Get-FaultList($Dir, $Progress) {
     $doc = Read-Json (Join-Path $Dir 'story-fault.json')
     if ($null -eq $doc) { return @() }
@@ -457,14 +467,32 @@ function Get-FaultList($Dir, $Progress) {
         $sat = "$(Pick $d @('state_at', 'state', 'state_file') '')"
         if ($sat -and -not [IO.Path]::IsPathRooted($sat)) { $sat = Join-Path $Dir $sat }
         $list += [pscustomobject]@{
-            kind = $kind; text = "$(Pick $d @('text', 'why', 'message', 'detail') '')"
+            kind = $kind; signature = "$(Pick $d @('signature') '')"; text = "$(Pick $d @('text', 'why', 'message', 'detail') '')"
             map = "$(Pick $d @('map') (Pick $Progress @('map') ''))"; cell = $(Pick $d @('cell') (Pick $Progress @('cell')))
             label = "$(Pick $d @('script_label', 'label', 'script') (Pick $Progress @('script_label', 'label') ''))"
-            beat = "$(Pick $d @('beat') (Pick $Progress @('beat') ''))"; act = "$(Pick $d @('act') (Pick $Progress @('act') ''))"
+            beat = "$(Pick $d @('beat') (Pick $Progress @('beat') ''))"; act = "$(Pick $d @('act_text', 'act') (Get-ActWord $Progress))"
             picture = $pic; state_at = $sat; file = Pick $d @('file', 'source_file'); line = Pick $d @('line')
             path = "$(Pick $d @('path') '')"; proof = "$(Pick $d @('proof', 'flag') '')"; target_map = "$(Pick $d @('target_map') '')"
             target_cell = Pick $d @('target_cell'); trainer = "$(Pick $d @('trainer') '')"; exit_class = ''
             log_tail = @(Pick $d @('log_tail') @())
+        }
+    }
+    return $list
+}
+# story-spikes.json: a list of {map, ms, frame, cell, beat}; the worst frame per map, noted, never an end of the run.
+function Get-SpikeList($Dir, $Progress) {
+    $doc = Read-Json (Join-Path $Dir 'story-spikes.json')
+    if ($null -eq $doc) { return @() }
+    $items = if ($doc -is [array]) { @($doc) } elseif ($doc.PSObject.Properties['spikes']) { @($doc.spikes) } else { @($doc) }
+    $list = @()
+    foreach ($d in $items) {
+        if ($null -eq $d) { continue }
+        $map = "$(Pick $d @('map') '')"
+        if (-not $map) { continue }
+        $list += [pscustomobject]@{
+            kind = 'spike'; signature = ''; text = "the worst frame on $map took $(Pick $d @('ms') '?') ms (frame $(Pick $d @('frame') '?'))"
+            map = $map; cell = Pick $d @('cell'); label = ''; beat = "$(Pick $d @('beat') '')"; act = (Get-ActWord $Progress)
+            picture = ''; state_at = ''; file = $null; line = $null; path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = ''; log_tail = @()
         }
     }
     return $list
@@ -483,6 +511,8 @@ function Get-MissingAssets([string]$Dir) {
             $paths[($rel -replace '\\', '/')] = $l
         } elseif ($l -match '(?i)(missing model|model not found|failed to load model)[:\s]+(\S+)') {
             $paths[('model ' + ($Matches[2] -replace '\\', '/'))] = $l
+        } elseif ($l -match '(?i)\bno model for\s+(\S+)') {
+            $paths[('model ' + ($Matches[1] -replace '\\', '/'))] = $l
         }
     }
     return @($paths.Keys | Sort-Object | ForEach-Object { [pscustomobject]@{ path = $_; line = $paths[$_] } })
@@ -507,7 +537,7 @@ function Get-RunOutcome($Job) {
     $o.progress = $prog
     $faults = @(Get-FaultList $dir $prog)
     $ending = @($faults | Where-Object { $_.kind -ne 'spike' } | Select-Object -First 1)
-    $o.extras = @($faults | Where-Object { $_.kind -eq 'spike' })
+    $o.extras = @($faults | Where-Object { $_.kind -eq 'spike' }) + @(Get-SpikeList $dir $prog)
     $o.assets = @(Get-MissingAssets $dir)
     if ($res) {
         $o.beats = @($res.beats)
@@ -541,19 +571,19 @@ function Get-RunOutcome($Job) {
         $o.ending = $f
     } elseif ($res -and $res.stopped_at -and -not $res.passed) {
         $o.ending = [pscustomobject]@{ kind = 'beat-timeout'; text = "$($res.stopped_at)"; map = "$(Pick $prog @('map') '')"; cell = Pick $prog @('cell'); label = "$(Pick $prog @('script_label', 'label') '')"
-            beat = $beatNow; act = "$(Pick $prog @('act') '')"; picture = $(if (Test-Path -LiteralPath (Join-Path $dir 'story-stopped.png')) { Join-Path $dir 'story-stopped.png' } else { '' })
+            beat = $beatNow; act = (Get-ActWord $prog); picture = $(if (Test-Path -LiteralPath (Join-Path $dir 'story-stopped.png')) { Join-Path $dir 'story-stopped.png' } else { '' })
             state_at = ''; file = $null; line = $null; path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = ''; log_tail = $tail }
         if ("$($res.stopped_at)" -match '^(.+?): not reached in') { $o.ending.beat = $Matches[1] }
         if ("$($res.stopped_at)" -match 'map (\S+) Cell\((\d+), (\d+)\)') { if (-not $o.ending.map) { $o.ending.map = $Matches[1] }; if ($null -eq $o.ending.cell) { $o.ending.cell = @([int]$Matches[2], [int]$Matches[3]) } }
         if ("$($res.stopped_at)" -match 'script running \w+ \[([^\]]+)\]') { if (-not $o.ending.label) { $o.ending.label = $Matches[1] } }
     } elseif ($res -and $res.error -and -not $res.passed) {
         $o.ending = [pscustomobject]@{ kind = 'script-error'; text = "$($res.error)"; map = "$(Pick $prog @('map') '')"; cell = Pick $prog @('cell'); label = "$(Pick $prog @('script_label', 'label') '')"
-            beat = $beatNow; act = "$(Pick $prog @('act') '')"; picture = ''; state_at = ''; file = $null; line = $null; path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = ''; log_tail = $tail }
+            beat = $beatNow; act = (Get-ActWord $prog); picture = ''; state_at = ''; file = $null; line = $null; path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = ''; log_tail = $tail }
     } elseif (-not $res) {
         $class = 'no-result'
         if ($msg -match 'no end after (\d+) s') { $class = 'timeout' } elseif ($msg -match 'exit code (-?\d+)') { $class = "exit $($Matches[1])" }
         $o.ending = [pscustomobject]@{ kind = 'game-died'; text = $(if ($msg) { $msg } else { 'the game ended with no result' }); map = "$(Pick $prog @('map') '')"; cell = Pick $prog @('cell')
-            label = "$(Pick $prog @('script_label', 'label') '')"; beat = "$(Pick $prog @('beat') $beatNow)"; act = "$(Pick $prog @('act') '')"; picture = ''; state_at = ''; file = $null; line = $null
+            label = "$(Pick $prog @('script_label', 'label') '')"; beat = "$(Pick $prog @('beat') $beatNow)"; act = (Get-ActWord $prog); picture = ''; state_at = ''; file = $null; line = $null
             path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = $class; log_tail = $tail }
     }
     if ($o.ending -eq $null -and $res -and $Job.end) {
@@ -613,7 +643,7 @@ function New-Job([hashtable]$H) {
     return $job
 }
 function Get-JobEnv($Job) {
-    $e = [ordered]@{ RUST_BACKTRACE = '1'; FR3D_STORY_LEG_ID = "$($Job.leg)"; FR3D_STORY_LEG_SECONDS = "$LegSeconds" }
+    $e = [ordered]@{ RUST_BACKTRACE = '1'; FR3D_STORY_LEG = "$($Job.leg)"; FR3D_STORY_LEG_SECONDS = "$LegSeconds" }
     if ($Job.start_state) { $e['FR3D_STORY_FROM'] = "$($Job.start_state)" } else { $e['FR3D_STORY_FROM'] = '' }
     if ($Job.start_state -and $Job.after) { $e['FR3D_STORY_AFTER'] = "$($Job.after)" } else { $e['FR3D_STORY_AFTER'] = '' }
     $e['FR3D_STORY_STOP_AFTER'] = "$($Job.end)"
@@ -633,6 +663,7 @@ function Select-Jobs($T, $Route, [int]$Places) {
             $row = Get-Row $T $rec.leg
             $rr = $Route | Where-Object { $_.id -eq $rec.leg } | Select-Object -First 1
             if (-not $rr -or $rr.kind -ne 'leg') { Say "$($rec.id): its leg $($rec.leg) is not a leg of the route; a check is proven by -Check (piece 9)"; continue }
+            if (-not $rr.written) { Say "$($rec.id): its leg $($rec.leg) is not written yet (written false in the route); not played"; continue }
             $start = if ($wf.resume_state) { "$($wf.resume_state)" } elseif ($rec.state_before) { "$($rec.state_before)" } else { '' }
             $after = if ($wf.resume_state) { "$($wf.resume_after)" } else { "$($rec.after)" }
             $timeout = if ($rec.PSObject.Properties['replay_timeout_seconds'] -and $rec.replay_timeout_seconds) { [int]$rec.replay_timeout_seconds } else { 0 }
@@ -653,6 +684,7 @@ function Select-Jobs($T, $Route, [int]$Places) {
             if ($jobs | Where-Object { $_.leg -eq $r.id }) { continue }
             $rr = $Route | Where-Object { $_.id -eq $r.id } | Select-Object -First 1
             if (-not $rr) { continue }
+            if (-not $rr.written) { continue }
             $start = ''
             $after = ''
             if ($r.state -eq 'partial') { $start = "$($r.resume_state)"; $after = "$($r.resume_after)"; if (-not $start -or -not (Test-Path -LiteralPath $start)) { continue } }
@@ -668,7 +700,7 @@ function Select-Jobs($T, $Route, [int]$Places) {
         }
     }
     if ($probePlace -and $jobs.Count -lt $Places -and $script:RoundExe) {
-        $first = $Route | Where-Object { $_.kind -eq 'leg' -and -not $_.start } | Select-Object -First 1
+        $first = $Route | Where-Object { $_.kind -eq 'leg' -and -not $_.start -and $_.written } | Select-Object -First 1
         if ($first) {
             $jobs += (New-Job @{ kind = 'probe'; leg = $first.id; record = ''; name = "probe-$($first.id)"; run_id = "probe-$($first.id)"; start_state = ''; after = ''; end = $first.end
                 start_made = $false; next_beat = ''; probe_seconds = $ProbeSeconds; wait_file = ''; reached_before = @(); pr = '' })
@@ -693,7 +725,18 @@ function Test-ExeHas([string]$Path, [string]$Needle) {
     } finally { $fs.Dispose() }
     return $false
 }
-function Invoke-StateMaker([string]$InState, [string]$RecipeFile, [string]$OutState, [string]$Tag, $Build) {
+# The exe must carry the stamp of the worktree it is said to be built from (run-smoke refuses a result of another build only after the run).
+$script:ExeChecked = @{}
+function Test-JobExe($Job) {
+    if ($env:FR3D_PLAYTEST_STANDIN) { return '' }
+    $stamp = Get-CleanStamp "$($Job.commit)"
+    if (-not $stamp -or -not $Job.exe) { return '' }
+    $key = "$($Job.exe)|$stamp"
+    if (-not $script:ExeChecked.ContainsKey($key)) { $script:ExeChecked[$key] = (Test-ExeHas "$($Job.exe)" $stamp) }
+    if (-not $script:ExeChecked[$key]) { return "the exe $($Job.exe) was not built from $stamp (its stamp is not in the file); build from that worktree" }
+    return ''
+}
+function Invoke-StateMaker([string]$FromState, [string]$Leg, [string]$OutState, [string]$Tag, $Build, [string]$SkippedLeg = '', [string]$BugId = '') {
     $exePath = "$($Build.exe)"
     if (-not $env:FR3D_PLAYTEST_STANDIN -and -not (Test-ExeHas $exePath '--make-state')) { return 'this build has no --make-state (piece 4 is not in it)' }
     $rs = "$($Build.runsmoke)"
@@ -702,12 +745,16 @@ function Invoke-StateMaker([string]$InState, [string]$RecipeFile, [string]$OutSt
     $buildDir = Join-Path $RunsDir $stamp12
     $name = "make-$Tag"
     $dir = Join-Path $buildDir $name
-    $a = @('--make-state', $InState, $RecipeFile, $OutState)
+    # The route file is the one source of truth: the state-maker reads the leg's makes from it, no recipe file is written.
+    $a = @('--make-state', ((Get-RoutePath) + '#' + $Leg), '--out', $OutState)
+    if ($FromState) { $a += @('--from', $FromState) }
+    if ($SkippedLeg) { $a += @('--skipped-leg', $SkippedLeg) }
+    if ($BugId) { $a += @('--bug', $BugId) }
     New-Item -ItemType Directory -Force -Path (Split-Path $OutState -Parent) | Out-Null
     try {
         if ($env:FR3D_PLAYTEST_STANDIN) {
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
-            $env:FR3D_STORY_LEG_ID = $Tag
+            $env:FR3D_STORY_LEG = $Tag
             $null = & $rs -Mode make-state -NoResult -Arguments (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $env:FR3D_PLAYTEST_STANDIN) + $a) -Exe (Get-Command powershell.exe).Source -RunDir $dir -InPlace -Commit $stamp -TimeoutSeconds 120
         } else {
             $null = & $rs -Mode make-state -NoResult -Arguments $a -Exe $exePath -Assets "$($Build.assets)" -RunDir $buildDir -Name $name -Commit $stamp -TimeoutSeconds 300
@@ -718,8 +765,8 @@ function Invoke-StateMaker([string]$InState, [string]$RecipeFile, [string]$OutSt
     if (-not $side) { return 'the state-maker wrote no .made.json beside the state' }
     return ''
 }
-# After a bug: the state the leg's play would have given, made from its start state and its makes row; the legs
-# that start from it carry start_made until a real state replaces it.
+# After a bug: the state the leg's play would have given, made from its start state and the leg's makes row (read by the
+# state-maker from the route file); the legs that start from it carry start_made until a real state replaces it.
 function Invoke-SkipLeg([string]$LegId, [string]$BugId, $Route, $Build) {
     $T = Read-Table
     $row = Get-Row $T $LegId
@@ -727,10 +774,8 @@ function Invoke-SkipLeg([string]$LegId, [string]$BugId, $Route, $Build) {
     if (-not $row -or -not $rr) { Say "skip $LegId : no such leg"; return }
     if (-not $row.start_state -or -not (Test-Path -LiteralPath $row.start_state)) { Say "skip $LegId : it has no start state to make from (a new game); the legs after it wait for a real one"; return }
     if (-not $rr.makes) { Say "skip $LegId : the route file has no makes row for it"; return }
-    $recipe = Join-Path $StatesDir "$LegId.recipe.json"
-    Save-Json $recipe ([ordered]@{ leg = $LegId; after = $rr.after; end = $rr.end; bug = $BugId; makes = $rr.makes }) 8
     $outState = Join-Path $StatesDir "$LegId.made.json"
-    $why = Invoke-StateMaker "$($row.start_state)" $recipe $outState $LegId $Build
+    $why = Invoke-StateMaker "$($row.start_state)" $LegId $outState $LegId $Build $LegId $BugId
     if ($why) { Say "skip $LegId : $why"; return }
     Use-Table {
         param($t)
@@ -779,6 +824,16 @@ function Get-NextBeat($Oc, [string]$Beat) {
     if ($i -ge 0 -and $i + 1 -lt $b.Count) { return "$($b[$i + 1])" }
     return ''
 }
+# One counter for a fault outside the game: the same one twice in a row holds the row (or the waiting proof) until -Release or -Seed.
+function Get-OutsideKey([string]$Text) { return ((($Text -replace '\d+', '#') -replace '\s+', ' ').Trim()) }
+function Step-Outside($Obj, [string]$Fault) {
+    $key = Get-OutsideKey $Fault
+    $c = 1
+    if ($Obj.PSObject.Properties['outside_last'] -and "$($Obj.outside_last)" -eq $key) { $c = [int]$Obj.outside_count + 1 }
+    Set-Prop $Obj 'outside_last' $key
+    Set-Prop $Obj 'outside_count' $c
+    return $c
+}
 # Applies one run to the table and the queue. Returns a one-line verdict and, for a bug, the leg to skip.
 function Apply-Run($Oc) {
     $job = $Oc.job
@@ -789,8 +844,28 @@ function Apply-Run($Oc) {
     $skipLeg = ''
     $skipBug = ''
     if ($Oc.env_fault) {
-        Use-Table { param($t); $r = Get-Row $t $job.leg; if ($r -and $job.kind -eq 'leg') { Set-Prop $r 'state' $(if ($r.resume_state) { 'partial' } else { 'not-run' }); Set-Prop $r 'owner_pid' 0; Set-Prop $r 'last_error' $Oc.env_fault } }
-        return [pscustomobject]@{ verdict = "$($job.run_id): NOT A RESULT, a fault outside the game: $($Oc.env_fault)"; skip_leg = ''; skip_bug = '' }
+        $held = $false
+        if ($job.kind -eq 'leg') {
+            Use-Table {
+                param($t)
+                $r = Get-Row $t $job.leg
+                if (-not $r) { return }
+                $c = Step-Outside $r "$($Oc.env_fault)"
+                Set-Prop $r 'owner_pid' 0; Set-Prop $r 'last_error' $Oc.env_fault
+                if ($c -ge 2) { Set-Prop $r 'state' 'held'; Set-Prop $r 'note' "held: the same fault outside the game twice ($($Oc.env_fault)); -Release -Leg $($job.leg) frees it"; $script:HeldNow = $true }
+                else { Set-Prop $r 'state' $(if ($r.resume_state) { 'partial' } else { 'not-run' }) }
+            }
+            $held = [bool]$script:HeldNow
+            $script:HeldNow = $false
+        } elseif ($job.kind -eq 'prove' -and $job.wait_file -and (Test-Path -LiteralPath $job.wait_file)) {
+            $wf = Read-Json $job.wait_file
+            if ($wf) {
+                $c = Step-Outside $wf "$($Oc.env_fault)"
+                Save-Json $job.wait_file $wf
+                if ($c -ge 2) { Move-Item -LiteralPath $job.wait_file -Destination ($job.wait_file + '.held') -Force; $held = $true }
+            }
+        }
+        return [pscustomobject]@{ verdict = "$($job.run_id): NOT A RESULT, a fault outside the game: $($Oc.env_fault)$(if ($held) { '; the same fault twice, so it is HELD (not played again until -Release)' })"; skip_leg = ''; skip_bug = '' }
     }
     $filed = @(Add-RunFaults $Oc $ctx)
     if ($job.kind -eq 'probe') {
@@ -803,6 +878,7 @@ function Apply-Run($Oc) {
         $rec = Find-Record $job.record
         if ($Oc.ending -and $Oc.ending.kind -ne 'spike' -and $endId -eq $job.record) {
             $verdict = "PROVE $($job.record): NOT FIXED, the same signature came back ($($Oc.ending.kind) at $($Oc.ending.beat)); a seen row was added"
+            if ($job.wait_file -and (Test-Path -LiteralPath $job.wait_file)) { Move-Item -LiteralPath $job.wait_file -Destination ($job.wait_file + '.notfixed') -Force }
         } elseif ($past) {
             $fix = [ordered]@{ pr = $job.pr; commit = $Oc.commit; run_dir = $job.dir; at = (Get-NowIso); run = $job.run_id }
             if ($rec) { Set-Prop $rec.Rec 'fix' ([pscustomobject]$fix); Save-Json $rec.Path $rec.Rec; [void](Move-Record $rec 'fixed') }
@@ -818,6 +894,7 @@ function Apply-Run($Oc) {
             $verdict = "PROVE $($job.record): NOT DECIDED YET, the clock cut the run; it plays on in the next hold"
         } else {
             $verdict = "PROVE $($job.record): NOT DECIDED, the run ended elsewhere ($(if ($Oc.ending) { "$($Oc.ending.kind) at $($Oc.ending.beat), $endId" } else { 'no end beat' })); the record stays"
+            if ($job.wait_file -and (Test-Path -LiteralPath $job.wait_file)) { Move-Item -LiteralPath $job.wait_file -Destination ($job.wait_file + '.undecided') -Force }
         }
         # The leg's row follows only when this record is the row's own bug.
         Use-Table {
@@ -855,6 +932,7 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
     Set-Prop $Row 'commit' $Oc.commit
     Set-Prop $Row 'run_dir' $Job.dir
     Set-Prop $Row 'last_error' ''
+    Set-Prop $Row 'outside_count' 0
     Set-Prop $Row 'reached_beats' (@($Row.reached_beats) + @($Oc.reached))
     if ($Oc.ending) {
         Set-Prop $Row 'state' 'bug'; Set-Prop $Row 'bug' $EndId
@@ -876,7 +954,7 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
         if (-not $Oc.reached.Count -and $Job.kind -eq 'leg') {
             # A run of the whole clock that added no beat: the chain driver's STUCK. Filed as the design's beat-timeout.
             $f = [pscustomobject]@{ kind = 'beat-timeout'; text = "a run of $LegSeconds s from ""$($Job.after)"" added no beat of the leg"; map = "$(Pick $Oc.progress @('map') '')"; cell = Pick $Oc.progress @('cell')
-                label = "$(Pick $Oc.progress @('script_label', 'label') '')"; beat = "$(if (@($Oc.beats).Count) { $Oc.beats[0] } else { '' })"; act = "$(Pick $Oc.progress @('act') '')"; picture = ''; state_at = $copy; file = $null; line = $null
+                label = "$(Pick $Oc.progress @('script_label', 'label') '')"; beat = "$(if (@($Oc.beats).Count) { $Oc.beats[0] } else { '' })"; act = (Get-ActWord $Oc.progress); picture = ''; state_at = $copy; file = $null; line = $null
                 path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = ''; log_tail = @(Get-LogTail $Job.dir $Oc.result) }
             $r = Add-Fault $f @{ leg = $Job.leg; commit = $Oc.commit; run_dir = $Job.dir; state_before = $Job.start_state; after = $Job.after; start_made = $Job.start_made; next_beat = '' }
             Set-Prop $Row 'state' 'bug'; Set-Prop $Row 'bug' $r.id
@@ -914,27 +992,34 @@ function Invoke-Round {
         }
         $jobs = @($script:Picked)
         Say ("round: {0}" -f (@($jobs | ForEach-Object { "$($_.run_id) on $($_.commit)" }) -join ' and '))
-        $dirtyOnes = @()
+        $refused = @()
         $i = 0
         foreach ($j in $jobs) {
-            if (Test-Dirty "$($j.commit)") { $dirtyOnes += $j; continue }
-            if ($i -gt 0) {
-                Start-Sleep -Seconds 8
-                if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT }
-            } elseif ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) {
-                Assert-PcPreflight -Path $PT -Files @($j.exe, (Join-Path "$($j.assets)" 'assets'))
+            # One job's trouble is that job's own: it is refused with its reason and the others go on; the wait below is always reached.
+            try {
+                if (Test-Dirty "$($j.commit)") { $refused += [pscustomobject]@{ job = $j; why = "the build $($j.commit) has uncommitted changes; commit and build again" }; continue }
+                $why = Test-JobExe $j
+                if ($why) { $refused += [pscustomobject]@{ job = $j; why = $why }; continue }
+                if ($i -gt 0) {
+                    Start-Sleep -Seconds 8
+                    if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 1 }
+                } elseif ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) {
+                    Assert-PcPreflight -Path $PT -Files @($j.exe, (Join-Path "$($j.assets)" 'assets'))
+                }
+                $timeout = if ($j.probe_seconds) { [int]$j.probe_seconds } else { $RunTimeout }
+                $specObj = [ordered]@{
+                    dir = $j.dir; build_dir = $j.build_dir; name = $j.name; mode = 'story-smoke'; no_result = $false; arguments = @('--story-smoke'); commit = $j.commit
+                    runsmoke = $j.runsmoke; timeout = $timeout; exe = $j.exe; assets = $j.assets
+                    standin = $(if ($env:FR3D_PLAYTEST_STANDIN) { $env:FR3D_PLAYTEST_STANDIN } else { $null }); env = (Get-JobEnv $j)
+                }
+                $specFile = Join-Path (Join-Path $PT '.tmp') ("spec-{0}.json" -f ($j.name))
+                Save-Json $specFile $specObj 6
+                $job = Start-Job -ScriptBlock { param($self, $spec) & $self -RunOne -Spec $spec } -ArgumentList $PSCommandPath, $specFile
+                $started += [pscustomobject]@{ job = $job; spec = $j }
+                $i++
+            } catch {
+                $refused += [pscustomobject]@{ job = $j; why = "$($_.Exception.Message)" }
             }
-            $i++
-            $timeout = if ($j.probe_seconds) { [int]$j.probe_seconds } else { $RunTimeout }
-            $specObj = [ordered]@{
-                dir = $j.dir; build_dir = $j.build_dir; name = $j.name; mode = 'story-smoke'; no_result = $false; arguments = @('--story-smoke'); commit = $j.commit
-                runsmoke = $j.runsmoke; timeout = $timeout; exe = $j.exe; assets = $j.assets
-                standin = $(if ($env:FR3D_PLAYTEST_STANDIN) { $env:FR3D_PLAYTEST_STANDIN } else { $null }); env = (Get-JobEnv $j)
-            }
-            $specFile = Join-Path (Join-Path $PT '.tmp') ("spec-{0}.json" -f ($j.name))
-            Save-Json $specFile $specObj 6
-            $job = Start-Job -ScriptBlock { param($self, $spec) & $self -RunOne -Spec $spec } -ArgumentList $PSCommandPath, $specFile
-            $started += [pscustomobject]@{ job = $job; spec = $j }
         }
         if ($started.Count) {
             $limit = ($RunTimeout + 600)
@@ -946,8 +1031,9 @@ function Invoke-Round {
             }
         }
         $skips = @()
-        foreach ($j in $dirtyOnes) {
-            $oc = [pscustomobject]@{ job = $j; env_fault = "the build $($j.commit) has uncommitted changes; commit and build again"; ending = $null; extras = @(); assets = @(); reached = @(); beats = @(); commit = $j.commit; leg_cut = $false; reached_end = $false; progress = $null; result = $null }
+        foreach ($rf in $refused) {
+            $j = $rf.job
+            $oc = [pscustomobject]@{ job = $j; env_fault = "$($rf.why)"; ending = $null; extras = @(); assets = @(); reached = @(); beats = @(); commit = $j.commit; leg_cut = $false; reached_end = $false; progress = $null; result = $null }
             Say (Apply-Run $oc).verdict
         }
         foreach ($s in $started) {
@@ -1053,6 +1139,11 @@ function Invoke-Take {
     Say "$Id handed out (taken): brief $p"
 }
 function Invoke-Release {
+    if ($Leg -and -not $Id) {
+        Use-Table { param($t); $r = Get-Row $t $Leg; if (-not $r) { throw "no row $Leg" }; Set-Prop $r 'state' $(if ($r.resume_state) { 'partial' } else { 'not-run' }); Set-Prop $r 'outside_count' 0; Set-Prop $r 'last_error' '' }
+        Say "$Leg freed: it plays again in the next round"
+        return
+    }
     $f = Find-Record $Id
     if (-not $f -or $f.Folder -ne 'taken') { throw "$Id is not in taken" }
     [void](Move-Record $f 'open')
@@ -1088,6 +1179,7 @@ function Get-StateText($Row) {
         'running' { return 'running' }
         'partial' { return 'playing (cut by the clock, plays on)' }
         'skipped-over' { return 'skipped over' }
+        'held' { return 'HELD (a fault outside the game, twice)' }
         default { return 'not run' }
     }
 }
@@ -1152,7 +1244,7 @@ function Invoke-Seed {
         param($t)
         $r = Get-Row $t $Leg
         Set-Prop $r 'start_state' $dest; Set-Prop $r 'start_after' $afterBeat; Set-Prop $r 'start_made' $isMade
-        if ($r.state -eq 'skipped-over') { Set-Prop $r 'state' 'not-run' }
+        if ($r.state -in 'skipped-over', 'held') { Set-Prop $r 'state' 'not-run'; Set-Prop $r 'outside_count' 0 }
     }
     Say "seed $Leg : $dest after ""$afterBeat"" ($(if ($isMade) { 'made' } else { 'real' }))"
 }
