@@ -103,6 +103,25 @@ def test_a_fill_stays_off_the_cells_one_walks_on():
     assert out[0]['source'] is None and out[0]['dropped'], out
 
 
+def test_a_map_on_the_models_own_ground_shrinks_a_fill_further_and_takes_the_nearest_of_its_kind_class():
+    # 0.17.2 (Route 17): the lane is wider than the model's, so the blocked cell beside it finds no tree that clears it at 0.75.
+    fm = made_map(['X.'], tree_metatiles=[5])
+    fm['cells'] = [5, 0]
+    wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide])], [], own_ground=True)
+    assert out[0]['source'] is not None and out[0]['shrunk'] and 0.5 <= out[0]['scale'] < 0.75, out
+    # no tree clears the lane at any size: the nearest boulder of the model stands there instead; none at all: nothing is drawn
+    huge = dict(kind='tree', parts=[part('tree', (5, 5), size=6.0)], centre=(5, 5))
+    rock = part('rock', (8, 8), size=0.4)
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [huge])], [('own', [rock])], own_ground=True)
+    assert out[0]['source'] is not None and out[0]['source']['at'] == [8, 8], out
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [huge])], [], own_ground=True)
+    assert out[0]['source'] is None and out[0]['dropped'], out
+    # a map that does not keep the model's ground is as before
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide])], [])
+    assert out[0]['source'] is None and out[0]['dropped'], out
+
+
 def test_nothing_covers_a_way_in():
     # S-3: a crown above head height is fine over an ordinary path cell, not over the two cells before a door.
     fm = made_map(['X..'], tree_metatiles=[5])
