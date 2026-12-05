@@ -213,7 +213,8 @@ pub fn on_card(data: &Data, state: &State) -> Vec<usize> {
 
 /// Who does `k` when it is chosen on the card of the Pokemon in `card` (FireRed: that Pokemon, when it knows the move and has not fainted), else FH-17's.
 pub fn doer_from_card(data: &Data, state: &State, k: usize, card: usize) -> Option<Doer> {
-    if state.party.get(card).is_some_and(|m| m.hp > 0 && listed_knows(data, m, k)) {
+    // FireRed only reads the card's moves; the technique rules of Modern (FH-17) pass a fainted one over.
+    if state.party.get(card).is_some_and(|m| (m.hp > 0 || !state.rules().no_hms()) && listed_knows(data, m, k)) {
         return Some(Doer::Team(card));
     }
     doer(data, state, k, None)

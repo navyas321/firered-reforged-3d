@@ -2438,6 +2438,8 @@ fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
 const FLDEFF_USE_CUT_ON_TREE: u16 = 2;
 /// FLDEFF_USE_SURF: EventScript_UseSurf's effect (field_effect.c UseSurfEffect_1 to _5): the scene, then the jump (surf_field.rs).
 const FLDEFF_USE_SURF: u16 = 9;
+/// FLDEFF_USE_STRENGTH: EventScript_StrengthBoulder's effect (fldeff_strength.c): the scene, then the script's `waitstate` goes on.
+const FLDEFF_USE_STRENGTH: u16 = 40;
 
 /// A field move's scene under way (0.12.0 T-3): the party slot and kind of the Pokemon that came out, the move, the cell it
 /// works on, and the frames played (sixtieths of a second, field_move.rs). models.rs draws it; the script waits for its release.
@@ -3609,6 +3611,15 @@ pub(super) fn update(
                                 flying: false,
                                 bird: None,
                             });
+                        }
+                    }
+                    // FireRed original's STRENGTH: the Pokemon of the party slot the script stored comes out; the script's `waitstate` waits for its
+                    // release and its next lines set FLAG_SYS_USE_STRENGTH.
+                    Host::DoFieldEffect(FLDEFF_USE_STRENGTH) => {
+                        let slot = field.vm.as_ref().map_or(0, |v| usize::try_from(v.field_effect_arguments[0]).unwrap_or(0));
+                        if let Some(species) = session.state.party.get(slot).map(|m| m.species) {
+                            let target = simulation.game.position.offset(simulation.game.facing);
+                            field.fx = Some(FieldMoveFx::new(slot, species, firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::STRENGTH), target));
                         }
                     }
                     // FireRed original's SURF: the Pokemon of the party slot the script stored comes out; its release is the jump onto the water.

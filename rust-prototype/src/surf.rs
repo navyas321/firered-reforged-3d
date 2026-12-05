@@ -180,7 +180,9 @@ impl Game {
 /// whose made model can carry him); on anything else he is not. A surfer who fainted, left or was moved is replaced the same way, so he
 /// is never left on water without a Pokemon under him (RD-12) and never on land on one. While a jump is under way nothing changes.
 pub fn keep(game: &mut Game, world: &World, data: &Data, state: &State, fit: &dyn Fn(u16) -> bool) {
-    game.strength = field_move::is_on(data, state, field_move::STRENGTH);
+    // Modern: the technique is on. FireRed original: boulders move once FireRed's own script has set FLAG_SYS_USE_STRENGTH (TryPushBoulder
+    // reads only that flag; the map's entry clears it, core.rs clear_temp).
+    game.strength = field_move::is_on(data, state, field_move::STRENGTH) || (!state.rules().no_hms() && state.events.flag_get(field_move::FLAG_SYS_USE_STRENGTH));
     // FH-14: under FireRed original nothing of this is on: the HMs keep the field, and the avatar is as it always was.
     if !state.rules().no_hms() || game.motion.is_some() {
         return;

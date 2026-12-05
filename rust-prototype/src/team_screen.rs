@@ -829,6 +829,21 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
             (Err(why), _) => line(why),
             _ => line(fm::CANT_USE_HERE),
         }
+    } else if k == fm::STRENGTH && !session.state.rules().no_hms() {
+        // SetUpFieldMove_Strength (fldeff_strength.c), FireRed original: in front of a boulder and not surfing the card closes and the boulder's
+        // field-effect script runs (EventScript_FldEffStrength) with this Pokemon's slot; it sets FLAG_SYS_USE_STRENGTH. Else "Can't use that here."
+        let ahead = s.game.position.offset(s.game.facing);
+        match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_PUSHABLE_BOULDER") {
+            Some(boulder) if s.game.surf.is_none() => {
+                field.field_move = Some((boulder.object.local_id, slot));
+                field.field_lent = None;
+                s.game.pending_script = Some(("EventScript_FldEffStrength".into(), String::new()));
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
+            _ => line(fm::CANT_USE_HERE),
+        }
     } else if k == fm::STRENGTH && fm::is_on(&session.data, &session.state, k) {
         // SetUpFieldMove_Strength (fldeff_strength.c): in front of a boulder and not surfing; under Modern it is in use already, so FireRed's
         // words for that. Else "Can't use that here."
