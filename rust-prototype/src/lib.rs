@@ -24,6 +24,7 @@ pub mod shiny;
 pub mod crash_log;
 pub mod size;
 pub mod ai_smart;
+pub mod sleep_look;
 pub mod league;
 pub mod battle;
 pub mod battle_data;

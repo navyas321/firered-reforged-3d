@@ -105,6 +105,8 @@ pub(super) struct Character {
     ride_rate: f32,
     /// How high the rider's origin stands above the player's cell (the mount's raise), metres: 0 when not riding.
     rider_lift: f32,
+    /// A battler whose status, as the director shows it, is sleep: its eyes are shut, it rests (its sleep motion or a slowed idle) and a Z rises over it.
+    pub(super) asleep: bool,
 }
 pub(super) struct Model {
     /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
@@ -1560,7 +1562,7 @@ pub(super) struct Playback {
     /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
-    clips: [AnimationNodeIndex; 13],
+    clips: [AnimationNodeIndex; 15],
     current: usize,
     /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
     named: Vec<(String, AnimationNodeIndex)>,
@@ -1568,7 +1570,11 @@ pub(super) struct Playback {
     /// Where a warped Walk or Run is in its cycle (gait::Warp).
     phase: f32,
 }
-const MOTIONS: [&str; 13] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow"];
+const MOTIONS: [&str; 15] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep", "Drowse"];
+/// A sleeping battler's own motions (Let's Go's kw21_sleepA and kw20_drowseA, where the pack has them); a pack without one has its Idle
+/// in that place and the battler idles slowly instead (`sleep_motion`).
+const SLEEP: usize = 13;
+const DROWSE: usize = 14;
 /// A person's bow (Let's Go's ev9999_bow01, 25 frames), played once for each bow a script's movement makes them take
 /// (MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN); a pack without one stands.
 const BOW: usize = 12;
@@ -1915,7 +1921,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
 
 /// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 13], Vec<(String, AnimationNodeIndex)>)>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 15], Vec<(String, AnimationNodeIndex)>)>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -1967,6 +1973,8 @@ fn attach_clips(
                 named("BattlePose").unwrap_or_else(|| base[0].clone()),
                 named("Talk").unwrap_or_else(|| base[0].clone()),
                 named("Bow").unwrap_or_else(|| base[0].clone()),
+                named("Sleep").unwrap_or_else(|| base[0].clone()),
+                named("Drowse").unwrap_or_else(|| base[0].clone()),
             ];
             // The riding motions (RD-6) follow the twelve, each under its own name.
             let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride")).map(|n| n.to_string()).collect();
@@ -2226,6 +2234,7 @@ pub(super) fn update(
                     continue;
                 }
                 previews[i] = true;
+                root.asleep = firered_native_prototype::sleep_look::asleep(director.player.box_of(i).filter(|_| directed).map_or(battle.battle.mons[i].status, |b| b.status));
                 match &ask {
                     Some(battle_director::Act::Attack { side, class, at_self, move_id }) if *side == i => {
                         // The clip by the move's class (WS-3): physical, special, a status move on itself or at the other
@@ -2499,6 +2508,8 @@ pub(super) fn update(
         }
         // A pack with no talking move has its Idle in that place: it keeps standing.
         let want = if root.motion == TALK && playback.clips[TALK] == playback.clips[0] { 0 } else { root.motion };
+        let resting = root.asleep && want == 0 && matches!(root.role, Role::Battle(_));
+        let want = if resting { sleep_motion(|m| playback.clips[m] != playback.clips[0]) } else { want };
         if want != playback.current {
             // From standing into a walk over about 0.12 s, back to standing over about 0.15 s (BL-3183); the walk starts at
             // a moment a foot has just been planted.
@@ -2508,7 +2519,7 @@ pub(super) fn update(
                 else if field_clips { Duration::from_millis(120) }
                 else { Duration::from_millis(140) };
             let active = transitions.play(&mut player, playback.clips[want], duration);
-            if want < 3 || want == LOSE || want == POSE || want == TALK { active.repeat(); }
+            if want < 3 || want == LOSE || want == POSE || want == TALK || want == SLEEP || want == DROWSE { active.repeat(); }
             if (1..=2).contains(&want) && root.action.is_none() {
                 active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[want]));
                 playback.phase = catalog.0.get(&root.key).and_then(|m| m.warp[want].as_ref().map(|w| w.phase_of(m.plant[want] / w.dur))).unwrap_or(0.);
@@ -2517,7 +2528,8 @@ pub(super) fn update(
             eprintln!("[slice-model] {} {}", root.key, MOTIONS[want]);
         }
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
-        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate } else { 1. };
+        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate }
+            else if resting && playback.current == 0 { firered_native_prototype::sleep_look::SLOW_IDLE } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
         // A clip that slides as it is plays through its curve: the cycle goes round at the rate, the clip is shown where the curve says.
         let warp = catalog.0.get(&root.key).and_then(|m| m.warp.get(playback.current)).and_then(|w| w.as_ref());
@@ -2639,7 +2651,7 @@ pub(super) fn follower_model(
 }
 impl Character {
     fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None }
+        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: false }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -2805,9 +2817,220 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Player) && r.ready)
 }
 
+/// The sleeping battler's resting motion: its own sleep motion where the pack has one, else its drowsing one, else 0 (its idle, played
+/// slowly). `has` says whether a motion's place holds a clip of its own (not the idle standing in).
+fn sleep_motion(has: impl Fn(usize) -> bool) -> usize {
+    [SLEEP, DROWSE].into_iter().find(|&m| has(m)).unwrap_or(0)
+}
+
+/// An eye part of a Pokemon with a closed step (the importer's `eye_closed` in its material's extras, tools/letsgo/eye_steps.py): the
+/// part's own mesh while the eyes are open, and a copy with its picture's cells moved to the closed one while it sleeps.
+#[derive(Component)]
+pub(super) struct EyeStep {
+    by: Vec2,
+    open: Handle<Mesh>,
+    shut: Option<Handle<Mesh>>,
+}
+/// A mesh part looked at once for an `eye_closed`.
+#[derive(Component)]
+pub(super) struct EyeScanned;
+impl EyeStep {
+    fn new(by: Vec2, open: Handle<Mesh>) -> Self {
+        EyeStep { by, open, shut: None }
+    }
+}
+
+/// `eye_closed` of a material's extras text (`{"lg":{... "eye_closed":[du,dv] ...}}`).
+fn eye_closed_of(extras: &str) -> Option<Vec2> {
+    let v: serde_json::Value = serde_json::from_str(extras).ok()?;
+    let a = v["lg"]["eye_closed"].as_array()?;
+    Some(Vec2::new(a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32))
+}
+
+/// The mesh with every picture coordinate moved by `by`.
+fn shifted(mesh: &Mesh, by: Vec2) -> Option<Mesh> {
+    use bevy::mesh::VertexAttributeValues;
+    let mut m = mesh.clone();
+    let Some(VertexAttributeValues::Float32x2(uv)) = m.attribute_mut(Mesh::ATTRIBUTE_UV_0) else { return None };
+    for p in uv.iter_mut() {
+        p[0] += by.x;
+        p[1] += by.y;
+    }
+    Some(m)
+}
+
+/// Opens or closes one eye part: the shut copy of its mesh is made the first time, and the open mesh comes back on waking.
+fn set_eyes(step: &mut EyeStep, mesh: &mut Mesh3d, meshes: &mut Assets<Mesh>, shut: bool) {
+    if shut {
+        if step.shut.is_none() {
+            step.shut = meshes.get(&step.open).and_then(|m| shifted(m, step.by)).map(|m| meshes.add(m));
+        }
+        if let Some(h) = &step.shut {
+            if mesh.0 != *h {
+                mesh.0 = h.clone();
+            }
+        }
+    } else if mesh.0 != step.open {
+        mesh.0 = step.open.clone();
+    }
+}
+
+/// Finds the eye parts of every model once (a part whose material extras name an `eye_closed`).
+pub(super) fn eye_scan(mut c: Commands, parts: Query<(Entity, &bevy::gltf::GltfMaterialExtras, &Mesh3d), (Without<EyeStep>, Without<EyeScanned>)>) {
+    for (e, extras, mesh) in &parts {
+        match extras.value.contains("eye_closed").then(|| eye_closed_of(&extras.value)).flatten() {
+            Some(by) => {
+                c.entity(e).insert(EyeStep::new(by, mesh.0.clone()));
+            }
+            None => {
+                c.entity(e).insert(EyeScanned);
+            }
+        }
+    }
+}
+
+/// A sleeping battler's eyes are shut and open again the moment it wakes.
+pub(super) fn sleep_eyes(roots: Query<(Entity, &Character)>, children: Query<&Children>, mut eyes: Query<(&mut EyeStep, &mut Mesh3d)>, mut meshes: ResMut<Assets<Mesh>>) {
+    for (e, root) in &roots {
+        if !matches!(root.role, Role::Battle(_)) || !root.ready {
+            continue;
+        }
+        for d in children.iter_descendants(e) {
+            if let Ok((mut step, mut mesh)) = eyes.get_mut(d) {
+                set_eyes(&mut step, &mut mesh, &mut meshes, root.asleep);
+            }
+        }
+    }
+}
+
+/// One of the Zs rising over a sleeping battler.
+#[derive(Component)]
+pub(super) struct SleepZ {
+    owner: Entity,
+    n: usize,
+}
+
+/// Let's Go's Z (the picture of its sleep status effect) rising softly over a sleeping battler, a few at once, each fading in and out;
+/// gone the moment it wakes or leaves the stage.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sleep_zzz(
+    mut c: Commands,
+    time: Res<Time>,
+    server: Res<AssetServer>,
+    catalog: Res<Catalog>,
+    roots: Query<(Entity, &Character, &Transform, &Visibility)>,
+    mut zs: Query<(Entity, &SleepZ, &mut Transform, &mut Visibility, &MeshMaterial3d<StandardMaterial>), Without<Character>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut shared: Local<Option<(Handle<Mesh>, Handle<Image>)>>,
+    mut there: Local<Option<bool>>,
+) {
+    use firered_native_prototype::sleep_look as z;
+    if !*there.get_or_insert_with(|| asset_root().join("models/sleep_z.png").is_file()) {
+        return;
+    }
+    let t = time.elapsed_secs();
+    // Who sleeps on the stage now: where its feet are, and how tall it stands.
+    let sleepers: Vec<(Entity, usize, Vec3, f32, bool)> = roots
+        .iter()
+        .filter_map(|(e, r, tf, v)| match r.role {
+            Role::Battle(i) if r.asleep && r.ready => Some((e, i, tf.translation, catalog.0.get(&r.key).map_or(1., |m| m.height) * tf.scale.y.max(0.01), *v != Visibility::Hidden)),
+            _ => None,
+        })
+        .collect();
+    for (e, zn, mut tf, mut vis, material) in &mut zs {
+        let Some(&(_, _, feet, height, shown)) = sleepers.iter().find(|s| s.0 == zn.owner) else {
+            c.entity(e).despawn();
+            continue;
+        };
+        let (rise, alpha, size) = z::z_at(t, zn.n);
+        tf.translation = feet + Vec3::new(0.18 * height, height * (0.85 + 0.6 * rise), 0.) + Vec3::X * (0.05 * height * (rise * 5.).sin());
+        tf.scale = Vec3::new(size * height, size * height, 1.);
+        let visible = if shown && alpha > 0.01 { Visibility::Inherited } else { Visibility::Hidden };
+        if *vis != visible {
+            *vis = visible;
+        }
+        if let Some(m) = materials.get_mut(&material.0) {
+            m.base_color = Color::srgba(0.86, 0.93, 1.0, alpha * 0.9);
+        }
+    }
+    let (mesh, image) = shared.get_or_insert_with(|| (meshes.add(Rectangle::new(1., 1.)), server.load("models/sleep_z.png"))).clone();
+    for &(owner, i, feet, height, _) in &sleepers {
+        if zs.iter().any(|(_, zn, ..)| zn.owner == owner) {
+            continue;
+        }
+        for n in 0..z::ZS {
+            let material = materials.add(StandardMaterial { base_color: Color::srgba(0.86, 0.93, 1.0, 0.), base_color_texture: Some(image.clone()), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() });
+            c.spawn((
+                SleepZ { owner, n },
+                super::billboard::Billboard,
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material),
+                Transform::from_translation(feet + Vec3::Y * height).with_scale(Vec3::splat(0.1)),
+                Visibility::Hidden,
+                RenderLayers::from_layers(&[0, i + 1]),
+            ));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::bow_clip_frame;
+
+    /// A sleeping battler's eye state is closed, and it is open again the moment it wakes: through the system that runs in the game,
+    /// on a model whose eye part carries the importer's closed step. Closed, the eye's picture coordinates sit the step along (the
+    /// eye01 clip's cell of the lowered lid); open, the part's own mesh is back, untouched.
+    #[test]
+    fn a_sleeping_battlers_eyes_close_and_open_again_on_waking() {
+        use super::{sleep_eyes, Character, EyeStep, Role};
+        use bevy::prelude::*;
+        use bevy::mesh::VertexAttributeValues;
+        let uv_of = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(VertexAttributeValues::Float32x2(uv)) => uv.clone(),
+            _ => panic!("no uv"),
+        };
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().add_systems(Update, sleep_eyes);
+        let eye = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[1.0f32, 0.9], [1.25, 0.9], [1.0, 1.0]]);
+        let open = app.world_mut().resource_mut::<Assets<Mesh>>().add(eye);
+        let mut character = Character::new("pikachu", Role::Battle(0));
+        character.ready = true;
+        let part = app.world_mut().spawn((EyeStep::new(Vec2::new(0., -0.5), open.clone()), Mesh3d(open.clone()))).id();
+        let root = app.world_mut().spawn(character).id();
+        app.world_mut().entity_mut(root).add_child(part);
+        let shown = |app: &mut App| app.world().get::<Mesh3d>(part).unwrap().0.clone();
+        let uv = |app: &App, h: &Handle<Mesh>| uv_of(app.world().resource::<Assets<Mesh>>().get(h).unwrap());
+        // Awake: its own mesh.
+        app.update();
+        assert_eq!(shown(&mut app), open);
+        // Asleep: a copy whose cells moved down the sheet by the step; the original's coordinates stay as they were.
+        app.world_mut().get_mut::<Character>(root).unwrap().asleep = true;
+        app.update();
+        let shut = shown(&mut app);
+        assert_ne!(shut, open, "the eyes are shut while it sleeps");
+        let moved = uv(&app, &shut);
+        for (got, want) in moved.iter().zip([[1.0f32, 0.4], [1.25, 0.4], [1.0, 0.5]]) {
+            assert!((got[0] - want[0]).abs() < 1e-5 && (got[1] - want[1]).abs() < 1e-5, "{moved:?}");
+        }
+        assert_eq!(uv(&app, &open), vec![[1.0, 0.9], [1.25, 0.9], [1.0, 1.0]]);
+        // It wakes: the open mesh at once.
+        app.world_mut().get_mut::<Character>(root).unwrap().asleep = false;
+        app.update();
+        assert_eq!(shown(&mut app), open, "the eyes open the moment it wakes");
+        // And sleeps again: the same shut copy.
+        app.world_mut().get_mut::<Character>(root).unwrap().asleep = true;
+        app.update();
+        assert_eq!(shown(&mut app), shut);
+        // The importer's extras text names the step; a motion of its own beats a slowed idle.
+        assert_eq!(super::eye_closed_of(r#"{"lg":{"kind":3,"eye_closed":[0.0,-0.5]}}"#), Some(Vec2::new(0., -0.5)));
+        assert_eq!(super::eye_closed_of(r#"{"lg":{"kind":3}}"#), None);
+        assert_eq!(super::sleep_motion(|m| m == super::SLEEP || m == super::DROWSE), super::SLEEP);
+        assert_eq!(super::sleep_motion(|m| m == super::DROWSE), super::DROWSE);
+        assert_eq!(super::sleep_motion(|_| false), 0);
+    }
 
     /// People are never seen as blocks while their model loads. Through the real pieces: a person whose model file is still being
     /// read draws no block and the arrival fade holds for it (and lifts at its own longest hold); once the asset server says the load
