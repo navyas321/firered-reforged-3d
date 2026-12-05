@@ -31,13 +31,52 @@ pub struct Row {
 /// Gym's, 417 ERIKA, 418 KOGA). Their teams in FireRed's own data (core.json): GIOVANNI 348 ONIX 25, RHYHORN 24, KANGASKHAN 29;
 /// 349 NIDORINO 37, KANGASKHAN 35, RHYHORN 37, NIDOQUEEN 41; 350 RHYHORN 45, DUGTRIO 42, NIDOQUEEN 44, NIDOKING 45, RHYHORN 50;
 /// ERIKA VICTREEBEL 29, TANGELA 24, VILEPLUME 29; KOGA KOFFING 37, MUK 39, KOFFING 37, WEEZING 43.
-pub const TEAMS: [Row; 5] = [
+/// 0.19.0 (stretch 7): 419 BLAINE GROWLITHE 42, PONYTA 40, RAPIDASH 42, ARCANINE 47 (no CHARIZARD: his ARCANINE, the last of the highest
+/// level, is replaced by CHARIZARD with the Y stone, D-289); 420 SABRINA KADABRA 38, MR. MIME 37, VENOMOTH 38, ALAKAZAM 43; 432 to 434 the
+/// rival in Silph Co.: PIDGEOT 37, a Pokemon of 38, 35, 35 (ALAKAZAM in each) and his first partner fully grown at 40 (BLASTOISE, VENUSAUR,
+/// CHARIZARD): MG-13d gives the stone to the highest level of the Mega kinds, so the partner holds it; the Charmander rival's is the X stone
+/// (the Y stone is BLAINE's, D-289).
+/// 0.21.0 (stretch 8, opponents.h 410 to 413 and 438 to 440): the Elite Four and the Champion, from MEGA-evolution.md section 9 and D-292:
+/// 410 LORELEI DEWGONG 52, CLOYSTER 51, SLOWBRO 52, JYNX 54, LAPRAS 54 (her own SLOWBRO holds the stone); 411 BRUNO ONIX 51, HITMONCHAN 53,
+/// HITMONLEE 53, ONIX 54, MACHAMP 56 (no PINSIR: no Pokemon of his shares a type with it, so his MACHAMP, the highest, the last, is replaced,
+/// the owner's "give bruno mega pinsir"); 412 AGATHA GENGAR 54, GOLBAT 54, HAUNTER 53, ARBOK 56, GENGAR 58 (her last GENGAR); 438 to 440 the
+/// Champion PIDGEOT 59, ALAKAZAM 57, RHYDON 59 and three more by his first partner (SQUIRTLE: ARCANINE, EXEGGUTOR, BLASTOISE 63; BULBASAUR:
+/// GYARADOS, ARCANINE, VENUSAUR 63; CHARMANDER: EXEGGUTOR, GYARADOS, CHARIZARD 63): his first partner's last form. LANCE (413) is not in
+/// this table: his form is drawn anew for each battle (`LANCE`, league::lance_draw).
+pub const TEAMS: [Row; 17] = [
     Row { trainer: 348, form: "kangaskhan_mega", needs_key_stone: false },
     Row { trainer: 349, form: "kangaskhan_mega", needs_key_stone: true },
     Row { trainer: 350, form: "kangaskhan_mega", needs_key_stone: true },
     Row { trainer: 417, form: "venusaur_mega", needs_key_stone: true },
     Row { trainer: 418, form: "beedrill_mega", needs_key_stone: true },
+    Row { trainer: 419, form: "charizard_mega_y", needs_key_stone: true },
+    Row { trainer: 420, form: "alakazam_mega", needs_key_stone: true },
+    Row { trainer: 432, form: "blastoise_mega", needs_key_stone: true },
+    Row { trainer: 433, form: "venusaur_mega", needs_key_stone: true },
+    Row { trainer: 434, form: "charizard_mega_x", needs_key_stone: true },
+    Row { trainer: 410, form: "slowbro_mega", needs_key_stone: true },
+    Row { trainer: 411, form: "pinsir_mega", needs_key_stone: true },
+    Row { trainer: 412, form: "gengar_mega", needs_key_stone: true },
+    Row { trainer: 438, form: "blastoise_mega", needs_key_stone: true },
+    Row { trainer: 439, form: "venusaur_mega", needs_key_stone: true },
+    Row { trainer: 440, form: "charizard_mega_x", needs_key_stone: true },
 ];
+
+/// LANCE's three (D-292): AERODACTYL and GYARADOS are on his team, CHARIZARD X joins in place of his closest Pokemon (DRAGONITE). Which of
+/// them he has in a battle is `league::lance_draw`'s.
+pub const LANCE: [Row; 3] = [
+    Row { trainer: 413, form: "aerodactyl_mega", needs_key_stone: true },
+    Row { trainer: 413, form: "gyarados_mega", needs_key_stone: true },
+    Row { trainer: 413, form: "charizard_mega_x", needs_key_stone: true },
+];
+
+/// LANCE's row for a battle (the rule on and the KEY STONE held, as `row_for`): the form numbered `number` (1 to 3, league::lance_draw).
+pub fn lance_row(number: u16, rule_on: bool, player_has_key_stone: bool) -> Option<&'static Row> {
+    if !rule_on || !player_has_key_stone {
+        return None;
+    }
+    LANCE.get(usize::from(number.clamp(1, 3)) - 1)
+}
 
 /// The row for a trainer's battle, or None: the rule's row is on (MODERN), the trainer has a row, and the player holds the KEY STONE
 /// unless the row is the first Mega Evolution of the story.
@@ -108,12 +147,27 @@ mod tests {
     #[test]
     fn a_team_with_no_mega_kind_has_its_closest_pokemon_replaced_and_never_grows() {
         let data = Data::source();
-        let expected: [(u16, usize, bool, &str, u8); 5] = [
+        let expected: [(u16, usize, bool, &str, u8); 17] = [
             (348, 2, false, "KANGASKHAN", 29),
             (349, 1, false, "KANGASKHAN", 35),
             (350, 4, true, "KANGASKHAN", 50),
             (417, 2, true, "VENUSAUR", 29),
             (418, 3, true, "BEEDRILL", 43),
+            // 0.19.0: BLAINE's ARCANINE (47) is the closest of the highest level and is replaced; SABRINA's ALAKAZAM (43) holds its own
+            // stone; the rival's partner (40, slot 4) holds the stone of its kind and the team keeps its other four.
+            (419, 3, true, "CHARIZARD", 47),
+            (420, 3, false, "ALAKAZAM", 43),
+            (432, 4, false, "BLASTOISE", 40),
+            (433, 4, false, "VENUSAUR", 40),
+            (434, 4, false, "CHARIZARD", 40),
+            // 0.21.0: LORELEI's own SLOWBRO; BRUNO's MACHAMP (56, none of his shares a type with PINSIR) is replaced; AGATHA's last GENGAR; the
+            // Champion's first partner, the last of his six, 63.
+            (410, 2, false, "SLOWBRO", 52),
+            (411, 4, true, "PINSIR", 56),
+            (412, 4, false, "GENGAR", 58),
+            (438, 5, false, "BLASTOISE", 63),
+            (439, 5, false, "VENUSAUR", 63),
+            (440, 5, false, "CHARIZARD", 63),
         ];
         for (number, slot, replaced, kind, level) in expected {
             let row = TEAMS.iter().find(|r| r.trainer == number).unwrap();
@@ -133,6 +187,24 @@ mod tests {
                 assert_eq!(made.party[slot].4, own.party[slot].4, "trainer {number}: the Pokemon keeps its moves");
             }
         }
+    }
+
+    /// D-292: LANCE's three forms, each against his team: AERODACTYL (58) and GYARADOS (56) hold their own stone, CHARIZARD X replaces
+    /// DRAGONITE (60: the closest, a Dragon, of the highest level); the team never grows.
+    #[test]
+    fn lances_three_forms_each_leave_his_team_of_five() {
+        let data = Data::source();
+        let own = data.trainer(413).unwrap().clone();
+        assert_eq!(own.party.len(), 5);
+        for (row, slot, replaced, kind, level) in [(&LANCE[0], 3, false, "AERODACTYL", 58), (&LANCE[1], 0, false, "GYARADOS", 56), (&LANCE[2], 4, true, "CHARIZARD", 60)] {
+            let mut made = own.clone();
+            assert_eq!(apply(&data, &mut made, row).unwrap(), (slot, replaced), "{}", row.form);
+            assert_eq!(made.party.len(), 5, "{}: no sixth", row.form);
+            let after = team(&data, &made);
+            assert_eq!((after[slot].0.as_str(), after[slot].1, after[slot].2), (kind, level, true), "{}", row.form);
+        }
+        assert!(lance_row(2, true, false).is_none() && lance_row(2, false, true).is_none(), "no stone, no Mega; FireRed original, none");
+        assert_eq!(lance_row(2, true, true).map(|r| r.form), Some("gyarados_mega"));
     }
 
     /// MG-13a, MG-13b, MG-13f: the Hideout's GIOVANNI Mega Evolves before the player has a KEY STONE, every other row only after; with

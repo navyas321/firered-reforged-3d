@@ -127,6 +127,10 @@ pub(super) struct Field {
     /// none; a script's `waitstate` waits while it is not 0. `town_map_fly` is the party slot of a FLY.
     pub(super) town_map: u8,
     pub(super) town_map_fly: Option<usize>,
+    /// The HALL OF FAME's record screen (hall_of_fame_screen.rs): 1 asked for (`EnterHallOfFame`, or the PC's row), 2 open, 0 none; a script's
+    /// `waitstate` waits while it is not 0. `hof_pc` is set when it was asked for by the PC (the other teams can be turned to).
+    pub(super) hall_of_fame: u8,
+    pub(super) hof_pc: bool,
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
@@ -152,6 +156,9 @@ pub(super) struct Field {
     /// The frames of the ride that have gone (the shake's count), and the floor the current-floor window names while it is up.
     pub(super) elevator_elapsed: u32,
     pub(super) lift_floor: Option<&'static str>,
+    /// The Pokemon League room's lighting (DoPokemonLeagueLightingEffect, league.rs): the palette it shows, ticked a game frame at a time.
+    /// None outside the League rooms. The renderer reads `step` for the room's tint.
+    pub(super) league_light: Option<firered_native_prototype::league::Lighting>,
     /// The coins box is up (showcoinsbox until hidecoinsbox): field_hud.rs draws it with the money box.
     pub(super) coins_box: bool,
     /// The berry powder vendor's POWDER window is up (field_hud.rs draws it with what the player holds).
@@ -325,6 +332,7 @@ impl Field {
             elevator_frames: 0,
             elevator_elapsed: 0,
             lift_floor: None,
+            league_light: None,
             coins_box: false,
             powder_box: false,
             slots: None,
@@ -338,6 +346,8 @@ impl Field {
             dig: None,
             town_map: 0,
             town_map_fly: None,
+            hall_of_fame: 0,
+            hof_pc: false,
             flash_use: false,
             surf_use: None,
             flash_open: None,
@@ -549,9 +559,13 @@ impl Field {
             // Vermilion Gym's beams are on at every entry until the script's flags say otherwise.
             if let Some(pristine) = self.fixture.as_ref().and_then(|w| w.maps.iter().find(|m| m.id == map)) {
                 if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == map) {
-                    if m.cells != pristine.cells || m.tiles != pristine.tiles {
+                    // (A second layout, setmaplayoutindex, changes the behaviours and the terrains too: the stopped currents of B3F and B4F.)
+                    if m.cells != pristine.cells || m.tiles != pristine.tiles || m.behaviors != pristine.behaviors || m.terrains != pristine.terrains {
                         m.cells.clone_from(&pristine.cells);
                         m.tiles.clone_from(&pristine.tiles);
+                        m.behaviors.clone_from(&pristine.behaviors);
+                        m.terrains.clone_from(&pristine.terrains);
+                        m.encounter_types.clone_from(&pristine.encounter_types);
                     }
                 }
             }
@@ -568,6 +582,15 @@ impl Field {
             self.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
             self.blocked.clear();
             self.coord_cell = None;
+            // FieldCB_FallWarpExit (field_effect.c 1283): a player who fell through a hole onto water in the Seafoam Islands' B3F or B4F is on
+            // the current: VAR_TEMP_1 is 1, which the two maps' OnFrame tables answer (the current carries him on unless both of its boulders
+            // are in place). The map load above cleared the temporary variables, so it is set after it.
+            if std::mem::take(&mut simulation.game.fell)
+                && matches!(map.as_str(), "seafoam_islands_b3f" | "seafoam_islands_b4f")
+                && firered_native_prototype::surfable_behavior(simulation.world.map(&map).behavior(simulation.game.position))
+            {
+                session.state.events.var_set(0x4001, 1)?;
+            }
             // FireRed gives the player no step before the map's entry scripts and its OnFrame scenes have run: a way
             // through ends with the player held (not a step while the screen is dark), so a scripted walk starts
             // where the player came in and ends on FireRed's cell.
@@ -915,6 +938,8 @@ pub(super) const PRACTICE_NO_TEAM: &str = "There is no POKéMON on your team tha
 fn rule_ground(simulation: &Simulation) -> u8 {
     simulation.world.map(&simulation.game.map).battle_ground(simulation.game.position)
 }
+/// TRAINER_ELITE_FOUR_LANCE (opponents.h 413).
+const LANCE_TRAINER: u16 = 413;
 fn start_trainer_battle(
     field: &mut Field,
     battle: &mut super::battle_screen::Screen,
@@ -924,7 +949,21 @@ fn start_trainer_battle(
     battle.follow_rules(session.state.rules().split);
     // 0.17.0: a trainer of mega_teams' table holds its stone under MODERN, once the player has the KEY STONE (the Hideout's GIOVANNI before).
     let key_stone = session.state.bag.has(&session.data, firered_native_prototype::mega::KEY_STONE_ITEM, 1);
-    let mega = firered_native_prototype::mega_teams::row_for(trainer, session.state.rules().mega_evolution() && battle.modern, key_stone);
+    let rule_on = session.state.rules().mega_evolution() && battle.modern;
+    // 0.21.0: LANCE (413) draws one of his three forms anew for each battle, never the one of his last (D-292, league::lance_draw), from the
+    // save's own random numbers.
+    let mega = if trainer == LANCE_TRAINER {
+        if rule_on && key_stone {
+            let last = session.state.events.var_get(firered_native_prototype::league::VAR_LANCE_LAST_MEGA)?;
+            let number = firered_native_prototype::league::lance_draw(session.state.rng.next32(), last);
+            session.state.events.var_set(firered_native_prototype::league::VAR_LANCE_LAST_MEGA, number)?;
+            firered_native_prototype::mega_teams::lance_row(number, rule_on, key_stone)
+        } else {
+            None
+        }
+    } else {
+        firered_native_prototype::mega_teams::row_for(trainer, rule_on, key_stone)
+    };
     let (t, mut foes) = trainer_foes_with(&battle.data, &session.data, trainer, mega)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
     // battle_main.c 712-713: a LEADER, ELITE FOUR or CHAMPION battle gives each Pokemon FRIENDSHIP_EVENT_LEAGUE_BATTLE as it begins.
@@ -1654,6 +1693,7 @@ const FLAG_SYS_SPECIAL_WILD_BATTLE: u16 = 0x807;
 /// tile, and the map's entry scripts that follow as with any warp.
 fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
     let target_map = field.actor_data.map_id(number)?.to_string();
+    field.league_light = None;
     // The one move function (BL-2935): tile, facing, height and free movement together.
     simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
     simulation.went_through = true;
@@ -2314,16 +2354,17 @@ pub(super) const STORY_ENDS: [StoryEnd; 5] = [
     // Road and the south). Route 12's SNORLAX at (14, 70) blocks the road south to Route 13 (Route 12's `down` connection); Route
     // 16's at (31, 13) blocks the road west of Celadon City to Route 17 (Route 16's `down` connection, the Cycling Road). Once
     // the FLUTE has woken a SNORLAX the way is open, so arriving on Route 13 or on Route 17 says the line once (a flag each).
-    // Saffron City's four gates are not here: they refuse in their own words (SAFFRON_GATE_CLOSED) until Saffron is built.
+    // Saffron City's four gates open to the TEA (0.19.0: SAFFRON_BUILT).
     StoryEnd { badge: 4, place: "route13", said: "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13", line: STORY_END_LINE, built: true },
     StoryEnd { badge: 4, place: "route17", said: "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17", line: STORY_END_LINE, built: true },
 ];
 
-/// Saffron City is not built: its four gates (Route 5's south gate, Route 6's north, Route 7's east, Route 8's west) keep the guard's
-/// own refusal ("I'm on guard duty. Gee, I'm thirsty, though! Oh, wait there, the road's closed.") whatever the player holds, and
-/// do not take the TEA. Each row: FireRed's three trigger scripts of the gate (the cells in front of the guard) and the own script
-/// that says the refusal as FireRed's `GuardTrigger` does without the TEA. Set to true when Saffron City is in the game.
-pub(super) const SAFFRON_BUILT: bool = false;
+/// Saffron City is built (0.19.0, story stretch 6): its four gates (Route 5's south gate, Route 6's north, Route 7's east, Route 8's
+/// west) run FireRed's own scripts: the guard refuses without the TEA ("Oh, wait there, the road's closed.") and, with it, takes it
+/// and opens all four (VAR_MAP_SCENE_ROUTE5_ROUTE6_ROUTE7_ROUTE8_GATES 1). While it is false (a build without the city) each gate gives
+/// the own refusal whatever the player holds. Each row: FireRed's three trigger scripts of the gate (the cells in front of the guard)
+/// and the own script that says the refusal as FireRed's `GuardTrigger` does without the TEA.
+pub(super) const SAFFRON_BUILT: bool = true;
 pub(super) const SAFFRON_GATES: [([&str; 3], &str); 4] = [
     (["Route5_SouthEntrance_EventScript_GuardTriggerLeft", "Route5_SouthEntrance_EventScript_GuardTriggerMid", "Route5_SouthEntrance_EventScript_GuardTriggerRight"], "OwnScene_Route5Gate_Closed"),
     (["Route6_NorthEntrance_EventScript_GuardTriggerLeft", "Route6_NorthEntrance_EventScript_GuardTriggerMid", "Route6_NorthEntrance_EventScript_GuardTriggerRight"], "OwnScene_Route6Gate_Closed"),
@@ -2804,6 +2845,14 @@ pub(super) fn update(
                 lift_bell = true;
             }
             field.elevator_elapsed = if field.elevator_frames > 1 { field.elevator_elapsed + 1 } else { 0 };
+            // Task_RunPokemonLeagueLightingEffect: FLAG_TEMP_2 (walked in), FLAG_TEMP_5 (a speech or battle holds the room), FLAG_TEMP_4 (the door is open).
+            if let Some(light) = field.league_light.as_mut() {
+                let flag = |n: u16| session.state.events.flag_get(n);
+                light.tick(flag(0x2), flag(0x5));
+                if flag(0x4) {
+                    light.end();
+                }
+            }
             field.elevator_frames = field.elevator_frames.saturating_sub(1);
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
@@ -3376,7 +3425,7 @@ pub(super) fn update(
                 }
                 // A field move's scene: the script (`waitstate`, `waitfieldeffect`) goes on when the effect is released.
                 Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
-                    if field.town_map != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                    if field.town_map != 0 || field.hall_of_fame != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                         return Ok(());
                     }
                 }
@@ -3763,6 +3812,16 @@ pub(super) fn update(
                             simulation.dirty = true;
                         }
                     }
+                    // setmaplayoutindex: the Seafoam Islands' B3F and B4F take the layout their stopped current leaves (their OnTransition
+                    // runs at every entry, as FireRed's does, after the map was made from its first layout).
+                    Host::SetMapLayout(layout) => {
+                        let here = simulation.game.map.clone();
+                        if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
+                            if m.set_layout(layout) {
+                                simulation.dirty = true;
+                            }
+                        }
+                    }
                     // The clerk's shop (S-6, BL-2964 E3, E-3, E-4): a Story game opens FireRed's shop on the list the command
                     // names, whichever mart it is, and the script goes on when the shop closes. Free play keeps the clerk's
                     // free top-up (Service::Balls) as it was, said and waited for as the shop would be.
@@ -3784,7 +3843,7 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WaitState => {
-                        if field.town_map != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                        if field.town_map != 0 || field.hall_of_fame != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                             field.waiting = Some(Host::WaitState);
                             return Ok(());
                         }
@@ -3899,11 +3958,17 @@ pub(super) fn update(
                             item_pc_show(&mut field, &mut simulation, &session);
                             return Ok(());
                         }
-                        // The HALL OF FAME (only after the game is cleared, which the game has no end for yet): one honest line, then its
-                        // own exit's answer, 4 (LOG OFF). tools/test_script_coverage.py lists it in STUBS while it stands in.
+                        // The PC's HALL OF FAME row (only after the game is cleared): the teams recorded, newest first (hall_of_fame_screen.rs), then its
+                        // own exit's answer, 4 (LOG OFF); with none recorded one line stands in. tools/test_script_coverage.py lists the stand-in.
                         "HallOfFamePCBeginFade" => {
                             session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 4)?;
-                            stand_in(&mut field, &mut simulation, "The HALL OF FAME is not in the game yet.");
+                            if session.state.hall_of_fame.is_empty() {
+                                stand_in(&mut field, &mut simulation, "No team is recorded in the HALL OF FAME yet.");
+                            } else {
+                                // The record screen (hall_of_fame_screen.rs); the script's waitstate holds until it is closed.
+                                field.hall_of_fame = 1;
+                                field.hof_pc = true;
+                            }
                             return Ok(());
                         }
                         // FireRed's DoSSAnneDepartureCutscene (ss_anne.c): the horn at once, then the ship slides out on the task's frames
@@ -4189,6 +4254,14 @@ pub(super) fn update(
                                 vm.strings = strings;
                             }
                         }
+                        // The Pokemon Trainer Fan Club's four specials (trainer_fan_club.c), in the one place the test runs too.
+                        "Script_IsFanClubMemberFanOfPlayer" | "Script_GetNumFansOfPlayerInTrainerFanClub" | "Script_TryLoseFansFromPlayTime" | "Script_BufferFanClubTrainerName" => {
+                            let mut strings = field.vm.as_ref().map(|vm| vm.strings.clone()).unwrap_or_default();
+                            firered_native_prototype::fan_club::special(&name, destination, &mut strings, &mut session.state).unwrap_or(Ok(()))?;
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings = strings;
+                            }
+                        }
                         // StartOldManTutorialBattle (battle_setup.c 301): the old man's lesson, a battle the script waits for.
                         "StartOldManTutorialBattle" => {
                             // A lesson that cannot be set up is skipped and the script goes on: it always ends.
@@ -4212,6 +4285,43 @@ pub(super) fn update(
                             };
                             begin_wild_battle_as("MAROWAK", level, slot, ghost, made, &mut field, &mut simulation, &mut session, &mut battle)?;
                             return Ok(());
+                        }
+                        // StartLegendaryBattle (battle_setup.c 349-378): the Pokemon `setwildbattle` made (ARTICUNO, ZAPDOS and MOLTRES at level 50;
+                        // the script has set FLAG_SYS_SPECIAL_WILD_BATTLE, so the map's OnResume removes it when it is caught) is fought with the first
+                        // able Pokemon of the team, the script's `waitstate` holds until the battle is over, and its outcome is kept for
+                        // `GetBattleOutcome`. The battle is BATTLE_TYPE_LEGENDARY: the blur transition (battle_blur.rs) and MUS_VS_LEGEND.
+                        "StartLegendaryBattle" => {
+                            let (species, level, item) = field.vm.as_ref().and_then(|vm| vm.wild).ok_or("StartLegendaryBattle with no setwildbattle before it")?;
+                            let slot = session.state.party.iter().position(|p| p.hp > 0).ok_or("No able Pokemon for the battle")?;
+                            let name = session.data.species_label(species);
+                            let mut made = {
+                                let Session { data, state, .. } = &mut *session;
+                                firered_native_prototype::core::Pokemon::create(data, &mut state.rng, species, level, 32, None, firered_native_prototype::core::OtId::Player, state.trainer_id)?
+                            };
+                            if item != 0 {
+                                made.held_item = item;
+                            }
+                            begin_wild_battle_as(&name, level, slot, Ghost::None, Some(made), &mut field, &mut simulation, &mut session, &mut battle)?;
+                            // BATTLE_TYPE_LEGENDARY with B_TRANSITION_BLUR and MUS_VS_LEGEND (battle_blur.rs, music.rs LEGEND_SONG).
+                            battle.battle.legendary = true;
+                            return Ok(());
+                        }
+                        // ForcePlayerToStartSurfing (field_specials.c 1513): the avatar is SURFING (SetPlayerAvatarTransitionFlags) with FH-17's
+                        // Pokemon under him; the Seafoam Islands' B4F does it for a player who came down the current from B3F.
+                        "ForcePlayerToStartSurfing" => {
+                            if simulation.game.surf.is_none() {
+                                let who = firered_native_prototype::field_move::pick(&session.data, &session.state, firered_native_prototype::field_move::SURF, None, &|_| true);
+                                simulation.game.surf = who.and_then(|who| firered_native_prototype::surf::Surfer::of(who, &session.state.party));
+                                simulation.game.mount = None;
+                            }
+                        }
+                        // SeafoamIslandsB4F_CurrentDumpsPlayerOnLand (field_player_avatar.c 1603): CreateStopSurfingTask(DIR_NORTH): the jump north
+                        // onto the land at the end of the current. Where the land is not north of him he is simply on foot (no Pokemon under him).
+                        "SeafoamIslandsB4F_CurrentDumpsPlayerOnLand" => {
+                            let sim = &mut *simulation;
+                            if !sim.game.stop_surfing(&sim.world, firered_native_prototype::NORTH) {
+                                sim.game.surf = None;
+                            }
                         }
                         // ShowTownMap (field_specials.c 182-186): the wall map's screen; the script's `waitstate` holds until it is closed.
                         "ShowTownMap" => {
@@ -4366,6 +4476,77 @@ pub(super) fn update(
                         }
                         // The trainer's walk to the player (trainer_see.c): the one talked to stands beside him already,
                         // and one who saw him has walked up (field_screen's sighting).
+                        // GetStarterSpecies (field_specials.c 1525): the species of the player's own starter (VAR_STARTER_MON), which the
+                        // Champion's scene has OAK say.
+                        "GetStarterSpecies" => {
+                            let var = session.state.events.var_get(firered_native_prototype::starter::VAR_STARTER_MON)?;
+                            let species = session.data.id(&format!("SPECIES_{}", firered_native_prototype::league::starter_species_name(var)))?;
+                            session.state.events.var_set(destination.unwrap_or(0x800d), species)?;
+                        }
+                        // DoPokemonLeagueLightingEffect (field_specials.c 2133): the room's lighting begins (league.rs); with FLAG_TEMP_3 set (the room's
+                        // battle is being fought) it only waits for the door. The Champion's room has its own, shorter ring.
+                        "DoPokemonLeagueLightingEffect" => {
+                            let champion = simulation.game.map == "league_champion";
+                            field.league_light = Some(if session.state.events.flag_get(0x3) {
+                                firered_native_prototype::league::Lighting::cancel_task(champion)
+                            } else {
+                                firered_native_prototype::league::Lighting::new(champion)
+                            });
+                        }
+                        // Script_UpdateTrainerFanClubGameClear (trainer_fan_club.c 54-70): the first time the game is cleared the Club has its first
+                        // fans (fan_club.rs), the four members' hiding flags clear and the Club's scene is 1.
+                        "Script_UpdateTrainerFanClubGameClear" => {
+                            if firered_native_prototype::fan_club::first_fans(&mut session.state)? {
+                                for flag in ["FLAG_HIDE_SAFFRON_FAN_CLUB_BLACK_BELT", "FLAG_HIDE_SAFFRON_FAN_CLUB_ROCKER", "FLAG_HIDE_SAFFRON_FAN_CLUB_WOMAN", "FLAG_HIDE_SAFFRON_FAN_CLUB_BEAUTY"] {
+                                    let id = session.data.id(flag)?;
+                                    session.state.events.flag_clear(id);
+                                }
+                                let scene = session.data.id("VAR_MAP_SCENE_SAFFRON_CITY_POKEMON_TRAINER_FAN_CLUB")?;
+                                session.state.events.var_set(scene, 1)?;
+                            }
+                        }
+                        // Script_TryGainNewFanFromCounter (trainer_fan_club.c 77-92, 344): once the Club is open (its scene is 2) the counter VAR_0x8004
+                        // names counts toward a new fan (fan_club.rs).
+                        "Script_TryGainNewFanFromCounter" => {
+                            let scene = session.data.id("VAR_MAP_SCENE_SAFFRON_CITY_POKEMON_TRAINER_FAN_CLUB")?;
+                            if session.state.events.var_get(scene)? == 2 {
+                                firered_native_prototype::fan_club::try_gain_new_fan(&mut session.state)?;
+                            }
+                        }
+                        // EnterHallOfFame (hall_of_fame.c): the game is cleared (FLAG_SYS_GAME_CLEAR), the team's six are shown in the HALL OF FAME, one
+                        // page each, and then SetWarpsToRollCredits: the Plateau's scene is 1 and the player is warped to its door (the own script
+                        // OwnScene_HallOfFame_Warp), where the credits' scene runs. The record in the PC and the screen's own picture are not in the game.
+                        "EnterHallOfFame" => {
+                            session.state.events.flag_set(0x82c);
+                            session.state.events.var_set(0x4085, 1)?;
+                            session.state.enter_hall_of_fame();
+                            field.hall_of_fame = 1;
+                            field.hof_pc = false;
+                            field.waiting = Some(Host::WaitState);
+                            if let Field { vm: Some(vm), data, .. } = &mut *field {
+                                vm.call_label(data, "OwnScene_HallOfFame_Warp")?;
+                            }
+                            return Ok(());
+                        }
+                        // DoCredits (credits.c): the roll is the game's own words (not FireRed's staff list), one page each; the end is FireRed's
+                        // soft reset, which here is the player's own door in Pallet Town (the HEAL_LOCATION_PALLET_TOWN of the Hall of Fame's setrespawn).
+                        "DoCredits" => {
+                            let player = session.state.player_name().to_string();
+                            let pages = vec![
+                                "THE END".to_string(),
+                                format!("{player} is the POKéMON LEAGUE CHAMPION!"),
+                                "POKéMON FIRERED REFORGED 3D, a fan-made game with FireRed's own world, people and rules.".to_string(),
+                                "The world is read from the pret/pokefirered decompilation.".to_string(),
+                                format!("Thank you for playing, {player}!"),
+                            ];
+                            simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            field.message_ack = false;
+                            field.waiting = Some(Host::WaitButton);
+                            if let Field { vm: Some(vm), data, .. } = &mut *field {
+                                vm.call_label(data, "OwnScene_Credits_End")?;
+                            }
+                            return Ok(());
+                        }
                         "NullFieldSpecial"
                         | "SetUpTrainerMovement"
                         | "ShowTrainerIntroSpeech"
@@ -5584,8 +5765,8 @@ mod trainer_battle_tests {
         assert!(story_end_in(&all, "route13", st).is_none(), "once");
     }
 
-    /// R-11, the Saffron gates: while Saffron City is not built, a trigger of each of the four gates gives the guard's own refusal and
-    /// any other script is left as it is (the table names FireRed's scripts, and the own script each gives).
+    /// R-11, the Saffron gates: a build without Saffron City gives a trigger of each of the four gates the guard's own refusal and
+    /// any other script is left as it is (the table names FireRed's scripts, and the own script each gives); this build has the city.
     #[test]
     fn a_saffron_gate_gives_its_refusal_until_saffron_is_built() {
         let scripts = firered_native_prototype::field::Data::source();
@@ -5598,7 +5779,7 @@ mod trainer_battle_tests {
             }
         }
         assert_eq!(saffron_gate_in("Route5_SouthEntrance_EventScript_Guard".to_string(), false), "Route5_SouthEntrance_EventScript_Guard", "the guard's talk is FireRed's");
-        assert!(!SAFFRON_BUILT);
+        assert!(SAFFRON_BUILT, "0.19.0 built Saffron City: the gates run FireRed's own scripts");
     }
 
     /// R-2 D-2 (C-1 to C-6): the Twins of Route 8 are double trainers (trainerbattle mode 4). With one usable Pokemon,
@@ -7396,6 +7577,7 @@ mod no_save_tests {
         .init_resource::<super::super::trainer_card::TrainerCard>()
         .init_resource::<super::super::fame_screen::FameScreen>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
+        .init_resource::<super::super::hall_of_fame_screen::HallOfFameScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
@@ -8072,6 +8254,7 @@ mod pc_back_out_tests {
         .init_resource::<super::super::trainer_card::TrainerCard>()
         .init_resource::<super::super::fame_screen::FameScreen>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
+        .init_resource::<super::super::hall_of_fame_screen::HallOfFameScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::report::ReportScreen>()

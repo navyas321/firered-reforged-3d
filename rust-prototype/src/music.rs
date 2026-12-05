@@ -105,7 +105,7 @@ impl SoundGate {
 /// The songs today's maps play, by their number in FireRed's song table, and the file each is rendered to
 /// (U1, MUSIC-U0-what-the-file-holds.md): always by number, never by FireRed's name for a song. Pallet Town's
 /// and Route 1's keep the names Setup has always used.
-pub(super) const MAP_SONGS: [(u16, &str); 33] = [
+pub(super) const MAP_SONGS: [(u16, &str); 34] = [
     (300, "pallet"), (291, "route1"), (264, "song-264"), (273, "song-273"), (274, "song-274"), (275, "song-275"),
     (280, "song-280"), (287, "song-287"), (288, "song-288"), (289, "song-289"), (292, "song-292"), (293, "song-293"),
     (294, "song-294"), (301, "song-301"), (303, "song-303"), (304, "song-304"), (306, "song-306"), (308, "song-308"),
@@ -113,11 +113,13 @@ pub(super) const MAP_SONGS: [(u16, &str); 33] = [
     // The songs the scripts of the walked maps ask for by number (playbgm, fadenewbgm, savebgm; recipe 7): MUS_FOLLOW_ME,
     // MUS_JIGGLYPUFF, MUS_ENCOUNTER_ROCKET, MUS_OAK, MUS_SURF, MUS_ENCOUNTER_RIVAL, MUS_RIVAL_EXIT, MUS_ENCOUNTER_GYM_LEADER.
     (272, "song-272"), (276, "song-276"), (283, "song-283"), (302, "song-302"), (305, "song-305"), (315, "song-315"),
-    (316, "song-316"), (342, "song-342"),
+    (316, "song-316"), (342, "song-342"), (341, "song-341"),
     // 0.19.0 (recipe 10): MUS_CINNABAR and MUS_SILPH, the songs of Cinnabar Island with its Lab and of Silph Co.
     (279, "song-279"), (307, "song-307"),
     // 0.21.0 (recipe 11): MUS_VICTORY_ROAD (Route 23, the Indigo Plateau, Lance's and the Champion's rooms) and MUS_SLOW_PALLET (the Hall of Fame).
     (295, "song-295"), (345, "song-345"),
+    // MUS_CREDITS: the credits' scene at the Indigo Plateau's door.
+    (290, "song-290"),
 ];
 
 /// A map's song's file name, or Pallet Town's for a song this game does not render.
@@ -157,6 +159,10 @@ pub(super) const NO_SONG: &str = "";
 /// MUS_CYCLING (282, songs.h), by the name the music files carry (`song-<number>`).
 pub(super) const BIKE_SONG: &str = "song-282";
 
+/// MUS_VS_LEGEND (341): the song of a legendary battle (battle_setup.c StartLegendaryBattle: ARTICUNO, ZAPDOS, MOLTRES, HO-OH, LUGIA). Setup's music group
+/// renders it as `song-341`; an install without it keeps the wild battle's own song.
+pub(super) const LEGEND_SONG: &str = "song-341";
+
 /// The song while riding (bike.c GetOnOffBike: the bike song replaces the map's where Overworld_MusicCanOverrideMapMusic allows):
 /// the bike's song, or silence when Setup has not made it (the music group does not render it yet); None when not riding or the
 /// map keeps its own.
@@ -195,6 +201,7 @@ pub(super) fn theme(song: u16, battle_active: bool, battle: &firered_native_prot
         return match (ball_in_play, songs_stopped) {
             (false, _) => "caught",
             (true, true) => NO_SONG,
+            (true, false) if battle.is_wild && battle.legendary => LEGEND_SONG,
             (true, false) if battle.is_wild => "battle_wild",
             (true, false) => "battle_trainer",
         };
@@ -204,6 +211,7 @@ pub(super) fn theme(song: u16, battle_active: bool, battle: &firered_native_prot
         // battle's state: the engine knows the win while the screen still shows the last turn.
         let won = battle.winner == Some(0) && win_reached && !ball_in_play;
         return match (battle.is_wild, won) {
+            (true, false) if battle.legendary => LEGEND_SONG,
             (true, false) => "battle_wild",
             (true, true) => "victory_wild",
             (false, false) => "battle_trainer",
@@ -238,6 +246,10 @@ pub(super) fn update(
     // moved and the update could not add it): the wild victory theme, as before.
     if theme == "caught" && !music.base.join("music").join("caught.wav").exists() {
         theme = "victory_wild";
+    }
+    // An install whose music group has not rendered the legendary battle's song yet: the wild battle's own.
+    if theme == LEGEND_SONG && !music.base.join("music").join(format!("{LEGEND_SONG}.wav")).exists() {
+        theme = "battle_wild";
     }
     // An import from before every map had its song (FireRed music recipe 2) has Pallet Town's and Route 1's
     // only: Route 1's song on Route 1, Pallet Town's everywhere else, as before.
@@ -508,6 +520,13 @@ mod tests {
         assert_eq!(theme(9999, false, &b, false, true, false), "pallet", "a song this game does not render");
         b.is_wild = true;
         assert_eq!(theme(291, true, &b, false, true, false), "battle_wild");
+        // StartLegendaryBattle: MUS_VS_LEGEND until the win (the wild victory theme after it, as FireRed's).
+        b.legendary = true;
+        assert_eq!(theme(291, true, &b, false, true, false), LEGEND_SONG);
+        b.winner = Some(0);
+        assert_eq!(theme(291, true, &b, false, true, false), "victory_wild");
+        b.winner = None;
+        b.legendary = false;
         // BL-3203, a catch as FireRed plays it: the battle's song while the ball flies and rocks; silence from the
         // click's fanfare on; the catch's own song once the ball is done, never the wild victory theme.
         b.caught = true;

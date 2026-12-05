@@ -62,10 +62,15 @@ mod files;
 mod imports;
 mod launcher;
 mod launcher_smoke;
+mod battle_blur;
 mod story_smoke;
+mod story_smoke_boulders;
 mod story_smoke_cascade;
 mod story_smoke_flute;
+mod story_smoke_marsh;
 mod story_smoke_thunder;
+mod story_smoke_league;
+mod story_smoke_volcano;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -118,6 +123,8 @@ mod pokedex_screen;
 mod pokemon_screen;
 mod team_screen;
 mod level_up_panel;
+mod hall_of_fame_screen;
+mod league_light;
 mod town_map_screen;
 mod trainer_card;
 mod fame_screen;
@@ -1305,6 +1312,9 @@ fn main() {
         .init_resource::<trainer_card::TrainerCard>()
         .init_resource::<fame_screen::FameScreen>()
         .init_resource::<town_map_screen::TownMapScreen>()
+        .init_resource::<hall_of_fame_screen::HallOfFameScreen>()
+        .add_systems(Update, hall_of_fame_screen::draw)
+        .add_systems(Update, league_light::apply)
         .init_resource::<pokedex_screen::PokedexScreen>()
         .init_resource::<option_screen::OptionScreen>()
         .init_resource::<field_hud::FieldHud>()
@@ -1322,6 +1332,7 @@ fn main() {
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
         .add_systems(Update, battle_stage::track_safe_bottom)
         .add_systems(Update, fade::update.after(advance))
+        .add_systems(Update, battle_blur::update)
         .add_systems(Update, script_music::draw.after(field_screen::update))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
@@ -1455,6 +1466,8 @@ fn main() {
         .init_resource::<menu_repeat::MenuRepeat>()
         .init_resource::<dex_model::DexModel>()
         .init_resource::<fade::Fade>()
+        .init_resource::<battle_blur::Blur>()
+
         .init_resource::<after_catch::DexPage>()
         .init_resource::<script_music::ScriptMusic>()
         .init_resource::<models::KindGraphs>()
@@ -1484,7 +1497,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), slot_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
@@ -1527,7 +1540,7 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
-    (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>),
+    (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
     (mut title_screen, mut welcome, fame): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
@@ -1606,7 +1619,7 @@ fn input(
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() {
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;

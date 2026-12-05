@@ -1,0 +1,175 @@
+//! The HALL OF FAME's record screen (0.21.0, hall_of_fame.c): the team that has just entered it, and, from the PC's HALL OF FAME row
+//! (`special HallOfFamePCBeginFade`), every team that ever did, the newest first. Each Pokemon is drawn as its 3D model (the card portraits'
+//! pictures, portraits.rs: a kind that is on the team now is drawn by its model, another by FireRed's own battle picture, else its letter) with
+//! its name and level, the time played under them. The records are the game's own (core.rs `State::hall_of_fame`).
+//!
+//! The script's `waitstate` waits while the screen is up. A or B closes it; from the PC, left and right turn to the older and the newer team.
+use super::persistence;
+use super::ui_icons::{Icon, Icons};
+use super::ui_parts::{self as parts, Kit, Portrait};
+use super::ui_tokens::{self as t, Accent, Fonts};
+use super::{field_screen, models, portraits};
+use bevy::input::gamepad::GamepadButton as Gb;
+use bevy::prelude::*;
+
+/// A model's picture, in pixels (a team of six side by side fits a 1280 wide window).
+const PICTURE: f32 = 190.;
+
+#[derive(Resource, Default)]
+pub(super) struct HallOfFameScreen {
+    pub open: bool,
+    pub just_closed: bool,
+    /// The record shown (an index into `State::hall_of_fame`; the newest is the last).
+    pub index: usize,
+    /// Opened from the PC: the other records can be turned to.
+    pub pc: bool,
+    root: Option<Entity>,
+    drawn: Option<String>,
+}
+
+impl HallOfFameScreen {
+    pub fn blocks_field(&self) -> bool {
+        self.open || self.just_closed
+    }
+}
+
+fn close(screen: &mut HallOfFameScreen, field: &mut field_screen::Field, hand: &mut super::hand_back::HandBack) {
+    screen.open = false;
+    screen.just_closed = true;
+    field.hall_of_fame = 0;
+    hand.by_key();
+}
+
+/// Opens when the field asks (`EnterHallOfFame`, or the PC's row), turns between the records, and answers A and B.
+pub(super) fn controls(
+    mut screen: ResMut<HallOfFameScreen>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut hand: ResMut<super::hand_back::HandBack>,
+    session: Res<persistence::Session>,
+    mut field: ResMut<field_screen::Field>,
+) {
+    screen.just_closed = false;
+    if !screen.open {
+        if field.hall_of_fame == 1 {
+            let records = session.state.hall_of_fame.len();
+            if records == 0 {
+                // Nothing recorded: the script goes on.
+                field.hall_of_fame = 0;
+                return;
+            }
+            screen.open = true;
+            screen.pc = field.hof_pc;
+            screen.index = records - 1;
+            field.hall_of_fame = 2;
+        }
+        return;
+    }
+    if hand.keys_used() {
+        return;
+    }
+    let pressed = |codes: &[KeyCode]| codes.iter().any(|k| keys.just_pressed(*k));
+    let records = session.state.hall_of_fame.len();
+    if screen.pc && pressed(&[KeyCode::ArrowLeft, KeyCode::KeyA]) && screen.index > 0 {
+        screen.index -= 1;
+        hand.by_key();
+        return;
+    }
+    if screen.pc && pressed(&[KeyCode::ArrowRight, KeyCode::KeyD]) && screen.index + 1 < records {
+        screen.index += 1;
+        hand.by_key();
+        return;
+    }
+    if pressed(&[KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape, KeyCode::Space, KeyCode::Enter]) {
+        close(&mut screen, &mut field, &mut hand);
+    }
+}
+
+/// "3:07" for seconds played (hours and minutes, as the Trainer Card has them).
+pub(super) fn played(seconds: u64) -> String {
+    format!("{}:{:02}", seconds / 3600, seconds / 60 % 60)
+}
+
+/// Draws the record while the screen is open.
+pub(super) fn draw(
+    mut c: Commands,
+    mut screen: ResMut<HallOfFameScreen>,
+    session: Res<persistence::Session>,
+    fonts: Option<Res<Fonts>>,
+    icons: Option<Res<Icons>>,
+    pad: Res<super::gamepad::Pad>,
+    server: Res<AssetServer>,
+    portraits: Res<portraits::Portraits>,
+) {
+    let screen = &mut *screen;
+    if !screen.open {
+        if let Some(root) = screen.root.take() {
+            c.entity(root).despawn();
+        }
+        screen.drawn = None;
+        return;
+    }
+    let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    let Some(record) = session.state.hall_of_fame.get(screen.index) else { return };
+    let pictures: Vec<Portrait> =
+        record.team.iter().map(|m| portraits.of_kind(&server, &models::species_form_key(&session.data, m.species, m.form))).collect();
+    let models_ready = pictures.iter().filter(|p| matches!(p, Portrait::Model(_))).count();
+    let pad_ui = pad.shows_pad();
+    let state = format!("{} {} {} {pad_ui} {models_ready}", screen.index, screen.pc, session.state.hall_of_fame.len());
+    if screen.drawn.as_ref() == Some(&state) {
+        return;
+    }
+    if let Some(root) = screen.root.take() {
+        c.entity(root).despawn();
+    }
+    screen.drawn = Some(state);
+    let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
+    let ok = if pad_ui { pad.name(Gb::South) } else { super::prompt_keys::OK };
+    let total = session.state.hall_of_fame.len();
+    let line = if screen.pc {
+        format!("Record {} of {total}: {} played. Left and right turn to the other teams.", screen.index + 1, played(record.play_seconds))
+    } else {
+        format!("{} played.", played(record.play_seconds))
+    };
+    let names: Vec<(String, u8)> = record.team.iter().map(|m| (m.nickname.clone().unwrap_or_else(|| session.data.species_label(m.species)), m.level)).collect();
+    let root = c
+        .spawn((
+            Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
+            GlobalZIndex(t::MENU_Z),
+        ))
+        .with_children(|root| {
+            parts::screen_backdrop(root);
+            parts::header(root, &kit, Accent::Gold, Icon::Trainer, "HALL OF FAME", |_| {});
+            root.spawn(Node {
+                flex_grow: 1.,
+                padding: UiRect::all(px(t::MARGIN)),
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                column_gap: px(12.),
+                row_gap: px(12.),
+                ..default()
+            })
+            .with_children(|body| {
+                for (picture, (name, level)) in pictures.iter().zip(&names) {
+                    parts::panel(body, Node { padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() }, |p| {
+                        match picture {
+                            Portrait::Model(img) | Portrait::Battle(img) | Portrait::Item(img) => {
+                                p.spawn((ImageNode::new(img.clone()), Node { width: px(PICTURE), height: px(PICTURE), ..default() }));
+                            }
+                            Portrait::Letter(ch) => {
+                                p.spawn(Node { width: px(PICTURE), height: px(PICTURE), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() })
+                                    .with_child(kit.text(t::DETAIL_NAME, ch.to_string(), t::INK));
+                            }
+                        }
+                        p.spawn(kit.text(t::ROW_NAME, name.clone(), t::INK));
+                        p.spawn(kit.text(t::BODY, format!("Lv. {level}"), t::INK));
+                    });
+                }
+            });
+            parts::help_line(root, &kit, &line);
+            parts::prompt_bar(root, &kit, &[(ok, "CLOSE")]);
+        })
+        .id();
+    screen.root = Some(root);
+}

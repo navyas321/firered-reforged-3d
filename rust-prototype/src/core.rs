@@ -1422,6 +1422,14 @@ pub const MAX_COINS: u16 = 9999;
 /// NUM_TEMP_FLAGS and NUM_TEMP_VARS (event_data.c 11-14; constants/flags.h 10-, vars.h 7-): flags 0x00 to 0x1F, vars 0x4000 to 0x400F.
 const TEMP_FLAGS: usize = 0x20;
 const TEMP_VARS: usize = 0x10;
+/// How many teams the HALL OF FAME keeps (HALL_OF_FAME_MAX_TEAMS).
+pub const HOF_RECORDS: usize = 50;
+/// A team that entered the HALL OF FAME: the Pokemon as they were, and the time played.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HofRecord {
+    pub play_seconds: u64,
+    pub team: Vec<Pokemon>,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct State {
     pub version: u32,
@@ -1463,6 +1471,10 @@ pub struct State {
     /// lists only these (BL-2910, M-9). Absent in older saves, so it starts empty there.
     #[serde(default)]
     pub met_here: std::collections::BTreeMap<String, Vec<u16>>,
+    /// The HALL OF FAME's records (hall_of_fame.c, EnterHallOfFame): each team that entered it, the newest last, at most `HOF_RECORDS` (FireRed keeps
+    /// 50). Absent in a save made before 0.21.0 (the game could not be cleared): empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hall_of_fame: Vec<HofRecord>,
     /// The rules this game is played by (BL-2989 G1; RULES-modern-mechanics.md 2a). Absent in a save made
     /// before 0.6.0: it moves to Modern when loaded (with a one-time line).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2217,6 +2229,7 @@ impl State {
             escape_warp: None,
             dynamic_warp: None,
             met_here: Default::default(),
+            hall_of_fame: Vec::new(),
             rules: Some(Rules::modern()),
             last_repel: 0,
             play: None,
@@ -2241,6 +2254,13 @@ impl State {
     /// IsOtherTrainer for one of the player's Pokemon: its original trainer's number or name is not the save's.
     pub fn is_other_trainer(&self, mon: &Pokemon) -> bool {
         mon.is_other_trainer(self.trainer_id, self.player_name())
+    }
+    /// EnterHallOfFame (hall_of_fame.c): the team (the first six) is recorded with the time played; the oldest of 50 goes.
+    pub fn enter_hall_of_fame(&mut self) {
+        self.hall_of_fame.push(HofRecord { play_seconds: self.play_seconds, team: self.party.iter().take(6).cloned().collect() });
+        if self.hall_of_fame.len() > HOF_RECORDS {
+            self.hall_of_fame.remove(0);
+        }
     }
     /// The player's name for every line that says it ({PLAYER}, {B_PLAYER_NAME}); RED when none was chosen.
     pub fn player_name(&self) -> &str {

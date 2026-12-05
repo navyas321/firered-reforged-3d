@@ -30,7 +30,7 @@ pub(super) fn begin(field: &mut field_screen::Field, s: &mut Simulation, data: &
 
 pub(super) fn drive(
     mut s: ResMut<Simulation>,
-    session: Res<persistence::Session>,
+    mut session: ResMut<persistence::Session>,
     mut field: ResMut<field_screen::Field>,
     catalog: Res<models::Catalog>,
     battle: Res<battle_screen::Screen>,
@@ -43,6 +43,24 @@ pub(super) fn drive(
             sound.sounds.effect(firered_native_prototype::strength::PUSH_SOUND);
         } else {
             s.game.pushing = 0;
+        }
+    }
+    // A boulder that has come to rest on a hole falls through (HandleBoulderFallThroughHole): the room below shows its own.
+    field.actors.advance_falls();
+    for flag in field.actors.boulders_through_holes(&s.world) {
+        session.state.events.flag_clear(flag);
+        sound.sounds.effect("SE_FALL");
+        s.dirty = true;
+    }
+    // A boulder at rest on a floor switch (Victory Road) runs the coord event of its cell.
+    {
+        let can_run = s.game.pending_script.is_none() && !field.active();
+        let f = &mut *field;
+        let coords = f.actor_data.maps.get(&s.game.map).map(|m| m.coords.as_slice()).unwrap_or(&[]);
+        let scripts = f.actors.boulder_buttons(&s.world, coords, can_run);
+        if let Some(script) = scripts.into_iter().next() {
+            s.game.pending_script = Some((script, String::new()));
+            s.game.script_locked = true;
         }
     }
     // A at the water.

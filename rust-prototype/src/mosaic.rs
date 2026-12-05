@@ -56,6 +56,14 @@ impl MosaicMaterial {
     pub(super) fn dormant(scene: Handle<Image>) -> Self {
         Self { blocks: Vec2::ZERO, scene }
     }
+    /// A picture of the scene in `blocks` blocks across and down (`blocks_for`).
+    pub(super) fn of(blocks: Vec2, scene: Handle<Image>) -> Self {
+        Self { blocks, scene }
+    }
+    /// Changes the blocks of a picture that is on screen.
+    pub(super) fn set_blocks(&mut self, blocks: Vec2) {
+        self.blocks = blocks;
+    }
 }
 
 /// FireRed's picture is 160 pixels high: a block of `level + 1` of them is this many blocks down the picture, and as many

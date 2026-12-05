@@ -47,7 +47,8 @@ pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// BILL); every flag of this list is added here with its row in game-flags.json.
 /// Taken since: 0x0B0 to 0x0B5 and 0x0B7 to 0x0BA (the ten Alolan traders; 0x0B6 is skipped, the scan finds a false hit on it).
 /// 0.17.0: 0x0BB to 0x0BE, 0x0C0 and 0x0C1 (0x0BF is a number FireRed's scripts happen to hold; the six Mega Stones given by people of the Fuchsia stretch, mega_stones in own-scenes.json).
-pub const EXTRA_FLAGS: [u16; 17] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1];
+/// 0.19.0: 0x0C4 (the second fossil, given by the man in Mt. Moon after the League; the scan finds nothing on it).
+pub const EXTRA_FLAGS: [u16; 18] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C4];
 /// Whether a number is one of the game's own flags' places (the range or the list beside it).
 pub fn is_reserved_flag(n: u16) -> bool {
     FLAGS.contains(&n) || EXTRA_FLAGS.contains(&n)
@@ -56,7 +57,7 @@ pub fn is_reserved_flag(n: u16) -> bool {
 /// archive). Taken: `TAKEN_VARIABLES` (the Hideout's gifts since 0.17.0), every other number of the range is free (`free_variables`).
 pub const VARIABLES: std::ops::RangeInclusive<u16> = 0x40BD..=0x40C6;
 /// The game's own variables taken, by name (a script may write these): a row is added here when a scene needs one.
-pub const TAKEN_VARIABLES: [(&str, u16); 4] = [
+pub const TAKEN_VARIABLES: [(&str, u16); 5] = [
     // VAR_GAME_MEGA_GIFT_STEP: how many of the Celadon Hideout's five gifts (the KEY STONE, then VENUSAURITE, CHARIZARDITE X, CHARIZARDITE Y and
     // BLASTOISINITE) are in the bag, 0 to 5: a bag with no room for the next stops the giving there and the talk goes on from that gift.
     ("VAR_GAME_MEGA_GIFT_STEP", 0x40BD),
@@ -64,6 +65,8 @@ pub const TAKEN_VARIABLES: [(&str, u16); 4] = [
     ("VAR_GAME_JOHTO_STARTER_CHIKORITA", 0x40C0),
     ("VAR_GAME_JOHTO_STARTER_CYNDAQUIL", 0x40C1),
     ("VAR_GAME_JOHTO_STARTER_TOTODILE", 0x40C2),
+    // 0.21.0: VAR_GAME_LANCE_LAST_MEGA: the form LANCE had in the player's last battle with him, 1 to 3 (0: none yet; league::lance_draw).
+    ("VAR_GAME_LANCE_LAST_MEGA", 0x40BE),
 ];
 /// PX-10: how many of Oak's Johto starters he can give now. None before the National POKéDEX; one with it, and one more for every 20
 /// kinds owned beyond the 60 it asks for (the POKéDEX's own count of every kind caught, Johto's too), three at most, less the ones given.
@@ -429,14 +432,27 @@ impl Asm<'_> {
                 self.half(var);
                 self.half(value);
             }
+            // 0.21.0: warp group, number, x, y (asm/macros/event.inc warp: the map's group and number, the warp number 0xFF for none, then the cell).
+            // How a special sends the player on (SetWarpsToRollCredits, the credits' end): by the numbers of FireRed's map_groups.json.
+            "warp" => {
+                want(4)?;
+                self.op(cmd)?;
+                let (group, num) = (term16(args[0], &[Constant], "a map group")?, term16(args[1], &[Constant], "a map number")?);
+                self.bytes.push(group as u8);
+                self.bytes.push(num as u8);
+                self.bytes.push(0xFF);
+                let (x, y) = (term16(args[2], &[Constant], "a cell")?, term16(args[3], &[Constant], "a cell")?);
+                self.half(x);
+                self.half(y);
+            }
             "goto" | "call" => {
                 want(1)?;
                 self.op(cmd)?;
                 let a = self.label(args[0])?;
                 self.word(a);
             }
-            // asm/macros/event.inc checkitemspace: itemId (a halfword), quantity (a halfword); the answer is VAR_RESULT.
-            "checkitemspace" => {
+            // asm/macros/event.inc checkitemspace and checkitem: itemId (a halfword), quantity (a halfword); the answer is VAR_RESULT.
+            "checkitemspace" | "checkitem" => {
                 want(2)?;
                 self.op(cmd)?;
                 let (item, amount) = (term16(args[0], &[Constant], "an item")?, term16(args[1], &[Constant], "a count")?);
@@ -1222,7 +1238,7 @@ mod tests {
             assert_eq!(u32::from(core.ids[&n.name]), term(&n.name).unwrap().0, "{}", n.name);
             seen += 1;
         }
-        assert_eq!(seen, 11, "the KEY STONE and ten stones");
+        assert_eq!(seen, 13, "the KEY STONE, ten stones and the two fossils");
     }
 
     fn has(core: &CoreData, state: &State, item: &str) -> bool {
@@ -1445,5 +1461,119 @@ mod tests {
         let at = field.labels[label] as usize;
         let words: Vec<u16> = field.bytes[at..at + 2 * (stock.len() + 1)].chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
         assert_eq!((&words[..9], words[9]), (&stock[..], 0));
+    }
+
+    // ---- 0.19.0 stretch 7: the second fossil, the Lab's second revive, BILL's trip ----
+
+    /// Runs the script at `label` as a player would, with the first `yes` questions answered YES and the rest NO (the specials answer
+    /// 0). The texts shown by address, and the specials asked, in order.
+    fn play(field: &Scripts, core: &CoreData, state: &mut State, label: &str, yes: usize) -> (Vec<u32>, Vec<String>) {
+        let mut vm = Vm::start(field, label).unwrap();
+        let (mut shown, mut specials, mut questions) = (Vec::new(), Vec::new(), 0);
+        for _ in 0..4096 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return (shown, specials),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Choice(crate::field::Request::YesNo { .. })) => {
+                    state.events.var_set(0x800d, u16::from(questions < yes)).unwrap();
+                    questions += 1;
+                }
+                Step::Host(Host::Special { name, destination }) => {
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                    specials.push(name);
+                }
+                _ => {}
+            }
+        }
+        panic!("{label} did not end");
+    }
+
+    /// PX-4: the man in Mt. Moon, who took the fossil the player left, gives it after the League and only then, once. He gives the one
+    /// the player did not take (HELIX FOSSIL to a player of the DOME FOSSIL and the other way round).
+    #[test]
+    fn the_man_in_mt_moon_gives_the_fossil_he_took_after_the_league_once() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let (clear, got_helix, got_dome) = (term("FLAG_SYS_GAME_CLEAR").unwrap().0 as u16, term("FLAG_GOT_HELIX_FOSSIL").unwrap().0 as u16, term("FLAG_GOT_DOME_FOSSIL").unwrap().0 as u16);
+        let (once, picked) = (term("FLAG_GAME_MIGUEL_SECOND_FOSSIL").unwrap().0 as u16, "MtMoon_B2F_EventScript_MiguelFossilPicked");
+        for (took, gives) in [(got_helix, "ITEM_DOME_FOSSIL"), (got_dome, "ITEM_HELIX_FOSSIL")] {
+            let mut state = game(&core, Rules::modern(), &[], 0, 1);
+            state.events.flag_set(took);
+            let (shown, _) = play(&field, &core, &mut state, picked, 0);
+            assert_eq!(shown, [field.labels["MtMoon_B2F_Text_LabOnCinnabarRegeneratesFossils"]], "before the League he only talks");
+            assert!(!has(&core, &state, gives) && !state.events.flag_get(once));
+            state.events.flag_set(clear);
+            let (shown, _) = play(&field, &core, &mut state, picked, 0);
+            assert!(shown.contains(&field.labels["OwnScene_Text_MiguelSecondFossil"]), "{shown:?}");
+            assert!(has(&core, &state, gives) && state.events.flag_get(once), "{gives}");
+            let (shown, _) = play(&field, &core, &mut state, picked, 0);
+            assert_eq!(shown, [field.labels["MtMoon_B2F_Text_LabOnCinnabarRegeneratesFossils"]], "once");
+            assert_eq!(state.bag.pockets.iter().flatten().filter(|s| s.item == core.ids[gives]).map(|s| s.quantity).sum::<u16>(), 1);
+        }
+    }
+
+    /// PX-4: the Cinnabar Lab revives the second fossil of the pair too: a player who revived the first and holds the other is offered it
+    /// (FireRed's own show and revive scripts), it takes its time, and the Pokemon comes back (KABUTO from the DOME FOSSIL). A player
+    /// with both revived and nothing in the bag hears FireRed's own goodbye.
+    #[test]
+    fn the_lab_revives_the_second_fossil_of_the_pair() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let scientist = "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist";
+        let (state_var, which_var) = (term("VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE").unwrap().0 as u16, 0x4069);
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        // The HELIX FOSSIL was revived already (the player took it at Mt. Moon); the DOME FOSSIL came from the man after the League.
+        state.events.flag_set(term("FLAG_GOT_HELIX_FOSSIL").unwrap().0 as u16);
+        state.events.flag_set(0x2ED);
+        let dome = core.ids["ITEM_DOME_FOSSIL"];
+        assert!(state.bag.add(&core, &mut state.events, dome, 1));
+        let (shown, _) = play(&field, &core, &mut state, scientist, 1);
+        assert!(shown.contains(&field.labels["CinnabarIsland_PokemonLab_ExperimentRoom_Text_ThatFossilIsOfMonMakeItLiveAgain"]), "{shown:?}");
+        assert!(!state.bag.has(&core, dome, 1), "handed over");
+        assert_eq!((state.events.var_get(state_var).unwrap(), state.events.var_get(which_var).unwrap()), (1, 2), "reviving; the DOME FOSSIL is the second kind");
+        // Still reviving: the scientist says it takes time. Then (the Entrance's walk turns 1 into 2) the Pokemon is given.
+        let (shown, _) = play(&field, &core, &mut state, scientist, 0);
+        assert_eq!(shown, [field.labels["CinnabarIsland_PokemonLab_ExperimentRoom_Text_TakesTimeGoForWalk"]]);
+        state.events.var_set(state_var, 2).unwrap();
+        let before = state.party.len();
+        let (shown, _) = play(&field, &core, &mut state, scientist, 0);
+        assert!(shown.contains(&field.labels["CinnabarIsland_PokemonLab_ExperimentRoom_Text_FossilMonBackToLife"]), "{shown:?}");
+        assert_eq!(state.party.len(), before + 1);
+        assert_eq!(state.party.last().unwrap().species, core.ids["SPECIES_KABUTO"]);
+        assert!(state.events.flag_get(0x2EC), "FLAG_REVIVED_DOME");
+        // Both revived and the bag empty of fossils: FireRed's own goodbye.
+        state.events.flag_set(0x2EE); // FLAG_REVIVED_AMBER
+        let (shown, _) = play(&field, &core, &mut state, scientist, 0);
+        assert_eq!(shown, [field.labels["CinnabarIsland_PokemonLab_ExperimentRoom_Text_YouComeAgain"]]);
+    }
+
+    /// BILL's trip after the seventh badge: the first Sevii visit is not in this game yet, so the YES at his offer outside and at the
+    /// Center ends at a plain line instead of a boat (the SEAGALLOP is not sailed), and the NO and the first words are FireRed's own.
+    #[test]
+    fn bill_on_cinnabar_says_the_ferry_is_not_sailing_yet() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        let (shown, specials) = play(&field, &core, &mut state, "CinnabarIsland_PokemonCenter_1F_EventScript_Bill", 1);
+        assert_eq!(shown, [field.labels["OwnScene_Text_BillCenterNoFerry"]]);
+        assert!(specials.is_empty());
+        let (shown, _) = play(&field, &core, &mut state, "CinnabarIsland_EventScript_AgreeSailToOneIsland", 1);
+        assert_eq!(shown.first(), Some(&field.labels["OwnScene_Text_BillNoFerry"]));
+        assert!(shown.contains(&field.labels["CinnabarIsland_Text_IllBeWaitingInPokeCenter"]), "{shown:?}");
+    }
+
+    /// 0.21.0: the two scripts a special calls into after its pages are read: the Hall of Fame's warp to the Plateau's door (SetWarpsToRollCredits:
+    /// group 3, number 9, cell 11, 6) and the credits' end at Pallet Town (group 3, number 0, cell 6, 8: HEAL_LOCATION_PALLET_TOWN); each is the
+    /// `warp` command, a 0xFF warp number and the cell, then `return`, and a special's call into them comes back to the script's next command.
+    #[test]
+    fn the_hall_of_fame_and_the_credits_warp_on_to_the_plateau_and_to_pallet() {
+        let scripts = Scripts::source();
+        let warp = scripts.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some("warp")).expect("FireRed has warp") as u8;
+        let ret = scripts.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some("return")).expect("FireRed has return") as u8;
+        for (label, group, num, x, y) in [("OwnScene_HallOfFame_Warp", 3u8, 9u8, 11u16, 6u16), ("OwnScene_Credits_End", 3, 0, 6, 8)] {
+            let at = scripts.label(label).unwrap() as usize;
+            let b = &scripts.bytes[at..at + 9];
+            assert_eq!(b[0], warp, "{label}");
+            assert_eq!((b[1], b[2], b[3]), (group, num, 0xFF), "{label}");
+            assert_eq!((u16::from_le_bytes([b[4], b[5]]), u16::from_le_bytes([b[6], b[7]])), (x, y), "{label}");
+            assert_eq!(b[8], ret, "{label}: it returns");
+        }
     }
 }
