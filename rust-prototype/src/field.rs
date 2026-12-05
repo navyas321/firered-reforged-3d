@@ -334,6 +334,11 @@ const AIDE_SCRIPTS: [&str; 3] = [
 ];
 /// The aide's line that explains the EXP. SHARE itself.
 const AIDE_EXPLAIN: &str = "Route15_WestEntrance_2F_Text_ExplainExpShare";
+/// JE-2: OAK's aide in the Route 11 gate (data/maps/Route11_EastEntrance_2F/scripts.inc), who gives the ITEMFINDER at 30 kinds caught: the
+/// last line of both his talks (the one that gives it and every later one) explains it, and under Modern one line follows it.
+const JUDGE_AIDE_EXPLAIN: &str = "Route11_EastEntrance_2F_Text_ExplainItemfinder";
+/// JE-6: the Pokemon Center nurse's line before she takes the team (pkmn_center_nurse.inc, EventScript_PkmnCenterNurse_HealPkmn).
+const NURSE_TAKES_TEAM: &str = "Text_TakeYourPkmnForFewSeconds";
 
 /// Whether `pc` is inside one of the aide's scripts: each from its label to the next label of the archive (worked out
 /// once: the archive is the pinned one).
@@ -617,6 +622,13 @@ impl Vm {
                     let text = egg.and_then(|i| i.fields.get("description_english")).and_then(|v| v.as_str()).ok_or("Missing LUCKY EGG description")?;
                     self.text_override = Some((value, text.replacen("\\n", "\\p", 1) + "$"));
                 }
+                // JE-2: under Modern the aide of Route 11 adds one line after his own about the ITEMFINDER, and the JUDGE is the player's
+                // (a save already past him gets it on the next talk, which says the same last line).
+                if state.rules().modern_extras() && data.labels.get(JUDGE_AIDE_EXPLAIN) == Some(&value) {
+                    let own = data.text(value)?.trim_end_matches('$');
+                    self.text_override = Some((value, format!("{own}\\p{}$", crate::judge::AIDE_LINE)));
+                    state.events.flag_set(crate::game_flags::id(crate::game_flags::JUDGE_FROM_OAKS_AIDE));
+                }
             }
             "copylocal" => {
                 let a = self.byte(data)? as usize;
@@ -875,11 +887,13 @@ impl Vm {
             "faceplayer" => return Ok(Some(Host::FacePlayer)),
             "message" => {
                 let address = self.word(data)?;
-                return Ok(Some(Host::Message(if address == 0 {
-                    self.locals[0]
-                } else {
-                    address
-                })));
+                let address = if address == 0 { self.locals[0] } else { address };
+                // JE-6: under Modern the nurse, before she takes the team, says that a member may be infected with POKeRUS.
+                if state.rules().modern_extras() && crate::pokerus::team_infected(&state.party) && data.labels.get(NURSE_TAKES_TEAM) == Some(&address) {
+                    let own = data.text(address)?;
+                    self.text_override = Some((address, format!("{}{own}", crate::pokerus::NURSE_LINE)));
+                }
+                return Ok(Some(Host::Message(address)));
             }
             "closemessage" => return Ok(Some(Host::CloseMessage)),
             "waitmessage" => return Ok(Some(Host::WaitMessage)),
@@ -1504,7 +1518,12 @@ mod tests {
     /// Talks to Oak's aide on Route 15 to the end of his script, answering YES: the texts shown (their addresses), the
     /// script's string buffers, and the text the script put in place of one.
     fn talk_to_aide(field: &Data, core: &crate::core::Data, state: &mut State) -> (Vec<u32>, [String; 3], Option<(u32, String)>) {
-        let mut vm = Vm::start(field, "Route15_WestEntrance_2F_EventScript_Aide").unwrap();
+        talk_to("Route15_WestEntrance_2F_EventScript_Aide", field, core, state)
+    }
+
+    /// Runs the script at `label` to its end, answering YES (and the first row of a list): see `talk_to_aide`.
+    fn talk_to(label: &str, field: &Data, core: &crate::core::Data, state: &mut State) -> (Vec<u32>, [String; 3], Option<(u32, String)>) {
+        let mut vm = Vm::start(field, label).unwrap();
         let mut shown = Vec::new();
         for _ in 0..256 {
             match vm.run(field, core, state, 64).unwrap() {
@@ -1512,6 +1531,10 @@ mod tests {
                 Step::Host(Host::Message(a)) => shown.push(a),
                 Step::Host(Host::Choice(Request::YesNo { .. })) => {
                     state.events.var_set(0x800D, 1).unwrap(); // VAR_RESULT: YES
+                }
+                // The nurse's YES / NO is a list whose first row is YES.
+                Step::Host(Host::Choice(Request::Multichoice { .. })) => {
+                    state.events.var_set(0x800D, 0).unwrap();
                 }
                 // As the field runs it (field_screen.rs): the Kanto counts into VAR_0x8005 and VAR_0x8006.
                 Step::Host(Host::Special { name, destination }) if name == "GetPokedexCount" => {
@@ -1586,6 +1609,69 @@ mod tests {
         let mut on = fresh(crate::core::Rules::modern());
         let (shown_on, _, _) = talk_to_aide(&field, &core, &mut on);
         assert_eq!(shown_on, shown, "the same lines in the same order; under ON only the name and the last line's words differ");
+    }
+
+    /// JE-2 (the player's start: talking to OAK's aide in the Route 11 gate): under Modern one line follows his own about the
+    /// ITEMFINDER and the JUDGE is the player's, on the talk that gives the ITEMFINDER and on a later one for a save already past him;
+    /// under FireRed original his lines are FireRed's and nothing is given.
+    #[test]
+    fn oaks_aide_on_route_11_gives_the_judge_under_modern_only() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let judge = crate::game_flags::id(crate::game_flags::JUDGE_FROM_OAKS_AIDE);
+        let explain = field.labels["Route11_EastEntrance_2F_Text_ExplainItemfinder"];
+        let aide = "Route11_EastEntrance_2F_EventScript_Aide";
+        let fresh = |rules: crate::core::Rules| {
+            let mut state = State::new(&core, 42, 1234);
+            state.rules = Some(rules);
+            for kind in 1..=60u16 {
+                state.pokedex.set_caught(kind, 1).unwrap();
+            }
+            state
+        };
+        let mut state = fresh(crate::core::Rules::modern());
+        let (shown, _, put) = talk_to(aide, &field, &core, &mut state);
+        assert!(shown.contains(&explain) && state.events.flag_get(judge));
+        let own = field.text(explain).unwrap().trim_end_matches('$');
+        assert_eq!(put, Some((explain, format!("{own}\\p{}$", crate::judge::AIDE_LINE))), "FireRed's own words first, then the one line");
+        assert!(crate::judge::unlocked(&state));
+        // A save already past him: ITEMFINDER's flag set, the JUDGE not yet; the next talk gives it.
+        let mut past = fresh(crate::core::Rules::modern());
+        past.events.flag_set(0x252); // FLAG_GOT_ITEMFINDER
+        assert!(!crate::judge::unlocked(&past));
+        talk_to(aide, &field, &core, &mut past);
+        assert!(crate::judge::unlocked(&past));
+        // FireRed original: no line, no JUDGE, even with the ITEMFINDER given.
+        let mut off = fresh(crate::core::Rules::firered());
+        let (shown, _, put) = talk_to(aide, &field, &core, &mut off);
+        assert!(shown.contains(&explain) && put.is_none() && !off.events.flag_get(judge) && !crate::judge::unlocked(&off));
+    }
+
+    /// JE-6: under Modern the Center nurse says a team member may be infected with POKeRUS before she takes the team; never when
+    /// none has it now, and never under FireRed original (FireRed's nurse says nothing of it).
+    #[test]
+    fn the_nurse_warns_of_pokerus_under_modern_only() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let takes = field.labels["Text_TakeYourPkmnForFewSeconds"];
+        let nurse = "EventScript_PkmnCenterNurse";
+        let team = |rules: crate::core::Rules, byte: u8| {
+            let mut state = State::new(&core, 42, 1234);
+            state.rules = Some(rules);
+            let mut mon = crate::core::Pokemon::create(&core, &mut state.rng.clone(), core.ids["SPECIES_PIDGEY"], 10, 15, Some(1), crate::core::OtId::Player, 1).unwrap();
+            mon.pokerus = byte;
+            state.party.push(mon);
+            state
+        };
+        let mut sick = team(crate::core::Rules::modern(), 0x21);
+        let (shown, _, put) = talk_to(nurse, &field, &core, &mut sick);
+        assert!(shown.contains(&takes));
+        let own = field.text(takes).unwrap();
+        assert_eq!(put, Some((takes, format!("{}{own}", crate::pokerus::NURSE_LINE))));
+        for (rules, byte) in [(crate::core::Rules::modern(), 0), (crate::core::Rules::modern(), 0x20), (crate::core::Rules::firered(), 0x21)] {
+            let mut state = team(rules, byte);
+            assert_eq!(talk_to(nurse, &field, &core, &mut state).2, None);
+        }
     }
 
     #[test]

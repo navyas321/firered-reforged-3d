@@ -176,6 +176,7 @@ pub fn status_colours(word: &str) -> (Color, Color) {
         "SLP" => (t::STATUS_SLP, t::STATUS_SLP_EDGE),
         "BRN" => (t::STATUS_BRN, t::STATUS_BRN_EDGE),
         "FRZ" => (t::STATUS_FRZ, t::STATUS_FRZ_EDGE),
+        "PKRS" => (t::STATUS_PKRS, t::STATUS_PKRS_EDGE),
         _ => (t::STATUS_FNT, t::STATUS_FNT_EDGE),
     }
 }

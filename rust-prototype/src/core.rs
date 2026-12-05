@@ -553,9 +553,16 @@ pub struct Pokemon {
     /// made before it was kept: no place, so no extra.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met_place: Option<String>,
+    /// MON_DATA_POKERUS (pokemon.h 40-42, substruct 3): the low four bits are the days left, the high four the strain; any
+    /// non-zero byte means it has had POKeRUS (pokerus.rs). Absent in a save made before 0.18.0: 0, as FireRed's own Pokemon have it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pokerus: u8,
 }
 fn is_kanto(form: &u8) -> bool {
     *form == 0
+}
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 /// GetCurrentRegionMapSectionId (region_map.c): the map section the player stands in, which the field keeps up to date as FireRed's
 /// global is (town_map.rs section_of). Pokemon made and friendship changes read it.
@@ -745,6 +752,7 @@ impl Pokemon {
             forgotten: Vec::new(),
             form,
             met_place: region_section(),
+            pokerus: 0,
         };
         // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order (the rules' list: level_up_moves).
         for &[learn_level, move_id] in data.level_up_moves_of(species, form) {
@@ -887,6 +895,9 @@ pub struct BoxPokemon {
     /// As on `Pokemon`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met_place: Option<String>,
+    /// As on `Pokemon`: it keeps it in the PC (its days do not count there).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pokerus: u8,
     /// HP and status kept through a box when the boxes keep a Pokémon's condition (design N-4; FireRed's
     /// own PC keeps neither). Optional in the save: absent for FireRed's way and for older saves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -920,6 +931,7 @@ impl BoxPokemon {
             forgotten: self.forgotten,
             form: self.form,
             met_place: self.met_place,
+            pokerus: self.pokerus,
         };
         mon.recalculate(data)?;
         if let Some((hp, status)) = self.kept {
@@ -960,6 +972,7 @@ impl From<Pokemon> for BoxPokemon {
             forgotten: mon.forgotten,
             form: mon.form,
             met_place: mon.met_place,
+            pokerus: mon.pokerus,
             kept: None,
         }
     }
@@ -1573,6 +1586,12 @@ impl Rules {
     /// first step and FireRed's RUNNING SHOES flag is the player's with it; under FireRed original running is FireRed's: from the aide in Pewter
     /// City. It has no row of its own: it follows the preset.
     pub fn shoes_from_start(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
+    /// THE JUDGE, THE EV CHART AND POKeRUS (0.18.0 JE-1 to JE-6): Modern's (STATS ST-1, ST-6, ST-12). Under FireRed original IVs and EVs are
+    /// never shown and POKeRUS never appears (FireRed's own infection is an empty stub, pokemon.c 5606-5688). Custom has them with
+    /// Modern, as NO HMs does. It has no row of its own: it follows the preset.
+    pub fn modern_extras(self) -> bool {
         self.preset() != Preset::FireRed
     }
     /// AUTOSAVE's value (on until a save says otherwise).

@@ -25,6 +25,12 @@ pub(super) struct Shown {
     pub prompts: Vec<(String, String)>,
     /// "1 in the PC", from 1 up (D-40: a new player isn't told about a PC they don't have yet).
     pub pc: Option<String>,
+    /// SKILLS under the JUDGE (JE-1): each stat's label and the word its IV gets; empty while the numbers show.
+    pub judge: Vec<(String, String)>,
+    /// SKILLS' EV chart (JE-3, Modern only): each spoke's label, its EVs and whether it is at its limit; empty under FireRed original.
+    pub chart: Vec<(String, u8, bool)>,
+    /// POKeRUS' marks (JE-6), one per card: "PKRS" while it has it now, "CURED" after, "" never.
+    pub pokerus: Vec<&'static str>,
 }
 
 #[derive(Resource, Default)]
@@ -215,6 +221,81 @@ fn nature_tint(change: i16) -> Option<Color> {
     }
 }
 
+/// The mark word of a Pokemon's POKeRUS byte, for `Shown` (JE-6).
+fn pokerus_word(byte: u8) -> &'static str {
+    use firered_native_prototype::pokerus::{Mark, mark};
+    match mark(byte) {
+        Mark::Infected => "PKRS",
+        Mark::Cured => "CURED",
+        Mark::None => "",
+    }
+}
+
+/// A bar between two points of the chart (its middle is the chart's), `thick` across, drawn as a node turned to lie on the line.
+fn chart_bar(from: (f32, f32), to: (f32, f32), thick: f32, colour: Color) -> impl Bundle {
+    let half = t::EV_CHART_BOX / 2.;
+    let (mid, length, turn) = firered_native_prototype::judge::bar(from, to);
+    (
+        Node { position_type: PositionType::Absolute, left: px(half + mid.0 - length / 2.), top: px(half + mid.1 - thick / 2.), width: px(length), height: px(thick), ..default() },
+        BackgroundColor(colour),
+        UiTransform { rotation: bevy::math::Rot2::radians(turn), ..default() },
+    )
+}
+
+/// The EV chart of SKILLS (JE-3, STATS ST-6): a six-pointed chart, each spoke its stat's EVs out of 252 inside the ring that is the
+/// limit, a sparkle at the tip of a stat at its limit, and the stats' names round it.
+fn ev_chart(p: &mut ChildSpawnerCommands, kit: &Kit, evs: [u8; 6]) {
+    use firered_native_prototype::judge::{CHART_LABELS, point, spokes};
+    let half = t::EV_CHART_BOX / 2.;
+    let spokes = spokes(evs);
+    p.spawn(Node { width: px(t::EV_CHART_BOX), height: px(t::EV_CHART_BOX), flex_shrink: 0., ..default() }).with_children(|chart| {
+        // The ring: the limit, six sides each as long as the radius.
+        for k in 0..6 {
+            let (a, b) = (point(spokes[k].angle, t::EV_CHART_RADIUS), point(spokes[(k + 1) % 6].angle, t::EV_CHART_RADIUS));
+            chart.spawn(chart_bar(a, b, t::EV_RING_W, t::INK_SOFT));
+        }
+        for s in &spokes {
+            if s.reach > 0. {
+                chart.spawn(chart_bar((0., 0.), point(s.angle, s.reach * t::EV_CHART_RADIUS), t::EV_SPOKE_W, if s.at_limit { t::GOLD } else { t::EV_SPOKE }));
+            }
+            let label = point(s.angle, t::EV_LABEL_AT);
+            chart
+                .spawn(Node {
+                    position_type: PositionType::Absolute,
+                    left: px(half + label.0 - t::EV_LABEL_W / 2.),
+                    top: px(half + label.1 - t::EV_LABEL_H / 2.),
+                    width: px(t::EV_LABEL_W),
+                    height: px(t::EV_LABEL_H),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_child(kit.text(t::NUMBER, CHART_LABELS[s.stat], if s.at_limit { t::GOLD } else { t::INK_SOFT }));
+            if s.at_limit {
+                // The sparkle: two gold squares, one turned, at the tip, edged so it shows on the gold spoke.
+                let tip = point(s.angle, t::EV_CHART_RADIUS);
+                for turn in [0., std::f32::consts::FRAC_PI_4] {
+                    let mid = tip;
+                    chart.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(half + mid.0 - t::EV_SPARKLE / 2.),
+                            top: px(half + mid.1 - t::EV_SPARKLE / 2.),
+                            width: px(t::EV_SPARKLE),
+                            height: px(t::EV_SPARKLE),
+                            border: UiRect::all(px(t::EV_RING_W)),
+                            ..default()
+                        },
+                        BackgroundColor(t::GOLD),
+                        BorderColor::all(t::INK),
+                        UiTransform { rotation: bevy::math::Rot2::radians(turn), ..default() },
+                    ));
+                }
+            }
+        }
+    });
+}
+
 /// The highlighted move on the MOVES page and its menus: the Summary's own cursor, or the one FORGET A MOVE is on.
 fn highlighted(team: &Team, known: usize) -> usize {
     match team.mode {
@@ -237,7 +318,7 @@ fn tab_keys(pad_ui: bool, lb: &str, rb: &str) -> String {
 }
 
 /// The prompt bar for the mode and the device in use (D-47, D-50: no keyboard key with controller prompts).
-fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules) -> Vec<(String, String)> {
+fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules, judge_ready: bool) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let (a, b, _x, lb, rb) = if pad_ui {
         (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::West), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
@@ -253,6 +334,8 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         // team's other Pokemon, on the MOVES page to its other moves. A only where it does something (SU-3).
         Mode::Summary(2) if rules.remember_moves => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(a, "MOVE MEMORY"), p(b, "BACK")],
         Mode::Summary(2) => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(b, "BACK")],
+        // JE-1: the JUDGE's key on SKILLS once the aide has given it (Modern); it turns the numbers into words and back.
+        Mode::Summary(1) if judge_ready => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "POKéMON"), p(a, if team.judge { "STATS" } else { "JUDGE" }), p(b, "BACK")],
         Mode::Summary(_) => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "POKéMON"), p(b, "BACK")],
         Mode::MovesMenu(_) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Forget(_) => vec![p(a, "FORGET"), p(b, "BACK")],
@@ -303,6 +386,7 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
         Mode::Actions(_) => format!("Do what with {name}?"),
         // Up and down move the highlighted move here, so the way to the other Pokemon is said (SU-1).
         Mode::Summary(2) => format!("{name}'s moves. INFO or SKILLS: Up / Down change POKéMON."),
+        Mode::Summary(1) if team.judge => format!("The JUDGE rates each of {name}'s stats."),
         Mode::Summary(_) => format!("{name}'s summary."),
         Mode::Name(_) => format!("{name}'s nickname?"),
         Mode::Remember(_) => format!("Which move should {name} remember?"),
@@ -422,6 +506,9 @@ pub(super) fn draw(
     let data = &session.data;
     let pad_ui = pad.shows_pad();
     let lead = party.iter().position(|p| p.hp > 0);
+    let rules = session.state.rules();
+    let judge_ready = firered_native_prototype::judge::unlocked(&session.state);
+    let on_skills = matches!(team.mode, Mode::Summary(1));
     let shown = Shown {
         cards: party
             .iter()
@@ -430,8 +517,19 @@ pub(super) fn draw(
             .collect(),
         panel: panel_lines(&team, data, m, session.state.player_name()),
         help: team.note.clone().unwrap_or_else(|| help(&team, data, party)),
-        prompts: prompts(&team, pad_ui, &pad, session.state.rules()),
+        prompts: prompts(&team, pad_ui, &pad, rules, judge_ready),
         pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),
+        judge: if on_skills && team.judge && judge_ready {
+            firered_native_prototype::judge::STAT_LABELS.iter().zip(firered_native_prototype::judge::words(m.ivs)).map(|(label, word)| (label.to_string(), word.to_string())).collect()
+        } else {
+            Vec::new()
+        },
+        chart: if on_skills && rules.modern_extras() {
+            firered_native_prototype::judge::spokes(m.evs).iter().map(|s| (firered_native_prototype::judge::STAT_LABELS[s.stat].to_string(), s.evs, s.at_limit)).collect()
+        } else {
+            Vec::new()
+        },
+        pokerus: party.iter().map(|p| pokerus_word(p.pokerus)).collect(),
     };
     let state = format!("{shown:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}", p.species, p.held_item)).collect::<Vec<_>>().join(","));
     if screen.drawn.as_ref() == Some(&state) {
@@ -442,7 +540,6 @@ pub(super) fn draw(
     }
     screen.drawn = Some(state);
     let runnable = super::battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
-    let rules = session.state.rules();
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Flame;
     let cards: Vec<(CardInfo, CardState)> = party
@@ -455,7 +552,8 @@ pub(super) fn draw(
                 hp: p.hp,
                 max_hp: p.stats[0],
                 gender: start_menu::gender(data, p),
-                status: if p.hp == 0 { Some("FNT") } else { start_menu::status_word(p.status) },
+                // GetMonAilment (party_menu.c 1755-1768): FNT, a status, else PKRS (JE-6).
+                status: firered_native_prototype::pokerus::ailment(p.hp, p.status, p.pokerus),
                 portrait: Some(portraits.picture(i)),
                 // A move tutor's chooser marks each card ABLE or NOT ABLE (party_menu.c, CanLearnTutorMove), as FireRed's boxes do.
                 tag: match team.tutor {
@@ -528,8 +626,12 @@ pub(super) fn draw(
                                         parts::form_chip(n, &kit, word);
                                     }
                                     // FireRed's summary shows the status icon beside the name (shorter than the name's line: no move).
-                                    if let Some(word) = if m.hp == 0 { Some("FNT") } else { start_menu::status_word(m.status) } {
+                                    if let Some(word) = firered_native_prototype::pokerus::ailment(m.hp, m.status, m.pokerus) {
                                         parts::status_badge(n, kit.fonts, word, t::CARD_BADGE_H);
+                                    }
+                                    // The cured mark (pokemon_summary_screen.c 4684-4742, pokerus_cured): it has had POKeRUS and has none now.
+                                    if firered_native_prototype::pokerus::mark(m.pokerus) == firered_native_prototype::pokerus::Mark::Cured {
+                                        parts::small_chip(n, &kit, "PKRS CURED", t::INK_SOFT);
                                     }
                                     n.spawn(kit.text(t::DETAIL_NUMBER, format!("Lv{}", m.level), t::INK_SOFT));
                                 });
@@ -655,16 +757,26 @@ pub(super) fn draw(
                                 // SKILLS (BL-3025 point 1): HP and the five stats, then experience, as label and number
                                 // pairs in two even columns; the ability under them.
                                 Mode::Summary(1) => {
-                                    // The two columns have a gap between them, so a value is never read as the next label's.
-                                    low.spawn(Node { flex_wrap: FlexWrap::Wrap, row_gap: px(t::CARD_ROW_GAP), column_gap: px(t::SKILLS_COLUMN_GAP), ..default() }).with_children(|grid| {
-                                        for (label, value) in skill_pairs(m.hp, m.stats[0], &lines[..lines.len().min(7)]) {
-                                            let change = nature_change(data, m, &label);
-                                            pair_row(grid, &kit, label, value, percent(47.), change);
+                                    // The stats on the left, the EV chart beside them (JE-3, Modern only).
+                                    low.spawn(Node { column_gap: px(t::SKILLS_COLUMN_GAP), align_items: AlignItems::Center, ..default() }).with_children(|row| {
+                                        row.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1., row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|left| {
+                                            // The two columns have a gap between them, so a value is never read as the next label's.
+                                            left.spawn(Node { flex_wrap: FlexWrap::Wrap, row_gap: px(t::CARD_ROW_GAP), column_gap: px(t::SKILLS_COLUMN_GAP), ..default() }).with_children(|grid| {
+                                                for (label, value) in skill_pairs(m.hp, m.stats[0], &lines[..lines.len().min(7)]) {
+                                                    let change = nature_change(data, m, &label);
+                                                    // JE-1: under the JUDGE a stat shows the word its IV gets, never the number.
+                                                    let value = shown.judge.iter().find(|(l, _)| *l == label).map_or(value, |(_, word)| word.clone());
+                                                    pair_row(grid, &kit, label, value, percent(47.), change);
+                                                }
+                                            });
+                                            if let Some(line) = lines.get(7) {
+                                                left.spawn(kit.text(t::BODY, line.clone(), t::INK));
+                                            }
+                                        });
+                                        if !shown.chart.is_empty() {
+                                            ev_chart(row, &kit, m.evs);
                                         }
                                     });
-                                    if let Some(line) = lines.get(7) {
-                                        low.spawn(kit.text(t::BODY, line.clone(), t::INK));
-                                    }
                                 }
                                 _ => {
                                     for line in lines {
