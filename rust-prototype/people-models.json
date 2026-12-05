@@ -200,6 +200,10 @@
     "DODUO": {"kind": "pokemon", "pokemon": "SPECIES_DODUO"},
     "PIDGEOT": {"kind": "pokemon", "pokemon": "SPECIES_PIDGEOT"},
     "OMANYTE": {"kind": "pokemon", "pokemon": "SPECIES_OMANYTE", "id": 118},
-    "KABUTO": {"kind": "pokemon", "pokemon": "SPECIES_KABUTO", "id": 147}
+    "KABUTO": {"kind": "pokemon", "pokemon": "SPECIES_KABUTO", "id": 147},
+    "LUGIA": {"kind": "pokemon", "pokemon": "SPECIES_LUGIA"},
+    "HO_OH": {"kind": "pokemon", "pokemon": "SPECIES_HO_OH"},
+    "DEOXYS_N": {"kind": "pokemon", "pokemon": "SPECIES_DEOXYS"},
+    "METEORITE": {"kind": "thing", "pack": "ob0204_00_monsterball", "size": 4.13, "note": "The METEORITE on Birth Island, the triangle of stones DEOXYS waits in, is drawn as a ball on the ground like an item (Let's Go has no meteorite); a later piece draws the rock itself (0.24.0, Navel Rock and Birth Island)"}
   }
 }

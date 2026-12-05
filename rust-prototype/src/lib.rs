@@ -2484,6 +2484,51 @@ mod tests {
         // Four Island has no road: its ways in and out are its doors, the Icefall Cave's and the harbour's.
         assert!(w.map("four_island").connections.is_empty());
     }
+    /// 0.24.0 (Navel Rock and Birth Island): the maps tools/import_world.py names for Navel Rock's outside, harbour, first floor, basement,
+    /// fork, summit and base, the four floors of the summit path and the eleven of the base path, and Birth Island's outside and harbour.
+    const NAVEL_ROCK_AND_BIRTH_ISLAND_MAPS: [&str; 24] = [
+        "navel_rock_exterior",
+        "navel_rock_harbor",
+        "navel_rock_1f",
+        "navel_rock_b1f",
+        "navel_rock_fork",
+        "navel_rock_summit",
+        "navel_rock_base",
+        "navel_rock_summit_path_2f",
+        "navel_rock_summit_path_3f",
+        "navel_rock_summit_path_4f",
+        "navel_rock_summit_path_5f",
+        "navel_rock_base_path_b1f",
+        "navel_rock_base_path_b2f",
+        "navel_rock_base_path_b3f",
+        "navel_rock_base_path_b4f",
+        "navel_rock_base_path_b5f",
+        "navel_rock_base_path_b6f",
+        "navel_rock_base_path_b7f",
+        "navel_rock_base_path_b8f",
+        "navel_rock_base_path_b9f",
+        "navel_rock_base_path_b10f",
+        "navel_rock_base_path_b11f",
+        "birth_island_exterior",
+        "birth_island_harbor",
+    ];
+    #[test]
+    fn navel_rock_and_birth_island_are_in_the_world_with_their_ways_back() {
+        let w = world();
+        for id in NAVEL_ROCK_AND_BIRTH_ISLAND_MAPS {
+            let m = w.maps.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("{id} is not in the world"));
+            assert!(!m.warps.is_empty(), "{id} has a way out");
+            for warp in &m.warps {
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        // The rock is a stack: the summit path climbs 2F to 5F and the base path falls B1F to B11F, the base path's last floor ends at the base.
+        let exits = |id: &str| w.map(id).warps.iter().map(|x| x.map.clone()).collect::<Vec<_>>();
+        assert!(exits("navel_rock_summit_path_2f").contains(&"navel_rock_summit_path_3f".to_string()) || exits("navel_rock_summit_path_3f").contains(&"navel_rock_summit_path_2f".to_string()));
+        assert!(exits("navel_rock_base_path_b11f").contains(&"navel_rock_base".to_string()));
+        assert!(exits("navel_rock_fork").contains(&"navel_rock_summit_path_2f".to_string()) || exits("navel_rock_fork").contains(&"navel_rock_base_path_b1f".to_string()));
+    }
     /// Every warp of the Sevii maps of islands 4 to 7 has its way back (the cell it lands on warps to the map it came from), except the
     /// Lost Cave's maze, the holes of the Dotted Hole's B2F to B4F (they land on its 1F's ladder) and the Trainer Tower's lift (a dynamic
     /// warp, set by the way in); the towns' doors, Tanoby Ruins' seven chambers and Pattern Bush's six ways are all there.

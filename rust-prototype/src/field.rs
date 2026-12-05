@@ -2195,7 +2195,7 @@ mod tests {
         assert_eq!(cannot, Vec::<String>::new(), "every one can be picked up");
         assert!(tms > 0, "a TM ball says its move");
         assert_eq!((balls, story_balls), (152, 10), "the 162 balls");
-        assert_eq!((hidden, underfoot, coins), (153, 5, 12), "the 170 hidden items");
+        assert_eq!((hidden, underfoot, coins), (154, 6, 12), "the 171 hidden items");
     }
 
     /// The Game Corner's coin spots (the 12 hidden items whose item is ITEM_NONE), each through FireRed's own script
