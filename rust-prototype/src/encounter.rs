@@ -255,6 +255,11 @@ pub fn create_land_mon(
         state.trainer_id,
     )?;
     owe_unclaimed_moves(data, &mut mon, state.rules().split);
+    // SZ-1, SZ-6: under the rules' WILD POKeMON'S SIZE AND AURA a wild Pokemon rolls its height scalar as it is made (from its own
+    // numbers, so the game's random sequence is not touched); without it every wild Pokemon is average.
+    if state.rules().wild_size() {
+        mon.size = crate::size::roll(mon.personality, mon.ot_id);
+    }
     Ok(mon)
 }
 
@@ -579,6 +584,26 @@ mod tests {
         assert_eq!(state.rng.calls, before);
     }
 
+    /// SZ-1, SZ-6: a wild Pokemon rolls its height scalar as it is made under the rules' WILD SIZE AND AURA, mostly average with the ends
+    /// rare, and is average without it; the rule changes nothing else about it and takes nothing from the game's random numbers.
+    #[test]
+    fn a_wild_pokemon_rolls_its_size_under_the_rule_and_is_average_without_it() {
+        use crate::size::{AVERAGE, Class};
+        let core = crate::core::Data::source();
+        let make = |wild_size: bool| {
+            let mut state = crate::core::State::new(&core, 42, 1234);
+            state.rules = Some(crate::core::Rules { wild_size: Some(wild_size), ..crate::core::Rules::modern() });
+            let mons: Vec<_> = (0..400).map(|_| create_land_mon(&core, &mut state, "Pidgey", 4).unwrap()).collect();
+            (mons, state.rng.calls)
+        };
+        let ((on, on_calls), (off, off_calls)) = (make(true), make(false));
+        assert_eq!(on_calls, off_calls, "the game's random numbers are used as before");
+        assert!(off.iter().all(|m| m.size == AVERAGE), "without the rule every wild Pokemon is average");
+        assert!(on.iter().zip(&off).all(|(a, b)| (a.personality, a.ivs, a.moves) == (b.personality, b.ivs, b.moves)), "nothing else changes");
+        assert!(on.iter().any(|m| m.size != AVERAGE), "with it they differ");
+        assert!(on.iter().filter(|m| Class::of(m.size) == Class::Av).count() * 10 > on.len() * 7, "most are AV");
+    }
+
     #[test]
     fn repel_expiry_original_script_reaches_message_and_end() {
         use crate::field::{Host, Step, Vm};
@@ -605,6 +630,61 @@ mod tests {
         }
         assert!(message && ended);
         assert!(!state.events.update_repel_counter(false, false).unwrap());
+    }
+
+    /// REPEL: USE ANOTHER (the Modern rows), through the real script path: a REPEL wearing off with another of the kind in the bag runs the
+    /// own script, which asks; YES uses one more and sets the steps again, NO leaves it; off in FireRed original (and with none left) the
+    /// script is FireRed's own, which only says it wore off.
+    #[test]
+    fn repel_use_another_is_asked_under_modern_and_not_under_firered() {
+        use crate::field::{Host, Step, Vm};
+        use crate::choice_list::Request;
+        let core = crate::core::Data::source();
+        let data = crate::field::Data::source();
+        let run = |label: &str, state: &mut crate::core::State, answer: u16| {
+            let mut vm = Vm::start(&data, label).unwrap();
+            let (mut texts, mut asked) = (Vec::new(), false);
+            for _ in 0..64 {
+                match vm.run(&data, &core, state, 128).unwrap() {
+                    Step::End => break,
+                    Step::Host(Host::Message(a)) => texts.push(data.text(a).unwrap().to_string()),
+                    Step::Host(Host::Choice(Request::YesNo { .. })) => {
+                        asked = true;
+                        state.events.var_set(0x800D, answer).unwrap();
+                    }
+                    _ => {}
+                }
+            }
+            (texts, asked)
+        };
+        for (name, steps, label) in [("ITEM_REPEL", 100, "OwnScene_RepelAgain_Repel"), ("ITEM_SUPER_REPEL", 200, "OwnScene_RepelAgain_Super"), ("ITEM_MAX_REPEL", 250, "OwnScene_RepelAgain_Max")] {
+            let item = core.ids[name];
+            let mut state = crate::core::State::new(&core, 42, 1234);
+            let crate::core::State { bag, events, .. } = &mut state;
+            assert!(bag.add(&core, events, item, 3));
+            assert_eq!(crate::item_use::use_repel(&core, &mut state, item), Some(crate::item_use::RepelUse::Used { steps }));
+            state.events.var_set(0x4020, 1).unwrap();
+            assert!(state.events.update_repel_counter(false, false).unwrap());
+            assert_eq!(crate::item_use::repel_again_script(&core, &state), Some(label), "{name}: asked under Modern");
+            // YES: one more is used up and the steps are set again.
+            let (texts, asked) = run(label, &mut state, 1);
+            assert!(asked && texts[0].contains("REPEL") && texts[1].contains("Use another"), "{name}: {texts:?}");
+            assert_eq!((state.events.var_get(0x4020), state.bag.has(&core, item, 2), state.bag.has(&core, item, 1)), (Ok(steps), false, true), "{name}: 3 - 1 - 1 = 1 left");
+            // NO: nothing is used.
+            state.events.var_set(0x4020, 0).unwrap();
+            let (_, asked) = run(label, &mut state, 0);
+            assert!(asked);
+            assert_eq!((state.events.var_get(0x4020), state.bag.has(&core, item, 1)), (Ok(0), true), "{name}: NO uses nothing");
+            // None left: FireRed's own script. Rule off: the same.
+            assert!(state.bag.remove(&core, item, 1));
+            assert_eq!(crate::item_use::repel_again_script(&core, &state), None, "{name}: none left");
+            let crate::core::State { bag, events, .. } = &mut state;
+            assert!(bag.add(&core, events, item, 1));
+            state.rules = Some(crate::core::Rules { repel_again: Some(false), ..crate::core::Rules::modern() });
+            assert_eq!(crate::item_use::repel_again_script(&core, &state), None, "{name}: the row OFF");
+            state.rules = Some(crate::core::Rules::firered());
+            assert_eq!(crate::item_use::repel_again_script(&core, &state), None, "{name}: FireRed original");
+        }
     }
 
     #[test]

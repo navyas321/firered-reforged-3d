@@ -51,7 +51,7 @@ pub struct Row {
 /// 739, BULBASAUR 740, CHARMANDER 741). The League's rooms switch to them exactly where FireRed does (`call_if_set FLAG_SYS_CAN_LINK_WITH_RS`).
 pub const SECOND_TEAMS: [u16; 7] = [735, 736, 737, 738, 739, 740, 741];
 
-pub const TEAMS: [Row; 17] = [
+pub const TEAMS: [Row; 16] = [
     Row { trainer: 348, form: "kangaskhan_mega", needs_key_stone: false },
     Row { trainer: 349, form: "kangaskhan_mega", needs_key_stone: true },
     Row { trainer: 350, form: "kangaskhan_mega", needs_key_stone: true },
@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn a_team_with_no_mega_kind_has_its_closest_pokemon_replaced_and_never_grows() {
         let data = Data::source();
-        let expected: [(u16, usize, bool, &str, u8); 17] = [
+        let expected: [(u16, usize, bool, &str, u8); 16] = [
             (348, 2, false, "KANGASKHAN", 29),
             (349, 1, false, "KANGASKHAN", 35),
             (350, 4, true, "KANGASKHAN", 50),

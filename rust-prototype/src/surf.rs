@@ -93,6 +93,25 @@ pub enum Ask {
     WallOfWater,
 }
 
+/// FireRed's own script for water to surf on (data/scripts/surf.inc): the question, the Pokemon's own SURF, the effect.
+pub const USE_SURF_SCRIPT: &str = "EventScript_UseSurf";
+
+/// FireRed original (the HMs are kept): the script GetInteractedWaterScript answers A at water with, if any. Fast water, with a Pokemon in
+/// the party that knows SURF: the current is too fast. Water to surf on, with FLAG_BADGE05_GET (the SOULBADGE) and a Pokemon that knows
+/// SURF: EventScript_UseSurf (it asks, and its effect is the jump). Under Modern, and with neither, nothing here: Modern's techniques
+/// are the field's (surf_field.rs), and the player is told nothing by FireRed's code.
+pub fn original_script(data: &Data, state: &State, ask: Ask) -> Option<&'static str> {
+    if state.rules().no_hms() || !field_move::party_knows(data, state, SURF) {
+        return None;
+    }
+    match ask {
+        Ask::TooFast => Some(CURRENT_TOO_FAST),
+        Ask::Surf => (!field_move::badge_missing(state, SURF)).then_some(USE_SURF_SCRIPT),
+        // A waterfall is answered by the field before this (surf_field.rs).
+        Ask::Waterfall | Ask::WallOfWater => None,
+    }
+}
+
 /// What the cell the player faces holds for him (GetInteractedWaterScript, IsPlayerFacingSurfableFishableWater): fast water first, then
 /// water the land-walking player cannot step on. Nobody stands on the cell (he is never put down on a person).
 pub fn facing(world: &World, game: &Game) -> Option<Ask> {
@@ -178,7 +197,9 @@ impl Game {
 /// whose made model can carry him); on anything else he is not. A surfer who fainted, left or was moved is replaced the same way, so he
 /// is never left on water without a Pokemon under him (RD-12) and never on land on one. While a jump is under way nothing changes.
 pub fn keep(game: &mut Game, world: &World, data: &Data, state: &State, fit: &dyn Fn(u16) -> bool) {
-    game.strength = field_move::is_on(data, state, field_move::STRENGTH);
+    // Modern: the technique is on. FireRed original: boulders move once FireRed's own script has set FLAG_SYS_USE_STRENGTH (TryPushBoulder
+    // reads only that flag; the map's entry clears it, core.rs clear_temp).
+    game.strength = field_move::is_on(data, state, field_move::STRENGTH) || (!state.rules().no_hms() && state.events.flag_get(field_move::FLAG_SYS_USE_STRENGTH));
     // FH-14: under FireRed original nothing of this is on: the HMs keep the field, and the avatar is as it always was.
     if !state.rules().no_hms() || game.motion.is_some() {
         return;
@@ -187,7 +208,8 @@ pub fn keep(game: &mut Game, world: &World, data: &Data, state: &State, fit: &dy
     let carrier = || field_move::pick(data, state, SURF, None, &|m| fit(m.species)).and_then(|who| Surfer::of(who, &state.party));
     match (game.surf, wet) {
         (Some(s), true) if !s.still(&state.party) => game.surf = carrier(),
-        (None, true) if game.elevation != LAND => {
+        // FL-4: a low flyer skimming the water is still the flyer, never the swimmer.
+        (None, true) if game.elevation != LAND && !game.mount.is_some_and(|m| crate::flight::is_flyer(m.species)) => {
             game.surf = carrier();
             game.mount = None;
         }
@@ -315,4 +337,74 @@ mod tests {
         }
         assert_eq!((g.position, g.surf.is_some()), (Cell(10, 18), true), "the land ahead ends it");
     }
+    /// The preset decides who answers A at water. FireRed original (the HMs are kept): with the SOULBADGE and a party Pokemon that knows
+    /// SURF, GetInteractedWaterScript answers with EventScript_UseSurf, which run on the runner asks FireRed's question with that Pokemon's
+    /// nickname, and its yes is FLDEFF_USE_SURF for that party slot; fast water answers the current's script; no badge or nobody who knows
+    /// it, nothing. Modern: this function says nothing, whatever is held (the technique is the field's, one press, FH-5).
+    #[test]
+    fn under_firered_original_the_water_asks_through_eventscript_usesurf_and_under_modern_it_does_not() {
+        use crate::field::{Data as Scripts, Host, Step, Vm};
+        let d = Data::source();
+        let scripts = Scripts::source();
+        let knowing = |rules: Rules, badge: bool, knows: bool| {
+            let mut state = State::new(&d, 1, 2);
+            state.rules = Some(rules);
+            let mut mon = Pokemon::create(&d, &mut state.rng, d.ids["SPECIES_LAPRAS"], 30, 31, Some(0), crate::core::OtId::Player, state.trainer_id).unwrap();
+            mon.nickname = Some("SKY".into());
+            if knows {
+                mon.moves[0] = d.ids["MOVE_SURF"];
+            }
+            state.party = vec![mon];
+            if badge {
+                state.events.flag_set(0x820 + SURF as u16);
+            }
+            state
+        };
+        let original = Rules::firered();
+        assert_eq!(original_script(&d, &knowing(original, true, true), Ask::Surf), Some(USE_SURF_SCRIPT));
+        assert_eq!(original_script(&d, &knowing(original, true, true), Ask::TooFast), Some(CURRENT_TOO_FAST));
+        assert_eq!(original_script(&d, &knowing(original, false, true), Ask::Surf), None, "no SOULBADGE");
+        assert_eq!(original_script(&d, &knowing(original, true, false), Ask::Surf), None, "nobody knows SURF");
+        let mut modern = knowing(Rules::modern(), true, true);
+        modern.bag.add(&d, &mut modern.events, d.ids["ITEM_HM03"], 1);
+        assert_eq!(original_script(&d, &modern, Ask::Surf), None, "Modern: no script, the technique answers");
+        assert!(field_move::is_on(&d, &modern, SURF));
+        // The script itself, on the runner: the question and the Pokemon's name, then the effect for its party slot.
+        let mut state = knowing(original, true, true);
+        let mut vm = Vm::start(&scripts, USE_SURF_SCRIPT).unwrap();
+        let (mut asked, mut effect, mut lines) = (false, None, vec![]);
+        for _ in 0..50 {
+            match vm.run(&scripts, &d, &mut state, 10_000).unwrap() {
+                Step::End => break,
+                Step::Budget => panic!("the script never ended"),
+                Step::Host(Host::Message(address)) => lines.push(scripts.text(address).unwrap().to_string()),
+                Step::Host(Host::Choice(_)) => {
+                    asked = true;
+                    state.events.var_set(0x800d, 1).unwrap();
+                }
+                Step::Host(Host::DoFieldEffect(n)) => effect = Some((n, vm.field_effect_arguments[0])),
+                Step::Host(_) => {}
+            }
+        }
+        assert!(asked && effect == Some((9, 0)) && vm.strings[0] == "SKY", "{asked} {effect:?}");
+        assert!(lines.iter().any(|l| l.contains("Would you like to SURF?")) && lines.iter().any(|l| l.contains("used SURF!")), "{lines:?}");
+        // Nobody knows it: FireRed's script ends with no question and no effect (it may still release the player first).
+        let mut state = knowing(original, true, false);
+        let mut vm = Vm::start(&scripts, USE_SURF_SCRIPT).unwrap();
+        let mut ended = false;
+        for _ in 0..50 {
+            match vm.run(&scripts, &d, &mut state, 10_000).unwrap() {
+                Step::End => {
+                    ended = true;
+                    break;
+                }
+                Step::Budget => panic!("the script never ended"),
+                Step::Host(Host::Choice(_)) => panic!("asked with nobody who knows SURF"),
+                Step::Host(Host::DoFieldEffect(n)) => panic!("effect {n} with nobody who knows SURF"),
+                Step::Host(_) => {}
+            }
+        }
+        assert!(ended, "the script ends");
+    }
+
 }

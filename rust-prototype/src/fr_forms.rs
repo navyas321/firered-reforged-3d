@@ -256,10 +256,10 @@ mod tests {
     /// GenerateUnownPersonalityByLetter draws until the letter is the wanted one, the high half first.
     #[test]
     fn a_chamber_slot_gives_its_letter() {
-        let mut n = 0u16;
+        let mut calls = 0u32;
         let p = unown::personality_for(3, || {
-            n = n.wrapping_add(0x0101);
-            n
+            calls += 1;
+            if calls % 2 == 0 { 3 } else { 0 }
         });
         assert_eq!(unown::letter(p), 3);
         // The draws are the halves, high first: the first the draw gives is the high half.

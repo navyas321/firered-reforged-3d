@@ -18,6 +18,9 @@ ONLY the records proved by their own text are read; every other record is counte
   0x73  a label                     a 64-byte name ('Waza_ew0052').
   0x3a  the place record, LIKELY (not proved: the numbers are not text): word 0 the side (0 the attacker, 1 the target), word 1
         the attach number. Its other words are not read.
+  a camera (O4, MO-37): ANY other record whose first 256 bytes are the text of a path under 'data:/bin/battle/waza/camera/' names a camera
+        file at its start frame. Proved by the text alone; the camera file's own curves are not read (its format is not proved), the game cuts
+        to a shot of its own at that frame.
 The track (the record's third word) is the handle an effect keeps: a place or an animation record belongs to the particle file or
 model that has the same track and is running at its frame.
 """
@@ -30,6 +33,7 @@ PARTICLE, MODEL, MODEL_ANIM, SOUND, LABEL, PLACE = 0x36, 0x4d, 0x67, 0x70, 0x73,
 READ_OPS = (PARTICLE, MODEL, MODEL_ANIM, SOUND, LABEL, PLACE)
 PARTICLE_DIR = 'data:/bin/battle/waza/particle/'
 MODEL_DIR = 'data:/bin/battle/waza/model/'
+CAMERA_DIR = 'data:/bin/battle/waza/camera/'
 
 # opcode -> its length in 4-byte words. The file does not write the length; it is PROVED per opcode like this (derive_sizes, run
 # over all 353 timelines; the tests re-run it when the files are present): start from OP_CANDIDATES (the gaps seen between record
@@ -224,9 +228,14 @@ def summarize(d):
     hit: the earliest particle or model whose name holds `hit` ({frame, file}) or None;
     skipped: record count per opcode for every record not read."""
     first, last, records = parse(d)
-    out = dict(first=first, last=last, labels=[], sounds=[], particles=[], models=[], hit=None, skipped={})
+    out = dict(first=first, last=last, labels=[], sounds=[], particles=[], models=[], cameras=[], hit=None, skipped={})
     places, anims = [], []
     for r in records:
+        if r.op not in READ_OPS:
+            p = text_at(r.params)
+            if p and p.startswith(CAMERA_DIR):
+                out['cameras'].append(dict(frame=r.start, file=p[len(CAMERA_DIR):]))
+                continue
         if r.op == PARTICLE:
             p = text_at(r.params)
             if p and p.startswith(PARTICLE_DIR):

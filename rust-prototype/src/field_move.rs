@@ -127,6 +127,12 @@ pub fn is_on(data: &Data, state: &State, k: usize) -> bool {
     state.rules().no_hms() && !badge_missing(state, k) && data.ids.get(t.hm).is_some_and(|hm| state.bag.has(data, *hm, 1))
 }
 
+/// PartyHasMonWithSurf and its like (field_specials / party_menu.c): some Pokemon of the party knows the field move (a fainted one too,
+/// FireRed only reads its moves). The HM game's test; the techniques of Modern never ask it.
+pub fn party_knows(data: &Data, state: &State, k: usize) -> bool {
+    state.party.iter().any(|m| listed_knows(data, m, k))
+}
+
 /// FH-5, FH-15 (Modern): A at a small tree with CUT on cuts it at once, no question (the question is FireRed's, and stays where the
 /// HMs do): the script that runs the effect (FireRed's own EventScript_FldEffCut, as the card's CUT does) and who does it.
 pub fn tree_visit(data: &Data, state: &State) -> Option<(&'static str, Doer)> {
@@ -213,7 +219,8 @@ pub fn on_card(data: &Data, state: &State) -> Vec<usize> {
 
 /// Who does `k` when it is chosen on the card of the Pokemon in `card` (FireRed: that Pokemon, when it knows the move and has not fainted), else FH-17's.
 pub fn doer_from_card(data: &Data, state: &State, k: usize, card: usize) -> Option<Doer> {
-    if state.party.get(card).is_some_and(|m| m.hp > 0 && listed_knows(data, m, k)) {
+    // FireRed only reads the card's moves; the technique rules of Modern (FH-17) pass a fainted one over.
+    if state.party.get(card).is_some_and(|m| (m.hp > 0 || !state.rules().no_hms()) && listed_knows(data, m, k)) {
         return Some(Doer::Team(card));
     }
     doer(data, state, k, None)

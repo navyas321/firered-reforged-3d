@@ -1,6 +1,6 @@
 //! Roaming wild Pokémon in the field (BL-2866): runs the rules in `firered_native_prototype::roam` on
-//! the game ticks, draws each one (its Let's Go model, or a shaking-grass marker for a kind without
-//! one) and starts the wild battle when one touches the player. Design: firered-build/design/
+//! the game ticks, draws each one (its Let's Go model; FireRed's own front picture turned to the camera for a kind without
+//! one, 0.21.0; a shaking-grass marker where that picture is not there either) and starts the wild battle when one touches the player. Design: firered-build/design/
 //! BL-2866-roaming-wild-pokemon.md (version 2).
 use super::*;
 use firered_native_prototype::encounter::RateModifiers;
@@ -28,6 +28,9 @@ pub(super) struct Roamers {
     pub battles: u32,
     /// CPU time of the last roaming update, in microseconds (design test 16).
     pub cost_us: f32,
+    /// SH-1, SH-5: each roaming Pokemon as it was made when it appeared (its personality, so whether it is shiny, is known before its
+    /// battle, which starts with this very Pokemon). A kind the made Pokemon cannot be built for has none: its battle makes it.
+    pub made: HashMap<u32, firered_native_prototype::core::Pokemon>,
     /// `roam::roamable` for the current map, worked out once per map.
     roamable: Option<(String, bool)>,
     marker: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
@@ -51,6 +54,7 @@ impl Roamers {
             applies: false,
             battles: 0,
             cost_us: 0.,
+            made: HashMap::new(),
             roamable: None,
             marker: None,
             rules: {
@@ -60,6 +64,18 @@ impl Roamers {
         }
     }
 
+    /// The roaming Pokemon that are shiny (SH-5), by number.
+    pub fn shiny_ids(&self) -> Vec<u32> {
+        self.made.iter().filter(|(_, m)| m.is_shiny()).map(|(id, _)| *id).collect()
+    }
+    /// SZ-1: the height scalar of roaming Pokemon `id` as it was made when it appeared (average for one that has none made).
+    pub fn size_of(&self, id: u32) -> u8 {
+        self.made.get(&id).map_or(firered_native_prototype::size::AVERAGE, |m| m.size)
+    }
+    /// SZ-4: the roaming Pokemon that carry an aura (XL red, XS blue), by number.
+    pub fn auras(&self) -> Vec<(u32, firered_native_prototype::size::Aura)> {
+        self.made.iter().filter_map(|(id, m)| firered_native_prototype::size::aura_of(m.size).map(|a| (*id, a))).collect()
+    }
     /// The entity drawing roaming Pokémon `id` (its model or marker).
     pub fn entity(&self, id: u32) -> Option<Entity> {
         self.entities.get(&id).copied()
@@ -97,9 +113,10 @@ pub(super) fn update(
     mut roamers: ResMut<Roamers>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     scenery: Res<models::Scenery>,
-    mut markers: Query<(Entity, &Marker, &mut Transform, &mut Visibility)>,
+    mut markers: Query<(Entity, &Marker, &mut Transform, &mut Visibility, Option<&billboard::BoardSize>)>,
     characters: Query<&models::Character>,
     team: Res<super::team_screen::Team>,
+    server: Res<AssetServer>,
 ) {
     let started = std::time::Instant::now();
     let roamers = &mut *roamers;
@@ -107,6 +124,7 @@ pub(super) fn update(
     if let Some(id) = roamers.in_battle {
         if !battle.active && !field.waiting_on_host() {
             roamers.state.battle_finished(id);
+            roamers.made.remove(&id);
             if let Some(e) = roamers.entities.remove(&id) {
                 c.entity(e).despawn();
             }
@@ -165,6 +183,7 @@ pub(super) fn update(
                 || roamers.contact.is_some()
                 || s.game.dialogue.is_some()
                 || s.game.script_locked
+                || s.game.sky.is_some()
                 || field.active(),
             player_pos: [s.displayed.x, s.displayed.z],
             player_cell: s.game.position,
@@ -194,9 +213,34 @@ pub(super) fn update(
             RoamEvent::Spawned(id) => {
                 let Some(r) = roamers.state.get(id) else { continue };
                 let at = Vec3::new(r.pos()[0], 0., r.pos()[1]);
-                let key = model_key(&r.species);
-                let entity = if p.pokemon_models && catalog.has(&key) {
+                let (species, level) = (r.species.clone(), r.level);
+                // SH-1: it is made as it appears, so a shiny one shows its colours in the grass before its battle.
+                let made = {
+                    let persistence::Session { data, state, .. } = &mut *session;
+                    firered_native_prototype::encounter::create_land_mon(data, state, &species, level).ok()
+                };
+                let shiny = made.as_ref().is_some_and(|m| m.is_shiny());
+                // `--roam-force-size` (the hidden proof of SZ-4 only): every other Pokemon that appears is made XL, the rest XS, as the
+                // spawner's roll can make them, so a picture of the aura does not wait for a 1-in-120 roll. Nothing else is set by hand.
+                let made = made.map(|mut m| {
+                    if std::env::args().any(|a| a == "--roam-force-size") {
+                        m.size = if id % 2 == 1 { 250 } else { 3 };
+                    }
+                    m
+                });
+                if let Some(m) = made {
+                    roamers.made.insert(id, m);
+                }
+                let key = models::worn_key(model_key(&species), shiny);
+                let has_model = catalog.has(&key);
+                // A kind with no model stands as FireRed's front picture turned to the camera (billboard.rs), in its height class.
+                let board = p.pokemon_models.then(|| billboard::field_file(has_model, billboard::exists, &key)).flatten();
+                let entity = if p.pokemon_models && has_model {
                     models::spawn(&mut c, &catalog, &key, models::Role::Wild(id), at)
+                } else if let Some(file) = board {
+                    let (mesh, material) = billboard::parts(&server, &mut meshes, &mut materials, &file);
+                    let size = billboard::field_frame_m(billboard::height_dm(&session.data, &key));
+                    c.spawn((Marker(id), billboard::Billboard, billboard::BoardSize(size), Mesh3d(mesh), MeshMaterial3d(material), Transform::from_translation(at).with_scale(Vec3::new(size, size, 1.)), Visibility::Hidden)).id()
                 } else {
                     let (mesh, material) = roamers
                         .marker
@@ -211,6 +255,7 @@ pub(super) fn update(
                 roamers.entities.insert(id, entity);
             }
             RoamEvent::Left(id) => {
+                roamers.made.remove(&id);
                 if let Some(e) = roamers.entities.remove(&id) {
                     c.entity(e).despawn();
                 }
@@ -228,11 +273,13 @@ pub(super) fn update(
             let picked = roamers.state.get(id).map(|r| (r.species.clone(), r.level, r.legend));
             match (picked, party_slot) {
                 (Some((species, level, legend)), Some(slot)) => {
-                    // RM-5, RM-6: the player's roamer is fought from its saved record (HP, status, IVs), the others as drawn.
+                    // RM-5, RM-6: the player's roamer is fought from its saved record (HP, status, IVs), the others as made when they appeared (SH-1):
+                    // the Pokemon it was made as, else the battle makes one as a step encounter does.
+                    let made = roamers.made.remove(&id);
                     let started = if legend {
                         field_screen::begin_roamer_battle(slot, &mut field, &mut s, &mut session, &mut battle)
                     } else {
-                        field_screen::begin_wild_battle(&species, level, slot, &mut field, &mut s, &mut session, &mut battle)
+                        field_screen::begin_wild_battle_as(&species, level, slot, firered_native_prototype::battle::Ghost::None, made, &mut field, &mut s, &mut session, &mut battle)
                     };
                     match started {
                         Ok(()) => {
@@ -253,13 +300,21 @@ pub(super) fn update(
     roamers.cost_us = started.elapsed().as_secs_f32() * 1e6;
     // Markers follow their roaming Pokémon and shake.
     let t = time.elapsed_secs();
-    for (entity, Marker(id), mut transform, mut visibility) in &mut markers {
+    for (entity, Marker(id), mut transform, mut visibility, board) in &mut markers {
         let Some((pos, r)) = roamers.drawn(*id) else {
             c.entity(entity).despawn();
             continue;
         };
         let ground = scenery.ground(p.letsgo_scenery, &s.game.map, pos[0], pos[1]);
         transform.translation = Vec3::new(pos[0], ground, pos[1]);
+        if let Some(billboard::BoardSize(size)) = board {
+            // A picture board stands upright on the ground and is turned to the camera by `billboard::face`; it grows in and out with the Pokemon.
+            let grown = size * r.scale();
+            transform.translation = Vec3::new(pos[0], ground + grown * 0.5, pos[1]);
+            transform.scale = Vec3::new(grown, grown, 1.);
+            *visibility = if battle.active { Visibility::Hidden } else { Visibility::Inherited };
+            continue;
+        }
         let shake = if r.moving() { 0.25 } else { 0.08 + 0.06 * (t * 1.7 + *id as f32).sin().max(0.) };
         transform.rotation = Quat::from_rotation_z((t * 22. + *id as f32).sin() * shake);
         transform.scale = Vec3::splat(r.scale());
@@ -301,6 +356,26 @@ fn watched(actors: &firered_native_prototype::actors::Actors, data: &firered_nat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SZ-4, SZ-8: a wild Pokemon the spawner made XL (scalar 250) is drawn 1.19 times and carries the red aura, an XS the blue one, an average
+    /// one neither; with the rule off the spawner makes none of them. Starts where the field does: the Pokemon `create_land_mon` makes as it appears.
+    #[test]
+    fn a_size_the_spawner_made_is_drawn_and_carries_its_aura() {
+        use firered_native_prototype::size::{self, Aura};
+        let data = firered_native_prototype::core::Data::source();
+        let mut state = firered_native_prototype::core::State::new(&data, 42, 1234);
+        let mut roamers = Roamers::new(1);
+        for (id, scalar) in [(1u32, 250u8), (2, 3), (3, 128), (4, 30)] {
+            let mut mon = firered_native_prototype::encounter::create_land_mon(&data, &mut state, "Pidgey", 4).unwrap();
+            mon.size = scalar;
+            roamers.made.insert(id, mon);
+        }
+        assert!((size::factor(roamers.size_of(1)) - 1.19).abs() < 0.01);
+        assert_eq!(size::factor(roamers.size_of(99)), 1., "a Pokemon with none made is average");
+        let mut auras = roamers.auras();
+        auras.sort_by_key(|(id, _)| *id);
+        assert_eq!(auras, [(1, Aura::Red), (2, Aura::Blue)]);
+    }
 
     /// D-460 point 3, on the game's own data: Viridian Forest's trainers' lines and a script's trigger cell are kept
     /// clear of wild Pokemon, and ordinary grass is not.

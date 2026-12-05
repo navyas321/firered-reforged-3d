@@ -266,10 +266,36 @@ fn drawable(keys: &[String], has: impl Fn(&str) -> bool) -> Vec<usize> {
 }
 
 /// A kind's picture without its model: FireRed's front battle picture when the player's ROM provided one
-/// (assets/battle), else its first letter.
+/// (assets/battle), else its party icon (0.21.0), else its first letter.
 pub(super) fn fallback(server: &AssetServer, key: &str) -> Portrait {
-    let file = super::battle_screen::sprite_path(key, true);
-    if models::asset_root().join(&file).is_file() { Portrait::Battle(server.load(file)) } else { letter(key) }
+    let root = models::asset_root();
+    match pick(|file| root.join(file).is_file(), key) {
+        Pick::Front(file) => Portrait::Battle(server.load(file)),
+        Pick::Icon(file) => Portrait::Icon(server.load(file)),
+        Pick::Letter => letter(key),
+    }
+}
+
+/// The file a kind's party icon is read from (made by tools/import_battle_art.py: two 32 by 32 frames, the first on top).
+pub(super) fn icon_path(key: &str) -> String {
+    format!("battle/{}_icon.png", key.to_lowercase())
+}
+
+/// Which of a kind's pictures the fallback draws (`has` says whether a file under the assets exists).
+#[derive(Debug, PartialEq)]
+pub(super) enum Pick {
+    Front(String),
+    Icon(String),
+    Letter,
+}
+
+pub(super) fn pick(has: impl Fn(&str) -> bool, key: &str) -> Pick {
+    let front = super::battle_screen::sprite_path(key, true);
+    if has(&front) {
+        return Pick::Front(front);
+    }
+    let icon = icon_path(key);
+    if has(&icon) { Pick::Icon(icon) } else { Pick::Letter }
 }
 
 fn letter(key: &str) -> Portrait {
@@ -576,6 +602,18 @@ fn copied(event: On<ScreenshotCaptured>, mut c: Commands, mut portraits: ResMut<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ICON-1-386: the party screen's fallback asks for the front picture, then the kind's party icon, then its letter.
+    #[test]
+    fn the_party_screen_looks_the_party_icon_up_after_the_front_picture() {
+        assert_eq!(icon_path("Chikorita"), "battle/chikorita_icon.png");
+        let both = |f: &str| f == "battle/chikorita_front.png" || f == "battle/chikorita_icon.png";
+        assert_eq!(pick(both, "chikorita"), Pick::Front("battle/chikorita_front.png".into()));
+        let icon_only = |f: &str| f == "battle/chikorita_icon.png";
+        assert_eq!(pick(icon_only, "chikorita"), Pick::Icon("battle/chikorita_icon.png".into()));
+        assert_eq!(pick(|_| false, "chikorita"), Pick::Letter, "no file at all is today's look: the letter");
+        assert_eq!(pick(icon_only, "bulbasaur"), Pick::Letter, "another kind's icon is not this kind's");
+    }
 
     #[test]
     fn a_kind_with_no_model_gets_no_picture_and_the_others_keep_their_slots() {

@@ -470,7 +470,8 @@ fn finish_teach(team: &mut Team, state: &mut State, data: &Data, replace: Option
         }
     } else {
         mon.adjust_friendship(data, firered_native_prototype::core::FriendshipEvent::LearnTmhm);
-        if !tm_case::is_hm_item(data, item) {
+        // TMS KEPT (the Modern rows): a TM is not used up under today's rule.
+        if !tm_case::is_hm_item(data, item) && !state.rules().tms_kept() {
             state.bag.remove(data, item, 1);
         }
     }
@@ -893,6 +894,7 @@ mod tests {
     #[test]
     fn a_tm_is_learned_into_a_free_slot_and_used_up() {
         let (data, mut state, run) = setup();
+        state.rules = Some(firered_native_prototype::core::Rules::firered());
         let tm = give(&mut state, &data, "ITEM_TM39", 2);
         let slot = geodude(&data, &mut state);
         let mut team = Team::default();
@@ -903,6 +905,29 @@ mod tests {
         assert!(state.bag.has(&data, tm, 1) && !state.bag.has(&data, tm, 2), "one TM39 left");
         dismiss(&mut team, &mut state, &data, &run);
         assert!(!team.open);
+    }
+
+    /// TMS NOT USED UP (the Modern rows): under Modern's rule the same lesson leaves both TM39 in the bag; the row OFF alone uses it up; an HM
+    /// is kept either way.
+    #[test]
+    fn a_tm_stays_in_the_bag_under_the_modern_rule() {
+        let (data, mut state, run) = setup();
+        let tm = give(&mut state, &data, "ITEM_TM39", 2);
+        assert!(state.rules().tms_kept());
+        let slot = geodude(&data, &mut state);
+        let mut team = Team::default();
+        teach(&mut team, &mut state, &data, &run, tm, slot);
+        assert_eq!(lines(&team), vec!["GEODUDE learned ROCK TOMB!".to_string()]);
+        assert!(state.bag.has(&data, tm, 2), "both TM39 kept");
+        // The row OFF on its own: used up.
+        state.rules = Some(firered_native_prototype::core::Rules { tms_kept: Some(false), ..firered_native_prototype::core::Rules::modern() });
+        let slot = {
+            state.party[slot].moves[1] = 0;
+            slot
+        };
+        dismiss(&mut team, &mut state, &data, &run);
+        teach(&mut team, &mut state, &data, &run, tm, slot);
+        assert!(state.bag.has(&data, tm, 1) && !state.bag.has(&data, tm, 2), "one used up with the row OFF");
     }
 
     /// Not compatible, and already known: FireRed's words, the TM kept.
@@ -928,6 +953,7 @@ mod tests {
     #[test]
     fn with_four_moves_it_asks_which_to_forget_and_an_hm_move_is_never_forgotten() {
         let (data, mut state, run) = setup();
+        state.rules = Some(firered_native_prototype::core::Rules::firered());
         let tm = give(&mut state, &data, "ITEM_TM39", 1);
         let slot = geodude(&data, &mut state);
         state.party[slot].moves = [data.ids["MOVE_TACKLE"], data.ids["MOVE_CUT"], data.ids["MOVE_DEFENSE_CURL"], data.ids["MOVE_ROCK_THROW"]];

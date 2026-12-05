@@ -124,6 +124,12 @@ tutor_learnsets = {int(s): int(bits) for s, bits in re.findall(r'^TUTOR (\d+) (\
 tutor_moves = [int(m) for _, m in sorted((int(i), m) for i, m in re.findall(r'^TUTORMOVE (\d+) (\d+)$', resolved, re.M))]
 assert len(tutor_moves) == 15 and tutor_moves[9] == ids['MOVE_SOFT_BOILED'] and tutor_moves[5] == ids['MOVE_COUNTER'], tutor_moves
 assert tutor_learnsets[ids['SPECIES_CHANSEY']] >> 9 & 1 and not tutor_learnsets.get(ids['SPECIES_RATTATA'], 0) >> 9 & 1, "SOFTBOILED is CHANSEY's, not RATTATA's"
+
+# 0.21.0 TMHM-8: eight kinds have no machine or tutor row because the decomp gives them none (TMHM_LEARNSET(0), tutor 0), not because a lookup missed them:
+# UNOWN, WOBBUFFET, SMEARGLE, WURMPLE, SILCOON, CASCOON, WYNAUT and BELDUM learn nothing by TM, HM or tutor in Gen 3. "No row" is right; checked here.
+for _kind in ('UNOWN', 'WOBBUFFET', 'SMEARGLE', 'WURMPLE', 'SILCOON', 'CASCOON', 'WYNAUT', 'BELDUM'):
+    assert re.search(r'\[SPECIES_%s\]\s*=\s*TMHM_LEARNSET\(0\)' % _kind, tmhm_source), _kind
+    assert not tmhm_learnsets.get(ids['SPECIES_' + _kind]) and not tutor_learnsets.get(ids['SPECIES_' + _kind]), _kind
 assert len(item_effects) == 63 == len(effect_rows), (len(item_effects), [l for l in resolved.splitlines() if l.startswith('EFFECT ')][:3])
 for sid, name in pointer_pairs:
     if sid in species and name in sets:

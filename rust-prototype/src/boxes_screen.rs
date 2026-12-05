@@ -333,7 +333,7 @@ pub(super) fn draw(
                             hp: m.hp,
                             max_hp: m.stats[0],
                             gender: super::start_menu::gender(data, m),
-                            status: if m.hp == 0 { Some("FNT") } else { super::start_menu::status_word(m.status) },
+                            status: firered_native_prototype::pokerus::ailment(m.hp, m.status, m.pokerus),
                             portrait: Some(portraits.picture(i)),
                             tag: None,
                             held: firered_native_prototype::held_items::mark(data, m.held_item),

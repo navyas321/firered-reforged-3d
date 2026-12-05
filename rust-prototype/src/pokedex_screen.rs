@@ -98,6 +98,12 @@ pub(super) fn height_weight_of(data: &Data, species: u16, form: u8) -> (String, 
     height_weight_dm_hg(u32::from(s.height_dm), u32::from(s.weight_hg))
 }
 
+/// SZ-3: `height_weight_of` for one Pokemon, its height and weight scaled by its height scalar (size.rs `scaled`: 0.80 to 1.20 times).
+pub(super) fn height_weight_sized(data: &Data, species: u16, form: u8, size: u8) -> (String, String) {
+    let Some(s) = data.kind_row(species, form) else { return height_weight_of(data, species, form) };
+    height_weight_dm_hg(firered_native_prototype::size::scaled(u32::from(s.height_dm), size), firered_native_prototype::size::scaled(u32::from(s.weight_hg), size))
+}
+
 /// The look codes from here up are Mega Evolutions: `MEGA_LOOK` + the form's place in the table (MG-14); below it the regional forms (FV-8).
 pub(super) const MEGA_LOOK: u8 = 100;
 
@@ -403,7 +409,13 @@ pub(super) fn draw(
                     for (n, name, caught, seen) in &shown.rows {
                         let icon = if *caught { Icon::Ball } else { Icon::Pokedex };
                         let mark = if *caught { "OWN" } else if *seen { "SEEN" } else { "" };
-                        parts::list_row(col, &kit, icon, &format!("{n:03}  {name}"), mark, *n == shown.cursor_number, accent, t::CARD_W);
+                        // 0.21.0 (ICON-1-386): a seen or owned kind shows its party icon when the file is there, else today's disc.
+                        let mon = (*caught || *seen)
+                            .then(|| list.iter().find(|(m, _)| m == n).map(|(_, id)| super::portraits::icon_path(&super::models::species_key(data, *id))))
+                            .flatten()
+                            .filter(|file| super::models::asset_root().join(file).is_file())
+                            .map(|file| server.load(file));
+                        parts::list_row_mon(col, &kit, icon, mon, &format!("{n:03}  {name}"), mark, *n == shown.cursor_number, accent, t::CARD_W);
                     }
                 });
                 parts::panel(
