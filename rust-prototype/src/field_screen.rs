@@ -4267,12 +4267,9 @@ pub(super) fn update(
                         // ShowDiploma (field_specials.c 90, diploma.c): the document's words (strings.c 963-967) in the box; its picture is not
                         // drawn. Reached only with the Kanto POKEDEX complete (the Condominiums' designer).
                         "ShowDiploma" => {
-                            let kind = if session.state.national_pokedex_enabled() { "NATIONAL" } else { "KANTO" };
-                            let pages = vec![
-                                format!("PLAYER: {}", session.state.player_name()),
-                                format!("This document is issued in\nrecognition of your magnificent\nachievement - the completion of\nthe {kind} POK\u{e9}DEX."),
-                                "GAME FREAK".to_string(),
-                            ];
+                            // diploma.c tests HasAllMons for the dex it names, never the National Dex flag.
+                            let all = firered_native_prototype::field::has_all_mons(|n| session.state.pokedex.caught_national(n));
+                            let pages = firered_native_prototype::diploma::pages(session.state.player_name(), all);
                             simulation.game.dialogue = Some((field.name.clone(), pages, 0));
                             field.message_ack = false;
                             field.waiting = Some(Host::WaitButton);

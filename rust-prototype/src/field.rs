@@ -58,6 +58,11 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
     (1..KANTO_DEX_COUNT).chain(KANTO_DEX_COUNT + 1..=JOHTO_DEX_COUNT - 3).chain(JOHTO_DEX_COUNT + 1..=NATIONAL_DEX_COUNT - 2).all(caught)
 }
 
+/// HasAllKantoMons (pokedex.c 110-121): every Pokemon of the Kanto Dex caught but MEW.
+pub fn has_all_kanto_mons(caught: impl Fn(u16) -> bool) -> bool {
+    (1..KANTO_DEX_COUNT).all(caught)
+}
+
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
@@ -1012,7 +1017,7 @@ impl Vm {
                     // HasAllKantoMons (pokedex.c 110-121): every Pokemon of the Kanto Dex caught but MEW (the Condominiums' designer,
                     // the trainer card's star).
                     "HasAllKantoMons" => {
-                        state.events.var_set(result, u16::from((1..KANTO_DEX_COUNT).all(|n| state.pokedex.caught_national(n))))?;
+                        state.events.var_set(result, u16::from(has_all_kanto_mons(|n| state.pokedex.caught_national(n))))?;
                         return Ok(None);
                     }
                     // ShouldTryRematchBattle (vs_seeker.c 1013-1020): TRUE only for a trainer the VS SEEKER made ready, or
