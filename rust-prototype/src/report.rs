@@ -138,6 +138,9 @@ pub(super) fn rules_words(r: firered_native_prototype::core::Rules) -> String {
                 }
             }
             // ABILITIES reads MODERN or FIRERED (AB-1), not ON or OFF.
+            if r.day_night() != m.day_night() {
+                rows.push(format!("DAY AND NIGHT {}", r.day_night().label()));
+            }
             if r.abilities() != m.abilities() {
                 rows.push(format!("ABILITIES {}", if r.abilities() { "MODERN" } else { "FIRERED" }));
             }
