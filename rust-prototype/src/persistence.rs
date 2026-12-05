@@ -486,11 +486,20 @@ impl Session {
     }
     /// The state-maker's new Story game (state_maker.rs): as NEW GAME starts one, with the seed the recipe names, so the same recipe
     /// makes the same state. `game` is already the new game's (`Game::new_game`).
-    pub(super) fn new_game_made(game: &mut Game, world: &World, seed: u32) -> Self {
+    pub(super) fn new_game_made(game: &mut Game, world: &World, seed: u32) -> Result<Self, String> {
         let mut session = Self::open_with_seed(PathBuf::new(), false, game, world, seed);
         session.state.play = Some(Play::Story);
         session.active = true;
-        session
+        // FireRed's first field frame: EventScript_ResetAllMapFlags (field_screen.rs runs it when `actor_initialized` is false). It runs here,
+        // BEFORE the recipe, and the state is saved as initialized: left to LOAD GAME it would run after the recipe and set again every hide
+        // flag the recipe cleared (OAK, BILL and MR. FUJI would come back hidden).
+        let field = firered_native_prototype::field::Data::source();
+        let mut reset = firered_native_prototype::field::Vm::start(&field, "EventScript_ResetAllMapFlags")?;
+        if reset.run(&field, &session.data, &mut session.state, 1024)? != firered_native_prototype::field::Step::End {
+            return Err("Map initialization did not finish".into());
+        }
+        session.actor_initialized = true;
+        Ok(session)
     }
     /// The state-maker's write (state_maker.rs): the game's own save of this state, to `out` only (written beside it, then moved in).
     /// It never touches the file this game was read from, makes no previous file, and is no save of the game's own.

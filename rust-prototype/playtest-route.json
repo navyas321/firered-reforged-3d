@@ -192,16 +192,183 @@
       "makes": {
         "flags": [
           {"name": "FLAG_HIDE_CELADON_ROCKETS", "number": "0x05F"},
-          {"name": "FLAG_HIDE_SILPH_SCOPE", "number": "0x037"}
+          {"name": "FLAG_HIDE_SILPH_SCOPE", "number": "0x037"},
+          {"name": "FLAG_HIDE_BULBASAUR_BALL", "number": "0x028"},
+          {"name": "FLAG_HIDE_CHARMANDER_BALL", "number": "0x02A"},
+          {"name": "FLAG_HIDE_RIVAL_IN_LAB", "number": "0x02D"},
+          {"name": "FLAG_HIDE_PEWTER_CITY_GYM_GUIDE", "number": "0x02E"},
+          {"name": "FLAG_HIDE_DOME_FOSSIL", "number": "0x02F"},
+          {"name": "FLAG_HIDE_HELIX_FOSSIL", "number": "0x030"},
+          {"name": "FLAG_HIDE_NUGGET_BRIDGE_ROCKET", "number": "0x031"},
+          {"name": "FLAG_HIDE_BILL_CLEFAIRY", "number": "0x032"},
+          {"name": "FLAG_HIDE_POKEDEX", "number": "0x03A"},
+          {"name": "FLAG_HIDE_CERULEAN_ROCKET", "number": "0x03B"},
+          {"name": "FLAG_HIDE_EEVEE_BALL", "number": "0x057"},
+          {"name": "FLAG_HIDE_GAME_CORNER_ROCKET", "number": "0x05B"},
+          {"name": "FLAG_HIDE_SS_ANNE", "number": "0x087"},
+          {"name": "FLAG_0x0AF", "number": "0x0AF"},
+          {"name": "FLAG_HIDE_ROCKET_HIDEOUT_B2F_MOON_STONE", "number": "0x16F"},
+          {"name": "FLAG_GOT_TM34_FROM_SURGE", "number": "0x231"},
+          {"name": "FLAG_GOT_FOSSIL_FROM_MT_MOON", "number": "0x232"},
+          {"name": "FLAG_HELPED_BILL_IN_SEA_COTTAGE", "number": "0x233"},
+          {"name": "FLAG_GOT_SS_TICKET_DUP", "number": "0x235"},
+          {"name": "FLAG_GOT_TM28_FROM_ROCKET", "number": "0x23F"},
+          {"name": "FLAG_GOT_TM39_FROM_BROCK", "number": "0x254"},
+          {"name": "FLAG_BEAT_RIVAL_IN_OAKS_LAB", "number": "0x258"},
+          {"name": "FLAG_GOT_EEVEE", "number": "0x263"},
+          {"name": "FLAG_FOUND_BOTH_VERMILION_GYM_SWITCHES", "number": "0x264"},
+          {"name": "FLAG_OPENED_ROCKET_HIDEOUT", "number": "0x26D"},
+          {"name": "FLAG_PALLET_LADY_NOT_BLOCKING_SIGN", "number": "0x291"},
+          {"name": "FLAG_GOT_TM03_FROM_MISTY", "number": "0x297"},
+          {"name": "FLAG_GOT_FAME_CHECKER", "number": "0x29B"},
+          {"name": "FLAG_CAN_USE_ROCKET_HIDEOUT_LIFT", "number": "0x2A5"},
+          {"name": "FLAG_VISITED_OAKS_LAB", "number": "0x2CF"},
+          {"name": "FLAG_UNUSED_0x4A8", "number": "0x4A8"},
+          {"name": "FLAG_DEFEATED_MISTY", "number": "0x4B1"},
+          {"name": "FLAG_DEFEATED_LT_SURGE", "number": "0x4B2"},
+          {"name": "FLAG_SYS_POKEMON_GET", "number": "0x828"},
+          {"name": "FLAG_SYS_B_DASH", "number": "0x82F"},
+          {"name": "FLAG_SYS_NOT_SOMEONES_PC", "number": "0x834"},
+          {"name": "FLAG_OPENED_START_MENU", "number": "0x83E"},
+          {"name": "FLAG_WORLD_MAP_PALLET_TOWN", "number": "0x890"},
+          {"name": "FLAG_WORLD_MAP_VIRIDIAN_CITY", "number": "0x891"},
+          {"name": "FLAG_WORLD_MAP_PEWTER_CITY", "number": "0x892"},
+          {"name": "FLAG_WORLD_MAP_CERULEAN_CITY", "number": "0x893"},
+          {"name": "FLAG_WORLD_MAP_LAVENDER_TOWN", "number": "0x894"},
+          {"name": "FLAG_WORLD_MAP_VERMILION_CITY", "number": "0x895"},
+          {"name": "FLAG_WORLD_MAP_CELADON_CITY", "number": "0x896"},
+          {"name": "FLAG_WORLD_MAP_ROUTE4_POKEMON_CENTER_1F", "number": "0x8A2"},
+          {"name": "FLAG_WORLD_MAP_VIRIDIAN_FOREST", "number": "0x8A4"},
+          {"name": "FLAG_WORLD_MAP_MT_MOON_1F", "number": "0x8A5"},
+          {"name": "FLAG_WORLD_MAP_SSANNE_EXTERIOR", "number": "0x8A6"},
+          {"name": "FLAG_WORLD_MAP_UNDERGROUND_PATH_NORTH_SOUTH_TUNNEL", "number": "0x8A7"},
+          {"name": "FLAG_WORLD_MAP_UNDERGROUND_PATH_EAST_WEST_TUNNEL", "number": "0x8A8"},
+          {"name": "FLAG_WORLD_MAP_ROCKET_HIDEOUT_B1F", "number": "0x8AB"},
+          {"name": "FLAG_WORLD_MAP_ROCK_TUNNEL_1F", "number": "0x8B0"},
+          {"name": "FLAG_HIDE_OAK_IN_HIS_LAB", "number": "0x02B", "state": "clear"},
+          {"name": "FLAG_HIDE_BILL_HUMAN_SEA_COTTAGE", "number": "0x033", "state": "clear"},
+          {"name": "FLAG_HIDE_FAME_CHECKER_LT_SURGE_JOURNAL", "number": "0x0A0", "state": "clear"},
+          {"name": "FLAG_HIDE_VERMILION_CITY_OAKS_AIDE", "number": "0x0A1", "state": "clear"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 1},
+          {"name": "VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN", "number": "0x4051", "value": 2},
+          {"name": "VAR_MAP_SCENE_CERULEAN_CITY_RIVAL", "number": "0x4052", "value": 1},
+          {"name": "VAR_MAP_SCENE_ROUTE22", "number": "0x4054", "value": 2},
+          {"name": "VAR_MAP_SCENE_VIRIDIAN_CITY_MART", "number": "0x4057", "value": 2},
+          {"name": "VAR_MAP_SCENE_PALLET_TOWN_RIVALS_HOUSE", "number": "0x4058", "value": 1},
+          {"name": "VAR_MAP_SCENE_S_S_ANNE_2F_CORRIDOR", "number": "0x405B", "value": 1},
+          {"name": "VAR_MAP_SCENE_ROUTE24", "number": "0x406B", "value": 1},
+          {"name": "VAR_MAP_SCENE_PEWTER_CITY", "number": "0x406C", "value": 2},
+          {"name": "VAR_MAP_SCENE_PALLET_TOWN_SIGN_LADY", "number": "0x4070", "value": 2},
+          {"name": "VAR_MAP_SCENE_POKEMON_CENTER_TEALA", "number": "0x407C", "value": 1},
+          {"name": "VAR_MAP_SCENE_CERULEAN_CITY_ROCKET", "number": "0x407D", "value": 1},
+          {"name": "VAR_MAP_SCENE_VERMILION_CITY", "number": "0x407E", "value": 3},
+          {"name": "VAR_MAP_SCENE_MT_MOON_B2F", "number": "0x408B", "value": 1}
+        ],
         "items": [
           {"item": "ITEM_SILPH_SCOPE", "quantity": 1},
-          {"item": "ITEM_LIFT_KEY", "quantity": 1}
+          {"item": "ITEM_LIFT_KEY", "quantity": 1},
+          {"item": "ITEM_NUGGET", "quantity": 1},
+          {"item": "ITEM_MOON_STONE", "quantity": 1},
+          {"item": "ITEM_TEACHY_TV", "quantity": 1},
+          {"item": "ITEM_TM_CASE", "quantity": 1},
+          {"item": "ITEM_FAME_CHECKER", "quantity": 1}
         ],
         "place": {"map": "rocket_hideout_b4f"},
         "team": {"leader": "TRAINER_BOSS_GIOVANNI"},
-        "trainers": ["TRAINER_BOSS_GIOVANNI"]
+        "trainers": [
+          "TRAINER_BOSS_GIOVANNI",
+          "TRAINER_YOUNGSTER_BEN",
+          "TRAINER_YOUNGSTER_TIMMY",
+          "TRAINER_YOUNGSTER_JOEY",
+          "TRAINER_YOUNGSTER_CHAD",
+          "TRAINER_YOUNGSTER_EDDIE",
+          "TRAINER_BUG_CATCHER_SAMMY",
+          "TRAINER_BUG_CATCHER_COLTON",
+          "TRAINER_BUG_CATCHER_GREG",
+          "TRAINER_BUG_CATCHER_JAMES",
+          "TRAINER_BUG_CATCHER_CALE",
+          "TRAINER_BUG_CATCHER_KEIGO",
+          "TRAINER_BUG_CATCHER_ELIJAH",
+          "TRAINER_BUG_CATCHER_CONNER",
+          "TRAINER_LASS_ROBIN",
+          "TRAINER_LASS_RELI",
+          "TRAINER_LASS_ALI",
+          "TRAINER_LASS_HALEY",
+          "TRAINER_LASS_JULIA",
+          "TRAINER_SAILOR_DWAYNE",
+          "TRAINER_CAMPER_LIAM",
+          "TRAINER_CAMPER_ETHAN",
+          "TRAINER_CAMPER_RICKY",
+          "TRAINER_CAMPER_JEFF",
+          "TRAINER_PICNICKER_DIANA",
+          "TRAINER_PICNICKER_NANCY",
+          "TRAINER_PICNICKER_ISABELLE",
+          "TRAINER_PICNICKER_KELSEY",
+          "TRAINER_PICNICKER_ALICIA",
+          "TRAINER_PICNICKER_CAITLIN",
+          "TRAINER_PICNICKER_HEIDI",
+          "TRAINER_PICNICKER_SOFIA",
+          "TRAINER_PICNICKER_MARTHA",
+          "TRAINER_POKEMANIAC_COOPER",
+          "TRAINER_POKEMANIAC_STEVE",
+          "TRAINER_POKEMANIAC_WINSTON",
+          "TRAINER_POKEMANIAC_ASHTON",
+          "TRAINER_SUPER_NERD_MIGUEL",
+          "TRAINER_HIKER_FRANKLIN",
+          "TRAINER_HIKER_NOB",
+          "TRAINER_HIKER_BRICE",
+          "TRAINER_HIKER_TRENT",
+          "TRAINER_HIKER_DUDLEY",
+          "TRAINER_HIKER_ALLEN",
+          "TRAINER_HIKER_LENNY",
+          "TRAINER_ENGINEER_BAILY",
+          "TRAINER_SWIMMER_MALE_LUIS",
+          "TRAINER_RIVAL_OAKS_LAB_CHARMANDER",
+          "TRAINER_RIVAL_CERULEAN_CHARMANDER",
+          "TRAINER_TEAM_ROCKET_GRUNT",
+          "TRAINER_TEAM_ROCKET_GRUNT_5",
+          "TRAINER_TEAM_ROCKET_GRUNT_6",
+          "TRAINER_TEAM_ROCKET_GRUNT_7",
+          "TRAINER_TEAM_ROCKET_GRUNT_18",
+          "TRAINER_LEADER_BROCK",
+          "TRAINER_LEADER_MISTY",
+          "TRAINER_LEADER_LT_SURGE",
+          "TRAINER_GENTLEMAN_TUCKER",
+          "TRAINER_RIVAL_SS_ANNE_CHARMANDER",
+          "TRAINER_HIKER_JEREMY",
+          "TRAINER_CAMPER_FLINT",
+          "TRAINER_PICNICKER_DANA",
+          "TRAINER_PICNICKER_LEAH"
+        ],
+        "trainers_on": [
+          "rocket_hideout_b1f",
+          "rocket_hideout_b2f",
+          "rocket_hideout_b3f",
+          "rocket_hideout_b4f"
+        ],
+        "stood_on": [
+          "pallet",
+          "route1",
+          "viridian",
+          "route2",
+          "pewter",
+          "route3",
+          "route4",
+          "cerulean",
+          "route24",
+          "route25",
+          "route5",
+          "route6",
+          "vermilion",
+          "route9",
+          "route10",
+          "lavender",
+          "route8",
+          "celadon",
+          "route7"
+        ]
       }
     },
     {
@@ -216,7 +383,10 @@
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_BADGE04_GET", "number": "0x823"}
+          {"name": "FLAG_BADGE04_GET", "number": "0x823"},
+          {"name": "FLAG_DEFEATED_ERIKA", "number": "0x4B3"},
+          {"name": "FLAG_GOT_TM19_FROM_ERIKA", "number": "0x293"},
+          {"name": "FLAG_HIDE_FAME_CHECKER_ERIKA_JOURNALS", "number": "0x09E", "state": "clear"}
         ],
         "vars": [],
         "items": [
@@ -224,7 +394,12 @@
         ],
         "place": {"map": "celadon_gym"},
         "team": {"leader": "TRAINER_LEADER_ERIKA"},
-        "trainers": ["TRAINER_LEADER_ERIKA"]
+        "trainers": [
+          "TRAINER_LEADER_ERIKA"
+        ],
+        "trainers_on": [
+          "celadon_gym"
+        ]
       }
     },
     {
@@ -241,15 +416,33 @@
       "makes": {
         "flags": [
           {"name": "FLAG_RESCUED_MR_FUJI", "number": "0x23C"},
-          {"name": "FLAG_GOT_POKE_FLUTE", "number": "0x23D"}
+          {"name": "FLAG_GOT_POKE_FLUTE", "number": "0x23D"},
+          {"name": "FLAG_HIDE_TOWER_RIVAL", "number": "0x051"},
+          {"name": "FLAG_HIDE_TOWER_ROCKET_1", "number": "0x05E"},
+          {"name": "FLAG_HIDE_TOWER_ROCKET_2", "number": "0x083"},
+          {"name": "FLAG_HIDE_TOWER_ROCKET_3", "number": "0x084"},
+          {"name": "FLAG_HIDE_TOWER_FUJI", "number": "0x034"},
+          {"name": "FLAG_HIDE_POKEHOUSE_FUJI", "number": "0x035", "state": "clear"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_POKEMON_TOWER_2F", "number": "0x405D", "value": 1},
+          {"name": "VAR_MAP_SCENE_POKEMON_TOWER_6F", "number": "0x4059", "value": 1}
+        ],
         "items": [
           {"item": "ITEM_POKE_FLUTE", "quantity": 1}
         ],
         "place": {"map": "lavender_volunteer_house"},
         "team": {"leader": "TRAINER_RIVAL_POKEMON_TOWER_CHARMANDER"},
-        "trainers": ["TRAINER_RIVAL_POKEMON_TOWER_CHARMANDER"]
+        "trainers": [
+          "TRAINER_RIVAL_POKEMON_TOWER_CHARMANDER"
+        ],
+        "trainers_on": [
+          "pokemon_tower_3f",
+          "pokemon_tower_4f",
+          "pokemon_tower_5f",
+          "pokemon_tower_6f",
+          "pokemon_tower_7f"
+        ]
       }
     },
     {
@@ -266,7 +459,11 @@
         "flags": [
           {"name": "FLAG_BADGE05_GET", "number": "0x824"},
           {"name": "FLAG_HIDE_ROUTE_12_SNORLAX", "number": "0x054"},
-          {"name": "FLAG_HIDE_ROUTE_16_SNORLAX", "number": "0x080"}
+          {"name": "FLAG_HIDE_ROUTE_16_SNORLAX", "number": "0x080"},
+          {"name": "FLAG_WOKE_UP_ROUTE_12_SNORLAX", "number": "0x253"},
+          {"name": "FLAG_DEFEATED_KOGA", "number": "0x4B4"},
+          {"name": "FLAG_GOT_TM06_FROM_KOGA", "number": "0x259"},
+          {"name": "FLAG_HIDE_FAME_CHECKER_KOGA_JOURNAL", "number": "0x09F", "state": "clear"}
         ],
         "vars": [],
         "items": [
@@ -274,7 +471,23 @@
         ],
         "place": {"map": "fuchsia_gym"},
         "team": {"leader": "TRAINER_LEADER_KOGA"},
-        "trainers": ["TRAINER_LEADER_KOGA"]
+        "trainers": [
+          "TRAINER_LEADER_KOGA"
+        ],
+        "trainers_on": [
+          "route12",
+          "route13",
+          "route14",
+          "route15",
+          "fuchsia_gym"
+        ],
+        "stood_on": [
+          "route12",
+          "route13",
+          "route14",
+          "route15",
+          "fuchsia"
+        ]
       }
     },
     {
@@ -298,7 +511,16 @@
           {"item": "ITEM_HM03", "quantity": 1},
           {"item": "ITEM_HM04", "quantity": 1}
         ],
-        "place": {"map": "safari_wardens_house"}
+        "place": {"map": "safari_wardens_house"},
+        "taken": [
+          ["safari_zone_west", "ItemGoldTeeth"]
+        ],
+        "party": [
+          {"species": "SPECIES_VENUSAUR", "level": 43, "teach": ["MOVE_CUT"]},
+          {"species": "SPECIES_EEVEE", "level": 25}
+        ],
+        "money": 30000,
+        "healed_at": "fuchsia_center"
       }
     },
     {
