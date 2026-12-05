@@ -48,6 +48,7 @@ fn a_sign_unlocks_a_fact_and_the_screens_show_it_under_both_presets() {
             .init_resource::<super::super::escape_scene::EscapeScene>()
             .init_resource::<super::super::fishing_scene::FishingScene>()
             .init_resource::<super::super::itemfinder_scene::ItemfinderScene>()
+            .init_resource::<super::super::vs_seeker_scene::VsSeekerScene>()
             .add_systems(Update, (super::super::hand_back::new_frame, super::super::bag_screen::controls, super::super::fame_screen::controls).chain());
         let item = {
             let mut session = app.world_mut().resource_mut::<Session>();

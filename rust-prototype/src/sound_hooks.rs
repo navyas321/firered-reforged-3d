@@ -107,6 +107,9 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("item.flute", Sound::Fanfare("MUS_POKE_FLUTE")),
     // itemfinder.c Task_ItemfinderResponseSoundsAndAnims: PlaySE(SE_ITEMFINDER) at every ding.
     ("item.itemfinder", Sound::Effect("SE_ITEMFINDER")),
+    // vs_seeker.c Task_VsSeeker_2: PlaySE(SE_CONTEST_MONS_TURN) twice during the use; GetVsSeekerResponseInArea: PlaySE(SE_PIN) when a trainer wants a rematch.
+    ("seeker.beep", Sound::Effect("SE_CONTEST_MONS_TURN")),
+    ("seeker.pin", Sound::Effect("SE_PIN")),
 ];
 
 /// The hook of a fanfare by FireRed's name (a battle script's `fanfare`), if the table has one.

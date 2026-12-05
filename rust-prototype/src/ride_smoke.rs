@@ -56,12 +56,35 @@ enum Step {
     RideHold(KeyCode, &'static str),
     /// RD-7: the BICYCLE used as the BAG's USE does it (FieldUseFunc_Bike), asked of the field directly.
     BikeAsk,
+    /// 0.17.0 (`FR3D_RIDE_SMOKE=seeker`): a Story game on Route 3 beside BEN (fought), the VS SEEKER in the bag, its battery full.
+    SetupSeeker,
+    /// The BAG, to the VS SEEKER and USE (the start menu's own rows, then the pocket, A, A on USE).
+    UseSeeker,
+    /// Wait until the device's scene has ended and the field is free (A on any line it says).
+    Dismiss,
+    /// The battery is full again (a save's value: a hundred steps walked).
+    Charge,
+    /// Until BEN has his mark over his head (the effect ended and the trainers answered), so the picture shows it.
+    UntilMarked,
+    /// The picture of BEN's mark, taken on the frame it is up: waits for his emote counter and his mark parts shown, checks they stand
+    /// above the ground and inside the camera's picture (the mark lasts 60 game ticks, a second of the clock: a count of frames can miss it).
+    ShotMark(&'static str),
+    /// Stand a little way from BEN, facing north, where the camera sees him and the marks over his head.
+    StandByBen,
+    /// Until the use has emptied the battery (the effect has run its frames).
+    UntilEmpty,
+    /// Skip this many steps ahead when BEN is ready for a rematch.
+    SkipIfBenReady(usize),
+    /// BEN's cell and the key at him: stand beside him facing him.
+    FaceBen,
+    /// A press, then wait for the rematch's battle to begin.
+    UntilBattle,
+    /// The rematch is won as the field reads it.
+    WinBattle,
     /// 0.17.0 (`FR3D_RIDE_SMOKE=fame`): a Story game with the FAME CHECKER in the bag, at the foot of the sign of OAK's lab in Pallet Town.
     SetupFame,
     /// A key at the sign: the player faces it and presses A.
     SignA,
-    /// A pressed whenever the sign's words are up, until the script has ended and the field is free.
-    Dismiss,
     /// The BAG, to the FAME CHECKER and USE (the start menu's own rows, then the pocket, A, A on USE).
     UseFame,
 }
@@ -97,6 +120,9 @@ impl RideSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("bicycle") {
             return Self { result: enabled.then_some(result), script: bicycle_script(), min_checks: 5, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("seeker") {
+            return Self { result: enabled.then_some(result), script: seeker_script(), min_checks: 5, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("fame") {
             return Self { result: enabled.then_some(result), script: fame_script(), min_checks: 4, ..default() };
@@ -164,6 +190,23 @@ fn bicycle_script() -> Vec<Step> {
     v
 }
 
+/// 0.17.0, the VS SEEKER from the player's own keys: the BAG's USE on the device on Route 3 beside BEN; the marks over the trainers and the
+/// battery emptied; used again (the battery refilled as a save's value) until BEN wants a rematch; A on him begins his stronger team's battle;
+/// its win sets that team's flag and takes his readiness away. Pictures ride-seeker-*.png.
+fn seeker_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::SetupSeeker, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Wait(120), Step::StandByBen, Step::Wait(240),
+        Step::Shot("ride-seeker-01-before"), Step::UseSeeker, Step::Wait(30), Step::Shot("ride-seeker-02-using"), Step::UntilEmpty, Step::UntilMarked, Step::ShotMark("ride-seeker-03-marks"), Step::Check("the use empties the battery and marks BEN"), Step::Dismiss];
+    // Until BEN answers "!!": the device used again each time.
+    for _ in 0..12 {
+        let block = [Step::Charge, Step::UseSeeker, Step::Wait(30), Step::UntilEmpty, Step::Dismiss];
+        v.push(Step::SkipIfBenReady(block.len()));
+        v.extend(block);
+    }
+    v.extend([Step::Check("BEN is ready for a rematch"), Step::Place("route3", 17, 5, Cell(0, -1)), Step::Wait(10), Step::Shot("ride-seeker-04-ben-ready"), Step::FaceBen, Step::UntilBattle, Step::Check("A on him begins his stronger team's battle"), Step::WinBattle, Step::Wait(120),
+        Step::Dismiss, Step::Check("the win sets the team's flag and takes his readiness away"), Step::Shot("ride-seeker-05-after"), Step::Wait(10)]);
+    v
+}
+
 /// 0.17.0, the FAME CHECKER from the player's own keys: A on the sign of OAK's lab (FAMECHECKER_OAK), the start menu's BAG, the FAME
 /// CHECKER and USE, A on OAK for his facts, B back out to the BAG. Pictures ride-fame-*.png.
 fn fame_script() -> Vec<Step> {
@@ -193,6 +236,8 @@ pub(super) fn drive(
     (team, bag, menu, scenes): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Query<(&super::presentation::LetsGoScene, Option<&super::scenery_fit::Fitted>)>),
     mut exit: MessageWriter<AppExit>,
     mut ride: ResMut<ride_field::RideAsk>,
+    vs: Res<super::vs_seeker_scene::VsSeekerScene>,
+    (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
     fame: Res<super::fame_screen::FameScreen>,
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -308,11 +353,104 @@ pub(super) fn drive(
                 sm.next();
             }
         }
+        Step::SetupSeeker => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = false;
+            p.roaming = false;
+            member(&mut session, "SPECIES_CHARMANDER");
+            let persistence::Session { data, state, .. } = &mut *session;
+            let id = data.ids["ITEM_VS_SEEKER"];
+            let _ = state.bag.add(data, &mut state.events, id, 1);
+            state.events.flag_set(0x292);
+            state.events.flag_set(0x500 + 89);
+            state.vs_seeker.battery = 100;
+            s.place("route3", Cell(17, 5), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::UntilEmpty => {
+            if session.state.vs_seeker.battery == 0 || sm.t > 900 {
+                sm.next();
+            }
+        }
+        Step::StandByBen => {
+            let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.at);
+            let map = s.world.map(&s.game.map);
+            if let Some(at) = ben {
+                let spot = [Cell(2, 2), Cell(-2, 2), Cell(1, 3), Cell(-1, 3), Cell(2, 1), Cell(-2, 1), Cell(0, 2)]
+                    .into_iter()
+                    .map(|d| Cell(at.0 + d.0, at.1 + d.1))
+                    .find(|c| map.terrain_walkable(*c) && !map.npcs.iter().any(|n| n.at == *c));
+                if let Some(c) = spot {
+                    let id = s.game.map.clone();
+                    s.place(&id, c, Some(Cell(0, -1)));
+                }
+            }
+            sm.next();
+        }
+        Step::ShotMark(name) => {
+            let up = field.actors.emote_of(9);
+            let shown: Vec<Vec3> = marks.iter().filter(|(n, _, v)| n.emote && n.id == 9 && **v != Visibility::Hidden).map(|(_, t, _)| t.translation).collect();
+            // A mark that has just started is waited for until it has been shown a frame (the parts follow the counter by one frame).
+            if (up > 0 && !shown.is_empty() && up < 55) || sm.t > 600 {
+                let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.at);
+                let ground = ben.map_or(0., |at| scenery.ground(p.letsgo_scenery, &s.game.map, at.0 as f32, at.1 as f32));
+                let cam = camera.single().ok();
+                let above = !shown.is_empty() && shown.iter().all(|t| t.y > ground);
+                let inside = !shown.is_empty() && cam.is_some_and(|cam| shown.iter().all(|t| super::presentation::in_picture(cam, *t)));
+                shot(sm, &mut c, name);
+                sm.check("BEN's mark is drawn above the ground and inside the picture", up > 0 && above && inside,
+                    format!("emote {up} parts shown {} ground {ground:.2} heights {:?} above {above} inside {inside}", shown.len(), shown.iter().map(|t| t.y).collect::<Vec<_>>()));
+                sm.next();
+            }
+        }
+        Step::UntilMarked => {
+            let marked = field.actors.actors.iter().any(|a| a.object.local_id == 9 && a.emote > 0);
+            if marked || sm.t > 600 {
+                sm.next();
+            }
+        }
+        Step::Charge => {
+            session.state.vs_seeker.battery = 100;
+            sm.next();
+        }
+        Step::SkipIfBenReady(n) => {
+            if session.state.vs_seeker.is_ready(9) {
+                sm.at += n;
+            }
+            sm.next();
+        }
+        Step::FaceBen => {
+            let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.at);
+            if let Some(at) = ben {
+                s.place("route3", Cell(at.0, at.1 + 1), Some(Cell(0, -1)));
+            }
+            if sm.t >= 10 {
+                keys.press(KeyCode::Space);
+                sm.next();
+            }
+        }
+        Step::UntilBattle => {
+            if battle.active {
+                sm.next();
+            } else if sm.t > 1500 {
+                sm.next();
+            } else if sm.t % 24 == 12 {
+                keys.press(KeyCode::Space);
+            }
+        }
+        Step::WinBattle => {
+            if sm.t < 30 {
+                return;
+            }
+            battle.battle.winner = Some(0);
+            battle.active = false;
+            sm.next();
+        }
         Step::Dismiss => {
-            let busy = s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some() || field.active();
+            let busy = vs.busy() || s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some() || field.active() || battle.active;
             if busy {
                 sm.free_for = 0;
-                if sm.t % 24 == 12 {
+                if sm.t % 24 == 12 && !battle.active && (s.game.dialogue.is_some() || s.game.pending_script.is_some()) {
                     keys.press(KeyCode::Space);
                 }
             } else {
@@ -321,8 +459,39 @@ pub(super) fn drive(
             if sm.free_for > 40 {
                 sm.next();
             } else if sm.t > 1500 {
-                sm.check("the sign's script ends", false, "still busy".into());
+                sm.check("the field is free again", false, "still busy".into());
                 sm.next();
+            }
+        }
+        Step::UseSeeker => {
+            let item = session.data.ids["ITEM_VS_SEEKER"];
+            let on_item = bag_screen::items(&session, bag.pocket).iter().any(|(id, _)| *id == item);
+            if !beat {
+                return;
+            }
+            let has_team = !session.state.party.is_empty();
+            let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+            match sm.sub {
+                0 => {
+                    keys.press(KeyCode::Enter);
+                    sm.sub = 1;
+                }
+                1 if !menu.open => keys.press(KeyCode::Enter),
+                1 if menu.current(has_team, has_dex) == Some(super::start_menu::Entry::Bag) => {
+                    keys.press(KeyCode::Space);
+                    sm.sub = 4;
+                }
+                1 => keys.press(KeyCode::ArrowDown),
+                4..=60 if !on_item => {
+                    keys.press(KeyCode::KeyE);
+                    sm.sub += 1;
+                }
+                4..=60 => sm.sub = 100,
+                100 | 101 => {
+                    keys.press(KeyCode::Space);
+                    sm.sub += 1;
+                }
+                _ => sm.next(),
             }
         }
         Step::UseFame => {
@@ -559,6 +728,19 @@ pub(super) fn drive(
                 }
                 _ => sm.next(),
             }
+        }
+        Step::Check(name) if name.starts_with("the use empties") || name.starts_with("BEN is ready") || name.starts_with("A on him") || name.starts_with("the win sets") => {
+            let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.emote_kind);
+            let flags = &session.state.events;
+            let (ok, detail) = match name {
+                "the use empties the battery and marks BEN" => (session.state.vs_seeker.battery == 0 && ben.is_some_and(|k| k != 0), format!("battery {} BEN's mark {:?}", session.state.vs_seeker.battery, ben)),
+                "BEN is ready for a rematch" => (session.state.vs_seeker.is_ready(9), format!("ready {:?}", session.state.vs_seeker.ready)),
+                "A on him begins his stronger team's battle" => (battle.active, format!("battle {} waiting on {}", battle.active, field.waiting_on())),
+                "the win sets the team's flag and takes his readiness away" => (flags.flag_get(0x500 + 101) && !session.state.vs_seeker.is_ready(9), format!("flag {} ready {:?}", flags.flag_get(0x500 + 101), session.state.vs_seeker.ready)),
+                other => (false, format!("no such check {other}")),
+            };
+            sm.check(name, ok, detail);
+            sm.next();
         }
         Step::Check(name) if name.starts_with("USE on the FAME") || name.starts_with("A on OAK") || name.starts_with("B ") => {
             let shown = super::fame_screen::shown(&session, &fame);
