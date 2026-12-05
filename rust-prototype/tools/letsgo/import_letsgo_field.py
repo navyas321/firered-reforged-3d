@@ -61,6 +61,30 @@ MAPS = {
     'vermilion': dict(north=True),
     'route6': dict(north=True),
     'route11': dict(north=True),
+    # S45 (0.18.0, the look of stretches 4 and 5): every outdoor map of Celadon, Lavender, Rock Tunnel's outside, Routes 7 to 10 and 12 to 18
+    # (the Cycling Road is Routes 16 to 18), Fuchsia and the Safari Zone. The outdoor maps take V-1's rules (`north`), Rock Tunnel's two caves Mt. Moon's. Their rows are `pending` in
+    # letsgo_roots.json until register_areas.py places them (the importer skips a map the table has no row for); the Safari Zone's four
+    # maps wait for a Let's Go model of them (the table's `todo`).
+    'route9': dict(north=True),
+    'route10': dict(north=True),
+    'lavender': dict(north=True),
+    'route8': dict(north=True),
+    'route7': dict(north=True),
+    'celadon': dict(north=True),
+    'route16': dict(north=True),
+    'route17': dict(north=True, own_ground=True),   # the Cycling Road keeps Let's Go's own long downhill (its 8 ledge cells are one small step at the south end)
+    'route18': dict(north=True),
+    'fuchsia': dict(north=True),
+    'route15': dict(north=True),
+    'route14': dict(north=True),
+    'route13': dict(north=True),
+    'route12': dict(north=True),
+    'rock_tunnel_1f': dict(),          # the caves of Route 10 (a cave: walls, no ground, no sky; SF-10)
+    'rock_tunnel_b1f': dict(),
+    'safari_zone_center': dict(north=True),
+    'safari_zone_east': dict(north=True),
+    'safari_zone_north': dict(north=True),
+    'safari_zone_west': dict(north=True),
     'viridian': dict(),
     'pewter': dict(),
     'viridian_forest': dict(),
@@ -910,7 +934,9 @@ def candidates(models, row_models, entry, own=None, fm=None):
     mine = {md['row']['model'] for md in row_models}
     # (V-1: the models of the maps this piece adds are no stand-ins for an older map's entries: the maps made before keep their files.)
     here = {md['row']['map'] for md in row_models}
-    table = [r for rows in plan().values() for r in rows if r['model'] not in mine and (r['map'] in here or r['map'] not in V1_MAPS)]
+    # (S45: the same for the maps of stretches 4 and 5: they may borrow from every map made before them, none borrows from them or from its sisters.)
+    gen = max(map_generation(m) for m in here)
+    table = [r for rows in plan().values() for r in rows if r['model'] not in mine and (r['map'] in here or map_generation(r['map']) < gen or map_generation(r['map']) == 0)]
     for same in (True, False):
         for r in table:
             if (r['area'] in areas) == same:
@@ -1015,7 +1041,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     for r, seam in zip(rows, seams):
         root = (r['root'][0], r['root'][1], SCALE)
         rec = models.get(r['area'], r['model'], root)
-        res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'])
+        res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')))
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
     # CE-3: a bridge's deck is the ground of the cells one walks on over it: it goes into the model's height map (where the model has
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
@@ -1035,7 +1061,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     res = md_list[0]['res']
     own_grid = join_heights(md_list, res, w, h)
     flat, n_ledges = ledges_unstepped(fm, res, own_grid)
-    firered = n_ledges > 0 and flat * 2 > n_ledges and not cave      # MC-2: a cave's floor is always the model's own
+    firered = n_ledges > 0 and flat * 2 > n_ledges and not cave and not MAPS.get(mid, {}).get('own_ground')      # MC-2: a cave's floor is always the model's own
     log(f'{mid}: {len(md_list)} model(s); ledge cells {n_ledges}, of them {flat} the model does not step at -> '
         f'{"FireRed" if firered else "the model"}\'s ground')
     terrace = None      # MC-10: a terraced map's walking height function and its weight (terrace_ground)
@@ -1493,6 +1519,13 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                                      gf2glb.choose, gf2glb.tex_name, terrain.is_ground)
             tints.update({d: v for d, v in t.items() if reach[d] and d not in tints})
         heights['edge_tints'] = tints
+    if cave:
+        # D-505: the cave model's own floor colour against the kit's soil: the game's fill in a ladder's opening wears it.
+        for md in md_list:
+            ft = world_fit.floor_tint(md['rec']['m'], md['root'], md['rec']['texdir'], gf2glb.decode_vertices, gf2glb.choose, gf2glb.tex_name, terrain.is_ground)
+            if ft:
+                heights['floor_tint'] = ft
+                break
     if holes is not None:
         heights['holes'] = [''.join('1' if v else '0' for v in row) for row in holes]
         log(mid, 'ground missing from the model at', sum(r.count('1') for r in heights['holes']), 'samples (drawn by the game)')
@@ -1658,6 +1691,15 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
 # gangway): the pier's frame, model units. FireRed's own S.S. ANNE is an object (OBJ_EVENT_GFX_SS_ANNE of `ssanne_exterior`) whose hide flag
 # is set by the script's `removeobject` when the ship leaves; the manifest names that object, and the game draws this scene only while it is there.
 V1_MAPS = ('route5', 'vermilion', 'route6', 'route11')   # made by V-1 (recipe 20)
+S45_MAPS = ('route9', 'route10', 'lavender', 'route8', 'route7', 'celadon', 'route16', 'route17', 'route18', 'fuchsia', 'route15', 'route14', 'route13', 'route12',
+            'rock_tunnel_1f', 'rock_tunnel_b1f',
+            'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'safari_zone_west')   # made by S45 (0.18.0)
+
+
+def map_generation(mid):
+    """0 for the maps made before V-1, 1 for V-1's, 2 for stretches 4 and 5's: a map's building stand-ins (candidates) come from its own models
+    and from older generations only, so a file made earlier never changes when a later piece is added."""
+    return 1 if mid in V1_MAPS else 2 if mid in S45_MAPS else 0
 
 
 SHIPS = {
@@ -1748,18 +1790,28 @@ def main(romfs, out, work, only=None, log=print):
         # they were; then the new maps are made here and added to the same scenery.json.
         import subprocess
         os.environ['FR3D_LETSGO_WORK'] = work        # one work folder: area02's pictures are exported once for both importers
+        # Setup shows a player the import moving and counts each "field: <area> (n of N)" line as progress (a long run
+        # is never taken for a stuck one): one line as each area begins, N the areas made here.
+        only = [m for m, v in MAPS.items() if not v.get('released')]
+        order = [m for m in plan() if m in only]
+        print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
         subprocess.run([sys.executable, '-I', released, romfs, out], check=True)
-        only = [m for m, v in MAPS.items() if not v.get('released')]
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. A part made alone is what a whole run makes (a map is levelled to the maps made before it, read back from
         # `out`; one made later is not yet there either way), so the files are the same ones.
-        order = [m for m in plan() if m in only]
         cut = order.index('route25') + 1 if 'route25' in order else len(order)
-        for part in (order[:cut], order[cut:]):
+        # S45: the maps after V-1's in parts of four (a part's memory grows with each map it makes).
+        rest = order[cut:]
+        v1 = [m for m in rest if m in V1_MAPS]
+        later = [m for m in rest if m not in V1_MAPS]
+        done = 0
+        for part in [order[:cut], v1] + [later[i:i + 4] for i in range(0, len(later), 4)]:
             if part:
                 subprocess.run([sys.executable, '-I', os.path.abspath(__file__), romfs, out] + part, check=True,
-                               env=dict(os.environ, FR3D_LETSGO_NO_WALLS='1'))
+                               env=dict(os.environ, FR3D_LETSGO_NO_WALLS='1', FR3D_LETSGO_FIELD_BASE=str(done),
+                                        FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
+                done += len(part)
         write_walls(out, log=log)
         return
     maps = world()
@@ -1774,9 +1826,15 @@ def main(romfs, out, work, only=None, log=print):
             made[mid] = json.load(open(hp, encoding='utf-8'))
     want = None if only == ['--all'] else (only or list(MAPS))
     order = list(plan())
+    # One line per area, before the area is made (a part made alone numbers its areas from FR3D_LETSGO_FIELD_BASE of
+    # FR3D_LETSGO_FIELD_TOTAL, which the whole run above sets).
+    field_total = int(os.environ.get('FR3D_LETSGO_FIELD_TOTAL') or len([k for k in order if not want or k in want]))
+    field_done = int(os.environ.get('FR3D_LETSGO_FIELD_BASE') or 0)
     for mid, rows in plan().items():
         if want and mid not in want:
             continue
+        field_done += 1
+        print(f'field: {mid} ({field_done} of {field_total})', flush=True)
         # A map is levelled to the maps made BEFORE it in the table's order, as in a whole run: a run of some maps
         # takes no height from a map that comes after (a stale file of an earlier run).
         for k in [k for k in made if k in order and order.index(k) >= order.index(mid)]:

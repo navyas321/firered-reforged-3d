@@ -68,6 +68,81 @@ class KindTable(unittest.TestCase):
             self.assertRegex(r["letsgo"], r"^[a-z0-9_]+/[a-z0-9_]+$")
             self.assertIn(r["building"], ("house", "center", "mart", "gym", "gate", "other"))
 
+    def test_the_leftover_rooms_name_their_cause_and_their_next_steps(self):
+        """0.18.0: a room left as a stand-in for a reason a run must settle is a `todos` entry of rooms.json: what is missing and why (cause),
+        what was measured (found) and the steps the room importer's run takes; every map it names is a listed room with a status (or, `built`, one without)."""
+        rooms = {r["map"]: r for r in load("rooms.json")["rooms"]}
+        ids = set()
+        for t in load("rooms.json").get("todos", []):
+            self.assertNotIn(t["id"], ids)
+            ids.add(t["id"])
+            self.assertTrue(t["cause"] and t["found"] and len(t["steps"]) >= 3, t["id"])
+            for m in t["maps"]:
+                if t.get("built"):      # a built room whose look has a part still to come (the cabins' wall trim)
+                    self.assertFalse(rooms[m].get("status"), (t["id"], m))
+                else:
+                    self.assertTrue(rooms[m].get("status") and not rooms[m].get("released"), (t["id"], m, "a stand-in room with a status"))
+
+    def test_a_scene_room_is_one_whole_model_with_no_pieces(self):
+        """0.18.0: a row flagged `scene` is drawn as one whole Let's Go scene (the S.S. Anne's deck): the importer's entry names the
+        glb, its place and turn and holds no pieces; the glb's extent is read from its positions."""
+        import tempfile
+        import gf2glb
+        import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
+        rows = [r for r in load("rooms.json")["rooms"] if r.get("scene")]
+        self.assertEqual([r["map"] for r in rows], ["SSAnne_Deck"])
+        for r in rows:
+            self.assertTrue(r.get("status"), "a scene still shows its stand-in's status until its pictures are read")
+        g = gf2glb.GLB()
+        pos = [(1.0, 2.0, 3.0), (4.0, 6.0, 9.0), (2.0, 3.0, 5.0)]
+        g.j["meshes"].append(dict(name="m", primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)))]))
+        g.j["nodes"].append(dict(name="m", mesh=0))
+        g.j["scenes"][0]["nodes"] = [0]
+        for k in ("textures", "images"):
+            if not g.j[k]:
+                del g.j[k]
+        path = os.path.join(tempfile.mkdtemp(), "x.glb")
+        g.save(path)
+        self.assertEqual(R.glb_box(path), ([1.0, 2.0, 3.0], [4.0, 6.0, 9.0]))
+
+    def test_the_wall_keeps_a_second_picture_when_it_covers_a_fifth(self):
+        """0.18.0 (the cabins' wood frame): wall_texture still returns the one winner; wall_trim returns the runner-up with its
+        share, its band above the lowest wall face and its post width, and None under a fifth of the area."""
+        import tempfile
+        import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
+
+        class Fake:
+            m = {"bones": [{"parent": -1}], "materials": [{"shader": "paint"}, {"shader": "wood"}]}
+
+            def __init__(self, wood_width):
+                self.wood_width = wood_width
+
+            def triangles(self, roots):
+                def quad(mi, x0, x1, y0, y1):
+                    v = [(x0, y0, 0.0), (x1, y0, 0.0), (x1, y1, 0.0), (x0, y1, 0.0)]
+                    uv = [(0.0, 0.0), (x1 - x0, 0.0), (x1 - x0, y1 - y0), (0.0, y1 - y0)]
+                    for f in ((0, 1, 2), (0, 2, 3)):
+                        yield mi, f, {0: v, 3: uv}, None
+                yield from quad(0, 100.0, 800.0 - self.wood_width, 0.0, 300.0)
+                yield from quad(1, 0.0, self.wood_width, 50.0, 300.0)
+        tex = tempfile.mkdtemp()
+        for n in ("paint", "wood"):
+            open(os.path.join(tex, n + ".png"), "wb").close()
+        saved = R.room_box, R.gf2glb.choose, R.gf2glb.tex_name
+        R.room_box = lambda model: ((0.0, 800.0), (0.0, 800.0))
+        R.gf2glb.choose = lambda shader, mat, m, a, b: (shader, None)
+        R.gf2glb.tex_name = lambda m, mat, shader: shader
+        try:
+            self.assertEqual(R.wall_texture(Fake(200.0), tex)[0], "paint")
+            trim = R.wall_trim(Fake(200.0), tex)
+            self.assertEqual(trim["texture"], "wood")
+            self.assertEqual(trim["band"], [0.5, 3.0])
+            self.assertAlmostEqual(trim["share"], 250 * 200 / (250 * 200 + 500 * 300), places=2)
+            self.assertLessEqual(trim["post"], 0.5)
+            self.assertIsNone(R.wall_trim(Fake(40.0), tex), "under a fifth of the area: no trim key, the rooms' files do not change")
+        finally:
+            R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
+
     def test_bl3286_the_museums_pinned_parts_are_whole_pieces_not_lumps_of_a_set(self):
         pins = load("room-plans-released.json")["rooms"]["PewterCity_Museum_1F"]["pieces"]
         for kind in ("counter", "desk", "bookshelf", "display case", "stairs up"):
@@ -229,6 +304,20 @@ class Rules(unittest.TestCase):
         self.assertEqual(widths, [100, 100, 102])
         self.assertTrue(all(round(m.extent([i])[0][1] - m.extent([i])[0][0]) < 700 for i in ids), "none is the whole cluster")
         self.assertEqual(m.split(0), ids, "split once")
+
+    def test_a_correction_row_names_a_part_a_lump_group_or_an_object_of_a_cluster_by_the_names_the_search_gives(self):
+        # 0.17.1: the Hideout's fourth-floor vent is `vent01_03#0` of the third floor's model: an object of a cluster part. A row
+        # naming it stopped the whole import (a part looked up by its bone name only); one rule resolves every name the search makes.
+        m = object.__new__(self.R.Model)
+        m.key = "t007r08/t007r0803_00"
+        m.m = {"bones": [{"name": "root", "parent": -1}, {"name": "vent01_03", "parent": 0}]}
+        m.objects, m.splits = {7: (1, [], 0), 8: (1, [], 1)}, {1: [7, 8]}
+        m.split = lambda bone: m.splits.get(bone, [])
+        m.lump_groups = lambda bone, cells, contain=True: []
+        self.assertEqual(self.R.hand_part(m, "vent01_03", (1, 1)), 1, "a part by its own name")
+        self.assertEqual(self.R.hand_part(m, "vent01_03#1", (1, 1)), 8, "an object of a cluster part")
+        with self.assertRaises(SystemExit):
+            self.R.hand_part(m, "vent01_03#5", (1, 1))
 
     def test_a_rock_cell_takes_a_lump_or_a_small_group_of_the_gyms_own_rocks(self):
         romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")

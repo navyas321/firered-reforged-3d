@@ -39,20 +39,47 @@ TOWER = re.compile(r'^PokemonTower(_|$)')
 # Stretch 5 (0.17.0): Routes 12 to 18 with their gates and houses, Fuchsia City with its buildings, and the Safari Zone's maps (the
 # Secret House and the rest houses too): 37 of the decompilation, less the Center's Cable Club floor.
 SOUL = re.compile(r'^(Route12|Route13|Route14|Route15|Route16|Route17|Route18|FuchsiaCity|SafariZone)(_|$)')
+# Stretch 6 (0.19.0): Saffron City with its buildings (the Gym, the Dojo, the Fan Club) and Silph Co.'s eleven floors with the lift: 24 of the
+# decompilation, less the Center's Cable Club floor.
+MARSH = re.compile(r'^(SaffronCity|SilphCo)(_|$)')
+# Stretch 7 (0.19.0): Routes 19 to 21, the Seafoam Islands' five floors, Cinnabar Island with its Gym, Mart, Center and the Lab's four rooms,
+# and the Pokemon Mansion's four floors: 23 of the decompilation, less the Center's Cable Club floor and Route 19's unused house.
+VOLCANO = re.compile(r'^(Route19|Route20|Route21|SeafoamIslands|CinnabarIsland|PokemonMansion)(_|$)')
+# Stretch 8 (0.21.0): Route 23, Victory Road's three floors, the Indigo Plateau (outside, the Center's two floors), the League's five rooms and
+# the Hall of Fame: 14 of the decompilation, less Route 23's unused house.
+LEAGUE = re.compile(r'^(Route23|VictoryRoad|IndigoPlateau|PokemonLeague)(_|$)')
+# 0.24.0: Navel Rock (LUGIA at its base, HO-OH at its summit, the two long paths) and Birth Island (DEOXYS and its triangle): 24 maps, the
+# decompilation's every one.
+ISLES = re.compile(r'^(NavelRock|BirthIsland)(_|$)')
+# 0.23.0, the Sevii story (SV-1 to SV-10): Celio's Center, Mt. Ember's exterior and the Ruby Path's eight maps, the Sapphire Room, Five Isle
+# Meadow, the Rocket Warehouse, Selphy's Lost Cave room, Resort Gorgeous and her house, the Joyful Game Corner, the Berry Forest and Three
+# Island's first house (Lostelle), Four Island with its Day Care, and the Water Labyrinth (the TOGEPI egg): 22 maps. The islands' other
+# buildings, the Icefall Cave, the Trainer Tower and the other Sevii places are not part of the story and not walked yet.
+SEVII = re.compile(r'^(OneIsland_PokemonCenter_1F|MtEmber_Exterior|MtEmber_RubyPath_\w+|SixIsland_DottedHole_SapphireRoom|FiveIsland_Meadow'
+                   r'|FiveIsland_RocketWarehouse|FiveIsland_LostCave_Room10|FiveIsland_ResortGorgeous|FiveIsland_ResortGorgeous_House'
+                   r'|TwoIsland_JoyfulGameCorner|ThreeIsland_BerryForest|ThreeIsland_House1|FourIsland|FourIsland_PokemonDayCare'
+                   r'|FiveIsland_WaterLabyrinth)$')
 # Maps of the patterns above that are NOT in the game (data/world.json has no map with that source): not walked. The test fails
 # when a map is missing from the game and not named here, and when a map named here is in the game after all.
 NOT_IN_THE_GAME = {
     'CeruleanCity_PokemonCenter_2F': "the Center's second floor (Cable Club): Cerulean has no 2F in the game (three Centers have one: Viridian, Pewter, Route 4)",
     'VermilionCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
+    'SaffronCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
     'Route6_UnusedHouse': 'the unused house of Route 6 (FireRed never links a door to it)',
     'FuchsiaCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
+    'CinnabarIsland_PokemonCenter_2F': "the Center's second floor (Cable Club)",
+    'Route19_UnusedHouse': 'the unused house of Route 19 (FireRed never links a door to it)',
+    'Route23_UnusedHouse': 'the unused house of Route 23 (FireRed never links a door to it)',
 }
 # Scripts the ENGINE starts with no map event (T-2): FireRed's C names them (field_control_avatar.c, field_specials.c, the
 # metatile behaviors). Every label of these files of the decompilation's data/scripts, and the single labels below.
 ENGINE_FILES = ('flavor_text.inc', 'field_moves.inc')
 ENGINE_LABELS = ('EventScript_HiddenItemScript', 'EventScript_PC', 'EventScript_PokemartSign', 'EventScript_PokecenterSign',
                  'EventScript_UseSurf', 'EventScript_CurrentTooFast', 'EventScript_Waterfall', 'EventScript_CantUseWaterfall',
-                 'EventScript_TrashBin', 'EventScript_WallTownMap', 'EventScript_ItemfinderDigUpUnderfootItem')
+                 'EventScript_TrashBin', 'EventScript_WallTownMap', 'EventScript_ItemfinderDigUpUnderfootItem',
+                 # BR-1 to BR-8: Four Island's Day Care (its maps are not in the game yet, the unit test runs these through the runner): the
+                 # man outside, the woman inside, and the hatch script the step counter starts (field_control_avatar.c 664-675).
+                 'FourIsland_EventScript_DaycareMan', 'FourIsland_PokemonDayCare_EventScript_DaycareWoman', 'EventScript_EggHatch')
 
 # Known gaps, grouped by the piece that will build them; each name with the script that uses it and why it waits. Commands and
 # specials by their FireRed names; a movement action as `movement:` and its name in asm/macros/movement.inc.
@@ -82,14 +109,20 @@ NOT_YET_GROUPS = {
         'trywondercardscript': "CableClub_EventScript_MysteryGiftMan (the Centers' Mystery Gift)",
         'ShowEasyChatScreen': 'MysteryEventClub_EventScript_Woman (the Pewter Center: the Mystery Event Club, easy chat)',
         'ShowEasyChatMessage': 'MysteryEventClub_EventScript_Woman (easy chat)',
+        'ChooseMonForWirelessMinigame': "TwoIsland_JoyfulGameCorner's wireless minigames (link play)",
+        'IsDodrioInParty': "TwoIsland_JoyfulGameCorner's Dodrio Berry-Picking (link play)",
+        'IsPokemonJumpSpeciesInParty': "TwoIsland_JoyfulGameCorner's Pokemon Jump (link play)",
+        'ShowDodrioBerryPickingRecords': "TwoIsland_JoyfulGameCorner's records of Dodrio Berry-Picking (link play)",
+        'ShowPokemonJumpRecords': "TwoIsland_JoyfulGameCorner's records of Pokemon Jump (link play)",
+    },
+    'Braille (the dot-letter signs)': {
+        'braillemessage': "the Ruby Path's B4F and B5F and the Sapphire Room's braille signs: the dotted font and its window are not built",
+        'getbraillestringwidth': "the Ruby Path's B5F and the Sapphire Room's braille signs (the window's width)",
+        'BrailleCursorToggle': "the Ruby Path's B5F braille sign (the blinking cursor of the window)",
     },
     "Bill's teleporter": {
     },
     'the S.S. ANNE (0.13.0 R3)': {
-    },
-    'ROCK SMASH (field moves)': {
-        'RockSmashWildEncounter': 'EventScript_FldEffRockSmash (data/scripts/field_moves.inc), started by the engine for a smashed rock: the wild encounter roll',
-        'movement:rock_smash_break': 'EventScript_FldEffRockSmash / EventScript_RockSmash: the rock breaking (MOVEMENT_ACTION_ROCK_SMASH_BREAK)',
     },
     'the PCs (the engine script EventScript_PC)': {
     },
@@ -100,11 +133,7 @@ NOT_YET_GROUPS = {
     'the Cycling Road (0.17.0, being built)': {
     },
     'Seagallop (the Sevii ferry)': {
-        'IsPlayerLeftOfVermilionSailor': 'VermilionCity_EventScript_CheckSeagallopPresent (only once VAR_MAP_SCENE_VERMILION_CITY is 3 and the Sevii Islands are reached)',
-        'GetSeagallopNumber': 'VermilionCity_EventScript_CheckSeagallopPresent',
-        'DoSeagallopFerryScene': 'the Seagallop scripts of Vermilion',
-        'DrawSeagallopDestinationMenu': 'the Seagallop destination menu',
-        'GetSelectedSeagallopDestination': 'the Seagallop destination menu',
+        'DoSeagallopFerryScene': 'a sailing to a place the game has no map for (Navel Rock, Birth Island): the Rainbow Pass lists them, the boat sails to Vermilion, Cinnabar and One to Seven Island',
     },
 }
 NOT_YET = {name: f'{group}: {why}' for group, names in NOT_YET_GROUPS.items() for name, why in names.items()}
@@ -112,13 +141,11 @@ NOT_YET = {name: f'{group}: {why}' for group, names in NOT_YET_GROUPS.items() fo
 # Names the runner HAS but answers with a stand-in that is not FireRed's behaviour (facts 2.2). Each is a stub while its test
 # on the runner's source holds; the day a builder replaces it the test below fails until the name is taken off the list.
 STUB_GROUPS = {
-    'CUT, SURF, STRENGTH, ROCK SMASH, WATERFALL, DIVE (the field moves)': {
-        'dofieldeffect FLDEFF_USE_ROCK_SMASH': 'no rock smash scene (EventScript_FldEffRockSmash)',
-        'dofieldeffect FLDEFF_USE_WATERFALL': 'no waterfall scene (EventScript_Waterfall)',
+    'DIVE (the field moves)': {
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
     },
     'the PCs in the field': {
-        'HallOfFamePCBeginFade': 'the PC menu HALL OF FAME row (only after the game is cleared, which the game has no end for yet): one line, then LOG OFF',
+        'HallOfFamePCBeginFade': 'the PC menu HALL OF FAME row with no team recorded (cannot happen once the game is cleared): one line, then LOG OFF; with records the screen opens',
         'ChangeBoxPokemonNickname': "the naming screen of a Pokemon sent to a box after a catch (the Centers' PC and pc_transfer.inc) does not open",
     },
 }
@@ -126,6 +153,10 @@ STUBS = {name: f'{group}: {why}' for group, names in STUB_GROUPS.items() for nam
 # Names the runner has whose arm DOES NOTHING (empty, or only reads its operands, or answers a constant) and whose lack no player
 # sees: FireRed's own effect is invisible, or belongs to something the game does not have. Each with its reason. Two-way, as the others.
 NOOP_ON_PURPOSE = {
+    # Navel Rock's summit and Birth Island
+    'setweather': 'WEATHER: no field weather exists in the game (no rain, fog, shade or sandstorm is drawn on any map), so the summit of Navel Rock has HO-OH clear a shade that is not drawn; add the arm when field weather is built',
+    'doweather': 'WEATHER: no field weather exists in the game (see setweather)',
+    'SetDeoxysTrianglePalette': "the triangle's colours are read from VAR_DEOXYS_INTERACTION_NUM every frame by legend_look.rs (legend::PALETTE), so loading them has nothing left to do",
     # the quest log, the fame checker, the help system, link play, the VS SEEKER, Mystery Gift: not in this game
     'QuestLog_CutRecording': 'no quest log: FireRed records the player\'s inputs for a replay screen',
     'QuestLog_StartRecordingInputsAfterDeferredEvent': 'no quest log',
@@ -139,7 +170,6 @@ NOOP_ON_PURPOSE = {
     'HelpSystem_Enable': 'no help system',
     'InitUnionRoom': "the Union Room's wireless task: no link play",
     'BufferUnionRoomPlayerName': 'no link play: no other player',
-    'IsPlayerNotInTrainerTowerLobby': 'no Trainer Tower: TRUE, as FireRed answers anywhere else',
     'ValidateSavedWonderCard': 'no Mystery Gift: no card saved',
     'WonderNews_GetRewardInfo': 'no Mystery Gift: no news reward',
     'SetUnlockedPokedexFlags': 'sets the GameCube link unlock flags (save_location.c): no GameCube link',
@@ -436,7 +466,7 @@ def walk_scripts(starts, archive, seen=None):
     return gaps, seen
 
 
-def coverage(pattern_list=(FIRST_PART, STRETCH, TOWER, SOUL)):
+def coverage(pattern_list=(FIRST_PART, STRETCH, TOWER, SOUL, MARSH, VOLCANO, LEAGUE, ISLES, SEVII)):
     """The walk over the covered maps and the engine's scripts. Returns a dict: maps (walked), absent (decomp maps of the
     patterns that are not in the game), starts, gaps (commands, specials, movement), uses (stand-ins reached: dofieldeffect),
     reached (every command and special reached), seen, labels, missing (events naming a label the archive lacks), engine
@@ -484,10 +514,20 @@ class Coverage(unittest.TestCase):
         stretch = [m for m in self.maps if STRETCH.match(m)]
         tower = [m for m in self.maps if TOWER.match(m)]
         soul = [m for m in self.maps if SOUL.match(m)]
+        marsh = [m for m in self.maps if MARSH.match(m)]
+        volcano = [m for m in self.maps if VOLCANO.match(m)]
+        league = [m for m in self.maps if LEAGUE.match(m)]
+        isles = [m for m in self.maps if ISLES.match(m)]
+        sevii = [m for m in self.maps if SEVII.match(m)]
         self.assertEqual(len(first), 50, "the built story's maps in the game: the first part's 37 and 0.12.0's stretch's 13 (Cerulean City, Routes 24 and 25)")
         self.assertEqual(len(stretch), 51, "the stretch to the THUNDERBADGE in the game: 53 of the decompilation, less two named in NOT_IN_THE_GAME")
         self.assertEqual(len(tower), 7, "the Pokemon Tower's floors in the game: 1F to 7F, all of the decompilation's")
         self.assertEqual(len(soul), 36, "stretch 5 in the game: 37 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
+        self.assertEqual(len(marsh), 23, "stretch 6 in the game: 24 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
+        self.assertEqual(len(volcano), 21, "stretch 7 in the game: 23 of the decompilation, less the Center's Cable Club floor and Route 19's unused house named in NOT_IN_THE_GAME")
+        self.assertEqual(len(league), 13, "stretch 8 in the game: 14 of the decompilation, less Route 23's unused house named in NOT_IN_THE_GAME")
+        self.assertEqual(len(isles), 24, "Navel Rock's 22 maps and Birth Island's two, all of the decompilation's")
+        self.assertEqual(len(sevii), 22, "the Sevii story's maps in the game: Celio's Center, Mt. Ember's exterior and the Ruby Path (8), the Sapphire Room, Five Isle Meadow, the Warehouse, the Lost Cave room, Resort Gorgeous (2), the Game Corner, the Berry Forest, Three Island's house, Four Island (2), the Water Labyrinth")
         self.assertEqual(sorted(self.c['absent']), sorted(NOT_IN_THE_GAME), 'a covered map that is not in the game is named in NOT_IN_THE_GAME, and none named there is in the game')
         self.assertGreater(len(self.c['starts']), 1400, 'their scripts: the table entries, objects, signs, triggers, labels and the engine\'s')
         self.assertEqual(self.c['missing'], [], 'an event names a script label the archive does not have')
@@ -498,7 +538,7 @@ class Coverage(unittest.TestCase):
         # CLOSED_FOR_NOW), but the pieces other open work builds now.
         words = (ROOT / 'src/own_words.rs').read_text(encoding='utf-8')
         listed = set(re.findall(r'"(\w+)",', words[words.index('pub const CLOSED_FOR_NOW:'):words.index('pub fn closed_line')]))
-        being_built = ('ROCK SMASH (field moves)', 'berry powder', 'the Move Deleter', 'the Safari Zone', 'the Cycling Road')
+        being_built = ('berry powder', 'the Fan Club')
         open_gap = sorted(k for k, why in NOT_YET.items() if k in self.gaps and not why.startswith(being_built) and k not in listed)
         self.assertEqual(open_gap, [], 'in NOT_YET and reachable, but no closed-for-now line answers it: add it to CLOSED_FOR_NOW in src/own_words.rs')
         gone = sorted(k for k in NOT_YET if k not in self.gaps)

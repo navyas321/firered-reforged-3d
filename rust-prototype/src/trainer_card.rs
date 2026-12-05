@@ -54,14 +54,26 @@ pub(super) fn shown(session: &persistence::Session) -> Shown {
     for (i, b) in badges.iter_mut().enumerate() {
         *b = st.events.flag_get(FIRST_BADGE_FLAG + i as u16);
     }
+    // trainer_card.c's FRLG stars: the HALL OF FAME, the Kanto dex, the National dex (and 200 berries with 200 jumps, whose minigames
+    // are not in the game: those records stay 0). Shown as a row once one is earned.
+    let records = firered_native_prototype::card_stars::Records { hall_of_fame: !st.hall_of_fame.is_empty(), ..Default::default() };
+    let stars = firered_native_prototype::card_stars::stars(records, |n| st.pokedex.caught_national(n));
+    let mut rows = vec![
+        ("NAME".into(), st.player_name().into()),
+        ("IDNo.".into(), format!("{:05}", st.trainer_id & 0xFFFF)),
+        ("MONEY".into(), firered_native_prototype::money(st.money)),
+        ("POKéDEX".into(), st.pokedex.count(true, st.national_pokedex_enabled()).to_string()),
+        ("TIME".into(), super::start_menu::play_clock(st.play_seconds)),
+    ];
+    if stars > 0 {
+        rows.push(firered_native_prototype::card_stars::row(stars));
+    }
+    // 0.25.0 MT-7: the Master Trainers' title the player picked (the newest, or the GRAND MASTER when all are won).
+    if let Some(title) = firered_native_prototype::master_trainers::card_title(st, &session.data) {
+        rows.push(("TITLE".into(), title));
+    }
     Shown {
-        rows: vec![
-            ("NAME".into(), st.player_name().into()),
-            ("IDNo.".into(), format!("{:05}", st.trainer_id & 0xFFFF)),
-            ("MONEY".into(), firered_native_prototype::money(st.money)),
-            ("POKéDEX".into(), st.pokedex.count(true, st.national_pokedex_enabled()).to_string()),
-            ("TIME".into(), super::start_menu::play_clock(st.play_seconds)),
-        ],
+        rows,
         badges,
         picture: false,
         back: false,
