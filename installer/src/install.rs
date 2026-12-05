@@ -73,6 +73,9 @@ pub struct Status {
     pub finished: bool,
     pub cancelled: bool,
     pub log_path: Option<PathBuf>,
+    /// Counts every sign that a helper is still working: a new line it printed, processor time it used, bytes it
+    /// wrote. The no-progress watch (`watch`) counts it as progress, so a long step that keeps working is never ended.
+    pub pulse: u64,
 }
 
 pub type Shared = Arc<Mutex<Status>>;
@@ -201,6 +204,10 @@ impl Ctx<'_> {
         drop(s);
         (self.repaint)();
     }
+    fn pulse(&self) {
+        let mut s = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        s.pulse = s.pulse.wrapping_add(1);
+    }
     fn fraction(&self, f: f32) {
         self.st.lock().unwrap().fraction = Some(f.clamp(0., 1.));
         (self.repaint)();
@@ -281,6 +288,8 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     }
 
     let work = work_dir(plan);
+    // The work folder goes however this run ends: done, a failed part, a cancel, or a panic.
+    let _work_guard = WorkGuard(work.clone());
     // D-424: what each source has to make for the files it is handed. A group made by the current recipe from these
     // same files is left alone, so an import handed the files it already used makes nothing, and one raised recipe
     // makes its own group, not the whole source again. (BL-2928: a note says what an import made and from which
@@ -385,6 +394,18 @@ fn work_dir(plan: &Plan) -> PathBuf {
         let work = plan.dir.join(".setup-work");
         let _ = std::fs::write(work_note(), work.to_string_lossy().as_bytes());
         work
+    }
+}
+
+/// Removes the work folder (and the note naming it) when dropped, which also happens while a panic unwinds.
+struct WorkGuard(PathBuf);
+
+impl Drop for WorkGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+        if !self.0.exists() {
+            let _ = std::fs::remove_file(work_note());
+        }
     }
 }
 
@@ -534,9 +555,17 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
     })
     .collect();
     let mut polls = 0u32;
+    let mut seen_work = (0u64, (0u64, 0u64));
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
+        }
+        // Still working: a new line, processor time used, or bytes written since the last look. Setup's
+        // no-progress watch counts each of these as progress.
+        let work = (out.lock().unwrap().lines, tree.as_ref().map_or((0, 0), system::ProcessTree::activity));
+        if work != seen_work {
+            seen_work = work;
+            cx.pulse();
         }
         if cx.cancelled() {
             match &tree {
@@ -569,12 +598,20 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
 struct ToolOutput {
     tail: std::collections::VecDeque<String>,
     stages: Vec<String>,
+    /// Every line printed so far (the tail keeps only the last 400).
+    lines: u64,
+    /// The last "field: <area> (n of N)" line the scenery importer printed.
+    field: String,
 }
 
 impl ToolOutput {
     fn push(&mut self, line: String) {
+        self.lines += 1;
         if line.starts_with("== ") {
             self.stages.push(line.clone());
+        }
+        if line.starts_with("field: ") {
+            self.field = line.clone();
         }
         self.tail.push_back(line);
         if self.tail.len() > 400 {
@@ -582,8 +619,54 @@ impl ToolOutput {
         }
     }
     fn progress_text(&self) -> String {
-        self.stages.join("\n")
+        let mut text = self.stages.join("\n");
+        if !self.field.is_empty() {
+            text += "\n";
+            text += &self.field;
+        }
+        text
     }
+}
+
+/// How far the scenery importer is: the last "field: <area> (n of N)" line it printed, as (area, n, N).
+fn field_progress(output: &str) -> Option<(String, usize, usize)> {
+    let last = output.lines().rev().find(|l| l.starts_with("field: "))?;
+    let (area, counts) = last["field: ".len()..].rsplit_once(" (")?;
+    let (n, total) = counts.strip_suffix(')')?.split_once(" of ")?;
+    let (n, total) = (n.trim().parse().ok()?, total.trim().parse().ok()?);
+    (total > 0 && !area.is_empty()).then(|| (area.to_string(), n, total))
+}
+
+/// The no-progress watch of a window-less run. Returns None when the job finishes, and Some(what it was doing) when
+/// nothing has changed for `limit`: not the part texts, the activity, the fraction, nor the pulse (a new line a helper
+/// printed, processor time it used, bytes it wrote). A step that keeps working is never ended however long it takes.
+pub fn watch(st: &Shared, limit: Duration, poll: Duration) -> Option<String> {
+    let (mut last, mut since) = (String::new(), std::time::Instant::now());
+    loop {
+        std::thread::sleep(poll);
+        let s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if s.finished {
+            return None;
+        }
+        let now = format!("{:?} {:?} {} {:?}", s.activity, s.fraction, s.pulse, s.parts.iter().map(|p| (&p.state, &p.message)).collect::<Vec<_>>());
+        if now != last {
+            (last, since) = (now, std::time::Instant::now());
+        } else if since.elapsed() > limit {
+            return Some(if s.activity.is_empty() { "working".to_string() } else { s.activity.to_lowercase() });
+        }
+    }
+}
+
+/// Waits (up to `limit`) for the job to finish; true if it did.
+pub fn wait_finished(st: &Shared, limit: Duration) -> bool {
+    let began = std::time::Instant::now();
+    while began.elapsed() < limit {
+        if st.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
 }
 
 /// Hides key material: any run of 16+ hex digits, and any line that names a title key.
@@ -808,12 +891,17 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         // import_all.py prints "== <script>" as it starts each of its stages.
         let output = run_tool_with(&mut cmd, cx, false, |cx, seen: &str| {
             if let Some((i, name)) = letsgo_stage(seen, &scripts) {
-                // The Pokémon stage is the long one: it prints "pokemon <n>/<total> ..." per kind.
-                match pokemon_progress(seen).filter(|_| name == POKEMON_STAGE) {
-                    Some((n, of)) => {
+                // The Pokémon stage is the long one: it prints "pokemon <n>/<total> ..." per kind. The scenery stage
+                // prints "field: <area> (n of N)" per area.
+                match (pokemon_progress(seen).filter(|_| name == POKEMON_STAGE), field_progress(seen).filter(|_| name == FIELD_STAGE)) {
+                    (Some((n, of)), _) => {
                         cx.activity(&format!("Building Let's Go models: Pokémon {n} of {of} ({i} of {total})"), Some((i as f32 - 1.0 + n as f32 / of as f32) / total as f32))
                     }
-                    None => cx.activity(&format!("Building Let's Go models: {name} ({i} of {total})"), Some((i - 1) as f32 / total as f32)),
+                    (None, Some((area, n, of))) => cx.activity(
+                        &format!("Building Let's Go models: {name}, {area} ({n} of {of}) ({i} of {total})"),
+                        Some((i as f32 - 1.0 + (n.min(of) as f32 - 1.0).max(0.0) / of as f32) / total as f32),
+                    ),
+                    (None, None) => cx.activity(&format!("Building Let's Go models: {name} ({i} of {total})"), Some((i - 1) as f32 / total as f32)),
                 }
             }
         })
@@ -912,6 +1000,7 @@ const STAGES: [(&str, &str); 8] = [
 /// The scripts alone, in that order (recipes.json names each group's).
 pub const LETSGO_SCRIPTS: [&str; 8] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0];
 const POKEMON_STAGE: &str = "Pokémon";
+const FIELD_STAGE: &str = "scenery";
 
 /// The Let's Go import stage the output has reached among the scripts this run makes (`running`, in their order):
 /// (1-based index among them, plain name).
@@ -1213,6 +1302,84 @@ mod tests {
         assert!(s.parts[0].message.starts_with("Setup stopped unexpectedly."), "{}", s.parts[0].message);
         assert!(s.parts[1..].iter().all(|p| p.state == State::Failed && p.message.starts_with("Skipped")));
         assert!(!std::env::temp_dir().join("fr3d-setup-test").join("panic-test").join(system::UPDATING).exists(), "BL-3107: no marker after a panic");
+    }
+
+    #[test]
+    fn the_field_line_is_read_for_the_part_text() {
+        assert_eq!(field_progress("== import_letsgo_field.py\nfield: route22 (3 of 40)"), Some(("route22".to_string(), 3, 40)));
+        assert_eq!(field_progress("field: the released areas (0 of 40)\nfield: cerulean (2 of 40)\nroute24: 1.0 s"), Some(("cerulean".to_string(), 2, 40)));
+        assert_eq!(field_progress("== import_letsgo_field.py\nroute22: 1 s"), None);
+        assert_eq!(field_progress("field: route22 (3 of 0)"), None);
+        // The tool output keeps the last such line for the ticks, and nothing else but the stage lines.
+        let mut out = ToolOutput::default();
+        for l in ["== import_letsgo_field.py", "route22: noise", "field: route22 (1 of 2)", "field: route4 (2 of 2)", "more noise"] {
+            out.push(l.to_string());
+        }
+        assert_eq!(field_progress(&out.progress_text()), Some(("route4".to_string(), 2, 2)));
+        assert!(!out.progress_text().contains("noise"));
+    }
+
+    /// Runs `script` in PowerShell as Setup runs a helper, in a thread; the job is finished when it ends.
+    fn helper_job(script: &str) -> (Shared, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+        let st: Shared = Default::default();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (st2, cancel2, script) = (st.clone(), cancel.clone(), script.to_string());
+        let handle = std::thread::spawn(move || {
+            let repaint = || {};
+            let mut cx = Ctx { st: &st2, cancel: &cancel2, repaint: &repaint, log: None, began: std::time::Instant::now() };
+            let mut cmd = system::hidden("powershell.exe");
+            cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+            let _ = run_tool_with(&mut cmd, &mut cx, false, |_, _| {});
+            st2.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished = true;
+        });
+        (st, cancel, handle)
+    }
+
+    /// The limit is 4 s here; the step below prints a line every second for 12 s, three times past it.
+    #[test]
+    fn a_step_that_keeps_printing_past_the_limit_is_never_ended() {
+        let (st, _cancel, handle) = helper_job("1..12 | ForEach-Object { [Console]::Out.WriteLine('line'); Start-Sleep -Seconds 1 }");
+        let began = std::time::Instant::now();
+        let stalled = watch(&st, Duration::from_secs(4), Duration::from_millis(100));
+        assert_eq!(stalled, None, "a step that is still printing was ended");
+        assert!(began.elapsed() > Duration::from_secs(8), "the step ended too early to prove anything: {:?}", began.elapsed());
+        handle.join().unwrap();
+    }
+
+    /// A step that writes files and prints nothing is still working (the unpacking step does exactly this).
+    #[test]
+    fn a_silent_step_that_keeps_writing_files_is_never_ended() {
+        let dir = crate::testdir::TestDir::new("watch-writes");
+        let file = dir.path().join("out.bin").to_string_lossy().replace('\'', "''");
+        let (st, _cancel, handle) = helper_job(&format!("1..12 | ForEach-Object {{ Add-Content -LiteralPath '{file}' -Value 'x'; Start-Sleep -Seconds 1 }}"));
+        assert_eq!(watch(&st, Duration::from_secs(4), Duration::from_millis(100)), None, "a step that is still writing was ended");
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn a_truly_silent_step_is_still_ended() {
+        let (st, cancel, handle) = helper_job("Start-Sleep -Seconds 120");
+        st.lock().unwrap().activity = "Building Let's Go models: scenery (1 of 7)".into();
+        let stalled = watch(&st, Duration::from_secs(4), Duration::from_millis(100));
+        assert_eq!(stalled.as_deref(), Some("building let's go models: scenery (1 of 7)"));
+        // As Setup does on a stall: cancel; the helper's tree is ended and the job finishes.
+        cancel.store(true, Ordering::SeqCst);
+        assert!(wait_finished(&st, Duration::from_secs(20)), "the cancelled job never finished");
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn the_work_folder_is_removed_when_a_run_stops() {
+        let dir = crate::testdir::TestDir::new("work-guard");
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(work.join("letsgo")).unwrap();
+        std::fs::write(work.join("letsgo/file.bin"), b"x").unwrap();
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = WorkGuard(work.clone());
+            panic!("a run stops");
+        }));
+        assert!(unwound.is_err());
+        assert!(!work.exists(), "the work folder was left behind");
     }
 
     #[test]

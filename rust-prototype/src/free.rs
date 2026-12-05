@@ -502,6 +502,20 @@ impl Controller {
     pub fn reset(&mut self, game: &Game) {
         *self = Self::new(game);
     }
+    /// A jump the game began itself (the jump onto the water, surf.rs) is drawn from where the body stands now.
+    pub fn begin_motion(&mut self) {
+        self.jump_from = self.position;
+    }
+    /// The body presses against the edge of the cell `d` from `game.position` (within the body's radius of its border and across the cell
+    /// within the lane of its middle): what the jump onto land and the push of a boulder wait for, as the ledge's jump does.
+    fn at_edge(&self, game: &Game, axis: usize, d: Cell) -> bool {
+        let (along, edge, lateral) = if axis == 0 {
+            (self.position[0], game.position.0 as f32 + d.0 as f32 * 0.5, self.position[1] - game.position.1 as f32)
+        } else {
+            (self.position[1], game.position.1 as f32 + d.1 as f32 * 0.5, self.position[0] - game.position.0 as f32)
+        };
+        (along - edge).abs() < RADIUS + 0.06 && lateral.abs() < 0.30
+    }
     fn warp(&mut self, game: &mut Game, world: &World, at: Cell) {
         game.position = at;
         game.arrive(world);
@@ -522,6 +536,7 @@ impl Controller {
             .chain(m.signs.iter().map(|s| s.at))
             .chain(m.hidden.iter().map(|h| h.at))
             .collect();
+        candidates.extend(crate::bed_cells(&game.map));
         // Everything `Game::interact_at` answers at is a candidate here too: people, signs, hidden items, and the cells
         // whose own tile answers A (field_control_avatar.c GetInteractedMetatileScript): a PC.
         let here = cell(self.position);
@@ -575,6 +590,21 @@ impl Controller {
                 return;
             }
         }
+        // Nothing of any cell around answered: the water in front of him (GetInteractedWaterScript comes last).
+        game.interact_water(world);
+    }
+    /// The slope's step (Game::slope_step) for the free walk: the keys are the stick's cardinal direction and B. True when the slope took
+    /// the tick (a step began, or the keys were spent on it).
+    fn slope(&mut self, game: &mut Game, world: &World, vector: [f32; 2], run: bool) -> bool {
+        let length = (vector[0] * vector[0] + vector[1] * vector[1]).sqrt();
+        let direction = (length.is_finite() && length >= 0.0001).then(|| facing(vector));
+        if !game.slope_step(world, &Input { direction, run, interact: false }) {
+            return false;
+        }
+        self.jump_from = self.position;
+        self.moving = true;
+        self.yaw = (game.facing.0 as f32).atan2(game.facing.1 as f32);
+        true
     }
     /// One fixed simulation tick. Sweep short substeps and slide along blocked axes.
     pub fn tick(
@@ -604,6 +634,10 @@ impl Controller {
             self.moving = true;
             return;
         }
+        // The Cycling Road's slope carries him down it (Game::slope_step) from the cell his body is in, as the spinner floor does.
+        if game.motion.is_none() && !interact && self.slope(game, world, vector, run) {
+            return;
+        }
         if game.motion.is_some() {
             game.tick(world, Input::default());
             if let Some(m) = &game.motion {
@@ -625,9 +659,19 @@ impl Controller {
             self.moving = true;
             return;
         }
+        // Task_BumpBoulder: he walks in place until the boulder has taken its step.
+        if game.pushing > 0 {
+            game.tick(world, Input::default());
+            self.moving = true;
+            return;
+        }
         game.ticks += 1;
+        game.sky_tick();
         if interact {
-            self.interact(game, world);
+            // FL-11: nothing on the ground happens to a high flyer: no one is talked to from the air.
+            if game.sky.is_none() {
+                self.interact(game, world);
+            }
             return;
         }
         // The game's lock holds the player in free movement as it does on the grid (Game::tick): a script, or a
@@ -636,6 +680,10 @@ impl Controller {
             return;
         }
         if game.dialogue.is_some() {
+            return;
+        }
+        // The rise and the landing take his keys (FL-6).
+        if game.sky.as_ref().is_some_and(crate::flight::Sky::moving) {
             return;
         }
         let length = (vector[0] * vector[0] + vector[1] * vector[1]).sqrt();
@@ -653,7 +701,11 @@ impl Controller {
         let m = world.map(&game.map);
         let running =
             run && game.running_shoes && m.allow_running && m.behavior(game.position) != 0x0a;
-        let stride = 1. / game.mount.map_or(if running { 8. } else { 16. }, |m| f32::from(m.ticks_per_tile()));
+        let stride = 1. / match (game.surf, game.mount) {
+            (Some(_), _) => f32::from(crate::surf::TICKS_PER_TILE),
+            (None, Some(m)) => f32::from(m.ticks_per_tile()),
+            (None, None) => if running { 8. } else { 16. },
+        };
         let steps = (stride / 0.035_f32).ceil() as usize;
         for _ in 0..steps {
             let before = self.position;
@@ -669,6 +721,28 @@ impl Controller {
                 } else {
                     Cell(0, amount.signum() as i32)
                 };
+                // FL-7: high up nothing collides, no door is a door and no ledge a jump; the only edges are the world's and a closed
+                // sky's (FL-9), which turn him round.
+                if game.sky.is_some() {
+                    let (old_cell, next_cell) = (cell(self.position), cell(next));
+                    if next_cell == old_cell {
+                        self.position = next;
+                    } else if let Some((id, q)) = world.destination(&game.map, next_cell) {
+                        if id != game.map {
+                            if let Err(closed) = game.sky_door(world, &id) {
+                                game.sky_refuse(closed, d);
+                                continue;
+                            }
+                            next[0] += (q.0 - next_cell.0) as f32;
+                            next[1] += (q.1 - next_cell.1) as f32;
+                            game.map = id;
+                        }
+                        self.position = next;
+                        game.position = q;
+                        game.update_elevation(world);
+                    }
+                    continue;
+                }
                 let m = world.map(&game.map);
                 // Door thresholds are solid cells; trigger before the circular body hits them.
                 if axis == 1 && amount < 0. && vector[1] < -0.5 && self.warp_ready {
@@ -722,14 +796,30 @@ impl Controller {
                         }
                     }
                 }
+                // CanStopSurfing: the body reaches land at the water's edge: the jump onto it (surf.rs). TryPushBoulder: the body presses a boulder
+                // with STRENGTH on (strength.rs); he walks in place and the field moves it.
+                if facing(vector) == d && self.at_edge(game, axis, d) {
+                    if game.surf.is_some() && game.stop_surfing(world, d) {
+                        self.jump_from = self.position;
+                        return;
+                    }
+                    if game.strength && game.push_boulder(world, d) {
+                        self.moving = true;
+                        return;
+                    }
+                }
                 let old_cell = cell(self.position);
                 let next_cell = cell(next);
-                if next_cell != old_cell
-                    && collision(world, &game.map, old_cell, game.elevation, d) != Collision::None
-                {
-                    continue;
+                // FL-4: a low flyer with SURF on crosses between land and water (their heights differ) as it crosses the land.
+                let skim = game.skims()
+                    && (world.map(&game.map).water(old_cell) || world.destination(&game.map, next_cell).is_some_and(|(id, c)| world.map(&id).water(c)));
+                if next_cell != old_cell {
+                    let c = collision(world, &game.map, old_cell, game.elevation, d);
+                    if c != Collision::None && !(skim && c == Collision::Elevation) {
+                        continue;
+                    }
                 }
-                if !clear(world, &game.map, self.position, next, game.elevation) {
+                if !clear(world, &game.map, self.position, next, if skim { 0 } else { game.elevation }) {
                     continue;
                 }
                 if let Some((id, q)) = world.destination(&game.map, next_cell) {
@@ -749,6 +839,10 @@ impl Controller {
                 }
             }
             self.moving |= distance(before, self.position) > 0.00001;
+            // FL-14: the air has no doors.
+            if game.sky.is_some() {
+                continue;
+            }
             let m = world.map(&game.map);
             // The doors of a lift (warps of FireRed's to its dynamic warp) fire as any warp tile does.
             let doors = m.warps.iter().map(|w| w.at).chain(m.dynamic_warps.iter().copied());

@@ -63,10 +63,17 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     // The Trainer Card.
     ("trainer_card.rs", "close", &[K::Backspace, K::Escape, K::ShiftLeft], Key(FIELD, b(B::East))),
     ("trainer_card.rs", "turn the card over", &[K::Enter, K::Space], Key(FIELD, b(B::South))),
+    // The FAME CHECKER (the list of people, then a person's facts).
+    ("fame_screen.rs", "move the cursor", &MOVE, Key(FIELD, b(B::DPadDown))),
+    ("fame_screen.rs", "open a person's facts; the next page of a fact", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
+    ("fame_screen.rs", "back; close", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
     // The town map (a wall map, and FLY's choice).
     ("town_map_screen.rs", "move the cursor", &MOVE, Key(FIELD, b(B::DPadDown))),
     ("town_map_screen.rs", "choose a town to FLY to", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
     ("town_map_screen.rs", "back", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
+    // The HALL OF FAME's record screen (a team entering it, and the PC's row).
+    ("hall_of_fame_screen.rs", "turn to the other teams", &[K::ArrowLeft, K::KeyA, K::ArrowRight, K::KeyD], Key(FIELD, Source::Stick(Dir::Left))),
+    ("hall_of_fame_screen.rs", "close", &[K::ShiftLeft, K::Backspace, K::Escape, K::Space, K::Enter], Key(FIELD, b(B::South))),
     // The POKéDEX.
     ("pokedex_screen.rs", "close", &[K::Backspace, K::Escape, K::ShiftLeft], Key(FIELD, b(B::East))),
     ("pokedex_screen.rs", "up and down the list", &[K::ArrowUp, K::KeyW, K::ArrowDown, K::KeyS], Key(FIELD, Source::Stick(Dir::Down))),
@@ -148,7 +155,9 @@ const SOURCES: &[(&str, &str)] = &[
     ("name_entry.rs", include_str!("name_entry.rs")),
     ("bag_screen.rs", include_str!("bag_screen.rs")),
     ("trainer_card.rs", include_str!("trainer_card.rs")),
+    ("fame_screen.rs", include_str!("fame_screen.rs")),
     ("town_map_screen.rs", include_str!("town_map_screen.rs")),
+    ("hall_of_fame_screen.rs", include_str!("hall_of_fame_screen.rs")),
     ("pokedex_screen.rs", include_str!("pokedex_screen.rs")),
     ("option_screen.rs", include_str!("option_screen.rs")),
     ("start_menu.rs", include_str!("start_menu.rs")),

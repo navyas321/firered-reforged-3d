@@ -405,6 +405,11 @@ pub(super) struct Evolution {
     cues: Cues,
     /// A trade's Pokémon that comes (CreateInGameTradePokemon's gEnemyParty[0]): it takes the sent one's place when the ball opens.
     pub incoming: Option<firered_native_prototype::core::Pokemon>,
+    /// An egg hatching (hatch_screen.rs): its own scene, held here so the field and the music see one scene at a time.
+    pub hatch: Option<super::hatch_screen::HatchRun>,
+
+    /// The team's levels and whether each stood when the battle began, and whether it was a duel (see `update`).
+    friend: Option<(Vec<(u8, bool)>, bool)>,
 }
 
 impl Evolution {
@@ -423,7 +428,7 @@ impl Evolution {
     }
 
     pub fn blocks_field(&self) -> bool {
-        self.run.is_some() || self.just_closed
+        self.run.is_some() || self.hatch.is_some() || self.just_closed
     }
 
     /// The song the scene wants (music.rs): silence until FireRed's evolution song comes in after its intro, and silence again
@@ -431,6 +436,9 @@ impl Evolution {
     /// cry and the fanfare) or stopped; None when no scene runs, and then the map's own song is wanted again (BL-3262,
     /// BL-3263: the evolution song never plays on through the lines that wait or into the overworld).
     pub fn theme(&self) -> Option<&'static str> {
+        if let Some(hatch) = &self.hatch {
+            return Some(hatch.theme());
+        }
         let run = self.run.as_ref()?;
         // FireRed's STATE_START: PlayNewMapMusic(MUS_EVOLUTION) for the whole trade.
         if run.trade.is_some() {
@@ -468,7 +476,7 @@ pub(super) fn next_run(queue: &mut VecDeque<usize>, session: &Session, runnable:
             continue;
         }
         // An EVERSTONE holder does not evolve (GetEvolutionTargetSpecies, D-275).
-        if let Some(into) = session.data.evolution_target(m).filter(|k| runnable(*k)) {
+        if let Some(into) = session.state.evolves_into(&session.data, m, super::persistence::pc_clock_secs()).filter(|k| runnable(*k)) {
             let name = m.nickname.clone().unwrap_or_else(|| super::team_screen::species_name(&session.data, m.species));
             return Some(Run { slot, name, into, phase: Phase::Hold(0.), trade: None });
         }
@@ -490,6 +498,23 @@ pub(super) fn update(
 ) {
     let evo = &mut *evo;
     evo.just_closed = false;
+    // The friendship a battle moves (evolution_rules::friendship_after_battle): the team as it stood when the battle began, set against the
+    // team when it is over. (The second field is for a Master Trainer's duel, 0.25.0: a copy of one Pokemon moves none; false until that branch
+    // meets this one and sets it from `battle.duel`.)
+    if battle.active && evo.friend.is_none() {
+        evo.friend = Some((session.state.party.iter().map(|p| (p.level, p.hp > 0)).collect(), false));
+    }
+    if !battle.active && !director.returning() {
+        if let Some((before, duel)) = evo.friend.take() {
+            if !duel {
+                let foe = battle.battle.mons[1].level as u8;
+                let Session { data, state, .. } = &mut *session;
+                if before.len() == state.party.len() {
+                    firered_native_prototype::evolution_rules::friendship_after_battle(data, &mut state.party, &before, foe);
+                }
+            }
+        }
+    }
     if battle.active || director.returning() {
         return;
     }
@@ -564,12 +589,20 @@ pub(super) fn update(
             }
             if !evo.cues.swapped && t >= SWAP_AT {
                 evo.cues.swapped = true;
-                let Session { data, state, .. } = &mut *session;
+                let Session { data, state, error, .. } = &mut *session;
                 let into = run.into;
+                let before = state.party.get(run.slot).cloned();
                 if let Some(m) = state.party.get_mut(run.slot) {
                     let names = |k: u16| super::team_screen::species_name(data, k);
                     if let Err(e) = m.evolve(data, into, &mut state.pokedex, names) {
-                        session.error = e;
+                        *error = e;
+                    }
+                }
+                // NINCADA's NINJASK brings a SHEDINJA with a spare slot and a POKe BALL (evolution_rules::spawn_shedinja).
+                if let Some(before) = before {
+                    let names = |k: u16| super::team_screen::species_name(data, k);
+                    if let Err(e) = firered_native_prototype::evolution_rules::spawn_shedinja(data, state, &before, into, names) {
+                        *error = e;
                     }
                 }
             }
@@ -690,16 +723,16 @@ const VIEW: Vec3 = Vec3::new(0.25, 0.14, 0.96);
 const PICTURE_HEIGHT: f32 = 1.0;
 
 /// One of the two kinds on the stage: its live model, or (a kind without one) its picture on a card.
-struct Actor {
-    entity: Entity,
+pub(super) struct Actor {
+    pub(super) entity: Entity,
     /// Its height and the height of its middle above its feet, in metres.
-    height: f32,
-    middle: f32,
+    pub(super) height: f32,
+    pub(super) middle: f32,
     /// Its size as spawned, read once.
-    base: Option<Vec3>,
+    pub(super) base: Option<Vec3>,
     /// A picture's material (it goes white by brightening); a model's own copies of its materials (it goes white in the shader).
-    picture: Option<Handle<StandardMaterial>>,
-    owned: HashMap<Entity, Handle<FieldMaterial>>,
+    pub(super) picture: Option<Handle<StandardMaterial>>,
+    pub(super) owned: HashMap<Entity, Handle<FieldMaterial>>,
 }
 
 struct Parts {
@@ -803,7 +836,7 @@ const BALL_SIZE: f32 = 0.085;
 /// A trade's ball is drawn this share of the height of the Pokémon in view across.
 const TRADE_BALL_SHARE: f32 = 0.25;
 
-fn spawn_actor(c: &mut Commands, catalog: Option<&Catalog>, server: &AssetServer, mats: &mut Assets<StandardMaterial>, card: &Handle<Mesh>, layers: &RenderLayers, key: &str, at: Vec3) -> Actor {
+pub(super) fn spawn_actor(c: &mut Commands, catalog: Option<&Catalog>, server: &AssetServer, mats: &mut Assets<StandardMaterial>, card: &Handle<Mesh>, layers: &RenderLayers, key: &str, at: Vec3) -> Actor {
     if let Some(catalog) = catalog.filter(|cat| cat.has(key)) {
         let entity = models::spawn(c, catalog, key, Role::Portrait(SLOT), at);
         let height = catalog.height(key).max(0.3);
@@ -851,7 +884,10 @@ pub(super) fn stage(
         // FV-7, FV-10: the form is drawn: an evolved Pokémon keeps it where the next kind has it; a trade's is the one that comes.
         let from_form = session.state.party.get(run.slot).map_or(0, |m| m.form);
         let into_form = run.trade.as_ref().map_or_else(|| if session.data.forms.has(run.into, from_form) { from_form } else { 0 }, |t| t.into_form);
-        let (from_key, into_key) = (models::species_form_key(&session.data, from, from_form), models::species_form_key(&session.data, run.into, into_form));
+        // SH-3: a shiny Pokemon evolves into its shiny colours too.
+        let shiny = session.state.party.get(run.slot).is_some_and(|m| m.is_shiny());
+        let from_key = session.state.party.get(run.slot).map_or_else(|| models::species_form_key(&session.data, from, from_form), |m| models::pokemon_key(&session.data, m));
+        let (from_key, into_key) = (from_key, models::worn_key(models::species_form_key(&session.data, run.into, into_form), shiny));
         let aspect = window.single().map_or(16. / 9., |w| (w.width() / w.height().max(1.)).clamp(1., 3.));
         let (h_px, w_px) = (720u32, ((720. * aspect).round() as u32).clamp(720, 2160));
         let image = images.add(Image::new_target_texture(w_px, h_px, TextureFormat::Rgba8UnormSrgb));

@@ -75,6 +75,17 @@ pub(super) fn entry(game: &Game, world: &World, data: &Data, land_speed: &dyn Fn
     if may_ride(game, world, data, land_speed, member, slot).is_some() { Entry::Ride } else { Entry::None }
 }
 
+/// `answer` with the Cycling Road's rule first (FieldUseFunc_Bike, item_use.c 254-266): while FLAG_SYS_ON_CYCLING_ROAD is set (`on_road`) a rider
+/// cannot get off, whatever asked (the BICYCLE, a card's GET OFF, the ride button): gText_CantDismountBike.
+pub(super) fn answer_on_road(game: &mut Game, world: &World, party: &[Pokemon], data: &Data, land_speed: &dyn Fn(u16) -> Option<f32>, asked: Ask, refusal: String, on_road: bool) {
+    let busy = game.script_locked || game.dialogue.is_some() || game.pending_script.is_some();
+    if riding::cant_dismount(on_road, game.mount.is_some(), busy) {
+        game.dialogue = Some((String::new(), vec![riding::CANT_DISMOUNT.to_string()], 0));
+        return;
+    }
+    answer(game, world, party, data, land_speed, asked, refusal);
+}
+
 /// The answer to an ask, the one rule for the BAG and the card: nothing while a script runs or a line is up; the same use that got
 /// him on gets him off (GetOnOffBike: the card's own Pokemon, or the BICYCLE); else he gets on the Pokemon the ask names (the first of
 /// the party that may carry him for the BICYCLE), and where none may FireRed's refusal line is said.
@@ -135,7 +146,7 @@ pub(super) const NOTHING_REGISTERED: &str = "An item in the BAG can be registere
 /// uses it; one no longer in the bag is taken off SELECT; with nothing on SELECT FireRed's line says what SELECT is for. The
 /// BICYCLE is the rider's ask (FieldUseFunc_Bike), a rod casts or is refused (FieldUseFunc_Rod), the rest answer as USE does.
 /// Returns the ask the BICYCLE makes.
-fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fishing: &mut fishing_scene::FishingScene, roamers: &roaming::Roamers, itemfinder: &mut itemfinder_scene::ItemfinderScene) -> Option<Ask> {
+fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fishing: &mut fishing_scene::FishingScene, roamers: &roaming::Roamers, itemfinder: &mut itemfinder_scene::ItemfinderScene, seeker: &mut vs_seeker_scene::VsSeekerScene, fame: &mut super::fame_screen::FameScreen) -> Option<Ask> {
     let item = session.state.registered_item;
     if item != 0 && !session.state.bag.has(&session.data, item, 1) {
         session.state.registered_item = 0;
@@ -153,6 +164,18 @@ fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fish
     let itemfinder_use = session.data.items.get(&item).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) == Some("ItemUseOutOfBattle_Itemfinder");
     if itemfinder_use {
         itemfinder.begin();
+        return None;
+    }
+    // The VS SEEKER's use (FieldUseFunc_VsSeeker; vs_seeker_scene.rs): refused where it does not work, as USE refuses it.
+    if session.data.items.get(&item).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) == Some("FieldUseFunc_VsSeeker") {
+        if !vs_seeker_scene::use_it(session, sim, seeker) {
+            sim.game.dialogue = Some((String::new(), vec![bag_screen::cant_use_line(&player)], 0));
+        }
+        return None;
+    }
+    // The FAME CHECKER on SELECT opens its screens and gives back to the field (item_use.c Task_UseFameCheckerFromField).
+    if session.data.items.get(&item).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) == Some("FieldUseFunc_FameChecker") {
+        fame.begin(false);
         return None;
     }
     if session.data.ids.get("ITEM_COIN_CASE") == Some(&item) {
@@ -181,7 +204,7 @@ pub(super) fn handle(
     catalog: Res<models::Catalog>,
     mut menu: ResMut<start_menu::StartMenu>,
     (keys, prefs, battle, field, director): (Res<ButtonInput<KeyCode>>, Res<Preferences>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<battle_director::Director>),
-    (team, bag, boxes, mut fishing, roamers, mut itemfinder): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<boxes_screen::BoxesScreen>, ResMut<fishing_scene::FishingScene>, Res<roaming::Roamers>, ResMut<itemfinder_scene::ItemfinderScene>),
+    (team, bag, boxes, mut fishing, roamers, mut itemfinder, mut seeker, mut fame): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<boxes_screen::BoxesScreen>, ResMut<fishing_scene::FishingScene>, Res<roaming::Roamers>, ResMut<itemfinder_scene::ItemfinderScene>, ResMut<vs_seeker_scene::VsSeekerScene>, ResMut<super::fame_screen::FameScreen>),
     (time, mut state): (Res<Time<Real>>, Local<(riding::Button, Option<riding::Press>)>),
 ) {
     // The keys of the field (SELECT, the ride button) act only where the field takes keys, with no screen up, as FireRed's field controls.
@@ -193,14 +216,16 @@ pub(super) fn handle(
         && !team.open
         && !team.just_closed
         && !bag.blocks_field()
+        && !fame.blocks_field()
         && !boxes.blocks_field()
         && field_screen::field_takes_keys(&field, &sim.game)
         && !fishing.busy()
-        && !itemfinder.busy();
+        && !itemfinder.busy()
+        && !seeker.busy();
     let free = quiet && !sim.game.busy();
     // SELECT (the registered item): the key is N, LT on a controller.
     if keys.just_pressed(KeyCode::KeyN) && free {
-        ask.0 = use_registered(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder);
+        ask.0 = use_registered(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder, &mut seeker, &mut fame);
     }
     // The ride button (D-261): X, Y on a controller. A tap rides your Pokemon (the card's RIDE, from the field) or gets off; a hold is the BICYCLE.
     // A press is let go or held out between two steps as well as standing still: its answer waits for the step to end.
@@ -217,7 +242,12 @@ pub(super) fn handle(
     let Some(asked) = ask.0.take() else { return };
     menu.forget_back();
     let sim = &mut *sim;
-    answer(&mut sim.game, &sim.world, &session.state.party, &session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), asked, bag_screen::cant_use_line(session.state.player_name()));
+    let on_road = session.state.events.flag_get(riding::FLAG_SYS_ON_CYCLING_ROAD);
+    // A flyer under him: X rises and lands, holding it flies back (flight_field.rs, FL-6, FL-13).
+    if super::flight_field::press(sim, &session, &field, asked) {
+        return;
+    }
+    answer_on_road(&mut sim.game, &sim.world, &session.state.party, &session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), asked, bag_screen::cant_use_line(session.state.player_name()), on_road);
 }
 
 #[cfg(test)]
@@ -421,6 +451,33 @@ mod tests {
             let mut g = Game::new(&world, "viridian_center");
             answer(&mut g, &world, &party, &data, &land, ask_of(press), line.clone());
             assert!(g.mount.is_none() && g.dialogue.as_ref().map(|d| d.1[0].as_str()) == Some("OAK: RED! This isn't the time to use that!"));
+        }
+    }
+
+    /// The Cycling Road (FieldUseFunc_Bike, item_use.c 254-266): with FLAG_SYS_ON_CYCLING_ROAD set, the BICYCLE (the BAG's use, a card's GET
+    /// OFF, the ride button's tap or hold) does not get him off: gText_CantDismountBike, and he is still on it; off the road the same asks get him
+    /// off as they always do.
+    #[test]
+    fn on_the_cycling_road_the_rider_cannot_get_off() {
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let data = Data::source();
+        let line = bag_screen::cant_use_line("RED");
+        let mut made: HashMap<String, models::Model> = HashMap::new();
+        made.insert("red".into(), models::model_from_entry(&serde_json::json!({"key": "red", "file": "models/red/red.glb"})));
+        made.insert("thing_bicycle".into(), models::model_from_entry(&serde_json::json!(
+            {"key": "thing_bicycle", "file": "models/thing_bicycle/thing_bicycle.glb", "bicycle": true, "rideable": true, "ride_speed": 8.9, "ride_scale": 1.0})));
+        let land = |dex: u16| models::land_mount_in(&made, dex).map(|r| r.speed);
+        let party = vec![member(&data, "SPECIES_PIDGEY", 7, 20)];
+        let mut on_the_bike = Game::new(&world, "route17");
+        on_the_bike.mount = Some(Mount::bicycle());
+        for ask in [Ask::Bicycle, Ask::Ride, Ask::BicycleOnly] {
+            let mut g = on_the_bike.clone();
+            answer_on_road(&mut g, &world, &party, &data, &land, ask, line.clone(), true);
+            assert!(g.mount.is_some(), "{ask:?}: still on the bicycle");
+            assert_eq!(g.dialogue.as_ref().map(|d| d.1[0].as_str()), Some("You can't dismount your BIKE here."));
+            let mut off = on_the_bike.clone();
+            answer_on_road(&mut off, &world, &party, &data, &land, ask, line.clone(), false);
+            assert!(off.mount.is_none() && off.dialogue.is_none(), "{ask:?}: off the road he gets off");
         }
     }
 

@@ -23,7 +23,7 @@
 //! - Confirm (Space or Enter; A on a controller) passes a waiting page or a text-only line; no animation beat is passed or
 //!   hurried by a press or a held button (D-462). Game speed (2x, 4x) speeds the beats up. After the return, movement waits for the fade and keys held
 //!   during the battle do not carry over as a step.
-use firered_native_prototype::sound::CryMode;
+use firered_native_prototype::{POKE_DOLLAR, sound::CryMode};
 use super::{Preferences, battle_screen};
 use bevy::prelude::*;
 use firered_native_prototype::show::{self, AttackClass, ShowEvent};
@@ -54,6 +54,10 @@ pub(super) enum Beat {
     Message(String, f32),
     /// A page FireRed's text waits on (its "\\p": the text printer waits for A): shown until confirm, with the prompt.
     Page(String),
+    /// The prize line (STRINGID_PLAYERGOTMONEY: player got yen amount for winning): the amount counts up from 0 to `amount` over
+    /// `PRIZE_COUNT_SECS` (a press does not skip the count), then the line stays like a Page when `waits` (FireRed text waits), else for
+    /// its time. `before` and `after` are the text either side of the number.
+    Prize { before: String, amount: u32, after: String, waits: bool },
     /// The victory music starts (battle_script_commands.c 3219 at a wild battle's first experience line; battle_main.c
     /// 3739-3758 at a trainer's defeat line): `wild` says it is the first, which only a wild battle has.
     WinMusic { wild: bool },
@@ -83,10 +87,13 @@ pub(super) enum Beat {
     Click,
     /// Starts something on the stage (no time of its own).
     Act(Act),
+    /// A critical hit, a faint or the hit that ends a battle (MO-22): its hold and camera, under BATTLE SCENES FULL. No time of its own.
+    Moment(MomentKind),
     /// A move's look (ML-5): the attacker's clip plays and the move's parts are drawn for the length of the move's row
     /// (move_looks.rs); `plays` false (a move with no effect) shows nothing but its line. The target's hurt, the camera's
     /// shake and the bar stay the engine's own HitAnimation and HealthBarUpdate that follow it.
-    MoveLook { side: usize, target: usize, move_id: String, class: AttackClass, at_self: bool, plays: bool, charging: bool, turn: u8 },
+    /// `size`: how big the hit shows (MO-17: 0 under a quarter of the target's HP lost, 1 under a half, 2 more), from the bar's own numbers.
+    MoveLook { side: usize, target: usize, move_id: String, class: AttackClass, at_self: bool, plays: bool, charging: bool, turn: u8, size: u8 },
     /// A status condition's own animation (burn, poison, paralysis, sleep, freeze, confusion ...) at FireRed's status moment: the row
     /// of `key` (B_ANIM_STATUS_*) plays on the afflicted side for its length (ML-13).
     StatusLook { side: usize, key: &'static str },
@@ -101,6 +108,9 @@ pub(super) enum Beat {
     /// light closes round it, its model changes inside the sphere to the form's `key`, the sphere breaks, it cries, the Mega mark
     /// shines). With the scenes off (`Player::scenes`) it is the model changing at once. `shiny`: the form's shiny model.
     Mega { side: usize, key: String, shiny: bool },
+    /// SH-4: the sparkle of the shiny Pokemon that came out just now, on the battlers of `mask` (bit n: battler n), FireRed's
+    /// TryShinyAnimation (battle_anim_special.c 2040-2200): the opening waits for it (Intro_WaitForShinyAnimAndHealthbox).
+    Sparkle(u8),
     /// Waits for what the stage started (waitanimation, waitstate).
     WaitAct,
     /// The health bar of a side runs from `from` to `to` (FireRed's pace); the number follows.
@@ -294,7 +304,7 @@ fn stat_look_of(e: &ShowEvent) -> Option<Beat> {
         _ => return None,
     };
     let side = usize::from(side);
-    Some(Beat::MoveLook { side, target: side, move_id: id, class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0 })
+    Some(Beat::MoveLook { side, target: side, move_id: id, class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 })
 }
 
 /// The status condition's animation of a show event, as the look of its own row (ML-13): the bits are FireRed's own
@@ -399,7 +409,7 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
 impl Beat {
     /// Takes no time: the player applies it and goes on to the next at once.
     fn instant(&self) -> bool {
-        matches!(self, Beat::Act(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::View(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
+        matches!(self, Beat::Act(_) | Beat::Moment(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::View(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
     }
 }
 
@@ -409,6 +419,63 @@ const LEVEL_UP_FRAMES: u32 = 16;
 /// The Mega Evolution scene's sounds that come before the break, as a part of the scene's length (MG-10): the stones glow as it
 /// begins, the sphere of light closes round the Pokemon. FireRed's own effects, as nothing of Let's Go's is played here.
 const MEGA_SOUNDS: [(f32, &str); 2] = [(0., "stat.up"), (0.12, "ghost.teleport")];
+
+/// A moment that is no move's (MO-18): a critical hit, a faint, the hit that ends a battle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MomentKind {
+    Crit,
+    Faint,
+    Ending,
+}
+
+/// The shots the camera takes now (MO-20): how much of each of [the user, wide, the target] and how each is changed (`big_moments::style_mods`),
+/// everything scaled by `amount` (a moment eases in and out; a big move's is 1), the side that moves and the side it moves at.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Shot {
+    pub weights: [f32; 3],
+    pub mods: [firered_native_prototype::big_moments::ShotMod; 3],
+    pub amount: f32,
+    pub side: usize,
+    pub target: usize,
+    /// The camera turns round what it looks at by this many radians (the Mega scene's quarter circle, MO-28); 0 for every other shot.
+    pub swing: f32,
+}
+
+/// What a hit asks the stage to leave on the ground (MO-21, BS-7): the marks (name, scale) at the Pokemon of `side`; `serial` counts up.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct MarkEvent {
+    pub serial: u32,
+    pub marks: Vec<(String, f32)>,
+    pub side: usize,
+    pub kind: String,
+}
+
+/// The staging of the look playing (BATTLE SCENES FULL): its big-move table row if it is one, its step, and whether its hit has been
+/// reached (the hold, the mark).
+#[derive(Clone, Debug, PartialEq)]
+struct BigRun {
+    serial: u32,
+    mv: Option<firered_native_prototype::big_moments::BigMove>,
+    windup: f32,
+    step: u8,
+    kind: String,
+    side: usize,
+    target: usize,
+    turn: u8,
+    charging: bool,
+    armed: bool,
+    /// Where Let's Go's timeline cuts the camera (a part of the look), O4 (MO-37): the look has the three shots without being a big move.
+    cut: Option<f32>,
+}
+
+/// A critical hit, a faint or the hit that ends a battle playing (MO-22): `t` of `secs`, on `side`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MomentRun {
+    kind: MomentKind,
+    t: f32,
+    secs: f32,
+    side: usize,
+}
 
 /// The look playing: which move, who and at whom, and how far in (seconds at 1x, whatever the game's speed) of how long.
 #[derive(Clone, Debug, PartialEq)]
@@ -482,6 +549,10 @@ pub(super) struct BoxMon {
 }
 
 impl BoxMon {
+    /// SH-3: it wears a shiny model (its form key ends with the shiny suffix, `Mon::form_key`).
+    pub fn shiny(&self) -> bool {
+        self.form.as_deref().is_some_and(|f| f.ends_with(firered_native_prototype::mega::SHINY))
+    }
     /// The kind's key by the one rule (battle::kind_key_of), never the name the box shows.
     pub fn kind_key(&self) -> String {
         firered_native_prototype::battle::kind_key_of(&self.species)
@@ -520,6 +591,8 @@ pub(super) enum View {
     Close,
     /// The foe's trainer whole, as the ball leaves its hand.
     Mid,
+    /// The foe's trainer, beaten, whole in the frame as its defeat line is said (a trainer's battle with its trainer on the stage).
+    Beaten,
     /// A catch, close: the ball on the ground from its landing through the rocks and the click or the lid's opening (Let's Go
     /// shows its catch from near the ball); the throw's flight and a send-out or a return keep the wide view. ONE rule keeps a
     /// Pokemon out of the lens: a Pokemon's `inside` value changes only while the view is the wide one (the break-out returns to
@@ -529,7 +602,7 @@ pub(super) enum View {
 impl View {
     /// One of the shots of a trainer's opening, which the camera cuts to (the main and the side views ease).
     pub(super) fn is_cut(self) -> bool {
-        matches!(self, View::Pose | View::Versus | View::Close | View::Mid | View::Ball)
+        matches!(self, View::Pose | View::Versus | View::Close | View::Mid | View::Ball | View::Beaten)
     }
 }
 
@@ -585,6 +658,9 @@ pub(super) fn unveil_squeeze(t: f32) -> (f32, bool) {
 /// tools/letsgo/import_letsgo_balls.py names them): what a beat lasts is what its clip lasts.
 pub(super) const ABSORB_SECS: f32 = 20. / 60.;
 pub(super) const OPEN_SECS: f32 = 21. / 60.;
+/// SH-4: the seconds a sparkle waits once the Pokemon stands: AnimTask_ShinySparkles' 60 frames count from the moment its sprite is
+/// visible (as its ball opens), which the send-out has already spent.
+const SPARKLE_WAIT_SECS: f32 = firered_native_prototype::shiny::WAIT_FRAMES / firered_native_prototype::shiny::FPS - OPEN_SECS;
 pub(super) const FALL_SECS: f32 = 85. / 60.;
 pub(super) const ROCK_SECS: [f32; 3] = [65. / 60., 71. / 60., 79. / 60.];
 pub(super) const CLICK_SECS: f32 = 25. / 60.;
@@ -747,7 +823,10 @@ pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String]
         });
     }
     beats.push(Beat::View(View::Main));
-    beats.push(Beat::LineOut(format!("Go! {}!", if own.contains('\n') { own.to_string() } else { own.to_uppercase() }), 0));
+    // The Safari Zone game sends no Pokemon out (no "Go!" line): `own` is empty.
+    if !own.is_empty() {
+        beats.push(Beat::LineOut(format!("Go! {}!", if own.contains('\n') { own.to_string() } else { own.to_uppercase() }), 0));
+    }
     beats.extend(after.iter().map(|l| Beat::Page(l.clone())));
     beats.push(Beat::Choose);
     beats
@@ -765,6 +844,16 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
     beats_of(events, over, foe, Some(to_team))
 }
 
+/// How long the prize money takes to count up from 0 (at game speed 1).
+const PRIZE_COUNT_SECS: f32 = 1.0;
+/// The money line cut at its number: the text before the yen sign's amount, the amount, the text after (None with no number).
+fn prize_split(text: &str) -> Option<(String, u32, String)> {
+    let at = text.find(POKE_DOLLAR)? + POKE_DOLLAR.len_utf8();
+    let digits: String = text[at..].chars().take_while(|c| c.is_ascii_digit() || *c == ',').collect();
+    let amount = digits.replace(',', "").parse().ok()?;
+    Some((text[..at].to_string(), amount, text[at + digits.len()..].to_string()))
+}
+
 /// `turn_beats`, where `to_team` None says the caught Pokemon goes nowhere (a scripted battle's): no line follows "Gotcha!".
 fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) -> Vec<Beat> {
     let mut beats: Vec<Beat> = Vec::new();
@@ -772,6 +861,8 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
     // A catch has its own song; the experience it gives (Modern) does not start the victory music over it.
     let caught_turn = events.iter().any(|e| matches!(e, ShowEvent::BallClick));
     let mut drop_wait = false;
+    // The hit that ends the battle is the turn's last (MO-22).
+    let last_hit = if over { events.iter().rposition(|e| matches!(e, ShowEvent::HitAnimation { plays: true, .. })) } else { None };
     for (i, e) in events.iter().enumerate() {
         beats.extend(event_sounds(e));
         beats.extend(status_look_of(e));
@@ -782,12 +873,25 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                 // The victory music at FireRed's place: a wild battle's first experience line, a trainer's defeat line.
                 match id.as_deref() {
                     Some("STRINGID_PKMNGAINEDEXP") if !caught_turn => beats.push(Beat::WinMusic { wild: true }),
+                    // The victory music at the defeat line; the camera cuts to the trainer after the line is printed (see below).
                     Some("STRINGID_PLAYERDEFEATEDTRAINER1") => beats.push(Beat::WinMusic { wild: false }),
                     _ => {}
                 }
+                if id.as_deref() == Some("STRINGID_CRITICALHIT") {
+                    beats.push(Beat::Moment(MomentKind::Crit));
+                }
                 // A line whose FireRed string waits for a button waits for it here (from the string's own text).
                 let waits = id.as_deref().is_some_and(firered_native_prototype::engine::waits_for_button);
-                beats.push(if waits { Beat::Page(text.clone()) } else { Beat::Line(text.clone()) });
+                beats.push(match (id.as_deref(), prize_split(text)) {
+                    (Some("STRINGID_PLAYERGOTMONEY"), Some((before, amount, after))) => Beat::Prize { before, amount, after, waits },
+                    _ if waits => Beat::Page(text.clone()),
+                    _ => Beat::Line(text.clone()),
+                });
+                // BattleScript_LocalTrainerBattleWon: printstring STRINGID_PLAYERDEFEATEDTRAINER1, THEN trainerslidein: the line is printed
+                // before the cut to the trainer.
+                if id.as_deref() == Some("STRINGID_PLAYERDEFEATEDTRAINER1") {
+                    beats.push(Beat::View(View::Beaten));
+                }
                 // The ball clicked shut: after FireRed's "Gotcha!" the game says where the Pokemon went.
                 if let (true, Some(to_team)) = (std::mem::take(&mut clicked), to_team) {
                     let name = foe.to_uppercase();
@@ -799,6 +903,19 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                 // The engine's hit starts at the look's hit frame (ML-12): when a HitAnimation follows this animation (before the next one),
                 // the beats wait for the look's hit frame instead of the animation's end.
                 let has_hit = *plays && events[i + 1..].iter().take_while(|x| !matches!(x, ShowEvent::AttackAnimation { .. })).any(|x| matches!(x, ShowEvent::HitAnimation { plays: true, .. }));
+                // MO-17: the hit's size from the engine's own bar update of this move's target (none: a middle hit).
+                let size = if *at_self {
+                    1
+                } else {
+                    events[i + 1..]
+                        .iter()
+                        .take_while(|x| !matches!(x, ShowEvent::AttackAnimation { .. }))
+                        .find_map(|x| match x {
+                            ShowEvent::HealthBarUpdate { side: s, from, to, max, plays: true } if s == target => Some(firered_native_prototype::answers::damage_size(u32::from(from.saturating_sub(*to)), u32::from(*max))),
+                            _ => None,
+                        })
+                        .unwrap_or(1)
+                };
                 beats.push(Beat::MoveLook {
                     side: usize::from(*side),
                     target: usize::from(*target),
@@ -808,6 +925,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                     plays: *plays,
                     charging: *charging,
                     turn: *turn,
+                    size,
                 });
                 if has_hit {
                     beats.push(Beat::UntilHit);
@@ -818,7 +936,12 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             ShowEvent::WaitAnimation if std::mem::take(&mut drop_wait) => {}
             ShowEvent::AwayChanged { side, away } => beats.push(Beat::Away { side: usize::from(*side), away: *away }),
             ShowEvent::WaitAnimation | ShowEvent::WaitState => beats.push(Beat::WaitAct),
-            ShowEvent::HitAnimation { side, plays: true } => beats.push(Beat::Act(Act::Hit { side: usize::from(*side) })),
+            ShowEvent::HitAnimation { side, plays: true } => {
+                if last_hit == Some(i) {
+                    beats.push(Beat::Moment(MomentKind::Ending));
+                }
+                beats.push(Beat::Act(Act::Hit { side: usize::from(*side) }));
+            }
             ShowEvent::HitAnimation { .. } => {}
             ShowEvent::HealthBarUpdate { side, from, to, max, plays: true } => {
                 beats.push(Beat::Bar { side: usize::from(*side), from: *from, to: *to, max: *max });
@@ -832,7 +955,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                     Some(Beat::Line(l)) => beats.push(Beat::Message(l, secs)),
                     Some(Beat::Message(l, s)) => beats.push(Beat::Message(l, s.max(secs))),
                     // After a page that waited for its button the wait is over: no pause is added.
-                    Some(page @ Beat::Page(_)) => beats.push(page),
+                    Some(page @ (Beat::Page(_) | Beat::Prize { waits: true, .. })) => beats.push(page),
                     Some(other) => {
                         beats.push(other);
                         beats.push(Beat::Wait(secs));
@@ -888,7 +1011,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
 fn waits_for_look(b: &Beat) -> bool {
     matches!(
         b,
-        Beat::Line(_) | Beat::Message(..) | Beat::Page(_) | Beat::LineOut(..) | Beat::Choose | Beat::Return | Beat::Click | Beat::Wait(_) | Beat::Fx(_)
+        Beat::Line(_) | Beat::Message(..) | Beat::Page(_) | Beat::Prize { .. } | Beat::LineOut(..) | Beat::Choose | Beat::Return | Beat::Click | Beat::Wait(_) | Beat::Fx(_)
             | Beat::Throw(_) | Beat::Rock | Beat::BreakOut | Beat::Recall(..) | Beat::SendOut(..) | Beat::ExpFill { .. } | Beat::StatusLook { .. }
             | Beat::MoveLook { plays: true, .. }
     )
@@ -1061,6 +1184,8 @@ pub(super) struct Player {
     pub last_step: (f32, f32),
     /// The foe's trainer has been beaten (its defeat line was reached): it slumps.
     pub beaten: bool,
+    /// The prize line as it reads now while its amount counts up (`Beat::Prize`).
+    prize_line: String,
     /// The opening's piece being played and how far into it (0 to 1): what the full-window effect draws.
     pub fx: Option<(Fx, f32)>,
     /// The camera still shows the field (the rings, the smear and the white's first half): the stage's camera waits.
@@ -1100,11 +1225,32 @@ pub(super) struct Player {
     /// The scenes play (the game's character animation, on the 3D stage; the game sets it every frame): off, a Mega Evolution's model
     /// changes at once and its scene is not shown (MG-10).
     pub scenes: bool,
+    /// BATTLE SCENES (MO-26), set by the game every frame from the rule: FULL, PLAIN or OFF.
+    pub battle_scenes: firered_native_prototype::big_moments::Scenes,
+    /// The hold and the half speed after it (MO-22): `step` gives the picture's clock through it.
+    pub clock: firered_native_prototype::big_moments::Clock,
+    /// The camera's shots of the big move or moment playing (MO-20), None for the battle's own views.
+    pub shot: Option<Shot>,
+    /// The last hit's marks for the ground (MO-21).
+    pub mark: Option<MarkEvent>,
+    mark_serial: u32,
+    big: Option<BigRun>,
+    moment: Option<MomentRun>,
+    /// The side the last hit landed on (a critical hit's line follows its hit).
+    last_hit: usize,
     /// The forms worn since the game last took them: their keys (no shiny suffix), for the POKéDEX's second look (MG-14).
     pub looks_seen: Vec<String>,
     /// Where each side's Pokemon is away from its spot (ML-15: the user's lunge or step, the target's push), set by move_look.rs
     /// every frame and exactly zero outside a look; the models add it to the spot.
     pub body: [Vec3; 4],
+    /// SH-4: the sparkle playing: the battlers it is on (bit n) and how many frames it is past AnimTask_ShinySparkles' own 60-frame
+    /// wait (negative while it waits); None when none plays. The stage draws the stars from it (shiny_sparkle.rs).
+    pub sparkle: Option<(u8, f32)>,
+    /// The turn, press and lean of the target's answer to the hit (MO-8), set by move_look.rs every frame and exactly at rest outside a look; the
+    /// models add it to their pose (the offset is already in `body`).
+    pub answer: [firered_native_prototype::move_tasks::Pose; 4],
+    /// How big the playing look's hit shows (MO-17), None until a look has said (a middle hit).
+    pub size: Option<u8>,
     /// FireRed's screen tasks as our own (ML-7, L4): each Pokemon's pose (its own movement, shake, leaving), the window's tint, the
     /// camera's and the ground's shake and the backdrop, set by move_screen.rs every frame and exactly at rest outside a look.
     pub mon_pose: [firered_native_prototype::move_tasks::Pose; 4],
@@ -1185,7 +1331,14 @@ fn exp_bar_before(beats: &[Beat]) -> Option<(u32, u32)> {
 impl Player {
     /// The line the message box shows now: the last one said, or none while a flow screen has cleared the box.
     pub fn box_line(&self) -> String {
-        if self.line_cleared { String::new() } else { self.shown.last().cloned().unwrap_or_default() }
+        if self.line_cleared {
+            String::new()
+        } else if matches!(self.current, Some(Beat::Prize { .. })) {
+            // The prize line is no page of `shown`: it is the one counting up (a hidden run's picture showed the line before it).
+            self.prize_line.clone()
+        } else {
+            self.shown.last().cloned().unwrap_or_default()
+        }
     }
     pub fn begin(&mut self, beats: Vec<Beat>) {
         // What the run has counted is kept (the hidden run reads it after a battle was begun again).
@@ -1268,9 +1421,14 @@ impl Player {
     pub fn standing_at(&self) -> String {
         format!("{:?} with {} queued", self.current, self.queue.len())
     }
-    /// A page is up that waits for a button (the prompt shows).
+    /// A page is up that waits for a button (the prompt shows). The prize line is one once its count has run: it waits for a press as
+    /// FireRed's string does (a hidden run that found the battle's last page without its prompt, and so never pressed it).
     pub fn waiting_for_button(&self) -> bool {
-        matches!(self.current, Some(Beat::Page(_) | Beat::LevelUp { .. }))
+        match &self.current {
+            Some(Beat::Page(_) | Beat::LevelUp { .. }) => true,
+            Some(Beat::Prize { waits, .. }) => *waits && self.t >= PRIZE_COUNT_SECS,
+            _ => false,
+        }
     }
     /// The level-up window as it stands (Cmd_drawlvlupbox): its rows, a stat's name and its gain on the first page or its new value on the
     /// second; None when no window is up.
@@ -1295,6 +1453,9 @@ impl Player {
     }
     /// The line on screen now.
     pub fn line(&self) -> Option<&str> {
+        if matches!(self.current, Some(Beat::Prize { .. })) {
+            return Some(&self.prize_line);
+        }
         self.current.as_ref().and_then(Self::text)
     }
     fn text(beat: &Beat) -> Option<&str> {
@@ -1415,6 +1576,14 @@ impl Player {
         }
     }
     /// A send-out that ends: the ball's sound and the cry still come, and the Pokemon stand.
+    /// SH-4: the sparkle of the shiny Pokemon among `battlers` (their box wears a shiny model) plays next; nothing is queued for a
+    /// battle with none, so every other opening is the beats it always was.
+    fn queue_sparkle(&mut self, battlers: &[usize]) {
+        let mask = battlers.iter().filter(|b| self.boxes[**b].as_ref().is_some_and(BoxMon::shiny)).fold(0u8, |m, b| m | (1u8 << *b));
+        if mask != 0 {
+            self.queue.push_front(Beat::Sparkle(mask));
+        }
+    }
     fn finish_send_out(&mut self, battlers: &[usize]) {
         let total = battlers.iter().map(|b| self.send_out_secs(*b)).fold(0., f32::max);
         if self.t < total {
@@ -1424,11 +1593,73 @@ impl Player {
             self.come_out(battlers, total);
         }
     }
+    /// Asks the stage to leave marks on the ground at `side` (MO-21): counted up so the stage sees each once.
+    fn leave_marks(&mut self, marks: Vec<(String, f32)>, side: usize, kind: String) {
+        if marks.is_empty() {
+            return;
+        }
+        self.mark_serial = self.mark_serial.wrapping_add(1);
+        self.mark = Some(MarkEvent { serial: self.mark_serial, marks, side, kind });
+    }
+    /// The camera's shots of this frame (MO-20): a big move's three, or a moment's one, scaled by how far the moment has come.
+    fn update_shot(&mut self) {
+        use firered_native_prototype::big_moments::{self, Pick, ShotMod};
+        self.shot = None;
+        if self.battle_scenes != big_moments::Scenes::Full {
+            return;
+        }
+        let ease = big_moments::ease_secs();
+        if let (Some(b), Some(l)) = (self.big.as_ref(), self.look.as_ref()) {
+            if let Some(mv) = b.mv.as_ref().filter(|_| b.serial == l.serial) {
+                let weights = big_moments::shot_weights(l.t, b.windup, l.hit_secs, l.length, ease);
+                // MO-28: the extra shot on the face is the legendary's own: anyone else using the move gets the move's staging without it.
+                let own = self.boxes[b.side].as_ref().is_some_and(|x| mv.is_own(&x.species));
+                let mods = big_moments::style_mods(&mv.style, b.turn, mv.face && own);
+                self.shot = Some(Shot { weights, mods, amount: 1., side: b.side, target: b.target, swing: 0. });
+                return;
+            }
+            // O4: a Let's Go timeline that names a camera cuts the look: the three shots, the first until the camera's frame.
+            if let (None, Some(cut)) = (b.mv.as_ref(), b.cut.filter(|_| b.serial == l.serial)) {
+                let windup = (cut * l.row_length).min(l.hit_secs * 0.8);
+                let weights = big_moments::shot_weights(l.t, windup, l.hit_secs, l.length, ease);
+                let mods = big_moments::style_mods("three", b.turn, false);
+                self.shot = Some(Shot { weights, mods, amount: 1., side: b.side, target: b.target, swing: 0. });
+                return;
+            }
+        }
+        // The Mega scene (MO-28): the side view, turning a slow quarter circle round the Pokemon through the scene.
+        if let Some(l) = self.look.as_ref().filter(|l| l.move_id.starts_with(firered_native_prototype::move_looks::MEGA_SCENE)) {
+            if let Some(m) = big_moments::moment("mega") {
+                let side = ShotMod { pick: Pick::Side, back: 0., up: 0., tilt: 0. };
+                self.shot = Some(Shot { weights: [0., 1., 0.], mods: [side; 3], amount: 1., side: l.side, target: l.side ^ 1, swing: m.orbit * (l.t / l.length.max(0.01)).clamp(0., 1.) });
+                return;
+            }
+        }
+        if let Some(m) = self.moment {
+            let k = big_moments::moment_weight(m.t, m.secs, ease);
+            let (side, target) = (m.side ^ 1, m.side);
+            let wide = ShotMod { pick: Pick::Wide, back: 0., up: 0., tilt: 0. };
+            let (weights, mods, amount) = match m.kind {
+                // 10 percent push in on the target.
+                MomentKind::Crit => ([0., 1. - k, k], [wide, wide, ShotMod { pick: Pick::Side, back: -big_moments::moment("crit").map_or(0.1, |c| c.push), up: 0., tilt: 0. }], 1.),
+                // Holds on the target.
+                MomentKind::Ending => ([0., 1. - k, k], [wide, wide, ShotMod { pick: Pick::Side, back: -0.15, up: 0., tilt: 0. }], 1.),
+                // Wide and a little low.
+                MomentKind::Faint => ([0., 1., 0.], [wide, ShotMod { pick: Pick::Wide, back: 0., up: -0.3, tilt: 0. }, wide], k),
+            };
+            self.shot = Some(Shot { weights, mods, amount, side, target, swing: 0. });
+        }
+    }
     fn apply(&mut self, beat: Beat) {
         match beat {
             // ML-5: the look begins: the attacker's clip (what Act::Attack asks of the stage), the move's own sounds and the look's
             // own clock, which runs on whatever beat is playing (the engine's hit starts at its hit frame, not at the look's end).
-            Beat::MoveLook { side, target, move_id, class, at_self, plays: true, charging, turn } => {
+            Beat::MoveLook { side, target, move_id, class, at_self, plays: true, charging, turn, size } => {
+                self.size = Some(size);
+                // BATTLE SCENES OFF (MO-26): no move look at all, as FireRed's BATTLE SCENE OFF; the hit and the bar are the engine's own.
+                if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Off {
+                    return;
+                }
                 // The view the battle had comes back when the look ends or is cut (one rule, at the end of a step).
                 if self.look_view.is_none() {
                     self.look_view = Some(self.view);
@@ -1451,11 +1682,50 @@ impl Player {
                     _ => 0.,
                 };
                 self.start_cues(&move_id, turn, side, if at_self { side } else { target }, delay);
-                let row_length = firered_native_prototype::move_looks::length_secs(&move_id, charging);
+                use firered_native_prototype::big_moments::{self, Scenes};
+                // PLAIN (MO-26) plays the look at its own length: the step's wind-up and aftermath are taken out again.
+                let plain = self.battle_scenes == Scenes::Plain;
+                let row_length = match row.as_ref() {
+                    Some(r) if plain && !charging => r.plain_length_secs(),
+                    _ => firered_native_prototype::move_looks::length_secs(&move_id, charging),
+                };
                 let fire_red = firered_native_prototype::move_tasks::turn_secs(&move_id, firered_native_prototype::move_tasks::turn_index(&move_id, turn));
                 let length = row_length.max(fire_red).min(firered_native_prototype::move_looks::MAX_LOOK_SECS);
-                let hit_secs = row.map_or(0., |r| r.hit_secs()).min(length);
+                let hit_secs = row.as_ref().map_or(0., |r| if plain && !charging { r.plain_hit_secs() } else { r.hit_secs() }).min(length);
+                // FULL: the big moment's staging (the hold at the hit, the three shots, the mark) is kept for the look's serial.
+                self.big = None;
+                if self.battle_scenes == Scenes::Full && !firered_native_prototype::move_looks::is_stat_look(&move_id) {
+                    if let Some(r) = row.as_ref() {
+                        let mv = big_moments::big(&move_id).cloned();
+                        let cut = r.cuts.first().copied();
+                        if mv.is_some() || r.step >= 2 || cut.is_some() {
+                            self.big = Some(BigRun { serial: self.look_serial, mv, windup: r.windup, step: r.step, kind: r.kind.clone(), side, target: if at_self { side } else { target }, turn, charging, armed: false, cut });
+                        }
+                    }
+                }
                 self.look = Some(Look { serial: self.look_serial, side, target, move_id, at_self, charging, turn, t: 0., length, row_length, hit_secs, delay });
+            }
+            // A critical hit or the hit that ends the battle (MO-22): the hold, a push in on the target and a ring of dust (FULL only).
+            Beat::Moment(kind) => {
+                use firered_native_prototype::big_moments;
+                if self.battle_scenes != big_moments::Scenes::Full {
+                    return;
+                }
+                let side = self.last_hit;
+                match kind {
+                    MomentKind::Crit => {
+                        let m = big_moments::moment("crit").expect("move-big.json has the critical hit");
+                        self.clock.arm(m.hold, 0.);
+                        self.moment = Some(MomentRun { kind, t: 0., secs: m.added.max(0.2), side });
+                        self.leave_marks(vec![(m.mark.clone(), 1.0)], side, String::new());
+                    }
+                    MomentKind::Ending => {
+                        let m = big_moments::moment("ending").expect("move-big.json has the ending hit");
+                        self.clock.arm(m.hold, m.slow_secs);
+                        self.moment = Some(MomentRun { kind, t: 0., secs: m.added.max(0.3), side });
+                    }
+                    MomentKind::Faint => {}
+                }
             }
             Beat::Away { side, away } => self.held_gone[side] = away,
             Beat::Act(act) => {
@@ -1469,13 +1739,19 @@ impl Player {
                 }
                 match &act {
                     Act::Attack { side, .. } => self.view = Some(View::Side(*side)),
-                    Act::Hit { .. } => {
+                    Act::Hit { side } => {
                         self.view = Some(View::Main);
                         self.shake_serial = self.shake_serial.wrapping_add(1);
+                        self.last_hit = *side;
                     }
                     Act::Faint { side } => {
                         self.view = Some(View::Main);
                         self.held_gone[*side] = false;
+                        // MO-21, MO-22: wide and a little low, dust where it falls; no hold.
+                        if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full {
+                            self.moment = Some(MomentRun { kind: MomentKind::Faint, t: 0., secs: 0.9, side: *side });
+                            self.leave_marks(vec![("dust".to_string(), 1.0)], *side, String::new());
+                        }
                     }
                 }
                 self.act = Some(act);
@@ -1499,6 +1775,8 @@ impl Player {
                 self.gone[side] = true;
                 self.held_gone[side] = false;
             }
+            // The beaten trainer's shot needs its trainer on the stage (the versus shot was shown); with none, the view stays.
+            Beat::View(View::Beaten) if !self.staged => {}
             Beat::View(view) => {
                 self.view = Some(view);
                 self.pose = matches!(view, View::Pose | View::Versus);
@@ -1518,6 +1796,10 @@ impl Player {
                 }
             }
             Beat::Cry(side, mode) => {
+                // The wild Pokemon of the opening (its one normal cry, SpriteCB_MoveWildMonToRight) sparkles when it is shiny.
+                if matches!(mode, CryMode::Normal) && !self.turns_begun {
+                    self.queue_sparkle(&[side]);
+                }
                 if let Some(b) = self.boxes[side].as_ref() {
                     // FireRed plays the real kind's cry whatever picture the GHOST has (SpriteCB_MoveWildMonToRight, data[2]).
                     let species = self.ghost_cry.clone().filter(|_| side == 1).unwrap_or_else(|| b.species.clone());
@@ -1577,16 +1859,19 @@ impl Player {
     /// from outside (`chosen`).
     pub fn step(&mut self, dt: f32, confirm: bool, held: bool) -> Option<Cue> {
         let mut cue = None;
+        // MO-22: a hold stands the picture still and the half speed after it slows it; the sounds keep the real clock (`real`).
+        let real = dt;
+        let dt = self.clock.tick(dt);
         // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster, and a press
         // passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
         let _ = held;
         for (left, ask) in std::mem::take(&mut self.later) {
             // A sound due within a thousandth of a second of this step is due in it: sixtieths added up one step at a time
             // must not land a frame late (a move's cues are counted in frames, ML-6).
-            if left - dt <= 1e-3 {
+            if left - real <= 1e-3 {
                 self.sounds.push(ask);
             } else {
-                self.later.push((left - dt, ask));
+                self.later.push((left - real, ask));
             }
         }
         // The look's own clock runs on whatever beat is playing; the sounds' `later` counts the same game seconds.
@@ -1600,6 +1885,29 @@ impl Player {
                 self.look = None;
             }
         }
+        // MO-21, MO-22: the look's hit is reached: the hold begins and the hit's marks go on the ground, once.
+        let reached = match (self.big.as_ref(), self.look.as_ref()) {
+            (Some(b), Some(l)) => !b.armed && b.serial == l.serial && l.delay <= 0. && l.t >= l.hit_secs && !b.charging,
+            _ => false,
+        };
+        if reached {
+            let b = self.big.as_mut().expect("reached says there is one");
+            b.armed = true;
+            let (hold, mark, marks_side, step, kind, own) = (b.mv.as_ref().map_or(0, |m| m.hold), b.mv.as_ref().map(|m| m.mark.clone()), b.target, b.step, b.kind.clone(), b.mv.is_some());
+            self.clock.arm(hold, 0.);
+            let marks = firered_native_prototype::big_moments::marks_for(step, &kind, mark.as_deref().filter(|_| own));
+            self.leave_marks(marks, marks_side, kind);
+        }
+        if self.look.is_none() {
+            self.big = None;
+        }
+        if let Some(m) = self.moment.as_mut() {
+            m.t += dt;
+            if m.t > m.secs {
+                self.moment = None;
+            }
+        }
+        self.update_shot();
         if self.current.is_none() {
             // Beats that take no time are applied as they come up; the first one that takes some is the current.
             loop {
@@ -1618,6 +1926,11 @@ impl Player {
             }
             self.level_up_page = 0;
             match self.current.clone() {
+                // The count starts from nothing: the line is made here, not left as the last battle's.
+                Some(Beat::Prize { before, after, .. }) => {
+                    self.line_cleared = false;
+                    self.prize_line = format!("{before}0{after}");
+                }
                 Some(Beat::Flow(stage)) => {
                     self.flow = Some(stage);
                     self.line_cleared = true;
@@ -1673,7 +1986,7 @@ impl Player {
                 self.white = self.fx_params().map_or(0., |p| p.white);
                 self.t >= fx.secs()
             }
-            Beat::View(_) | Beat::MoveLook { .. } | Beat::Away { .. } => true,
+            Beat::View(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::Moment(_) => true,
             Beat::UntilHit => self.look.as_ref().is_none_or(|l| l.t >= l.hit_secs),
             Beat::UntilLookEnd => self.look.is_none(),
             // MG-10: the Mega Evolution scene is a look on the Pokemon (move_look.rs draws it from `move_looks::mega_scene`'s row, in
@@ -1693,6 +2006,12 @@ impl Player {
                             self.view = Some(View::Side(*side));
                             self.look_serial = self.look_serial.wrapping_add(1);
                             self.look_cues = MEGA_SOUNDS.len() + 1;
+                            // MO-28: light on the ground and a ring of wind in the grass (FULL only).
+                            if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full {
+                                if let Some(m) = firered_native_prototype::big_moments::moment("mega") {
+                                    self.leave_marks(m.marks.iter().map(|n| (n.clone(), 1.0)).collect(), *side, String::new());
+                                }
+                            }
                         }
                         let (length, swap) = (row.length_secs(), row.hit_secs());
                         for (part, hook) in MEGA_SOUNDS {
@@ -1700,6 +2019,12 @@ impl Player {
                         }
                         if before < swap && self.t >= swap {
                             self.wear(*side, wears);
+                            // 0.3 s still as the sphere breaks (MO-22, MO-28).
+                            if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full {
+                                if let Some(m) = firered_native_prototype::big_moments::moment("mega") {
+                                    self.clock.arm(m.hold, 0.);
+                                }
+                            }
                             self.sounds.push(Ask::Hook("ball.open"));
                             if let Some(b) = self.boxes[*side].as_ref() {
                                 self.sounds.push(Ask::Cry { species: b.species.clone(), mode: CryMode::Normal, pan: side_pan(*side) });
@@ -1712,6 +2037,19 @@ impl Player {
                         done
                     }
                 }
+            }
+            // SH-4: AnimTask_ShinySparkles' 60 frames (less the ball's opening), then the stars; SE_SHINY plays once with the second
+            // line's first star, panned to the Pokemon's side (battle_anim_special.c 2128-2137). The battle waits for it all.
+            Beat::Sparkle(mask) => {
+                use firered_native_prototype::shiny;
+                let frame = (self.t - SPARKLE_WAIT_SECS) * shiny::FPS;
+                if before < SPARKLE_WAIT_SECS && self.t >= SPARKLE_WAIT_SECS {
+                    let side = (0..4usize).find(|b| *mask & (1u8 << *b) != 0).unwrap_or(0);
+                    self.sounds.push(Ask::HookAt("shiny", side_pan(side)));
+                }
+                let over = frame >= shiny::effect_frames();
+                self.sparkle = if over { None } else { Some((*mask, frame)) };
+                over
             }
             Beat::Line(_) | Beat::Message(..) | Beat::LineOut(..) => {
                 let line = Self::text(&beat).unwrap_or_default();
@@ -1731,6 +2069,13 @@ impl Player {
                 // A press passes a text-only line (a comfort that changes no animation); a send-out's line carries its throw and
                 // runs to its own time whatever is pressed (D-462).
                 (confirm && !matches!(&beat, Beat::LineOut(..))) || self.t >= stay
+            }
+            // The prize counts up (a press does not skip it), then stays as a page when FireRed's text waits, else for its time.
+            Beat::Prize { before, amount, after, waits } => {
+                let shown = (f64::from(*amount) * f64::from((self.t / PRIZE_COUNT_SECS).min(1.))).round() as u32;
+                self.prize_line = format!("{before}{}{after}", firered_native_prototype::money(shown).trim_start_matches(POKE_DOLLAR));
+                let counted = self.t >= PRIZE_COUNT_SECS;
+                if *waits { confirm && counted } else { counted && (confirm || self.t >= PRIZE_COUNT_SECS + line_secs(&self.prize_line)) }
             }
             // A page FireRed's text waits on: only a NEW press passes it, one page a press (FireRed's text printer waits for
             // JOY_NEW(A_BUTTON | B_BUTTON), text.c TextPrinterWaitWithDownArrow: a held button passes nothing).
@@ -2056,11 +2401,15 @@ impl Player {
             match &beat {
                 Beat::LineOut(_, side) => {
                     self.finish_send_out(self.out_with(*side));
+                    self.queue_sparkle(self.out_with(*side));
                     if *side == 1 && self.staged {
                         self.view = Some(View::Main);
                     }
                 }
-                Beat::SendOut(b, _) => self.finish_send_out(&[b.side]),
+                Beat::SendOut(b, _) => {
+                    self.finish_send_out(&[b.side]);
+                    self.queue_sparkle(&[b.side]);
+                }
                 // The catch is over (the ball clicked shut or broke open): the wide view again for the next line.
                 Beat::Click | Beat::BreakOut => self.view = Some(View::Main),
                 _ => {}
@@ -2191,7 +2540,7 @@ pub(super) fn run(
         d.starts_seen = screen.battle.log_starts;
         let foe = screen.battle.mons[1].name.clone();
         // A double's "Go!" line names both (sText_GoTwoPkmn, battle_message.c 400: Go! {1} and, a line break, {2}!); the foe's line is the field's own.
-        let own = if screen.battle.double { format!("{} and\n{}", screen.battle.mons[0].name.to_uppercase(), screen.battle.mons[2].name.to_uppercase()) } else { screen.battle.mons[0].name.to_uppercase() };
+        let own = if screen.battle.safari.is_some() { String::new() } else if screen.battle.double { format!("{} and\n{}", screen.battle.mons[0].name.to_uppercase(), screen.battle.mons[2].name.to_uppercase()) } else { screen.battle.mons[0].name.to_uppercase() };
         let opening = if screen.opening.is_empty() { opening_lines(None, &foe) } else { screen.opening.clone() };
         let player = session.state.player_name();
         let after: Vec<String> = if screen.battle.first_battle {
@@ -2216,6 +2565,10 @@ pub(super) fn run(
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
         let foes_in = if trainer { 1. } else { 0. };
         d.player.inside = [1., foes_in, 1., foes_in];
+        // The Safari Zone game has no Pokemon of the player's on the stage.
+        if screen.battle.safari.is_some() {
+            d.player.gone[0] = true;
+        }
         // The lesson has no Pokemon of the player's on the stage (the old man stands there) and takes no choice.
         if lesson.is_some() {
             d.player.demo = true;
@@ -2258,6 +2611,7 @@ pub(super) fn run(
             d.player.snap(&screen.battle);
         }
         d.player.speed = f32::from(p.game_speed.max(1));
+        d.player.battle_scenes = firered_native_prototype::big_moments::Scenes::from_index(session.state.rules().battle_scenes());
         d.player.scenes = p.character_animation && super::battle_stage::enabled(&p, &stages);
         let lesson = screen.demo.as_ref().map(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson);
@@ -2455,6 +2809,50 @@ fainted!".into(), id: None },
         }
         assert!(p.choosing());
         asked
+    }
+
+    /// SH-7 (SH-1, SH-4): a wild Pokemon made as the game makes one (core's `Pokemon::create` with the player as OT), its personality
+    /// passing FireRed's shiny test, goes into a battle (`Battle::wild`) and the director's boxes (`snap`): its model is the shiny one, the
+    /// opening plays FireRed's sparkle (60 frames from the sprite, less the ball's 21, then the 38 frames of stars) with SE_SHINY once at
+    /// the foe's pan, and "A wild ... appeared!" waits for it. The same Pokemon with any other personality plays no sparkle.
+    #[test]
+    fn a_shiny_wild_pokemon_sparkles_as_it_appears_and_the_battle_waits() {
+        use firered_native_prototype::{battle::{Battle, Mon}, core, shiny};
+        let (core_data, bd) = (core::Data::source(), firered_native_prototype::battle::Data::source());
+        let trainer = 0x1234_5678u32;
+        let personality_of = |value: u32| ((trainer >> 16) ^ (trainer & 0xFFFF) ^ value) << 16;
+        let play = |personality: u32| {
+            let mut rng = core::Rng { state: 3, calls: 0 };
+            let make = |species: u16, personality: Option<u32>, rng: &mut core::Rng| core::Pokemon::create(&core_data, rng, species, 5, 32, personality, core::OtId::Player, trainer).unwrap();
+            let foe = Mon::from_pokemon(&bd, &core_data, &make(16, Some(personality), &mut rng)).unwrap();
+            let own = Mon::from_pokemon(&bd, &core_data, &make(1, Some(personality_of(0x4000)), &mut rng)).unwrap();
+            let battle = Battle::wild(&bd, own, foe, 255, 1);
+            let mut p = Player::default();
+            p.snap_with(&battle, false);
+            let key = p.boxes[1].as_ref().map(BoxMon::model_key);
+            p.queue.extend(start_beats_from(&opening_lines(None, &battle.mons[1].name), "BULBASAUR", &[]));
+            let (mut frames, mut asked, mut lines_during) = (0, Vec::new(), 0);
+            for _ in 0..3000 {
+                p.step(1. / 60., p.waiting_for_button(), false);
+                if p.sparkle.is_some() {
+                    frames += 1;
+                    lines_during += p.shown.len();
+                }
+                asked.extend(std::mem::take(&mut p.sounds));
+                if p.choosing() {
+                    break;
+                }
+            }
+            assert!(p.choosing(), "the opening played to its end");
+            (key, frames, lines_during, asked.iter().filter(|a| matches!(a, Ask::HookAt("shiny", _))).count(), asked.contains(&Ask::HookAt("shiny", 25)))
+        };
+        let (key, frames, lines_during, sounds, at_foe) = play(personality_of(5));
+        assert_eq!(key.as_deref(), Some("pidgey_shiny"));
+        let want = shiny::WAIT_FRAMES - OPEN_SECS * shiny::FPS + shiny::effect_frames();
+        assert!((frames as f32 - want).abs() <= 1., "{frames} frames of sparkle, FireRed's are {want}");
+        assert_eq!((lines_during, sounds, at_foe), (0, 1, true), "no line is shown while it plays; SE_SHINY once, at the foe's pan");
+        let (key, frames, _, sounds, _) = play(personality_of(0x8000));
+        assert_eq!((key.as_deref(), frames, sounds), (Some("pidgey"), 0, 0), "a Pokemon that is not shiny plays no sparkle");
     }
 
     /// (a) A wild Pokemon cries NORMAL as it slides into place, before "Wild X appeared!" (SpriteCB_MoveWildMonToRight);
@@ -3670,6 +4068,33 @@ fainted!".into(), id: None },
         assert_eq!(p.box_of(1).unwrap().hp, 40);
     }
 
+    /// BattleScript_LocalTrainerBattleWon: the "defeated" line is printed, then the trainer slides in (the camera cuts to the beaten trainer).
+    #[test]
+    fn the_defeated_line_comes_before_the_cut_to_the_trainer() {
+        let events = vec![
+            ShowEvent::Line { text: "Player defeated\nBUG CATCHER RICK!".into(), id: Some("STRINGID_PLAYERDEFEATEDTRAINER1".into()) },
+        ];
+        let beats = beats_of(&events, true, "", Some(true));
+        let at = |f: &dyn Fn(&Beat) -> bool| beats.iter().position(|b| f(b)).unwrap_or_else(|| panic!("missing beat in {beats:?}"));
+        let line = at(&|b| matches!(b, Beat::Line(l) | Beat::Page(l) if l.starts_with("Player defeated")));
+        let cut = at(&|b| *b == Beat::View(View::Beaten));
+        assert!(line < cut, "the line is printed, then the camera cuts: {beats:?}");
+    }
+
+    /// The prize page FireRed's string waits on adds no pause after it (its waitmessage), as any page that waited for its button.
+    #[test]
+    fn the_prize_page_that_waits_adds_no_pause() {
+        let events = vec![
+            ShowEvent::Line { text: format!("RED got {POKE_DOLLAR}72\nfor winning!"), id: Some("STRINGID_PLAYERGOTMONEY".into()) },
+            ShowEvent::WaitMessage { frames: 64 },
+        ];
+        let beats = beats_of(&events, true, "", Some(true));
+        let at = |f: &dyn Fn(&Beat) -> bool| beats.iter().position(|b| f(b)).unwrap_or_else(|| panic!("missing beat in {beats:?}"));
+        let prize = at(&|b| matches!(b, Beat::Prize { .. }));
+        assert!(matches!(beats[prize], Beat::Prize { waits: true, .. }), "FireRed's prize string waits for a press: {beats:?}");
+        assert!(!beats[prize..].iter().any(|b| matches!(b, Beat::Wait(_) | Beat::Message(..))), "no pause after the page that waited: {beats:?}");
+    }
+
     /// A line stays as long as FireRed's waitmessage asks when that is longer than its own time.
     #[test]
     fn a_wait_after_a_line_keeps_it_up() {
@@ -3693,7 +4118,7 @@ fainted!".into(), id: None },
     /// holds both Pokemon and the view returns the same way.
     #[test]
     fn a_look_gives_back_the_view_when_it_ends_or_is_cut() {
-        let look = |id: &str| Beat::MoveLook { side: 0, target: 1, move_id: id.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0 };
+        let look = |id: &str| Beat::MoveLook { side: 0, target: 1, move_id: id.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 };
         // HARDEN is on the user alone: the side view while it plays; a switch cuts it; the view is back.
         let mut p = Player::default();
         p.begin(vec![look("MOVE_HARDEN"), Beat::Line("after".into()), Beat::Choose]);
@@ -3715,7 +4140,7 @@ fainted!".into(), id: None },
         assert!(p.look.is_none() && p.view == Some(View::Main), "{:?}", p.view);
         // A look that lands on the target holds both Pokemon (the main view) while it plays.
         let mut p = Player::default();
-        p.begin(vec![Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 }, Beat::Choose]);
+        p.begin(vec![Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 }, Beat::Choose]);
         p.step(0.05, false, false);
         assert_eq!(p.view, Some(View::Main));
     }
@@ -3738,13 +4163,13 @@ fainted!".into(), id: None },
         assert_eq!(
             beats,
             vec![
-                Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 },
+                Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 },
                 Beat::UntilHit,
                 Beat::Act(Act::Hit { side: 1 }),
                 Beat::WaitAct,
                 Beat::Bar { side: 1, from: 20, to: 12, max: 20 },
                 Beat::Hp { side: 1, to: 12, max: 20 },
-                Beat::MoveLook { side: 1, target: 0, move_id: "MOVE_SCRATCH".into(), class: AttackClass::Physical, at_self: false, plays: false, charging: false, turn: 0 },
+                Beat::MoveLook { side: 1, target: 0, move_id: "MOVE_SCRATCH".into(), class: AttackClass::Physical, at_self: false, plays: false, charging: false, turn: 0, size: 1 },
                 Beat::UntilLookEnd,
                 Beat::Choose,
             ]
@@ -3755,7 +4180,7 @@ fainted!".into(), id: None },
     /// release, with no look of that side, shows it where the engine said). A hit on a Pokemon that is away shows no hit animation.
     #[test]
     fn a_side_that_is_away_comes_back_after_its_release_look_and_is_not_shown_being_hit() {
-        let look = |side: usize| Beat::MoveLook { side, target: 1 - side, move_id: "MOVE_DIG".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 1 };
+        let look = |side: usize| Beat::MoveLook { side, target: 1 - side, move_id: "MOVE_DIG".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 1, size: 1 };
         let beats = gate_looks(vec![Beat::Away { side: 0, away: false }, look(0), Beat::Line("x".into()), Beat::Choose]);
         assert_eq!(beats, vec![look(0), Beat::UntilLookEnd, Beat::Away { side: 0, away: false }, Beat::Line("x".into()), Beat::Choose]);
         let cancelled = gate_looks(vec![Beat::Away { side: 0, away: false }, Beat::Line("x".into()), Beat::Choose]);
