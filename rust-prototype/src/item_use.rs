@@ -714,9 +714,9 @@ pub fn field_use(data: &Data, item: u16) -> FieldUse {
 }
 
 /// 0.25.0 (D-540): an item FireRed only has a Pokemon hold, which a kind of this game evolves by when it is USED, as a stone is: the METAL COAT,
-/// MELTAN's (`stone_target` names the kind; any other kind is told it would have no effect).
+/// MELTAN's; and (PX-3) the PRISM SCALE, FEEBAS's (MILOTIC) (`stone_target` names the kind; any other kind is told it would have no effect).
 pub fn used_for_evolution(data: &Data, item: u16) -> bool {
-    data.ids.get("ITEM_METAL_COAT") == Some(&item)
+    data.ids.get("ITEM_METAL_COAT") == Some(&item) || data.ids.get(crate::added_items::PRISM_SCALE) == Some(&item)
 }
 
 /// The item's battleUseFunc, as imported.
