@@ -105,7 +105,7 @@ impl SoundGate {
 /// The songs today's maps play, by their number in FireRed's song table, and the file each is rendered to
 /// (U1, MUSIC-U0-what-the-file-holds.md): always by number, never by FireRed's name for a song. Pallet Town's
 /// and Route 1's keep the names Setup has always used.
-pub(super) const MAP_SONGS: [(u16, &str); 29] = [
+pub(super) const MAP_SONGS: [(u16, &str); 45] = [
     (300, "pallet"), (291, "route1"), (264, "song-264"), (273, "song-273"), (274, "song-274"), (275, "song-275"),
     (280, "song-280"), (287, "song-287"), (288, "song-288"), (289, "song-289"), (292, "song-292"), (293, "song-293"),
     (294, "song-294"), (301, "song-301"), (303, "song-303"), (304, "song-304"), (306, "song-306"), (308, "song-308"),
@@ -113,11 +113,33 @@ pub(super) const MAP_SONGS: [(u16, &str); 29] = [
     // The songs the scripts of the walked maps ask for by number (playbgm, fadenewbgm, savebgm; recipe 7): MUS_FOLLOW_ME,
     // MUS_JIGGLYPUFF, MUS_ENCOUNTER_ROCKET, MUS_OAK, MUS_SURF, MUS_ENCOUNTER_RIVAL, MUS_RIVAL_EXIT, MUS_ENCOUNTER_GYM_LEADER.
     (272, "song-272"), (276, "song-276"), (283, "song-283"), (302, "song-302"), (305, "song-305"), (315, "song-315"),
-    (316, "song-316"), (342, "song-342"),
+    (316, "song-316"), (342, "song-342"), (341, "song-341"),
+    // 0.19.0 (recipe 10): MUS_CINNABAR and MUS_SILPH, the songs of Cinnabar Island with its Lab and of Silph Co.
+    (279, "song-279"), (307, "song-307"),
+    // 0.19.0 (recipe 11): MUS_NET_CENTER, MUS_SEVII_CAVE and MUS_SEVII_123, the songs of One Island's Pokemon Center, of Mt. Ember's caves and of the
+    // first three islands.
+    (328, "song-328"), (331, "song-331"), (335, "song-335"),
+    // 0.23.0 (recipe 11): MUS_SEVII_ROUTE, MUS_SEVII_DUNGEON, MUS_SEVII_45, MUS_SEVII_67 and MUS_TRAINER_TOWER, the songs of the routes and ruins of the
+    // Sevii Islands, of Four and Five Island, of Six and Seven Island and of the Trainer Tower.
+    (333, "song-333"), (334, "song-334"), (336, "song-336"), (337, "song-337"), (344, "song-344"),
+    // 0.24.0 (recipe 11): MUS_ENCOUNTER_DEOXYS, the song DEOXYS rises to on Birth Island (BirthIsland_Exterior_EventScript_Deoxys: playbgm).
+    (343, "song-343"),
+    // 0.21.0 (recipe 12): MUS_VICTORY_ROAD (Route 23, the Indigo Plateau, Lance's and the Champion's rooms) and MUS_SLOW_PALLET (the Hall of Fame).
+    (295, "song-295"), (345, "song-345"),
+    // MUS_CREDITS: the credits' scene at the Indigo Plateau's door.
+    (290, "song-290"),
+    // 0.24.0 (recipe 13): MUS_VS_MEWTWO, the song of the battle with MEWTWO in Cerulean Cave.
+    (340, "song-340"),
 ];
 
-/// A map's song's file name, or Pallet Town's for a song this game does not render.
+/// MUS_NONE: a map that has no song (Birth Island's outside and harbour); the game is silent there until a script asks for one.
+pub const MUS_NONE: u16 = 0xFFFF;
+
+/// A map's song's file name, silence for a map with none (MUS_NONE), or Pallet Town's for a song this game does not render.
 pub(super) fn map_song(song: u16) -> &'static str {
+    if song == MUS_NONE {
+        return NO_SONG;
+    }
     MAP_SONGS.iter().find(|(n, _)| *n == song).map_or("pallet", |(_, f)| f)
 }
 
@@ -152,6 +174,19 @@ pub(super) const NO_SONG: &str = "";
 
 /// MUS_CYCLING (282, songs.h), by the name the music files carry (`song-<number>`).
 pub(super) const BIKE_SONG: &str = "song-282";
+
+/// MUS_VS_LEGEND (341): the song of a legendary battle (battle_setup.c StartLegendaryBattle: ARTICUNO, ZAPDOS, MOLTRES, HO-OH, LUGIA). Setup's music group
+/// renders it as `song-341`; an install without it keeps the wild battle's own song.
+pub(super) const LEGEND_SONG: &str = "song-341";
+
+/// MUS_VS_MEWTWO (340): the song StartLegendaryBattle plays for MEWTWO (battle_setup.c), recorded in `Battle::legendary_song`.
+pub(super) const MEWTWO_SONG: &str = "song-340";
+pub(super) const MEWTWO_SONG_NUMBER: u16 = 340;
+
+/// The song of a legendary battle: MEWTWO's own, or MUS_VS_LEGEND's.
+fn legendary_theme(battle: &firered_native_prototype::battle::Battle) -> &'static str {
+    if battle.legendary_song == MEWTWO_SONG_NUMBER { MEWTWO_SONG } else { LEGEND_SONG }
+}
 
 /// The song while riding (bike.c GetOnOffBike: the bike song replaces the map's where Overworld_MusicCanOverrideMapMusic allows):
 /// the bike's song, or silence when Setup has not made it (the music group does not render it yet); None when not riding or the
@@ -191,6 +226,7 @@ pub(super) fn theme(song: u16, battle_active: bool, battle: &firered_native_prot
         return match (ball_in_play, songs_stopped) {
             (false, _) => "caught",
             (true, true) => NO_SONG,
+            (true, false) if battle.is_wild && battle.legendary => legendary_theme(battle),
             (true, false) if battle.is_wild => "battle_wild",
             (true, false) => "battle_trainer",
         };
@@ -200,6 +236,7 @@ pub(super) fn theme(song: u16, battle_active: bool, battle: &firered_native_prot
         // battle's state: the engine knows the win while the screen still shows the last turn.
         let won = battle.winner == Some(0) && win_reached && !ball_in_play;
         return match (battle.is_wild, won) {
+            (true, false) if battle.legendary => legendary_theme(battle),
             (true, false) => "battle_wild",
             (true, true) => "victory_wild",
             (false, false) => "battle_trainer",
@@ -235,9 +272,17 @@ pub(super) fn update(
     if theme == "caught" && !music.base.join("music").join("caught.wav").exists() {
         theme = "victory_wild";
     }
+    // An install whose music group has not rendered MEWTWO's song yet (recipe 13): the legendary battles' song.
+    if theme == MEWTWO_SONG && !music.base.join("music").join(format!("{MEWTWO_SONG}.wav")).exists() {
+        theme = LEGEND_SONG;
+    }
+    // An install whose music group has not rendered the legendary battle's song yet: the wild battle's own.
+    if theme == LEGEND_SONG && !music.base.join("music").join(format!("{LEGEND_SONG}.wav")).exists() {
+        theme = "battle_wild";
+    }
     // An import from before every map had its song (FireRed music recipe 2) has Pallet Town's and Route 1's
     // only: Route 1's song on Route 1, Pallet Town's everywhere else, as before.
-    if !battle.active && !from_script && !music.base.join("music").join(format!("{theme}.wav")).exists() {
+    if !battle.active && !from_script && theme != NO_SONG && !music.base.join("music").join(format!("{theme}.wav")).exists() {
         theme = if song == 291 { "route1" } else { "pallet" };
     }
     // A song a script asked for: through the same file names every song has; a song with no file in the installed set is
@@ -267,7 +312,7 @@ pub(super) fn update(
     }
     // Riding: the bike's song (a file Setup has not made is silence, said once in the log).
     if !battle.active && !from_script {
-        if let Some(t) = cycling_theme(s.game.mount.is_some(), &s.world.map(&s.game.map).region_section, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists()) {
+        if let Some(t) = cycling_theme(s.game.mount.is_some_and(|m| !(s.game.sky_pass.modern && firered_native_prototype::flight::is_flyer(m.species))), &s.world.map(&s.game.map).region_section, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists()) {
             if t == NO_SONG && !*told {
                 *told = true;
                 eprintln!("[music] riding: MUS_CYCLING ({BIKE_SONG}) is not in the installed music set: silent while riding");
@@ -282,10 +327,10 @@ pub(super) fn update(
         }
     }
     // When the scene ends the map's song starts again from the top, whatever the scene left playing (BL-3263).
-    if music.evolving && evolution.run.is_none() {
+    if music.evolving && evolution.run.is_none() && evolution.hatch.is_none() {
         music.stop(&mut sound);
     }
-    music.evolving = evolution.run.is_some();
+    music.evolving = evolution.run.is_some() || evolution.hatch.is_some();
     // The evolution scene's own music: silence, then FireRed's evolution song (a missing file leaves the map's song as it is).
     if let Some(own) = evolution.theme().filter(|t| *t == NO_SONG || music.base.join("music").join(format!("{t}.wav")).exists()) {
         theme = own;
@@ -410,7 +455,7 @@ pub(super) fn update(
 
 #[cfg(test)]
 mod tests {
-    use super::{NO_SONG, SoundGate, read_song, theme};
+    use super::{LEGEND_SONG, MEWTWO_SONG, NO_SONG, SoundGate, read_song, theme};
 
     /// A two-channel, 16-bit file of `frames` frames at 32768 a second, as Setup records them.
     fn wav(frames: usize) -> Vec<u8> {
@@ -474,7 +519,7 @@ mod tests {
     #[test]
     fn every_map_s_song_is_rendered_and_played() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-        let missing: Vec<(String, u16)> = world.maps.iter().filter(|m| !super::MAP_SONGS.iter().any(|(n, _)| *n == m.music)).map(|m| (m.id.clone(), m.music)).collect();
+        let missing: Vec<(String, u16)> = world.maps.iter().filter(|m| m.music != super::MUS_NONE && !super::MAP_SONGS.iter().any(|(n, _)| *n == m.music)).map(|m| (m.id.clone(), m.music)).collect();
         assert!(missing.is_empty(), "maps whose song is not rendered: {missing:?}");
         let script = include_str!("../tools/import_music.py");
         for (n, file) in super::MAP_SONGS {
@@ -504,6 +549,18 @@ mod tests {
         assert_eq!(theme(9999, false, &b, false, true, false), "pallet", "a song this game does not render");
         b.is_wild = true;
         assert_eq!(theme(291, true, &b, false, true, false), "battle_wild");
+        // StartLegendaryBattle: MUS_VS_LEGEND until the win (the wild victory theme after it, as FireRed's).
+        b.legendary = true;
+        assert_eq!(theme(291, true, &b, false, true, false), LEGEND_SONG);
+        b.winner = Some(0);
+        assert_eq!(theme(291, true, &b, false, true, false), "victory_wild");
+        b.winner = None;
+        // MEWTWO's own song (MUS_VS_MEWTWO, 340), recorded by StartLegendaryBattle; the import renders it (recipe 13).
+        b.legendary_song = 340;
+        assert_eq!(theme(291, true, &b, false, true, false), MEWTWO_SONG);
+        assert!(include_str!("../tools/import_music.py").contains("MAP_SONGS+=[340]"));
+        b.legendary_song = 0;
+        b.legendary = false;
         // BL-3203, a catch as FireRed plays it: the battle's song while the ball flies and rocks; silence from the
         // click's fanfare on; the catch's own song once the ball is done, never the wild victory theme.
         b.caught = true;

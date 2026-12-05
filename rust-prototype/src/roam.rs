@@ -102,6 +102,15 @@ pub const OUT_REACH: u8 = 3;
 /// At most this many pauses outside the grass, the walk back included, unless it has noticed the player.
 pub const OUT_PAUSES: u8 = 5;
 
+/// RM-5: the player's legendary roamer among the wild Pokemon of its map. Each spawn draw on that map is the roamer 1 time in this many
+/// (FireRed's 1 in 4, F-75; one is out at a time: there is one roamer). It runs from the player once the player is within
+/// [`LEGEND_FLEE_RANGE`] tiles, at [`LEGEND_SPEED`] tiles a second, and touching it starts its battle.
+pub const LEGEND_ODDS: u32 = 4;
+pub const LEGEND_SPEED: f32 = 2.5;
+pub const LEGEND_FLEE_RANGE: i32 = 6;
+/// Seconds it idles between steps while it runs (a short breath, not a pause).
+pub const LEGEND_PAUSE: (f32, f32) = (0.05, 0.25);
+
 /// A small private generator (xorshift32) for spawning and wandering.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rng(u32);
@@ -340,6 +349,8 @@ pub struct Roamer {
     home: Option<usize>,
     /// Pauses spent in a row outside the grass.
     away: u8,
+    /// RM-5: this is the player's legendary roamer (its battle is the roamer's, battle.rs `roamer`), not one of the map's wild kinds.
+    pub legend: bool,
 }
 
 impl Roamer {
@@ -418,6 +429,9 @@ pub struct RoamState {
     map: String,
     grounds: Grounds,
     filled: HashSet<usize>,
+    /// RM-5: the player's roamer on this map, as (kind, level) while it is here and active; the game sets it every tick from the save
+    /// (`State::roamers`). While it is Some a spawn draw is the roamer 1 time in [`LEGEND_ODDS`], once at a time.
+    pub legend: Option<(String, u8)>,
 }
 
 impl RoamState {
@@ -433,6 +447,7 @@ impl RoamState {
             map: String::new(),
             grounds: Grounds::default(),
             filled: HashSet::new(),
+            legend: None,
         }
     }
 
@@ -547,6 +562,12 @@ impl RoamState {
         }
     }
 
+    /// The seconds to idle before the next step: the map's wild kinds' [`PAUSE`], the roamer's short breath.
+    fn pause_for(&mut self, legend: bool) -> f32 {
+        let (lo, hi) = if legend { LEGEND_PAUSE } else { PAUSE };
+        self.rng.range(lo, hi)
+    }
+
     fn occupied(&self, c: Cell, except: u32) -> bool {
         self.roamers.iter().any(|r| r.id != except && (r.cell == c || r.from == c))
     }
@@ -574,7 +595,7 @@ impl RoamState {
                     }
                     if r.timer >= EMERGE {
                         r.phase = Phase::Pause;
-                        r.timer = self.rng.range(PAUSE.0, PAUSE.1);
+                        r.timer = self.pause_for(r.legend);
                     }
                 }
                 Phase::Leaving => {
@@ -587,7 +608,7 @@ impl RoamState {
                     r.timer -= dt;
                     if r.timer <= 0. {
                         r.phase = Phase::Pause;
-                        r.timer = self.rng.range(PAUSE.0, PAUSE.1);
+                        r.timer = self.pause_for(r.legend);
                     }
                 }
                 Phase::Wander => {
@@ -596,11 +617,11 @@ impl RoamState {
                         r.progress = 1.;
                         r.from = r.cell;
                         r.phase = Phase::Pause;
-                        r.timer = self.rng.range(PAUSE.0, PAUSE.1);
+                        r.timer = self.pause_for(r.legend);
                     }
                 }
                 Phase::Pause => {
-                    if !r.noticed && player_dist <= NOTICE_RANGE {
+                    if !r.noticed && !r.legend && player_dist <= NOTICE_RANGE {
                         r.noticed = true;
                         r.phase = Phase::Notice;
                         r.timer = NOTICE;
@@ -608,7 +629,7 @@ impl RoamState {
                     } else {
                         r.timer -= dt;
                         if r.timer <= 0. {
-                            r.timer = self.rng.range(PAUSE.0, PAUSE.1);
+                            r.timer = self.pause_for(r.legend);
                             let (d, step) = self.pick_step(&mut r, ctx);
                             if let Some(next) = step {
                                 r.from = r.cell;
@@ -703,6 +724,28 @@ impl RoamState {
         let home = r.home.or_else(|| self.grounds.patch_of.get(&r.cell).copied());
         r.home = home;
         let id = r.id;
+        // RM-5: the roamer runs from the player: of the steps onto its own patch's grass (or plain ground beside it, as the others may
+        // take), the one that ends farthest from the player; where none gets it farther it stays, cornered.
+        if r.legend && chebyshev(r.cell, ctx.player_cell) <= LEGEND_FLEE_RANGE {
+            let far = |c: Cell| (c.0 - ctx.player_cell.0).pow(2) + (c.1 - ctx.player_cell.1).pow(2);
+            let mut best: Option<(i32, Cell, Cell)> = None;
+            for d in DIRS {
+                let n = r.cell.offset(d);
+                if (ctx.blocked)(n) || self.occupied(n, id) {
+                    continue;
+                }
+                let kind = self.step_kind(ctx, r.cell, n, home);
+                let allowed = match kind {
+                    StepKind::Grass => true,
+                    StepKind::Out => !self.closes_way(ctx, id, r.cell, n) && self.steps_home(ctx, home.unwrap_or_default(), n).is_some_and(|k| k >= 1),
+                    StepKind::No => false,
+                };
+                if allowed && far(n) > far(r.cell) && best.is_none_or(|(b, ..)| far(n) > b) {
+                    best = Some((far(n), d, n));
+                }
+            }
+            return best.map_or((toward(ctx.player_cell, r.cell), None), |(_, d, n)| (d, Some(n)));
+        }
         let free = |s: &Self, next: Cell| !(ctx.blocked)(next) && !s.occupied(next, id);
         let on_grass = home.is_none() || self.grounds.patch_of.get(&r.cell) == home.as_ref();
         let mut here = 0;
@@ -868,7 +911,18 @@ impl RoamState {
         }
         candidates.sort_unstable_by_key(|c| (c.1, c.0)); // stable order: same seed, same result
         let c = candidates[self.rng.next() as usize % candidates.len()];
-        let Some((species, level)) = draw(table, &mut self.rng) else { return };
+        // RM-5: this draw is the player's legendary roamer 1 time in LEGEND_ODDS while it is on this map (and only one is out at once).
+        // No draw of the private generator is made where there is no roamer, so every other map plays as it did.
+        let legend = if self.legend.is_some() && !self.roamers.iter().any(|r| r.legend) && self.rng.next() % LEGEND_ODDS == 0 { self.legend.clone() } else { None };
+        let is_legend = legend.is_some();
+        let (species, level) = match legend {
+            Some(kind) => kind,
+            None => {
+                let Some(drawn) = draw(table, &mut self.rng) else { return };
+                drawn
+            }
+        };
+        // REPEL at the roamer's own level 50, like every other kind (F-75).
         if ctx.repel_lead_level.is_some_and(|lead| level < lead) {
             return;
         }
@@ -878,7 +932,7 @@ impl RoamState {
             Some(r) => r.stay_secs,
             None => self.rng.range(LIFETIME.0, LIFETIME.1),
         };
-        let movement = (ctx.movement_of)(&species);
+        let movement = if is_legend { Movement::Walk(LEGEND_SPEED) } else { (ctx.movement_of)(&species) };
         self.roamers.push(Roamer {
             id,
             species,
@@ -895,6 +949,7 @@ impl RoamState {
             noticed: false,
             home: self.grounds.patch_of.get(&c).copied(),
             away: 0,
+            legend: is_legend,
         });
         events.push(RoamEvent::Spawned(id));
     }
@@ -919,6 +974,7 @@ impl RoamState {
             noticed: false,
             home: None,
             away: 0,
+            legend: false,
         });
         id
     }
@@ -1013,6 +1069,44 @@ mod tests {
         let mut cells: Vec<Cell> = g.patch_of.keys().copied().collect();
         cells.sort_unstable_by_key(|c| (c.1, c.0));
         cells[cells.len() / 2]
+    }
+
+    // RM-5: the player's legendary roamer is one spawn draw in four on its map, one out at a time, at level 50, and it runs from the player;
+    // with none on the map the draws are the map's own as before (the private generator is not used for it).
+    #[test]
+    fn the_players_roamer_is_one_spawn_in_four_one_at_a_time_and_runs() {
+        let f = Fixture::new();
+        let map_id = "route1";
+        let map = f.world.map(map_id);
+        let player = stand(map);
+        let ctx = f.ctx(map_id, player, &walk, &nobody);
+        let mut plain = RoamState::new(5);
+        let mut st = RoamState::new(5);
+        st.legend = Some(("RAIKOU".into(), 50));
+        let (mut spawns, mut legends) = (0, 0);
+        for _ in 0..60 * 600 {
+            plain.tick(DT, &ctx);
+            for e in st.tick(DT, &ctx) {
+                if let RoamEvent::Spawned(id) = e {
+                    spawns += 1;
+                    let r = st.get(id).unwrap();
+                    if r.legend {
+                        legends += 1;
+                        assert_eq!((r.species.as_str(), r.level), ("RAIKOU", 50));
+                    }
+                }
+            }
+            assert!(st.roamers.iter().filter(|r| r.legend).count() <= 1, "one roamer, one at a time");
+            // It runs: a step it takes while the player is near does not bring it closer.
+            for r in st.roamers.iter().filter(|r| r.legend && r.moving()) {
+                let d = |c: Cell| (c.0 - player.0).pow(2) + (c.1 - player.1).pow(2);
+                if chebyshev(r.from, player) <= LEGEND_FLEE_RANGE {
+                    assert!(d(r.cell) >= d(r.from), "it ran toward the player: {:?} to {:?}", r.from, r.cell);
+                }
+            }
+        }
+        assert!(spawns > 8 && legends > 0, "{legends} of {spawns} spawns");
+        assert!(plain.roamers.iter().all(|r| !r.legend));
     }
 
     // Test 1: slot odds on real tables; levels inside each slot's range.

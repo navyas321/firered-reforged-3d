@@ -68,6 +68,15 @@ class Records(unittest.TestCase):
         self.assertEqual(s['models'], [dict(file='ew002_hand/ew002_hand.gfbmdl', start=33, end=66, handle=50,
                                            animation='anm/ew002_hand.gfbanmcfg', animation_start=33)])
 
+    def test_a_camera_is_named_by_the_text_of_its_path_alone(self):
+        """O4 (MO-37): a record whose text is a path under the camera folder names a camera at its frame, whatever its opcode; a record with
+        no such text is not taken for one."""
+        cam = 'data:/bin/battle/waza/camera/ew056_cam.bcam'
+        s = T.summarize(timeline([rec(12, 40, 3, 0x2c, padded(cam, 256)), rec(5, 5, 0, 0x2e, padded('data:/else/ew056_cam.bcam', 256)), particle(1, 9, 1, 'a/a.ptcl')]))
+        self.assertEqual(s['cameras'], [dict(frame=12, file='ew056_cam.bcam')])
+        self.assertEqual(s['skipped'], {'0x2e': 1})
+        self.assertEqual(T.summarize(timeline([particle(1, 9, 1, 'a/a.ptcl')]))['cameras'], [])
+
     def test_sound_cues_and_labels_are_read_as_timing_marks(self):
         s = T.summarize(timeline([rec(0, 0, 0, T.LABEL, padded('Waza_ew0052', 64)), rec(24, 24, 0, T.SOUND, padded('Play_SE_w0098', 64))]))
         self.assertEqual(s['labels'], [dict(frame=0, text='Waza_ew0052')])

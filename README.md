@@ -79,7 +79,7 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Route 24 and Route 25 | Done | NUGGET BRIDGE and BILL | Yes | All 1 | Yes |
 | Route 5 and Route 6 | Partly done | The Rocket behind the robbed house and the Underground Path | Yes | 4 of 6 | Yes |
 | Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Yes | 31 of 33 | No wild Pokémon |
-| The rest of Kanto | Partly done | The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE | In part | 2 of 69 | In part |
+| The rest of Kanto | Partly done | The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE | In part | 13 of 164 | In part |
 
 Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
 
@@ -114,10 +114,9 @@ Setup only reads these files.
 - **Pokémon: Let's Go game** (.nsp): your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch. Adds the 3D characters, scenery, rooms' furniture, battle arenas and the Poké Balls.
 - **Let's Go update** (.nsp): the game's update 1.0.2 (v131072), copied the same way. Recommended: it's the version setup was tested with. Other versions may work too.
 - **Keys** (prod.keys): the keys file from your own Switch, the same file Switch emulators ask for. Needed to open the Let's Go files.
+- **Pokémon Brilliant Diamond** (.nsp, optional, not switched on yet): Takes your own Pokémon Brilliant Diamond game (.nsp), its update 1.3.0 (v393216) and the same keys file as Let's Go. Adds nothing yet. It is being built to add animated 3D models for the Pokémon beyond the first 151 (Chikorita to Deoxys), with their shiny colours, female looks and forms. Without it nothing is missing: this version does not read the file, and the game plays the same with or without it. Tested with Brilliant Diamond only; Shining Pearl has not been tried.
 
 Without any of them you can still play: the towns and routes show with simpler 3D characters and textures, without battle sprites, music or sounds.
-
-Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It is planned as the source of Pokémon beyond the first 151.
 
 ## Controls
 

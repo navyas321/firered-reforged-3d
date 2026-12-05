@@ -97,6 +97,8 @@ pub enum Request {
     ReturnToListMenu,
     /// `special CreatePCMenu`: the PC's list, whose rows the flags decide (pc_menu.rs); the field makes it.
     PcMenu,
+    /// `special ShowDaycareLevelMenu`: the two Pokemon of Four Island's Day Care and their levels, and EXIT (daycare.c 1531); the field makes it.
+    DaycareMenu,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,6 +256,7 @@ impl ChoiceList {
             }
             Request::ReturnToListMenu => Err("ReturnToListMenu has no list of its own".into()),
             Request::PcMenu => Err("the PC's list is made by the field (pc_menu.rs)".into()),
+            Request::DaycareMenu => Err("the Day Care's level list is made by the field (breeding.rs)".into()),
         }
     }
 

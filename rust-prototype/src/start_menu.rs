@@ -330,6 +330,11 @@ impl StartMenu {
     pub(super) fn forget_back(&mut self) {
         self.back_to = None;
     }
+    /// The menu is open, or a screen it opened (the team, the bag, the Pokedex, the card) is, with the menu to come back to: the
+    /// world waits (the day and night clock stands still, TD-2).
+    pub(super) fn holds_the_world(&self) -> bool {
+        self.open || self.back_to.is_some()
+    }
 }
 
 #[derive(Resource, Default)]
@@ -431,9 +436,17 @@ pub(super) fn controls(
         menu.play_fraction += time.delta_secs();
         let whole = menu.play_fraction.floor();
         if whole >= 1. {
-            session.state.play_seconds = session.state.play_seconds.saturating_add(whole as u64);
+            let before = session.state.play_seconds;
+            session.state.play_seconds = before.saturating_add(whole as u64);
             menu.play_fraction -= whole;
+            // JE-5: a game day (an hour of play, pokerus::GAME_DAY_SECONDS) counts the team's POKeRUS down; Pokemon in the PC keep theirs.
+            let days = firered_native_prototype::pokerus::days_between(before, session.state.play_seconds);
+            if days > 0 && session.state.rules().modern_extras() {
+                firered_native_prototype::pokerus::new_days(&mut session.state.party, days);
+            }
         }
+        // The Trainer Tower's timer counts the real seconds while a run is on (HOOK(timer): trainer_tower.rs `Tower::tick`).
+        session.state.tower.tick(f64::from(time.delta_secs()));
     }
     // Back from a screen the menu opened.
     match menu.back_to {
@@ -720,17 +733,18 @@ pub(super) fn draw(
         .party
         .iter()
         .enumerate()
-        .map(|(i, m)| CardInfo {
+        .map(|(i, m)| (i, m, CardInfo {
             name: super::battle_screen::party_name_of(&session.data, m),
             level: m.level,
             hp: m.hp,
             max_hp: m.stats[0],
             gender: gender(&session.data, m),
-            status: if m.hp == 0 { Some("FNT") } else { status_word(m.status) },
+            status: firered_native_prototype::pokerus::ailment(m.hp, m.status, m.pokerus),
             portrait: Some(portraits.picture(i)),
             tag: None,
             held: firered_native_prototype::held_items::mark(&session.data, m.held_item),
-        })
+        }))
+        .map(|(_, m, info)| if m.is_egg { super::ui_parts::egg_card(info, portraits.egg_icon()) } else { info })
         .collect();
     let time = play_clock(session.state.play_seconds);
     let money = firered_native_prototype::money(session.state.money);
@@ -986,7 +1000,8 @@ pub(super) fn portraits_for_team(
     }
     // By kind, whatever the player named them (a nickname is not a model); then, from the first screen on and while
     // Oak's welcome is up, OAK, the rival and NIDORAN F (S-3), drawn with the set before anyone can reach them.
-    let mut keys: Vec<String> = session.state.party.iter().map(|m| models::species_form_key(&session.data, m.species, m.form)).collect();
+    // An egg is drawn as an egg, never as what it will hatch into (BR-9): no model, FireRed's egg picture.
+    let mut keys: Vec<String> = session.state.party.iter().map(|m| if m.is_egg { "egg".to_string() } else { models::pokemon_key(&session.data, m) }).collect();
     let extra = welcome.stage_keys(catalog.as_deref(), title.open);
     keys.extend(extra.iter().cloned());
     // Drawn once even with no team yet: RED's picture for the Trainer Card comes with the set.

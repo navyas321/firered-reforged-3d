@@ -56,6 +56,8 @@ FIRERED_LAST = 354
 ADDED_ABILITIES = ('toughclaws', 'megalauncher', 'adaptability', 'noguard', 'parentalbond', 'aerilate', 'moldbreaker',
                    'steadfast', 'gluttony', 'surgesurfer', 'snowcloak', 'tanglinghair', 'technician', 'furcoat',
                    'poisontouch', 'frisk', 'cursedbody',
+                   # MELMETAL's (0.25.0, D-540): MELTAN's MAGNET PULL is FireRed's own.
+                   'ironfist',
                    # SIMPLE (D-356, SB-1 as amended): the same rule, its own number; SIMPLE BEAM's ability, built apart.
                    'simple')
 # The engine holds an ability's number in a byte (battle::Mon.ability: u8): a number the type cannot hold stops the
@@ -349,6 +351,48 @@ def alolan_forms(src, dex, species, fire_moves, added):
     return out, left_out
 
 
+# 0.25.0 (D-540, design RESEARCH-meltan-in-rom-hacks.md): the two kinds Let's Go and HOME have past the 386, MELTAN and its
+# MELMETAL. Each is a kind of its own (no form of another), numbered by the game's table past FireRed's last (added_species.rs).
+ADDED_SPECIES = ('meltan', 'melmetal')
+
+
+def added_species(src, dex, fire_moves, added):
+    """MELTAN and MELMETAL by the pinned data: the national number, base stats in FireRed's order, types, abilities by
+    name, height in decimetres, weight in hectograms, and Let's Go's level-up list as [[level, move constant], ...]
+    (a move that is neither FireRed's nor an added one is left out and listed, as an Alolan list's is). Nothing typed
+    by hand."""
+    table = learnsets((src / 'data/mods/gen7letsgo/learnsets.ts').read_text(encoding='utf-8'))
+    to_id = {a['showdown']: k for k, a in added.items()}
+    out, left_out = {}, []
+    for kid in ADDED_SPECIES:
+        row = dex[kid]
+        num = int(field(row, 'num'))
+        stats = re.search(r'baseStats: \{ hp: (\d+), atk: (\d+), def: (\d+), spa: (\d+), spd: (\d+), spe: (\d+) \}', row)
+        hp, atk, de, spa, spd, spe = map(int, stats.groups())
+        tnames = re.search(r'types: \[([^\]]*)\]', row).group(1).replace('"', '').replace(' ', '').split(',')
+        types = [TYPES.index(t) for t in tnames]
+        abil = re.search(r'abilities: \{([^}]*)\}', row).group(1)
+        regular = [m.group(2) for m in re.finditer(r'\b([01]): "([^"]+)"', abil)]
+        rows_ = []
+        for mid, ways in table[kid].items():
+            levels = sorted({max(1, int(w[2:])) for w in ways if re.fullmatch(r'7L\d+', w)})
+            if not levels:
+                continue
+            const = to_id.get(mid) or fire_move_id(mid, fire_moves)
+            if const is None:
+                left_out.append([kid, mid])
+                continue
+            rows_ += [[lv, const] for lv in levels]
+        out['SPECIES_' + kid.upper()] = {
+            'showdown': kid, 'num': num, 'name': field(row, 'name').strip('"').upper(),
+            'base_stats': [hp, atk, de, spe, spa, spd], 'types': (types * 2)[:2],
+            'abilities': regular, 'gender': field(row, 'gender').strip('"'),
+            'height_dm': round(float(field(row, 'heightm')) * 10), 'weight_hg': round(float(field(row, 'weightkg')) * 10),
+            'letsgo_level_up': sorted(rows_, key=lambda r: (r[0], r[1])),
+        }
+    return out, left_out
+
+
 def fire_move_row(sid, row):
     """One of FireRed's moves in Modern's table: its newest power, accuracy (None: never misses), PP, category and
     priority, and its type by name with the number of TYPES. A move the newest games made FAIRY (CHARM, SWEET KISS,
@@ -463,8 +507,9 @@ def main():
     abilities = added_abilities(src)
     megas = mega_forms(dex, species)
     forms, forms_left_out = alolan_forms(src, dex, species, fr['moves'], added)
+    new_kinds, new_kinds_left_out = added_species(src, dex, fr['moves'], added)
     write(out / 'modern.json', json.dumps({'commit': COMMIT, 'moves': moves, 'species': species, 'type_chart': chart, 'added_moves': added,
-                                           'added_abilities': abilities, 'alolan_forms': forms, 'mega_forms': megas}, indent=1, sort_keys=True))
+                                           'added_abilities': abilities, 'alolan_forms': forms, 'mega_forms': megas, 'added_species': new_kinds}, indent=1, sort_keys=True))
     write(out / 'modern-provenance.json', json.dumps({
         'source': 'https://github.com/smogon/pokemon-showdown', 'commit': COMMIT, 'licence': 'MIT', 'files': hashes,
         'counts': {'moves': len(moves), 'species': len(species), 'type_chart_rows': len(chart), 'added_moves': len(added),
@@ -473,6 +518,7 @@ def main():
                    'letsgo_level_up_kinds': sum(1 for s in species.values() if 'letsgo_level_up' in s),
                    'newest_level_up_kinds': len(newest), 'newest_level_up_left_out': left_out,
                    'alolan_forms': len(forms), 'alolan_level_up_left_out': forms_left_out,
+                   'added_species': len(new_kinds), 'added_species_level_up_left_out': new_kinds_left_out,
                    'class_a_rows': len(class_rows), 'class_a_left': len(class_left)},
     }, indent=1, sort_keys=True))
     print(f'newest level-up lists: {len(newest)} kinds; left out (not in the game): {left_out}')

@@ -136,7 +136,8 @@ pub fn take(data: &Data, state: &mut State, slot: usize) -> Take {
 /// Task_GiveHoldItem (party_menu.c 3459): the item goes from the BAG to a Pokemon that holds nothing. False (nothing changed) when the
 /// BAG has none or the Pokemon holds something already.
 pub fn give(data: &Data, state: &mut State, slot: usize, item: u16) -> bool {
-    if held(state, slot).is_some() || !state.bag.has(data, item, 1) || slot >= state.party.len() {
+    // BR-9: an egg holds nothing.
+    if state.party.get(slot).is_none_or(|m| m.is_egg) || held(state, slot).is_some() || !state.bag.has(data, item, 1) {
         return false;
     }
     state.bag.remove(data, item, 1);
