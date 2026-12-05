@@ -237,6 +237,8 @@ pub enum Host {
     OldManLesson,
     /// A map cell's metatile changed (setmetatile), on the current map, at map coordinates.
     SetMetatile { x: u16, y: u16, metatile: u16, impassable: bool },
+    /// `setmaplayoutindex` (scrcmd.c ScrCmd_setmaplayoutindex): the current map takes the second layout of this LAYOUT_ number (Map::set_layout).
+    SetMapLayout(u16),
     /// `getplayerxy`: the player's cell goes into the two variables (their numbers), x then y.
     PlayerXy { x: u16, y: u16 },
     /// `setdynamicwarp`: where the doors of a lift lead now (scrcmd.c ScrCmd_setdynamicwarp: the map, the warp id, and x and y
@@ -449,6 +451,11 @@ impl Vm {
     }
     fn result(state: &mut State, value: u16) -> Result<(), String> {
         Self::write(state, 0x800d, value)
+    }
+    /// Runs the script at `label` as a call, to return to the script that was running (a special's own scene).
+    pub fn call_label(&mut self, data: &Data, label: &str) -> Result<(), String> {
+        let address = data.label(label)?;
+        self.jump(data, address, true)
     }
     fn jump(&mut self, data: &Data, address: u32, call: bool) -> Result<(), String> {
         if address as usize >= data.bytes.len() {
@@ -946,6 +953,11 @@ impl Vm {
                 let (x, y) = (self.value(data, state)?, self.value(data, state)?);
                 let (metatile, impassable) = (self.value(data, state)?, self.value(data, state)? != 0);
                 return Ok(Some(Host::SetMetatile { x, y, metatile, impassable }));
+            }
+            // ScrCmd_setmaplayoutindex: SetCurrentMapLayout(VarGet(ScriptReadHalfword)).
+            "setmaplayoutindex" => {
+                let layout = self.value(data, state)?;
+                return Ok(Some(Host::SetMapLayout(layout)));
             }
             // The message box's frame: a sign's or the usual one (ScrCmd_signmsg / normalmsg). The field draws one
             // box for both.
