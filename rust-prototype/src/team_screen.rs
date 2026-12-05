@@ -202,7 +202,7 @@ impl Mode {
 }
 
 /// The keys of the open screen, in the order they are looked at: the one table of the game's input and of its test.
-const KEY_PRESSES: [(KeyCode, Press); 16] = [
+pub(super) const KEY_PRESSES: [(KeyCode, Press); 16] = [
     (KeyCode::ArrowUp, Press::Up),
     (KeyCode::KeyW, Press::Up),
     (KeyCode::ArrowDown, Press::Down),
@@ -718,37 +718,7 @@ That is a truly impeccable name!"));
         if !keys.just_pressed(key) {
             continue;
         }
-        // JE-1: A on SKILLS is the JUDGE's button once the aide has given it (Modern); before that A does nothing there.
-        if team.mode == Mode::Summary(1) && press == Press::Confirm && firered_native_prototype::judge::unlocked(&session.state) {
-            team.judge = !team.judge;
-            break;
-        }
-        // A line that replaces the help line (what was forgotten, or why not) goes at the next key; A or B only dismiss it.
-        if matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Actions(_) | Mode::List) && team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
-            break;
-        }
-        // MOVE MEMORY (the rule, BL-2989 G1; SU-3, SU-5): A on the MOVES page opens its menu only with the rule on; with it
-        // off A does nothing on any page (the prompt bar shows no A either).
-        if matches!(team.mode, Mode::Summary(_)) && press == Press::Confirm && !(team.mode == Mode::Summary(2) && session.state.rules().remember_moves) {
-            break;
-        }
-        // On the MOVES page up and down move the highlighted move.
-        if team.mode == Mode::Summary(2) && matches!(press, Press::Up | Press::Down) {
-            let known = session.state.party.get(team.cursor).map_or(0, |m| m.moves.iter().filter(|&&x| x != 0).count());
-            team.step_move(known, press == Press::Up);
-            break;
-        }
-        if matches!(team.mode, Mode::Remember(_) | Mode::RememberForget(..)) && press != Press::Close {
-            remember_press(&mut team, press, &mut session, &battle);
-            break;
-        }
-        if matches!(team.mode, Mode::MovesMenu(_) | Mode::Forget(..) | Mode::ForgetAsk(..)) && press != Press::Close {
-            let persistence::Session { data, state, .. } = &mut *session;
-            if let Some(m) = state.party.get_mut(team.cursor) {
-                let name = m.nickname.clone().unwrap_or_else(|| species_name(data, m.species));
-                menu_press(&mut team, press, m, &name, data);
-            }
-            answer_deleter(&mut session.state, &mut team);
+        if mode_press(&mut team, press, &mut session, &battle) {
             break;
         }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
@@ -995,7 +965,7 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
 }
 
 /// The keys of an item's chooser: A, B, the arrows and LB / RB.
-fn item_presses() -> [(KeyCode, Press); 16] {
+pub(super) fn item_presses() -> [(KeyCode, Press); 16] {
     [
         (KeyCode::ArrowUp, Press::Up),
         (KeyCode::KeyW, Press::Up),
@@ -1095,6 +1065,45 @@ pub(super) fn menu_press(team: &mut Team, press: Press, m: &mut Pokemon, name: &
         (Mode::ForgetAsk(c, _), Press::Confirm | Press::Back) => team.mode = Mode::Forget(c),
         _ => {}
     }
+}
+
+/// The keys the modes with their own lists share (SKILLS' JUDGE, the dismissed line, MOVES, MOVE MEMORY's menus and REMEMBER A MOVE): true when
+/// the press was theirs. One function for the screen's `controls` and for the test that walks every flow press by press.
+fn mode_press(team: &mut Team, press: Press, session: &mut persistence::Session, battle: &battle_screen::Screen) -> bool {
+    // JE-1: A on SKILLS is the JUDGE's button once the aide has given it (Modern); before that A does nothing there.
+    if team.mode == Mode::Summary(1) && press == Press::Confirm && firered_native_prototype::judge::unlocked(&session.state) {
+        team.judge = !team.judge;
+        return true;
+    }
+    // A line that replaces the help line (what was forgotten, or why not) goes at the next key; A or B only dismiss it.
+    if matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Actions(_) | Mode::List) && team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
+        return true;
+    }
+    // MOVE MEMORY (the rule, BL-2989 G1; SU-3, SU-5): A on the MOVES page opens its menu only with the rule on; with it
+    // off A does nothing on any page (the prompt bar shows no A either).
+    if matches!(team.mode, Mode::Summary(_)) && press == Press::Confirm && !(team.mode == Mode::Summary(2) && session.state.rules().remember_moves) {
+        return true;
+    }
+    // On the MOVES page up and down move the highlighted move.
+    if team.mode == Mode::Summary(2) && matches!(press, Press::Up | Press::Down) {
+        let known = session.state.party.get(team.cursor).map_or(0, |m| m.moves.iter().filter(|&&x| x != 0).count());
+        team.step_move(known, press == Press::Up);
+        return true;
+    }
+    if matches!(team.mode, Mode::Remember(_) | Mode::RememberForget(..)) && press != Press::Close {
+        remember_press(team, press, session, battle);
+        return true;
+    }
+    if matches!(team.mode, Mode::MovesMenu(_) | Mode::Forget(..) | Mode::ForgetAsk(..)) && press != Press::Close {
+        let persistence::Session { data, state, .. } = &mut *session;
+        if let Some(m) = state.party.get_mut(team.cursor) {
+            let name = m.nickname.clone().unwrap_or_else(|| species_name(data, m.species));
+            menu_press(team, press, m, &name, data);
+        }
+        answer_deleter(&mut session.state, team);
+        return true;
+    }
+    false
 }
 
 /// REMEMBER MOVES' keys (BL-3012): up and down through the list, A remembers the highlighted move (into a
@@ -1382,6 +1391,227 @@ mod tests {
         assert_eq!(t.mode, Mode::Actions(1));
         t.press(Press::Back, 3, "SKE");
         assert_eq!(t.mode, Mode::List);
+    }
+
+    /// The teach, remember and forget flows through the game's own keys, press by press (owner photo 2026-12-05, common-issue rows C30, C31):
+    /// the tutor and the TM (ABLE, NOT ABLE, LEARNED, four moves known), MOVE MEMORY's REMEMBER A MOVE and FORGET A MOVE. Every press changes
+    /// what the screen shows (no dead press, no press that opens a menu nobody sees), and every state it stands in has a help line, a prompt
+    /// bar, and, where it asks, its YES / NO or its five moves. The keys are the ones the pad's A, B and d-pad give in the field (gamepad.rs).
+    #[test]
+    fn every_press_of_the_teach_remember_and_forget_flows_leads_to_a_drawn_state() {
+        use super::super::pokemon_screen as ps;
+        use firered_native_prototype::{Game, World, core, tm_case};
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let battle = battle_screen::Screen::new(true);
+        let d = core::Data::source();
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mut mon = |name: &str, level: u8| {
+            let mut m = Pokemon::create(&d, &mut rng, d.ids[name], level, 31, Some(0), core::OtId::Player, 1).unwrap();
+            m.hp = m.stats[0];
+            m
+        };
+        // A tutor CHARMELEON can learn and PIDGEY cannot.
+        let tutor = (0..d.tutor_moves.len()).find(|t| d.can_learn_tutor(d.ids["SPECIES_CHARMELEON"], *t) && !d.can_learn_tutor(d.ids["SPECIES_PIDGEY"], *t)).expect("a tutor for CHARMELEON only");
+        let lesson = d.tutor_move(tutor).unwrap();
+        let four = [d.ids["MOVE_SCRATCH"], d.ids["MOVE_METAL_CLAW"], d.ids["MOVE_FIRE_FANG"], d.ids["MOVE_EMBER"]];
+        let mut charm = mon("SPECIES_CHARMELEON", 23);
+        charm.moves = four;
+        let mut knows = mon("SPECIES_CHARMELEON", 23);
+        knows.moves = [lesson, d.ids["MOVE_SCRATCH"], 0, 0];
+        session.state.party = vec![charm, mon("SPECIES_PIDGEY", 20), knows];
+        let rules = session.state.rules();
+        assert!(rules.remember_moves, "the default rules have MOVE MEMORY");
+        let pad = super::super::gamepad::Pad::default();
+        let runnable: super::super::item_flow::Runnable = d.ids.iter().filter(|(k, _)| k.starts_with("MOVE_")).map(|(_, v)| *v).collect();
+        let keys = |team: &Team| -> String {
+            let m = &session.state.party[team.cursor];
+            let help = team.note.clone().unwrap_or_else(|| ps::help(team, &session.data, &session.state.party));
+            let prompts = ps::prompts(team, true, &pad, rules, false, true);
+            format!("{:?}|{:?}|{:?}|{}|{:?}|{}|{:?}|{:?}", team.mode, team.note, team.pages, help, prompts, team.cursor, ps::panel_lines(team, &session.data, m, "RED"), session.state.party.iter().map(|p| ps::verdict(team, &session.data, p, rules)).collect::<Vec<_>>())
+        };
+        // One press of a key as `controls` takes it, and the state it leaves.
+        let mut press = |team: &mut Team, session: &mut persistence::Session, key: KeyCode, why: &str, said: &mut Vec<String>| {
+            let before = if team.open { keys(team) } else { String::new() };
+            if team.item.is_some() {
+                let p = item_presses().iter().find(|(k, _)| *k == key).unwrap().1;
+                let persistence::Session { data, state, .. } = &mut *session;
+                super::super::item_flow::press(team, p, state, data, &runnable);
+            } else {
+                let p = KEY_PRESSES.iter().find(|(k, _)| *k == key).unwrap().1;
+                if !mode_press(team, p, session, &battle) {
+                    let name = String::from("X");
+                    let len = session.state.party.len();
+                    team.press(p, len, &name);
+                }
+            }
+            if !team.open {
+                said.push(format!("{why}: closed"));
+                return;
+            }
+            let after = keys(team);
+            assert_ne!(before, after, "{why}: the press changed nothing the screen shows ({said:?})");
+            let help = team.note.clone().unwrap_or_else(|| ps::help(team, &session.data, &session.state.party));
+            assert!(!help.trim().is_empty(), "{why}: no help line in {:?}", team.mode);
+            let bar = ps::prompts(team, true, &pad, rules, false, true);
+            assert!(!bar.is_empty(), "{why}: no prompt bar in {:?}", team.mode);
+            if team.note.is_some() {
+                assert_eq!(bar.len(), 1, "{why}: a line waits, the bar is A OK: {bar:?}");
+            } else if matches!(team.mode, Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::ForgetAsk(..) | Mode::SwitchAsk(_)) {
+                assert_eq!(team.mode.shape(), Some(YES_NO), "{why}");
+                assert!(bar.iter().any(|(_, w)| w == "CHOOSE"), "{why}: {bar:?}");
+            }
+            if let Mode::Teach(mv, _) | Mode::RememberForget(mv, _) = team.mode {
+                assert_eq!(ps::forget_cards(&session.data, &session.state.party[team.cursor], mv).len(), 5, "{why}: the four moves and the new one");
+            }
+            if team.mode == Mode::UseItem {
+                assert!(session.state.party.iter().all(|p| ps::verdict(team, &session.data, p, rules).is_some()), "{why}: every card says ABLE, NOT ABLE or LEARNED");
+            }
+            said.push(format!("{why}: {:?} {:?}", team.mode, team.note));
+        };
+        let (a, b, down, right) = (KeyCode::Space, KeyCode::ShiftLeft, KeyCode::ArrowDown, KeyCode::ArrowRight);
+        // The pad gives these keys in the field.
+        assert!([a, b, down, right].iter().all(|k| KEY_PRESSES.iter().any(|(key, _)| key == k)));
+
+        // 1. TUTOR, ABLE, four moves known: lines, the question, YES, the lines, FORGET A MOVE (five moves), the second move, the lines, closed.
+        let mut said = Vec::new();
+        let mut team = Team::default();
+        team.open_for_tutor(tutor);
+        assert_eq!(ps::verdict(&team, &session.data, &session.state.party[0], rules), Some("ABLE"));
+        assert_eq!(ps::verdict(&team, &session.data, &session.state.party[1], rules), Some("NOT ABLE"));
+        assert_eq!(ps::verdict(&team, &session.data, &session.state.party[2], rules), Some("LEARNED"));
+        assert_eq!(ps::teaching_move(&team, &session.data, &session.state.party[0], rules), Some(lesson));
+        press(&mut team, &mut session, a, "A on ABLE", &mut said);
+        assert!(team.note.is_some(), "A on ABLE says FireRed's first line");
+        let mut guard = 0;
+        while team.note.is_some() && team.mode == Mode::UseItem && guard < 8 {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+            guard += 1;
+        }
+        assert_eq!(team.mode, Mode::TeachAsk(true), "{said:?}");
+        press(&mut team, &mut session, a, "A on YES", &mut said);
+        while team.note.is_some() {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+        }
+        assert!(matches!(team.mode, Mode::Teach(_, 0)), "{:?} {said:?}", team.mode);
+        press(&mut team, &mut session, down, "down on the moves", &mut said);
+        press(&mut team, &mut session, a, "A forgets the second move", &mut said);
+        while team.open {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+        }
+        assert_eq!(session.state.party[0].moves[1], lesson, "the lesson took the second move's place");
+        assert!(team.tutor.is_none() && team.item.is_none());
+
+        // 2. TUTOR, NOT ABLE: A gives FireRed's two lines and the screen closes.
+        session.state.party[0].moves = four;
+        let mut team = Team::default();
+        team.open_for_tutor(tutor);
+        press(&mut team, &mut session, down, "down to PIDGEY", &mut said);
+        press(&mut team, &mut session, a, "A on NOT ABLE", &mut said);
+        assert!(team.note.as_deref().is_some_and(|n| n.contains("not compatible")), "{:?}", team.note);
+        while team.open {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+        }
+        assert_eq!(session.state.party[1].moves.iter().filter(|m| **m != 0).count(), session.state.party[1].moves.iter().filter(|m| **m != 0).count());
+
+        // 3. TUTOR, LEARNED: the "already knows" line and the screen closes.
+        let mut team = Team::default();
+        team.open_for_tutor(tutor);
+        press(&mut team, &mut session, down, "down", &mut said);
+        press(&mut team, &mut session, down, "down to the one that knows it", &mut said);
+        press(&mut team, &mut session, a, "A on LEARNED", &mut said);
+        assert!(team.note.as_deref().is_some_and(|n| n.contains("already knows")), "{:?}", team.note);
+        while team.open {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+        }
+
+        // 4. TUTOR, ABLE, B on the question's NO and "Stop trying to teach?": back through every state.
+        let mut team = Team::default();
+        team.open_for_tutor(tutor);
+        press(&mut team, &mut session, a, "A on ABLE", &mut said);
+        while team.note.is_some() {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+        }
+        assert_eq!(team.mode, Mode::TeachAsk(true));
+        press(&mut team, &mut session, right, "right to NO", &mut said);
+        press(&mut team, &mut session, a, "A on NO", &mut said);
+        assert_eq!(team.mode, Mode::TeachStop(true));
+        press(&mut team, &mut session, b, "B on the stop question", &mut said);
+        assert_eq!(team.mode, Mode::TeachAsk(true));
+        press(&mut team, &mut session, b, "B on the question", &mut said);
+        press(&mut team, &mut session, a, "A on YES to stop", &mut said);
+        while team.open {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+        }
+        assert_eq!(session.state.party[0].moves, four, "nothing was taught");
+
+        // 5. TM, ABLE, four moves: the same flow as the tutor's (the cards say ABLE / NOT ABLE / LEARNED, the move shows on the panel).
+        let first = d.ids["ITEM_TM01"];
+        let tm = (first..first + 50).find(|i| matches!(tm_case::check(&d, &session.state.party[0], *i), Some((tm_case::Teach::Can(_), _))) && matches!(tm_case::check(&d, &session.state.party[1], *i), Some((tm_case::Teach::Cannot, _)))).expect("a TM for CHARMELEON only");
+        let mut team = Team::default();
+        team.open_for_item(tm);
+        assert_eq!(ps::verdict(&team, &session.data, &session.state.party[0], rules), Some("ABLE"));
+        assert_eq!(ps::verdict(&team, &session.data, &session.state.party[1], rules), Some("NOT ABLE"));
+        assert_eq!(ps::teaching_move(&team, &session.data, &session.state.party[0], rules), d.tm_hm_move(tm));
+        press(&mut team, &mut session, a, "A on ABLE (TM)", &mut said);
+        while team.note.is_some() && team.mode == Mode::UseItem {
+            press(&mut team, &mut session, a, "A on a line (TM)", &mut said);
+        }
+        assert_eq!(team.mode, Mode::TeachAsk(true), "{said:?}");
+        press(&mut team, &mut session, a, "A on YES (TM)", &mut said);
+        while team.note.is_some() {
+            press(&mut team, &mut session, a, "A on a line (TM)", &mut said);
+        }
+        assert!(matches!(team.mode, Mode::Teach(_, 0)));
+        press(&mut team, &mut session, b, "B on the moves (TM): stop teaching?", &mut said);
+        assert_eq!(team.mode, Mode::TeachStop(true));
+        press(&mut team, &mut session, a, "A on YES (stop)", &mut said);
+        while team.open {
+            press(&mut team, &mut session, a, "A on a line (TM)", &mut said);
+        }
+
+        // 6. REMEMBER A MOVE and FORGET A MOVE from the summary's MOVES page (MOVE MEMORY on): A opens the menu, REMEMBER lists, A on a move.
+        session.state.party[0].moves = four;
+        let mut team = Team::default();
+        team.open_at(false);
+        team.mode = Mode::Summary(2);
+        press(&mut team, &mut session, a, "A on MOVES opens MOVE MEMORY", &mut said);
+        assert_eq!(team.mode, Mode::MovesMenu(0), "{said:?}");
+        press(&mut team, &mut session, a, "A on REMEMBER A MOVE", &mut said);
+        assert!(matches!(team.mode, Mode::Remember(0)), "{:?}", team.mode);
+        press(&mut team, &mut session, a, "A on a move to remember", &mut said);
+        if let Mode::RememberForget(..) = team.mode {
+            press(&mut team, &mut session, down, "down on the five moves", &mut said);
+            press(&mut team, &mut session, b, "B on the five moves", &mut said);
+            assert!(matches!(team.mode, Mode::Remember(0)));
+        } else {
+            // A move the battles cannot run yet is said, and the list stays.
+            assert!(team.note.is_some(), "{:?}", team.mode);
+            press(&mut team, &mut session, a, "A on the line", &mut said);
+        }
+        press(&mut team, &mut session, b, "B on the list", &mut said);
+        assert_eq!(team.mode, Mode::MovesMenu(0));
+        press(&mut team, &mut session, down, "down to FORGET A MOVE", &mut said);
+        press(&mut team, &mut session, a, "A on FORGET A MOVE", &mut said);
+        assert!(matches!(team.mode, Mode::Forget(0)), "{:?}", team.mode);
+        press(&mut team, &mut session, a, "A on the first move", &mut said);
+        assert!(matches!(team.mode, Mode::ForgetAsk(0, true)), "{:?}", team.mode);
+        press(&mut team, &mut session, a, "A on YES", &mut said);
+        assert_eq!(team.mode, Mode::Summary(2), "{said:?}");
+        assert!(team.note.is_some(), "FireRed's line about the forgotten move");
+        assert_eq!(session.state.party[0].moves.iter().filter(|m| **m != 0).count(), 3);
+
+        // 7. The Move Deleter's chooser: A on a move answers at once and closes; B closes with none.
+        let mut team = Team::default();
+        team.open_for_deleter(0);
+        press(&mut team, &mut session, down, "down on the Deleter's moves", &mut said);
+        press(&mut team, &mut session, a, "A on a move for the Deleter", &mut said);
+        assert!(!team.open);
+        let mut team = Team::default();
+        team.open_for_deleter(0);
+        press(&mut team, &mut session, b, "B on the Deleter's moves", &mut said);
+        assert!(!team.open);
     }
 
     /// MOVE MEMORY's small menu and FORGET A MOVE (SU-3, SU-4) through the keys: A on MOVES opens the menu, FORGET A MOVE asks

@@ -373,6 +373,47 @@ fn card_status(p: &Pokemon) -> Option<&'static str> {
     firered_native_prototype::pokerus::ailment(p.hp, p.status, p.pokerus)
 }
 
+/// A teaching chooser's word for a party member (party_menu.c GetTutorTextForMon / GetTmHmCompatibilityText): ABLE, NOT ABLE, or LEARNED when it
+/// already knows the move. None outside a tutor's or a TM's chooser.
+pub(super) fn verdict(team: &Team, data: &Data, p: &Pokemon, rules: firered_native_prototype::core::Rules) -> Option<&'static str> {
+    use firered_native_prototype::core::{MOVETUTOR_FRENZY_PLANT, MOVETUTOR_HYDRO_CANNON};
+    use firered_native_prototype::tm_case::{self, Teach};
+    if !matches!(team.mode, Mode::UseItem) || team.give {
+        return None;
+    }
+    if let Some(tutor) = team.tutor {
+        let finals = rules.ultimate_finals();
+        if p.is_egg || !data.can_learn_tutor_as(p.species, tutor, finals) {
+            return Some("NOT ABLE");
+        }
+        let brink = (MOVETUTOR_FRENZY_PLANT..=MOVETUTOR_HYDRO_CANNON).contains(&tutor);
+        let tutor = if brink && finals { data.cape_brink_tutor_of(p.species, true).unwrap_or(tutor) } else { tutor };
+        return Some(if data.tutor_move(tutor).is_some_and(|mv| p.moves.contains(&mv)) { "LEARNED" } else { "ABLE" });
+    }
+    let (v, _) = tm_case::check(data, p, team.item?)?;
+    Some(match v {
+        _ if p.is_egg => "NOT ABLE",
+        Teach::Cannot => "NOT ABLE",
+        Teach::Knows => "LEARNED",
+        Teach::Can(_) => "ABLE",
+    })
+}
+
+/// The move a tutor or a TM chooser is teaching (the one the highlighted Pokemon would learn): shown on the right panel.
+pub(super) fn teaching_move(team: &Team, data: &Data, p: &Pokemon, rules: firered_native_prototype::core::Rules) -> Option<u16> {
+    use firered_native_prototype::core::{MOVETUTOR_FRENZY_PLANT, MOVETUTOR_HYDRO_CANNON};
+    if !matches!(team.mode, Mode::UseItem) || team.give {
+        return None;
+    }
+    if let Some(tutor) = team.tutor {
+        let finals = rules.ultimate_finals();
+        let brink = (MOVETUTOR_FRENZY_PLANT..=MOVETUTOR_HYDRO_CANNON).contains(&tutor);
+        let tutor = if brink && finals { data.cape_brink_tutor_of(p.species, true).unwrap_or(tutor) } else { tutor };
+        return data.tutor_move(tutor);
+    }
+    data.tm_hm_move(team.item?)
+}
+
 /// The big disc's size on a mode's page: the smaller one where many rows stand under it.
 fn disc_size(mode: &Mode) -> f32 {
     match mode {
@@ -403,7 +444,7 @@ fn tab_keys(pad_ui: bool, lb: &str, rb: &str) -> String {
 }
 
 /// The prompt bar for the mode and the device in use (D-47, D-50: no keyboard key with controller prompts).
-fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules, judge_ready: bool, can_nickname: bool) -> Vec<(String, String)> {
+pub(super) fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules, judge_ready: bool, can_nickname: bool) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let (a, b, _x, lb, rb) = if pad_ui {
         (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::West), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
@@ -412,6 +453,10 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         (super::prompt_keys::OK, "Shift", "T", "Q", "E")
     };
     let updown = if pad_ui { "D-pad Up / Down" } else { "Up / Down" };
+    // A line waits (item_flow: "wants to learn", "not compatible"): A goes on, whatever the mode under it.
+    if team.note.is_some() {
+        return vec![p(a, "OK")];
+    }
     match &team.mode {
         Mode::Name(_) if pad_ui => vec![p(a, "TYPE"), p(b, "DELETE"), p(lb, "PAGE"), p(pad.name(Gb::Start), "OK")],
         Mode::Name(_) => vec![p("Type", "NAME"), p("Backspace", "DELETE"), p("Enter", "OK"), p("Esc", "CANCEL")],
@@ -456,7 +501,7 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
 }
 
 /// FireRed's help line for the mode (party_menu.c gText_ChoosePokemon and friends).
-fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
+pub(super) fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
     let name = party.get(team.cursor).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default();
     let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(data, w), "", "");
     match &team.mode {
@@ -500,7 +545,7 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
 }
 
 /// The panel's lines for the highlighted Pokémon (also what `Shown` records).
-fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<String> {
+pub(super) fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<String> {
     let mut out = vec![format!("{} Lv{}", super::battle_screen::party_name_of(data, m), m.level), format!("HP {}/{}", m.hp, m.stats[0])];
     match &team.mode {
         Mode::Summary(0) => {
@@ -613,6 +658,7 @@ pub(super) fn draw(
     let rules = session.state.rules();
     let judge_ready = firered_native_prototype::judge::unlocked(&session.state);
     let on_skills = matches!(team.mode, Mode::Summary(1));
+    let teaching = teaching_move(&team, data, m, rules);
     let shown = Shown {
         cards: party
             .iter()
@@ -659,8 +705,8 @@ pub(super) fn draw(
                 status: card_status(p),
                 portrait: Some(portraits.picture(i)),
                 // A move tutor's chooser marks each card ABLE or NOT ABLE (party_menu.c, CanLearnTutorMove), as FireRed's boxes do.
-                tag: match team.tutor {
-                    Some(tutor) => Some(if data.can_learn_tutor_as(p.species, tutor, rules.ultimate_finals()) { "ABLE" } else { "NOT ABLE" }),
+                tag: match verdict(&team, data, p, rules) {
+                    Some(word) => Some(word),
                     // FP-1: a small FOLLOWING chip on the card of the Pokemon that walks behind the player. The top card needs no FIRST tag.
                     None => (p.follows && rules.following_pokemon()).then_some("FOLLOWING"),
                 },
@@ -804,16 +850,37 @@ pub(super) fn draw(
                             });
                             return;
                         }
-                        p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
-                            parts::big_disc_sized(top, &kit, Some(portraits.picture(team.cursor)), disc_size(&team.mode));
-                            top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| identity(id));
-                        });
+                        // "Forget which move?" has no picture: the five moves and the compare panel need the panel's height.
+                        if matches!(team.mode, Mode::Teach(..) | Mode::RememberForget(..)) {
+                            p.spawn(kit.text(t::DETAIL_NAME, super::battle_screen::party_name_of(data, m), t::INK));
+                        } else {
+                            let size = if teaching.is_some() { t::COMPACT_DISC } else { disc_size(&team.mode) };
+                            p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
+                                parts::big_disc_sized(top, &kit, Some(portraits.picture(team.cursor)), size);
+                                top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| identity(id));
+                            });
+                        }
                         // The lower half: moves and actions, or a Summary page.
                         p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|low| {
                             let lines = &shown.panel[2..];
                             match team.mode {
                                 // Moves: a type chip, the move's name and its PP.
                                 Mode::List | Mode::Actions(_) | Mode::ItemMenu(_) | Mode::SwitchAsk(_) | Mode::Choose | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
+                                    // The move being taught, above the Pokemon's own: its type, class, name, numbers and FireRed's line.
+                                    if let Some(id) = teaching {
+                                        let (power, accuracy) = power_accuracy(data, id);
+                                        low.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
+                                            parts::small_chip(r, &kit, "TEACHING", t::GOLD);
+                                            parts::type_chip(r, &kit, move_type(data, id));
+                                            if let Some((word, colour)) = category_chip(data, id, rules.split) {
+                                                parts::small_chip(r, &kit, word, colour);
+                                            }
+                                            r.spawn(kit.text(t::ROW_NAME, move_name(data, id), t::INK));
+                                            r.spawn(Node { flex_grow: 1., ..default() });
+                                            r.spawn(kit.text(t::NUMBER, format!("POWER {power}  ACCURACY {accuracy}"), t::INK_SOFT));
+                                        });
+                                        low.spawn(kit.text(t::BODY_SMALL, data.text.move_description(id).unwrap_or_default().to_string(), t::INK_SOFT));
+                                    }
                                     for slot in team_screen::known_slots(m) {
                                         let id = m.moves[slot];
                                         low.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
@@ -878,11 +945,33 @@ pub(super) fn draw(
                                     }
                                 }
                                 Mode::Teach(new_id, cursor) | Mode::RememberForget(new_id, cursor) => {
-                                    let cards = forget_cards(data, m, new_id);
-                                    for (k, card) in cards.iter().enumerate() {
-                                        // The NEW card keeps its own colour (gold); "do not learn" is B, or A on it.
-                                        let count = if card.new && k == cursor { "DO NOT LEARN".to_string() } else { card.count.clone() };
-                                        parts::list_row(low, &kit, super::ui_icons::Icon::Tm, &card.title(), &count, card.new || k == cursor, if card.new { Accent::Gold } else { accent }, t::REMEMBER_ROW_W);
+                                    // The four old moves and the NEW one as the MOVES page's rows, the focused one marked; "do not learn" is B, or A on NEW.
+                                    let ids = [m.moves[0], m.moves[1], m.moves[2], m.moves[3], new_id];
+                                    for (k, id) in ids.iter().enumerate() {
+                                        let new = k == 4;
+                                        low.spawn((
+                                            Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), padding: UiRect::axes(px(t::MOVE_ROW_PAD.0), px(t::MOVE_ROW_PAD.1)), ..default() },
+                                            BackgroundColor(if k == cursor { t::PAPER_2 } else { Color::NONE }),
+                                            BorderRadius::all(px(t::MOVE_ROW_PAD.0)),
+                                        ))
+                                        .with_children(|r| {
+                                            if new {
+                                                parts::small_chip(r, &kit, "NEW", t::GOLD);
+                                            }
+                                            parts::type_chip(r, &kit, move_type(data, *id));
+                                            if let Some((word, colour)) = category_chip(data, *id, rules.split) {
+                                                parts::small_chip(r, &kit, word, colour);
+                                            }
+                                            r.spawn(kit.text(t::ROW_NAME, move_name(data, *id), t::INK));
+                                            r.spawn(Node { flex_grow: 1., ..default() });
+                                            let count = if new {
+                                                if k == cursor { "DO NOT LEARN".to_string() } else { format!("PP {}", data.moves.get(id).map_or(0, |x| x.pp)) }
+                                            } else {
+                                                format!("PP {}/{}", m.pp[k], max_pp(data, m, k))
+                                            };
+                                            let colour = if new { t::INK } else { t::pp_colour(t::pp_state(m.pp[k], max_pp(data, m, k)), false, t::INK) };
+                                            r.spawn(kit.text(t::NUMBER, count, colour));
+                                        });
                                     }
                                     // One compare panel: FORGET the focused old move, LEARN the new one, two aligned columns.
                                     let compare = forget_compare(data, m, new_id, cursor);

@@ -544,6 +544,12 @@ pub const DIALOGUE_LINE: f32 = 1.2;
 pub const BODY_SMALL: Type = Type { bold: false, size: 15. };
 pub const PROMPT: Type = Type { bold: false, size: 16. };
 pub const NUMBER: Type = Type { bold: true, size: 14. };
+/// The big word a card carries in a teaching chooser (ABLE, NOT ABLE, LEARNED) where the HP row stood, as FireRed's party menu does.
+pub const VERDICT: Type = Type { bold: true, size: 20. };
+/// ABLE on a card: a green dark enough to read on the paper.
+pub const VERDICT_ABLE: Color = Color::srgb_u8(0x1B, 0x7A, 0x3F);
+/// LEARNED on a dimmed card.
+pub const VERDICT_LEARNED: Color = SKY_DARK;
 pub const LEVEL: Type = Type { bold: true, size: 18. };
 pub const LEVEL_LABEL: Type = Type { bold: true, size: 14. };
 pub const CHIP: Type = Type { bold: true, size: 17. };
@@ -565,9 +571,9 @@ pub const MIN_TEXT: f32 = 11.;
 
 /// Every style above, for the size and contrast tests.
 #[cfg(test)]
-pub const ALL_TYPES: [Type; 22] = [
+pub const ALL_TYPES: [Type; 23] = [
     TITLE, MENU_ENTRY, CARD_NAME, DETAIL_NAME, PANEL_BUTTON, ROW_NAME, BODY, DIALOGUE, BODY_SMALL, PROMPT, NUMBER, LEVEL,
-    LEVEL_LABEL, CHIP, SMALL_CHIP, TYPE_CHIP, GLYPH_TEXT, GLYPH_WIDE_TEXT, ROW_COUNT, TAB, DETAIL_NUMBER, HEADER_INFO,
+    LEVEL_LABEL, CHIP, SMALL_CHIP, TYPE_CHIP, GLYPH_TEXT, GLYPH_WIDE_TEXT, ROW_COUNT, TAB, DETAIL_NUMBER, HEADER_INFO, VERDICT,
 ];
 
 /// Poppins, embedded in the game (OFL: fonts/OFL.txt, shipped in the licences folder).
@@ -734,6 +740,9 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("the version in the prompt bar".into(), BATTLE_INK_SOFT, BAR, BODY_SMALL),
         ("soft ink on paper-2".into(), INK_SOFT, PAPER_2, BODY_SMALL),
         ("fainted ink on fainted card".into(), FAINTED_INK, FAINTED, CARD_NAME),
+        ("ABLE on a card".into(), VERDICT_ABLE, PAPER, VERDICT),
+        ("LEARNED on a dimmed card".into(), VERDICT_LEARNED, FAINTED, VERDICT),
+        ("NOT ABLE on a dimmed card".into(), FAINTED_INK, FAINTED, VERDICT),
         ("a letter on its disc".into(), LETTER_INK, LETTER_DISC, LETTER_CARD),
         ("a fainted Pokemon's letter".into(), LETTER_INK, FAINTED_DISC, LETTER_CARD),
         ("white on the prompt bar".into(), ON_ACCENT, BAR.with_alpha(1.), PROMPT),
