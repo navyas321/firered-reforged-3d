@@ -104,6 +104,36 @@ pub fn reach_report(world: &World, from: &At) -> Vec<(String, usize)> {
     counts
 }
 
+/// Where the walk from `from` is stopped inside `map` by a person or an elevation (not by a wall): the reached cell, the direction and what
+/// stands there, with every person of the map as the walk sees it (a smoke that is stuck says it).
+pub fn frontier_report(world: &World, from: &At, map: &str) -> Vec<String> {
+    let mut seen: std::collections::HashSet<At> = std::collections::HashSet::from([from.clone()]);
+    let mut queue = VecDeque::from([from.clone()]);
+    let mut out = Vec::new();
+    while let Some(at) = queue.pop_front() {
+        if seen.len() > LIMIT {
+            break;
+        }
+        for d in [NORTH, SOUTH, WEST, EAST] {
+            if at.map == map {
+                let c = collision(world, &at.map, at.cell, at.elevation, d);
+                if matches!(c, Collision::Npc | Collision::Elevation) {
+                    out.push(format!("{:?} {:?} {:?} el{}", at.cell, d, c, at.elevation));
+                }
+            }
+            let Some(next) = step(world, &at, d) else { continue };
+            if seen.insert(next.clone()) {
+                queue.push_back(next);
+            }
+        }
+    }
+    out.push(format!(
+        "people of {map}: {}",
+        world.map(map).npcs.iter().map(|n| format!("{} {:?} leaving {:?} el{} invisible {}", n.name, n.at, n.leaving, n.elevation, n.invisible)).collect::<Vec<_>>().join("; ")
+    ));
+    out
+}
+
 /// The directions from `from` to `map` (to `cell` on it, or anywhere on it when None), shortest in steps; None
 /// when there is no way. An empty list: already there.
 pub fn route(world: &World, from: &At, map: &str, cell: Option<Cell>) -> Option<Vec<Cell>> {
