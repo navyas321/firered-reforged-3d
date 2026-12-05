@@ -1962,7 +1962,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                     item["lamp"] = {"material": extras["lamp_material"], **framed(ltris)}
             entry["pieces"][kind] = item
             pin_size = pinned.get(name, {}).get("pieces", {}).get(kind, {}).get("size")
-            if pin_size and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):
+            if pin_size and (name, kind) not in thawed and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):
                 raise SystemExit(f"rooms: {name} is a released room: its {kind} was {pin_size} as shipped and the importer made {item['size']}: a rule changed it")
             log(f"rooms: {name}: {kind} <- {item['source']} ({place}), {item['size']}")
         if left_why:
