@@ -78,7 +78,7 @@ def ground_footprint(m, root, width, height, res, where, cave=False):
     return out
 
 
-def heightmap(m, root, width, height, res=4, holes=False, cave=False):
+def heightmap(m, root, width, height, res=4, holes=False, cave=False, along_rows=False):
     """Return (res, grid[h*res][w*res]) of ground heights in tiles; with holes=True also the samples the model has
     no ground at (rows of booleans), whose heights are copied from the nearest ground (BL-3103: the game draws ground
     there for a map drawn by its own model)."""
@@ -106,6 +106,16 @@ def heightmap(m, root, width, height, res=4, holes=False, cave=False):
     # then the row, so the map edge continues level instead of dropping to zero.
     hole = grid < -1e8
     missing = hole.copy()
+    if along_rows:
+        # 0.17.2 (a map that keeps the model's own long downhill): a strip the model has no ground at continues level ACROSS the slope,
+        # from the nearest ground in its own row, so it follows the downhill with the road beside it instead of stepping with the
+        # nearest ground up or down its column. Rows with no ground at all take the column rule below.
+        for j in range(H):
+            valid = np.where(~hole[j])[0]
+            if len(valid):
+                for i in np.where(hole[j])[0]:
+                    grid[j, i] = grid[j, valid[np.argmin(np.abs(valid - i))]]
+        hole = grid < -1e8
     for i in range(W):
         col = grid[:, i]
         valid = np.where(~hole[:, i])[0]
