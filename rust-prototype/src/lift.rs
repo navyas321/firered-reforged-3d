@@ -23,8 +23,16 @@ pub fn floor_number(map: Option<&str>) -> u16 {
         Some("celadon_dept_store_3f") => 6,
         Some("celadon_dept_store_4f") => 7,
         Some("celadon_dept_store_5f") => 8,
-        _ => 4,
+        // Silph Co.'s lift: 1F is 4 ... 11F is 14 (SilphCo_Elevator's To1F to To11F set VAR_0x8006 and VAR_ELEVATOR_FLOOR so).
+        Some(m) => silph_floor(m).map_or(4, |f| 3 + f),
+        None => 4,
     }
+}
+
+/// The floor (1 to 11) of a Silph Co. map ("silph_co_7f" is 7), none for any other map.
+pub fn silph_floor(map: &str) -> Option<u16> {
+    let n: u16 = map.strip_prefix("silph_co_")?.strip_suffix('f')?.parse().ok()?;
+    (1..=11).contains(&n).then_some(n)
 }
 
 /// InitElevatorFloorSelectMenuPos's answer: the row of the floor list the cursor starts on (top row is the highest floor), by the
@@ -39,7 +47,9 @@ pub fn menu_row(map: Option<&str>) -> u16 {
         Some("celadon_dept_store_3f") => 2,
         Some("celadon_dept_store_2f") => 3,
         Some("celadon_dept_store_1f") => 4,
-        _ => 0,
+        // Silph Co.: sElevatorScroll + sElevatorCursorPos is the row, the top row being 11F (1F is scroll 5, cursor 5 = row 10).
+        Some(m) => silph_floor(m).map_or(0, |f| 11 - f),
+        None => 0,
     }
 }
 

@@ -285,6 +285,272 @@ def slide_cm(paths, dur, ground, rate, length=1.0):
     return 100.0 * float(np.mean(totals)) if totals else None
 
 
+# --- the warp: a clip's own time against walk phase (0.18.0, "the feet don't slide") ---------------------------------------------
+# A clip's planted foot does not travel back at one speed through its stance (it eases in and out), so no single playback rate holds
+# it still: at the rate that is right on average it slides, by up to 33 cm over a tile step. The WARP plays the clip at a speed that
+# changes through the cycle, so the foot's speed over the ground is the same all the way through each stance: where the foot is
+# planted the clip is played at (stride / the foot's backward speed there) of its mean rate, and the swing takes up the rest of the
+# cycle. Only the timing inside a cycle changes; the overall rate (the cycle's length at a pace) stays. The curve is a list of
+# [phase, clip fraction] knots (both 0 to 1, both rising, from [0, 0] to [1, 1]) that the game plays the clip through (src/gait.rs).
+WARP_SEGMENTS = 60     # knots of the written curve (per cycle)
+WARP_GAIN_MIN = 0.15   # the least and the most a frame's own share of the cycle is scaled by (the foot's pace near its landing and lift)
+WARP_GAIN_MAX = 3.0
+WARP_WORTH = 0.85      # a clip is played through its warp only if that brings it under the bound or takes 15 percent off its slide
+
+
+def warp_gains(paths, dur):
+    """The curve as one number per frame of the cycle: the phase the frame is given, as a multiple of its own share (1 / SAMPLES)
+    of the cycle; the mean is 1. It is the one that slides least, by `slide_cm_warped`'s own measure: a frame of gain g costs, per
+    sole point planted there, |stride * g - the point's backward speed| (the foot's speed over the ground is that, over g), so a frame
+    with planted points takes the gain at which the median point stands still, as far as the cycle's time allows; the frames where
+    nothing is planted take what is left. None when the clip has no planted foot."""
+    stride, _ = analyse(paths, dur)
+    if not stride:
+        return None
+    n = SAMPLES
+    at = [[] for _ in range(n)]
+    for name, m in planted_masks(paths).items():
+        v = _back_speed(paths[name], dur)
+        for k in np.where(m)[0]:
+            at[k].append(v[k] / stride)   # the gain at which this point stands still
+    xs = [np.sort(np.array(a)) for a in at]
+    free = [k for k in range(n) if not at[k]]
+    lo, hi = WARP_GAIN_MIN, WARP_GAIN_MAX
+
+    def planted_gain(mu):
+        """Each planted frame's gain when time costs `mu` a unit (mu > 0: time is short; mu < 0: there is plenty)."""
+        g = np.zeros(n)
+        for k in range(n):
+            x = xs[k]
+            if len(x) == 0:
+                continue
+            m = int(math.ceil((len(x) - mu) / 2.0 - 1e-9))
+            g[k] = lo if m <= 0 else (hi if m > len(x) else min(max(x[m - 1], lo), hi))
+        return g
+
+    g = planted_gain(0.0)
+    f = len(free)
+    total = float(g.sum())
+    if f and total + f * lo <= n <= total + f * hi:
+        g[free] = (n - total) / f
+        return g * (n / float(g.sum()))
+    # not enough time for the median feet (or too much): the price of time moves until the cycle is exactly full. The price at which it
+    # is full is a step of the total (frames change their gain one point at a time), so the frames standing at that step are given a
+    # share of it, which fills the cycle exactly.
+    top = float(max(len(x) for x in xs)) + 1.0
+    sign = 1.0 if total + f * lo > n else -1.0
+    edge = lo if sign > 0 else hi
+
+    def whole(mu):
+        g = planted_gain(mu)
+        if f:
+            g[free] = edge
+        return g
+
+    a, b = 0.0, sign * top
+    for _ in range(80):
+        mid = (a + b) / 2.0
+        if (float(whole(mid).sum()) > n) == (sign > 0):
+            a = mid
+        else:
+            b = mid
+    g_hi, g_lo = whole(a), whole(b)   # the price just before and just after the step: more time used, less
+    t_hi, t_lo = float(g_hi.sum()), float(g_lo.sum())
+    share = 0.0 if abs(t_hi - t_lo) < 1e-9 else min(max((n - t_lo) / (t_hi - t_lo), 0.0), 1.0)
+    return g_lo + share * (g_hi - g_lo)
+
+
+def warp_knots(gains, segments=WARP_SEGMENTS):
+    """[[phase, clip fraction], ...] from `warp_gains`: the phase at each of `segments` + 1 evenly spaced moments of the clip."""
+    n = len(gains)
+    phase = np.concatenate([[0.0], np.cumsum(gains) / float(np.sum(gains))])   # phase at frame k's start, k = 0..n
+    out = []
+    for i in range(segments + 1):
+        k = i * n / float(segments)
+        lo = int(math.floor(k))
+        hi = min(lo + 1, n)
+        ph = phase[lo] + (phase[hi] - phase[lo]) * (k - lo)
+        out.append([round(float(ph), 5), round(k / n, 5)])
+    out[0], out[-1] = [0.0, 0.0], [1.0, 1.0]
+    return out
+
+
+def gains_of_knots(knots, n=SAMPLES):
+    """The per-frame gains (as `warp_gains`) a written curve stands for: its phase per frame of the clip, times SAMPLES."""
+    ph = np.array([k[0] for k in knots])
+    cf = np.array([k[1] for k in knots])
+    at = np.interp(np.arange(n + 1) / float(n), cf, ph)
+    return np.diff(at) * n
+
+
+def slide_cm_warped(paths, dur, ground, rate, gains, length=1.0):
+    """`slide_cm` for a clip played through a warp (`gains` per frame, mean 1; all ones is the clip as it is): a frame lasts its own
+    time times its gain over the rate, and the foot's speed over the ground at it is ground - rate * (its backward speed) / gain."""
+    n = SAMPLES
+    dt = dur / n
+    total_t = length / ground
+    starts = np.concatenate([[0.0], np.cumsum(gains) / float(np.sum(gains))])[:-1]
+    totals = []
+    for name, m in planted_masks(paths).items():
+        back = _back_speed(paths[name], dur)
+        for i in range(n):
+            s0 = int(np.searchsorted(starts, i / float(n), side='right') - 1)   # a step starts at every moment of the cycle, not of the clip
+            left, acc, k = total_t, 0.0, max(s0, 0)
+            while left > 1e-12:
+                kk = k % n
+                span = min(left, dt * gains[kk] / rate)
+                if m[kk]:
+                    acc += abs(ground - rate * back[kk] / gains[kk]) * span
+                left -= span
+                k += 1
+            totals.append(acc)
+    return 100.0 * float(np.mean(totals)) if totals else None
+
+
+# --- foot planting: the planted foot's ankle held where it came down (0.18.0, try 2) -------------------------------------------------
+# For the legs of a wild Pokemon's walk that slide even through the warp, the game holds each planted foot's ankle where it came down
+# while the body goes past, by turning the leg's two bones (hip -> knee -> ankle; `Rig.leg_chains`), blended in over RAMP_S at foot-down
+# and out at lift-off. This is the same arithmetic done on the clip's own paths, so the slide can be measured through it.
+RAMP_S = 0.05          # seconds: about 3 frames at 60 fps
+STANCE_TOL = 0.4       # a frame is stance when the ankle's backward speed is within this share of the stride speed
+STRETCH_MAX = 0.05     # a leg is never asked to reach further than its rest length (it is not stretched; a foot that cannot be held lags)
+
+
+def leg_chains(rig):
+    """[(hip node, knee node, ankle node)] for each foot bone that is the child of a knee that is the child of a hip bone."""
+    out = []
+    for f in rig.feet():
+        k = rig.parent.get(f)
+        h = rig.parent.get(k) if k is not None else None
+        if k is not None and h is not None:
+            out.append((h, k, f))
+    return out
+
+
+def node_path(rig, clip, node):
+    """The position of a node's origin in the model's frame at each of the clip's SAMPLES frames."""
+    dur, tracks = rig.clips[clip]
+    times = np.arange(SAMPLES) * dur / SAMPLES
+    return np.array([rig.world(node, tracks, t)[:3, 3] for t in times])
+
+
+def stance_runs(mask):
+    """[(first frame, length)] of the runs of True in a cycle (a run may wrap past the last frame)."""
+    n = len(mask)
+    if mask.all():
+        return [(0, n)]
+    out, k = [], 0
+    start = next((i for i in range(n) if mask[i] and not mask[i - 1]), None)
+    if start is None:
+        return []
+    i = start
+    while i < start + n:
+        if mask[i % n]:
+            j = i
+            while j < start + n and mask[j % n]:
+                j += 1
+            out.append((i % n, j - i))
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def foot_plan(rig, clip, paths, dur):
+    """What the importer writes for the clip's planted feet: for each leg the names of its hip, knee and ankle bones and the frames
+    (first, length, of SAMPLES) of its stance: where the foot's soles are planted and the ankle goes back at about the stride speed
+    (not a sole near the ground on its way forward). [] when no leg has one."""
+    stride, _ = analyse(paths, dur)
+    if not stride:
+        return []
+    masks = planted_masks(paths)
+    out = []
+    for hip, knee, foot in leg_chains(rig):
+        mine = [m for nme, m in masks.items() if nme.split('#')[0] == rig.names[foot]]
+        if not mine:
+            continue
+        planted = np.mean(np.array(mine), axis=0) >= 0.5
+        sole = np.mean([paths[nme] for nme in paths if nme.split('#')[0] == rig.names[foot]], axis=0)
+        back = _back_speed(sole, dur)
+        stance = planted & (np.abs(back - stride) <= STANCE_TOL * stride)
+        runs = [(a, b) for a, b in stance_runs(stance) if b >= 4]
+        if runs:
+            out.append(dict(hip=rig.names[hip], knee=rig.names[knee], foot=rig.names[foot], stance=[list(r) for r in runs]))
+    return out
+
+
+def planted_paths(paths, rig, clip, plan, dur, ground, rate, gains):
+    """`paths` (sole points) as they move when each planned leg's ankle is held where it came down during its stance (horizontally; the
+    clip's own height), with the lock blended in and out over RAMP_S, and the leg's reach kept to its rest length. Returns (new paths,
+    report): the report has, per leg, the number of frames the leg could not reach the held ankle ('short') and the worst stretch
+    (always 0: a leg is not stretched) and the worst knee flip (the angle in degrees between the solved knee side and the clip's)."""
+    n = SAMPLES
+    dt = dur / n
+    out = {k: v.copy() for k, v in paths.items()}
+    report = dict(short=0, frames=0, stretch=0.0, flip_deg=0.0)
+    names = {rig.names[i]: i for i in range(len(rig.names))}
+    for leg in plan:
+        H, K, A = (node_path(rig, clip, names[leg[w]]) for w in ('hip', 'knee', 'foot'))
+        # what is held is the foot's sole (the middle of its sole points), not the ankle bone: a foot rolling over its sole turns about it
+        R = np.mean([paths[nme] for nme in paths if nme.split('#')[0] == leg['foot']], axis=0)
+        l1, l2 = float(np.mean(np.linalg.norm(K - H, axis=1))), float(np.mean(np.linalg.norm(A - K, axis=1)))
+        reach = (l1 + l2) * (1.0 + 0.0)
+        moved = np.zeros((n, 3))
+        for first, length in leg['stance']:
+            # real seconds since foot-down at each frame of the stance, and to lift-off
+            t = np.zeros(length + 1)
+            for j in range(length):
+                t[j + 1] = t[j] + dt * gains[(first + j) % n] / rate
+            for j in range(length):
+                k = (first + j) % n
+                w = min(1.0, t[j] / RAMP_S, (t[length] - t[j]) / RAMP_S)
+                w = max(w, 0.0)
+                held_sole = np.array([R[first][0], R[k][1], R[first][2] - ground * t[j]])
+                held = A[k] + (held_sole - R[k])   # the ankle that puts the sole there
+                rel = held - H[k]
+                d = float(np.linalg.norm(rel))
+                report['frames'] += 1
+                if d > reach:
+                    held = H[k] + rel * (reach / d)
+                    report['short'] += 1
+                    d = reach
+                moved[k] = (held - A[k]) * w
+                # the knee the two bones make for the held ankle, on the side the clip bends it
+                u = (held - H[k]) / max(d, 1e-9)
+                perp = (K[k] - H[k]) - u * float(np.dot(K[k] - H[k], u))
+                if np.linalg.norm(perp) > 1e-6:
+                    pole = perp / np.linalg.norm(perp)
+                    a = (l1 * l1 - l2 * l2 + d * d) / (2 * max(d, 1e-9))
+                    knee = H[k] + u * a + pole * math.sqrt(max(l1 * l1 - a * a, 0.0))
+                    clip_side = (K[k] - (H[k] + A[k]) / 2)
+                    solved_side = knee - (H[k] + A[k] + moved[k]) / 2
+                    if np.linalg.norm(clip_side) > 1e-6 and np.linalg.norm(solved_side) > 1e-6:
+                        cosv = float(np.dot(clip_side, solved_side) / (np.linalg.norm(clip_side) * np.linalg.norm(solved_side)))
+                        report['flip_deg'] = max(report['flip_deg'], math.degrees(math.acos(max(-1.0, min(1.0, cosv)))))
+        for nme in out:
+            if nme.split('#')[0] == leg['foot']:
+                out[nme] = out[nme] + moved
+    return out, report
+
+
+def choose_warp(paths, dur, bound=SLIDE_BOUND_CM):
+    """What the importer writes for a clip: the knots of its warp when the clip, at the rate that is right on average, slides over
+    `bound` over a tile step AND the warp brings it under the bound or takes WARP_WORTH off it; else None (a clip that stands as it is is not touched)."""
+    stride, _ = analyse(paths, dur)
+    if not stride:
+        return None
+    base = slide_cm_warped(paths, dur, stride, 1.0, np.ones(SAMPLES))
+    if base is None or base <= bound:
+        return None
+    gains = warp_gains(paths, dur)
+    if gains is None:
+        return None
+    knots = warp_knots(gains)
+    after = slide_cm_warped(paths, dur, stride, 1.0, gains_of_knots(knots))
+    worth = after is not None and (after <= bound or after <= WARP_WORTH * base)
+    return dict(knots=knots, dur=round(float(dur), 5), slide_before=round(base, 2), slide_after=round(after, 2)) if worth else None
+
+
 def start_phase(paths, dur):
     """The moment (seconds into the clip) a walk starts from standing: a frame where a foot has just been planted (its
     stance begins), the one where the most points land."""
@@ -300,9 +566,9 @@ def start_phase(paths, dur):
 
 def measure_glb(path):
     """What the importers write into a made model's data: {'stride_speed': [0, walk, run] m/s, 'plant_start_s': [0, walk,
-    run]}. A clip with no planted foot (a flier, a crawler, no clip) has 0: the game then keeps the recorded clip_speed."""
+    run], and 'clip_warp' [null, {dur, knots}, {dur, knots}] only for a clip that slides over the bound as it is}. A clip with no planted foot (a flier, a crawler, no clip) has 0: the game then keeps the recorded clip_speed."""
     rig = Rig(path)
-    speed, start = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
+    speed, start, warp = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [None, None, None]
     for i, clip in ((1, 'Walk'), (2, 'Run')):
         if clip in rig.clips and rig.feet():
             dur, _, paths = rig.foot_paths(clip)
@@ -310,7 +576,13 @@ def measure_glb(path):
             if stride:
                 speed[i] = round(stride, 4)
                 start[i] = start_phase(paths, dur)
-    return dict(stride_speed=speed, plant_start_s=start)
+                w = choose_warp(paths, dur)
+                if w:
+                    warp[i] = dict(dur=w['dur'], knots=w['knots'])
+    out = dict(stride_speed=speed, plant_start_s=start)
+    if any(warp):
+        out['clip_warp'] = warp   # [None, Walk's, Run's]: the clips that slide are played through their curve (gait.rs)
+    return out
 
 
 def import_fields(path, label=''):

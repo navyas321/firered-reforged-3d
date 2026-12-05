@@ -67,6 +67,12 @@ def is_floor_or_wall(material, cave=False):
     return is_ground(material, cave) or (cave and kind(material) == 'rock')
 
 
+def is_grass(material, cave=False):
+    """0.17.1: the grass of the ground (kind ground, a grass or blended-grass material): never a path's soil, paving or rock, so an area's
+    ground colour (world_fit.area_ground_tint) is the colour of its lawn."""
+    return kind(material) == 'ground' and (material or '').lower().startswith(('grass', 'greenblend'))
+
+
 def is_standing(material, cave=False):
     """A thing that stands in the way (SF-5): trees, buildings, fences, signs, props; and rock in a cave."""
     k = kind(material)
@@ -143,7 +149,7 @@ def door_kind(name):
     return next((k for k, pats in table()['_doors'] if any(p.search(n) for p in pats)), None)
 
 
-SCENERY_RECIPE = 23  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
+SCENERY_RECIPE = 27  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
 
 
 def import_recipe(letsgo_dir):

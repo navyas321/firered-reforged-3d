@@ -253,7 +253,7 @@ mod tests {
         std::fs::remove_file(&rom).unwrap();
         assert_eq!(ready(&dir).missing.len(), 1);
         // Made by a newer version: left alone.
-        firered_import(&dir, 9);
+        firered_import(&dir, 99);
         assert_eq!(ready(&dir), Ready::default());
         // Not an install: nothing.
         std::fs::remove_file(dir.join(crate::system::GAME_EXE)).unwrap();
@@ -286,7 +286,7 @@ mod tests {
         std::fs::write(&update, vec![9u8; 2048]).unwrap();
         let r = ready(&dir);
         assert_eq!(r.letsgo, None);
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon, MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions, flames drawn whole (Charmander's tail and the other fire Pokémon), the 15 Mega Evolutions and the 18 Alolan forms with their motions and shiny colours and The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon, MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions, flames drawn whole (Charmander's tail and the other fire Pokémon), the 15 Mega Evolutions and the 18 Alolan forms with their motions and shiny colours, The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them and the shiny colours of every Pokémon."]);
     }
 
     /// 0.7.4 changed the scenery's recipe and not only the Pokémon's: an update adds Let's Go again when the
