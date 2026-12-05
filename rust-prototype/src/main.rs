@@ -1825,7 +1825,7 @@ fn input(
             session.state.rules = Some(r);
         }
         // DAY AND NIGHT (0.20.0, TD-1): GAME TIME, PC CLOCK, ALWAYS DAY; left goes back, right and A go on.
-        if pick == Some(KeyCode::Lang4) {
+        if pick == Some(KeyCode::F9) {
             let mut r = session.state.rules();
             r.day_night = Some(if pad.option_dir < 0 { r.day_night().previous() } else { r.day_night().next() });
             session.state.rules = Some(r);
