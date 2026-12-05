@@ -3000,6 +3000,21 @@ pub(super) fn update(
             // poison script, never reach ShouldEggHatch, whose first line (daycare.c 1187) counts the step for the Route 5 Day Care.
             if !forced && !poison_script {
                 firered_native_prototype::day_care::walk_step(&mut session.state);
+                // Four Island's Day Care (breeding.rs; daycare.c ShouldEggHatch -> TryProduceOrHatchEgg): the egg roll and the egg cycles. An egg that
+                // hatches starts FireRed's script (field_control_avatar.c 664-675) in place of any encounter.
+                let hatching = {
+                    let Session { data, state, .. } = &mut *session;
+                    firered_native_prototype::breeding::walk_step(data, state)
+                };
+                if let Some(slot) = hatching {
+                    if let Err(e) = session.state.events.var_set(0x8004, slot as u16) {
+                        session.error = e;
+                        return;
+                    }
+                    simulation.game.pending_script = Some(("EventScript_EggHatch".into(), String::new()));
+                    simulation.game.script_locked = true;
+                    return;
+                }
             }
         }
         // Wild encounters are their own setting (on by default), not part of the partial original

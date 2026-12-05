@@ -191,6 +191,9 @@ pub struct Data {
     /// build shows them: tools/import_core.py, choice_list.rs.
     #[serde(default)]
     pub choice_lists: crate::choice_list::Lists,
+    /// The egg moves of every kind and the egg's colours (breeding.rs; tools/import_core.py).
+    #[serde(default)]
+    pub breeding: crate::breeding::Tables,
     /// E-2 and E-2b (D-308 point 2, D-360): the kinds' base stats and types and the moves' type, power and accuracy
     /// are Modern's (`use_modern_numbers`); FireRed's own are kept here meanwhile, to go back to.
     #[serde(skip)]

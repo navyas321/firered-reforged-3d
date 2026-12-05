@@ -21,6 +21,7 @@ pub mod engine_items;
 #[cfg(test)]
 mod engine_sweep;
 pub mod controls_guide;
+pub mod breeding;
 pub mod core;
 pub mod day_care;
 pub mod encounter;
