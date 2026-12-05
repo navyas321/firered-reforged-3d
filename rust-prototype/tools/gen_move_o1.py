@@ -191,7 +191,7 @@ def wave_pieces(hit_f, typ, lang, k):
     and are still on their way, near the target, a fifth of the look after the hit, so a player sees the wave at the hit and after it."""
     dark = lang['blend'] == 'dark'
     blend = 'dark' if dark else 'add'
-    t1 = round(min(0.95, hit_f + 0.2), 3)
+    t1 = round(min(0.95, max(hit_f + 0.2, HOLD_TO)), 3)
     crest = g.mesh('slash', 'start', 'end', 0.04, t1, round(0.8 * k, 4), ref='user', grow=(0.8, 1.4), alpha=(0.95, 0.4), plane='screen',
                    white=0.0 if dark else 0.15, count=3, lag=0.08, offy=0.3)
     roll = g.mesh('ring', 'start', 'end', 0.04, t1, round(0.5 * k, 4), ref='user', grow=(0.8, 2.0), alpha=(0.9, 0.2), plane='ground',
@@ -202,6 +202,37 @@ def wave_pieces(hit_f, typ, lang, k):
         q['min_screen'] = g.min_screen(q, 'strike')
         out.append(q)
     return out
+
+
+HOLD_TO = 0.8
+
+
+def hold_through(parts):
+    """THE HOLD RULE: what lands on the target lasts through the row, to the move's end: nothing of it is gone before 70 percent, so
+    the look can be read at any moment. A part on the target (from and to `end`) lives to HOLD_TO of the look at least; an emitter
+    on the target is born over a window that ends early enough that its last particle is alive then. What flies from the user to
+    the target (or is the user's own wind-up) ends where it arrives, as it must: it is the same piece, not a second one."""
+    for p in parts:
+        if p['from'] != 'end' or p['to'] != 'end':
+            continue
+        if p['kind'] == 'mesh':
+            p['t1'] = round(max(p['t1'], min(1.0, HOLD_TO)), 3)
+        else:
+            p['t1'] = round(min(0.97, max(p['t1'], HOLD_TO - p['life'])), 3)
+    return parts
+
+
+def hit_flash(parts, hit_f, lang):
+    """THE HIT RULE: a move that lands on a target has something on it at the hit: a flash of light (alpha-blended for the dark types)
+    when no part of its look is a mesh on the target. The game sizes it from the target's screen size, like every part that lands."""
+    if len(parts) >= MAX_PIECES or any(p['kind'] == 'mesh' and p['from'] == 'end' and p['to'] == 'end' for p in parts):
+        return parts
+    dark = lang['blend'] == 'dark'
+    q = g.mesh('glow', 'end', 'end', round(max(0.0, hit_f - 0.03), 3), HOLD_TO, 0.3, ref='target', grow=(0.5, 1.2), alpha=(1, 0), white=0.0 if dark else 0.4)
+    q['path'], q['bend'], q['blend'], q['plane'] = 'straight', 0.0, 'dark' if dark else 'add', 'screen'
+    q['min_screen'] = g.min_screen(q, 'strike')
+    parts.append(q)
+    return parts
 
 
 def lead_in(parts, hit_f):
@@ -510,6 +541,9 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         like = fact.get('like')
         typ = m['type_name']
         n, step_row, parts, hit, length, used = made[mid]
+        if rows[mid]['end'].startswith('target.'):
+            hit_flash(parts, hit / length, languages['types'][m['type_name']])
+        hold_through(parts)
         lead_in(parts, hit / length)
         base = bases[mid]
         like = fact.get('like')

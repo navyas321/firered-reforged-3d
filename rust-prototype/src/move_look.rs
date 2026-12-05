@@ -40,17 +40,23 @@ const MIN_HEIGHT_M: f32 = 0.3;
 /// apart then still throws an effect a player can see; a big one is measured on its own height as before.
 const UNIT_PER_SEPARATION: f32 = 0.22;
 const UNIT_PER_FRAME: f32 = 0.12;
-/// THE FLOOR RULE: the rows' `min_screen` is a part of the FRAME's height at the piece's own distance from the camera, and the
-/// frame is the player's whole picture, in which the pair stands in a third of its width: a floor of a fiftieth of it is a speck. The
-/// floor is this many times that part, so it is a frame-relative size like the stage unit, never a number for one move.
-const FLOOR_GAIN: f32 = 2.;
+/// THE FLOOR RULE (see THE REACH RULE below): a piece is never smaller than its role's share (`min_screen` times this) of the target's
+/// reach at the piece's own distance, so the floor is frame-relative like the stage unit, never a number for one move.
+const FLOOR_K: f32 = 8.3;
+/// THE REACH RULE: every effect is sized from the target's SCREEN size, not from world units. The reach is the target's height as a
+/// part of the frame's height at the camera (its bounds through the battle's lens), never under this part of the frame: a far, small
+/// target and a near one both get an effect a player reads. Everything below is measured in `reach_m`, the reach in metres at a piece's
+/// own distance from the camera.
+const MIN_REACH_FRAC: f32 = 0.25;
+/// What lands on the target at the hit covers at least the target's reach across (a radius of this part of it).
+const COVER_PER_REACH: f32 = 0.5;
 /// THE SKIN RULE: a piece that lands on the target's body is laid on the body's camera-facing surface, this part of the target's own
 /// height towards the camera from the joint (a body's half width), so the depth test does not hide it inside the body.
 const SKIN_PER_HEIGHT: f32 = 0.35;
 /// THE CORE RULE: every additive (unlit, light-adding) piece has an alpha-blended core of its own colour beside it, this part of its
 /// size and opacity, so it reads on sand and snow where added light vanishes.
-const CORE_SCALE: f32 = 0.65;
-const CORE_ALPHA: f32 = 0.4;
+const CORE_SCALE: f32 = 0.8;
+const CORE_ALPHA: f32 = 0.6;
 
 /// The least height (metres) a piece is measured on in this battle: from where the two Pokemon stand and where the battle's own
 /// camera stands (the layout's, so it holds still while the director's shots swing the real camera). Horizontal distance only;
@@ -701,7 +707,13 @@ pub(super) fn draw(
     );
     // The floor of a part's size: never under about one and a half hundredths of the frame's height on screen (the frame is
     // 2 tan(21 degrees) of the distance high at the battle's camera), so a small part is seen in the wide frame.
-    let floor = |p: Vec3, min_screen: f32| FLOOR_GAIN * min_screen * FRAME_PER_DISTANCE * (p - eye).length() * 0.5;
+    // THE REACH RULE: the target's bounds through the lens (its height over the frame's height at its distance), at least MIN_REACH_FRAC of
+    // the frame; a piece's floor is its role's share of that reach at the piece's own distance (`min_screen` says the role: a spark 0.02,
+    // a streak 0.025, a flash 0.06, a blast 0.10; the share is 8.3 times it, so a blast is half the reach across and a spark a sixth).
+    let target_dist = (target.feet + Vec3::Y * 0.5 * target.height.max(MIN_HEIGHT_M) - eye).length().max(0.5);
+    let reach_frac = (target.height.max(MIN_HEIGHT_M) / (FRAME_PER_DISTANCE * target_dist)).max(MIN_REACH_FRAC);
+    let reach_m = |p: Vec3| reach_frac * FRAME_PER_DISTANCE * (p - eye).length();
+    let floor = |p: Vec3, min_screen: f32| FLOOR_K * reach_m(p) * min_screen;
     // A piece is measured on the model its row names (never under MIN_HEIGHT_M): what a Pokemon shoots by its own height, what
     // lands on the target by the target's.
     // Where a piece rises, spreads and sits off its joint goes by the Pokemon's OWN height (`own_of`); only its SIZE takes the stage
@@ -735,7 +747,9 @@ pub(super) fn draw(
                 } else {
                     // MO-17: what lands on the target at the hit is as big as the damage it did (the middle size is unchanged).
                     let burst = if part.on == Side::Target && part.from == Place::End && part.to == Place::End { firered_native_prototype::answers::burst_k(director.player.size.unwrap_or(1)) } else { 1. };
-                    draw_mesh(part, lp, (u - s) / (e - s), &row, &at, (user.feet, own_of(part.on), size_of(part.on) * burst), &floor, tint, facing, (&kit, &mut mats, &mut assets))
+                    // What lands on the target covers at least its reach across (THE REACH RULE).
+                    let cover = if part.on == Side::Target && part.from == Place::End && part.to == Place::End { COVER_PER_REACH * reach_m(end) } else { 0. };
+                    draw_mesh(part, lp, (u - s) / (e - s), &row, &at, (user.feet, own_of(part.on), size_of(part.on) * burst, cover), &floor, tint, facing, (&kit, &mut mats, &mut assets))
                 }
             }
         };
@@ -844,7 +858,7 @@ fn draw_mesh(
     w: f32,
     row: &move_looks::Row,
     at: &dyn Fn(Place) -> Vec3,
-    (user_feet, height, size_height): (Vec3, f32, f32),
+    (user_feet, height, size_height, cover): (Vec3, f32, f32, f32),
     floor: &dyn Fn(Vec3, f32) -> f32,
     tint: [f32; 3],
     facing: Quat,
@@ -855,7 +869,7 @@ fn draw_mesh(
     // (`height` is the Pokemon's own: where the piece rises, spreads and sits; `size_height` only sizes it.)
     let wanted = part.r * size_height * (part.grow[0] + (part.grow[1] - part.grow[0]) * w);
     let least = floor(from.lerp(to, w), part.min_screen);
-    let r = wanted.max(least).min(1.8f32.max(least)) * if lp.core { CORE_SCALE } else { 1. };
+    let r = wanted.max(least).max(cover).min(1.8f32.max(least).max(cover)) * if lp.core { CORE_SCALE } else { 1. };
     // Colour and opacity. THE CORE RULE: an additive piece's core is alpha-blended, in the type's own colour, a part of its opacity.
     let alpha = mesh_alpha(part, move_kit::age_step(w));
     if lp.core && !part.additive() {
@@ -1158,7 +1172,7 @@ mod spawn_tests {
             let ramp = move_looks::type_ramp(&row.kind);
             let part = row.parts.iter().find_map(|p| if let Piece::Mesh(m) = p { Some(m) } else { None }).unwrap();
             let lp = LookPart { piece: 0, copy: 0, core: false };
-            let (_, handle) = draw_mesh(part, &lp, 0.5, &row, &at, (Vec3::ZERO, 1., 1.), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets)).unwrap();
+            let (_, handle) = draw_mesh(part, &lp, 0.5, &row, &at, (Vec3::ZERO, 1., 1., 0.), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets)).unwrap();
             assert_eq!(assets.get(&handle).unwrap().alpha_mode, mode, "{id}");
         }
     }
@@ -1201,7 +1215,7 @@ mod spawn_tests {
                             Piece::Mesh(part) => {
                                 for core in [false, true] {
                                     let lp = LookPart { piece: i, copy: 0, core };
-                                    draw_mesh(part, &lp, at, &row, &|p| if p == Place::Start { Vec3::ZERO } else { Vec3::X }, (Vec3::ZERO, 1., 1.), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets));
+                                    draw_mesh(part, &lp, at, &row, &|p| if p == Place::Start { Vec3::ZERO } else { Vec3::X }, (Vec3::ZERO, 1., 1., 0.), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets));
                                 }
                             }
                         }
