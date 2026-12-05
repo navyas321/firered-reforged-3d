@@ -71,6 +71,41 @@ def test_stride_of_a_planted_foot():
         assert abs(got['stride_speed'][1] - 1.0) < 0.05 and got['stride_speed'][0] == 0.0 and got['stride_speed'][2] == 0.0
 
 
+def eased_cycle():
+    """The same cycle with the stance eased in and out (the foot's speed over it is 0, 1.5, 0 m/s, not 1): a planted foot that no
+    single playback rate holds still."""
+    keys = []
+    for i in range(0, 26):
+        u = i / 25.0
+        keys.append((0.5 * u, 0.0, 0.25 - 0.5 * (u * u * (3 - 2 * u))))
+    return keys + [(0.55, 0.1, -0.25), (0.95, 0.1, 0.25), (1.0, 0.0, 0.25)]
+
+
+def test_a_clip_that_slides_is_written_with_a_warp_that_stops_the_slide_and_one_that_stands_is_left_alone():
+    """The importers' path end to end (0.18.0): measure_glb of a made .glb gives `clip_warp` for a Walk clip that slides over the
+    bound, the curve it holds is what the slide is measured through, and a clip that stands as it is gets none."""
+    with tempfile.TemporaryDirectory() as d:
+        eased, steady = os.path.join(d, 'eased.glb'), os.path.join(d, 'steady.glb')
+        make_glb(eased, eased_cycle())
+        make_glb(steady, CYCLE)
+        rig = S.Rig(eased)
+        dur, _, paths = rig.foot_paths('Walk')
+        stride, _ = S.analyse(paths, dur)
+        before = S.slide_cm_warped(paths, dur, stride, 1.0, np.ones(S.SAMPLES))
+        assert before > S.SLIDE_BOUND_CM, before
+        got = S.measure_glb(eased)
+        warp = got['clip_warp'][1]
+        assert got['clip_warp'][0] is None and got['clip_warp'][2] is None
+        assert warp['knots'][0] == [0.0, 0.0] and warp['knots'][-1] == [1.0, 1.0] and abs(warp['dur'] - 1.0) < 1e-6
+        assert all(b[0] >= a[0] and b[1] >= a[1] for a, b in zip(warp['knots'], warp['knots'][1:])), 'the curve only goes forward'
+        after = S.slide_cm_warped(paths, dur, stride, 1.0, S.gains_of_knots(warp['knots']))
+        assert after < S.SLIDE_BOUND_CM, (before, after)
+        # it holds at the game's own rate over its own pace too (a rate and a pace the importer never saw)
+        assert S.slide_cm_warped(paths, dur, 1.7 * stride, 1.7, S.gains_of_knots(warp['knots'])) < S.SLIDE_BOUND_CM
+        # a clip that stands as it is is not touched (the people and the other 86 stay as they were)
+        assert 'clip_warp' not in S.measure_glb(steady)
+
+
 def test_a_model_with_no_foot_has_no_stride():
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, 'blob.glb')
@@ -92,6 +127,65 @@ def test_gait_for_picks_the_clip_whose_rate_is_inside_the_range():
     clip, rate, listed = S.gait_for(1.0, 8.0, 3.73)   # neither inside: the nearer, its true rate, listed
     assert clip == 2 and listed and abs(rate - 0.466) < 0.01
     assert S.gait_for(0, 0, 3.73) == (1, 1.0, False)
+
+
+# The stance rule (0.17.1): a foot is planted only in its stance. One second: planted (y 0) while z goes 0.25 -> -0.25 (1.0 m/s backward) for
+# half the cycle, lifted high and carried forward, then it SKIMS: level, 8 mm up (inside PLANT_TOL_M of the lowest) and moving forward at
+# 1.0 m/s for the last quarter. Height alone calls the skim planted.
+SKIM = [(0.0, 0.0, 0.25), (0.5, 0.0, -0.25), (0.55, 0.1, -0.2), (0.74, 0.1, -0.02), (0.75, 0.008, 0.0), (1.0, 0.008, 0.25)]
+
+
+def test_a_skimming_swing_foot_is_not_planted_and_adds_no_slide():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'skim.glb')
+        make_glb(p, SKIM)
+        dur, _, paths = S.Rig(p).foot_paths('Walk')
+        name = next(iter(paths))
+        low = paths[name][:, 1].min()
+        by_height = paths[name][:, 1] <= low + S.PLANT_TOL_M
+        stance = S.planted_masks(paths, dur)[name]
+        n = S.SAMPLES
+        assert by_height.sum() > 1.4 * stance.sum(), 'the skim is low, so height alone would have called it planted'
+        assert stance.sum() >= 0.4 * n and not stance[int(0.6 * n):].any(), 'only the first half, where the foot goes back, is the stance'
+        stride, _ = S.analyse(paths, dur)
+        assert abs(stride - 1.0) < 0.05, stride
+        # a step of one second over one metre covers the cycle once: what height alone would have measured, against the stance's own
+        height_only = 100 * np.abs(1.0 - S._back_speed(paths[name], dur))[by_height].sum() * dur / n
+        assert height_only > 20.0, height_only
+        assert S.slide_cm(paths, dur, stride, 1.0) < 3.0   # the stance is a foot held still by the ground; the skim adds nothing
+        assert S.slide_cm_warped(paths, dur, stride, 1.0, np.ones(S.SAMPLES)) < 3.0
+        # the warp and the foot plan read the same stance
+        assert S.foot_stances(paths, dur)[name.split('#')[0]].tolist() == stance.tolist()
+
+
+def test_a_planted_foot_keeps_its_whole_stance_including_the_eased_ends():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'eased.glb')
+        make_glb(p, eased_cycle())
+        dur, _, paths = S.Rig(p).foot_paths('Walk')
+        stance = next(iter(S.planted_masks(paths, dur).values()))
+        n = S.SAMPLES
+        assert stance[2:int(0.5 * n) - 2].all(), 'the foot standing on the ground while the ease starts and ends is still planted'
+        assert not stance[int(0.55 * n):int(0.95 * n)].any()
+
+
+def test_a_foot_carried_forward_along_the_ground_is_never_planted():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'glide.glb')
+        make_glb(p, [(0.0, 0.0, -0.25), (0.9, 0.0, 0.25), (0.95, 0.1, 0.25), (1.0, 0.0, -0.25)])
+        dur, _, paths = S.Rig(p).foot_paths('Walk')
+        assert S.planted_masks(paths, dur) == {}
+        assert S.measure_glb(p)['stride_speed'][1] == 0.0
+
+
+def test_a_loop_of_two_steps_keeps_both_stances():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'two.glb')
+        make_glb(p, [(0.0, 0.0, 0.25), (0.25, 0.0, -0.25), (0.3, 0.1, -0.25), (0.45, 0.1, 0.25), (0.5, 0.0, 0.25),
+                     (0.75, 0.0, -0.25), (0.8, 0.1, -0.25), (0.95, 0.1, 0.25), (1.0, 0.0, 0.25)])
+        dur, _, paths = S.Rig(p).foot_paths('Walk')
+        stance = next(iter(S.foot_stances(paths, dur).values()))
+        assert len(S.stance_runs(stance)) == 2 and stance.sum() >= 0.4 * S.SAMPLES
 
 
 if __name__ == '__main__':

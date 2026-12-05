@@ -274,18 +274,29 @@ def main(romfs, only=None):
                     entry.update(mega_of=k['mega_of'], stone=k['stone'], mega_base=k['mega_base'], mega_types=k['mega_types'])
                 else:
                     entry.update(form_of=k['form_of'], form=k['form'], form_base=k['form_base'], form_types=k['form_types'])
-                sdst = os.path.join(models, key, key + '_shiny.glb')
-                stmp = sdst + '.new'
-                char2glb.convert(pack, stmp, clips=None if by_motion else clips, size_rule=drawn_height, shiny=True,
-                              max_raise_m=MAX_RAISE_M.get(key, 0.10))
+            # SH-3: every kind's shiny model (the pack's _rare textures on the same mesh and clips), a file beside the model: a
+            # Pokemon whose personality passes FireRed's shiny test is drawn with it. A pack with no _rare textures makes a file
+            # equal to the normal one: it is dropped, and that kind has no shiny look to draw.
+            sdst = os.path.join(models, key, key + '_shiny.glb')
+            stmp = sdst + '.new'
+            char2glb.convert(pack, stmp, clips=None if by_motion else clips, size_rule=drawn_height, shiny=True,
+                          max_raise_m=MAX_RAISE_M.get(key, 0.10))
+            sha = hashlib.sha256(open(stmp, 'rb').read()).hexdigest()
+            if sha == entry['sha256']:
+                os.remove(stmp)
+                if os.path.exists(sdst):
+                    os.remove(sdst)
+                entry.pop('shiny_file', None)
+                entry.pop('shiny_sha256', None)
+            else:
                 os.replace(stmp, sdst)
-                entry.update(shiny_file='models/%s/%s_shiny.glb' % (key, key),
-                             shiny_sha256=hashlib.sha256(open(sdst, 'rb').read()).hexdigest())
+                entry.update(shiny_file='models/%s/%s_shiny.glb' % (key, key), shiny_sha256=sha)
                 sizes += os.path.getsize(sdst)
             # BL-3183: the speed the ground must pass for a planted foot to stand still, and where a walk starts,
             # measured from the made clips (stride_speed.py); a flier or a crawler has none and keeps clip_speed.
             entry.pop('stride_speed', None)
             entry.pop('plant_start_s', None)
+            entry.pop('clip_warp', None)   # a curve made by an older stance rule is never kept
             entry.update(stride_speed.import_fields(dst, key))
             # Riding (RD-1, RD-4, RD-6): the speed the ride walk goes at (metres a second at the size drawn: the Origin's travel
             # in the clip, Let's Go's own) and the size factor a rider is drawn at beside it (the model's own scale over the

@@ -32,6 +32,9 @@ pub const MB_FAST_WATER: u16 = 0x11;
 /// MB_EASTWARD_CURRENT .. MB_SOUTHWARD_CURRENT (metatile_behaviors.h 0x50 to 0x53): water that pushes a surfer the way it points.
 pub fn current_direction(behavior: u16) -> Option<Cell> {
     match behavior {
+        // ForcedMovement_PushedSouthByCurrent (field_player_avatar.c 246): MB_WATERFALL pushes a surfer who stands on it back south at the
+        // same speed, unless he is climbing it (Game::climbing, waterfall.rs).
+        crate::MB_WATERFALL => Some(crate::SOUTH),
         0x50 => Some(crate::EAST),
         0x51 => Some(crate::WEST),
         0x52 => Some(crate::NORTH),
@@ -43,6 +46,10 @@ pub fn current_direction(behavior: u16) -> Option<Cell> {
 pub const CURRENT_TICKS: u8 = 4;
 /// The height of FireRed's land a player walks on (CanStopSurfing: `MapGridGetElevationAt(x, y) == 3`; IsPlayerFacingSurfableFishableWater).
 pub const LAND: u8 = 3;
+/// FireRed's own script for a waterfall that cannot be used (data/scripts/field_moves.inc).
+pub const CANT_USE_WATERFALL: &str = "EventScript_CantUseWaterfall";
+/// GetInteractedWaterScript's script for a waterfall, FLAG_BADGE07_GET held and the player surfing north (FireRed original).
+pub const WATERFALL_SCRIPT: &str = "EventScript_Waterfall";
 /// FireRed's own script for fast water (data/scripts/surf.inc).
 pub const CURRENT_TOO_FAST: &str = "EventScript_CurrentTooFast";
 
@@ -80,6 +87,10 @@ pub enum Ask {
     Surf,
     /// Fast water: FireRed says the current is too fast.
     TooFast,
+    /// A waterfall, faced by a surfer who moves north (IsPlayerSurfingNorth): EventScript_Waterfall's own case.
+    Waterfall,
+    /// A waterfall faced any other way (EventScript_CantUseWaterfall: "A wall of water is crashing down with a mighty roar.").
+    WallOfWater,
 }
 
 /// FireRed's own script for water to surf on (data/scripts/surf.inc): the question, the Pokemon's own SURF, the effect.
@@ -96,6 +107,8 @@ pub fn original_script(data: &Data, state: &State, ask: Ask) -> Option<&'static 
     match ask {
         Ask::TooFast => Some(CURRENT_TOO_FAST),
         Ask::Surf => (!field_move::badge_missing(state, SURF)).then_some(USE_SURF_SCRIPT),
+        // A waterfall is answered by the field before this (surf_field.rs).
+        Ask::Waterfall | Ask::WallOfWater => None,
     }
 }
 
@@ -106,6 +119,10 @@ pub fn facing(world: &World, game: &Game) -> Option<Ask> {
     let m = world.map(&id);
     if m.behavior(ahead) == MB_FAST_WATER {
         return Some(Ask::TooFast);
+    }
+    // GetInteractedWaterScript's last case: the waterfall (FLAG_BADGE07_GET and the surfer's own direction are the field's to ask).
+    if m.behavior(ahead) == crate::MB_WATERFALL {
+        return Some(if game.surf.is_some() && game.facing == crate::NORTH { Ask::Waterfall } else { Ask::WallOfWater });
     }
     let on_land = game.surf.is_none() && game.elevation == LAND && collision(world, &game.map, game.position, game.elevation, game.facing) == Collision::Elevation;
     (on_land && m.water(ahead) && !m.npcs.iter().any(|n| n.claims(ahead))).then_some(Ask::Surf)
@@ -126,8 +143,8 @@ pub fn card(world: &World, game: &Game) -> Result<(), &'static str> {
     match facing(world, game) {
         Some(Ask::Surf) => Ok(()),
         Some(Ask::TooFast) => Err(CURRENT_IS_TOO_FAST),
-        None if matches!(game.map.as_str(), "route17" | "route18") => Err(ENJOY_CYCLING),
-        None => Err(CANT_SURF_HERE),
+        None | Some(Ask::Waterfall | Ask::WallOfWater) if matches!(game.map.as_str(), "route17" | "route18") => Err(ENJOY_CYCLING),
+        _ => Err(CANT_SURF_HERE),
     }
 }
 
@@ -191,7 +208,8 @@ pub fn keep(game: &mut Game, world: &World, data: &Data, state: &State, fit: &dy
     let carrier = || field_move::pick(data, state, SURF, None, &|m| fit(m.species)).and_then(|who| Surfer::of(who, &state.party));
     match (game.surf, wet) {
         (Some(s), true) if !s.still(&state.party) => game.surf = carrier(),
-        (None, true) if game.elevation != LAND => {
+        // FL-4: a low flyer skimming the water is still the flyer, never the swimmer.
+        (None, true) if game.elevation != LAND && !game.mount.is_some_and(|m| crate::flight::is_flyer(m.species)) => {
             game.surf = carrier();
             game.mount = None;
         }
