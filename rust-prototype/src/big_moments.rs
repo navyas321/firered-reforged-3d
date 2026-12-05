@@ -356,7 +356,7 @@ mod tests {
     fn the_big_moves_are_the_rules_not_a_list() {
         let modern = crate::battle::modern_table();
         let mut want = std::collections::BTreeSet::new();
-        for (id, m) in modern["moves"].as_object().unwrap() {
+        for (id, m) in modern["moves"].as_object().unwrap().iter().chain(modern["added_moves"].as_object().unwrap()) {
             let power = m["power"].as_u64().unwrap_or(0);
             if power >= 100 {
                 want.insert(id.clone());
