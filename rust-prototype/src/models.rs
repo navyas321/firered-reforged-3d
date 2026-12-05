@@ -96,6 +96,8 @@ pub(super) struct Character {
     attacked: bool,
     /// A person: the bows its script movement has made it take that were played (the Bow clip, once each).
     bows_seen: u32,
+    /// When the hit that blinks this Pokemon began (the game's seconds), for the 32 frames of FireRed's blink.
+    hit_at: Option<f32>,
     /// The ride sheet's motion (R5): a `Ride...` clip of the model by name, held at a moment (seconds) or playing, in place of
     /// the usual clips while it is set.
     ride: Option<(String, Option<f32>)>,
@@ -2058,6 +2060,7 @@ pub(super) fn update(
                     Some(battle_director::Act::Hit { side }) if *side == i => {
                         root.action = Some((4, now + HURT_SECS));
                         root.acting = true;
+                        root.hit_at = Some(now);
                     }
                     Some(battle_director::Act::Faint { side }) if *side == i => {
                         root.action = Some((5, f32::MAX));
@@ -2149,7 +2152,15 @@ pub(super) fn update(
             }
         };
         // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
-        *visibility = if enabled && root.ready && !held.contains(entity) { Visibility::Inherited } else { Visibility::Hidden };
+        // FireRed's hit blink (DoHitAnimBlinkSpriteEffect): hidden and shown every 4 frames for 32, from the frame of the hit sound.
+        let blinking = root.hit_at.is_some_and(|at| {
+            let frames = ((now - at).max(0.) * 60. * game_speed) as u32;
+            frames < battle_director::HIT_BLINK_FRAMES && battle_director::hit_blink_hidden(frames)
+        });
+        if root.hit_at.is_some_and(|at| ((now - at).max(0.) * 60. * game_speed) as u32 >= battle_director::HIT_BLINK_FRAMES) {
+            root.hit_at = None;
+        }
+        *visibility = if enabled && root.ready && !held.contains(entity) && !blinking { Visibility::Inherited } else { Visibility::Hidden };
         let distance = root.previous.map_or(0., |at| {
             let delta = transform.translation - at;
             Vec2::new(delta.x, delta.z).length()
@@ -2441,7 +2452,7 @@ pub(super) fn follower_model(
 }
 impl Character {
     fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0 }
+        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
