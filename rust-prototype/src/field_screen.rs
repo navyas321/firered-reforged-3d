@@ -7253,6 +7253,34 @@ mod trainer_battle_tests {
         let (_, screen, _) = setup(2, (50, 50), false);
         assert!(screen.use_next.is_none() && screen.team.as_ref().is_some_and(|t| t.forced));
     }
+    /// The YES/NO question has one scheme (FireRed's yes/no box): the cursor starts on YES, left/right (D-pad) moves it, A (Space)
+    /// answers the lit one, B (Shift) is always NO; no A/B glyph sits on the buttons and the message holds no controls. Through the
+    /// real `controls` system: with the cursor on NO, A answers NO; on YES, A answers YES; B answers NO from YES.
+    #[test]
+    fn a_on_the_lit_answer_gives_that_answer_and_b_is_always_no() {
+        use super::super::battle_screen::{controls, Screen, UseNext};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let ask = |cursor: usize, key: KeyCode| {
+            let mut game = firered_native_prototype::Game::new(&world, "route1");
+            let session = Session::open(Default::default(), false, &mut game, &world);
+            let mut screen = Screen::new(false);
+            screen.active = true;
+            screen.use_next = Some(UseNext { cursor, answer: None, first: 1, single: false, shift: true });
+            let mut app = App::new();
+            app.insert_resource(screen)
+                .insert_resource(Preferences::load(Default::default()))
+                .insert_resource(super::super::battle_director::Director::default())
+                .insert_resource(session)
+                .insert_resource(ButtonInput::<KeyCode>::default())
+                .add_systems(Update, controls);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.update();
+            app.world().resource::<Screen>().use_next.as_ref().and_then(|u| u.answer)
+        };
+        assert_eq!(ask(1, KeyCode::Space), Some(false), "A with the cursor on NO answers NO");
+        assert_eq!(ask(0, KeyCode::Space), Some(true), "A with the cursor on YES answers YES");
+        assert_eq!(ask(0, KeyCode::ShiftLeft), Some(false), "B is always NO");
+    }
     #[test]
     fn a_forced_switch_writes_back_as_a_chosen_one() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();

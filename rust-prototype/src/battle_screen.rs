@@ -1898,16 +1898,27 @@ fn chooser_help(team: &TeamPick, ui: bool, pad: &super::gamepad::Pad) -> String 
     }
 }
 
+/// The YES/NO question's controls (FireRed's yes/no box: the cursor starts on YES, A answers the lit one, B is NO).
+fn next_help(ui: bool, pad: &super::gamepad::Pad) -> String {
+    use bevy::input::gamepad::GamepadButton as Gb;
+    if ui { format!("{} OK   {} NO", pad.name(Gb::South), pad.name(Gb::East)) } else { "Left/Right + Space: OK   1 YES  2 NO   Shift: NO".to_string() }
+}
+
 /// Shows the hint pill while the team chooser is up, with its controls; hides it otherwise.
 pub(super) fn chooser_hint(
     screen: Res<Screen>,
     director: Res<super::battle_director::Director>,
     pad: Res<super::gamepad::Pad>,
-    mut boxes: Query<&mut Node, (With<ChooserHint>, Without<SlotRow>)>,
-    mut slots: Query<&mut Node, (With<SlotRow>, Without<ChooserHint>)>,
+    mut boxes: Query<&mut Node, (With<ChooserHint>, Without<SlotRow>, Without<NextRow>)>,
+    mut slots: Query<&mut Node, (Or<(With<SlotRow>, With<NextRow>)>, Without<ChooserHint>)>,
     mut texts: Query<&mut Text, With<ChooserHintText>>,
 ) {
-    let want = if screen.active && screen.integrated && director.choosing() { screen.team.as_ref().map(|team| chooser_help(team, pad.shows_pad(), &pad)) } else { None };
+    let open = screen.active && screen.integrated && director.choosing();
+    let want = if open {
+        screen.team.as_ref().map(|team| chooser_help(team, pad.shows_pad(), &pad)).or_else(|| screen.use_next.as_ref().filter(|u| u.answer.is_none()).map(|_| next_help(pad.shows_pad(), &pad)))
+    } else {
+        None
+    };
     let display = if want.is_some() { Display::Flex } else { Display::None };
     for mut node in &mut boxes {
         if node.display != display {
@@ -2298,10 +2309,8 @@ pub(super) fn draw(
         let back = if ui { format!("{}: Back", n(Gb::East)) } else { "Any key: Back".to_string() };
         format!("{}   {back}", summary_text(&session.data, m))
     });
-    let next_prompt = asking.as_ref().map(|_| {
-        let help = if ui { format!("D-pad left/right + {}: Choose   {}: NO", n(Gb::South), n(Gb::East)) } else { "1 YES, 2 NO, or left/right + Space   Shift: NO".to_string() };
-        format!("{USE_NEXT_LINE}   {help}")
-    });
+    // The question alone: its controls are in the bottom bar (`chooser_hint`), never in the message.
+    let next_prompt = asking.as_ref().map(|_| USE_NEXT_LINE.to_string());
     // The chooser's question stands alone in the message box (its controls are `chooser_hint`'s pill under it); while BATTLE STYLE SHIFT's
     // question is up, the box holds its two pages, "X is about to use Y." above "Will RED change POKéMON?" (`about`).
     let about = picking.as_ref().and(screen.about.clone());
@@ -2468,7 +2477,8 @@ pub(super) fn draw(
                 if asking.is_none() {
                     (String::new(), String::new())
                 } else {
-                    let key = if !ui { (if yes { "1" } else { "2" }).to_string() } else if yes { n(Gb::South).to_string() } else { n(Gb::East).to_string() };
+                    // The cursor and the highlight say which answer A gives, so a controller shows no A/B glyph here.
+                    let key = if !ui { (if yes { "1" } else { "2" }).to_string() } else { String::new() };
                     (key, (if yes { "YES" } else { "NO" }).to_string())
                 }
             }
