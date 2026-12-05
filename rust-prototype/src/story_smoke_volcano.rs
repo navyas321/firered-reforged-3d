@@ -112,10 +112,11 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + 6) && has_item(w.session, "ITEM_TM38") && said(w, "mega evolved into"),
         acts: &[Act::Unlock(GYM, "Quiz", "cinnabar_gym", Some("Blaine")), Act::Heal("cinnabar_center"), Act::Talk("cinnabar_gym", "Blaine")],
     },
-    // ---- BILL's scene as the player comes out (VAR_MAP_SCENE_CINNABAR_ISLAND 1): the YES ends at the line that the ferry is not sailing yet.
+    // ---- BILL's scene as the player comes out (VAR_MAP_SCENE_CINNABAR_ISLAND 1): the offer is answered NO; he says he waits at the Center
+    // (CinnabarIsland/scripts.inc DeclineSailToOneIsland sets the variable to 2 and shows him there). A YES would sail to One Island.
     Beat {
-        name: "BILL's offer on Cinnabar Island: the ferry is not sailing yet",
-        reached: |w| said(w, "sevii islands yet"),
-        acts: &[Act::Answer(true), Act::Go("cinnabar_island", None)],
+        name: "BILL's offer on Cinnabar Island: declined, he waits at the Center",
+        reached: |w| said(w, "are you too busy"),
+        acts: &[Act::Answer(false), Act::Go("cinnabar_island", None)],
     },
 ];
