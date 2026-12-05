@@ -6512,7 +6512,7 @@ mod trainer_battle_tests {
     /// experience and no trainer flag, the script goes on to `ttower_clearedfloor` (the floor is cleared), and the results board reads
     /// the four best times from the save.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the floor script does not begin the battle in the test"]
+    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the floor script does start the battle but the party is not battle-ready: the Tower draws kinds past the 151 (FERALIGATR, MAGCARGO) that data/battle.json lacks; needs those kinds in the battle data"]
     fn a_trainer_tower_floor_runs_to_its_battle_and_a_win_clears_it() -> Result<(), String> {
         use firered_native_prototype::core::{OtId, Pokemon};
         use firered_native_prototype::trainer_tower as tower;
