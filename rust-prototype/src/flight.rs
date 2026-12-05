@@ -459,6 +459,15 @@ pub fn can_land(world: &World, home: (&str, Cell), to: (&str, Cell), surf: bool,
     false
 }
 
+/// FL-19: the map sections whose sky is open to him now (at least one of the section's maps), for the Town Map's tint. Empty unless he
+/// has the FLY technique under Modern rules, so only a player who can rise sees it.
+pub fn open_sections(world: &World, pass: &Pass) -> HashSet<String> {
+    if !pass.modern || !pass.fly {
+        return HashSet::new();
+    }
+    world.maps.iter().filter(|m| open(m, pass).is_ok()).map(|m| m.region_section.clone()).collect()
+}
+
 /// What the ride button says in the air when the landing question answers no (FL-10).
 pub const CANT_LAND: &str = "You can't land here yet.";
 /// What it says in the air for a get-off the air does not allow.
@@ -655,6 +664,19 @@ mod tests {
         assert!(g.surf.is_none() && g.mount.is_some(), "it is still the flyer, never the swimmer");
         press(&mut g, NORTH, 16);
         assert!(!w.map("pallet").water(g.position), "and back to the land, {:?}", g.position);
+    }
+
+    /// FL-19: a section is tinted when one of its maps has an open sky; nothing is tinted without FLY.
+    #[test]
+    fn the_town_map_tints_the_open_sky() {
+        let w = world();
+        assert!(open_sections(&w, &pass(&w, false, false, &[3], &["pallet"])).is_empty(), "no FLY, no tint");
+        let some = open_sections(&w, &pass(&w, true, false, &[3], &["pallet"]));
+        assert!(some.contains("MAPSEC_PALLET_TOWN") && !some.contains("MAPSEC_ROUTE_1"), "{some:?}");
+        let mut p = pass(&w, true, false, &[3], &["pallet", "route1"]);
+        assert!(open_sections(&w, &p).contains("MAPSEC_ROUTE_1"));
+        p.modern = false;
+        assert!(open_sections(&w, &p).is_empty(), "FL-17");
     }
 
     /// FL-13: a flyer that is gone from under him puts him on the ground where he rose, never in the air or in a wall.
