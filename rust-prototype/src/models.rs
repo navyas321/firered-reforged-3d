@@ -2948,7 +2948,7 @@ mod tests {
         assert_eq!(foe_trainer_key_in(&[], |_| true), None);
     }
 
-    /// One key rule for a kind's model (the planner's ruling after #172): for all 151 kinds of the battle data, the
+    /// One key rule for a kind's model (the planner's ruling after #172): for all 386 kinds of the battle data, the
     /// key from the kind's name (battle::kind_key_of, what the battle, the show, the wild warming and the roaming
     /// models use) is the models' key from its SPECIES_ constant (species_key); MR. MIME, FARFETCH'D and both
     /// NIDORANs included. Every wild slot's kind (the wild warming's key) and roaming model key is a kind's key too.
@@ -2963,7 +2963,7 @@ mod tests {
             assert_eq!(kind_key_of(&kind.name), super::species_key(&core, id), "{}", kind.name);
             ids.insert(id);
         }
-        assert_eq!(ids, (1..=151).collect(), "the 151 kinds of Kanto");
+        assert_eq!(ids, (1..=251).chain(277..=411).collect(), "the 386 kinds of FireRed's table");
         for (name, key) in [("Mr_Mime", "mr_mime"), ("Farfetchd", "farfetchd"), ("Nidoran_F", "nidoran_f"), ("Nidoran_M", "nidoran_m")] {
             assert_eq!(kind_key_of(name), key);
         }
