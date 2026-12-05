@@ -472,6 +472,16 @@ pub(super) fn cache(
         cache.wild.clear();
         if let Some(land) = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, &s.game.map)).and_then(|m| m.land.as_ref()) {
             for slot in &land.slots {
+                // PX-1: a slot's LeafGreen kind can be met here too, so it is warmed with the rest.
+                if let Some(lg) = &slot.lg {
+                    let key = firered_native_prototype::battle::kind_key_of(&lg.species);
+                    if !cache.queue.contains(&key) {
+                        cache.queue.push_back(key.clone());
+                    }
+                    if !cache.wild.contains(&key) {
+                        cache.wild.push(key);
+                    }
+                }
                 let key = firered_native_prototype::battle::kind_key_of(&slot.species);
                 if !cache.queue.contains(&key) {
                     cache.queue.push_back(key.clone());
@@ -2963,8 +2973,10 @@ mod tests {
         let wild = firered_native_prototype::encounter::Data::source();
         for map in wild.encounters.values() {
             for slot in map.land.iter().flat_map(|l| &l.slots) {
-                assert!(keys.contains(&kind_key_of(&slot.species)), "wild {}", slot.species);
-                assert!(keys.contains(&super::super::roaming::model_key(&slot.species)), "roaming {}", slot.species);
+                for name in slot.kinds(true) {
+                    assert!(keys.contains(&kind_key_of(name)), "wild {name}");
+                    assert!(keys.contains(&super::super::roaming::model_key(name)), "roaming {name}");
+                }
             }
         }
     }

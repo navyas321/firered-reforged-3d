@@ -344,6 +344,8 @@ impl Data {
         crate::forms::add_to(&mut data).expect("The Alolan forms");
         // 0.16.0: the LINKING CORD (added_items.rs).
         crate::added_items::add_to(&mut data).expect("the added items");
+        // 0.17.x (PX-4): the Game Corner's prize list with PINSIR beside SCYTHER.
+        crate::added_items::add_prize_list(&mut data).expect("the prize list");
         // 0.25.0 (D-540): MELTAN and MELMETAL, kinds of their own past FireRed's 439 (added_species.rs).
         crate::added_species::add_to(&mut data).expect("MELTAN and MELMETAL");
         // 0.25.0 (MT-3): the 145 Master Trainers' battle rows (master_trainers.rs), after the moves and kinds they name.

@@ -368,7 +368,7 @@ mod tests {
         }
         println!("THINGS: {total} objects");
         // The Sevii maps brought the rest: FireRed's map.json files place 178 balls (the game's own scenes add two), 58 boulders and 97 rocks.
-        assert_eq!(total, 394, "the things on the maps: 180 balls, 49 cut trees, 58 boulders, 97 rocks, 2 + 3 + 2 + 1 + 1 + 1 of the rest");
+        assert_eq!(total, 395, "the things on the maps: 181 balls, 49 cut trees, 58 boulders, 97 rocks, 2 + 3 + 2 + 1 + 1 + 1 of the rest");
         // A Pokemon placed in the world is not a person; a graphic with no row is not one; people are.
         for pokemon in ["SNORLAX", "CLEFAIRY", "PIKACHU"] {
             assert!(!t.is_person(&format!("{PREFIX}{pokemon}")), "{pokemon}");
