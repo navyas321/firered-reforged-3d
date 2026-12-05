@@ -6,9 +6,8 @@
 //! ONE Pokemon is left at Route 5, and gains one point of experience for every step the player walks. Taking it back asks 100
 //! plus 100 for every level it gained, and teaches the moves of the levels it passed as FireRed does (a fifth move pushes the
 //! first one out, with no question). What is left out of FireRed's code, and why:
-//! - eggs: FireRed's Day Care at Four Island makes and hatches them (TryProduceOrHatchEgg, the two-Pokemon `daycare` of the save,
-//!   GetDaycareCompatibilityScore, BuildEggMoveset, EggHatch); this game has none yet, so only the Route 5 man's one Pokemon is
-//!   built, and every "is it an egg" question the scripts ask answers no (CountPartyNonEggMons is the whole party);
+//! - eggs: FireRed's Day Care at Four Island makes and hatches them (breeding.rs); Route 5's never does, so its man's one Pokemon
+//!   is all this file keeps. Every "is it an egg" question the scripts ask reads the Pokemon's `is_egg` (BR-2);
 //! - mail: FireRed's daycare mon keeps the mail a Pokemon holds (`DaycareMon.mail`); this game has no mail.
 use crate::core::{BoxPokemon, Data, DayCareMon, Pokemon, State};
 use crate::learn;
@@ -51,7 +50,7 @@ fn mon_name(data: &Data, m: &Pokemon) -> String {
     m.nickname.clone().unwrap_or_else(|| data.species_label(m.species))
 }
 
-fn kept_name(data: &Data, b: &BoxPokemon) -> String {
+pub(crate) fn kept_name(data: &Data, b: &BoxPokemon) -> String {
     b.nickname.clone().unwrap_or_else(|| data.species_label(b.species))
 }
 
@@ -125,6 +124,12 @@ pub fn take(data: &Data, state: &mut State, runnable: &dyn Fn(u16) -> bool) -> R
         return Err("No room in the team for the Day Care's Pokemon".into());
     }
     let kept = state.route5_day_care.take().ok_or("Nothing is left at the Day Care")?;
+    bring_out(data, state, kept, runnable)
+}
+
+/// The rest of TakeSelectedPokemonFromDaycare (daycare.c 508), for either Day Care: the kept Pokemon out as a Pokemon, grown by its steps
+/// and last in the team. Four Island's (breeding.rs) takes it from its own slot and shifts the other one up.
+pub(crate) fn bring_out(data: &Data, state: &mut State, kept: DayCareMon, runnable: &dyn Fn(u16) -> bool) -> Result<u16, String> {
     let species = kept.mon.species;
     let mut mon = kept.mon.into_pokemon(data)?;
     if mon.level != MAX_LEVEL {
@@ -142,10 +147,10 @@ pub fn special(name: &str, data: &Data, state: &mut State, strings: &mut [String
     match name {
         // IsThereMonInRoute5Daycare (daycare.c 1575).
         "IsThereMonInRoute5Daycare" => Ok(Some(u16::from(state.route5_day_care.is_some()))),
-        // CountPartyNonEggMons (pokemon_storage_system_menu.c 141): the party, as it holds no egg.
-        "CountPartyNonEggMons" => Ok(Some(state.party.len() as u16)),
+        // CountPartyNonEggMons (pokemon_storage_system_menu.c 141): the party's Pokemon that are not eggs (BR-2).
+        "CountPartyNonEggMons" => Ok(Some(state.party.iter().filter(|m| !m.is_egg).count() as u16)),
         // CountPartyAliveNonEggMonsExcept (pokemon_storage_system_menu.c 155) for slot VAR_0x8004.
-        "CountPartyAliveNonEggMons_IgnoreVar0x8004Slot" => Ok(Some(state.party.iter().enumerate().filter(|(i, m)| *i != slot && m.hp > 0).count() as u16)),
+        "CountPartyAliveNonEggMons_IgnoreVar0x8004Slot" => Ok(Some(state.party.iter().enumerate().filter(|(i, m)| *i != slot && m.hp > 0 && !m.is_egg).count() as u16)),
         // GetSelectedMonNicknameAndSpecies (daycare.c 1216): its nickname in gStringVar1, its kind the answer.
         "GetSelectedMonNicknameAndSpecies" => {
             let m = state.party.get(slot).ok_or_else(|| format!("No Pokemon in slot {slot}"))?;
@@ -178,8 +183,9 @@ pub fn special(name: &str, data: &Data, state: &mut State, strings: &mut [String
             state.remove_money(price);
             Ok(None)
         }
-        // The Move Deleter (party_menu_specials.c 61-107; FuchsiaCity_House3's script). IsSelectedMonEgg: no egg in the game.
-        "IsSelectedMonEgg" => Ok(Some(0)),
+        // The Move Deleter (party_menu_specials.c 61-107; FuchsiaCity_House3's script). IsSelectedMonEgg (party_menu_specials.c 39): the
+        // Pokemon of slot VAR_0x8004 is an egg (BR-2).
+        "IsSelectedMonEgg" => Ok(Some(u16::from(state.party.get(slot).is_some_and(|m| m.is_egg)))),
         // GetNumMovesSelectedMonHas (party_menu_specials.c 53).
         "GetNumMovesSelectedMonHas" => {
             let m = state.party.get(slot).ok_or_else(|| format!("No Pokemon in slot {slot}"))?;

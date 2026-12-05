@@ -1,0 +1,68 @@
+"""The importer's test for the Easy Chat words (0.22.0 TT-3): data/easy_chat.json (made by tools/import_easy_chat.py) against the
+decompilation's own counts, and against every word the Trainer Tower's speeches use (data/trainer_tower.json).
+
+usage: python -I tools/test_import_easy_chat.py   (needs data/easy_chat.json, data/trainer_tower.json and reference/pokefirered)
+"""
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REF = ROOT / 'reference' / 'pokefirered'
+ec = json.loads((ROOT / 'data/easy_chat.json').read_text(encoding='utf-8'))
+tower = json.loads((ROOT / 'data/trainer_tower.json').read_text(encoding='utf-8'))
+
+
+def speech_words():
+    for floor in tower['floors'].values():
+        for t in floor['trainers']:
+            if t:
+                for k in ('speech_before', 'speech_win', 'speech_lose', 'speech_after'):
+                    yield t['name'], k, t[k]
+
+
+class EasyChat(unittest.TestCase):
+    def test_every_plain_word_is_read(self):
+        ids = re.findall(r'#define\s+(EC_WORD_\w+)\s+\(EC_GROUP_\w+ << 9\)', (REF / 'include/constants/easy_chat.h').read_text(encoding='utf-8'))
+        plain = [n for n in ids if n in ec['words']]
+        self.assertEqual(len(plain), len(ids))
+        self.assertGreater(len(ids), 1000)
+        self.assertEqual(ec['words']['EC_WORD_GOTCHA'], 'GOTCHA')
+        self.assertEqual(ec['words']['EC_WORD_POKEMON'], 'POKéMON')
+
+    def test_pokemon_and_move_words_use_the_games_names(self):
+        self.assertEqual(ec['words']['EC_MOVE2(THIEF)'], 'THIEF')
+        names = dict(re.findall(r'\[MOVE_(\w+)\]\s*=\s*_\("([^"]*)"\)', (REF / 'src/data/text/move_names.h').read_text(encoding='utf-8')))
+        moves = {k: v for k, v in ec['words'].items() if k.startswith('EC_MOVE')}
+        self.assertGreater(len(moves), 20)
+        for k, v in moves.items():
+            self.assertEqual(v, names[k[k.index('(') + 1:-1]], k)
+        self.assertEqual(ec['unknown'], '???')
+
+    def test_every_word_a_speech_uses_is_in_the_table_and_has_every_glyph(self):
+        seen = 0
+        for name, field, words in speech_words():
+            self.assertEqual(len(words), 6, (name, field))
+            for w in words:
+                if w == 0xFFFF:
+                    continue
+                self.assertIn(w, ec['words'], (name, field))
+                for c in ec['words'][w]:
+                    self.assertIn(c, ec['widths'], (w, c))
+                seen += 1
+        self.assertGreater(seen, 1000)
+
+    def test_font_widths_are_firered_s(self):
+        w = ec['widths']
+        self.assertEqual((w[' '], w['A'], w['I'], w['é']), (6, 6, 6, 6))
+        self.assertTrue(all(0 < v <= 12 for v in w.values()), w)
+        # An independent read of the table: glyph id = the character's charmap byte.
+        text_c = (REF / 'src/text.c').read_text(encoding='utf-8')
+        table = [int(x) for x in re.findall(r'\d+', re.search(r'sFontNormalLatinGlyphWidths\[\] =\s*\{(.*?)\};', text_c, re.S).group(1))]
+        self.assertEqual((w['.'], w["'"], w['!']), (table[0xAD], table[0xB4], table[0xAB]))
+
+
+
+if __name__ == '__main__':
+    unittest.main()

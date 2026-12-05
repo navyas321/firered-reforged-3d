@@ -30,7 +30,21 @@ fn no_walk_over_any_map_reaches_a_water_cell() {
                 "left" => (0..h).map(|y| Cell(0, y)).collect(),
                 _ => (0..h).map(|y| Cell(w - 1, y)).collect(),
             };
-            seeds.extend(edge.into_iter().map(|e| (m.id.clone(), e)));
+            // He comes across an edge only from a cell of the other map that he can stand on dry: a walkable edge cell whose other side is water or
+            // wall (One Island's two at the sea edge, reached by SURF from Treasure Beach) is no way in on foot.
+            let across = match c.direction.as_str() {
+                "up" => NORTH,
+                "down" => SOUTH,
+                "left" => WEST,
+                _ => EAST,
+            };
+            let dry_beyond = |e: &Cell| {
+                world.destination(&m.id, e.offset(across)).is_some_and(|(to_map, to)| {
+                    let t = world.map(&to_map);
+                    t.in_bounds(to) && t.terrain_walkable(to) && !t.water(to)
+                })
+            };
+            seeds.extend(edge.into_iter().filter(dry_beyond).map(|e| (m.id.clone(), e)));
         }
     }
     let mut seen: HashSet<(String, Cell, u8)> = HashSet::new();
