@@ -1874,6 +1874,7 @@ mod tests {
                     species: name(m["species"].as_str().unwrap()),
                     min_level: m["min_level"].as_u64().unwrap() as u8,
                     max_level: m["max_level"].as_u64().unwrap() as u8,
+                    lg: None,
                 }).collect(),
             })
         };

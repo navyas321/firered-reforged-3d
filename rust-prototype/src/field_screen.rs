@@ -3440,6 +3440,8 @@ pub(super) fn update(
                     visitors: firered_native_prototype::visitors::of(&session.state, &key, if terrain == WATER_TERRAIN { firered_native_prototype::visitors::Way::Water } else { firered_native_prototype::visitors::Way::Land }),
                     // PX-9: the ALTERING CAVE holds the table the boat trips have stepped to (Modern, after the National Pokedex).
                     variant: firered_native_prototype::encounter::altering_variant(&session.state),
+                    // PX-1: Modern takes both versions' Pokemon, half each where a slot differs.
+                    both: session.state.rules().beyond_kanto(),
                     ..step
                 };
                 let draw = || u32::from(session.state.rng.next16());
@@ -4224,6 +4226,7 @@ pub(super) fn update(
                                     cycling: simulation.game.mount.is_some(),
                                     ..firered_native_prototype::encounter::RateModifiers::from_party(&session.data, &session.state)
                                 },
+                                both: session.state.rules().beyond_kanto(),
                                 ..Default::default()
                             };
                             let Field { encounter_data, encounters, .. } = &mut *field;

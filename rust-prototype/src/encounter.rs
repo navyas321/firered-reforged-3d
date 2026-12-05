@@ -9,6 +9,37 @@ pub struct WildSlot {
     pub species: String,
     pub min_level: u8,
     pub max_level: u8,
+    /// PX-1: LeafGreen's kind and levels for this slot where its entry differs from FireRed's (tools/import_encounters.py). A game that takes
+    /// both versions' Pokemon (`Rules::beyond_kanto`) draws either with an even chance; FireRed original never reads it.
+    #[serde(default)]
+    pub lg: Option<LeafGreenSlot>,
+}
+
+/// LeafGreen's entry for a slot of the shared table (PX-1).
+#[derive(Clone, Debug, Deserialize)]
+pub struct LeafGreenSlot {
+    pub species: String,
+    pub min_level: u8,
+    pub max_level: u8,
+}
+
+impl WildSlot {
+    /// The kind and level one draw on this slot gives. With both versions' Pokemon (`both`) and a LeafGreen kind in the slot, one more draw
+    /// (Random() % 2) picks FireRed's or LeafGreen's, which then take their own levels (PX-1); otherwise exactly ChooseWildMonLevel on this slot.
+    pub fn draw<F: FnMut() -> u32>(&self, both: bool, rng: &mut F) -> (String, u8) {
+        if let Some(lg) = self.lg.as_ref().filter(|_| both) {
+            if rng() % 2 == 0 {
+                let level = choose_level(&WildSlot { species: lg.species.clone(), min_level: lg.min_level, max_level: lg.max_level, lg: None }, rng);
+                return (lg.species.clone(), level);
+            }
+        }
+        (self.species.clone(), choose_level(self, rng))
+    }
+
+    /// Every kind this slot can give: FireRed's, and LeafGreen's when both versions' Pokemon are on.
+    pub fn kinds(&self, both: bool) -> impl Iterator<Item = &str> {
+        std::iter::once(self.species.as_str()).chain(self.lg.iter().filter(move |_| both).map(|l| l.species.as_str()))
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -224,6 +255,8 @@ pub struct LandStep {
     pub visitors: Option<&'static [crate::visitors::Kind]>,
     /// PX-9: which of the map's headers it has now (`altering_variant`; only the ALTERING CAVE has more than one). 0 is FireRed's own.
     pub variant: u16,
+    /// PX-1: both versions' Pokemon (FireRed's and LeafGreen's, half each where a slot differs): `Rules::beyond_kanto`. False is FireRed's own table.
+    pub both: bool,
 }
 
 /// FLAG_SYS_UNLOCKED_TANOBY_RUINS (include/constants/flags.h: SYS_FLAGS 0x800 + 0x49).
@@ -430,11 +463,11 @@ impl Data {
         }
         let roll = random() % 100;
         let slot = &group.slots[boundaries.iter().position(|&end| roll < end).unwrap()];
-        let level = choose_level(slot, &mut random);
+        let (species, level) = slot.draw(step.both, &mut random);
         if step.repel_steps != 0 && !step.repel_lead_level.is_some_and(|lead| level >= lead) {
             return None;
         }
-        Some((slot.species.clone(), level))
+        Some((species, level))
     }
 
     fn table_step<F: FnMut() -> u32>(
@@ -487,7 +520,7 @@ impl Data {
         let roll = random() % 100;
         let index = table.boundaries().iter().position(|&end| roll < end).unwrap();
         let slot = &land.slots[index];
-        let level = choose_level(slot, &mut random);
+        let (species, level) = slot.draw(step.both, &mut random);
         // PX-6: one draw in five is a visitor's (taken evenly from every slot), at this slot's own levels.
         let visit = step.visitors.filter(|kinds| !kinds.is_empty()).and_then(|kinds| {
             (random() % crate::visitors::one_in(kinds) == 0).then(|| crate::visitors::pick(kinds, &mut random))
@@ -498,7 +531,7 @@ impl Data {
         }
         state.reset_modifiers();
         state.last_slot = index;
-        Some((visit.map_or_else(|| slot.species.clone(), str::to_string), level))
+        Some((visit.map_or(species, str::to_string), level))
     }
 
     /// Roll land encounter for given map.
@@ -702,6 +735,57 @@ mod tests {
         assert_eq!(state.steps_since_encounter, 0);
     }
 
+    /// PX-1: one shared table. Through the field's own land step: a slot that holds another kind in LeafGreen gives FireRed's or LeafGreen's by
+    /// one more draw (Random() % 2) at that kind's own levels under both versions' Pokemon, and FireRed's alone (no more draw) under FireRed original.
+    #[test]
+    fn a_slot_holds_both_versions_pokemon_half_each_under_modern_and_firereds_alone_under_firered_original() {
+        let mut data = Data::source();
+        let lg = LeafGreenSlot { species: "Vulpix".into(), min_level: 20, max_level: 20 };
+        {
+            let slot = &mut data.encounters.get_mut("route1").unwrap().land.as_mut().unwrap().slots[0];
+            slot.lg = Some(lg);
+        }
+        let own = data.encounters["route1"].land.as_ref().unwrap().slots[0].species.clone();
+        let step = LandStep { behavior: 2, eligible_terrain: true, ..Default::default() };
+        let go = |both: bool, draw: u32| {
+            let mut state = EncounterState::seeded(0);
+            state.steps_since_encounter = 6;
+            let mut calls = 0;
+            let got = data.land_step("route1", &mut state, LandStep { both, ..step }, || {
+                calls += 1;
+                draw
+            });
+            (got, calls)
+        };
+        // Draw 0: the first slot of the table; the coin 0 is LeafGreen's, with its own level 20.
+        let (got, shared_calls) = go(true, 0);
+        assert_eq!(got, Some(("Vulpix".to_string(), 20)));
+        // Draw 1 lands on the first slot too; the coin 1 is FireRed's.
+        let (got, _) = go(true, 1);
+        assert_eq!(got.map(|(s, _)| s), Some(own.clone()));
+        // FireRed original: FireRed's kind, and one draw fewer (no coin).
+        let (got, plain_calls) = go(false, 0);
+        assert_eq!(got.map(|(s, _)| s), Some(own));
+        assert_eq!(shared_calls, plain_calls + 1);
+    }
+
+    /// PX-1: the importer's data holds LeafGreen's kinds beside FireRed's (the design's own list: BELLSPROUT, SANDSHREW, VULPIX, STARYU, SLOWPOKE,
+    /// MAGMAR), a slot's rates and count are FireRed's, and FireRed original's table is the same as before.
+    #[test]
+    fn the_imported_tables_hold_leafgreens_kinds_beside_firereds() {
+        let data = Data::source();
+        let mut lg = std::collections::BTreeSet::new();
+        for map in data.encounters.values() {
+            for group in [&map.land, &map.water, &map.rock_smash].into_iter().flatten() {
+                lg.extend(group.slots.iter().filter_map(|s| s.lg.as_ref()).map(|l| l.species.to_ascii_uppercase()));
+            }
+            lg.extend(map.fishing.iter().flat_map(|g| g.slots.iter()).filter_map(|s| s.lg.as_ref()).map(|l| l.species.to_ascii_uppercase()));
+        }
+        for name in ["BELLSPROUT", "SANDSHREW", "VULPIX", "STARYU", "SLOWPOKE", "MAGMAR", "PINSIR"] {
+            assert!(lg.contains(name), "{name} is in a LeafGreen slot");
+        }
+    }
+
     /// RM-5: FireRed's invisible roll. After the rate test passed, the roamer on the map takes the encounter 1 time in 4 (the draw 0 here);
     /// a Repel whose lead is above its level 50 stops it whole; with no roamer on the map nothing changes.
     #[test]
@@ -765,6 +849,7 @@ mod tests {
             species: "Pidgey".into(),
             min_level: 5,
             max_level: 5,
+            lg: None,
         };
         assert_eq!(choose_level(&slot, &mut rng), 5);
         slot.min_level = 8;
