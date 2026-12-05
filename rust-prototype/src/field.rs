@@ -59,9 +59,9 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 }
 
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
-/// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
+/// rematch questions (vs_seeker.rs), whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 22] = [
+pub const VM_SPECIALS: [&str; 24] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -74,6 +74,8 @@ pub const VM_SPECIALS: [&str; 22] = [
     "HasAllMons",
     "HasAllKantoMons",
     "ShouldTryRematchBattle",
+    "IsTrainerReadyForRematch",
+    "StartRematchBattle",
     "CalculatePlayerPartyCount",
     "ValidateSavedWonderCard",
     "WonderNews_GetRewardInfo",
@@ -360,6 +362,31 @@ impl AideOn {
     }
 }
 impl Vm {
+    /// EventScript_DoTrainerBattle's end: the trainer's intro line, the wait for it to print and for a button, then the battle. The
+    /// command that asked (`dotrainerbattle`, or the rematch's `StartRematchBattle`) is run again for each step until the intro has
+    /// been through (BL-3274); `at` is where it stands.
+    fn battle_host(&mut self, at: u32) -> Host {
+        if self.battle_intro != 0 {
+            let stage = self.intro_stage;
+            self.intro_stage += 1;
+            match stage {
+                0 => {
+                    self.pc = Some(at);
+                    return Host::Message(self.battle_intro);
+                }
+                1 => {
+                    self.pc = Some(at);
+                    return Host::WaitMessage;
+                }
+                2 => {
+                    self.pc = Some(at);
+                    return Host::WaitButton;
+                }
+                _ => self.battle_intro = 0,
+            }
+        }
+        Host::TrainerBattle { mode: self.battle_mode, trainer: self.battle_trainer, flags: self.battle_flags }
+    }
     pub fn start(data: &Data, label: &str) -> Result<Self, String> {
         Ok(Self {
             pc: Some(data.label(label)?),
@@ -1002,13 +1029,26 @@ impl Vm {
                         state.events.var_set(result, u16::from((1..KANTO_DEX_COUNT).all(|n| state.pokedex.caught_national(n))))?;
                         return Ok(None);
                     }
-                    // ShouldTryRematchBattle (vs_seeker.c 1013-1020): TRUE only for a trainer the VS SEEKER made ready, or
-                    // whose rematch was already fought. The VS SEEKER is not in the game yet, so neither can be: FALSE, as
-                    // FireRed answers for a player who never used it.
+                    // ShouldTryRematchBattle (vs_seeker.c 1013-1045): TRUE when the trainer of the command just run is in the table and
+                    // the object talked to (VAR_LAST_TALKED) has a mark, or when his first team has been fought (so a beaten table
+                    // trainer always takes the rematch script's way, and IsTrainerReadyForRematch says whether a battle follows).
                     "ShouldTryRematchBattle" => {
-                        state.events.var_set(result, 0)?;
+                        let marked = state.vs_seeker.is_ready(state.events.var_get(0x800f)?);
+                        let answer = crate::vs_seeker::should_try(&core.rematches, self.battle_trainer, marked, &|t| state.events.flag_get(crate::vs_seeker::TRAINER_FLAGS_START + t));
+                        state.events.var_set(result, u16::from(answer))?;
                         return Ok(None);
                     }
+                    // IsTrainerReadyForRematch (vs_seeker.c 1086-1102): the rematch's trainer is in the table and the object talked to
+                    // has a mark.
+                    "IsTrainerReadyForRematch" => {
+                        let marked = state.vs_seeker.is_ready(state.events.var_get(0x800f)?);
+                        state.events.var_set(result, u16::from(crate::vs_seeker::ready_for_rematch(&core.rematches, self.battle_trainer, marked)))?;
+                        return Ok(None);
+                    }
+                    // StartRematchBattle (battle_setup.c 1000-1007): the battle with the team the rematch command chose. FireRed's script
+                    // shows the intro speech just before it (ShowTrainerIntroSpeech, waitmessage, waitbuttonpress); here the intro goes
+                    // through the steps `dotrainerbattle` has for it, and the battle follows as a battle of the command's own mode (5 or 7).
+                    "StartRematchBattle" => return Ok(Some(self.battle_host(at))),
                     // GetTrainerBattleMode (battle_setup.c 855-858): the mode of the battle command being run (sTrainerBattleMode;
                     // EventScript_DoTrainerBattle, trainer_battle.inc 115, reads it after the battle: a double's 4 matches none of the
                     // continue-script modes and ends the script as a single battle's does).
@@ -1299,36 +1339,26 @@ impl Vm {
                         self.post_battle_pc = if fought { self.pc } else { Some(post) };
                         self.pc = Some(data.label(Self::battle_script(mode, fought))?);
                     }
+                    // trainerbattle_rematch (mode 5, asm/macros/event.inc 761-763) and its double (mode 7, 765-768): the trainer's
+                    // number is replaced by the rematch team's (BattleSetup_ConfigureTrainerBattle: GetRematchTrainerId), then FireRed's
+                    // own EventScript_TryDoRematchBattle or EventScript_TryDoDoubleRematchBattle runs. The script goes on after the
+                    // command (gotopostbattlescript) when the trainer is not ready for a rematch.
+                    5 | 7 => {
+                        self.battle_intro = self.word(data)?;
+                        self.intro_stage = 0;
+                        self.battle_defeat_text = self.word(data)?;
+                        self.battle_not_enough_text = if mode == 7 { self.word(data)? } else { 0 };
+                        self.battle_victory_text = 0;
+                        self.battle_trainer = crate::vs_seeker::team(&core.rematches, trainer, &|t| state.events.flag_get(crate::vs_seeker::TRAINER_FLAGS_START + t), &|f| state.events.flag_get(f));
+                        self.battle_flags = flags;
+                        self.post_battle_pc = self.pc;
+                        self.pc = Some(data.label(if mode == 5 { "EventScript_TryDoRematchBattle" } else { "EventScript_TryDoDoubleRematchBattle" })?);
+                    }
                     _ => return Err(format!("Unported trainer battle mode {mode}")),
                 }
             }
             "dotrainerbattle" => {
-                // EventScript_DoTrainerBattle: the trainer's intro line, the wait for it to print and for a button, then the
-                // battle. The command is run again for each step until the intro has been through (BL-3274).
-                if self.battle_intro != 0 {
-                    let stage = self.intro_stage;
-                    self.intro_stage += 1;
-                    match stage {
-                        0 => {
-                            self.pc = Some(at);
-                            return Ok(Some(Host::Message(self.battle_intro)));
-                        }
-                        1 => {
-                            self.pc = Some(at);
-                            return Ok(Some(Host::WaitMessage));
-                        }
-                        2 => {
-                            self.pc = Some(at);
-                            return Ok(Some(Host::WaitButton));
-                        }
-                        _ => self.battle_intro = 0,
-                    }
-                }
-                return Ok(Some(Host::TrainerBattle {
-                    mode: self.battle_mode,
-                    trainer: self.battle_trainer,
-                    flags: self.battle_flags,
-                }));
+                return Ok(Some(self.battle_host(at)));
             }
             // ScrCmd_bufferboxname (scrcmd.c 1725-1732): the box's name (a variable's box) into a string.
             "bufferboxname" => {

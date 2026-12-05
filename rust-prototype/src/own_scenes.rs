@@ -29,6 +29,13 @@ pub struct File {
 pub struct Hook {
     pub label: String,
     pub to: String,
+    /// 0.17.0: the hook is not at the script's first command but at the first `msgbox` of this FireRed text (its `loadword 0, text` and
+    /// `callstd`, eight bytes) further into the script: the own script `to` goes on from there and ends by going to `resume`, the
+    /// address after the msgbox, which the archive names for it (a label of the own scripts' own kind).
+    #[serde(default)]
+    pub at_text: Option<String>,
+    #[serde(default)]
+    pub resume: Option<String>,
 }
 /// THE RESERVED RANGE, the one place it is written (own scenes and every later piece that needs a flag or a variable of the
 /// game's own take from here; a test fails a number outside it or taken twice).
@@ -39,16 +46,19 @@ pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// 0x0F3, no script, object or table of FireRed's reads one: game_flags.rs's test scans for it). Taken: 0x0AF (the LINKING CORD from
 /// BILL); every flag of this list is added here with its row in game-flags.json.
 /// Taken since: 0x0B0 to 0x0B5 and 0x0B7 to 0x0BA (the ten Alolan traders; 0x0B6 is skipped, the scan finds a false hit on it).
-pub const EXTRA_FLAGS: [u16; 11] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA];
+/// 0.17.0: 0x0BB to 0x0BE, 0x0C0 and 0x0C1 (0x0BF is a number FireRed's scripts happen to hold; the six Mega Stones given by people of the Fuchsia stretch, mega_stones in own-scenes.json).
+pub const EXTRA_FLAGS: [u16; 17] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1];
 /// Whether a number is one of the game's own flags' places (the range or the list beside it).
 pub fn is_reserved_flag(n: u16) -> bool {
     FLAGS.contains(&n) || EXTRA_FLAGS.contains(&n)
 }
 /// Variables: FireRed's unused VAR_0x40BD to VAR_0x40C6 (vars.h), which no script of FireRed's reads or writes (a test scans the
-/// archive). Taken: `TAKEN_VARIABLES` (none today), every other number of the range is free (`free_variables`).
+/// archive). Taken: `TAKEN_VARIABLES` (the Hideout's gifts since 0.17.0), every other number of the range is free (`free_variables`).
 pub const VARIABLES: std::ops::RangeInclusive<u16> = 0x40BD..=0x40C6;
 /// The game's own variables taken, by name (a script may write these): a row is added here when a scene needs one.
-pub const TAKEN_VARIABLES: [(&str, u16); 0] = [];
+/// VAR_GAME_MEGA_GIFT_STEP: how many of the Celadon Hideout's five gifts (the KEY STONE, then VENUSAURITE, CHARIZARDITE X, CHARIZARDITE Y and
+/// BLASTOISINITE) are in the bag, 0 to 5: a bag with no room for the next stops the giving there and the talk goes on from that gift.
+pub const TAKEN_VARIABLES: [(&str, u16); 1] = [("VAR_GAME_MEGA_GIFT_STEP", 0x40BD)];
 /// The numbers of FLAGS no row of game-flags.json has.
 pub fn free_flags() -> Vec<u16> {
     FLAGS.chain(EXTRA_FLAGS).filter(|n| !crate::game_flags::all().iter().any(|f| f.id() == *n)).collect()
@@ -539,6 +549,7 @@ pub fn assemble(data: &Scripts) -> Result<Built, String> {
 /// Puts the own scenes' scripts and texts into the field's archive (called by `field::Data::source`).
 pub fn merge_scripts(data: &mut Scripts) {
     data.firered_len = data.bytes.len();
+    name_resumes(data).unwrap_or_else(|e| panic!("own-scenes.json: {e}"));
     let built = assemble(data).unwrap_or_else(|e| panic!("own-scenes.json: {e}"));
     data.bytes.extend(built.bytes);
     data.labels.extend(built.labels);
@@ -552,13 +563,40 @@ fn apply_hooks(data: &mut Scripts) -> Result<(), String> {
     let handler = |name: &str| data.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some(name)).map(|i| i as u8).ok_or_else(|| format!("FireRed has no command {name}"));
     let (goto, loadword) = (handler("goto")?, handler("loadword")?);
     for h in &file().hooks {
-        let at = *data.labels.get(&h.label).ok_or_else(|| format!("hook: no label {}", h.label))? as usize;
+        let at = hook_site(data, h)?;
         let to = *data.labels.get(&h.to).ok_or_else(|| format!("hook: no label {}", h.to))?;
         if at >= data.firered_len || data.bytes[at] != loadword {
             return Err(format!("hook {}: not a FireRed script that begins with loadword", h.label));
         }
         data.bytes[at] = goto;
         data.bytes[at + 1..at + 5].copy_from_slice(&to.to_le_bytes());
+    }
+    Ok(())
+}
+
+/// Where a hook's first command is: the script's own start, or (`at_text`) the first `msgbox` of that text after it.
+fn hook_site(data: &Scripts, h: &Hook) -> Result<usize, String> {
+    let start = *data.labels.get(&h.label).ok_or_else(|| format!("hook: no label {}", h.label))? as usize;
+    let Some(text) = &h.at_text else { return Ok(start) };
+    let handler = |name: &str| data.handlers.iter().position(|x| x.strip_prefix("ScrCmd_") == Some(name)).map(|i| i as u8).ok_or_else(|| format!("FireRed has no command {name}"));
+    let (loadword, callstd) = (handler("loadword")?, handler("callstd")?);
+    let address = *data.labels.get(text).ok_or_else(|| format!("hook: no text {text}"))?;
+    let end = (start + 512).min(data.firered_len.saturating_sub(8));
+    (start..end)
+        .find(|&p| data.bytes[p] == loadword && data.bytes[p + 1] == 0 && data.bytes[p + 2..p + 6] == address.to_le_bytes() && data.bytes[p + 6] == callstd)
+        .ok_or_else(|| format!("hook {}: no msgbox of {text} in the script", h.label))
+}
+
+/// The labels a hook's `resume` names: the address after the msgbox it replaces (own scripts go there when they are done), put in
+/// the archive before the own scripts are assembled so that they may name it.
+fn name_resumes(data: &mut Scripts) -> Result<(), String> {
+    for h in &file().hooks {
+        let Some(resume) = &h.resume else { continue };
+        if !resume.starts_with("OwnScene_") || data.labels.contains_key(resume) {
+            return Err(format!("{resume}: an own label starts with OwnScene_ and is taken once"));
+        }
+        let at = hook_site(data, h)? + 8;
+        data.labels.insert(resume.clone(), at as u32);
     }
     Ok(())
 }
@@ -611,7 +649,12 @@ mod tests {
     #[test]
     fn every_command_of_an_own_script_is_one_the_runner_has() {
         let (data, core) = (Scripts::source(), CoreData::source());
-        let built = assemble(&clone_without_own(&data)).unwrap();
+        let mut base = clone_without_own(&data);
+        // The archive was hooked already (the hook's own bytes are in the copy): the resume addresses are the full archive's.
+        for h in file().hooks.iter().filter_map(|h| h.resume.as_ref()) {
+            base.labels.insert(h.clone(), data.labels[h]);
+        }
+        let built = assemble(&base).unwrap();
         assert!(!built.ops.is_empty());
         for op in &built.ops {
             let mut probe = clone_without_own(&data);
@@ -1033,5 +1076,109 @@ mod tests {
         let mut state = game(&core, Rules::modern(), &["FLAG_BADGE03_GET"], 1, 1);
         let shown = talk(&field, &core, &actor_data, &mut world, &mut state, "vermilion", &woman.script).unwrap();
         assert_eq!((shown, state.party.len()), (vec![field.labels["OwnScene_Text_VermilionWomanOwnKind"]], 1));
+    }
+
+    // ---- 0.17.0: the KEY STONE and the Mega Stones (MEGA-evolution.md MG-12a, MG-13a) ----
+
+    /// The names the Mega scenes give numbers to are the item table's own (mega.rs numbers them from 400 in `KEYS` order).
+    #[test]
+    fn the_mega_item_names_are_the_item_table_s_numbers() {
+        let core = CoreData::source();
+        let mut seen = 0;
+        for n in file().names.iter().filter(|n| n.name.starts_with("ITEM_") && n.name != "ITEM_LINKING_CORD") {
+            assert_eq!(u32::from(core.ids[&n.name]), term(&n.name).unwrap().0, "{}", n.name);
+            seen += 1;
+        }
+        assert_eq!(seen, 11, "the KEY STONE and ten stones");
+    }
+
+    fn has(core: &CoreData, state: &State, item: &str) -> bool {
+        state.bag.has(core, core.ids[item], 1)
+    }
+    const MEGA_GIFTS: [&str; 5] = ["ITEM_KEY_STONE", "ITEM_VENUSAURITE", "ITEM_CHARIZARDITE_X", "ITEM_CHARIZARDITE_Y", "ITEM_BLASTOISINITE"];
+
+    /// MG-13a through the real path, from the player's own input. (1) The battle with GIOVANNI in the Hideout is won (the script of
+    /// FireRed's own, run from the talk; the trainer's flag is set as the battle sets it) and what he says after it is followed, in
+    /// the same script, by the KEY STONE and the stones of the three first partners, each with its receipt, in the bag, the count of
+    /// gifts at five. (2) A save already past the Hideout (the battle won, the stones never given) meets him again beside his own cell
+    /// and the next talk gives them; he is not there before the Hideout is won, and not again once they are given.
+    #[test]
+    fn giovanni_hands_over_the_key_stone_and_the_first_partners_stones_and_a_save_past_him_gets_them_on_the_next_talk() {
+        let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
+        let mut world = world();
+        let (step, hide_rockets, trainer_flag) = (term("VAR_GAME_MEGA_GIFT_STEP").unwrap().0 as u16, term("FLAG_HIDE_CELADON_ROCKETS").unwrap().0 as u16, 0x500 + 348);
+        let waits = person("HIDEOUT_GIOVANNI_WAITS");
+        // (1) The fight is won, then his words; the script is FireRed's from its first command (the hook is inside it).
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        state.events.flag_set(trainer_flag);
+        let mut vm = Vm::start(&field, "RocketHideout_B4F_EventScript_Giovanni").unwrap();
+        let mut shown = Vec::new();
+        for _ in 0..256 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::End => break,
+                Step::Host(Host::Message(a)) => shown.push(a),
+                _ => {}
+            }
+        }
+        let at = |label: &str| shown.iter().position(|a| *a == field.labels[label]).unwrap_or_else(|| panic!("{label} not said: {shown:?}"));
+        assert!(at("RocketHideout_B4F_Text_GiovanniPostBattle") < at("OwnScene_Text_GiovanniStones"), "his words after the battle, then the stones");
+        assert!(at("OwnScene_Text_GiovanniStones") < at("OwnScene_Text_ReceivedKeyStone") && at("OwnScene_Text_ReceivedKeyStone") < at("OwnScene_Text_ReceivedBlastoisinite"));
+        for item in MEGA_GIFTS {
+            assert!(has(&core, &state, item), "{item} is in the bag");
+        }
+        assert_eq!(core.pocket(core.ids["ITEM_KEY_STONE"]), Some(1), "KEY ITEMS");
+        assert_eq!(core.pocket(core.ids["ITEM_VENUSAURITE"]), Some(0), "ITEMS");
+        assert_eq!(state.events.var_get(step).unwrap(), 5);
+        assert!(state.events.flag_get(hide_rockets), "his own script went on: FireRed's flags are set");
+        // (2) A save past the Hideout: won, nothing given. Not there before it is won.
+        let mut late = game(&core, Rules::modern(), &[], 0, 1);
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut late, &waits.map, &waits.script).is_none(), "not there before the Hideout is won");
+        late.events.flag_set(hide_rockets);
+        // No room in KEY ITEMS: he says so, gives nothing and counts nothing.
+        let kept = late.bag.pockets[1].clone();
+        let full: Vec<u16> = core.items.keys().copied().filter(|&i| i != 0 && core.pocket(i) == Some(1) && i != core.ids["ITEM_KEY_STONE"]).collect();
+        for f in full {
+            let State { bag, events, .. } = &mut late;
+            bag.add(&core, events, f, 1);
+        }
+        let shown = talk(&field, &core, &actor_data, &mut world, &mut late, &waits.map, &waits.script).expect("he waits");
+        assert_eq!(shown.last(), Some(&field.labels["OwnScene_Text_GiovanniStonesNoRoom"]));
+        assert!(!has(&core, &late, "ITEM_KEY_STONE") && late.events.var_get(step).unwrap() == 0 && !has(&core, &late, "ITEM_VENUSAURITE"));
+        late.bag.pockets[1] = kept;
+        // The next talk: the five gifts, in order, each once.
+        let shown = talk(&field, &core, &actor_data, &mut world, &mut late, &waits.map, &waits.script).expect("he waits");
+        assert_eq!(shown.iter().filter(|a| **a == field.labels["OwnScene_Text_GiovanniStones"]).count(), 1);
+        for (n, item) in MEGA_GIFTS.iter().enumerate() {
+            assert_eq!(late.bag.pockets.iter().flatten().filter(|s| s.item == core.ids[*item]).map(|s| s.quantity).sum::<u16>(), 1, "{item}: one, no second (gift {n})");
+        }
+        assert_eq!(late.events.var_get(step).unwrap(), 5);
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut late, &waits.map, &waits.script).is_none(), "he is gone once they are given");
+    }
+
+    /// MG-12a: the six people of the Fuchsia stretch each give their stone once, from a talk; they are there once the Hideout is won;
+    /// talked to again each only says the stone is given; with no room in the bag nothing is given and the flag stays clear.
+    #[test]
+    fn the_stone_givers_of_the_fuchsia_stretch_give_theirs_once() {
+        let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
+        let mut world = world();
+        let givers: Vec<&Person> = file().people.iter().filter(|p| p.id.starts_with("MEGA_STONE_")).collect();
+        assert_eq!(givers.len(), 6);
+        let mut stones = HashSet::new();
+        for p in givers {
+            let kind = p.id.trim_start_matches("MEGA_STONE_");
+            let flag = term(&format!("FLAG_GAME_MEGA_STONE_{kind}")).unwrap().0 as u16;
+            let script = file().scripts.iter().find(|s| s.label == p.script).unwrap();
+            let item = script.commands.iter().find_map(|c| c.strip_prefix("checkitemspace ")).and_then(|c| c.split(',').next()).unwrap().to_string();
+            assert!(stones.insert(item.clone()) && crate::mega::is_stone(&item), "{item}: one of the 15 stones, once");
+            let mut state = game(&core, Rules::modern(), &[], 0, 1);
+            assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "{kind}: not there before the Hideout is won");
+            state.events.flag_set(term("FLAG_HIDE_CELADON_ROCKETS").unwrap().0 as u16);
+            let shown = talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).unwrap_or_else(|| panic!("{kind}: there"));
+            assert!(has(&core, &state, &item) && state.events.flag_get(flag), "{kind}");
+            let receipt = script.commands.iter().find_map(|c| c.strip_prefix("giveitem_msg ")).and_then(|c| c.split(',').next()).unwrap();
+            assert!(shown.contains(&field.labels[receipt]), "{kind}: its receipt line");
+            assert_eq!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).unwrap(), [field.labels["OwnScene_Text_MegaStoneGiven"]], "{kind}: once");
+            assert_eq!(state.bag.pockets[0].iter().filter(|s| s.item == core.ids[&item]).map(|s| s.quantity).sum::<u16>(), 1);
+        }
     }
 }
