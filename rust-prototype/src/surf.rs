@@ -191,7 +191,8 @@ pub fn keep(game: &mut Game, world: &World, data: &Data, state: &State, fit: &dy
     let carrier = || field_move::pick(data, state, SURF, None, &|m| fit(m.species)).and_then(|who| Surfer::of(who, &state.party));
     match (game.surf, wet) {
         (Some(s), true) if !s.still(&state.party) => game.surf = carrier(),
-        (None, true) if game.elevation != LAND => {
+        // FL-4: a low flyer skimming the water is still the flyer, never the swimmer.
+        (None, true) if game.elevation != LAND && !game.mount.is_some_and(|m| crate::flight::is_flyer(m.species)) => {
             game.surf = carrier();
             game.mount = None;
         }
