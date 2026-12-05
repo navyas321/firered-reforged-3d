@@ -1514,6 +1514,10 @@ pub struct State {
     /// GAME_STAT_HATCHED_EGGS (daycare.c AddHatchedMonToParty's scene): the eggs hatched. Absent in a save made before it: none.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub hatched_eggs: u32,
+    /// CHAMPION_SAVEWARP (save_location.c 105-111, SetPostgameFlags; sevii_story.rs): set when Celio links the network to Hoenn (SV-6), the one
+    /// effect of FireRed's postgame flags this game has. Absent in a save made before it: off.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub champion_save_warp: bool,
 }
 /// struct DaycareMon (global.h) of the Route 5 Day Care, without the mail slot (no Pokemon holds mail in this game): the
 /// Pokemon as it went in (a box Pokemon: its level and stats are worked out when it comes out) and `steps`, one for every
@@ -2197,6 +2201,7 @@ impl State {
             route5_day_care: None,
             day_care: DayCare::default(),
             hatched_eggs: 0,
+            champion_save_warp: false,
             // NewGameInitData: ResetFameChecker.
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
             pc_box_to_send_mon: 0,

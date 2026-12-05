@@ -3197,6 +3197,11 @@ pub(super) fn update(
             }
             // TryStartStepCountScript (field_control_avatar.c 649-675): a step on a forced-movement tile, and a step that started the
             // poison script, never reach ShouldEggHatch, whose first line (daycare.c 1187) counts the step for the Route 5 Day Care.
+            // IncrementResortGorgeousStepCounter (field_control_avatar.c 221, field_specials.c 661): every step counts toward Selphy's wish.
+            if let Err(e) = firered_native_prototype::sevii_story::resort_step(&mut session.state) {
+                session.error = e;
+                return;
+            }
             if !forced && !poison_script {
                 firered_native_prototype::day_care::walk_step(&mut session.state);
                 // Four Island's Day Care (breeding.rs; daycare.c ShouldEggHatch -> TryProduceOrHatchEgg): the egg roll and the egg cycles. An egg that
@@ -3998,7 +4003,25 @@ pub(super) fn update(
                         let target_map = field.actor_data.map_id(number)?.to_string();
                         simulation.game.dynamic_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
                     }
+                    // setescapewarp: where the ESCAPE ROPE and DIG lead from here on (the map by FireRed's group and number, as `warp` has it).
+                    Host::EscapeWarp { map: number, x, y } => {
+                        let target_map = field.actor_data.map_id(number)?.to_string();
+                        simulation.game.escape_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
+                    }
                     Host::Special { name, destination } => match name.as_str() {
+                        // GetPlayerFacingDirection (field_specials.c): DIR_SOUTH 1, DIR_NORTH 2, DIR_WEST 3, DIR_EAST 4, as VAR_FACING has them.
+                        "GetPlayerFacingDirection" => {
+                            let face = match simulation.game.facing {
+                                firered_native_prototype::Cell(0, 1) => 1,
+                                firered_native_prototype::Cell(0, -1) => 2,
+                                firered_native_prototype::Cell(-1, 0) => 3,
+                                _ => 4,
+                            };
+                            session.state.events.var_set(destination.unwrap_or(0x800d), face)?;
+                        }
+                        // InitRoamer (roamer.c, SV-7): the scene calls it once, at the end of Celio's link (OneIsland_PokemonCenter_1F_EventScript_
+                        // GiveCelioSapphire). The roamer itself is the 0.22.0 roamer line's (roamer.rs, RM-1): its merge puts `roamer::init` in this arm.
+                        "InitRoamer" => {}
                         // RockSmashWildEncounter (wild_encounter.c 446-462): once the rock is gone, the map's rock smash table is tried once
                         // (the rate test, a slot, a level, the Repel's check); VAR_RESULT says whether a battle began, and it does at once.
                         "RockSmashWildEncounter" => {

@@ -295,6 +295,19 @@ fn set_initial_egg_data(data: &Data, state: &mut State, species: u16, form: u8) 
     Ok(egg)
 }
 
+/// CreateEgg (daycare.c 1087-1112) for `giveegg` (SV-9, sevii_story.rs): the Pokemon at level 5 with random IVs and personality, the
+/// POKe BALL, the kind's egg cycles as its friendship and the player as its trainer, an egg that cannot battle (BR-2). `setHotSpringsLocation`
+/// would name METLOC_SPECIAL_EGG (the hot springs), a place this game's map sections do not have, so no place is met, as the Day Care's eggs have none.
+pub fn create_gift_egg(data: &Data, state: &mut State, species: u16) -> Result<Pokemon, String> {
+    let mut egg = Pokemon::create(data, &mut state.rng, species, EGG_HATCH_LEVEL, 32, None, OtId::Player, state.trainer_id)?;
+    egg.poke_ball = kind(data, "ITEM_POKE_BALL")?;
+    egg.friendship = field_number(data, species, 0, "eggCycles").unwrap_or(20) as u8;
+    egg.met_place = None;
+    egg.is_egg = true;
+    egg.hp = 0;
+    Ok(egg)
+}
+
 /// RemoveIVIndexFromList (daycare.c 772), as the C code is written: the entry at the POSITION `selected` is marked and the rest are
 /// shifted left, though what is passed is the chosen index's VALUE; once an earlier pick has shifted the list the two differ, and the
 /// slots after the shifted ones keep their old values. FireRed's three inherited IVs are chosen this way.

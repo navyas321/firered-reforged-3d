@@ -61,7 +61,7 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 52] = [
+pub const VM_SPECIALS: [&str; 57] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -114,6 +114,11 @@ pub const VM_SPECIALS: [&str; 52] = [
     "GiveEggFromDaycare",
     "SetDaycareCompatibilityString",
     "ShowFieldMessageStringVar4",
+    "BufferBigGuyOrBigGirlString",
+    "DoesPlayerPartyContainSpecies",
+    "PlayerPartyContainsSpeciesWithPlayerID",
+    "SampleResortGorgeousMonAndReward",
+    "SetPostgameFlags",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -274,6 +279,8 @@ pub enum Host {
     /// `setdynamicwarp`: where the doors of a lift lead now (scrcmd.c ScrCmd_setdynamicwarp: the map, the warp id, and x and y
     /// through VarGet). The field keeps it on the game (Game::dynamic_warp).
     DynamicWarp { map: [u8; 2], x: u16, y: u16 },
+    /// setescapewarp (ScrCmd_setescapewarp, SetEscapeWarp): where the ESCAPE ROPE and DIG lead from this map on.
+    EscapeWarp { map: [u8; 2], x: u16, y: u16 },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -1245,6 +1252,18 @@ impl Vm {
                         self.text_override = Some((at, self.string_var4.take().unwrap_or_default() + "$"));
                         return Ok(Some(Host::Message(at)));
                     }
+                    // The Sevii story's specials (sevii_story.rs; field_specials.c, save_location.c): Lostelle's "Big guy", Selphy's wish and the
+                    // party checks of her house and the Egg Gentleman's, the postgame flag Celio's link sets.
+                    "BufferBigGuyOrBigGirlString"
+                    | "DoesPlayerPartyContainSpecies"
+                    | "PlayerPartyContainsSpeciesWithPlayerID"
+                    | "SampleResortGorgeousMonAndReward"
+                    | "SetPostgameFlags" => {
+                        if let Some(answer) = crate::sevii_story::special(&name, core, state, &mut self.strings)? {
+                            state.events.var_set(result, answer)?;
+                        }
+                        return Ok(None);
+                    }
                     // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
                     // HasEnoughMonsForDoubleBattle (script_pokemon_util.c 91-108): GetMonsStateToDoubles in VAR_RESULT.
                     "HasEnoughMonsForDoubleBattle" => {
@@ -1317,6 +1336,12 @@ impl Vm {
                 };
                 Self::result(state, res)?;
             }
+            // ScrCmd_giveegg (scrcmd.c): ScriptGiveEgg(VarGet(species)), GiveMonToPlayer's answer in VAR_RESULT (sevii_story.rs).
+            "giveegg" => {
+                let species = self.value(data, state)?;
+                let answer = crate::sevii_story::give_egg(core, state, species)?;
+                Self::result(state, answer)?;
+            }
             "bufferspeciesname" => {
                 let i = self.byte(data)? as usize;
                 let species = self.value(data, state)?;
@@ -1370,6 +1395,12 @@ impl Vm {
                 let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
                 let (x, y) = (self.value(data, state)?, self.value(data, state)?);
                 self.set_warp = Some(([group, num], x, y));
+            }
+            // ScrCmd_setescapewarp (scrcmd.c 855-865): the escape warp the ESCAPE ROPE and DIG take, set by the map (Berry Forest's).
+            "setescapewarp" => {
+                let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                let (x, y) = (self.value(data, state)?, self.value(data, state)?);
+                return Ok(Some(Host::EscapeWarp { map: [group, num], x, y }));
             }
             "setdynamicwarp" => {
                 let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
