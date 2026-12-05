@@ -727,9 +727,19 @@ pub(super) struct RoomLook {
     /// A material and how many cells one repeat of its picture covers.
     pub floor: (Handle<StandardMaterial>, f32),
     pub wall: (Handle<StandardMaterial>, f32),
+    /// The wall's second picture (a cabin's wood frame), when the room import found one.
+    pub trim: Option<RoomTrim>,
     pub pieces: HashMap<String, RoomPiece>,
     /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
     pub panels: HashMap<String, Handle<StandardMaterial>>,
+}
+/// The wall's second picture: laid over the wall's sides in the `band` (cells above the wall's foot), as a strip `post` cells
+/// wide at each end of a side and, when the band does not reach the wall's height, along the whole side.
+pub(super) struct RoomTrim {
+    pub material: Handle<StandardMaterial>,
+    pub cells: f32,
+    pub band: (f32, f32),
+    pub post: f32,
 }
 pub(super) struct RoomPiece {
     /// None for a kind drawn as one piece with another (RC-13: the desk under the PC).
@@ -876,7 +886,22 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                 Some((kind.clone(), materials.add(StandardMaterial { base_color_texture: Some(server.load(t)), perceptual_roughness: 1., reflectance: 0., ..default() })))
             })
             .collect();
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, pieces, panels });
+        let trim = r["wall"]["trim"]["texture"].as_str().map(|t| {
+            let f = |k: &str, d: f64| r["wall"]["trim"][k].as_f64().unwrap_or(d) as f32;
+            let band = &r["wall"]["trim"]["band"];
+            RoomTrim {
+                material: materials.add(StandardMaterial {
+                    base_color_texture: Some(server.load_with_settings(t.to_owned(), repeat)),
+                    perceptual_roughness: 1.,
+                    reflectance: 0.,
+                    ..default()
+                }),
+                cells: f("cells", 1.).max(0.05),
+                band: (band[0].as_f64().unwrap_or(0.) as f32, band[1].as_f64().unwrap_or(0.) as f32),
+                post: f("post", 0.25),
+            }
+        });
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, trim, pieces, panels });
     }
     out
 }

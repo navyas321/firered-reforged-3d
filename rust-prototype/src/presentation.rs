@@ -2149,6 +2149,37 @@ impl Quads {
         self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1));
         self.floor(r, h, per);
     }
+    /// A wall block's trim: on each of its four sides, in the band (cells above the foot, never past the block's height), a strip
+    /// `post` wide at each end and, where the band does not reach the block's height, the whole side between; each a hair
+    /// proud of the wall so it is drawn over the paint. The picture runs along the side, once per `per` cells.
+    fn trim(&mut self, r: firered_native_prototype::rooms::Rect, band: (f32, f32), h: f32, post: f32, per: f32) {
+        const PROUD: f32 = 0.004;
+        let (y0, y1) = (band.0.clamp(0., h), band.1.clamp(0., h));
+        if y1 - y0 < 0.01 {
+            return;
+        }
+        let full = y1 - y0 >= h * 0.9;
+        let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
+        // Each side: its start and end on the wall, and its outward normal.
+        let sides = [
+            (Vec2::new(x0, z1), Vec2::new(x1, z1), Vec3::Z),
+            (Vec2::new(x1, z0), Vec2::new(x0, z0), Vec3::NEG_Z),
+            (Vec2::new(x1, z1), Vec2::new(x1, z0), Vec3::X),
+            (Vec2::new(x0, z0), Vec2::new(x0, z1), Vec3::NEG_X),
+        ];
+        for (a, b, n) in sides {
+            let len = a.distance(b);
+            let w = post.min(len / 2.);
+            let spans: Vec<(f32, f32)> = if full { vec![(0., w), (len - w, len)] } else { vec![(0., len)] };
+            let dir = (b - a) / len.max(1e-4);
+            for (s0, s1) in spans {
+                let (p, q) = (a + dir * s0, a + dir * s1);
+                let off = Vec3::new(n.x, 0., n.z) * PROUD;
+                let corner = |v: Vec2, y: f32| Vec3::new(v.x, y, v.y) + off;
+                self.quad([corner(p, y0), corner(q, y0), corner(q, y1), corner(p, y1)], n, [[s0 / per, -y0 / per], [s1 / per, -y0 / per], [s1 / per, -y1 / per], [s0 / per, -y1 / per]]);
+            }
+        }
+    }
     fn spawn(self, c: &mut Commands, meshes: &mut Assets<Mesh>, material: Handle<StandardMaterial>) {
         if self.idx.is_empty() {
             return;
@@ -2250,6 +2281,14 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         walls.block(b.rect, b.height, look.wall.1);
     }
     walls.spawn(c, meshes, look.wall.0.clone());
+    // The wall's second picture (a cabin's wood frame), over the sides of the wall blocks that reach the band.
+    if let Some(trim) = &look.trim {
+        let mut frame = Quads::default();
+        for b in plan.walls.iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH) - 0.01) {
+            frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
+        }
+        frame.spawn(c, meshes, trim.material.clone());
+    }
     // RC-11g: the wall's foot is capped.
     for b in plan.walls.iter().filter(|b| b.height == firered_native_prototype::rooms::LEDGE) {
         let [cx, cz] = b.rect.centre();

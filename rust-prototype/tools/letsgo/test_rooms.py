@@ -105,6 +105,44 @@ class KindTable(unittest.TestCase):
         g.save(path)
         self.assertEqual(R.glb_box(path), ([1.0, 2.0, 3.0], [4.0, 6.0, 9.0]))
 
+    def test_the_wall_keeps_a_second_picture_when_it_covers_a_fifth(self):
+        """0.18.0 (the cabins' wood frame): wall_texture still returns the one winner; wall_trim returns the runner-up with its
+        share, its band above the lowest wall face and its post width, and None under a fifth of the area."""
+        import tempfile
+        import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
+
+        class Fake:
+            m = {"bones": [{"parent": -1}], "materials": [{"shader": "paint"}, {"shader": "wood"}]}
+
+            def __init__(self, wood_width):
+                self.wood_width = wood_width
+
+            def triangles(self, roots):
+                def quad(mi, x0, x1, y0, y1):
+                    v = [(x0, y0, 0.0), (x1, y0, 0.0), (x1, y1, 0.0), (x0, y1, 0.0)]
+                    uv = [(0.0, 0.0), (x1 - x0, 0.0), (x1 - x0, y1 - y0), (0.0, y1 - y0)]
+                    for f in ((0, 1, 2), (0, 2, 3)):
+                        yield mi, f, {0: v, 3: uv}, None
+                yield from quad(0, 100.0, 800.0 - self.wood_width, 0.0, 300.0)
+                yield from quad(1, 0.0, self.wood_width, 50.0, 300.0)
+        tex = tempfile.mkdtemp()
+        for n in ("paint", "wood"):
+            open(os.path.join(tex, n + ".png"), "wb").close()
+        saved = R.room_box, R.gf2glb.choose, R.gf2glb.tex_name
+        R.room_box = lambda model: ((0.0, 800.0), (0.0, 800.0))
+        R.gf2glb.choose = lambda shader, mat, m, a, b: (shader, None)
+        R.gf2glb.tex_name = lambda m, mat, shader: shader
+        try:
+            self.assertEqual(R.wall_texture(Fake(200.0), tex)[0], "paint")
+            trim = R.wall_trim(Fake(200.0), tex)
+            self.assertEqual(trim["texture"], "wood")
+            self.assertEqual(trim["band"], [0.5, 3.0])
+            self.assertAlmostEqual(trim["share"], 250 * 200 / (250 * 200 + 500 * 300), places=2)
+            self.assertLessEqual(trim["post"], 0.5)
+            self.assertIsNone(R.wall_trim(Fake(40.0), tex), "under a fifth of the area: no trim key, the rooms' files do not change")
+        finally:
+            R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
+
     def test_bl3286_the_museums_pinned_parts_are_whole_pieces_not_lumps_of_a_set(self):
         pins = load("room-plans-released.json")["rooms"]["PewterCity_Museum_1F"]["pieces"]
         for kind in ("counter", "desk", "bookshelf", "display case", "stairs up"):
