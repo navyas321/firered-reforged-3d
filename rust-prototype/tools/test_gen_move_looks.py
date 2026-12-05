@@ -120,6 +120,8 @@ class Shipped(unittest.TestCase):
         self.assertEqual(checked, doc, 'move-looks.json is not what tools/gen_move_looks.py writes: run it again')
         o1 = json.loads((HERE.parent / 'move-o1.json').read_text(encoding='utf-8'))
         self.assertEqual(o1, json.loads(json.dumps(gen_move_o1.table_doc(gen_move_o1.LAST_TABLE))), 'move-o1.json is not what the generator writes')
+        big = json.loads((HERE.parent / 'move-big.json').read_text(encoding='utf-8'))
+        self.assertEqual(big, json.loads(json.dumps(gen_move_o1.LAST_BIG)), 'move-big.json is not what the generator writes')
 
 
 

@@ -188,6 +188,47 @@ class Variety(unittest.TestCase):
         self.assertEqual(load('move-o1.json')['nudged'], [])
 
 
+class BigMoments(unittest.TestCase):
+    """O2, Big moments (MO-18 to MO-22, MO-27): the big-move table the game plays (move-big.json) and what it adds to the looks."""
+
+    BIG = load('move-big.json')
+
+    def test_the_six_named_moves_are_there_with_a_hold_and_a_mark(self):
+        for name in ('HYPER_BEAM', 'BLIZZARD', 'FIRE_BLAST', 'THUNDER', 'EARTHQUAKE', 'SOLAR_BEAM'):
+            row = self.BIG['moves']['MOVE_' + name]
+            self.assertGreaterEqual(row['hold'], 4, name)
+            self.assertTrue(row['mark'], name)
+
+    def test_nothing_adds_more_than_six_tenths_of_a_second_and_the_marks_stay_few(self):
+        for mid, row in self.BIG['moves'].items():
+            self.assertLessEqual(row['windup'] + row['aftermath'], 0.6 + 1e-9, mid)
+            self.assertTrue(row['style'], mid)
+        for name, row in self.BIG['moments'].items():
+            self.assertLessEqual(row['added'], 0.6 + 1e-9, name)
+        self.assertLessEqual(self.BIG['most_marks'], 6)
+        self.assertLessEqual(self.BIG['fade_secs'], 8)
+        self.assertLessEqual(self.BIG['ease_secs'], 0.3)
+
+    def test_holds_by_moment(self):
+        m = self.BIG['moments']
+        self.assertEqual(m['crit']['hold'], 6)
+        self.assertEqual(m['ending']['hold'], 10)
+        self.assertEqual(m['ending']['slow_secs'], 0.3)
+        for mid, row in self.BIG['moves'].items():
+            self.assertIn(row['hold'], (4, 6, 10), mid)
+
+    def test_every_big_move_is_a_step_four_or_five_ohko_or_signature_and_its_row_carries_the_time(self):
+        for mid, row in self.BIG['moves'].items():
+            r = LOOKS[mid]
+            self.assertTrue(r['step'] >= 4 or row['category'] in ('ohko', 'signature'), mid)
+            self.assertEqual(r.get('windup'), row['windup'], mid)
+            self.assertEqual(r.get('aftermath'), row['aftermath'], mid)
+
+    def test_earthquake_is_the_short_wind_up(self):
+        row = self.BIG['moves']['MOVE_EARTHQUAKE']
+        self.assertEqual(row['windup'] + row['aftermath'], 0.4)
+
+
 class Wiring(unittest.TestCase):
     """What the game plays (move-looks.json, compiled in) is O1's data: ceilings, dark blend, steps, the wind-up and the added moves."""
 

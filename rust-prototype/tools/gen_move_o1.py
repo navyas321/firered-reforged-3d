@@ -28,6 +28,8 @@ LADDER = ['forms', 'pictures', 'timing', 'tasks', 'body', 'stage', 'parts']
 FPS = 60
 MAX_PIECES = 16        # MO-32
 MAX_ALIVE = 400        # MO-32: particles alive at once, counted as the sum of the emitters' counts
+BIG = {}               # the big moves' staging (gen_move_big.table), set by apply()
+LAST_BIG = {}
 LAST_TABLE = {}        # the no-twins table of the last apply(), for main()
 
 # A form's path word -> (from, to, whose height, the kit's mover, extras, how its time is placed).
@@ -225,7 +227,9 @@ def fillers(parts, floor, hit_f, typ, lang, k):
 def compose(mid, fact, row, step_row, typ, lang, form_row, forms):
     """The parts, the hit and the length a FireRed move plays: its script's pictures as the table's parts, the type's signature, the
     step's own pieces; the wind-up and aftermath lengthen the look and never cut the script's own (MO-16)."""
-    windup_f, after_f = round(step_row['windup'] * FPS), round(step_row['aftermath'] * FPS)
+    big = BIG.get(mid)
+    windup_s, after_s = (big['windup'], big['aftermath']) if big else (step_row['windup'], step_row['aftermath'])
+    windup_f, after_f = round(windup_s * FPS), round(after_s * FPS)
     hit = row['hit'] + windup_f
     length = min(g.MAX_FRAMES, row['length'] + windup_f + after_f)
     hit = min(hit, length)
@@ -434,6 +438,12 @@ def look_digest(parts):
 
 def apply(rows, modern, facts, parts_table, steps, languages):
     """Dress the 354 FireRed moves' rows in place (O1's data is what the game plays) and return the no-twins table (MO-4)."""
+    import gen_move_big
+    doc = gen_move_big.table(modern, lambda mid, m: step_of(mid, m['power'], m['category'], steps))
+    BIG.clear()
+    BIG.update(doc['moves'])
+    LAST_BIG.clear()
+    LAST_BIG.update(doc)
     form_row, forms = parts_table['templates'], parts_table['forms']
     rung_rows, forms_of, made, bases = {}, {}, {}, {}
     for mid, m in modern['moves'].items():
@@ -454,6 +464,8 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         base = bases[mid]
         row['parts'], row['hit'], row['length'] = parts, hit, length
         row['step'], row['marks'], row['answer'] = n, step_row['marks'], step_row['answer']
+        stage = BIG.get(mid) or step_row
+        row['windup'], row['aftermath'] = round(stage['windup'], 3), round(stage['aftermath'], 3)
         forms_of[mid] = used
         rung_rows[mid] = {
             'forms': [typ, n, used],

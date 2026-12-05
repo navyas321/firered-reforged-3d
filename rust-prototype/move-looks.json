@@ -3150,6 +3150,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "33cd72f55167"
   },
   "MOVE_ACID": {
@@ -3352,6 +3354,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "39f5d9ed3fa3"
   },
   "MOVE_ACID_ARMOR": {
@@ -3526,6 +3530,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "652155730718"
   },
   "MOVE_AERIAL_ACE": {
@@ -3724,6 +3730,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "754df8ff2c70"
   },
   "MOVE_AEROBLAST": {
@@ -3735,7 +3743,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 57,
+   "hit": 56,
    "length": 138,
    "dir": 1,
    "multi": false,
@@ -3748,8 +3756,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.383,
-     "t1": 0.463,
+     "t0": 0.376,
+     "t1": 0.456,
      "r": 1.1,
      "ref": "target",
      "grow": [
@@ -3775,8 +3783,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.559,
-     "t1": 0.639,
+     "t0": 0.554,
+     "t1": 0.634,
      "r": 0.55,
      "ref": "target",
      "grow": [
@@ -3800,7 +3808,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.413,
+     "t1": 0.406,
      "r": 0.99,
      "ref": "target",
      "grow": [
@@ -3823,8 +3831,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.613,
+     "t0": 0.406,
+     "t1": 0.606,
      "count": 8,
      "life": 0.5,
      "speed": 0.9,
@@ -3874,8 +3882,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.393,
-     "t1": 0.573,
+     "t0": 0.386,
+     "t1": 0.566,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -3899,7 +3907,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.413,
+     "t1": 0.406,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -3922,8 +3930,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.713,
+     "t0": 0.406,
+     "t1": 0.706,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -3974,7 +3982,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.393,
+     "t1": 0.386,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -3997,8 +4005,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.713,
+     "t0": 0.406,
+     "t1": 0.706,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -4021,8 +4029,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.403,
-     "t1": 0.513,
+     "t0": 0.396,
+     "t1": 0.506,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -4047,7 +4055,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "49c2f2b6c3a9"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "e2c3e4e10a3b"
   },
   "MOVE_AGILITY": {
    "recipe": "stat_up",
@@ -4199,6 +4209,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "22a359e8ff3a"
   },
   "MOVE_AIR_CUTTER": {
@@ -4397,6 +4409,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "c39dddf694b0"
   },
   "MOVE_AMNESIA": {
@@ -4549,6 +4563,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "1f914bd6db9d"
   },
   "MOVE_ANCIENT_POWER": {
@@ -4798,6 +4814,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "e74da872c3b0"
   },
   "MOVE_ARM_THRUST": {
@@ -4920,6 +4938,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "bd47b472a386"
   },
   "MOVE_AROMATHERAPY": {
@@ -5169,6 +5189,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "8661f9006f0b"
   },
   "MOVE_ASSIST": {
@@ -5322,6 +5344,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "6a878288868c"
   },
   "MOVE_ASTONISH": {
@@ -5495,6 +5519,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "98f2adf6e7b7"
   },
   "MOVE_ATTRACT": {
@@ -5670,6 +5696,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "bc41fb26f801"
   },
   "MOVE_AURORA_BEAM": {
@@ -5871,6 +5899,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "23b5474a1218"
   },
   "MOVE_BARRAGE": {
@@ -6021,6 +6051,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "06328f4c3b8b"
   },
   "MOVE_BARRIER": {
@@ -6180,6 +6212,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "fefce6df0e63"
   },
   "MOVE_BATON_PASS": {
@@ -6332,6 +6366,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "7ffb08838bba"
   },
   "MOVE_BEAT_UP": {
@@ -6487,6 +6523,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "14d9e581e3fd"
   },
   "MOVE_BELLY_DRUM": {
@@ -6662,6 +6700,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "96dbf5635c49"
   },
   "MOVE_BIDE": {
@@ -6814,6 +6854,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "649242691c76"
   },
   "MOVE_BIND": {
@@ -6964,6 +7006,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "5d441abda7db"
   },
   "MOVE_BITE": {
@@ -7166,6 +7210,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "a002ca895027"
   },
   "MOVE_BLAST_BURN": {
@@ -7177,7 +7223,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 57,
+   "hit": 56,
    "length": 138,
    "dir": 1,
    "multi": false,
@@ -7190,7 +7236,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.413,
+     "t1": 0.406,
      "count": 11,
      "life": 0.3,
      "speed": 0.4,
@@ -7240,8 +7286,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.559,
-     "t1": 0.639,
+     "t0": 0.554,
+     "t1": 0.634,
      "r": 0.55,
      "ref": "target",
      "grow": [
@@ -7263,8 +7309,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.613,
+     "t0": 0.406,
+     "t1": 0.606,
      "count": 12,
      "life": 0.4,
      "speed": 1.0,
@@ -7313,7 +7359,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.463,
+     "t0": 0.456,
      "t1": 0.97,
      "count": 8,
      "life": 0.7,
@@ -7364,8 +7410,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.393,
-     "t1": 0.573,
+     "t0": 0.386,
+     "t1": 0.566,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -7389,7 +7435,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.413,
+     "t1": 0.406,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -7412,8 +7458,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.713,
+     "t0": 0.406,
+     "t1": 0.706,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -7464,7 +7510,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.393,
+     "t1": 0.386,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -7487,8 +7533,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.713,
+     "t0": 0.406,
+     "t1": 0.706,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -7511,8 +7557,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.403,
-     "t1": 0.513,
+     "t0": 0.396,
+     "t1": 0.506,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -7537,7 +7583,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "6dea3d8519d2"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "f6eb6193e80c"
   },
   "MOVE_BLAZE_KICK": {
    "recipe": "strike",
@@ -7812,6 +7860,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "a9d02adb6c2e"
   },
   "MOVE_BLIZZARD": {
@@ -7823,8 +7873,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 50,
-   "length": 111,
+   "hit": 52,
+   "length": 120,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -7836,8 +7886,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.42,
-     "t1": 0.547,
+     "t0": 0.403,
+     "t1": 0.52,
      "r": 0.54,
      "ref": "target",
      "grow": [
@@ -7860,8 +7910,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.45,
-     "t1": 0.65,
+     "t0": 0.433,
+     "t1": 0.633,
      "count": 16,
      "life": 0.5,
      "speed": 1.56,
@@ -7911,8 +7961,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.5,
-     "t1": 1.0,
+     "t0": 0.483,
+     "t1": 0.983,
      "r": 0.72,
      "ref": "target",
      "grow": [
@@ -7935,8 +7985,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.43,
-     "t1": 0.61,
+     "t0": 0.413,
+     "t1": 0.593,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -7960,7 +8010,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.45,
+     "t1": 0.433,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -7983,8 +8033,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.45,
-     "t1": 0.75,
+     "t0": 0.433,
+     "t1": 0.733,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -8035,7 +8085,9 @@
    "step": 4,
    "marks": "one_grass",
    "answer": "large",
-   "signature": "a8d517c89fc5"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "8f120d7bd273"
   },
   "MOVE_BLOCK": {
    "recipe": "cloud",
@@ -8187,6 +8239,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "16f68fdc6c82"
   },
   "MOVE_BODY_SLAM": {
@@ -8335,6 +8389,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "33a185c8d30c"
   },
   "MOVE_BONEMERANG": {
@@ -8533,6 +8589,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "9373afbff4fa"
   },
   "MOVE_BONE_CLUB": {
@@ -8734,6 +8792,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "089451105861"
   },
   "MOVE_BONE_RUSH": {
@@ -8885,6 +8945,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "4ce05c0edc98"
   },
   "MOVE_BOUNCE": {
@@ -9058,6 +9120,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "e7ed477093e5"
   },
   "MOVE_BRICK_BREAK": {
@@ -9310,6 +9374,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "8bc250c7d4b5"
   },
   "MOVE_BUBBLE": {
@@ -9509,6 +9575,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "bbf231db2751"
   },
   "MOVE_BUBBLE_BEAM": {
@@ -9732,6 +9800,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "7ae5b365cbce"
   },
   "MOVE_BULK_UP": {
@@ -9906,6 +9976,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "ed0dab15b2c9"
   },
   "MOVE_BULLET_SEED": {
@@ -10105,6 +10177,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "25876f212876"
   },
   "MOVE_CALM_MIND": {
@@ -10259,6 +10333,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "5d71184502e5"
   },
   "MOVE_CAMOUFLAGE": {
@@ -10409,6 +10485,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "52298f7b3540"
   },
   "MOVE_CHARGE": {
@@ -10563,6 +10641,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "672ff3959bd3"
   },
   "MOVE_CHARM": {
@@ -10737,6 +10817,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "033484fb3184"
   },
   "MOVE_CLAMP": {
@@ -10887,6 +10969,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "3c932335f82e"
   },
   "MOVE_COMET_PUNCH": {
@@ -11010,6 +11094,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "d296f4497705"
   },
   "MOVE_CONFUSE_RAY": {
@@ -11161,6 +11247,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "929d23292ebf"
   },
   "MOVE_CONFUSION": {
@@ -11337,6 +11425,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "8d41fc5dcd18"
   },
   "MOVE_CONSTRICT": {
@@ -11512,6 +11602,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "a2d534d49541"
   },
   "MOVE_CONVERSION": {
@@ -11669,6 +11761,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "831420eff100"
   },
   "MOVE_CONVERSION_2": {
@@ -11822,6 +11916,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "e96d75c07fef"
   },
   "MOVE_COSMIC_POWER": {
@@ -11999,6 +12095,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "9daf7fc043aa"
   },
   "MOVE_COTTON_SPORE": {
@@ -12198,6 +12296,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "71283f76b9d5"
   },
   "MOVE_COUNTER": {
@@ -12326,6 +12426,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "6b54153af3a6"
   },
   "MOVE_COVET": {
@@ -12525,6 +12627,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "a8dc40b42f32"
   },
   "MOVE_CRABHAMMER": {
@@ -12536,7 +12640,7 @@
    "motion": "plain",
    "body": "lunge",
    "fast": false,
-   "hit": 36,
+   "hit": 35,
    "length": 87,
    "dir": 1,
    "multi": false,
@@ -12549,8 +12653,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.384,
-     "t1": 0.476,
+     "t0": 0.372,
+     "t1": 0.464,
      "r": 0.45,
      "ref": "target",
      "grow": [
@@ -12572,7 +12676,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.427,
+     "t0": 0.416,
      "t1": 0.97,
      "count": 9,
      "life": 0.7,
@@ -12622,8 +12726,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.414,
-     "t1": 0.614,
+     "t0": 0.402,
+     "t1": 0.602,
      "count": 16,
      "life": 0.45,
      "speed": 1.4,
@@ -12673,8 +12777,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.464,
-     "t1": 0.864,
+     "t0": 0.452,
+     "t1": 0.852,
      "r": 0.63,
      "ref": "target",
      "grow": [
@@ -12697,8 +12801,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.394,
-     "t1": 0.574,
+     "t0": 0.382,
+     "t1": 0.562,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -12722,7 +12826,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.414,
+     "t1": 0.402,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -12745,8 +12849,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.414,
-     "t1": 0.714,
+     "t0": 0.402,
+     "t1": 0.702,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -12797,7 +12901,9 @@
    "step": 4,
    "marks": "one_grass",
    "answer": "large",
-   "signature": "10bd8f832025"
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "signature": "4b9ce2bf68cd"
   },
   "MOVE_CROSS_CHOP": {
    "recipe": "kick",
@@ -12808,7 +12914,7 @@
    "motion": "plain",
    "body": "lunge",
    "fast": false,
-   "hit": 36,
+   "hit": 35,
    "length": 89,
    "dir": 1,
    "multi": false,
@@ -12822,7 +12928,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.404,
+     "t1": 0.393,
      "r": 0.288,
      "ref": "user",
      "grow": [
@@ -12847,7 +12953,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.553,
+     "t0": 0.545,
      "t1": 0.97,
      "count": 7,
      "life": 0.35,
@@ -12898,8 +13004,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.404,
-     "t1": 0.624,
+     "t0": 0.393,
+     "t1": 0.613,
      "r": 0.612,
      "ref": "target",
      "grow": [
@@ -12922,8 +13028,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.404,
-     "t1": 0.564,
+     "t0": 0.393,
+     "t1": 0.553,
      "r": 0.72,
      "ref": "target",
      "grow": [
@@ -12947,8 +13053,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.384,
-     "t1": 0.564,
+     "t0": 0.373,
+     "t1": 0.553,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -12972,7 +13078,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.404,
+     "t1": 0.393,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -12995,8 +13101,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.404,
-     "t1": 0.704,
+     "t0": 0.393,
+     "t1": 0.693,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -13047,7 +13153,9 @@
    "step": 4,
    "marks": "one_grass",
    "answer": "large",
-   "signature": "d7dd6062b0d2"
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "signature": "6dba89e1b0e8"
   },
   "MOVE_CRUNCH": {
    "recipe": "bite",
@@ -13251,6 +13359,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "1c10474c955d"
   },
   "MOVE_CRUSH_CLAW": {
@@ -13402,6 +13512,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "e57692094b34"
   },
   "MOVE_CURSE": {
@@ -13550,6 +13662,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "782cbd91d417"
   },
   "MOVE_CUT": {
@@ -13723,6 +13837,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "043284e408c9"
   },
   "MOVE_DEFENSE_CURL": {
@@ -13872,6 +13988,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "0cc887c42e1a"
   },
   "MOVE_DESTINY_BOND": {
@@ -14020,6 +14138,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "bb908686a438"
   },
   "MOVE_DETECT": {
@@ -14194,6 +14314,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "8b7b2e1972f8"
   },
   "MOVE_DIG": {
@@ -14417,6 +14539,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "93beb09ed753"
   },
   "MOVE_DISABLE": {
@@ -14596,6 +14720,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "54b24c288b22"
   },
   "MOVE_DIVE": {
@@ -14871,6 +14997,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "3f6a350f317f"
   },
   "MOVE_DIZZY_PUNCH": {
@@ -15027,6 +15155,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "410ca2f02b1e"
   },
   "MOVE_DOOM_DESIRE": {
@@ -15038,7 +15168,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 57,
+   "hit": 56,
    "length": 138,
    "dir": 1,
    "multi": false,
@@ -15051,8 +15181,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.383,
-     "t1": 0.484,
+     "t0": 0.376,
+     "t1": 0.477,
      "r": 0.66,
      "ref": "target",
      "grow": [
@@ -15075,8 +15205,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.613,
+     "t0": 0.406,
+     "t1": 0.606,
      "count": 8,
      "life": 0.18,
      "speed": 1.28,
@@ -15126,8 +15256,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.513,
+     "t0": 0.406,
+     "t1": 0.506,
      "r": 0.264,
      "ref": "target",
      "grow": [
@@ -15144,277 +15274,6 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.015
-    },
-    {
-     "kind": "mesh",
-     "shape": "glow",
-     "from": "end",
-     "to": "end",
-     "t0": 0.393,
-     "t1": 0.573,
-     "r": 0.28,
-     "ref": "target",
-     "grow": [
-      0.4,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "white": 0.5,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "plane": "screen",
-     "min_screen": 0.015
-    },
-    {
-     "kind": "mesh",
-     "shape": "streak",
-     "from": "start",
-     "to": "end",
-     "t0": 0.05,
-     "t1": 0.413,
-     "r": 0.05,
-     "ref": "user",
-     "grow": [
-      1,
-      1
-     ],
-     "alpha": [
-      0.8,
-      0.2
-     ],
-     "tail": 0.5,
-     "white": 0.3,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "plane": "screen",
-     "min_screen": 0.025
-    },
-    {
-     "kind": "emitter",
-     "from": "end",
-     "to": "end",
-     "t0": 0.413,
-     "t1": 0.713,
-     "count": 10,
-     "life": 0.4,
-     "speed": 2.0,
-     "spread": 160,
-     "size": [
-      0.1,
-      0.03
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "target",
-     "aim": "out",
-     "gravity": 2.0,
-     "picture": "shard",
-     "frames": 1,
-     "trail": false,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       184,
-       190,
-       214
-      ],
-      [
-       64,
-       66,
-       75
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
-    },
-    {
-     "kind": "mesh",
-     "shape": "glow",
-     "from": "start",
-     "to": "start",
-     "t0": 0.0,
-     "t1": 0.393,
-     "r": 0.45,
-     "ref": "user",
-     "grow": [
-      1.6,
-      0.4
-     ],
-     "alpha": [
-      0.0,
-      0.9
-     ],
-     "white": 0.4,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "plane": "screen",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "ring",
-     "from": "end",
-     "to": "end",
-     "t0": 0.413,
-     "t1": 0.713,
-     "r": 0.64,
-     "ref": "target",
-     "grow": [
-      0.2,
-      2.0
-     ],
-     "alpha": [
-      0.9,
-      0
-     ],
-     "plane": "ground",
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.015
-    },
-    {
-     "kind": "mesh",
-     "shape": "glow",
-     "from": "end",
-     "to": "end",
-     "t0": 0.403,
-     "t1": 0.513,
-     "r": 0.9,
-     "ref": "target",
-     "grow": [
-      0.6,
-      1.4
-     ],
-     "alpha": [
-      0.7,
-      0
-     ],
-     "white": 0.9,
-     "pulse": true,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "plane": "screen",
-     "min_screen": 0.06
-    }
-   ],
-   "view": "both",
-   "push": 0.25,
-   "step": 5,
-   "marks": "scorch_big",
-   "answer": "heavy",
-   "signature": "2685c56b5644"
-  },
-  "MOVE_DOUBLE_EDGE": {
-   "recipe": "strike",
-   "type": "NORMAL",
-   "size": "large",
-   "start": "user.front",
-   "end": "target.center",
-   "motion": "plain",
-   "body": "own",
-   "fast": false,
-   "hit": 39,
-   "length": 96,
-   "dir": 1,
-   "multi": false,
-   "two_turn": false,
-   "sound": [],
-   "why": "touches the target",
-   "parts": [
-    {
-     "kind": "mesh",
-     "shape": "ring",
-     "from": "end",
-     "to": "end",
-     "t0": 0.521,
-     "t1": 0.604,
-     "r": 0.55,
-     "ref": "target",
-     "grow": [
-      0.2,
-      1.4
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "plane": "screen",
-     "blend": "add",
-     "min_screen": 0.015
-    },
-    {
-     "kind": "mesh",
-     "shape": "glow",
-     "from": "end",
-     "to": "end",
-     "t0": 0.406,
-     "t1": 0.586,
-     "r": 0.308,
-     "ref": "target",
-     "grow": [
-      1,
-      1
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "white": 0.2,
-     "plane": "screen",
-     "count": 3,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "streak",
-     "from": "start",
-     "to": "end",
-     "t0": 0.05,
-     "t1": 0.406,
-     "r": 0.11,
-     "ref": "target",
-     "grow": [
-      1,
-      1
-     ],
-     "alpha": [
-      0.8,
-      0
-     ],
-     "white": 0.2,
-     "plane": "screen",
-     "count": 2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.025
     },
     {
      "kind": "mesh",
@@ -15501,14 +15360,14 @@
        255
       ],
       [
-       200,
-       196,
-       176
+       184,
+       190,
+       214
       ],
       [
-       70,
-       69,
-       62
+       64,
+       66,
+       75
       ]
      ],
      "dense_kind": "sparks",
@@ -15594,7 +15453,282 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "ba485be8faad"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "31e2145c0990"
+  },
+  "MOVE_DOUBLE_EDGE": {
+   "recipe": "strike",
+   "type": "NORMAL",
+   "size": "large",
+   "start": "user.front",
+   "end": "target.center",
+   "motion": "plain",
+   "body": "own",
+   "fast": false,
+   "hit": 38,
+   "length": 96,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "sound": [],
+   "why": "touches the target",
+   "parts": [
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.513,
+     "t1": 0.596,
+     "r": 0.55,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "end",
+     "to": "end",
+     "t0": 0.396,
+     "t1": 0.576,
+     "r": 0.308,
+     "ref": "target",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "plane": "screen",
+     "count": 3,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "streak",
+     "from": "start",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.396,
+     "r": 0.11,
+     "ref": "target",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      0.8,
+      0
+     ],
+     "white": 0.2,
+     "plane": "screen",
+     "count": 2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.025
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "end",
+     "to": "end",
+     "t0": 0.376,
+     "t1": 0.556,
+     "r": 0.28,
+     "ref": "target",
+     "grow": [
+      0.4,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.5,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "plane": "screen",
+     "min_screen": 0.015
+    },
+    {
+     "kind": "mesh",
+     "shape": "streak",
+     "from": "start",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.396,
+     "r": 0.05,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      0.8,
+      0.2
+     ],
+     "tail": 0.5,
+     "white": 0.3,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "plane": "screen",
+     "min_screen": 0.025
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.396,
+     "t1": 0.696,
+     "count": 10,
+     "life": 0.4,
+     "speed": 2.0,
+     "spread": 160,
+     "size": [
+      0.1,
+      0.03
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 2.0,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 0.376,
+     "r": 0.45,
+     "ref": "user",
+     "grow": [
+      1.6,
+      0.4
+     ],
+     "alpha": [
+      0.0,
+      0.9
+     ],
+     "white": 0.4,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "plane": "screen",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.396,
+     "t1": 0.696,
+     "r": 0.64,
+     "ref": "target",
+     "grow": [
+      0.2,
+      2.0
+     ],
+     "alpha": [
+      0.9,
+      0
+     ],
+     "plane": "ground",
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.015
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "end",
+     "to": "end",
+     "t0": 0.386,
+     "t1": 0.496,
+     "r": 0.9,
+     "ref": "target",
+     "grow": [
+      0.6,
+      1.4
+     ],
+     "alpha": [
+      0.7,
+      0
+     ],
+     "white": 0.9,
+     "pulse": true,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "plane": "screen",
+     "min_screen": 0.06
+    }
+   ],
+   "view": "both",
+   "push": 0.25,
+   "step": 5,
+   "marks": "scorch_big",
+   "answer": "heavy",
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "eeedff8bdfb8"
   },
   "MOVE_DOUBLE_KICK": {
    "recipe": "kick",
@@ -15742,6 +15876,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "688ff1b78538"
   },
   "MOVE_DOUBLE_SLAP": {
@@ -15891,6 +16027,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "91b6e423c2b1"
   },
   "MOVE_DOUBLE_TEAM": {
@@ -16041,6 +16179,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "e624bba4e0c8"
   },
   "MOVE_DRAGON_BREATH": {
@@ -16216,6 +16356,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "919bf630ec00"
   },
   "MOVE_DRAGON_CLAW": {
@@ -16419,6 +16561,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "315db43d35f7"
   },
   "MOVE_DRAGON_DANCE": {
@@ -16573,6 +16717,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "8c322bae94c1"
   },
   "MOVE_DRAGON_RAGE": {
@@ -16724,6 +16870,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "fa8b9880175d"
   },
   "MOVE_DREAM_EATER": {
@@ -16735,7 +16883,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 52,
+   "hit": 51,
    "length": 119,
    "dir": 1,
    "multi": false,
@@ -16774,7 +16922,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.511,
+     "t0": 0.505,
      "t1": 0.97,
      "count": 9,
      "life": 0.6,
@@ -16825,8 +16973,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.437,
-     "t1": 0.837,
+     "t0": 0.429,
+     "t1": 0.829,
      "r": 0.54,
      "ref": "target",
      "grow": [
@@ -16852,8 +17000,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.437,
-     "t1": 0.837,
+     "t0": 0.429,
+     "t1": 0.829,
      "r": 0.72,
      "ref": "target",
      "grow": [
@@ -16877,8 +17025,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.417,
-     "t1": 0.597,
+     "t0": 0.409,
+     "t1": 0.589,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -16902,7 +17050,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.437,
+     "t1": 0.429,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -16925,8 +17073,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.437,
-     "t1": 0.737,
+     "t0": 0.429,
+     "t1": 0.729,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -16977,7 +17125,9 @@
    "step": 4,
    "marks": "one_grass",
    "answer": "large",
-   "signature": "524acfd35545"
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "signature": "0f84a65d0dd5"
   },
   "MOVE_DRILL_PECK": {
    "recipe": "strike",
@@ -17154,6 +17304,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "c15da636e9bf"
   },
   "MOVE_DYNAMIC_PUNCH": {
@@ -17165,7 +17317,7 @@
    "motion": "punch",
    "body": "lunge",
    "fast": false,
-   "hit": 32,
+   "hit": 31,
    "length": 83,
    "dir": 1,
    "multi": false,
@@ -17179,7 +17331,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.06,
-     "t1": 0.386,
+     "t1": 0.373,
      "r": 0.36,
      "ref": "user",
      "grow": [
@@ -17202,8 +17354,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.363,
-     "t1": 0.459,
+     "t0": 0.351,
+     "t1": 0.447,
      "r": 0.45,
      "ref": "target",
      "grow": [
@@ -17225,8 +17377,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.37,
-     "t1": 0.895,
+     "t0": 0.358,
+     "t1": 0.883,
      "count": 12,
      "life": 0.35,
      "speed": 0.98,
@@ -17276,8 +17428,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.386,
-     "t1": 0.606,
+     "t0": 0.373,
+     "t1": 0.593,
      "r": 0.612,
      "ref": "target",
      "grow": [
@@ -17300,8 +17452,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.386,
-     "t1": 0.546,
+     "t0": 0.373,
+     "t1": 0.533,
      "r": 0.72,
      "ref": "target",
      "grow": [
@@ -17325,8 +17477,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.546,
+     "t0": 0.353,
+     "t1": 0.533,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -17350,7 +17502,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.386,
+     "t1": 0.373,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -17373,8 +17525,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.386,
-     "t1": 0.686,
+     "t0": 0.373,
+     "t1": 0.673,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -17425,7 +17577,9 @@
    "step": 4,
    "marks": "one_grass",
    "answer": "large",
-   "signature": "b650094426a9"
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "signature": "dcb768d0ad51"
   },
   "MOVE_EARTHQUAKE": {
    "recipe": "wave",
@@ -17436,8 +17590,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 50,
-   "length": 111,
+   "hit": 48,
+   "length": 108,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -17449,8 +17603,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.42,
-     "t1": 0.547,
+     "t0": 0.414,
+     "t1": 0.544,
      "r": 0.54,
      "ref": "target",
      "grow": [
@@ -17473,8 +17627,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.45,
-     "t1": 0.65,
+     "t0": 0.444,
+     "t1": 0.644,
      "count": 14,
      "life": 0.55,
      "speed": 0.99,
@@ -17524,8 +17678,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.45,
-     "t1": 0.75,
+     "t0": 0.444,
+     "t1": 0.744,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -17549,8 +17703,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.43,
-     "t1": 0.61,
+     "t0": 0.424,
+     "t1": 0.604,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -17574,7 +17728,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.45,
+     "t1": 0.444,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -17597,8 +17751,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.45,
-     "t1": 0.75,
+     "t0": 0.444,
+     "t1": 0.744,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -17649,7 +17803,9 @@
    "step": 4,
    "marks": "one_grass",
    "answer": "large",
-   "signature": "516101e2913c"
+   "windup": 0.16,
+   "aftermath": 0.24,
+   "signature": "a342aec86986"
   },
   "MOVE_EGG_BOMB": {
    "recipe": "projectile",
@@ -17660,7 +17816,7 @@
    "motion": "plain",
    "body": "step",
    "fast": false,
-   "hit": 52,
+   "hit": 51,
    "length": 105,
    "dir": 1,
    "multi": false,
@@ -17674,7 +17830,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.495,
+     "t1": 0.486,
      "r": 0.288,
      "ref": "user",
      "grow": [
@@ -17696,7 +17852,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.465,
+     "t0": 0.456,
      "t1": 0.97,
      "count": 12,
      "life": 0.35,
@@ -17747,8 +17903,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.495,
-     "t1": 0.675,
+     "t0": 0.486,
+     "t1": 0.666,
      "r": 0.252,
      "ref": "target",
      "grow": [
@@ -17773,7 +17929,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.495,
+     "t1": 0.486,
      "r": 0.09,
      "ref": "target",
      "grow": [
@@ -17797,8 +17953,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.475,
-     "t1": 0.655,
+     "t0": 0.466,
+     "t1": 0.646,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -17822,7 +17978,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.495,
+     "t1": 0.486,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -17845,8 +18001,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.495,
-     "t1": 0.795,
+     "t0": 0.486,
+     "t1": 0.786,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -17897,7 +18053,9 @@
    "step": 4,
    "marks": "one_grass",
    "answer": "large",
-   "signature": "bbf4d253fa8b"
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "signature": "8217918f60cf"
   },
   "MOVE_EMBER": {
    "recipe": "stream",
@@ -18096,6 +18254,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "34cc2ca3888f"
   },
   "MOVE_ENCORE": {
@@ -18248,6 +18408,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "2b4d02396000"
   },
   "MOVE_ENDEAVOR": {
@@ -18400,6 +18562,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "286921815938"
   },
   "MOVE_ENDURE": {
@@ -18553,6 +18717,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "c496656b0eb5"
   },
   "MOVE_ERUPTION": {
@@ -18564,7 +18730,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 53,
+   "hit": 52,
    "length": 120,
    "dir": 1,
    "multi": false,
@@ -18577,7 +18743,7 @@
      "from": "over",
      "to": "end",
      "t0": 0.107,
-     "t1": 0.442,
+     "t1": 0.433,
      "count": 8,
      "life": 0.5,
      "speed": 0.6,
@@ -18626,8 +18792,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.442,
-     "t1": 0.642,
+     "t0": 0.433,
+     "t1": 0.633,
      "count": 12,
      "life": 0.4,
      "speed": 1.0,
@@ -18676,7 +18842,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.492,
+     "t0": 0.483,
      "t1": 0.97,
      "count": 8,
      "life": 0.7,
@@ -18727,8 +18893,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.422,
-     "t1": 0.602,
+     "t0": 0.413,
+     "t1": 0.593,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -18752,7 +18918,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.442,
+     "t1": 0.433,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -18775,8 +18941,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.442,
-     "t1": 0.742,
+     "t0": 0.433,
+     "t1": 0.733,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -18827,7 +18993,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.422,
+     "t1": 0.413,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -18850,8 +19016,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.442,
-     "t1": 0.742,
+     "t0": 0.433,
+     "t1": 0.733,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -18874,8 +19040,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.432,
-     "t1": 0.542,
+     "t0": 0.423,
+     "t1": 0.533,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -18900,7 +19066,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "45d6d97060e5"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "57108062f3f9"
   },
   "MOVE_EXPLOSION": {
    "recipe": "blast",
@@ -18911,7 +19079,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 45,
+   "hit": 44,
    "length": 114,
    "dir": 1,
    "multi": false,
@@ -18923,8 +19091,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.365,
-     "t1": 0.89,
+     "t0": 0.356,
+     "t1": 0.881,
      "count": 15,
      "life": 0.35,
      "speed": 1.19,
@@ -18974,8 +19142,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.395,
-     "t1": 0.575,
+     "t0": 0.386,
+     "t1": 0.566,
      "r": 0.308,
      "ref": "target",
      "grow": [
@@ -19000,7 +19168,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.395,
+     "t1": 0.386,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -19024,8 +19192,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.375,
-     "t1": 0.555,
+     "t0": 0.366,
+     "t1": 0.546,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -19049,7 +19217,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.395,
+     "t1": 0.386,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -19072,8 +19240,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.395,
-     "t1": 0.695,
+     "t0": 0.386,
+     "t1": 0.686,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -19124,7 +19292,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.375,
+     "t1": 0.366,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -19147,8 +19315,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.395,
-     "t1": 0.695,
+     "t0": 0.386,
+     "t1": 0.686,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -19171,8 +19339,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.385,
-     "t1": 0.495,
+     "t0": 0.376,
+     "t1": 0.486,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -19197,7 +19365,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "e03c0301a3b6"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "978172160a2b"
   },
   "MOVE_EXTRASENSORY": {
    "recipe": "burst",
@@ -19348,6 +19518,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "4503870b60e4"
   },
   "MOVE_EXTREME_SPEED": {
@@ -19497,6 +19669,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "962611be51fb"
   },
   "MOVE_FACADE": {
@@ -19671,6 +19845,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "ac18c9913029"
   },
   "MOVE_FAINT_ATTACK": {
@@ -19870,6 +20046,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "a9a43ece1646"
   },
   "MOVE_FAKE_OUT": {
@@ -20020,6 +20198,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "1db53cc967d9"
   },
   "MOVE_FAKE_TEARS": {
@@ -20220,6 +20400,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "c8fbb212a355"
   },
   "MOVE_FALSE_SWIPE": {
@@ -20346,6 +20528,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "7a982256adf6"
   },
   "MOVE_FEATHER_DANCE": {
@@ -20546,6 +20730,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "969292861392"
   },
   "MOVE_FIRE_BLAST": {
@@ -20557,8 +20743,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 48,
-   "length": 109,
+   "hit": 50,
+   "length": 118,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -20569,7 +20755,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.41,
+     "t0": 0.394,
      "t1": 0.97,
      "count": 9,
      "life": 0.6,
@@ -20619,7 +20805,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.529,
+     "t0": 0.516,
      "t1": 0.97,
      "count": 12,
      "life": 0.35,
@@ -20669,8 +20855,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.44,
-     "t1": 0.64,
+     "t0": 0.424,
+     "t1": 0.624,
      "count": 12,
      "life": 0.4,
      "speed": 1.0,
@@ -20719,7 +20905,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.49,
+     "t0": 0.474,
      "t1": 0.97,
      "count": 8,
      "life": 0.7,
@@ -20770,8 +20956,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.42,
-     "t1": 0.6,
+     "t0": 0.404,
+     "t1": 0.584,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -20795,7 +20981,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.44,
+     "t1": 0.424,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -20818,8 +21004,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.44,
-     "t1": 0.74,
+     "t0": 0.424,
+     "t1": 0.724,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -20870,7 +21056,9 @@
    "step": 4,
    "marks": "one_grass",
    "answer": "large",
-   "signature": "a87699a5e54e"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "fda37a221094"
   },
   "MOVE_FIRE_PUNCH": {
    "recipe": "punch",
@@ -21192,6 +21380,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "a32024d6f6da"
   },
   "MOVE_FIRE_SPIN": {
@@ -21417,6 +21607,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "5b72a3f8fcbf"
   },
   "MOVE_FISSURE": {
@@ -21428,7 +21620,7 @@
    "motion": "plain",
    "body": "step",
    "fast": false,
-   "hit": 45,
+   "hit": 44,
    "length": 102,
    "dir": 1,
    "multi": false,
@@ -21440,7 +21632,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.42,
+     "t0": 0.41,
      "t1": 0.97,
      "count": 15,
      "life": 0.5,
@@ -21490,8 +21682,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.441,
-     "t1": 0.641,
+     "t0": 0.431,
+     "t1": 0.631,
      "count": 14,
      "life": 0.55,
      "speed": 0.99,
@@ -21541,8 +21733,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.441,
-     "t1": 0.741,
+     "t0": 0.431,
+     "t1": 0.731,
      "r": 1.1,
      "ref": "target",
      "grow": [
@@ -21566,8 +21758,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.421,
-     "t1": 0.601,
+     "t0": 0.411,
+     "t1": 0.591,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -21591,7 +21783,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.441,
+     "t1": 0.431,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -21614,8 +21806,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.441,
-     "t1": 0.741,
+     "t0": 0.431,
+     "t1": 0.731,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -21666,7 +21858,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.421,
+     "t1": 0.411,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -21689,8 +21881,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.441,
-     "t1": 0.741,
+     "t0": 0.431,
+     "t1": 0.731,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -21713,8 +21905,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.431,
-     "t1": 0.541,
+     "t0": 0.421,
+     "t1": 0.531,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -21739,7 +21931,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "ddf3f42634a5"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "5fa499dfe216"
   },
   "MOVE_FLAIL": {
    "recipe": "strike",
@@ -21888,6 +22082,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "d784f2711c62"
   },
   "MOVE_FLAMETHROWER": {
@@ -22112,6 +22308,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "997e3c415b52"
   },
   "MOVE_FLAME_WHEEL": {
@@ -22387,6 +22585,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "20f2790dab71"
   },
   "MOVE_FLASH": {
@@ -22537,6 +22737,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "1df6352fa02e"
   },
   "MOVE_FLATTER": {
@@ -22737,6 +22939,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "eb0197aad25a"
   },
   "MOVE_FLY": {
@@ -22910,6 +23114,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "c033c86e36c0"
   },
   "MOVE_FOCUS_ENERGY": {
@@ -23063,6 +23269,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "7cfe2d29a326"
   },
   "MOVE_FOCUS_PUNCH": {
@@ -23074,7 +23282,7 @@
    "motion": "punch",
    "body": "lunge",
    "fast": false,
-   "hit": 35,
+   "hit": 34,
    "length": 92,
    "dir": 1,
    "multi": false,
@@ -23087,8 +23295,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.35,
-     "t1": 0.503,
+     "t0": 0.34,
+     "t1": 0.492,
      "r": 0.66,
      "ref": "target",
      "grow": [
@@ -23112,8 +23320,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.38,
-     "t1": 0.6,
+     "t0": 0.37,
+     "t1": 0.59,
      "r": 0.7111,
      "ref": "target",
      "grow": [
@@ -23136,8 +23344,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.38,
-     "t1": 0.54,
+     "t0": 0.37,
+     "t1": 0.53,
      "r": 0.88,
      "ref": "target",
      "grow": [
@@ -23161,8 +23369,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.36,
-     "t1": 0.54,
+     "t0": 0.35,
+     "t1": 0.53,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -23186,7 +23394,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.38,
+     "t1": 0.37,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -23209,8 +23417,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.38,
-     "t1": 0.68,
+     "t0": 0.37,
+     "t1": 0.67,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -23261,7 +23469,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.36,
+     "t1": 0.35,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -23284,8 +23492,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.38,
-     "t1": 0.68,
+     "t0": 0.37,
+     "t1": 0.67,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -23308,8 +23516,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.37,
-     "t1": 0.48,
+     "t0": 0.36,
+     "t1": 0.47,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -23334,7 +23542,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "91a4f3526b88"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "87ab2d802c53"
   },
   "MOVE_FOLLOW_ME": {
    "recipe": "aura",
@@ -23484,6 +23694,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "2950c1d0f42c"
   },
   "MOVE_FORESIGHT": {
@@ -23634,6 +23846,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "eac9be48d9ec"
   },
   "MOVE_FRENZY_PLANT": {
@@ -23645,7 +23859,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 57,
+   "hit": 56,
    "length": 151,
    "dir": 1,
    "multi": false,
@@ -23657,7 +23871,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.35,
+     "t0": 0.344,
      "t1": 0.886,
      "count": 14,
      "life": 0.5,
@@ -23708,8 +23922,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.475,
-     "t1": 0.548,
+     "t0": 0.47,
+     "t1": 0.543,
      "r": 0.55,
      "ref": "target",
      "grow": [
@@ -23735,7 +23949,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.046,
-     "t1": 0.377,
+     "t1": 0.371,
      "count": 15,
      "life": 0.6,
      "speed": 0.88,
@@ -23784,7 +23998,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.423,
+     "t0": 0.417,
      "t1": 0.886,
      "count": 10,
      "life": 0.7,
@@ -23835,8 +24049,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.359,
-     "t1": 0.524,
+     "t0": 0.353,
+     "t1": 0.517,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -23863,7 +24077,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.046,
-     "t1": 0.377,
+     "t1": 0.371,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -23889,8 +24103,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.377,
-     "t1": 0.652,
+     "t0": 0.371,
+     "t1": 0.645,
      "count": 12,
      "life": 0.4,
      "speed": 2.0,
@@ -23941,7 +24155,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.359,
+     "t1": 0.353,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -23967,8 +24181,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.377,
-     "t1": 0.652,
+     "t0": 0.371,
+     "t1": 0.645,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -23994,8 +24208,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.368,
-     "t1": 0.469,
+     "t0": 0.362,
+     "t1": 0.462,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -24023,7 +24237,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "adc5e3685b34"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "5967b515218c"
   },
   "MOVE_FRUSTRATION": {
    "recipe": "strike",
@@ -24147,6 +24363,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "9e4ab73bad00"
   },
   "MOVE_FURY_ATTACK": {
@@ -24270,6 +24488,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "55036c31e2e2"
   },
   "MOVE_FURY_CUTTER": {
@@ -24443,6 +24663,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "c79d9286ca03"
   },
   "MOVE_FURY_SWIPES": {
@@ -24596,6 +24818,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "4240491313e8"
   },
   "MOVE_FUTURE_SIGHT": {
@@ -24607,7 +24831,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 41,
+   "hit": 40,
    "length": 114,
    "dir": 1,
    "multi": false,
@@ -24620,8 +24844,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.332,
-     "t1": 0.454,
+     "t0": 0.322,
+     "t1": 0.445,
      "r": 0.66,
      "ref": "target",
      "grow": [
@@ -24645,8 +24869,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.36,
-     "t1": 0.739,
+     "t0": 0.351,
+     "t1": 0.729,
      "r": 0.66,
      "ref": "target",
      "grow": [
@@ -24672,8 +24896,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.36,
-     "t1": 0.739,
+     "t0": 0.351,
+     "t1": 0.729,
      "r": 0.88,
      "ref": "target",
      "grow": [
@@ -24697,8 +24921,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.341,
-     "t1": 0.512,
+     "t0": 0.332,
+     "t1": 0.502,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -24722,7 +24946,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.047,
-     "t1": 0.36,
+     "t1": 0.351,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -24745,8 +24969,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.36,
-     "t1": 0.644,
+     "t0": 0.351,
+     "t1": 0.635,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -24797,7 +25021,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.341,
+     "t1": 0.332,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -24820,8 +25044,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.36,
-     "t1": 0.644,
+     "t0": 0.351,
+     "t1": 0.635,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -24844,8 +25068,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.351,
-     "t1": 0.455,
+     "t0": 0.341,
+     "t1": 0.445,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -24870,7 +25094,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "1e1ec88599a7"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "c0d116aa2dc0"
   },
   "MOVE_GIGA_DRAIN": {
    "recipe": "drain",
@@ -25145,6 +25371,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "2498b7c1804f"
   },
   "MOVE_GLARE": {
@@ -25320,6 +25548,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "69cf094b4315"
   },
   "MOVE_GRASS_WHISTLE": {
@@ -25519,6 +25749,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "1025b317bc01"
   },
   "MOVE_GROWL": {
@@ -25698,6 +25930,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "d44d16afc9df"
   },
   "MOVE_GROWTH": {
@@ -25855,6 +26089,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "9849a8e6b40e"
   },
   "MOVE_GRUDGE": {
@@ -26003,6 +26239,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "7146a5c33cbe"
   },
   "MOVE_GUILLOTINE": {
@@ -26014,7 +26252,7 @@
    "motion": "plain",
    "body": "lunge",
    "fast": false,
-   "hit": 39,
+   "hit": 38,
    "length": 84,
    "dir": 1,
    "multi": false,
@@ -26027,8 +26265,8 @@
      "shape": "cone",
      "from": "end",
      "to": "end",
-     "t0": 0.434,
-     "t1": 0.577,
+     "t0": 0.422,
+     "t1": 0.565,
      "r": 0.264,
      "ref": "target",
      "grow": [
@@ -26054,8 +26292,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.595,
-     "t1": 0.69,
+     "t0": 0.587,
+     "t1": 0.682,
      "r": 0.55,
      "ref": "target",
      "grow": [
@@ -26078,8 +26316,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.464,
-     "t1": 0.644,
+     "t0": 0.452,
+     "t1": 0.632,
      "r": 0.308,
      "ref": "target",
      "grow": [
@@ -26104,7 +26342,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.464,
+     "t1": 0.452,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -26128,8 +26366,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.444,
-     "t1": 0.624,
+     "t0": 0.432,
+     "t1": 0.612,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -26153,7 +26391,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.464,
+     "t1": 0.452,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -26176,8 +26414,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.464,
-     "t1": 0.764,
+     "t0": 0.452,
+     "t1": 0.752,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -26228,7 +26466,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.444,
+     "t1": 0.432,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -26251,8 +26489,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.464,
-     "t1": 0.764,
+     "t0": 0.452,
+     "t1": 0.752,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -26275,8 +26513,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.454,
-     "t1": 0.564,
+     "t0": 0.442,
+     "t1": 0.552,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -26301,7 +26539,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "799911f71665"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "8de3c73cd55a"
   },
   "MOVE_GUST": {
    "recipe": "projectile",
@@ -26475,6 +26715,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "5efcd534d6d3"
   },
   "MOVE_HAIL": {
@@ -26649,6 +26891,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "3c6f263687a2"
   },
   "MOVE_HARDEN": {
@@ -26801,6 +27045,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "8baf56c3ac93"
   },
   "MOVE_HAZE": {
@@ -26975,6 +27221,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "28e7da1a1928"
   },
   "MOVE_HEADBUTT": {
@@ -27152,6 +27400,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "97288665f412"
   },
   "MOVE_HEAL_BELL": {
@@ -27354,6 +27604,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "0f2635041743"
   },
   "MOVE_HEAT_WAVE": {
@@ -27578,6 +27830,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "8ba8228256a6"
   },
   "MOVE_HELPING_HAND": {
@@ -27730,6 +27984,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "505945c8e4e2"
   },
   "MOVE_HIDDEN_POWER": {
@@ -27906,6 +28162,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "182af432974e"
   },
   "MOVE_HI_JUMP_KICK": {
@@ -27917,7 +28175,7 @@
    "motion": "plain",
    "body": "own",
    "fast": false,
-   "hit": 39,
+   "hit": 38,
    "length": 98,
    "dir": 1,
    "multi": false,
@@ -27931,7 +28189,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.2,
-     "t1": 0.398,
+     "t1": 0.388,
      "r": 0.44,
      "ref": "user",
      "grow": [
@@ -27954,8 +28212,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.476,
-     "t1": 0.558,
+     "t0": 0.468,
+     "t1": 0.55,
      "r": 0.55,
      "ref": "target",
      "grow": [
@@ -27978,8 +28236,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.398,
-     "t1": 0.618,
+     "t0": 0.388,
+     "t1": 0.608,
      "r": 0.7111,
      "ref": "target",
      "grow": [
@@ -28002,8 +28260,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.398,
-     "t1": 0.558,
+     "t0": 0.388,
+     "t1": 0.548,
      "r": 0.88,
      "ref": "target",
      "grow": [
@@ -28027,8 +28285,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.378,
-     "t1": 0.558,
+     "t0": 0.368,
+     "t1": 0.548,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -28052,7 +28310,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.398,
+     "t1": 0.388,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -28075,8 +28333,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.398,
-     "t1": 0.698,
+     "t0": 0.388,
+     "t1": 0.688,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -28127,7 +28385,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.378,
+     "t1": 0.368,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -28150,8 +28408,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.398,
-     "t1": 0.698,
+     "t0": 0.388,
+     "t1": 0.688,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -28174,8 +28432,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.388,
-     "t1": 0.498,
+     "t0": 0.378,
+     "t1": 0.488,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -28200,7 +28458,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "1ebaaa70f780"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "12e8e0de537a"
   },
   "MOVE_HORN_ATTACK": {
    "recipe": "strike",
@@ -28351,6 +28611,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "8228af1e0c1a"
   },
   "MOVE_HORN_DRILL": {
@@ -28362,7 +28624,7 @@
    "motion": "plain",
    "body": "lunge",
    "fast": false,
-   "hit": 39,
+   "hit": 38,
    "length": 84,
    "dir": 1,
    "multi": false,
@@ -28375,8 +28637,8 @@
      "shape": "sphere",
      "from": "end",
      "to": "end",
-     "t0": 0.434,
-     "t1": 0.601,
+     "t0": 0.422,
+     "t1": 0.589,
      "r": 0.66,
      "ref": "target",
      "grow": [
@@ -28400,8 +28662,8 @@
      "shape": "sphere",
      "from": "end",
      "to": "end",
-     "t0": 0.464,
-     "t1": 0.644,
+     "t0": 0.452,
+     "t1": 0.632,
      "r": 0.308,
      "ref": "target",
      "grow": [
@@ -28426,7 +28688,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.464,
+     "t1": 0.452,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -28450,8 +28712,8 @@
      "shape": "sphere",
      "from": "end",
      "to": "end",
-     "t0": 0.444,
-     "t1": 0.624,
+     "t0": 0.432,
+     "t1": 0.612,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -28475,7 +28737,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.464,
+     "t1": 0.452,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -28498,8 +28760,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.464,
-     "t1": 0.764,
+     "t0": 0.452,
+     "t1": 0.752,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -28550,7 +28812,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.444,
+     "t1": 0.432,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -28573,8 +28835,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.464,
-     "t1": 0.764,
+     "t0": 0.452,
+     "t1": 0.752,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -28597,8 +28859,8 @@
      "shape": "sphere",
      "from": "end",
      "to": "end",
-     "t0": 0.454,
-     "t1": 0.564,
+     "t0": 0.442,
+     "t1": 0.552,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -28623,7 +28885,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "34252b88c9e9"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "8d39ff3263b4"
   },
   "MOVE_HOWL": {
    "recipe": "sound",
@@ -28798,6 +29062,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "3d112d696665"
   },
   "MOVE_HYDRO_CANNON": {
@@ -28809,7 +29075,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 57,
+   "hit": 56,
    "length": 138,
    "dir": 1,
    "multi": false,
@@ -28847,7 +29113,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.206,
-     "t1": 0.413,
+     "t1": 0.406,
      "r": 0.198,
      "ref": "user",
      "grow": [
@@ -28874,8 +29140,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.504,
-     "t1": 0.584,
+     "t0": 0.498,
+     "t1": 0.578,
      "r": 0.55,
      "ref": "target",
      "grow": [
@@ -28900,8 +29166,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.613,
+     "t0": 0.406,
+     "t1": 0.606,
      "count": 16,
      "life": 0.45,
      "speed": 1.4,
@@ -28951,8 +29217,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.463,
-     "t1": 0.863,
+     "t0": 0.456,
+     "t1": 0.856,
      "r": 0.77,
      "ref": "target",
      "grow": [
@@ -28975,8 +29241,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.393,
-     "t1": 0.573,
+     "t0": 0.386,
+     "t1": 0.566,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -29000,7 +29266,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.413,
+     "t1": 0.406,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -29023,8 +29289,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.713,
+     "t0": 0.406,
+     "t1": 0.706,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -29075,7 +29341,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.393,
+     "t1": 0.386,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -29098,8 +29364,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.713,
+     "t0": 0.406,
+     "t1": 0.706,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -29122,8 +29388,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.403,
-     "t1": 0.513,
+     "t0": 0.396,
+     "t1": 0.506,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -29148,7 +29414,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "36e048f5b623"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "f825f730257c"
   },
   "MOVE_HYDRO_PUMP": {
    "recipe": "stream",
@@ -29159,7 +29427,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 48,
+   "hit": 47,
    "length": 109,
    "dir": 1,
    "multi": false,
@@ -29173,7 +29441,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.175,
-     "t1": 0.44,
+     "t1": 0.431,
      "r": 0.36,
      "ref": "user",
      "grow": [
@@ -29198,8 +29466,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.44,
-     "t1": 0.64,
+     "t0": 0.431,
+     "t1": 0.631,
      "count": 16,
      "life": 0.45,
      "speed": 1.4,
@@ -29249,8 +29517,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.49,
-     "t1": 0.89,
+     "t0": 0.481,
+     "t1": 0.881,
      "r": 0.63,
      "ref": "target",
      "grow": [
@@ -29273,8 +29541,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.42,
-     "t1": 0.6,
+     "t0": 0.411,
+     "t1": 0.591,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -29298,7 +29566,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.44,
+     "t1": 0.431,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -29321,8 +29589,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.44,
-     "t1": 0.74,
+     "t0": 0.431,
+     "t1": 0.731,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -29373,7 +29641,9 @@
    "step": 4,
    "marks": "one_grass",
    "answer": "large",
-   "signature": "e77ed97b7d8f"
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "signature": "38b5284bf891"
   },
   "MOVE_HYPER_BEAM": {
    "recipe": "beam",
@@ -29384,7 +29654,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 57,
+   "hit": 56,
    "length": 138,
    "dir": 1,
    "multi": false,
@@ -29398,7 +29668,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.202,
-     "t1": 0.413,
+     "t1": 0.406,
      "r": 0.198,
      "ref": "user",
      "grow": [
@@ -29425,8 +29695,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.593,
+     "t0": 0.406,
+     "t1": 0.586,
      "r": 0.308,
      "ref": "target",
      "grow": [
@@ -29451,7 +29721,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.413,
+     "t1": 0.406,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -29475,8 +29745,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.393,
-     "t1": 0.573,
+     "t0": 0.386,
+     "t1": 0.566,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -29500,7 +29770,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.413,
+     "t1": 0.406,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -29523,8 +29793,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.713,
+     "t0": 0.406,
+     "t1": 0.706,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -29575,7 +29845,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.393,
+     "t1": 0.386,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -29598,8 +29868,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.713,
+     "t0": 0.406,
+     "t1": 0.706,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -29622,8 +29892,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.403,
-     "t1": 0.513,
+     "t0": 0.396,
+     "t1": 0.506,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -29648,7 +29918,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "bd8526fc4746"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "ec222996843f"
   },
   "MOVE_HYPER_FANG": {
    "recipe": "bite",
@@ -29798,6 +30070,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "f6d800adc86f"
   },
   "MOVE_HYPER_VOICE": {
@@ -29949,6 +30223,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "b3967c8ca829"
   },
   "MOVE_HYPNOSIS": {
@@ -30103,6 +30379,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "4860b20903d5"
   },
   "MOVE_ICE_BALL": {
@@ -30277,6 +30555,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "4a5b2dbbe817"
   },
   "MOVE_ICE_BEAM": {
@@ -30503,6 +30783,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "2bf967a16296"
   },
   "MOVE_ICE_PUNCH": {
@@ -30749,6 +31031,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "f061292b67e0"
   },
   "MOVE_ICICLE_SPEAR": {
@@ -30925,6 +31209,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "75a1543330da"
   },
   "MOVE_ICY_WIND": {
@@ -31174,6 +31460,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "5d9fb665a5b8"
   },
   "MOVE_IMPRISON": {
@@ -31326,6 +31614,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "c17031a92327"
   },
   "MOVE_INGRAIN": {
@@ -31528,6 +31818,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "6137185430ef"
   },
   "MOVE_IRON_DEFENSE": {
@@ -31702,6 +31994,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "60242294b956"
   },
   "MOVE_IRON_TAIL": {
@@ -31713,7 +32007,7 @@
    "motion": "plain",
    "body": "own",
    "fast": false,
-   "hit": 36,
+   "hit": 35,
    "length": 87,
    "dir": 1,
    "multi": false,
@@ -31726,8 +32020,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.56,
-     "t1": 0.652,
+     "t0": 0.552,
+     "t1": 0.644,
      "r": 0.45,
      "ref": "target",
      "grow": [
@@ -31749,8 +32043,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.414,
-     "t1": 0.614,
+     "t0": 0.402,
+     "t1": 0.602,
      "count": 8,
      "life": 0.18,
      "speed": 1.28,
@@ -31800,8 +32094,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.414,
-     "t1": 0.514,
+     "t0": 0.402,
+     "t1": 0.502,
      "r": 0.216,
      "ref": "target",
      "grow": [
@@ -31824,8 +32118,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.394,
-     "t1": 0.574,
+     "t0": 0.382,
+     "t1": 0.562,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -31849,7 +32143,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.414,
+     "t1": 0.402,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -31872,8 +32166,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.414,
-     "t1": 0.714,
+     "t0": 0.402,
+     "t1": 0.702,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -31924,7 +32218,9 @@
    "step": 4,
    "marks": "one_grass",
    "answer": "large",
-   "signature": "52d104b23c47"
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "signature": "7f514b185b31"
   },
   "MOVE_JUMP_KICK": {
    "recipe": "kick",
@@ -31935,7 +32231,7 @@
    "motion": "plain",
    "body": "own",
    "fast": false,
-   "hit": 36,
+   "hit": 35,
    "length": 89,
    "dir": 1,
    "multi": false,
@@ -31949,7 +32245,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.3,
-     "t1": 0.404,
+     "t1": 0.4,
      "r": 0.36,
      "ref": "user",
      "grow": [
@@ -31972,8 +32268,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.553,
-     "t1": 0.643,
+     "t0": 0.545,
+     "t1": 0.635,
      "r": 0.45,
      "ref": "target",
      "grow": [
@@ -31996,8 +32292,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.404,
-     "t1": 0.624,
+     "t0": 0.393,
+     "t1": 0.613,
      "r": 0.612,
      "ref": "target",
      "grow": [
@@ -32020,8 +32316,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.404,
-     "t1": 0.564,
+     "t0": 0.393,
+     "t1": 0.553,
      "r": 0.72,
      "ref": "target",
      "grow": [
@@ -32045,8 +32341,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.384,
-     "t1": 0.564,
+     "t0": 0.373,
+     "t1": 0.553,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -32070,7 +32366,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.404,
+     "t1": 0.393,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -32093,8 +32389,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.404,
-     "t1": 0.704,
+     "t0": 0.393,
+     "t1": 0.693,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -32145,7 +32441,9 @@
    "step": 4,
    "marks": "one_grass",
    "answer": "large",
-   "signature": "cd21a372f5a9"
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "signature": "3d7b0bf82814"
   },
   "MOVE_KARATE_CHOP": {
    "recipe": "kick",
@@ -32317,6 +32615,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "5ca3338424ee"
   },
   "MOVE_KINESIS": {
@@ -32447,6 +32747,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "0c1a92b07526"
   },
   "MOVE_KNOCK_OFF": {
@@ -32646,6 +32948,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "80f6de97e5d8"
   },
   "MOVE_LEAF_BLADE": {
@@ -32870,6 +33174,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "e387a10a28c5"
   },
   "MOVE_LEECH_LIFE": {
@@ -33170,6 +33476,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "adb8944af49f"
   },
   "MOVE_LEECH_SEED": {
@@ -33369,6 +33677,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "3e1a2a9fdfba"
   },
   "MOVE_LEER": {
@@ -33519,6 +33829,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "50f0deec28a3"
   },
   "MOVE_LICK": {
@@ -33667,6 +33979,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "94b2525da122"
   },
   "MOVE_LIGHT_SCREEN": {
@@ -33819,6 +34133,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "53d3ebd4c3a8"
   },
   "MOVE_LOCK_ON": {
@@ -33976,6 +34292,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "73f20ccc7a99"
   },
   "MOVE_LOVELY_KISS": {
@@ -34126,6 +34444,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "dc3b2c022951"
   },
   "MOVE_LOW_KICK": {
@@ -34274,6 +34594,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "0599308c8afd"
   },
   "MOVE_LUSTER_PURGE": {
@@ -34285,7 +34607,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 41,
+   "hit": 40,
    "length": 96,
    "dir": 1,
    "multi": false,
@@ -34298,8 +34620,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.397,
-     "t1": 0.564,
+     "t0": 0.387,
+     "t1": 0.553,
      "r": 0.66,
      "ref": "target",
      "grow": [
@@ -34322,8 +34644,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.495,
-     "t1": 0.579,
+     "t0": 0.487,
+     "t1": 0.57,
      "r": 0.55,
      "ref": "target",
      "grow": [
@@ -34349,8 +34671,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.427,
-     "t1": 0.827,
+     "t0": 0.417,
+     "t1": 0.817,
      "r": 0.66,
      "ref": "target",
      "grow": [
@@ -34376,8 +34698,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.427,
-     "t1": 0.827,
+     "t0": 0.417,
+     "t1": 0.817,
      "r": 0.88,
      "ref": "target",
      "grow": [
@@ -34401,8 +34723,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.407,
-     "t1": 0.587,
+     "t0": 0.397,
+     "t1": 0.577,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -34426,7 +34748,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.427,
+     "t1": 0.417,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -34449,8 +34771,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.427,
-     "t1": 0.727,
+     "t0": 0.417,
+     "t1": 0.717,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -34501,7 +34823,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.407,
+     "t1": 0.397,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -34524,8 +34846,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.427,
-     "t1": 0.727,
+     "t0": 0.417,
+     "t1": 0.717,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -34548,8 +34870,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.417,
-     "t1": 0.527,
+     "t0": 0.407,
+     "t1": 0.517,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -34574,7 +34896,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "1a3dc94c4c8c"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "46231516f9ea"
   },
   "MOVE_MACH_PUNCH": {
    "recipe": "punch",
@@ -34723,6 +35047,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "55a126c3629a"
   },
   "MOVE_MAGICAL_LEAF": {
@@ -34949,6 +35275,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "8b9622facc77"
   },
   "MOVE_MAGIC_COAT": {
@@ -35103,6 +35431,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "aa940a964796"
   },
   "MOVE_MAGNITUDE": {
@@ -35278,6 +35608,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "9965f49112b0"
   },
   "MOVE_MEAN_LOOK": {
@@ -35428,6 +35760,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "6d15222ad702"
   },
   "MOVE_MEDITATE": {
@@ -35580,6 +35914,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "edf0836ab070"
   },
   "MOVE_MEGAHORN": {
@@ -35591,7 +35927,7 @@
    "motion": "plain",
    "body": "own",
    "fast": false,
-   "hit": 39,
+   "hit": 38,
    "length": 96,
    "dir": 1,
    "multi": false,
@@ -35604,8 +35940,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.376,
-     "t1": 0.522,
+     "t0": 0.366,
+     "t1": 0.512,
      "r": 0.66,
      "ref": "target",
      "grow": [
@@ -35629,7 +35965,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "count": 24,
      "life": 0.25,
      "speed": 0.99,
@@ -35678,8 +36014,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.606,
+     "t0": 0.396,
+     "t1": 0.596,
      "count": 8,
      "life": 0.2,
      "speed": 1.26,
@@ -35729,8 +36065,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.386,
-     "t1": 0.566,
+     "t0": 0.376,
+     "t1": 0.556,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -35754,7 +36090,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -35777,8 +36113,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.706,
+     "t0": 0.396,
+     "t1": 0.696,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -35829,7 +36165,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.386,
+     "t1": 0.376,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -35852,8 +36188,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.706,
+     "t0": 0.396,
+     "t1": 0.696,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -35876,8 +36212,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.396,
-     "t1": 0.506,
+     "t0": 0.386,
+     "t1": 0.496,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -35902,7 +36238,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "c48654a17a98"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "819db5b71eb8"
   },
   "MOVE_MEGA_DRAIN": {
    "recipe": "drain",
@@ -36128,6 +36466,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "12c503fad95f"
   },
   "MOVE_MEGA_KICK": {
@@ -36139,7 +36479,7 @@
    "motion": "plain",
    "body": "lunge",
    "fast": false,
-   "hit": 39,
+   "hit": 38,
    "length": 96,
    "dir": 1,
    "multi": false,
@@ -36153,7 +36493,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.059,
-     "t1": 0.406,
+     "t1": 0.396,
      "r": 0.44,
      "ref": "user",
      "grow": [
@@ -36176,8 +36516,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.548,
-     "t1": 0.631,
+     "t0": 0.541,
+     "t1": 0.624,
      "r": 0.55,
      "ref": "target",
      "grow": [
@@ -36200,8 +36540,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.586,
+     "t0": 0.396,
+     "t1": 0.576,
      "r": 0.308,
      "ref": "target",
      "grow": [
@@ -36226,7 +36566,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -36250,8 +36590,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.386,
-     "t1": 0.566,
+     "t0": 0.376,
+     "t1": 0.556,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -36275,7 +36615,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -36298,8 +36638,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.706,
+     "t0": 0.396,
+     "t1": 0.696,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -36350,7 +36690,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.386,
+     "t1": 0.376,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -36373,8 +36713,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.706,
+     "t0": 0.396,
+     "t1": 0.696,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -36397,8 +36737,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.396,
-     "t1": 0.506,
+     "t0": 0.386,
+     "t1": 0.496,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -36423,7 +36763,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "9b7a02996dee"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "dbfb7f627273"
   },
   "MOVE_MEGA_PUNCH": {
    "recipe": "punch",
@@ -36595,6 +36937,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "674dc0c48fae"
   },
   "MOVE_MEMENTO": {
@@ -36770,6 +37114,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "c4f6ccde294f"
   },
   "MOVE_METAL_CLAW": {
@@ -36970,6 +37316,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "6a6a8200ba2b"
   },
   "MOVE_METAL_SOUND": {
@@ -37169,6 +37517,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "36b329b8ed6d"
   },
   "MOVE_METEOR_MASH": {
@@ -37418,6 +37768,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "b1d88004c965"
   },
   "MOVE_METRONOME": {
@@ -37593,6 +37945,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "40e6c8cf9f58"
   },
   "MOVE_MILK_DRINK": {
@@ -37776,6 +38130,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "a5fb943fa684"
   },
   "MOVE_MIMIC": {
@@ -37925,6 +38281,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "380365a31a27"
   },
   "MOVE_MIND_READER": {
@@ -38078,6 +38436,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "2ceb5748051c"
   },
   "MOVE_MINIMIZE": {
@@ -38228,6 +38588,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "810123a1005e"
   },
   "MOVE_MIRROR_COAT": {
@@ -38380,6 +38742,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "891c5d8a0116"
   },
   "MOVE_MIRROR_MOVE": {
@@ -38555,6 +38919,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "7342f3638f6c"
   },
   "MOVE_MIST": {
@@ -38754,6 +39120,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "e56d54ee87da"
   },
   "MOVE_MIST_BALL": {
@@ -38765,7 +39133,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 55,
+   "hit": 54,
    "length": 102,
    "dir": 1,
    "multi": false,
@@ -38777,7 +39145,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.509,
+     "t0": 0.499,
      "t1": 0.97,
      "count": 7,
      "life": 0.8,
@@ -38828,8 +39196,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.539,
-     "t1": 0.939,
+     "t0": 0.529,
+     "t1": 0.929,
      "r": 0.66,
      "ref": "target",
      "grow": [
@@ -38855,8 +39223,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.539,
-     "t1": 0.939,
+     "t0": 0.529,
+     "t1": 0.929,
      "r": 0.88,
      "ref": "target",
      "grow": [
@@ -38880,8 +39248,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.519,
-     "t1": 0.699,
+     "t0": 0.509,
+     "t1": 0.689,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -38905,7 +39273,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.539,
+     "t1": 0.529,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -38928,8 +39296,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.539,
-     "t1": 0.839,
+     "t0": 0.529,
+     "t1": 0.829,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -38980,7 +39348,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.519,
+     "t1": 0.509,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -39003,8 +39371,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.539,
-     "t1": 0.839,
+     "t0": 0.529,
+     "t1": 0.829,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -39027,8 +39395,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.529,
-     "t1": 0.639,
+     "t0": 0.519,
+     "t1": 0.629,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -39053,7 +39421,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "45204c35e9a2"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "812853ab956d"
   },
   "MOVE_MOONLIGHT": {
    "recipe": "heal",
@@ -39227,6 +39597,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "b9d5b043a715"
   },
   "MOVE_MORNING_SUN": {
@@ -39402,6 +39774,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "3d88a13ebab9"
   },
   "MOVE_MUDDY_WATER": {
@@ -39575,6 +39949,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "c05b1c562863"
   },
   "MOVE_MUD_SHOT": {
@@ -39776,6 +40152,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "643781e5b41c"
   },
   "MOVE_MUD_SLAP": {
@@ -39976,6 +40354,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "97fd1113c537"
   },
   "MOVE_MUD_SPORT": {
@@ -40176,6 +40556,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "6b106908f6fd"
   },
   "MOVE_NATURE_POWER": {
@@ -40326,6 +40708,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "f68cd437d5a1"
   },
   "MOVE_NEEDLE_ARM": {
@@ -40527,6 +40911,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "2bd0ccb79b32"
   },
   "MOVE_NIGHTMARE": {
@@ -40675,6 +41061,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "560bab7bb65b"
   },
   "MOVE_NIGHT_SHADE": {
@@ -40823,6 +41211,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "4d38d30ae4c8"
   },
   "MOVE_OCTAZOOKA": {
@@ -41046,6 +41436,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "136c5c32af20"
   },
   "MOVE_ODOR_SLEUTH": {
@@ -41196,6 +41588,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "fcbda0c5ff3c"
   },
   "MOVE_OUTRAGE": {
@@ -41207,7 +41601,7 @@
    "motion": "plain",
    "body": "own",
    "fast": false,
-   "hit": 39,
+   "hit": 38,
    "length": 96,
    "dir": 1,
    "multi": false,
@@ -41220,7 +41614,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "count": 11,
      "life": 0.3,
      "speed": 0.46,
@@ -41271,7 +41665,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "r": 0.22,
      "ref": "target",
      "grow": [
@@ -41297,8 +41691,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.626,
+     "t0": 0.396,
+     "t1": 0.616,
      "r": 1.1,
      "ref": "target",
      "grow": [
@@ -41322,8 +41716,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.386,
-     "t1": 0.566,
+     "t0": 0.376,
+     "t1": 0.556,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -41347,7 +41741,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -41370,8 +41764,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.706,
+     "t0": 0.396,
+     "t1": 0.696,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -41422,7 +41816,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.386,
+     "t1": 0.376,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -41445,8 +41839,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.706,
+     "t0": 0.396,
+     "t1": 0.696,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -41469,8 +41863,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.396,
-     "t1": 0.506,
+     "t0": 0.386,
+     "t1": 0.496,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -41495,7 +41889,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "926f0ee55ac0"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "b14cf8b56a56"
   },
   "MOVE_OVERHEAT": {
    "recipe": "stream",
@@ -41506,7 +41902,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 51,
+   "hit": 50,
    "length": 118,
    "dir": 1,
    "multi": false,
@@ -41519,7 +41915,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.063,
-     "t1": 0.432,
+     "t1": 0.424,
      "count": 11,
      "life": 0.3,
      "speed": 0.4,
@@ -41569,8 +41965,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.455,
-     "t1": 0.535,
+     "t0": 0.447,
+     "t1": 0.527,
      "r": 0.55,
      "ref": "target",
      "grow": [
@@ -41595,8 +41991,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.432,
-     "t1": 0.632,
+     "t0": 0.424,
+     "t1": 0.624,
      "count": 12,
      "life": 0.4,
      "speed": 1.0,
@@ -41645,7 +42041,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.482,
+     "t0": 0.474,
      "t1": 0.97,
      "count": 8,
      "life": 0.7,
@@ -41696,8 +42092,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.412,
-     "t1": 0.592,
+     "t0": 0.404,
+     "t1": 0.584,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -41721,7 +42117,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.432,
+     "t1": 0.424,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -41744,8 +42140,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.432,
-     "t1": 0.732,
+     "t0": 0.424,
+     "t1": 0.724,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -41796,7 +42192,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.412,
+     "t1": 0.404,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -41819,8 +42215,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.432,
-     "t1": 0.732,
+     "t0": 0.424,
+     "t1": 0.724,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -41843,8 +42239,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.422,
-     "t1": 0.532,
+     "t0": 0.414,
+     "t1": 0.524,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -41869,7 +42265,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "28482e333eb1"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "b3a61130c496"
   },
   "MOVE_PAIN_SPLIT": {
    "recipe": "cloud",
@@ -42021,6 +42419,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "aa64e3595149"
   },
   "MOVE_PAY_DAY": {
@@ -42170,6 +42570,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "7040882803b5"
   },
   "MOVE_PECK": {
@@ -42344,6 +42746,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "737f2d3c5155"
   },
   "MOVE_PERISH_SONG": {
@@ -42519,6 +42923,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "a57fe78f9098"
   },
   "MOVE_PETAL_DANCE": {
@@ -42530,7 +42936,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 39,
+   "hit": 38,
    "length": 96,
    "dir": 1,
    "multi": false,
@@ -42542,7 +42948,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.376,
+     "t0": 0.366,
      "t1": 0.97,
      "count": 11,
      "life": 0.5,
@@ -42593,8 +42999,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.54,
-     "t1": 0.624,
+     "t0": 0.533,
+     "t1": 0.616,
      "r": 0.55,
      "ref": "target",
      "grow": [
@@ -42617,7 +43023,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "count": 12,
      "life": 0.6,
      "speed": 0.88,
@@ -42666,7 +43072,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.456,
+     "t0": 0.446,
      "t1": 0.97,
      "count": 8,
      "life": 0.7,
@@ -42717,8 +43123,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.386,
-     "t1": 0.566,
+     "t0": 0.376,
+     "t1": 0.556,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -42742,7 +43148,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -42765,8 +43171,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.706,
+     "t0": 0.396,
+     "t1": 0.696,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -42817,7 +43223,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.386,
+     "t1": 0.376,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -42840,8 +43246,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.706,
+     "t0": 0.396,
+     "t1": 0.696,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -42864,8 +43270,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.396,
-     "t1": 0.506,
+     "t0": 0.386,
+     "t1": 0.496,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -42890,7 +43296,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "029319eaf6ed"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "40bcb3dd53e9"
   },
   "MOVE_PIN_MISSILE": {
    "recipe": "projectile",
@@ -43070,6 +43478,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "ba5b16d5211e"
   },
   "MOVE_POISON_FANG": {
@@ -43295,6 +43705,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "75eb14ec54e6"
   },
   "MOVE_POISON_GAS": {
@@ -43497,6 +43909,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "52c5c9b5f98b"
   },
   "MOVE_POISON_POWDER": {
@@ -43696,6 +44110,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "e2f5e0f695a5"
   },
   "MOVE_POISON_STING": {
@@ -43894,6 +44310,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "63929e76ab8e"
   },
   "MOVE_POISON_TAIL": {
@@ -44117,6 +44535,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "46638cea5449"
   },
   "MOVE_POUND": {
@@ -44273,6 +44693,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "2cf61b8894f4"
   },
   "MOVE_POWDER_SNOW": {
@@ -44472,6 +44894,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "3197f82c42fe"
   },
   "MOVE_PRESENT": {
@@ -44647,6 +45071,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "96038bc5046a"
   },
   "MOVE_PROTECT": {
@@ -44797,6 +45223,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "a118b5b31c5f"
   },
   "MOVE_PSYBEAM": {
@@ -44975,6 +45403,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "c031817b4711"
   },
   "MOVE_PSYCHIC": {
@@ -45126,6 +45556,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "99bb8172a49a"
   },
   "MOVE_PSYCHO_BOOST": {
@@ -45137,7 +45569,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 41,
+   "hit": 40,
    "length": 108,
    "dir": 1,
    "multi": false,
@@ -45151,7 +45583,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.082,
-     "t1": 0.38,
+     "t1": 0.37,
      "r": 0.44,
      "ref": "user",
      "grow": [
@@ -45174,8 +45606,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.38,
-     "t1": 0.78,
+     "t0": 0.37,
+     "t1": 0.77,
      "r": 0.66,
      "ref": "target",
      "grow": [
@@ -45201,8 +45633,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.38,
-     "t1": 0.78,
+     "t0": 0.37,
+     "t1": 0.77,
      "r": 0.88,
      "ref": "target",
      "grow": [
@@ -45226,8 +45658,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.36,
-     "t1": 0.54,
+     "t0": 0.35,
+     "t1": 0.53,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -45251,7 +45683,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.38,
+     "t1": 0.37,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -45274,8 +45706,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.38,
-     "t1": 0.68,
+     "t0": 0.37,
+     "t1": 0.67,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -45326,7 +45758,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.36,
+     "t1": 0.35,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -45349,8 +45781,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.38,
-     "t1": 0.68,
+     "t0": 0.37,
+     "t1": 0.67,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -45373,8 +45805,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.37,
-     "t1": 0.48,
+     "t0": 0.36,
+     "t1": 0.47,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -45399,7 +45831,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "4a7476ef50fb"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "5438b4ed1eef"
   },
   "MOVE_PSYCH_UP": {
    "recipe": "cloud",
@@ -45552,6 +45986,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "4accbd487d89"
   },
   "MOVE_PSYWAVE": {
@@ -45706,6 +46142,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "7c2e0d7f8380"
   },
   "MOVE_PURSUIT": {
@@ -45881,6 +46319,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "556cbe057bb2"
   },
   "MOVE_QUICK_ATTACK": {
@@ -46030,6 +46470,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "af0f5f0d982e"
   },
   "MOVE_RAGE": {
@@ -46157,6 +46599,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "1cb9f516ee1e"
   },
   "MOVE_RAIN_DANCE": {
@@ -46331,6 +46775,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "4cf61895f37d"
   },
   "MOVE_RAPID_SPIN": {
@@ -46504,6 +46950,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "1902ac00191f"
   },
   "MOVE_RAZOR_LEAF": {
@@ -46727,6 +47175,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "3d141d595819"
   },
   "MOVE_RAZOR_WIND": {
@@ -46878,6 +47328,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "63064e013381"
   },
   "MOVE_RECOVER": {
@@ -47030,6 +47482,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "83799559cdf0"
   },
   "MOVE_RECYCLE": {
@@ -47179,6 +47633,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "4e0fac3e62ee"
   },
   "MOVE_REFLECT": {
@@ -47334,6 +47790,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "65374e4d4687"
   },
   "MOVE_REFRESH": {
@@ -47483,6 +47941,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "730b83f9193d"
   },
   "MOVE_REST": {
@@ -47660,6 +48120,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "4d041bddafa4"
   },
   "MOVE_RETURN": {
@@ -47812,6 +48274,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "43e976d23518"
   },
   "MOVE_REVENGE": {
@@ -47990,6 +48454,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "9f8bff1dcf69"
   },
   "MOVE_REVERSAL": {
@@ -48139,6 +48605,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "ab01c0cd3b39"
   },
   "MOVE_ROAR": {
@@ -48314,6 +48782,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "8f265e6f017a"
   },
   "MOVE_ROCK_BLAST": {
@@ -48513,6 +48983,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "5a8cb51e90e2"
   },
   "MOVE_ROCK_SLIDE": {
@@ -48737,6 +49209,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "1fd0fe4f6fc5"
   },
   "MOVE_ROCK_SMASH": {
@@ -48909,6 +49383,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "6917f0ceb26c"
   },
   "MOVE_ROCK_THROW": {
@@ -49158,6 +49634,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "8b61e9a5d16e"
   },
   "MOVE_ROCK_TOMB": {
@@ -49408,6 +49886,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "ebc98c572e5e"
   },
   "MOVE_ROLE_PLAY": {
@@ -49560,6 +50040,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "0075cc5d58dc"
   },
   "MOVE_ROLLING_KICK": {
@@ -49732,6 +50214,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "13e68f041da8"
   },
   "MOVE_ROLLOUT": {
@@ -49931,6 +50415,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "5dd898e7fefc"
   },
   "MOVE_SACRED_FIRE": {
@@ -49942,7 +50428,7 @@
    "motion": "plain",
    "body": "step",
    "fast": false,
-   "hit": 55,
+   "hit": 54,
    "length": 114,
    "dir": 1,
    "multi": false,
@@ -49955,7 +50441,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.482,
+     "t1": 0.474,
      "count": 11,
      "life": 0.3,
      "speed": 0.4,
@@ -50004,8 +50490,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.482,
-     "t1": 0.682,
+     "t0": 0.474,
+     "t1": 0.674,
      "count": 12,
      "life": 0.4,
      "speed": 1.0,
@@ -50054,7 +50540,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.532,
+     "t0": 0.524,
      "t1": 0.97,
      "count": 8,
      "life": 0.7,
@@ -50105,8 +50591,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.462,
-     "t1": 0.642,
+     "t0": 0.454,
+     "t1": 0.634,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -50130,7 +50616,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.482,
+     "t1": 0.474,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -50153,8 +50639,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.482,
-     "t1": 0.782,
+     "t0": 0.474,
+     "t1": 0.774,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -50205,7 +50691,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.462,
+     "t1": 0.454,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -50228,8 +50714,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.482,
-     "t1": 0.782,
+     "t0": 0.474,
+     "t1": 0.774,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -50252,8 +50738,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.472,
-     "t1": 0.582,
+     "t0": 0.464,
+     "t1": 0.574,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -50278,7 +50764,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "e1f8ce90c881"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "b34dfc62e773"
   },
   "MOVE_SAFEGUARD": {
    "recipe": "screen",
@@ -50434,6 +50922,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "eb2888282a1a"
   },
   "MOVE_SANDSTORM": {
@@ -50659,6 +51149,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "60cc24b00c01"
   },
   "MOVE_SAND_ATTACK": {
@@ -50861,6 +51353,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "3b78561b2387"
   },
   "MOVE_SAND_TOMB": {
@@ -51061,6 +51555,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "b485299f6dad"
   },
   "MOVE_SCARY_FACE": {
@@ -51240,6 +51736,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "9be5c016cf26"
   },
   "MOVE_SCRATCH": {
@@ -51391,6 +51889,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "84e7c2aff671"
   },
   "MOVE_SCREECH": {
@@ -51543,6 +52043,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "329a04c88a1c"
   },
   "MOVE_SECRET_POWER": {
@@ -51716,6 +52218,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "e70bcb0d164c"
   },
   "MOVE_SEISMIC_TOSS": {
@@ -51865,6 +52369,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "92780025f9c8"
   },
   "MOVE_SELF_DESTRUCT": {
@@ -51876,7 +52382,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 45,
+   "hit": 44,
    "length": 127,
    "dir": 1,
    "multi": false,
@@ -51888,8 +52394,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.328,
-     "t1": 0.799,
+     "t0": 0.32,
+     "t1": 0.791,
      "count": 19,
      "life": 0.35,
      "speed": 1.19,
@@ -51939,8 +52445,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.355,
-     "t1": 0.516,
+     "t0": 0.346,
+     "t1": 0.508,
      "r": 0.308,
      "ref": "target",
      "grow": [
@@ -51967,7 +52473,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.045,
-     "t1": 0.355,
+     "t1": 0.346,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -51993,8 +52499,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.337,
-     "t1": 0.498,
+     "t0": 0.329,
+     "t1": 0.49,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -52021,7 +52527,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.045,
-     "t1": 0.355,
+     "t1": 0.346,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -52047,8 +52553,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.355,
-     "t1": 0.624,
+     "t0": 0.346,
+     "t1": 0.616,
      "count": 12,
      "life": 0.4,
      "speed": 2.0,
@@ -52099,7 +52605,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.337,
+     "t1": 0.329,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -52125,8 +52631,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.355,
-     "t1": 0.624,
+     "t0": 0.346,
+     "t1": 0.616,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -52152,8 +52658,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.346,
-     "t1": 0.444,
+     "t0": 0.338,
+     "t1": 0.436,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -52181,7 +52687,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "da8cd7c02727"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "26a27ddc29da"
   },
   "MOVE_SHADOW_BALL": {
    "recipe": "projectile",
@@ -52354,6 +52862,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "d7c2c765020b"
   },
   "MOVE_SHADOW_PUNCH": {
@@ -52526,6 +53036,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "7d0dd508ff95"
   },
   "MOVE_SHARPEN": {
@@ -52675,6 +53187,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "5f99dacc56e8"
   },
   "MOVE_SHEER_COLD": {
@@ -52686,7 +53200,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 55,
+   "hit": 54,
    "length": 102,
    "dir": 1,
    "multi": false,
@@ -52699,8 +53213,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.509,
-     "t1": 0.646,
+     "t0": 0.499,
+     "t1": 0.637,
      "r": 0.66,
      "ref": "target",
      "grow": [
@@ -52723,8 +53237,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.539,
-     "t1": 0.739,
+     "t0": 0.529,
+     "t1": 0.729,
      "count": 16,
      "life": 0.5,
      "speed": 1.56,
@@ -52774,7 +53288,7 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.589,
+     "t0": 0.579,
      "t1": 1.0,
      "r": 0.88,
      "ref": "target",
@@ -52798,8 +53312,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.519,
-     "t1": 0.699,
+     "t0": 0.509,
+     "t1": 0.689,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -52823,7 +53337,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.539,
+     "t1": 0.529,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -52846,8 +53360,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.539,
-     "t1": 0.839,
+     "t0": 0.529,
+     "t1": 0.829,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -52898,7 +53412,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.519,
+     "t1": 0.509,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -52921,8 +53435,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.539,
-     "t1": 0.839,
+     "t0": 0.529,
+     "t1": 0.829,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -52945,8 +53459,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.529,
-     "t1": 0.639,
+     "t0": 0.519,
+     "t1": 0.629,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -52971,7 +53485,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "60b143bdc6b7"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "425c9c4bff38"
   },
   "MOVE_SHOCK_WAVE": {
    "recipe": "bolt",
@@ -53171,6 +53687,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "c489c6518988"
   },
   "MOVE_SIGNAL_BEAM": {
@@ -53373,6 +53891,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "d348eb034c33"
   },
   "MOVE_SILVER_WIND": {
@@ -53571,6 +54091,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "d00bf1234cad"
   },
   "MOVE_SING": {
@@ -53750,6 +54272,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "f5096e8b2252"
   },
   "MOVE_SKETCH": {
@@ -53899,6 +54423,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "977414727855"
   },
   "MOVE_SKILL_SWAP": {
@@ -54051,6 +54577,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "646211ef93f8"
   },
   "MOVE_SKULL_BASH": {
@@ -54062,7 +54590,7 @@
    "motion": "plain",
    "body": "own",
    "fast": false,
-   "hit": 39,
+   "hit": 38,
    "length": 96,
    "dir": 1,
    "multi": false,
@@ -54075,8 +54603,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.376,
-     "t1": 0.46,
+     "t0": 0.366,
+     "t1": 0.449,
      "r": 0.55,
      "ref": "target",
      "grow": [
@@ -54099,8 +54627,8 @@
      "shape": "sphere",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.586,
+     "t0": 0.396,
+     "t1": 0.576,
      "r": 0.308,
      "ref": "target",
      "grow": [
@@ -54125,7 +54653,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -54149,8 +54677,8 @@
      "shape": "sphere",
      "from": "end",
      "to": "end",
-     "t0": 0.386,
-     "t1": 0.566,
+     "t0": 0.376,
+     "t1": 0.556,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -54174,7 +54702,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -54197,8 +54725,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.706,
+     "t0": 0.396,
+     "t1": 0.696,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -54249,7 +54777,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.386,
+     "t1": 0.376,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -54272,8 +54800,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.706,
+     "t0": 0.396,
+     "t1": 0.696,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -54296,8 +54824,8 @@
      "shape": "sphere",
      "from": "end",
      "to": "end",
-     "t0": 0.396,
-     "t1": 0.506,
+     "t0": 0.386,
+     "t1": 0.496,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -54322,7 +54850,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "ad50da706cd7"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "38d5a1c8b27a"
   },
   "MOVE_SKY_ATTACK": {
    "recipe": "projectile",
@@ -54333,7 +54863,7 @@
    "motion": "plain",
    "body": "step",
    "fast": false,
-   "hit": 55,
+   "hit": 54,
    "length": 114,
    "dir": 1,
    "multi": false,
@@ -54347,7 +54877,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.075,
-     "t1": 0.482,
+     "t1": 0.474,
      "r": 0.704,
      "ref": "user",
      "grow": [
@@ -54371,7 +54901,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.482,
+     "t1": 0.474,
      "r": 0.99,
      "ref": "target",
      "grow": [
@@ -54394,8 +54924,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.482,
-     "t1": 0.682,
+     "t0": 0.474,
+     "t1": 0.674,
      "count": 8,
      "life": 0.5,
      "speed": 0.9,
@@ -54445,8 +54975,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.462,
-     "t1": 0.642,
+     "t0": 0.454,
+     "t1": 0.634,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -54470,7 +55000,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.482,
+     "t1": 0.474,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -54493,8 +55023,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.482,
-     "t1": 0.782,
+     "t0": 0.474,
+     "t1": 0.774,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -54545,7 +55075,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.462,
+     "t1": 0.454,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -54568,8 +55098,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.482,
-     "t1": 0.782,
+     "t0": 0.474,
+     "t1": 0.774,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -54592,8 +55122,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.472,
-     "t1": 0.582,
+     "t0": 0.464,
+     "t1": 0.574,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -54618,7 +55148,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "9f0f14a77d79"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "1d854e86f066"
   },
   "MOVE_SKY_UPPERCUT": {
    "recipe": "punch",
@@ -54768,6 +55300,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "ec3cedb53108"
   },
   "MOVE_SLACK_OFF": {
@@ -54943,6 +55477,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "e7641676116c"
   },
   "MOVE_SLAM": {
@@ -55115,6 +55651,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "7f7066e8bf30"
   },
   "MOVE_SLASH": {
@@ -55291,6 +55829,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "4060a3257220"
   },
   "MOVE_SLEEP_POWDER": {
@@ -55490,6 +56030,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "949524299545"
   },
   "MOVE_SLEEP_TALK": {
@@ -55665,6 +56207,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "5faa6ae49cc3"
   },
   "MOVE_SLUDGE": {
@@ -55914,6 +56458,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "37db77ce53dc"
   },
   "MOVE_SLUDGE_BOMB": {
@@ -56162,6 +56708,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "79ca6a11f982"
   },
   "MOVE_SMELLING_SALT": {
@@ -56339,6 +56887,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "4ad414edf0de"
   },
   "MOVE_SMOG": {
@@ -56538,6 +57088,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "c02658d75ff1"
   },
   "MOVE_SMOKESCREEN": {
@@ -56687,6 +57239,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "cad3bf92c79b"
   },
   "MOVE_SNATCH": {
@@ -56862,6 +57416,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "12dbaafc697a"
   },
   "MOVE_SNORE": {
@@ -57061,6 +57617,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "fc79e55686ce"
   },
   "MOVE_SOFT_BOILED": {
@@ -57240,6 +57798,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "e8d7db39504f"
   },
   "MOVE_SOLAR_BEAM": {
@@ -57251,7 +57811,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 57,
+   "hit": 56,
    "length": 138,
    "dir": 1,
    "multi": false,
@@ -57265,7 +57825,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.413,
+     "t1": 0.406,
      "r": 0.2772,
      "ref": "user",
      "grow": [
@@ -57292,7 +57852,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.413,
+     "t1": 0.406,
      "count": 12,
      "life": 0.6,
      "speed": 0.88,
@@ -57341,7 +57901,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.463,
+     "t0": 0.456,
      "t1": 0.97,
      "count": 8,
      "life": 0.7,
@@ -57392,8 +57952,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.393,
-     "t1": 0.573,
+     "t0": 0.386,
+     "t1": 0.566,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -57417,7 +57977,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.413,
+     "t1": 0.406,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -57440,8 +58000,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.713,
+     "t0": 0.406,
+     "t1": 0.706,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -57492,7 +58052,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.393,
+     "t1": 0.386,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -57515,8 +58075,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.413,
-     "t1": 0.713,
+     "t0": 0.406,
+     "t1": 0.706,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -57539,8 +58099,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.403,
-     "t1": 0.513,
+     "t0": 0.396,
+     "t1": 0.506,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -57565,7 +58125,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "407b8dfd16c1"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "08dbef2df00b"
   },
   "MOVE_SONIC_BOOM": {
    "recipe": "projectile",
@@ -57714,6 +58276,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "38a8ba00dcbe"
   },
   "MOVE_SPARK": {
@@ -57917,6 +58481,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "7403542a63fd"
   },
   "MOVE_SPIDER_WEB": {
@@ -58116,6 +58682,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "88cb2e41bdf0"
   },
   "MOVE_SPIKES": {
@@ -58294,6 +58862,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "b93bf825b16e"
   },
   "MOVE_SPIKE_CANNON": {
@@ -58424,6 +58994,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "47a13979c041"
   },
   "MOVE_SPITE": {
@@ -58581,6 +59153,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "f3ef0988206f"
   },
   "MOVE_SPIT_UP": {
@@ -58710,6 +59284,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "f5992cff471d"
   },
   "MOVE_SPLASH": {
@@ -58862,6 +59438,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "770172c8cd8d"
   },
   "MOVE_SPORE": {
@@ -59061,6 +59639,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "78050fc7890b"
   },
   "MOVE_STEEL_WING": {
@@ -59287,6 +59867,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "e76a2d6ec3f9"
   },
   "MOVE_STOCKPILE": {
@@ -59439,6 +60021,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "0c72e87f7fa8"
   },
   "MOVE_STOMP": {
@@ -59612,6 +60196,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "c8b374bd3249"
   },
   "MOVE_STRENGTH": {
@@ -59773,6 +60359,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "b840faef0a1d"
   },
   "MOVE_STRING_SHOT": {
@@ -59972,6 +60560,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "b3d07006c310"
   },
   "MOVE_STRUGGLE": {
@@ -60155,6 +60745,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "2642391cb8c7"
   },
   "MOVE_STUN_SPORE": {
@@ -60357,6 +60949,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "e1e769d0dd4f"
   },
   "MOVE_SUBMISSION": {
@@ -60507,6 +61101,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "6d17dfcc06a2"
   },
   "MOVE_SUBSTITUTE": {
@@ -60657,6 +61253,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "e5cb8c0db7c1"
   },
   "MOVE_SUNNY_DAY": {
@@ -60882,6 +61480,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "a45487b0a17e"
   },
   "MOVE_SUPERPOWER": {
@@ -60893,7 +61493,7 @@
    "motion": "plain",
    "body": "lunge",
    "fast": false,
-   "hit": 39,
+   "hit": 38,
    "length": 98,
    "dir": 1,
    "multi": false,
@@ -60907,7 +61507,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.398,
+     "t1": 0.388,
      "r": 0.44,
      "ref": "user",
      "grow": [
@@ -60930,7 +61530,7 @@
      "from": "over",
      "to": "end",
      "t0": 0.132,
-     "t1": 0.398,
+     "t1": 0.388,
      "count": 8,
      "life": 0.5,
      "speed": 0.42,
@@ -60980,7 +61580,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.277,
-     "t1": 0.398,
+     "t1": 0.388,
      "count": 7,
      "life": 0.3,
      "speed": 0.28,
@@ -61030,8 +61630,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.398,
-     "t1": 0.618,
+     "t0": 0.388,
+     "t1": 0.608,
      "r": 0.7111,
      "ref": "target",
      "grow": [
@@ -61054,8 +61654,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.398,
-     "t1": 0.558,
+     "t0": 0.388,
+     "t1": 0.548,
      "r": 0.88,
      "ref": "target",
      "grow": [
@@ -61079,8 +61679,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.378,
-     "t1": 0.558,
+     "t0": 0.368,
+     "t1": 0.548,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -61104,7 +61704,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.398,
+     "t1": 0.388,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -61127,8 +61727,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.398,
-     "t1": 0.698,
+     "t0": 0.388,
+     "t1": 0.688,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -61179,7 +61779,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.378,
+     "t1": 0.368,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -61202,8 +61802,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.398,
-     "t1": 0.698,
+     "t0": 0.388,
+     "t1": 0.688,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -61226,8 +61826,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.388,
-     "t1": 0.498,
+     "t0": 0.378,
+     "t1": 0.488,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -61252,7 +61852,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "f684b4c6ff66"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "0e4238c4315f"
   },
   "MOVE_SUPERSONIC": {
    "recipe": "sound",
@@ -61404,6 +62006,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "4ff01ac701ee"
   },
   "MOVE_SUPER_FANG": {
@@ -61555,6 +62159,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "303eb62fb73f"
   },
   "MOVE_SURF": {
@@ -61728,6 +62334,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "151b94db3b3f"
   },
   "MOVE_SWAGGER": {
@@ -61881,6 +62489,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "28514841c73c"
   },
   "MOVE_SWALLOW": {
@@ -62037,6 +62647,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "81963cdf66ec"
   },
   "MOVE_SWEET_KISS": {
@@ -62237,6 +62849,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "c07327893655"
   },
   "MOVE_SWEET_SCENT": {
@@ -62412,6 +63026,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "8037c03c9189"
   },
   "MOVE_SWIFT": {
@@ -62611,6 +63227,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "d529ffe371b0"
   },
   "MOVE_SWORDS_DANCE": {
@@ -62760,6 +63378,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "39c3551d479e"
   },
   "MOVE_SYNTHESIS": {
@@ -62959,6 +63579,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "7f76c628c5df"
   },
   "MOVE_TACKLE": {
@@ -63108,6 +63730,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "a1dac10a898c"
   },
   "MOVE_TAIL_GLOW": {
@@ -63281,6 +63905,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "249cd6a80478"
   },
   "MOVE_TAIL_WHIP": {
@@ -63433,6 +64059,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "86a4b0a3775b"
   },
   "MOVE_TAKE_DOWN": {
@@ -63594,6 +64222,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "9eb6ba7aa81e"
   },
   "MOVE_TAUNT": {
@@ -63797,6 +64427,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "87d6441b6a53"
   },
   "MOVE_TEETER_DANCE": {
@@ -63972,6 +64604,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "723ce3b14d12"
   },
   "MOVE_TELEPORT": {
@@ -64124,6 +64758,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "b4052edc7808"
   },
   "MOVE_THIEF": {
@@ -64323,6 +64959,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "8d4a3c59541f"
   },
   "MOVE_THRASH": {
@@ -64334,7 +64972,7 @@
    "motion": "plain",
    "body": "lunge",
    "fast": false,
-   "hit": 39,
+   "hit": 38,
    "length": 109,
    "dir": 1,
    "multi": false,
@@ -64348,7 +64986,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.044,
-     "t1": 0.358,
+     "t1": 0.349,
      "r": 0.44,
      "ref": "user",
      "grow": [
@@ -64374,8 +65012,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.358,
-     "t1": 0.516,
+     "t0": 0.349,
+     "t1": 0.507,
      "r": 0.308,
      "ref": "target",
      "grow": [
@@ -64400,7 +65038,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.044,
-     "t1": 0.358,
+     "t1": 0.349,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -64424,8 +65062,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.34,
-     "t1": 0.498,
+     "t0": 0.331,
+     "t1": 0.49,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -64449,7 +65087,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.044,
-     "t1": 0.358,
+     "t1": 0.349,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -64472,8 +65110,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.358,
-     "t1": 0.622,
+     "t0": 0.349,
+     "t1": 0.613,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -64524,7 +65162,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.34,
+     "t1": 0.331,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -64547,8 +65185,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.358,
-     "t1": 0.622,
+     "t0": 0.349,
+     "t1": 0.613,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -64571,8 +65209,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.349,
-     "t1": 0.446,
+     "t0": 0.34,
+     "t1": 0.437,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -64597,7 +65235,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "a71bd09d7057"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "9bb1d6534c38"
   },
   "MOVE_THUNDER": {
    "recipe": "bolt",
@@ -64608,8 +65248,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 42,
-   "length": 105,
+   "hit": 44,
+   "length": 114,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -64622,7 +65262,7 @@
      "from": "over",
      "to": "end",
      "t0": 0.092,
-     "t1": 0.4,
+     "t1": 0.386,
      "r": 0.108,
      "ref": "target",
      "grow": [
@@ -64650,7 +65290,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.4,
+     "t1": 0.386,
      "r": 0.09,
      "ref": "target",
      "grow": [
@@ -64674,7 +65314,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.45,
+     "t0": 0.436,
      "t1": 0.97,
      "count": 10,
      "life": 0.5,
@@ -64725,8 +65365,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.38,
-     "t1": 0.56,
+     "t0": 0.366,
+     "t1": 0.546,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -64750,7 +65390,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.4,
+     "t1": 0.386,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -64773,8 +65413,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.4,
-     "t1": 0.7,
+     "t0": 0.386,
+     "t1": 0.686,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -64825,7 +65465,9 @@
    "step": 4,
    "marks": "one_grass",
    "answer": "large",
-   "signature": "56664e018713"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "8b3f4923cef6"
   },
   "MOVE_THUNDERBOLT": {
    "recipe": "bolt",
@@ -65003,6 +65645,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "9efdf6b1d207"
   },
   "MOVE_THUNDER_PUNCH": {
@@ -65232,6 +65876,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "34a982f6afdb"
   },
   "MOVE_THUNDER_SHOCK": {
@@ -65411,6 +66057,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "11745dc1a5ee"
   },
   "MOVE_THUNDER_WAVE": {
@@ -65590,6 +66238,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "30f208f23846"
   },
   "MOVE_TICKLE": {
@@ -65765,6 +66415,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "26722acd62fc"
   },
   "MOVE_TORMENT": {
@@ -65943,6 +66595,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "22044322db61"
   },
   "MOVE_TOXIC": {
@@ -66142,6 +66796,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "94803299cd34"
   },
   "MOVE_TRANSFORM": {
@@ -66294,6 +66950,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "86e7c60f7b72"
   },
   "MOVE_TRICK": {
@@ -66448,6 +67106,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "ef023c5c9c90"
   },
   "MOVE_TRIPLE_KICK": {
@@ -66581,6 +67241,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "770e10954578"
   },
   "MOVE_TRI_ATTACK": {
@@ -66857,6 +67519,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "5a61424b8a13"
   },
   "MOVE_TWINEEDLE": {
@@ -67037,6 +67701,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "bfa09064a891"
   },
   "MOVE_TWISTER": {
@@ -67241,6 +67907,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "3e9f880ab8d6"
   },
   "MOVE_UPROAR": {
@@ -67442,6 +68110,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "01097d1b9777"
   },
   "MOVE_VICE_GRIP": {
@@ -67618,6 +68288,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "683bc06cd432"
   },
   "MOVE_VINE_WHIP": {
@@ -67841,6 +68513,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "1b584f0f55fe"
   },
   "MOVE_VITAL_THROW": {
@@ -68013,6 +68687,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "1acb53e4101d"
   },
   "MOVE_VOLT_TACKLE": {
@@ -68024,7 +68700,7 @@
    "motion": "plain",
    "body": "lunge",
    "fast": false,
-   "hit": 39,
+   "hit": 38,
    "length": 96,
    "dir": 1,
    "multi": false,
@@ -68038,7 +68714,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "r": 0.44,
      "ref": "user",
      "grow": [
@@ -68063,7 +68739,7 @@
      "from": "over",
      "to": "end",
      "t0": 0.193,
-     "t1": 0.406,
+     "t1": 0.396,
      "r": 0.132,
      "ref": "target",
      "grow": [
@@ -68091,7 +68767,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -68115,7 +68791,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.456,
+     "t0": 0.446,
      "t1": 0.97,
      "count": 10,
      "life": 0.5,
@@ -68166,8 +68842,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.386,
-     "t1": 0.566,
+     "t0": 0.376,
+     "t1": 0.556,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -68191,7 +68867,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.406,
+     "t1": 0.396,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -68214,8 +68890,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.706,
+     "t0": 0.396,
+     "t1": 0.696,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -68266,7 +68942,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.386,
+     "t1": 0.376,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -68289,8 +68965,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.406,
-     "t1": 0.706,
+     "t0": 0.396,
+     "t1": 0.696,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -68313,8 +68989,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.396,
-     "t1": 0.506,
+     "t0": 0.386,
+     "t1": 0.496,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -68339,7 +69015,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "d080f74eaae8"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "356c678943c8"
   },
   "MOVE_WATERFALL": {
    "recipe": "strike",
@@ -68564,6 +69242,8 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
+   "windup": 0.1,
+   "aftermath": 0.15,
    "signature": "57fc7f7efe1f"
   },
   "MOVE_WATER_GUN": {
@@ -68737,6 +69417,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "510a5ef2d5bc"
   },
   "MOVE_WATER_PULSE": {
@@ -68934,6 +69616,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "4b7fb6cdf4ed"
   },
   "MOVE_WATER_SPORT": {
@@ -69108,6 +69792,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "ddf50c380adf"
   },
   "MOVE_WATER_SPOUT": {
@@ -69119,7 +69805,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 53,
+   "hit": 52,
    "length": 120,
    "dir": 1,
    "multi": false,
@@ -69132,8 +69818,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.412,
-     "t1": 0.528,
+     "t0": 0.403,
+     "t1": 0.52,
      "r": 0.66,
      "ref": "target",
      "grow": [
@@ -69156,8 +69842,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.442,
-     "t1": 0.642,
+     "t0": 0.433,
+     "t1": 0.633,
      "count": 16,
      "life": 0.45,
      "speed": 1.4,
@@ -69207,8 +69893,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.492,
-     "t1": 0.892,
+     "t0": 0.483,
+     "t1": 0.883,
      "r": 0.77,
      "ref": "target",
      "grow": [
@@ -69231,8 +69917,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.422,
-     "t1": 0.602,
+     "t0": 0.413,
+     "t1": 0.593,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -69256,7 +69942,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.442,
+     "t1": 0.433,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -69279,8 +69965,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.442,
-     "t1": 0.742,
+     "t0": 0.433,
+     "t1": 0.733,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -69331,7 +70017,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.422,
+     "t1": 0.413,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -69354,8 +70040,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.442,
-     "t1": 0.742,
+     "t0": 0.433,
+     "t1": 0.733,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -69378,8 +70064,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.432,
-     "t1": 0.542,
+     "t0": 0.423,
+     "t1": 0.533,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -69404,7 +70090,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "dc0e00381748"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "478d56856fc4"
   },
   "MOVE_WEATHER_BALL": {
    "recipe": "projectile",
@@ -69578,6 +70266,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "3f75ff76f0d9"
   },
   "MOVE_WHIRLPOOL": {
@@ -69754,6 +70444,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "52fc790c38a6"
   },
   "MOVE_WHIRLWIND": {
@@ -69933,6 +70625,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "630630cda4f8"
   },
   "MOVE_WILL_O_WISP": {
@@ -70136,6 +70830,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "1f34a5ec9ab6"
   },
   "MOVE_WING_ATTACK": {
@@ -70363,6 +71059,8 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "6e535903779e"
   },
   "MOVE_WISH": {
@@ -70542,6 +71240,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "1f96230ce741"
   },
   "MOVE_WITHDRAW": {
@@ -70716,6 +71416,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "7be1eac1ce72"
   },
   "MOVE_WRAP": {
@@ -70873,6 +71575,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "b0971d2b445f"
   },
   "MOVE_YAWN": {
@@ -71048,6 +71752,8 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
+   "windup": 0.0,
+   "aftermath": 0.0,
    "signature": "56011cda52fd"
   },
   "MOVE_ZAP_CANNON": {
@@ -71059,7 +71765,7 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 55,
+   "hit": 54,
    "length": 114,
    "dir": 1,
    "multi": false,
@@ -71073,7 +71779,7 @@
      "from": "over",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.482,
+     "t1": 0.474,
      "r": 0.132,
      "ref": "target",
      "grow": [
@@ -71101,7 +71807,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.482,
+     "t1": 0.474,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -71125,7 +71831,7 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.532,
+     "t0": 0.524,
      "t1": 0.97,
      "count": 10,
      "life": 0.5,
@@ -71176,8 +71882,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.462,
-     "t1": 0.642,
+     "t0": 0.454,
+     "t1": 0.634,
      "r": 0.28,
      "ref": "target",
      "grow": [
@@ -71201,7 +71907,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.482,
+     "t1": 0.474,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -71224,8 +71930,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.482,
-     "t1": 0.782,
+     "t0": 0.474,
+     "t1": 0.774,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -71276,7 +71982,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.462,
+     "t1": 0.454,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -71299,8 +72005,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.482,
-     "t1": 0.782,
+     "t0": 0.474,
+     "t1": 0.774,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -71323,8 +72029,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.472,
-     "t1": 0.582,
+     "t0": 0.464,
+     "t1": 0.574,
      "r": 0.9,
      "ref": "target",
      "grow": [
@@ -71349,7 +72055,9 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "signature": "ffc199bb5525"
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "signature": "e512e3d3edb5"
   },
   "MOVE_ACID_SPRAY": {
    "recipe": "projectile",

@@ -701,6 +701,7 @@ def main(argv):
     root = Path(__file__).resolve().parents[1]
     doc = build(modern, showdown_rows, screen_tasks, gen_move_o1.load_files(root))
     (root / 'move-o1.json').write_text(json.dumps(gen_move_o1.table_doc(gen_move_o1.LAST_TABLE), indent=1) + '\n', encoding='utf-8', newline='\n')
+    (root / 'move-big.json').write_text(json.dumps(gen_move_o1.LAST_BIG, indent=1) + '\n', encoding='utf-8', newline='\n')
     out.write_text(json.dumps(doc, indent=1, sort_keys=False) + '\n', encoding='utf-8', newline='\n')
     counts = {}
     for r in doc['moves'].values():
