@@ -398,9 +398,11 @@ pub(super) fn controls(
             l.question = Some((what.clone(), yes));
             let back = matches!(pr, Press::Back);
             match (what, answer) {
-                // FireRed's save question: YES saves, NO does not, B stays in the game.
-                // The B that closes it must not also reach the field (where Esc with nothing open quits).
-                (Ask::Title | Ask::Quit | Ask::TitleUnsaved, Some(_)) if back => {
+                // FireRed's save question: YES saves, NO does not, and B is NO (as on SAVE's own question): before the
+                // title it goes to the title without saving (CANCEL on EXIT's question is the way back to the game).
+                // Before QUIT THE GAME and the unsaved question, B stays in the game (closing the game on B would lose play).
+                // The B that closes a question must not also reach the field (where Esc with nothing open quits).
+                (Ask::Quit | Ask::TitleUnsaved, Some(_)) if back => {
                     l.question = None;
                     l.just_changed = true;
                 }
@@ -572,7 +574,7 @@ pub(super) fn summary(slot: Slot, card: &Card) -> String {
 
 
 /// Draws the launcher while it is open, and RETURN TO TITLE's question over the game.
-pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>, pad: Res<super::gamepad::Pad>) {
+pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>, pad: Res<super::gamepad::Pad>, gate: Option<Res<super::title_gate::TitleGate>>) {
     let l = &mut *launcher;
     if !l.open && l.question.is_none() {
         if let Some(root) = l.root.take() {
@@ -582,6 +584,10 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    // Nothing of the title is drawn until the first full frame is ready (title_gate.rs).
+    if !super::title_gate::allows(gate.as_deref()) {
+        return;
+    }
     let list = entries(l.newest, l.any_file);
     let cursor = l.cursor.min(list.len().saturating_sub(1));
     let pad_ui = pad.shows_pad();

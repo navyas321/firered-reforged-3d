@@ -260,7 +260,12 @@ pub(super) fn update(
     time: Res<Time>,
     mut told: Local<bool>,
     mut script: ResMut<super::script_music::ScriptMusic>,
+    gate: Option<Res<super::title_gate::TitleGate>>,
 ) {
+    // The music starts with the title's first full frame, not before (title_gate.rs).
+    if !super::title_gate::allows(gate.as_deref()) {
+        return;
+    }
     // The map's own song, or the one a script asked for and FireRed's overworld keeps (script_music.rs).
     let default = s.world.map(&s.game.map).music;
     script.note_battle(battle.active);
