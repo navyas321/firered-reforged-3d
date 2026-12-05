@@ -79,6 +79,62 @@ fn try_lose_fans(state: &mut State) -> Result<(), String> {
     Ok(())
 }
 
+/// UpdateTrainerFanClubGameClear (trainer_fan_club.c 59-70): the first time the game is cleared the Club gets its first fans: members 1 to 3
+/// (SetInitialFansOfPlayer), gotInitialFans (the counter's top bit) and the play-time timer set to the hours played. True when this was the
+/// first time (the caller then clears the four members' hiding flags and sets the Club's scene to 1).
+pub fn first_fans(state: &mut State) -> Result<bool, String> {
+    let counter = state.events.var_get(VAR_FAN_COUNTER)?;
+    if counter & 0x80 != 0 {
+        return Ok(false);
+    }
+    state.events.var_set(VAR_FAN_COUNTER, counter | 0x80 | 0b111 << 8)?;
+    let hours = hours(state);
+    state.events.var_set(VAR_LOSE_FAN_TIMER, hours)?;
+    Ok(true)
+}
+
+/// sCounterIncrements (trainer_fan_club.c 75): what each of the four counters adds to the timer.
+const COUNTER_INCREMENTS: [u16; 4] = [2, 1, 2, 1];
+
+/// TryGainNewFanFromCounter (trainer_fan_club.c 77-92), for a Club that is open (its scene is 2): counter VAR_0x8004 adds its increment to the
+/// 7-bit timer; at 20 a fan comes (the first member not yet a fan that a coin toss picks, else the last such) while fewer than three fans
+/// are there, and the timer starts again; with three it stays at 20.
+pub fn try_gain_new_fan(state: &mut State) -> Result<(), String> {
+    const GAIN_ORDER: [u8; 8] = [1, 3, 5, 0, 7, 6, 4, 2];
+    let which = state.events.var_get(VAR_0X8004)?;
+    let add = COUNTER_INCREMENTS.get(usize::from(which)).copied().unwrap_or(1);
+    let counter = state.events.var_get(VAR_FAN_COUNTER)?;
+    let timer = counter & 0x7F;
+    let set_timer = |state: &mut State, t: u16| -> Result<(), String> {
+        let counter = state.events.var_get(VAR_FAN_COUNTER)?;
+        state.events.var_set(VAR_FAN_COUNTER, (counter & !0x7F) | t)
+    };
+    if timer + add < 20 {
+        return set_timer(state, timer + add);
+    }
+    if fans(flags(state)?) >= 3 {
+        return set_timer(state, 20);
+    }
+    let mut now = flags(state)?;
+    let mut idx = 0;
+    let mut gained = false;
+    for (i, member) in GAIN_ORDER.iter().enumerate() {
+        if now >> member & 1 == 0 {
+            idx = i;
+            if state.rng.next16() % 2 == 1 {
+                now |= 1 << member;
+                gained = true;
+                break;
+            }
+        }
+    }
+    if !gained {
+        now |= 1 << GAIN_ORDER[idx];
+    }
+    set_flags(state, now)?;
+    set_timer(state, 0)
+}
+
 /// The fan club's specials the field answers. `strings[0]` is gStringVar1. None when `name` is another special.
 pub fn special(name: &str, destination: Option<u16>, strings: &mut [String; 3], state: &mut State) -> Option<Result<(), String>> {
     let result = destination.unwrap_or(VAR_RESULT);

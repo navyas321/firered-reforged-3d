@@ -4303,29 +4303,24 @@ pub(super) fn update(
                                 firered_native_prototype::league::Lighting::new(champion)
                             });
                         }
-                        // Script_UpdateTrainerFanClubGameClear (trainer_fan_club.c 54-70): the first time the game is cleared the Fan Club has its first
-                        // fans: the four members' hiding flags clear and the Club's scene is 1. Where the player has been to the Club already (its scene
-                        // is not 0) it has them.
+                        // Script_UpdateTrainerFanClubGameClear (trainer_fan_club.c 54-70): the first time the game is cleared the Club has its first
+                        // fans (fan_club.rs), the four members' hiding flags clear and the Club's scene is 1.
                         "Script_UpdateTrainerFanClubGameClear" => {
-                            let scene = session.data.id("VAR_MAP_SCENE_SAFFRON_CITY_POKEMON_TRAINER_FAN_CLUB")?;
-                            if session.state.events.var_get(scene)? == 0 {
+                            if firered_native_prototype::fan_club::first_fans(&mut session.state)? {
                                 for flag in ["FLAG_HIDE_SAFFRON_FAN_CLUB_BLACK_BELT", "FLAG_HIDE_SAFFRON_FAN_CLUB_ROCKER", "FLAG_HIDE_SAFFRON_FAN_CLUB_WOMAN", "FLAG_HIDE_SAFFRON_FAN_CLUB_BEAUTY"] {
                                     let id = session.data.id(flag)?;
                                     session.state.events.flag_clear(id);
                                 }
+                                let scene = session.data.id("VAR_MAP_SCENE_SAFFRON_CITY_POKEMON_TRAINER_FAN_CLUB")?;
                                 session.state.events.var_set(scene, 1)?;
                             }
                         }
-                        // Script_TryGainNewFanFromCounter (trainer_fan_club.c 344): the counter VAR_0x8004 names adds to the Club's timer once the
-                        // Club is open (its scene is 2). The fans themselves are the Club's own (the Club's members are not in the game yet: no
-                        // fan is gained, the timer is kept as FireRed keeps it).
+                        // Script_TryGainNewFanFromCounter (trainer_fan_club.c 77-92, 344): once the Club is open (its scene is 2) the counter VAR_0x8004
+                        // names counts toward a new fan (fan_club.rs).
                         "Script_TryGainNewFanFromCounter" => {
                             let scene = session.data.id("VAR_MAP_SCENE_SAFFRON_CITY_POKEMON_TRAINER_FAN_CLUB")?;
                             if session.state.events.var_get(scene)? == 2 {
-                                let which = session.state.events.var_get(0x8004)?;
-                                let timer = session.state.events.var_get(firered_native_prototype::league::VAR_FAN_CLUB_TIMER)?;
-                                let (timer, _gained) = firered_native_prototype::league::fan_timer(timer, which, 0);
-                                session.state.events.var_set(firered_native_prototype::league::VAR_FAN_CLUB_TIMER, timer)?;
+                                firered_native_prototype::fan_club::try_gain_new_fan(&mut session.state)?;
                             }
                         }
                         // EnterHallOfFame (hall_of_fame.c): the game is cleared (FLAG_SYS_GAME_CLEAR), the team's six are shown in the HALL OF FAME, one

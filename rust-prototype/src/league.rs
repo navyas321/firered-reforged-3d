@@ -1,5 +1,5 @@
-//! The Pokemon League's own rules (0.21.0, stretch 8): the rooms' lighting, the starter the Champion's scene names, the Fan Club's
-//! counter, and LANCE's draw of his Mega Evolution. Each is a small function of numbers, so a test can say it without a window.
+//! The Pokemon League's own rules (0.21.0, stretch 8): the rooms' lighting, the starter the Champion's scene names
+//! and LANCE's draw of his Mega Evolution. Each is a small function of numbers, so a test can say it without a window.
 //!
 //! The lighting is FireRed's own timeline (field_specials.c 2085-2205, DoPokemonLeagueLightingEffect): a room's palette slot 7 is
 //! loaded with the next of a ring of palettes each time a timer runs out. The Elite Four's four rooms have 11 palettes, the first held
@@ -71,32 +71,8 @@ pub fn starter_species_name(var: u16) -> &'static str {
     starter::BY_VAR.get(usize::from(var)).copied().unwrap_or(starter::BY_VAR[0])
 }
 
-/// sCounterIncrements (trainer_fan_club.c): what each of the four counters adds to the Fan Club's timer.
-pub const COUNTER_INCREMENTS: [u16; 4] = [2, 1, 2, 1];
-/// The timer's top (TryGainNewFanFromCounter: 20).
-pub const FAN_TIMER_TOP: u16 = 20;
-
-/// Script_TryGainNewFanFromCounter (trainer_fan_club.c 344): counter `which` (VAR_0x8004) adds its increment to the timer. Returns the new
-/// timer and whether it reached the top, which is when FireRed's player gains a fan (when he has fewer than three) and the timer starts
-/// again; with three fans it stays at the top. `fans` is how many fans the player has.
-pub fn fan_timer(timer: u16, which: u16, fans: u16) -> (u16, bool) {
-    let add = COUNTER_INCREMENTS.get(usize::from(which)).copied().unwrap_or(1);
-    if timer + add >= FAN_TIMER_TOP {
-        if fans < 3 {
-            (0, true)
-        } else {
-            (FAN_TIMER_TOP, false)
-        }
-    } else {
-        (timer + add, false)
-    }
-}
-
 /// VAR_GAME_LANCE_LAST_MEGA (own_scenes.rs TAKEN_VARIABLES): the form of the player's last battle with LANCE, 1 to 3, 0 for none yet.
 pub const VAR_LANCE_LAST_MEGA: u16 = 0x40BE;
-/// VAR_GAME_FAN_CLUB_TIMER (own_scenes.rs TAKEN_VARIABLES): the Fan Club's timer.
-pub const VAR_FAN_CLUB_TIMER: u16 = 0x40BF;
-
 /// LANCE's three Mega Evolutions (D-292: "make lance randomly cycle between the 3 as a twist"), in the order the draw numbers them.
 pub const LANCE_FORMS: [&str; 3] = ["aerodactyl_mega", "gyarados_mega", "charizard_mega_x"];
 
@@ -179,16 +155,6 @@ mod tests {
         assert_eq!(starter_species_name(1), "SQUIRTLE");
         assert_eq!(starter_species_name(2), "CHARMANDER");
         assert_eq!(starter_species_name(9), "BULBASAUR", "past the table is the first");
-    }
-
-    #[test]
-    fn the_fan_clubs_timer_counts_to_twenty_and_a_fan_comes_with_it() {
-        // The 2-counters add 2 and the 1-counters add 1; the first fan comes when the timer would reach 20.
-        assert_eq!(fan_timer(0, 0, 0), (2, false));
-        assert_eq!(fan_timer(0, 1, 0), (1, false));
-        assert_eq!(fan_timer(18, 0, 0), (0, true));
-        assert_eq!(fan_timer(19, 3, 2), (0, true));
-        assert_eq!(fan_timer(19, 3, 3), (20, false), "with three fans it stays at the top");
     }
 
     #[test]
