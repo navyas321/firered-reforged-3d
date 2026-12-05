@@ -734,7 +734,25 @@ impl FriendshipEvent {
 pub fn soothe_bell_delta(delta: i16, bell: bool) -> i16 {
     if delta > 0 && bell { 150 * delta / 100 } else { delta }
 }
+/// SwapMonMoveSlots / SwapBoxMonMoveSlots (pokemon_summary_screen.c 3680): two of the four slots trade their move, their PP and their two PP
+/// UP bits, so a move keeps the PP it has and the PP UPs it was given. The same slot, or a slot past the four, changes nothing.
+pub fn swap_move_slots(moves: &mut [u16; 4], pp: &mut [u8; 4], pp_bonuses: &mut u8, a: usize, b: usize) -> bool {
+    if a == b || a > 3 || b > 3 {
+        return false;
+    }
+    moves.swap(a, b);
+    pp.swap(a, b);
+    let (ua, ub) = ((*pp_bonuses >> (2 * a)) & 3, (*pp_bonuses >> (2 * b)) & 3);
+    *pp_bonuses &= !((3 << (2 * a)) | (3 << (2 * b)));
+    *pp_bonuses |= (ua << (2 * b)) | (ub << (2 * a));
+    true
+}
+
 impl Pokemon {
+    /// Swaps the moves in slots `a` and `b` with their PP and PP UPs (`swap_move_slots`); false when nothing changed.
+    pub fn swap_moves(&mut self, a: usize, b: usize) -> bool {
+        swap_move_slots(&mut self.moves, &mut self.pp, &mut self.pp_bonuses, a, b)
+    }
     /// Puts `moves` in the four slots, each with its full PP by its slot's PP UPs (CalculatePPWithBonus, as
     /// SetMonMoveSlot gives a move its PP); an empty slot has none. A place that writes a Pokemon's moves whole takes
     /// this, so no move keeps the PP of the move that was there before.
@@ -1035,6 +1053,10 @@ pub struct BoxPokemon {
     pub is_egg: bool,
 }
 impl BoxPokemon {
+    /// Swaps the moves in slots `a` and `b` with their PP and PP UPs (`swap_move_slots`); false when nothing changed.
+    pub fn swap_moves(&mut self, a: usize, b: usize) -> bool {
+        swap_move_slots(&mut self.moves, &mut self.pp, &mut self.pp_bonuses, a, b)
+    }
     /// IsMonShiny for a Pokemon in a box.
     pub fn is_shiny(&self) -> bool {
         is_shiny(self.ot_id, self.personality)
@@ -4203,5 +4225,30 @@ mod players_work_tests {
         healed.party[1].hp = 0;
         healed.heal_party(&data).unwrap();
         assert_eq!((healed.party[0].hp > 0, healed.party[1].hp), (true, 0));
+    }
+
+    /// SwapMonMoveSlots (pokemon_summary_screen.c 3680): two slots trade move, PP and PP UP bits, in a party Pokemon and in a boxed one.
+    #[test]
+    fn swapping_two_move_slots_carries_their_pp_and_pp_ups() {
+        let mut moves = [10, 20, 30, 40];
+        let mut pp = [35, 12, 0, 25];
+        // Slot 0 has one PP UP, slot 1 two, slot 3 three.
+        let mut ups = 0b11_00_10_01;
+        assert!(swap_move_slots(&mut moves, &mut pp, &mut ups, 0, 1));
+        assert_eq!((moves, pp, ups), ([20, 10, 30, 40], [12, 35, 0, 25], 0b11_00_01_10), "move, PP and the two PP UP bits go together");
+        assert!(swap_move_slots(&mut moves, &mut pp, &mut ups, 3, 0));
+        assert_eq!((moves, pp, ups), ([40, 10, 30, 20], [25, 35, 0, 12], 0b10_00_01_11));
+        let before = (moves, pp, ups);
+        assert!(!swap_move_slots(&mut moves, &mut pp, &mut ups, 2, 2), "the same slot changes nothing");
+        assert!(!swap_move_slots(&mut moves, &mut pp, &mut ups, 1, 4), "a slot past the four changes nothing");
+        assert_eq!((moves, pp, ups), before);
+        let data = Data::source();
+        let mut rng = Rng { state: 5, calls: 0 };
+        let mut mon = Pokemon::create(&data, &mut rng, data.ids["SPECIES_PIDGEY"], 20, 31, Some(0), OtId::Player, 1).unwrap();
+        mon.moves = [10, 20, 30, 0];
+        mon.pp = [3, 9, 1, 0];
+        mon.pp_bonuses = 0b01;
+        assert!(mon.swap_moves(0, 2));
+        assert_eq!((mon.moves, mon.pp, mon.pp_bonuses), ([30, 20, 10, 0], [1, 9, 3, 0], 0b01_00_00));
     }
 }

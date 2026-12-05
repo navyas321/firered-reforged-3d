@@ -35,6 +35,9 @@ pub(super) enum Action {
 pub(super) const ACTIONS: [Action; 3] = [Action::Summary, Action::Switch, Action::Item];
 /// NICKNAME's own key on the list (RT on a controller, keys_for): it opens the name entry for the highlighted Pokemon.
 pub(super) const NICKNAME_KEY: KeyCode = KeyCode::KeyF;
+/// SELECT of the game (the key item's key in the field): on the MOVES page it picks a move up to switch it with another, and the second
+/// press (or A) puts it there (FireRed: A, pokemon_summary_screen.c 3600; here A opens MOVE MEMORY, so SELECT does it). B puts it back.
+pub(super) const SWAP_KEY: KeyCode = KeyCode::KeyN;
 /// The same with RIDE, for a Pokemon that may carry RED here (ride_field::may_ride), and with GET OFF while he rides it.
 pub(super) const ACTIONS_RIDE: [Action; 4] = [Action::Summary, Action::Switch, Action::Item, Action::Ride];
 pub(super) const ACTIONS_GET_OFF: [Action; 4] = [Action::Summary, Action::Switch, Action::Item, Action::GetOff];
@@ -122,6 +125,8 @@ pub(super) struct Team {
     pub actions: Vec<Action>,
     /// The highlighted move on the Summary's MOVES page (SU-2): its numbers and line show under the four.
     pub move_cursor: usize,
+    /// SELECT on the MOVES page picked this move (a place in the list of known moves) up to be switched with another (SwapMonMoveSlots).
+    pub swapping: Option<usize>,
     /// Opened by X / T (D-40). A on a card opens its actions as everywhere (the owner, 2026-12-04); only the BOXES key reads it.
     pub order: bool,
     /// Closed this frame: the key that closed it (Esc, B, T) must not also act on the field.
@@ -482,6 +487,24 @@ impl Team {
     pub fn start_nickname(&mut self, name: &str) {
         self.mode = Mode::Name(Entry::new(name, name_entry::POKEMON_NAME_MAX));
     }
+    /// SELECT (or A while a move is picked up) on the MOVES page: the first press picks the highlighted move up, the second puts it where
+    /// the cursor is, switching the two with their PP and PP UPs (SwapMonMoveSlots); the same place puts it back. Returns whether the
+    /// moves changed.
+    pub fn switch_moves(&mut self, m: &mut Pokemon) -> bool {
+        let slots = known_slots(m);
+        if slots.len() < 2 {
+            self.swapping = None;
+            return false;
+        }
+        let here = self.move_cursor.min(slots.len() - 1);
+        match self.swapping.take() {
+            None => {
+                self.swapping = Some(here);
+                false
+            }
+            Some(from) => from != here && from < slots.len() && m.swap_moves(slots[from], slots[here]),
+        }
+    }
     /// A press on the name entry; finishing renames the highlighted Pokemon and goes back to the list.
     pub fn name_press(&mut self, press: name_entry::Press) -> Effect {
         let Mode::Name(entry) = &mut self.mode else { return Effect::None };
@@ -680,6 +703,17 @@ pub(super) fn controls(
         }
         return;
     }
+    // A move picked up to be switched stays picked up only on the MOVES page.
+    if team.mode != Mode::Summary(2) {
+        team.swapping = None;
+    }
+    if team.mode == Mode::Summary(2) && keys.just_pressed(SWAP_KEY) {
+        let cursor = team.cursor;
+        if let Some(m) = session.state.party.get_mut(cursor) {
+            team.switch_moves(m);
+        }
+        return;
+    }
     // NICKNAME has its own button: from the list with nothing picked up, on a Pokemon that is not an egg.
     if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(NICKNAME_KEY) {
         let cursor = team.cursor;
@@ -709,6 +743,18 @@ That is a truly impeccable name!"));
     for (key, press) in KEY_PRESSES {
         if !keys.just_pressed(key) {
             continue;
+        }
+        // A move is picked up: A puts it down where the cursor is (as FireRed's A does), B puts it back; nothing else leaves the page.
+        if team.swapping.is_some() && team.mode == Mode::Summary(2) && matches!(press, Press::Confirm | Press::Back) {
+            if press == Press::Confirm {
+                let cursor = team.cursor;
+                if let Some(m) = session.state.party.get_mut(cursor) {
+                    team.switch_moves(m);
+                }
+            } else {
+                team.swapping = None;
+            }
+            break;
         }
         // JE-1: A on SKILLS is the JUDGE's button once the aide has given it (Modern); before that A does nothing there.
         if team.mode == Mode::Summary(1) && press == Press::Confirm && firered_native_prototype::judge::unlocked(&session.state) {

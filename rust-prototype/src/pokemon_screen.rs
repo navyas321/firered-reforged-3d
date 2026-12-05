@@ -403,7 +403,7 @@ fn tab_keys(pad_ui: bool, lb: &str, rb: &str) -> String {
 }
 
 /// The prompt bar for the mode and the device in use (D-47, D-50: no keyboard key with controller prompts).
-fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules, judge_ready: bool, can_nickname: bool) -> Vec<(String, String)> {
+fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules, judge_ready: bool, can_nickname: bool, moves_known: usize) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let (a, b, _x, lb, rb) = if pad_ui {
         (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::West), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
@@ -411,12 +411,17 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         // Esc closes the whole screen here, so BACK is Shift alone.
         (super::prompt_keys::OK, "Shift", "T", "Q", "E")
     };
+    let select = if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" };
     let updown = if pad_ui { "D-pad Up / Down" } else { "Up / Down" };
     match &team.mode {
         Mode::Name(_) if pad_ui => vec![p(a, "TYPE"), p(b, "DELETE"), p(lb, "PAGE"), p(pad.name(Gb::Start), "OK")],
         Mode::Name(_) => vec![p("Type", "NAME"), p("Backspace", "DELETE"), p("Enter", "OK"), p("Esc", "CANCEL")],
         // SU-1: the bar names the keys that work. LB / RB turn the tabs (left and right too); up and down go to the
         // team's other Pokemon, on the MOVES page to its other moves. A only where it does something (SU-3).
+        // A move is picked up: up and down choose the place, A or SELECT puts it there, B puts it back.
+        Mode::Summary(2) if team.swapping.is_some() => vec![p(updown, "CHOOSE"), p(a, "SWITCH HERE"), p(b, "PUT BACK")],
+        Mode::Summary(2) if rules.remember_moves && moves_known > 1 => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(a, "MOVE MEMORY"), p(select, "SWITCH"), p(b, "BACK")],
+        Mode::Summary(2) if moves_known > 1 => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(select, "SWITCH"), p(b, "BACK")],
         Mode::Summary(2) if rules.remember_moves => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(a, "MOVE MEMORY"), p(b, "BACK")],
         Mode::Summary(2) => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(b, "BACK")],
         // JE-1: the JUDGE's key on SKILLS once the aide has given it (Modern); it turns the numbers into words and back.
@@ -480,6 +485,7 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
         Mode::List | Mode::Choose => "Choose a POKéMON.".into(),
         Mode::Actions(_) => format!("Do what with {name}?"),
         // Up and down move the highlighted move here, so the way to the other Pokemon is said (SU-1).
+        Mode::Summary(2) if team.swapping.is_some() => "Switch which?".to_string(),
         Mode::Summary(2) => format!("{name}'s moves. INFO or SKILLS: Up / Down change POKéMON."),
         Mode::Summary(1) if team.judge => format!("The JUDGE rates each of {name}'s stats."),
         Mode::Summary(_) => format!("{name}'s summary."),
@@ -617,7 +623,7 @@ pub(super) fn draw(
             .collect(),
         panel: panel_lines(&team, data, m, session.state.player_name()),
         help: team.note.clone().unwrap_or_else(|| help(&team, data, party)),
-        prompts: prompts(&team, pad_ui, &pad, rules, judge_ready, !m.is_egg),
+        prompts: prompts(&team, pad_ui, &pad, rules, judge_ready, !m.is_egg, team_screen::known_slots(m).len()),
         judge: if on_skills && team.judge && judge_ready {
             firered_native_prototype::judge::STAT_LABELS.iter().zip(firered_native_prototype::judge::words(m.ivs)).map(|(label, word)| (label.to_string(), word.to_string())).collect()
         } else {
@@ -630,7 +636,8 @@ pub(super) fn draw(
         },
         pokerus: party.iter().map(|p| pokerus_word(p.pokerus)).collect(),
     };
-    let state = format!("{shown:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}/{}", p.species, p.held_item, p.follows)).collect::<Vec<_>>().join(","));
+    let swapping = team.swapping;
+    let state = format!("{shown:?} {swapping:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}/{}", p.species, p.held_item, p.follows)).collect::<Vec<_>>().join(","));
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -838,7 +845,7 @@ pub(super) fn draw(
                                         let id = m.moves[*slot];
                                         low.spawn((
                                             Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), padding: UiRect::axes(px(t::MOVE_ROW_PAD.0), px(t::MOVE_ROW_PAD.1)), ..default() },
-                                            BackgroundColor(if k == hl { t::PAPER_2 } else { Color::NONE }),
+                                            BackgroundColor(if team.swapping == Some(k) { accent.main().with_alpha(0.35) } else if k == hl { t::PAPER_2 } else { Color::NONE }),
                                             BorderRadius::all(px(t::MOVE_ROW_PAD.0)),
                                         ))
                                         .with_children(|r| {
@@ -982,7 +989,7 @@ mod tests {
         let team = Team::default();
         let pad = super::super::gamepad::Pad::default();
         let rules = firered_native_prototype::core::Rules::modern();
-        let nick = |pad_ui: bool, can: bool| prompts(&team, pad_ui, &pad, rules, false, can).into_iter().find(|(_, w)| w == "NICKNAME");
+        let nick = |pad_ui: bool, can: bool| prompts(&team, pad_ui, &pad, rules, false, can, 4).into_iter().find(|(_, w)| w == "NICKNAME");
         assert_eq!(nick(true, true), Some((pad.name(Gb::RightTrigger2).to_string(), "NICKNAME".to_string())));
         assert_eq!(nick(false, true).map(|(k, _)| k), Some("F".to_string()));
         assert_eq!(super::super::team_screen::NICKNAME_KEY, KeyCode::KeyF);
