@@ -47,7 +47,13 @@ pub(super) fn drive(
     }
     // A at the water.
     if let Some(ask) = s.game.pending_surf.take() {
-        if !battle.active && s.game.pending_script.is_none() && field.fx.is_none() && !field.active() && field_move::is_on(&session.data, &session.state, SURF) {
+        if !battle.active && s.game.pending_script.is_none() && field.fx.is_none() && !field.active() && !session.state.rules().no_hms() {
+            // FireRed original: the HMs keep the field: GetInteractedWaterScript's own scripts (surf.rs original_script).
+            if let Some(script) = surf::original_script(&session.data, &session.state, ask) {
+                s.game.pending_script = Some((script.into(), String::new()));
+                s.game.script_locked = true;
+            }
+        } else if !battle.active && s.game.pending_script.is_none() && field.fx.is_none() && !field.active() && field_move::is_on(&session.data, &session.state, SURF) {
             match ask {
                 // GetInteractedWaterScript: the script FireRed says for fast water.
                 Ask::TooFast => {
@@ -77,6 +83,9 @@ pub(super) fn drive(
             if s.game.start_surf(&s.world, surfer) && s.free_active {
                 s.free.begin_motion();
             }
+        } else {
+            // EventScript_UseSurf has ended with the effect begun: he is held until the Pokemon has done its move.
+            s.game.script_locked = true;
         }
     }
     // The avatar's state, and the mirror of STRENGTH.

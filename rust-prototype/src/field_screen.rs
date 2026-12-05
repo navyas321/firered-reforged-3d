@@ -2436,6 +2436,8 @@ fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
 }
 /// FLDEFF_USE_CUT_ON_TREE (include/constants/field_effects.h): the field-move scene's effect (field_move.rs).
 const FLDEFF_USE_CUT_ON_TREE: u16 = 2;
+/// FLDEFF_USE_SURF: EventScript_UseSurf's effect (field_effect.c UseSurfEffect_1 to _5): the scene, then the jump (surf_field.rs).
+const FLDEFF_USE_SURF: u16 = 9;
 
 /// A field move's scene under way (0.12.0 T-3): the party slot and kind of the Pokemon that came out, the move, the cell it
 /// works on, and the frames played (sixtieths of a second, field_move.rs). models.rs draws it; the script waits for its release.
@@ -3607,6 +3609,17 @@ pub(super) fn update(
                                 flying: false,
                                 bird: None,
                             });
+                        }
+                    }
+                    // FireRed original's SURF: the Pokemon of the party slot the script stored comes out; its release is the jump onto the water.
+                    Host::DoFieldEffect(FLDEFF_USE_SURF) => {
+                        let slot = field.vm.as_ref().map_or(0, |v| usize::try_from(v.field_effect_arguments[0]).unwrap_or(0));
+                        let who = firered_native_prototype::field_move::Doer::Team(slot);
+                        if let (Some(species), Some(surfer)) = (session.state.party.get(slot).map(|m| m.species), firered_native_prototype::surf::Surfer::of(who, &session.state.party)) {
+                            let target = simulation.game.position.offset(simulation.game.facing);
+                            field.fx = Some(FieldMoveFx::new(slot, species, firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::SURF), target));
+                            field.surf_use = Some(surfer);
+                            simulation.game.script_locked = true;
                         }
                     }
                     Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
