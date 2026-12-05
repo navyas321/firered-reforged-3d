@@ -31,12 +31,22 @@ pub struct Row {
 /// Gym's, 417 ERIKA, 418 KOGA). Their teams in FireRed's own data (core.json): GIOVANNI 348 ONIX 25, RHYHORN 24, KANGASKHAN 29;
 /// 349 NIDORINO 37, KANGASKHAN 35, RHYHORN 37, NIDOQUEEN 41; 350 RHYHORN 45, DUGTRIO 42, NIDOQUEEN 44, NIDOKING 45, RHYHORN 50;
 /// ERIKA VICTREEBEL 29, TANGELA 24, VILEPLUME 29; KOGA KOFFING 37, MUK 39, KOFFING 37, WEEZING 43.
-pub const TEAMS: [Row; 5] = [
+/// 0.19.0 (stretch 7): 419 BLAINE GROWLITHE 42, PONYTA 40, RAPIDASH 42, ARCANINE 47 (no CHARIZARD: his ARCANINE, the last of the highest
+/// level, is replaced by CHARIZARD with the Y stone, D-289); 420 SABRINA KADABRA 38, MR. MIME 37, VENOMOTH 38, ALAKAZAM 43; 432 to 434 the
+/// rival in Silph Co.: PIDGEOT 37, a Pokemon of 38, 35, 35 (ALAKAZAM in each) and his first partner fully grown at 40 (BLASTOISE, VENUSAUR,
+/// CHARIZARD): MG-13d gives the stone to the highest level of the Mega kinds, so the partner holds it; the Charmander rival's is the X stone
+/// (the Y stone is BLAINE's, D-289).
+pub const TEAMS: [Row; 11] = [
     Row { trainer: 348, form: "kangaskhan_mega", needs_key_stone: false },
     Row { trainer: 349, form: "kangaskhan_mega", needs_key_stone: true },
     Row { trainer: 350, form: "kangaskhan_mega", needs_key_stone: true },
     Row { trainer: 417, form: "venusaur_mega", needs_key_stone: true },
     Row { trainer: 418, form: "beedrill_mega", needs_key_stone: true },
+    Row { trainer: 419, form: "charizard_mega_y", needs_key_stone: true },
+    Row { trainer: 420, form: "alakazam_mega", needs_key_stone: true },
+    Row { trainer: 432, form: "blastoise_mega", needs_key_stone: true },
+    Row { trainer: 433, form: "venusaur_mega", needs_key_stone: true },
+    Row { trainer: 434, form: "charizard_mega_x", needs_key_stone: true },
 ];
 
 /// The row for a trainer's battle, or None: the rule's row is on (MODERN), the trainer has a row, and the player holds the KEY STONE
@@ -108,12 +118,19 @@ mod tests {
     #[test]
     fn a_team_with_no_mega_kind_has_its_closest_pokemon_replaced_and_never_grows() {
         let data = Data::source();
-        let expected: [(u16, usize, bool, &str, u8); 5] = [
+        let expected: [(u16, usize, bool, &str, u8); 11] = [
             (348, 2, false, "KANGASKHAN", 29),
             (349, 1, false, "KANGASKHAN", 35),
             (350, 4, true, "KANGASKHAN", 50),
             (417, 2, true, "VENUSAUR", 29),
             (418, 3, true, "BEEDRILL", 43),
+            // 0.19.0: BLAINE's ARCANINE (47) is the closest of the highest level and is replaced; SABRINA's ALAKAZAM (43) holds its own
+            // stone; the rival's partner (40, slot 4) holds the stone of its kind and the team keeps its other four.
+            (419, 3, true, "CHARIZARD", 47),
+            (420, 3, false, "ALAKAZAM", 43),
+            (432, 4, false, "BLASTOISE", 40),
+            (433, 4, false, "VENUSAUR", 40),
+            (434, 4, false, "CHARIZARD", 40),
         ];
         for (number, slot, replaced, kind, level) in expected {
             let row = TEAMS.iter().find(|r| r.trainer == number).unwrap();
