@@ -81,6 +81,29 @@ fn arrive(world: &World, map: String, cell: Cell, elevation: u8) -> At {
     At { map, cell, elevation }
 }
 
+/// Every map the walk from `from` can reach and how many cells of it, in the order they were found (a smoke that is stuck says it).
+pub fn reach_report(world: &World, from: &At) -> Vec<(String, usize)> {
+    let mut seen: std::collections::HashSet<At> = std::collections::HashSet::from([from.clone()]);
+    let mut queue = VecDeque::from([from.clone()]);
+    let mut counts: Vec<(String, usize)> = vec![(from.map.clone(), 1)];
+    while let Some(at) = queue.pop_front() {
+        if seen.len() > LIMIT {
+            break;
+        }
+        for d in [NORTH, SOUTH, WEST, EAST] {
+            let Some(next) = step(world, &at, d) else { continue };
+            if seen.insert(next.clone()) {
+                match counts.iter_mut().find(|(m, _)| *m == next.map) {
+                    Some(c) => c.1 += 1,
+                    None => counts.push((next.map.clone(), 1)),
+                }
+                queue.push_back(next);
+            }
+        }
+    }
+    counts
+}
+
 /// The directions from `from` to `map` (to `cell` on it, or anywhere on it when None), shortest in steps; None
 /// when there is no way. An empty list: already there.
 pub fn route(world: &World, from: &At, map: &str, cell: Option<Cell>) -> Option<Vec<Cell>> {
@@ -171,6 +194,7 @@ mod tests {
             }
             report.push_str(&format!("{map} {c:?} cell elevation {e}: way to the lift {:?}\n", route(&w, &from, "rocket_hideout_elevator", None).map(|p| p.len())));
         }
+        report.push_str(&format!("reach from B1F 17,2: {:?}\n", reach_report(&w, &At { map: "rocket_hideout_b1f".into(), cell: Cell(17, 2), elevation: 3 })));
         assert!(false, "{report}");
     }
     /// The Rocket Hideout's spinner floor (B2F and B3F) is part of the way down to GIOVANNI (0.16.0 R-12): a way from B1F's entrance to

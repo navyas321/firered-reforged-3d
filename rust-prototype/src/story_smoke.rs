@@ -1046,6 +1046,7 @@ pub(super) fn drive(
                     let (xs, ys): (Vec<i32>, Vec<i32>) = (seen.iter().map(|c| c.0).collect(), seen.iter().map(|c| c.1).collect());
                     let edge: Vec<String> = seen.iter().filter(|c| c.1 == ys.iter().copied().max().unwrap_or(0)).map(|c| format!("{c:?} south {:?}", firered_native_prototype::collision(&s.world, &at.map, *c, at.elevation, firered_native_prototype::SOUTH))).collect();
                     let people: Vec<String> = s.world.map(&at.map).npcs.iter().map(|n| format!("{} {:?} el{}", n.script.rsplit('_').next().unwrap_or(""), n.at, n.elevation)).collect();
+                    sm.note(format!("the maps the walk reaches from here and their cells: {:?}", super::route::reach_report(&s.world, &at)));
                     sm.note(format!("the lowest reached cells: {}; the map's people now: {}", edge.join(", "), people.join(", ")));
                     sm.note(format!("on this map alone {} cells are reached, x {:?}..{:?}, y {:?}..{:?}", seen.len(), xs.iter().min(), xs.iter().max(), ys.iter().min(), ys.iter().max()));
                     sm.note(format!("no way from {} {:?} (elevation {}) to {map}; the steps from here: {}", at.map, at.cell, at.elevation, dirs.join(", ")));
