@@ -756,7 +756,10 @@ for m in maps:
         m['warps'].append(dict(at=[warp['x'],warp['y']],map=target['id'],to=[destination['x'],destination['y']],source_index=original['warp_events'].index(warp)))
     for c in original.get('connections') or []:
         target=next((v for v in maps if originals[v['id']]['id']==c['map']),None)
-        if target:m['connections'].append(dict(direction=c['direction'],offset=c['offset'],map=target['id']))
+        # A connection is kept when the other map connects back to this one at the same place (the game's walking, drawing and border
+        # rules read both sides): FireRed's Saffron City lists the four roads, but they join SaffronCity_Connection, the map made for
+        # them, and its Route 6 edge is 12 cells off from Route 6's own (a stand-in map's slip, behind a gate building).
+        if target and any(b['map']==original['id'] and b['offset']==-c['offset'] for b in originals[target['id']].get('connections') or []):m['connections'].append(dict(direction=c['direction'],offset=c['offset'],map=target['id']))
 
 # Independently compare all imported map cells and used behavior attributes against a local
 # USA FireRed ROM (v1.0 or Rev 1) when one is present. Without a ROM (e.g. CI), the maps come from

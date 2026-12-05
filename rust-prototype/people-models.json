@@ -125,6 +125,9 @@
     "BEAUTY": {"kind": "person", "pack": "tr0033_00_woman"},
     "GENTLEMAN": {"kind": "person", "pack": "tr0053_00_gentleman"},
     "SWIMMER_M_WATER": {"kind": "person", "pack": "tr0036_00_swimmerm"},
+    "SWIMMER_M_LAND": {"kind": "person", "pack": "tr0036_00_swimmerm"},
+    "SWIMMER_F_WATER": {"kind": "person", "pack": "tr0037_00_swimmerf"},
+    "TUBER_M_WATER": {"kind": "person", "pack": "tr0036_00_swimmerm", "note": "Let's Go has no tuber (the same gap as TUBER_F); the swimmer is the nearest person, as for the water swimmers (0.19.0, Routes 19 to 21)"},
     "WORKER_M": {"kind": "person", "pack": "tr0042_00_engineer"},
     "WORKER_F": {"kind": "person", "pack": "tr0080_00_stafff"},
     "POLICEMAN": {"kind": "person", "pack": "tr0075_00_guard"},
@@ -153,6 +156,7 @@
     "FOSSIL": {"kind": "thing", "object": "fossil", "why": "Let's Go's own fossil (field/buildmodel obj_fossil01, 0.64 m across, a little under a cell); the DOME and the HELIX are one picture in FireRed and are one model here (BL-3184)."},
     "OLD_AMBER": {"kind": "thing", "object": "amber", "why": "Let's Go's own amber (field/buildmodel obj_amber01, 0.29 m long); drawn lying on what the cell holds (BL-3184)."},
     "SS_ANNE": {"kind": "thing", "with": "area", "why": "The ship of Vermilion's harbour is drawn by ss_anne_screen.rs, not by the people's update: Let's Go's own ship (t006r0301_00, named once there as LETS_GO_SHIP) when the player's models hold it, else a plain hull the game builds until scenery reaches Vermilion. It slides out on FireRed's frames (ss_anne_scene.rs). 0.13.0 T-4."},
+    "SEAGALLOP": {"kind": "thing", "with": "area", "why": "The ferry of Cinnabar Island's harbour (OBJ_EVENT_GFX_SEAGALLOP) is a boat the story's sailing scenes draw, not a person the people's update draws; it is placed so now that Cinnabar is in the game (0.19.0). The ferry scenes are a later piece."},
     "VAR_0": {"kind": "person", "variable": "VAR_OBJ_GFX_ID_0"},
     "PIDGEY": {"kind": "pokemon", "pokemon": "SPECIES_PIDGEY"},
     "CLEFAIRY": {"kind": "pokemon", "pokemon": "SPECIES_CLEFAIRY"},
@@ -179,6 +183,9 @@
     "VOLTORB": {"kind": "pokemon", "pokemon": "SPECIES_VOLTORB"},
     "WIGGLYTUFF": {"kind": "pokemon", "pokemon": "SPECIES_WIGGLYTUFF"},
     "ZAPDOS": {"kind": "pokemon", "pokemon": "SPECIES_ZAPDOS"},
+    "ARTICUNO": {"kind": "pokemon", "pokemon": "SPECIES_ARTICUNO"},
+    "DODUO": {"kind": "pokemon", "pokemon": "SPECIES_DODUO"},
+    "PIDGEOT": {"kind": "pokemon", "pokemon": "SPECIES_PIDGEOT"},
     "OMANYTE": {"kind": "pokemon", "pokemon": "SPECIES_OMANYTE", "id": 118},
     "KABUTO": {"kind": "pokemon", "pokemon": "SPECIES_KABUTO", "id": 147}
   }
