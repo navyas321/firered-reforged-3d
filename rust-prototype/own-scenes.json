@@ -98,7 +98,7 @@
     {
       "id": "OUTCAST_ISLAND_ALTERING_GIRL",
       "map": "outcast_island",
-      "at": [9, 21],
+      "at": [9, 22],
       "facing": "west",
       "kind": "OBJ_EVENT_GFX_LASS",
       "local_id": 200,

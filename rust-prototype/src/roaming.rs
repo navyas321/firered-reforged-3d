@@ -124,7 +124,7 @@ pub(super) fn update(
         let roamable = match &roamers.roamable {
             Some((m, r)) if *m == map_id => *r,
             _ => {
-                let r = roam::roamable(&map_id, table, |k, lo, hi| roam::battle_ready(&session.data, &battle.data, k, lo, hi));
+                let r = roam::roamable_with(&map_id, table, session.state.rules().beyond_kanto(), |k, lo, hi| roam::battle_ready(&session.data, &battle.data, k, lo, hi));
                 roamers.roamable = Some((map_id.clone(), r));
                 r
             }
@@ -157,6 +157,7 @@ pub(super) fn update(
             map,
             table,
             roamable,
+            both: session.state.rules().beyond_kanto(),
             enabled,
             frozen: p.menu
                 || team.open

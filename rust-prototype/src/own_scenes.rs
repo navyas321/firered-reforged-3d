@@ -1900,7 +1900,8 @@ mod tests {
             let (mut vm, mut sets, mut asked) = (Vm::start(&field, CLERK).unwrap(), Vec::new(), 0);
             for _ in 0..4096 {
                 match vm.run(&field, &core, &mut state, 64) {
-                    Err(_) | Ok(Step::End) => break,
+                    Err(e) => panic!("the clerk's script stopped: {e}"),
+                    Ok(Step::End) => break,
                     Ok(Step::Host(Host::Choice(crate::field::Request::Multichoice { id, .. }))) => {
                         sets.push(id);
                         state.events.var_set(0x800d, row).unwrap();

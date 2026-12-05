@@ -54,7 +54,7 @@ pub struct Row {
 /// 739, BULBASAUR 740, CHARMANDER 741). The League's rooms switch to them exactly where FireRed does (`call_if_set FLAG_SYS_CAN_LINK_WITH_RS`).
 pub const SECOND_TEAMS: [u16; 7] = [735, 736, 737, 738, 739, 740, 741];
 
-pub const TEAMS: [Row; 23] = [
+pub const TEAMS: [Row; 22] = [
     Row { trainer: 348, form: "kangaskhan_mega", needs_key_stone: false },
     Row { trainer: 349, form: "kangaskhan_mega", needs_key_stone: true },
     Row { trainer: 350, form: "kangaskhan_mega", needs_key_stone: true },

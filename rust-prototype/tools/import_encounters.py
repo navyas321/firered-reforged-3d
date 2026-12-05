@@ -45,12 +45,14 @@ def species_of(m):
     return {"species": m["species"].replace("SPECIES_", "").title(), "min_level": m["min_level"], "max_level": m["max_level"]}
 
 
-def with_leafgreen(group, lg_group):
+def with_leafgreen(group, lg_group, lg, map_name, kind):
     """PX-1: where LeafGreen's entry holds another kind or other levels in a slot, the slot keeps it beside FireRed's as `lg` (a game that
     takes both versions' Pokemon splits the slot's chance evenly). A group the two entries do not shape alike, or whose rates differ, keeps
     FireRed's alone (nothing is invented). Returns the number of slots that differ."""
-    if not lg_group or lg_group["encounter_rate"] != group["rate"] or len(lg_group["mons"]) != len(group["slots"]):
+    if lg is None:
         return 0
+    if not lg_group or lg_group["encounter_rate"] != group["rate"] or len(lg_group["mons"]) != len(group["slots"]):
+        raise SystemExit(f'{map_name}: LeafGreen has a {kind} group of another rate or slot count than FireRed ({group["rate"]}, {len(group["slots"])} slots): the importer has no rule for it')
     n = 0
     for slot, m in zip(group["slots"], lg_group["mons"]):
         other = species_of(m)
@@ -61,16 +63,17 @@ def with_leafgreen(group, lg_group):
 
 
 def tables_of(e, lg=None):
+    map_name = e["map"].replace("MAP_", "").lower()
     entry = {}
     if "land_mons" in e and e["land_mons"]:
         entry["land"] = {"rate": e["land_mons"]["encounter_rate"], "slots": [species_of(m) for m in e["land_mons"]["mons"]]}
-        shared_slots[0] += with_leafgreen(entry["land"], lg and lg.get("land_mons"))
+        shared_slots[0] += with_leafgreen(entry["land"], lg and lg.get("land_mons"), lg, map_name, "land")
     if "water_mons" in e and e["water_mons"]:
         entry["water"] = {"rate": e["water_mons"]["encounter_rate"], "slots": [species_of(m) for m in e["water_mons"]["mons"]]}
-        shared_slots[0] += with_leafgreen(entry["water"], lg and lg.get("water_mons"))
+        shared_slots[0] += with_leafgreen(entry["water"], lg and lg.get("water_mons"), lg, map_name, "water")
     if "rock_smash_mons" in e and e["rock_smash_mons"]:
         entry["rock_smash"] = {"rate": e["rock_smash_mons"]["encounter_rate"], "slots": [species_of(m) for m in e["rock_smash_mons"]["mons"]]}
-        shared_slots[0] += with_leafgreen(entry["rock_smash"], lg and lg.get("rock_smash_mons"))
+        shared_slots[0] += with_leafgreen(entry["rock_smash"], lg and lg.get("rock_smash_mons"), lg, map_name, "rock smash")
     if "fishing_mons" in e and e["fishing_mons"]:
         chances = fields["fishing_mons"]["encounter_rates"]
         entry["fishing"] = {
@@ -79,7 +82,12 @@ def tables_of(e, lg=None):
             # ChooseWildMonIndex_Fishing: each rod draws among its own slots by these chances (wild_encounters.json fields)
             "rods": {rod: {"slots": idx, "chances": [chances[i] for i in idx]} for rod, idx in fields["fishing_mons"]["groups"].items()},
         }
-        shared_slots[0] += with_leafgreen(entry["fishing"], lg and lg.get("fishing_mons"))
+        shared_slots[0] += with_leafgreen(entry["fishing"], lg and lg.get("fishing_mons"), lg, map_name, "fishing")
+    # A LeafGreen group FireRed's entry lacks is as little to be dropped in silence.
+    if lg is not None:
+        for kind in ("land_mons", "water_mons", "rock_smash_mons", "fishing_mons"):
+            if lg.get(kind) and not e.get(kind):
+                raise SystemExit(f'{map_name}: LeafGreen has a {kind} group FireRed has not: the importer has no rule for it')
     return entry
 
 
