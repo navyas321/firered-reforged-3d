@@ -59,7 +59,9 @@ pub const VARIABLES: std::ops::RangeInclusive<u16> = 0x40BD..=0x40C6;
 /// The game's own variables taken, by name (a script may write these): a row is added here when a scene needs one.
 /// VAR_GAME_MEGA_GIFT_STEP: how many of the Celadon Hideout's five gifts (the KEY STONE, then VENUSAURITE, CHARIZARDITE X, CHARIZARDITE Y and
 /// BLASTOISINITE) are in the bag, 0 to 5: a bag with no room for the next stops the giving there and the talk goes on from that gift.
-pub const TAKEN_VARIABLES: [(&str, u16); 1] = [("VAR_GAME_MEGA_GIFT_STEP", 0x40BD)];
+/// 0.21.0: VAR_GAME_LANCE_LAST_MEGA: the form LANCE had in the player's last battle with him, 1 to 3 (0: none yet; league::lance_draw);
+/// VAR_GAME_FAN_CLUB_TIMER: the Fan Club's timer (league::fan_timer; trainer_fan_club.c's fanClub->timer).
+pub const TAKEN_VARIABLES: [(&str, u16); 3] = [("VAR_GAME_MEGA_GIFT_STEP", 0x40BD), ("VAR_GAME_LANCE_LAST_MEGA", 0x40BE), ("VAR_GAME_FAN_CLUB_TIMER", 0x40BF)];
 /// The numbers of FLAGS no row of game-flags.json has.
 pub fn free_flags() -> Vec<u16> {
     FLAGS.chain(EXTRA_FLAGS).filter(|n| !crate::game_flags::all().iter().any(|f| f.id() == *n)).collect()

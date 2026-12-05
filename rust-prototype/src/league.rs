@@ -85,6 +85,11 @@ pub fn fan_timer(timer: u16, which: u16, fans: u16) -> (u16, bool) {
     }
 }
 
+/// VAR_GAME_LANCE_LAST_MEGA (own_scenes.rs TAKEN_VARIABLES): the form of the player's last battle with LANCE, 1 to 3, 0 for none yet.
+pub const VAR_LANCE_LAST_MEGA: u16 = 0x40BE;
+/// VAR_GAME_FAN_CLUB_TIMER (own_scenes.rs TAKEN_VARIABLES): the Fan Club's timer.
+pub const VAR_FAN_CLUB_TIMER: u16 = 0x40BF;
+
 /// LANCE's three Mega Evolutions (D-292: "make lance randomly cycle between the 3 as a twist"), in the order the draw numbers them.
 pub const LANCE_FORMS: [&str; 3] = ["aerodactyl_mega", "gyarados_mega", "charizard_mega_x"];
 
