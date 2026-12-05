@@ -3099,7 +3099,10 @@ mod tests {
                     asked = Some((tutor, vm.strings[1].clone()));
                     if let Some(slot) = taught {
                         let mv = core.tutor_move(usize::from(tutor)).unwrap();
-                        crate::learn::give_move(core, &mut state.party[slot], mv).unwrap();
+                        // A full set forgets its first move, as the player's answer on the lesson screen does (a level 50 starter knows four).
+                        if crate::learn::give_move(core, &mut state.party[slot], mv).unwrap().is_none() {
+                            crate::learn::give_move_replacing_first(core, &mut state.party[slot], mv).unwrap();
+                        }
                         state.events.var_set(0x800d, 1).unwrap();
                     } else {
                         state.events.var_set(0x800d, 0).unwrap();
@@ -3125,7 +3128,6 @@ mod tests {
     /// lesson: the lead is not VENUSAUR, CHARIZARD or BLASTOISE); a VENUSAUR at 254 is refused; a VENUSAUR at 255 is offered FRENZY PLANT (tutor 15) and,
     /// taught, sets FLAG_TUTOR_FRENZY_PLANT; after it the same VENUSAUR is refused (once each) and a VENUSAUR that is not the lead is not looked at.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the tutor flag or move is not found after its script"]
     fn the_cape_brink_tutor_of_firered_original_refuses_a_sceptile() {
         let field = Data::source();
         let core = crate::core::Data::source();
@@ -3160,7 +3162,6 @@ mod tests {
     /// Pokemon; here the lesson is played into the slot the player chose). The three flags and the last (FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK) come as
     /// FireRed sets them: each move's flag at its lesson, the last when the third is taught.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the tutor flag or move is not found after its script"]
     fn the_cape_brink_tutor_of_modern_teaches_a_sceptile_frenzy_plant_once() {
         let field = Data::source();
         let core = crate::core::Data::source();
