@@ -171,11 +171,15 @@ fn stalls_csv() -> String {
     }
     out
 }
-pub(super) struct RenderMarks;
+/// The render world's stamps: only in a smoke run (`true`); in normal play the plugin adds nothing to the render schedule.
+pub(super) struct RenderMarks(pub bool);
 impl Plugin for RenderMarks {
     fn build(&self, _: &mut App) {}
     fn finish(&self, app: &mut App) {
         use bevy::render::{Render, RenderApp, RenderSystems as S};
+        if !self.0 {
+            return;
+        }
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
         render.add_systems(Render, (|| render_stamp(0)).before(S::ExtractCommands));
         render.add_systems(Render, (|| render_stamp(1)).after(S::ExtractCommands));
@@ -205,7 +209,7 @@ fn render_csv() -> String {
         }
         line.push_str(&format!(",{:.3}\n", f[NSTAMP - 1] - f[0]));
         out.push_str(&line);
-        last_end = f[9];
+        last_end = f[NSTAMP - 1];
     }
     out
 }
