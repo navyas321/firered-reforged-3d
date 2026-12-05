@@ -175,6 +175,10 @@ pub(super) struct Model {
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
+/// The model key of a Pokemon in the PC (`pokemon_key`'s forms, for a box slot).
+pub(super) fn box_pokemon_key(data: &firered_native_prototype::core::Data, b: &firered_native_prototype::core::BoxPokemon) -> String {
+    worn_key(firered_native_prototype::fr_forms::box_pokemon_key(data, b, species_form_key(data, b.species, b.form)), b.is_shiny())
+}
 impl Catalog {
     /// A catalog that holds no model (a test with no assets: nobody is drawn).
     #[cfg(test)]
@@ -222,15 +226,23 @@ pub(super) fn species_form_key(data: &firered_native_prototype::core::Data, spec
 pub(super) fn worn_key(key: String, shiny: bool) -> String {
     if shiny { drawn_key(&format!("{key}{SHINY}"), &key) } else { key }
 }
+/// The model key of a Pokemon: its kind's, its regional form's, FireRed's own forms (an UNOWN's letter, DEOXYS's ATTACK Forme: `fr_forms`),
+/// each in its shiny colours when its ids say it is shiny (`core::is_shiny`, SH-1).
+pub(super) fn pokemon_key(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
+    worn_key(firered_native_prototype::fr_forms::pokemon_key(data, m, species_form_key(data, m.species, m.form)), m.is_shiny())
+}
 /// `species_form_key` of one of the player's Pokemon, shiny as its ids say (`core::is_shiny`, SH-1).
 pub(super) fn mon_key(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
-    worn_key(species_form_key(data, m.species, m.form), m.is_shiny())
+    pokemon_key(data, m)
 }
 impl Catalog {
-    /// A model's entry: the key's own, else (a form whose model is not imported yet: `rattata_alola`; a shiny model that was not made:
-    /// `pikachu_shiny`) its kind's, so it is drawn as the kind until its own model is there.
+    /// A model's entry: the key's own, else (a form whose model is not imported yet: `rattata_alola`, `unown_b`, `castform_rainy`,
+    /// `deoxys_attack`; a shiny model that was not made: `pikachu_shiny`) its kind's, so it is drawn as the kind until its own model is there.
     fn entry(&self, key: &str) -> Option<&Model> {
-        self.0.get(key).or_else(|| key.strip_suffix("_alola").or_else(|| key.strip_suffix(SHINY)).and_then(|kind| self.0.get(kind)))
+        self.0.get(key).or_else(|| {
+            let kind = key.strip_suffix("_alola").or_else(|| key.strip_suffix(SHINY)).or_else(|| firered_native_prototype::fr_forms::base_key(key))?;
+            self.entry(kind)
+        })
     }
     /// Every imported Pokémon, in Pokédex order (the look report's list).
     pub(super) fn pokemon_keys(&self) -> Vec<String> {
@@ -458,7 +470,7 @@ pub(super) fn cache(
     if cache.map != s.game.map {
         cache.map = s.game.map.clone();
         cache.wild.clear();
-        if let Some(land) = field.encounter_data.encounters.get(&s.game.map).and_then(|m| m.land.as_ref()) {
+        if let Some(land) = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, &s.game.map)).and_then(|m| m.land.as_ref()) {
             for slot in &land.slots {
                 let key = firered_native_prototype::battle::kind_key_of(&slot.species);
                 if !cache.queue.contains(&key) {

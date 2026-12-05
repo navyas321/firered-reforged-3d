@@ -174,6 +174,24 @@ pub struct CardInfo {
     pub held: firered_native_prototype::held_items::Mark,
 }
 
+/// An egg's card (BR-9): FireRed's party menu shows only "EGG": no level, no HP, no status, no sex, no item, and not the kind's picture.
+pub fn egg_card(mut info: CardInfo, icon: Portrait) -> CardInfo {
+    info.name = "EGG".into();
+    info.level = 0;
+    info.hp = 0;
+    info.max_hp = 0;
+    info.gender = None;
+    info.status = None;
+    info.held = Default::default();
+    info.portrait = Some(icon);
+    info
+}
+
+/// Whether a card is an egg's (`egg_card`): no level and no HP to show.
+fn is_egg_card(info: &CardInfo) -> bool {
+    info.max_hp == 0 && info.level == 0
+}
+
 /// A status's badge colours: the fill and the edge of FireRed's icon for it (FNT for anything else).
 pub fn status_colours(word: &str) -> (Color, Color) {
     match word {
@@ -399,16 +417,20 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
                         small_chip(n, kit, tag, accent.main());
                     }
                 });
-                r.spawn(Node { align_items: AlignItems::Baseline, column_gap: px(t::LEVEL_GAP), ..default() }).with_children(|l| {
-                    l.spawn(kit.text(t::LEVEL_LABEL, "Lv", if fainted { ink } else { t::INK_SOFT }));
-                    l.spawn(kit.text(t::LEVEL, info.level.to_string(), ink));
+                if !is_egg_card(info) {
+                    r.spawn(Node { align_items: AlignItems::Baseline, column_gap: px(t::LEVEL_GAP), ..default() }).with_children(|l| {
+                        l.spawn(kit.text(t::LEVEL_LABEL, "Lv", if fainted { ink } else { t::INK_SOFT }));
+                        l.spawn(kit.text(t::LEVEL, info.level.to_string(), ink));
+                    });
+                }
+            });
+            if !is_egg_card(info) {
+                b.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
+                    hp_bar(r, info.hp, info.max_hp, None);
+                    r.spawn(Node { width: px(t::HP_NUMBERS_W), justify_content: JustifyContent::End, ..default() })
+                        .with_child(kit.text(t::NUMBER, format!("{}/{}", info.hp, info.max_hp), ink));
                 });
-            });
-            b.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
-                hp_bar(r, info.hp, info.max_hp, None);
-                r.spawn(Node { width: px(t::HP_NUMBERS_W), justify_content: JustifyContent::End, ..default() })
-                    .with_child(kit.text(t::NUMBER, format!("{}/{}", info.hp, info.max_hp), ink));
-            });
+            }
         });
     });
 }

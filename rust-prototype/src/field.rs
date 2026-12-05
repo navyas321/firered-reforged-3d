@@ -58,10 +58,15 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
     (1..KANTO_DEX_COUNT).chain(KANTO_DEX_COUNT + 1..=JOHTO_DEX_COUNT - 3).chain(JOHTO_DEX_COUNT + 1..=NATIONAL_DEX_COUNT - 2).all(caught)
 }
 
+/// HasAllKantoMons (pokedex.c 110-121): every Pokemon of the Kanto Dex caught but MEW.
+pub fn has_all_kanto_mons(caught: impl Fn(u16) -> bool) -> bool {
+    (1..KANTO_DEX_COUNT).all(caught)
+}
+
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
-/// rematch questions (vs_seeker.rs), whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
+/// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 43] = [
+pub const VM_SPECIALS: [&str; 67] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -86,6 +91,10 @@ pub const VM_SPECIALS: [&str; 43] = [
     "HasEnoughMonsForDoubleBattle",
     "ShowTrainerCantBattleSpeech",
     "GetTrainerBattleMode",
+    "EnterSafariMode",
+    "ExitSafariMode",
+    "IsThereRoomInAnyBoxForMorePokemon",
+    "CreateEnemyEventMon",
     "IsThereMonInRoute5Daycare",
     "CountPartyNonEggMons",
     "CountPartyAliveNonEggMons_IgnoreVar0x8004Slot",
@@ -99,10 +108,31 @@ pub const VM_SPECIALS: [&str; 43] = [
     "GetNumMovesSelectedMonHas",
     "BufferMoveDeleterNicknameAndMove",
     "MoveDeleterForgetMove",
-    "EnterSafariMode",
-    "ExitSafariMode",
-    "IsThereRoomInAnyBoxForMorePokemon",
+    "GetDaycareState",
+    "GetDaycarePokemonCount",
+    "GetDaycareMonNicknames",
+    "StoreSelectedPokemonInDaycare",
+    "GetNumLevelsGainedFromDaycare",
+    "GetDaycareCost",
+    "DaycareMonReceivedMail",
+    "RejectEggFromDayCare",
+    "GiveEggFromDaycare",
+    "SetDaycareCompatibilityString",
+    "ShowFieldMessageStringVar4",
+    "BufferBigGuyOrBigGirlString",
+    "DoesPlayerPartyContainSpecies",
+    "PlayerPartyContainsSpeciesWithPlayerID",
+    "SampleResortGorgeousMonAndReward",
+    "SetPostgameFlags",
+    "CapeBrinkGetMoveToTeachLeadPokemon",
+    "HasLearnedAllMovesFromCapeBrinkTutor",
     // The own specials (own_scenes.rs OWN_SPECIALS, numbered from OWN_SPECIAL_BASE): answered below by name, the same as FireRed's.
+    "MasterDuelCheck",
+    "MasterShowMeCheck",
+    "MasterGiveTitle",
+    "MasterTitleCount",
+    "MasterNextTitle",
+    // The bed's and OAK's (0.20.0): the own specials of the other line.
     "BedRestTarget",
     "RestAtBed",
     "JohtoStarterOpen",
@@ -266,6 +296,8 @@ pub enum Host {
     /// `setdynamicwarp`: where the doors of a lift lead now (scrcmd.c ScrCmd_setdynamicwarp: the map, the warp id, and x and y
     /// through VarGet). The field keeps it on the game (Game::dynamic_warp).
     DynamicWarp { map: [u8; 2], x: u16, y: u16 },
+    /// setescapewarp (ScrCmd_setescapewarp, SetEscapeWarp): where the ESCAPE ROPE and DIG lead from this map on.
+    EscapeWarp { map: [u8; 2], x: u16, y: u16 },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -302,13 +334,14 @@ pub fn mons_state_to_doubles(party: &[crate::core::Pokemon]) -> u16 {
     if party.len() == 1 {
         return PLAYER_HAS_ONE_MON;
     }
-    let alive = party.iter().filter(|p| p.hp != 0 && p.species != 0 && p.species != SPECIES_EGG).count();
+    let alive = party.iter().filter(|p| p.hp != 0 && p.species != 0 && p.species != SPECIES_EGG && !p.is_egg).count();
     if alive > 1 {
         PLAYER_HAS_TWO_USABLE_MONS
     } else {
         PLAYER_HAS_ONE_USABLE_MON
     }
 }
+
 
 pub struct Vm {
     pub pc: Option<u32>,
@@ -336,6 +369,10 @@ pub struct Vm {
     /// A text the script shows in place of an original one (its address), as raw script text: Oak's aide's last line
     /// under the EXP. SHARE row ON (D-297, A-149). None otherwise.
     pub text_override: Option<(u32, String)>,
+    /// gStringVar4: the text a special wrote for `msgbox gStringVar4` to show (the Trainer Tower's speeches), in the field text's form.
+    pub string4: Option<String>,
+    /// gStringVar4 as the Four Island Day Care woman's compatibility line leaves it (breeding.rs): what `ShowFieldMessageStringVar4` shows. None otherwise.
+    pub string_var4: Option<String>,
     /// gFieldEffectArguments (field_effect.c): what `setfieldeffectargument` stored for the field effect that follows
     /// (a field move's party slot is argument 0).
     pub field_effect_arguments: [i16; 8],
@@ -435,6 +472,8 @@ impl Vm {
             battle_not_enough_text: 0,
             intro_stage: 0,
             text_override: None,
+            string4: None,
+            string_var4: None,
             field_effect_arguments: [0; 8],
             lent: None,
             wild: None,
@@ -561,6 +600,9 @@ impl Vm {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
+        // The game's own scripts ask which world they run in (SV-11 to SV-14): VAR_GAME_MODERN_WORLD is 1 where the preset has what FireRed
+        // does not (`Rules::beyond_kanto`). Only the runner writes it; FireRed's scripts never read it.
+        let _ = state.events.var_set(crate::own_scenes::VAR_GAME_MODERN_WORLD, u16::from(state.rules().beyond_kanto()));
         for _ in 0..budget {
             let Some(pc) = self.pc else {
                 return Ok(Step::End);
@@ -906,6 +948,12 @@ impl Vm {
                     map,
                 }));
             }
+            // ScrCmd_setweather and ScrCmd_doweather (scrcmd.c 1100-1120): the field's weather. The game has no field weather (none is drawn on
+            // any map), so the kind it is told is read and left: the Navel Rock summit's HO-OH scene clears the summit's shade with it.
+            "setweather" => {
+                let _kind = self.half(data)?;
+            }
+            "doweather" => {}
             "setworldmapflag" => {
                 let id = self.half(data)?;
                 state.events.flag_set(id);
@@ -1049,8 +1097,8 @@ impl Vm {
                 };
                 let index = self.half(data)?;
                 let name = if index >= crate::own_scenes::OWN_SPECIAL_BASE {
-                    // The game's own specials (the bed): numbers above FireRed's table, by name.
-                    crate::own_scenes::OWN_SPECIALS.get(usize::from(index - crate::own_scenes::OWN_SPECIAL_BASE)).ok_or("Unknown own special")?.to_string()
+                    // An own special (own_scenes.rs OWN_SPECIALS): past FireRed's table, answered below.
+                    crate::own_scenes::OWN_SPECIALS.get(usize::from(index - crate::own_scenes::OWN_SPECIAL_BASE)).ok_or("Invalid own special")?.to_string()
                 } else {
                     let table = data.label("gSpecials")? as usize + usize::from(index) * 4;
                     let address = data
@@ -1065,6 +1113,48 @@ impl Vm {
                 };
                 let result = destination.unwrap_or(0x800d);
                 match name.as_str() {
+                    // The Master Trainers' own specials (0.25.0, master_trainers.rs): the kind is VAR_0x8004's.
+                    // MasterDuelCheck: the verdict's code (0 ready, 1 no Pokemon of the kind, 2 no Pokemon at all, 3 beaten today, 4 the rule is off).
+                    "MasterDuelCheck" => {
+                        let kind = state.events.var_get(0x8004)?;
+                        let verdict = crate::master_trainers::verdict(state, kind, crate::master_trainers::today());
+                        state.events.var_set(result, verdict.code())?;
+                        return Ok(None);
+                    }
+                    // MasterShowMeCheck (MT-5): 0 a Pokemon of the kind at level 70 or above is in the team, 1 none is, 2 the title is won already.
+                    "MasterShowMeCheck" => {
+                        let kind = state.events.var_get(0x8004)?;
+                        let code = if !state.rules().master_trainers() {
+                            1
+                        } else if state.masters.won.contains_key(&kind) {
+                            2
+                        } else if crate::master_trainers::show_me_bar(state, kind) {
+                            0
+                        } else {
+                            1
+                        };
+                        state.events.var_set(result, code)?;
+                        return Ok(None);
+                    }
+                    // MasterGiveTitle: the title of the kind is won (a show-me trainer's); TRUE when it makes the GRAND MASTER.
+                    "MasterGiveTitle" => {
+                        let kind = state.events.var_get(0x8004)?;
+                        let grand = crate::master_trainers::record_win(state, kind, crate::master_trainers::today());
+                        state.events.var_set(result, u16::from(grand))?;
+                        return Ok(None);
+                    }
+                    // MasterTitleCount: how many titles the player can show (the GRAND MASTER counts).
+                    "MasterTitleCount" => {
+                        state.events.var_set(result, state.masters.titles().len() as u16)?;
+                        return Ok(None);
+                    }
+                    // MasterNextTitle (MT-7): the title after the shown one is the shown one now; its kind's name is {STR_VAR_1} ("GRAND" for the GRAND MASTER).
+                    "MasterNextTitle" => {
+                        let next = state.masters.next_title(state.masters.shown);
+                        state.masters.shown = next;
+                        self.strings[0] = if next == crate::master_trainers::GRAND { "GRAND".to_string() } else { core.species_label(next) };
+                        return Ok(None);
+                    }
                     // GetProfOaksRatingMessage (prof_pc.c 106-109): ShowFieldMessage of the rating for VAR_0x8004's count,
                     // VAR_RESULT TRUE when complete; the script waits on it (waitmessage) as on any message.
                     "GetProfOaksRatingMessage" => {
@@ -1111,7 +1201,7 @@ impl Vm {
                     // HasAllKantoMons (pokedex.c 110-121): every Pokemon of the Kanto Dex caught but MEW (the Condominiums' designer,
                     // the trainer card's star).
                     "HasAllKantoMons" => {
-                        state.events.var_set(result, u16::from((1..KANTO_DEX_COUNT).all(|n| state.pokedex.caught_national(n))))?;
+                        state.events.var_set(result, u16::from(has_all_kanto_mons(|n| state.pokedex.caught_national(n))))?;
                         return Ok(None);
                     }
                     // ShouldTryRematchBattle (vs_seeker.c 1013-1045): TRUE when the trainer of the command just run is in the table and
@@ -1251,6 +1341,70 @@ impl Vm {
                         }
                         return Ok(None);
                     }
+                    // Four Island's Day Care (breeding.rs; daycare.c): the two kept Pokemon, the egg and the woman's words.
+                    "GetDaycareState"
+                    | "GetDaycarePokemonCount"
+                    | "GetDaycareMonNicknames"
+                    | "StoreSelectedPokemonInDaycare"
+                    | "GetNumLevelsGainedFromDaycare"
+                    | "GetDaycareCost"
+                    | "DaycareMonReceivedMail"
+                    | "RejectEggFromDayCare"
+                    | "GiveEggFromDaycare" => {
+                        if let Some(answer) = crate::breeding::special(&name, core, state, &mut self.strings)? {
+                            state.events.var_set(result, answer)?;
+                        }
+                        return Ok(None);
+                    }
+                    // SetDaycareCompatibilityString (daycare.c 1338): gStringVar4 is the line of the pair's score; ShowFieldMessageStringVar4
+                    // (field_specials.c 120) shows it as the script's message, in the place of an original text the script does not use after it.
+                    "SetDaycareCompatibilityString" => {
+                        self.string_var4 = Some(crate::breeding::compatibility_line(core, state));
+                        return Ok(None);
+                    }
+                    "ShowFieldMessageStringVar4" if self.string_var4.is_some() => {
+                        let at = data.label("DayCare_Text_Huh")?;
+                        self.text_override = Some((at, self.string_var4.take().unwrap_or_default() + "$"));
+                        return Ok(Some(Host::Message(at)));
+                    }
+                    // The Sevii story's specials (sevii_story.rs; field_specials.c, save_location.c): Lostelle's "Big guy", Selphy's wish and the
+                    // party checks of her house and the Egg Gentleman's, the postgame flag Celio's link sets.
+                    "BufferBigGuyOrBigGirlString"
+                    | "DoesPlayerPartyContainSpecies"
+                    | "PlayerPartyContainsSpeciesWithPlayerID"
+                    | "SampleResortGorgeousMonAndReward"
+                    | "SetPostgameFlags" => {
+                        if let Some(answer) = crate::sevii_story::special(&name, core, state, &mut self.strings)? {
+                            state.events.var_set(result, answer)?;
+                        }
+                        return Ok(None);
+                    }
+                    // CapeBrinkGetMoveToTeachLeadPokemon (field_specials.c 2219-2268): VAR_RESULT TRUE when a Pokemon can be taught; 0x8005 is the
+                    // tutor number, 0x8006 the moves it knows, 0x8007 its slot; STR_VAR_2 is the move's name. FireRed original looks at the lead
+                    // only; Modern at the whole party (SV-16, SV-17: State::cape_brink_offer).
+                    "CapeBrinkGetMoveToTeachLeadPokemon" => {
+                        let offer = state.cape_brink_offer(core);
+                        if let Some((tutor, slot, known)) = offer {
+                            state.events.var_set(0x8005, tutor as u16)?;
+                            state.events.var_set(0x8006, known as u16)?;
+                            state.events.var_set(0x8007, slot as u16)?;
+                            let mv = core.tutor_move(tutor).ok_or("No Cape Brink move")?;
+                            *self.strings.get_mut(1).ok_or("Invalid string buffer")? =
+                                core.text.move_name(mv).map_or_else(|| crate::learn::move_label(core, mv), str::to_string);
+                        } else {
+                            state.events.var_set(0x8007, 0)?;
+                        }
+                        state.events.var_set(result, u16::from(offer.is_some()))?;
+                        return Ok(None);
+                    }
+                    // HasLearnedAllMovesFromCapeBrinkTutor (field_specials.c 2269-2290): the move of tutor number 0x8005 is taught (its flag is set);
+                    // TRUE when all three are.
+                    "HasLearnedAllMovesFromCapeBrinkTutor" => {
+                        let tutor = usize::from(state.events.var_get(0x8005)?);
+                        let all = state.cape_brink_taught(tutor);
+                        state.events.var_set(result, u16::from(all))?;
+                        return Ok(None);
+                    }
                     // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
                     // HasEnoughMonsForDoubleBattle (script_pokemon_util.c 91-108): GetMonsStateToDoubles in VAR_RESULT.
                     "HasEnoughMonsForDoubleBattle" => {
@@ -1263,10 +1417,13 @@ impl Vm {
                         state.events.var_set(result, state.party.len() as u16)?;
                         return Ok(None);
                     }
-                    // StartLegendaryBattle (battle_setup.c 349-380): the battle `setwildbattle` made, fought as `dowildbattle` fights it
-                    // (StartScriptedWildBattle); only the transition and the music differ (ARTICUNO, ZAPDOS, MOLTRES: MUS_VS_LEGEND). The script
-                    // then reads GetBattleOutcome, and a catch is what removes the bird (FLAG_SYS_SPECIAL_WILD_BATTLE, as for SNORLAX).
-                    "StartLegendaryBattle" => return Ok(Some(Host::DoWildBattle)),
+                    // CreateEnemyEventMon (pokemon.c 6215): what `seteventmon` named (VAR_0x8004 the species, 0x8005 the level, 0x8006 the held
+                    // item) is the Pokemon the battle that follows (StartLegendaryBattle) fights, as `setwildbattle` makes it.
+                    "CreateEnemyEventMon" => {
+                        let (species, level, item) = (state.events.var_get(0x8004)?, state.events.var_get(0x8005)?, state.events.var_get(0x8006)?);
+                        self.wild = Some((species, u8::try_from(level).map_err(|_| format!("CreateEnemyEventMon: level {level}"))?, item));
+                        return Ok(None);
+                    }
                     _ => {}
                 }
                 return Ok(Some(Host::Special { name, destination }));
@@ -1319,6 +1476,12 @@ impl Vm {
                     crate::core::GiveMonResult::Full => 2,
                 };
                 Self::result(state, res)?;
+            }
+            // ScrCmd_giveegg (scrcmd.c): ScriptGiveEgg(VarGet(species)), GiveMonToPlayer's answer in VAR_RESULT (sevii_story.rs).
+            "giveegg" => {
+                let species = self.value(data, state)?;
+                let answer = crate::sevii_story::give_egg(core, state, species)?;
+                Self::result(state, answer)?;
             }
             "bufferspeciesname" => {
                 let i = self.byte(data)? as usize;
@@ -1373,6 +1536,12 @@ impl Vm {
                 let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
                 let (x, y) = (self.value(data, state)?, self.value(data, state)?);
                 self.set_warp = Some(([group, num], x, y));
+            }
+            // ScrCmd_setescapewarp (scrcmd.c 855-865): the escape warp the ESCAPE ROPE and DIG take, set by the map (Berry Forest's).
+            "setescapewarp" => {
+                let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                let (x, y) = (self.value(data, state)?, self.value(data, state)?);
+                return Ok(Some(Host::EscapeWarp { map: [group, num], x, y }));
             }
             "setdynamicwarp" => {
                 let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
@@ -1488,6 +1657,17 @@ impl Vm {
                         self.battle_flags = flags;
                         self.post_battle_pc = self.pc;
                         self.pc = Some(data.label(if mode == 5 { "EventScript_TryDoRematchBattle" } else { "EventScript_TryDoDoubleRematchBattle" })?);
+                    }
+                    // 0.25.0 MT-4: the duel with the Master Trainer of the kind in VAR_0x8004 (own_scenes.rs `masterbattle`): no intro, no text,
+                    // no trainer flag (the Book keeps the wins), the script goes on after the battle with VAR_RESULT 1 (won) or 0.
+                    crate::master_trainers::DUEL_MODE => {
+                        let kind = state.events.var_get(0x8004)?;
+                        self.battle_defeat_text = 0;
+                        self.battle_victory_text = 0;
+                        self.battle_trainer = crate::master_trainers::trainer_number(kind);
+                        self.battle_flags = 0;
+                        self.post_battle_pc = self.pc;
+                        self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
                     }
                     _ => return Err(format!("Unported trainer battle mode {mode}")),
                 }
@@ -2355,8 +2535,8 @@ mod tests {
         }
         assert_eq!(cannot, Vec::<String>::new(), "every one can be picked up");
         assert!(tms > 0, "a TM ball says its move");
-        assert_eq!((balls, story_balls), (124, 10), "the 134 balls");
-        assert_eq!((hidden, underfoot, coins), (125, 5, 12), "the 142 hidden items");
+        assert_eq!((balls, story_balls), (152, 10), "the 162 balls");
+        assert_eq!((hidden, underfoot, coins), (154, 6, 12), "the 171 hidden items");
     }
 
     /// The Game Corner's coin spots (the 12 hidden items whose item is ITEM_NONE), each through FireRed's own script
@@ -2900,4 +3080,112 @@ mod tests {
         run(&mut state, girl, &[1, 0]);
         assert!(state.bag.has(&core, id("ITEM_FRESH_WATER"), 1) && state.bag.has(&core, id("ITEM_TM16"), 1) && !state.bag.has(&core, id("ITEM_TM16"), 2));
     }
+
+    /// The Cape Brink tutor's script (data/scripts/move_tutors.inc 402-465) as the field runs it with `state`: YES to every question. Returns whether the
+    /// party menu was asked for a lesson (ChooseMonForMoveTutor) with VAR_0x8005 and STR_VAR_2 then; the lesson itself is the screen's (item_flow.rs), so
+    /// `taught` plays it: it gives the tutor's move to the slot and answers TRUE, as the screen does.
+    fn visit_cape_brink(field: &Data, core: &crate::core::Data, state: &mut State, taught: Option<usize>) -> Option<(u16, String)> {
+        let mut vm = Vm::start(field, "TwoIsland_CapeBrink_House_EventScript_StarterTutor").unwrap();
+        let mut asked = None;
+        for _ in 0..512 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return asked,
+                Step::Host(Host::Choice(Request::YesNo { .. })) => {
+                    state.events.var_set(0x800d, 1).unwrap();
+                }
+                Step::Host(Host::Special { name, .. }) if name == "ChooseMonForMoveTutor" => {
+                    let tutor = state.events.var_get(0x8005).unwrap();
+                    asked = Some((tutor, vm.strings[1].clone()));
+                    if let Some(slot) = taught {
+                        let mv = core.tutor_move(usize::from(tutor)).unwrap();
+                        crate::learn::give_move(core, &mut state.party[slot], mv).unwrap();
+                        state.events.var_set(0x800d, 1).unwrap();
+                    } else {
+                        state.events.var_set(0x800d, 0).unwrap();
+                    }
+                }
+                Step::Host(Host::Special { destination, .. }) => {
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                }
+                _ => {}
+            }
+        }
+        panic!("the tutor's script did not end");
+    }
+    /// A Pokemon of `kind` at friendship 255 in the party.
+    fn brink_mon(core: &crate::core::Data, state: &mut State, kind: &str) -> usize {
+        let mut mon = crate::core::Pokemon::create(core, &mut state.rng, core.ids[kind], 50, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+        mon.friendship = 255;
+        state.party.push(mon);
+        state.party.len() - 1
+    }
+
+    /// SV-16 (FireRed original): the tutor's own rule through his real script. A SCEPTILE at friendship 255 is refused (his script never asks for a
+    /// lesson: the lead is not VENUSAUR, CHARIZARD or BLASTOISE); a VENUSAUR at 254 is refused; a VENUSAUR at 255 is offered FRENZY PLANT (tutor 15) and,
+    /// taught, sets FLAG_TUTOR_FRENZY_PLANT; after it the same VENUSAUR is refused (once each) and a VENUSAUR that is not the lead is not looked at.
+    #[test]
+    fn the_cape_brink_tutor_of_firered_original_refuses_a_sceptile() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let fresh = || {
+            let mut state = State::new(&core, 42, 1234);
+            state.rules = Some(crate::core::Rules::firered());
+            state
+        };
+        let mut state = fresh();
+        let sceptile = brink_mon(&core, &mut state, "SPECIES_SCEPTILE");
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(sceptile)), None, "a SCEPTILE is no one's of FireRed");
+        assert!(!state.events.flag_get(crate::core::FLAG_TUTOR_FRENZY_PLANT) && state.party[sceptile].moves.iter().all(|m| *m != core.ids["MOVE_FRENZY_PLANT"]));
+        let mut state = fresh();
+        let venusaur = brink_mon(&core, &mut state, "SPECIES_VENUSAUR");
+        state.party[venusaur].friendship = 254;
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(venusaur)), None, "friendship is exactly 255");
+        state.party[venusaur].friendship = 255;
+        let asked = visit_cape_brink(&field, &core, &mut state, Some(venusaur));
+        assert_eq!(asked, Some((15, "FRENZY PLANT".to_string())));
+        assert!(state.events.flag_get(crate::core::FLAG_TUTOR_FRENZY_PLANT) && state.party[venusaur].moves.contains(&core.ids["MOVE_FRENZY_PLANT"]));
+        state.events.flag_clear(2); // FLAG_TEMP_2: a new visit
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(venusaur)), None, "each move is taught once");
+        // Only the lead counts: a VENUSAUR behind a SCEPTILE is not offered the move, and the player picks no one.
+        let mut state = fresh();
+        brink_mon(&core, &mut state, "SPECIES_SCEPTILE");
+        let behind = brink_mon(&core, &mut state, "SPECIES_BLASTOISE");
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(behind)), None);
+        assert!(!state.events.flag_get(crate::core::FLAG_TUTOR_HYDRO_CANNON));
+    }
+
+    /// SV-17 (Modern): the same script, the same player: a SCEPTILE is taught FRENZY PLANT once, wherever it stands in the party (the screen asks which
+    /// Pokemon; here the lesson is played into the slot the player chose). The three flags and the last (FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK) come as
+    /// FireRed sets them: each move's flag at its lesson, the last when the third is taught.
+    #[test]
+    fn the_cape_brink_tutor_of_modern_teaches_a_sceptile_frenzy_plant_once() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        assert!(state.rules().ultimate_finals());
+        let first = crate::core::Pokemon::create(&core, &mut state.rng, core.ids["SPECIES_RATTATA"], 5, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+        state.party.push(first);
+        let sceptile = brink_mon(&core, &mut state, "SPECIES_SCEPTILE");
+        let (offer_tutor, offer_slot, _) = state.cape_brink_offer(&core).unwrap();
+        assert_eq!((offer_tutor, offer_slot), (15, sceptile), "the first of the party that qualifies, not the lead");
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(sceptile)), Some((15, "FRENZY PLANT".to_string())));
+        assert!(state.events.flag_get(crate::core::FLAG_TUTOR_FRENZY_PLANT) && state.party[sceptile].moves.contains(&core.ids["MOVE_FRENZY_PLANT"]));
+        assert!(!state.events.flag_get(crate::core::FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK));
+        state.events.flag_clear(2); // FLAG_TEMP_2: a new visit
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(sceptile)), None, "once: the SCEPTILE is not offered it again");
+        assert!(state.cape_brink_offer(&core).is_none());
+        // The other two moves go to the other two lines' finals; the third lesson ends the tutor.
+        let (blaziken, swampert) = (brink_mon(&core, &mut state, "SPECIES_BLAZIKEN"), brink_mon(&core, &mut state, "SPECIES_SWAMPERT"));
+        state.events.flag_clear(2);
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(blaziken)).map(|a| a.0), Some(16));
+        state.events.flag_clear(2);
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(swampert)).map(|a| a.0), Some(17));
+        assert!(state.events.flag_get(crate::core::FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK));
+        // Friendship below 255 is refused under Modern too.
+        let mut state = State::new(&core, 42, 1234);
+        let low = brink_mon(&core, &mut state, "SPECIES_MEGANIUM");
+        state.party[low].friendship = 200;
+        assert!(state.cape_brink_offer(&core).is_none());
+    }
 }
+

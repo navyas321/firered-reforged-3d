@@ -13,10 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import script_songs  # noqa: E402
 import test_script_coverage as cov  # noqa: E402
 
-# Songs a script asks for that Setup does not render yet: Seven Island's (267), Birth Island's (343) and two scene songs of the Indigo
-# Plateau and the Champion's room (290, 312: their scripts are not walked yet; 0.21.0 renders the maps' own songs, 295 and 345).  Render one
-# (import_music.py: MAP_SONGS, recipe up) before its script is walked.
-NOT_RENDERED_YET = {267, 312, 343}  # 290 (MUS_CREDITS) is rendered since stretch 8 (import_music.py)
+# Songs a script asks for that Setup does not render yet: Seven Island's (267) and the Champion's room's scene song (312: its script is not
+# walked yet). Render one (import_music.py: MAP_SONGS, recipe up) before its script is walked.
+NOT_RENDERED_YET = {267, 312}
 
 
 class ScriptSongs(unittest.TestCase):

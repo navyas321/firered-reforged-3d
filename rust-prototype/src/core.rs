@@ -214,6 +214,9 @@ pub struct Data {
     /// build shows them: tools/import_core.py, choice_list.rs.
     #[serde(default)]
     pub choice_lists: crate::choice_list::Lists,
+    /// The egg moves of every kind and the egg's colours (breeding.rs; tools/import_core.py).
+    #[serde(default)]
+    pub breeding: crate::breeding::Tables,
     /// E-2 and E-2b (D-308 point 2, D-360): the kinds' base stats and types and the moves' type, power and accuracy
     /// are Modern's (`use_modern_numbers`); FireRed's own are kept here meanwhile, to go back to.
     #[serde(skip)]
@@ -285,13 +288,33 @@ impl Data {
         let Some(words) = self.tmhm_learnsets.get(&species) else { return false };
         tm < 64 && words[tm / 32] & (1 << (tm % 32)) != 0
     }
-    /// CanLearnTutorMove (party_menu.c 1907): whether the kind can learn the move of tutor number `tutor` (0 is MEGA PUNCH, 9 SOFTBOILED).
+    /// CanLearnTutorMove (party_menu.c 1907): whether the kind can learn the move of tutor number `tutor` (0 is MEGA PUNCH, 9 SOFTBOILED;
+    /// 15 to 17 are Cape Brink's, FireRed's own three kinds: see `can_learn_tutor_as`).
     pub fn can_learn_tutor(&self, species: u16, tutor: usize) -> bool {
+        self.can_learn_tutor_as(species, tutor, false)
+    }
+    /// CanLearnTutorMove with the Cape Brink tutor's lines by preset (SV-16, SV-17): `ultimate_finals` is `Rules::ultimate_finals`; FireRed's
+    /// own is FRENZY PLANT for VENUSAUR, BLAST BURN for CHARIZARD, HYDRO CANNON for BLASTOISE (party_menu.c 1907-1930), Modern's all nine finals.
+    pub fn can_learn_tutor_as(&self, species: u16, tutor: usize, ultimate_finals: bool) -> bool {
+        if (MOVETUTOR_FRENZY_PLANT..=MOVETUTOR_HYDRO_CANNON).contains(&tutor) {
+            return self.cape_brink_tutor_of(species, ultimate_finals) == Some(tutor);
+        }
         self.tutor_learnsets.get(&species).is_some_and(|bits| tutor < 16 && bits & (1 << tutor) != 0)
     }
-    /// GetTutorMove (party_menu.c 1895): the move tutor number `tutor` teaches.
+    /// Which Cape Brink tutor number (15 FRENZY PLANT, 16 BLAST BURN, 17 HYDRO CANNON) teaches the kind: FireRed's three (the sCapeBrinkCompatibleSpecies of
+    /// field_specials.c 2213-2217), or under Modern the grass, fire and water starters' finals of all three regions (SV-17).
+    pub fn cape_brink_tutor_of(&self, species: u16, ultimate_finals: bool) -> Option<usize> {
+        let lines: &[&[&str]; 3] = if ultimate_finals { &BRINK_MODERN } else { &BRINK_FIRERED };
+        lines.iter().position(|kinds| kinds.iter().any(|k| self.ids.get(*k) == Some(&species))).map(|i| MOVETUTOR_FRENZY_PLANT + i)
+    }
+    /// GetTutorMove (party_menu.c 1895): the move tutor number `tutor` teaches (15 to 17: Cape Brink's three).
     pub fn tutor_move(&self, tutor: usize) -> Option<u16> {
-        self.tutor_moves.get(tutor).copied()
+        match tutor {
+            MOVETUTOR_FRENZY_PLANT => self.ids.get("MOVE_FRENZY_PLANT").copied(),
+            MOVETUTOR_BLAST_BURN => self.ids.get("MOVE_BLAST_BURN").copied(),
+            MOVETUTOR_HYDRO_CANNON => self.ids.get("MOVE_HYDRO_CANNON").copied(),
+            _ => self.tutor_moves.get(tutor).copied(),
+        }
     }
     /// ItemIdToBattleMoveId (party_menu.c 4717) for a TM or HM: its move; None for any other item.
     pub fn tm_hm_move(&self, item: u16) -> Option<u16> {
@@ -321,6 +344,10 @@ impl Data {
         crate::forms::add_to(&mut data).expect("The Alolan forms");
         // 0.16.0: the LINKING CORD (added_items.rs).
         crate::added_items::add_to(&mut data).expect("the added items");
+        // 0.25.0 (D-540): MELTAN and MELMETAL, kinds of their own past FireRed's 439 (added_species.rs).
+        crate::added_species::add_to(&mut data).expect("MELTAN and MELMETAL");
+        // 0.25.0 (MT-3): the 145 Master Trainers' battle rows (master_trainers.rs), after the moves and kinds they name.
+        crate::master_trainers::add_to(&mut data).expect("the Master Trainers");
         data
     }
     /// MA-W (MM-13): a kind's level-up list under the rules this data follows (`modern_numbers`, the save's MODERN
@@ -621,6 +648,11 @@ pub struct Pokemon {
     /// (evolution_rules::beauty). Optional in the save: absent when all 0, so the save format number is unchanged.
     #[serde(default, skip_serializing_if = "no_conditions")]
     pub conditions: [u8; 5],
+    /// MON_DATA_IS_EGG (BR-2): an egg, with its remaining egg cycles in `friendship` as FireRed keeps them (daycare.c SetInitialEggData). An egg
+    /// has no HP and cannot battle; every question "is it an egg" reads this field. Optional in the save: absent for every Pokemon
+    /// that is not an egg, so every older save loads unchanged.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_egg: bool,
 }
 fn is_false(b: &bool) -> bool {
     !*b
@@ -632,6 +664,9 @@ fn is_kanto(form: &u8) -> bool {
     *form == 0
 }
 fn is_zero(n: &u8) -> bool {
+    *n == 0
+}
+fn is_zero_u32(n: &u32) -> bool {
     *n == 0
 }
 /// GetCurrentRegionMapSectionId (region_map.c): the map section the player stands in, which the field keeps up to date as FireRed's
@@ -827,6 +862,7 @@ impl Pokemon {
             pokerus: 0,
             follows: false,
             conditions: [0; 5],
+            is_egg: false,
         };
         // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order (the rules' list: level_up_moves).
         for &[learn_level, move_id] in data.level_up_moves_of(species, form) {
@@ -985,6 +1021,9 @@ pub struct BoxPokemon {
     /// own PC keeps neither). Optional in the save: absent for FireRed's way and for older saves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<(u16, u32)>,
+    /// As on `Pokemon`: an egg stays an egg in the PC.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_egg: bool,
 }
 impl BoxPokemon {
     /// IsMonShiny for a Pokemon in a box.
@@ -1022,11 +1061,16 @@ impl BoxPokemon {
             pokerus: self.pokerus,
             follows: false,
             conditions: self.conditions,
+            is_egg: self.is_egg,
         };
         mon.recalculate(data)?;
         if let Some((hp, status)) = self.kept {
             mon.hp = hp.min(mon.stats[0]);
             mon.status = status;
+        }
+        // An egg has no HP (BR-2): recalculate fills the HP of a Pokemon that has none, so it is taken away again.
+        if mon.is_egg {
+            mon.hp = 0;
         }
         Ok(mon)
     }
@@ -1066,6 +1110,7 @@ impl From<Pokemon> for BoxPokemon {
             pokerus: mon.pokerus,
             conditions: mon.conditions,
             kept: None,
+            is_egg: mon.is_egg,
         }
     }
 }
@@ -1139,6 +1184,9 @@ pub enum GiveMonResult {
     Full,
 }
 const DEX_FLAG_BYTES: usize = 52;
+/// The most bytes a flag vector grows to: the National numbers past the 386 (MELTAN 808 and MELMETAL 809, added_species.rs) are kept in
+/// bytes beyond FireRed's 52, made when the first of them is seen, so a save from before them keeps its 52.
+const DEX_MAX_BYTES: usize = 128;
 // pokemon.c:sSpeciesToNationalPokedexNum for the non-linear Hoenn species IDs
 // 277..=411. Kanto/Johto IDs 1..=251 already equal their National Dex numbers.
 const HOENN_NATIONAL_DEX: [u16; 135] = [
@@ -1157,6 +1205,9 @@ pub fn species_to_national_dex(species: u16) -> Option<u16> {
         // The unused legacy Unown species retain the source's trailing dex slots.
         252..=276 => Some(species + 135),
         277..=411 => Some(HOENN_NATIONAL_DEX[usize::from(species - 277)]),
+        // 0.25.0 (D-540): MELTAN and MELMETAL, the game's own numbers past FireRed's 439 (added_species.rs).
+        crate::added_species::MELTAN => Some(808),
+        crate::added_species::MELMETAL => Some(809),
         _ => None,
     }
 }
@@ -1206,8 +1257,11 @@ impl Pokedex {
             .get(index / 8)
             .is_some_and(|byte| byte & (1 << (index & 7)) != 0)
     }
-    fn set(flags: &mut [u8], national: u16) {
+    fn set(flags: &mut Vec<u8>, national: u16) {
         let index = usize::from(national.saturating_sub(1));
+        if index / 8 >= flags.len() && index / 8 < DEX_MAX_BYTES {
+            flags.resize(index / 8 + 1, 0);
+        }
         if let Some(byte) = flags.get_mut(index / 8) {
             *byte |= 1 << (index & 7);
         }
@@ -1579,6 +1633,17 @@ pub struct State {
     /// as FireRed keeps it in EWRAM).
     #[serde(skip)]
     pub pc_box_to_send_mon: u8,
+    /// RM-4 (0.22.0): FireRed's roamers (roamer.rs): the one roaming now with its place, how many have started, the player's last
+    /// three maps. Absent in a save made before it: none has started.
+    #[serde(default)]
+    pub roamers: crate::roamer::Roamers,
+    /// 0.24.0 (Modern, Hoenn linked): LATIAS and LATIOS roaming the Sevii Islands, the same record as `roamers` on the islands' own sets
+    /// (roamer.rs `lati_map_changed`). Absent in a save made before it: none has started.
+    #[serde(default)]
+    pub lati: crate::roamer::Roamers,
+    /// 0.25.0 (MT-7, MT-9): the Master Trainers won, the day of each and the title the Trainer Card shows (master_trainers.rs).
+    #[serde(default, skip_serializing_if = "crate::master_trainers::Book::is_empty")]
+    pub masters: crate::master_trainers::Book,
     /// MP-1: the PP its Pokemon hold are counted by Modern's base PP (true) or FireRed's (false: every save made before
     /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
     #[serde(default)]
@@ -1619,10 +1684,29 @@ pub struct State {
     /// before the FAME CHECKER was built: `fame_checker::catch_up_save` gives it what the save's story flags say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fame_checker: Option<crate::fame_checker::FameChecker>,
+    /// gSaveBlock1Ptr->towerChallengeId and trainerTower[4] (trainer_tower.rs; 0.22.0 TT-5, TT-6): the Trainer Tower's mode in play and
+    /// each mode's record. Absent in a save made before it, and left out of one that has not entered the Tower.
+    #[serde(default, skip_serializing_if = "crate::trainer_tower::Tower::is_new")]
+    pub tower: crate::trainer_tower::Tower,
     /// gSaveBlock1Ptr->route5DayCareMon (daycare.c; day_care.rs): the Pokemon left at the Route 5 Day Care, with the steps
     /// the player has walked since. Absent in a save made before it: nothing is left there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route5_day_care: Option<DayCareMon>,
+    /// gSaveBlock1Ptr->daycare (daycare.c; breeding.rs, BR-1): Four Island's Day Care, the only one that breeds: two Pokemon, the egg
+    /// waiting (its personality, 0 for none) and the step counter of the egg cycles. Absent in a save made before it: empty.
+    #[serde(default, skip_serializing_if = "DayCare::is_unused")]
+    pub day_care: DayCare,
+    /// 0.25.0 MT-4: while a Master Trainer's duel is on, the team as it was (the duel's team is one healed copy). It is saved with the
+    /// state, so no save or crash loses the team: a load puts it back (`restore_duel_team`) and the duel is over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duel_team: Option<Vec<Pokemon>>,
+    /// GAME_STAT_HATCHED_EGGS (daycare.c AddHatchedMonToParty's scene): the eggs hatched. Absent in a save made before it: none.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub hatched_eggs: u32,
+    /// CHAMPION_SAVEWARP (save_location.c 105-111, SetPostgameFlags; sevii_story.rs): set when Celio links the network to Hoenn (SV-6), the one
+    /// effect of FireRed's postgame flags this game has. Absent in a save made before it: off.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub champion_save_warp: bool,
 }
 /// struct DaycareMon (global.h) of the Route 5 Day Care, without the mail slot (no Pokemon holds mail in this game): the
 /// Pokemon as it went in (a box Pokemon: its level and stats are worked out when it comes out) and `steps`, one for every
@@ -1631,6 +1715,25 @@ pub struct State {
 pub struct DayCareMon {
     pub mon: BoxPokemon,
     pub steps: u32,
+}
+
+/// struct DayCare (global.h 549-556), Four Island's: `mons` the two slots (each a box Pokemon and the steps walked since it went in),
+/// `offspring` the egg waiting for the Day Care Man (offspringPersonality: its personality's low half, 0 for none) and `step_counter` the
+/// egg cycles' counter (a u8 that counts every step the player walks, whoever is in the Day Care).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DayCare {
+    #[serde(default)]
+    pub mons: [Option<DayCareMon>; 2],
+    #[serde(default)]
+    pub offspring: u16,
+    #[serde(default)]
+    pub step_counter: u8,
+}
+impl DayCare {
+    /// Nothing in it, no egg waiting and the counter at its start: what a save from before it holds (it is then not written).
+    pub fn is_unused(&self) -> bool {
+        self.mons.iter().all(Option::is_none) && self.offspring == 0 && self.step_counter == 0
+    }
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1726,6 +1829,29 @@ pub struct Rules {
     /// BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wild_size: Option<bool>,
+    /// EGG NATURE (BR-6, ST-13): ON, an EVERSTONE held by a parent hands its nature to the egg (today's games); OFF, the egg's nature is random, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_nature: Option<bool>,
+    /// EGG IVS (BR-6, ST-13): ON, a DESTINY KNOT held by a parent hands five of its IVs to the egg; OFF, FireRed's three, always. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_ivs: Option<bool>,
+    /// EGG MOVES FROM THE MOTHER (BR-6): ON, the egg's moves are chosen from the mother's egg moves too; OFF, the father's alone, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_mother_moves: Option<bool>,
+    /// EGG BALL (BR-6): ON, the egg is in the mother's ball (the non-DITTO parent's with a DITTO; a MASTER BALL becomes a POKE BALL); OFF, always a POKE BALL, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_ball: Option<bool>,
+    /// EGG ABILITY (BR-6, HA-15): ON, a hidden ability passes to the egg, 60 in 100 from the mother (or the non-DITTO parent with a DITTO); OFF, none, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_ability: Option<bool>,
+    /// EGG CYCLES (BR-6): ON, a FLAME BODY or MAGMA ARMOR in the team halves the steps an egg needs; OFF, no ability does, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_cycles: Option<bool>,
+    /// MASTER TRAINERS (0.25.0 MT-1): ON, the Master Trainers of Let's Go (one per kind, a one-Pokemon duel each, a title for each win) stand in
+    /// Kanto once the Hall of Fame is entered; OFF, as in FireRed, none. On in Modern, off in FireRed original. Missing from a save made before
+    /// it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_trainers: Option<bool>,
     /// DAY AND NIGHT (TD-1): GAME TIME (the game's own clock, one day to an hour of play), PC CLOCK (the PC's hour) or ALWAYS DAY
     /// (FireRed's: the sun never moves). GAME TIME in Modern, ALWAYS DAY in FireRed original. Missing from a save made before it:
     /// it follows MODERN BATTLES' row (`day_night`).
@@ -1740,6 +1866,31 @@ fn is_zero_item(n: &u16) -> bool {
     *n == 0
 }
 
+/// The Cape Brink tutor's numbers (include/constants/moves.h 380-382) and flags (flags.h 761-764): one lesson of each move, and the flag that ends him.
+pub const MOVETUTOR_FRENZY_PLANT: usize = 15;
+pub const MOVETUTOR_BLAST_BURN: usize = 16;
+pub const MOVETUTOR_HYDRO_CANNON: usize = 17;
+pub const FLAG_TUTOR_FRENZY_PLANT: u16 = 0x2DE;
+pub const FLAG_TUTOR_BLAST_BURN: u16 = 0x2DF;
+pub const FLAG_TUTOR_HYDRO_CANNON: u16 = 0x2E0;
+pub const FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK: u16 = 0x2E1;
+/// sCapeBrinkCompatibleSpecies (field_specials.c 2213-2217), in tutor order (15, 16, 17).
+const BRINK_FIRERED: [&[&str]; 3] = [&["SPECIES_VENUSAUR"], &["SPECIES_CHARIZARD"], &["SPECIES_BLASTOISE"]];
+/// Modern's (SV-17): the grass, fire and water starters' finals of Kanto, Johto and Hoenn.
+const BRINK_MODERN: [&[&str]; 3] = [
+    &["SPECIES_VENUSAUR", "SPECIES_MEGANIUM", "SPECIES_SCEPTILE"],
+    &["SPECIES_CHARIZARD", "SPECIES_TYPHLOSION", "SPECIES_BLAZIKEN"],
+    &["SPECIES_BLASTOISE", "SPECIES_FERALIGATR", "SPECIES_SWAMPERT"],
+];
+/// The flag of a Cape Brink tutor number (any but 15 and 16 is HYDRO CANNON's, as in HasLearnedAllMovesFromCapeBrinkTutor).
+pub fn cape_brink_flag(tutor: usize) -> u16 {
+    match tutor {
+        MOVETUTOR_FRENZY_PLANT => FLAG_TUTOR_FRENZY_PLANT,
+        MOVETUTOR_BLAST_BURN => FLAG_TUTOR_BLAST_BURN,
+        _ => FLAG_TUTOR_HYDRO_CANNON,
+    }
+}
+
 /// Which preset the rules match.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
@@ -1750,10 +1901,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), regional_forms: Some(true), mega: Some(true), badge_boost: Some(false), wild_size: Some(true), day_night: Some(crate::daynight::DayNight::GameTime) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true), egg_nature: Some(true), egg_ivs: Some(true), egg_mother_moves: Some(true), egg_ball: Some(true), egg_ability: Some(true), egg_cycles: Some(true), master_trainers: Some(true), day_night: Some(crate::daynight::DayNight::GameTime), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), badge_boost: Some(false), wild_size: Some(true), day_night: Some(crate::daynight::DayNight::GameTime) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), regional_forms: Some(false), mega: Some(false), badge_boost: Some(true), wild_size: Some(false), day_night: Some(crate::daynight::DayNight::AlwaysDay) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false), egg_nature: Some(false), egg_ivs: Some(false), egg_mother_moves: Some(false), egg_ball: Some(false), egg_ability: Some(false), egg_cycles: Some(false), master_trainers: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), badge_boost: Some(true), day_night: Some(crate::daynight::DayNight::AlwaysDay), wild_size: Some(false), day_night: Some(crate::daynight::DayNight::AlwaysDay) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -1782,6 +1933,23 @@ impl Rules {
     pub fn following_pokemon(self) -> bool {
         self.preset() != Preset::FireRed
     }
+    /// What FireRed does not have and the owner's rules add beyond Kanto (POKEDEX-every-kind-in-one-game.md PX-5 to PX-11, 0.23.0 SV-11 to SV-14):
+    /// the Hoenn visitors, Celio's three starters, the ROOT and CLAW FOSSILs and the two event tickets. Under FireRed original (the cartridge exactly)
+    /// none of it is there; it follows the preset, as NO HMs does.
+    pub fn beyond_kanto(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
+    /// THE LEGENDS FROM LATER GAMES (POKEDEX-every-kind-in-one-game.md section 5): the places that give REGIROCK, REGICE, REGISTEEL, GROUDON, KYOGRE,
+    /// JIRACHI, LATIAS and LATIOS are Modern's (and Custom's, as NO HMs); under FireRed original FireRed's own Pokemon are all there is. It has no
+    /// row of its own: it follows the preset.
+    pub fn extra_legends(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
+    /// The Cape Brink tutor (SV-16, SV-17): FireRed original keeps FireRed's rule (the LEAD must be VENUSAUR, CHARIZARD or BLASTOISE at friendship 255); under
+    /// Modern (and Custom) any of the nine starter finals qualifies and the player picks the Pokemon in the party menu. It follows the preset, as NO HMs does.
+    pub fn ultimate_finals(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
     /// AUTOSAVE's value (on until a save says otherwise).
     pub fn autosave(self) -> bool {
         self.autosave.unwrap_or(true)
@@ -1796,7 +1964,7 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), badge_boost: Some(self.badge_boost()), wild_size: Some(self.wild_size()), day_night: Some(self.day_night()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), egg_nature: Some(self.egg_nature()), egg_ivs: Some(self.egg_ivs()), egg_mother_moves: Some(self.egg_mother_moves()), egg_ball: Some(self.egg_ball()), egg_ability: Some(self.egg_ability()), egg_cycles: Some(self.egg_cycles()), master_trainers: Some(self.master_trainers()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), badge_boost: Some(self.badge_boost()), day_night: Some(self.day_night()), wild_size: Some(self.wild_size()), day_night: Some(self.day_night()), ..self }
     }
     /// TMS KEPT's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn tms_kept(self) -> bool {
@@ -1829,6 +1997,34 @@ impl Rules {
     /// WILD POKeMON'S SIZE AND AURA's value (SZ-6): the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn wild_size(self) -> bool {
         self.wild_size.unwrap_or(self.split)
+    }
+    /// EGG NATURE's value (BR-6): the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn egg_nature(self) -> bool {
+        self.egg_nature.unwrap_or(self.split)
+    }
+    /// EGG IVS' value (BR-6): the row's own, else MODERN BATTLES'.
+    pub fn egg_ivs(self) -> bool {
+        self.egg_ivs.unwrap_or(self.split)
+    }
+    /// EGG MOVES FROM THE MOTHER's value (BR-6): the row's own, else MODERN BATTLES'.
+    pub fn egg_mother_moves(self) -> bool {
+        self.egg_mother_moves.unwrap_or(self.split)
+    }
+    /// EGG BALL's value (BR-6): the row's own, else MODERN BATTLES'.
+    pub fn egg_ball(self) -> bool {
+        self.egg_ball.unwrap_or(self.split)
+    }
+    /// EGG ABILITY's value (BR-6, HA-15): the row's own, else MODERN BATTLES'.
+    pub fn egg_ability(self) -> bool {
+        self.egg_ability.unwrap_or(self.split)
+    }
+    /// EGG CYCLES' value (BR-6): the row's own, else MODERN BATTLES'.
+    pub fn egg_cycles(self) -> bool {
+        self.egg_cycles.unwrap_or(self.split)
+    }
+    /// MASTER TRAINERS' value (MT-1): the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn master_trainers(self) -> bool {
+        self.master_trainers.unwrap_or(self.split)
     }
     /// FREE PREMIER BALL's value: the row's own, else CATCH FORMULA's (a save from before the row).
     pub fn premier_ball_bonus(self) -> bool {
@@ -2266,7 +2462,10 @@ impl State {
     /// script_pokemon_util.c HealPlayerParty and CalculatePPWithBonus.
     pub fn heal_party(&mut self, data: &Data) -> Result<(), String> {
         for mon in &mut self.party {
-            mon.hp = mon.stats[0];
+            // An egg is not healed into a fighter (BR-2).
+            if !mon.is_egg {
+                mon.hp = mon.stats[0];
+            }
             mon.status = 0;
             for i in 0..4 {
                 let pp = u16::from(
@@ -2352,13 +2551,21 @@ impl State {
             registered_item: 0,
             coins: 0,
             berry_powder: 0,
-            route5_day_care: None,
             safari_balls: 0,
             safari_steps: 0,
             vs_seeker: Default::default(),
+            route5_day_care: None,
+            day_care: DayCare::default(),
+            hatched_eggs: 0,
+            champion_save_warp: false,
             // NewGameInitData: ResetFameChecker.
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
+            tower: crate::trainer_tower::Tower::default(),
             pc_box_to_send_mon: 0,
+            roamers: Default::default(),
+            lati: Default::default(),
+            masters: Default::default(),
+            duel_team: None,
         }
     }
     /// IsOtherTrainer for one of the player's Pokemon: its original trainer's number or name is not the save's.
@@ -2383,6 +2590,25 @@ impl State {
     /// Y-8: how this game is played; a save with none (made before 0.10.0) is Free play.
     pub fn play(&self) -> Play {
         self.play.unwrap_or(Play::Free)
+    }
+    /// CapeBrinkGetMoveToTeachLeadPokemon (field_specials.c 2219-2268): (the tutor number, the party slot, how many moves it knows) of the Pokemon the
+    /// tutor offers his move to, or None. FireRed original looks at the lead only; Modern at the first Pokemon of the party that qualifies (the player
+    /// then picks in the party menu). Either way: a final of the move's line, friendship exactly 255, and the move's flag not yet set.
+    pub fn cape_brink_offer(&self, data: &Data) -> Option<(usize, usize, usize)> {
+        let finals = self.rules().ultimate_finals();
+        let candidates = if finals { self.party.len() } else { self.party.len().min(1) };
+        (0..candidates).find_map(|slot| {
+            let mon = &self.party[slot];
+            let tutor = data.cape_brink_tutor_of(mon.species, finals)?;
+            (mon.friendship == 255 && !self.events.flag_get(cape_brink_flag(tutor)))
+                .then(|| (tutor, slot, mon.moves.iter().filter(|m| **m != 0).count()))
+        })
+    }
+    /// HasLearnedAllMovesFromCapeBrinkTutor (field_specials.c 2269-2290): the move of tutor number `tutor` is taught, its flag is set, and the answer is
+    /// whether all three are.
+    pub fn cape_brink_taught(&mut self, tutor: usize) -> bool {
+        self.events.flag_set(cape_brink_flag(tutor));
+        [MOVETUTOR_FRENZY_PLANT, MOVETUTOR_BLAST_BURN, MOVETUTOR_HYDRO_CANNON].iter().all(|t| self.events.flag_get(cape_brink_flag(*t)))
     }
     /// The rules this game is played by (Modern when the save has none yet).
     pub fn rules(&self) -> Rules {
@@ -2544,8 +2770,15 @@ impl State {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let mut state: Self = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         state.storage.firered_box_names();
+        state.restore_duel_team();
         state.validate(data)?;
         Ok(state)
+    }
+    /// MT-4: puts the team back when the save was made in a duel (the copy that fought is dropped, nothing of the duel is kept).
+    pub fn restore_duel_team(&mut self) {
+        if let Some(real) = self.duel_team.take() {
+            self.party = real;
+        }
     }
     pub fn validate(&self, data: &Data) -> Result<(), String> {
         if self.version != 1
@@ -2560,8 +2793,8 @@ impl State {
                 .any(|slots| slots.len() != IN_BOX_COUNT)
             || self.storage.names.len() != TOTAL_BOXES_COUNT
             || self.storage.wallpapers.len() != TOTAL_BOXES_COUNT
-            || self.pokedex.seen.len() != DEX_FLAG_BYTES
-            || self.pokedex.owned.len() != DEX_FLAG_BYTES
+            || !(DEX_FLAG_BYTES..=DEX_MAX_BYTES).contains(&self.pokedex.seen.len())
+            || !(DEX_FLAG_BYTES..=DEX_MAX_BYTES).contains(&self.pokedex.owned.len())
             || self.events.flags.len() != 288
             || self.events.vars.len() != 256
             || self.bag.pockets.len() != 5
@@ -2735,6 +2968,13 @@ mod repel_tests {
         assert_eq!(species_to_national_dex(410), Some(386));
         assert_eq!(species_to_national_dex(411), Some(358));
         assert_eq!(species_to_national_dex(412), None);
+        // 0.25.0: MELTAN and MELMETAL are kept past the 386 and change neither count.
+        assert_eq!((species_to_national_dex(440), species_to_national_dex(441)), (Some(808), Some(809)));
+        let mut far = super::Pokedex::default();
+        far.set_caught(440, 0).unwrap();
+        assert!(far.caught(440) && !far.seen(441));
+        assert_eq!((far.count(false, true), far.count(true, true)), (0, 0));
+        assert!(far.seen.len() > DEX_FLAG_BYTES && far.seen.len() <= DEX_MAX_BYTES);
 
         let mut dex = super::Pokedex::default();
         dex.set_seen(16, 0).unwrap();
@@ -3019,6 +3259,65 @@ mod repel_tests {
         assert_eq!(absent.mega, None, "a missing row is not written");
         let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { mega: Some(false), ..Rules::modern() }).unwrap()).unwrap();
         assert_eq!(kept.mega, Some(false));
+    }
+    /// BR-5, BR-6: the six egg rows (EGG NATURE, EGG IVS, EGG MOVES FROM THE MOTHER, EGG BALL, EGG ABILITY, EGG CYCLES) are ON in Modern and OFF
+    /// in FireRed original, each its own row (one change shows Custom); a save from before them follows MODERN BATTLES and writes nothing for them.
+    #[test]
+    fn the_egg_rows_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        type Row = (fn(Rules) -> bool, fn(&mut Rules, bool));
+        let rows: [Row; 6] = [
+            (Rules::egg_nature, |r, v| r.egg_nature = Some(v)),
+            (Rules::egg_ivs, |r, v| r.egg_ivs = Some(v)),
+            (Rules::egg_mother_moves, |r, v| r.egg_mother_moves = Some(v)),
+            (Rules::egg_ball, |r, v| r.egg_ball = Some(v)),
+            (Rules::egg_ability, |r, v| r.egg_ability = Some(v)),
+            (Rules::egg_cycles, |r, v| r.egg_cycles = Some(v)),
+        ];
+        for (get, set) in rows {
+            assert!(get(Rules::modern()) && !get(Rules::firered()));
+            let (mut off, mut on) = (Rules::modern(), Rules::firered());
+            set(&mut off, false);
+            set(&mut on, true);
+            assert_eq!((off.preset(), on.preset()), (Preset::Custom, Preset::Custom));
+            set(&mut off, true);
+            assert_eq!(off.preset(), Preset::Modern);
+        }
+        // A save from before the rows: the rows follow MODERN BATTLES, so Modern's rows are Modern's all through.
+        let mut old = Rules::modern();
+        (old.egg_nature, old.egg_ivs, old.egg_mother_moves, old.egg_ball, old.egg_ability, old.egg_cycles) = (None, None, None, None, None, None);
+        assert_eq!(old.preset(), Preset::Modern);
+        assert!(rows.iter().all(|(get, _)| get(old)));
+        let old_firered = Rules { egg_nature: None, egg_ivs: None, egg_mother_moves: None, egg_ball: None, egg_ability: None, egg_cycles: None, ..Rules::firered() };
+        assert_eq!(old_firered.preset(), Preset::FireRed);
+        let text = r#"{"boxes_from_menu":true,"remember_moves":true,"split":true,"autosave":true,"exp_share":true}"#;
+        let loaded: Rules = serde_json::from_str(text).unwrap();
+        assert_eq!((loaded.egg_nature, loaded.egg_cycles), (None, None));
+        assert!(loaded.egg_ivs());
+        let absent = serde_json::to_string(&old).unwrap();
+        assert!(!absent.contains("egg_"), "a missing row is not written");
+        let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { egg_ball: Some(false), ..Rules::modern() }).unwrap()).unwrap();
+        assert_eq!(kept.egg_ball, Some(false));
+    }
+    /// MT-1: MASTER TRAINERS is ON in Modern and OFF in FireRed original; one change shows Custom; a save from before the row follows
+    /// MODERN BATTLES (nothing is written for it), and the row survives a save and a load.
+    #[test]
+    fn the_master_trainers_row_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        assert!(Rules::modern().master_trainers() && !Rules::firered().master_trainers());
+        assert_eq!(Rules { master_trainers: Some(false), ..Rules::modern() }.preset(), Preset::Custom);
+        assert_eq!(Rules { master_trainers: Some(true), ..Rules::firered() }.preset(), Preset::Custom);
+        let old_modern = Rules { master_trainers: None, ..Rules::modern() };
+        let old_firered = Rules { master_trainers: None, ..Rules::firered() };
+        assert!(old_modern.master_trainers() && !old_firered.master_trainers());
+        assert_eq!((old_modern.preset(), old_firered.preset()), (Preset::Modern, Preset::FireRed));
+        assert!(!Rules { split: false, master_trainers: None, ..Rules::modern() }.master_trainers(), "it follows MODERN BATTLES");
+        let loaded: Rules = serde_json::from_str(r#"{"boxes_from_menu":true,"remember_moves":true,"split":true,"autosave":true,"exp_share":true}"#).unwrap();
+        assert!(loaded.master_trainers.is_none() && loaded.master_trainers());
+        let absent: Rules = serde_json::from_str(&serde_json::to_string(&old_modern).unwrap()).unwrap();
+        assert_eq!(absent.master_trainers, None, "a missing row is not written");
+        let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { master_trainers: Some(false), ..Rules::modern() }).unwrap()).unwrap();
+        assert_eq!(kept.master_trainers, Some(false));
     }
     /// CT-6a, CH-9: the CATCH FORMULA row is MODERN in Modern and FIRERED in FireRed original; a save from before it gets
     /// MODERN only when its other rows are exactly Modern's (and says so once), else FIRERED; a row missing is not written.
@@ -3848,5 +4147,43 @@ mod players_work_tests {
         assert_eq!(abandoned.bag.pockets[0].iter().filter(|s| s.item == potion).map(|s| s.quantity).sum::<u16>(), before, "the item the script gave is not kept");
         // Without the keep, the move would have been lost.
         assert_eq!(snapshot.party.len(), 2);
+    }
+
+    /// BR-1, BR-2: the Four Island Day Care and the egg flag are in the save with serde defaults. A save made before them has neither and
+    /// loads with an empty Day Care and no egg; an empty one and a Pokemon that is no egg write nothing; an egg and a kept Pokemon round-trip.
+    #[test]
+    fn the_day_care_and_the_egg_flag_are_in_the_save_with_defaults() {
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        let mon = Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_PIDGEY"], 5, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+        state.party.push(mon.clone());
+        let saved = serde_json::to_value(&state).unwrap();
+        assert!(saved.get("day_care").is_none(), "an empty Day Care writes nothing");
+        assert!(saved["party"][0].get("is_egg").is_none(), "a Pokemon that is no egg writes no flag");
+        // A save from before them loads empty and no egg.
+        let old: State = serde_json::from_value(saved).unwrap();
+        assert!(old.day_care.is_unused() && old.day_care.mons.iter().all(Option::is_none) && !old.party[0].is_egg);
+        // Two kept, an egg waiting and the counter running: all of it comes back, in the order of the slots.
+        let mut egg = mon.clone();
+        egg.is_egg = true;
+        egg.friendship = 20;
+        state.party.push(egg);
+        state.day_care.mons = [Some(DayCareMon { mon: BoxPokemon::from(mon.clone()), steps: 7 }), None];
+        state.day_care.mons[1] = Some(DayCareMon { mon: BoxPokemon::from(state.party[1].clone()), steps: 300 });
+        state.day_care.offspring = 0x8123;
+        state.day_care.step_counter = 99;
+        let back: State = serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
+        assert_eq!((back.day_care.offspring, back.day_care.step_counter), (0x8123, 99));
+        assert_eq!(back.day_care.mons.iter().map(|m| m.as_ref().map(|m| (m.steps, m.mon.is_egg))).collect::<Vec<_>>(), [Some((7, false)), Some((300, true))]);
+        assert!(back.party[1].is_egg && back.party[1].friendship == 20 && !back.party[0].is_egg);
+        // An egg in the PC is still an egg, comes out with no HP, and a heal does not make it a fighter.
+        let boxed = BoxPokemon::from(back.party[1].clone());
+        assert!(boxed.is_egg);
+        let out = boxed.into_pokemon(&data).unwrap();
+        assert!(out.is_egg && out.hp == 0 && out.stats[0] > 0);
+        let mut healed = back.clone();
+        healed.party[1].hp = 0;
+        healed.heal_party(&data).unwrap();
+        assert_eq!((healed.party[0].hp > 0, healed.party[1].hp), (true, 0));
     }
 }

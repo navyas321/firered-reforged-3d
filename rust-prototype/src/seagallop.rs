@@ -3,9 +3,10 @@
 //! is the water scrolling for 140 frames under its sound, then the screen fades out and the player is set down at the destination.
 //! The ferry's picture is drawn by ferry_scene.rs.
 //!
-//! The destinations the game has are Vermilion City, Cinnabar Island and the harbours of One, Two and Three Island; the RAINBOW PASS's
-//! list shows the rest as FireRed does, and a sailing to one of them (Four to Seven Island, Navel Rock, Birth Island) answers as closed
-//! for now (own_words.rs) until their maps are in the game.
+//! The destinations the game has are Vermilion City, Cinnabar Island and the harbours of the seven Sevii Islands, of Navel Rock and of
+//! Birth Island. Navel Rock and Birth Island are offered by Vermilion's sailor as FireRed's own script has it: only with the ship's flag
+//! (FLAG_ENABLE_SHIP_NAVEL_ROCK, FLAG_ENABLE_SHIP_BIRTH_ISLAND) and the MYSTIC TICKET or AURORA TICKET in the bag, which the game's tickets
+//! (0.21.0) hand out; until then the sailor never offers them.
 
 /// The origin and destination numbers (include/constants/seagallop.h): VAR_0x8004 and VAR_0x8006.
 pub const VERMILION_CITY: u16 = 0;
@@ -111,7 +112,13 @@ pub fn arrival_script(destination: u16) -> Option<&'static str> {
         ONE_ISLAND => Some("OwnScene_Seagallop_ToOneIsland"),
         TWO_ISLAND => Some("OwnScene_Seagallop_ToTwoIsland"),
         THREE_ISLAND => Some("OwnScene_Seagallop_ToThreeIsland"),
+        FOUR_ISLAND => Some("OwnScene_Seagallop_ToFourIsland"),
+        FIVE_ISLAND => Some("OwnScene_Seagallop_ToFiveIsland"),
+        SIX_ISLAND => Some("OwnScene_Seagallop_ToSixIsland"),
+        SEVEN_ISLAND => Some("OwnScene_Seagallop_ToSevenIsland"),
         CINNABAR_ISLAND => Some("OwnScene_Seagallop_ToCinnabar"),
+        NAVEL_ROCK => Some("OwnScene_Seagallop_ToNavelRock"),
+        BIRTH_ISLAND => Some("OwnScene_Seagallop_ToBirthIsland"),
         _ => None,
     }
 }
@@ -192,12 +199,10 @@ mod tests {
     /// The places the game has each have their arrival; the ones it does not have, none.
     #[test]
     fn the_places_the_game_has_have_their_arrival() {
-        for n in [VERMILION_CITY, ONE_ISLAND, TWO_ISLAND, THREE_ISLAND, CINNABAR_ISLAND] {
+        for n in [VERMILION_CITY, ONE_ISLAND, TWO_ISLAND, THREE_ISLAND, FOUR_ISLAND, FIVE_ISLAND, SIX_ISLAND, SEVEN_ISLAND, CINNABAR_ISLAND, NAVEL_ROCK, BIRTH_ISLAND] {
             assert!(arrival_script(n).is_some(), "{n}");
         }
-        for n in [FOUR_ISLAND, FIVE_ISLAND, SIX_ISLAND, SEVEN_ISLAND, NAVEL_ROCK, BIRTH_ISLAND, 11] {
-            assert_eq!(arrival_script(n), None, "{n}");
-        }
+        assert_eq!(arrival_script(11), None);
         assert!(left_of_vermilion_sailor("vermilion", 23) && !left_of_vermilion_sailor("vermilion", 24) && !left_of_vermilion_sailor("pallet", 3));
     }
 

@@ -43,7 +43,15 @@ pub struct Row {
 /// Champion PIDGEOT 59, ALAKAZAM 57, RHYDON 59 and three more by his first partner (SQUIRTLE: ARCANINE, EXEGGUTOR, BLASTOISE 63; BULBASAUR:
 /// GYARADOS, ARCANINE, VENUSAUR 63; CHARMANDER: EXEGGUTOR, GYARADOS, CHARIZARD 63): his first partner's last form. LANCE (413) is not in
 /// this table: his form is drawn anew for each battle (`LANCE`, league::lance_draw).
-pub const TEAMS: [Row; 16] = [
+/// TODO(PA design, ROAD 0.24.0): the League's SECOND teams (opponents.h 735 to 741: the rematch of the Elite Four and the Champion, fought once
+/// FLAG_SYS_CAN_LINK_WITH_RS is set after the SAPPHIRE's delivery) have NO row here on purpose. Which of them Mega Evolve, and with which stone,
+/// is the Mega list for the second teams, which the PA design has still to give; none is invented. Until then `row_for` answers None for 735 to
+/// 741, so each fights with FireRed's own party (`SECOND_TEAMS`).
+/// opponents.h 735 to 741: TRAINER_ELITE_FOUR_LORELEI_2, BRUNO_2, AGATHA_2, LANCE_2 and the Champion's rematch (TERRY by the starter: SQUIRTLE
+/// 739, BULBASAUR 740, CHARMANDER 741). The League's rooms switch to them exactly where FireRed does (`call_if_set FLAG_SYS_CAN_LINK_WITH_RS`).
+pub const SECOND_TEAMS: [u16; 7] = [735, 736, 737, 738, 739, 740, 741];
+
+pub const TEAMS: [Row; 17] = [
     Row { trainer: 348, form: "kangaskhan_mega", needs_key_stone: false },
     Row { trainer: 349, form: "kangaskhan_mega", needs_key_stone: true },
     Row { trainer: 350, form: "kangaskhan_mega", needs_key_stone: true },
@@ -147,7 +155,7 @@ mod tests {
     #[test]
     fn a_team_with_no_mega_kind_has_its_closest_pokemon_replaced_and_never_grows() {
         let data = Data::source();
-        let expected: [(u16, usize, bool, &str, u8); 16] = [
+        let expected: [(u16, usize, bool, &str, u8); 17] = [
             (348, 2, false, "KANGASKHAN", 29),
             (349, 1, false, "KANGASKHAN", 35),
             (350, 4, true, "KANGASKHAN", 50),
@@ -217,5 +225,27 @@ mod tests {
             assert!(row_for(r.trainer, false, true).is_none(), "{}: FireRed original", r.trainer);
         }
         assert!(row_for(102, true, true).is_none(), "an ordinary trainer");
+    }
+
+    /// 0.24.0: the League's second teams are FireRed's own rematch parties (opponents.h 735 to 741), each stronger than the first team of its
+    /// trainer and with no Mega row (the Mega list for them is the PA design's TODO): no stone is ever given to them.
+    #[test]
+    fn the_second_teams_are_firereds_own_with_no_mega_row() {
+        let data = Data::source();
+        // (second, first, size, level of its last Pokemon)
+        let rows: [(u16, u16, usize, u8); 7] = [(735, 410, 5, 66), (736, 411, 5, 68), (737, 412, 5, 70), (738, 413, 5, 72), (739, 438, 6, 75), (740, 439, 6, 75), (741, 440, 6, 75)];
+        for (second, first, size, last_level) in rows {
+            let two = data.trainer(second).unwrap();
+            let one = data.trainer(first).unwrap();
+            assert_eq!(two.party.len(), size, "trainer {second}");
+            assert_eq!(two.party.last().unwrap().1, last_level, "trainer {second}: the ace's level");
+            assert!(two.party.iter().map(|p| p.1 as u32).sum::<u32>() > one.party.iter().map(|p| p.1 as u32).sum::<u32>(), "trainer {second}: stronger than the first team");
+            assert!(two.party.iter().all(|p| p.4.len() == 4), "trainer {second}: custom moves");
+            for rule in [(true, true), (true, false), (false, true)] {
+                assert!(row_for(second, rule.0, rule.1).is_none(), "trainer {second}: no Mega row until the PA design lists one");
+            }
+            assert!(SECOND_TEAMS.contains(&second) && !TEAMS.iter().any(|r| r.trainer == second));
+        }
+        assert_eq!(data.trainer(738).unwrap().party[0].0, data.id("SPECIES_GYARADOS").unwrap(), "LANCE's second team opens with GYARADOS");
     }
 }

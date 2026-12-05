@@ -50,52 +50,52 @@ mod tests {
         // Nothing added at all: no line.
         assert_eq!(still_missing(&dir), None);
         // Current imports: no line.
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":12}]"#).unwrap();
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":13}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":13}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         // People from recipe 7: recipe 8 gains RED riding Let's Go's own bicycle (0.13.0 R7).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":13}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 6 (0.10.4): recipe 7 gains Let's Go's own fossil and amber (0.10.5, BL-3184).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":13}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions and RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 5 (0.10.3): recipe 6 gains the talking move (0.10.4).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":5},{"group":"letsgo_pokemon","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":5},{"group":"letsgo_pokemon","recipe":13}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions and RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 4: recipe 5 gains the trainers that throw their balls in battle (BL-3231, BL-3189).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":4},{"group":"letsgo_pokemon","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":4},{"group":"letsgo_pokemon","recipe":13}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions and RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 3 (0.10.0): recipe 4 gains the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL) (0.11.0 W-2).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":3},{"group":"letsgo_pokemon","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":3},{"group":"letsgo_pokemon","recipe":13}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions and RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Older people. Recipe 2 (the hotfix, 0.7.5: the eyes, MR-8) gains Let's Go's model of everyone FireRed
         // places (recipe 3, BL-3109) and the ball; recipe 1 (0.7.4) gains all three.
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":2},{"group":"letsgo_pokemon","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":2},{"group":"letsgo_pokemon","recipe":13}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions and RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":13}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions and RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":13}]"#).unwrap();
         // Pokémon from recipe 6 (0.10.2): recipe 7 gains the walk with the feet on the ground (BL-3183).
         // Pokémon from recipe 9 (0.15.0): recipe 10 gains the 15 Mega Evolutions and the 18 Alolan forms (0.16.0).
         // Pokémon from recipe 10 (0.16.0): recipe 11 gains the gas of GASTLY, KOFFING and WEEZING.
@@ -108,29 +108,29 @@ mod tests {
             still_missing(&dir).as_deref(),
             Some("This version can add Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions, flames drawn whole (Charmander's tail and the other fire Pokémon), the 15 Mega Evolutions and the 18 Alolan forms with their motions and shiny colours, The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them and the shiny colours of every Pokémon from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":13}]"#).unwrap();
         // Older music: recipe 4 gains the repeat without a gap (BL-3051), recipe 5 FireRed's sounds and cries (W-3),
         // recipe 6 the music of a catch (BL-3203).
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":3}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add music that repeats without a gap, FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands and the music of Victory Road, the Pokémon League and the credits from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add music that repeats without a gap, FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands, the music of Victory Road, the Pokémon League and the credits and the music of the fight with MEWTWO from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands and the music of Victory Road, the Pokémon League and the credits from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands, the music of Victory Road, the Pokémon League and the credits and the music of the fight with MEWTWO from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":4}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands and the music of Victory Road, the Pokémon League and the credits from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands, the music of Victory Road, the Pokémon League and the credits and the music of the fight with MEWTWO from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Recipe 7 (BL-3250): the music of NEW GAME's opening.
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands and the music of Victory Road, the Pokémon League and the credits from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands, the music of Victory Road, the Pokémon League and the credits and the music of the fight with MEWTWO from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Older Pokemon too: joined with "and".
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":1}]"#).unwrap();
@@ -140,7 +140,7 @@ mod tests {
         let line = still_missing(&dir).unwrap();
         assert!(line.contains("GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon") && !line.contains("Bulbasaur"), "{line}");
         // Pokemon from recipe 5 (0.7.6): its Setup left the fine-tune table out (BL-3135), so recipe 6 gains MEOWTH's eyes.
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":13}]"#).unwrap();
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
@@ -148,8 +148,8 @@ mod tests {
         );
         // Let's Go scenery from recipe 2 (0.7.3): recipe 3 stands Pallet Town's buildings on their doors and joins it to
         // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Route 22 and Route 4, recipe 5 Viridian Forest and Route 3, recipe 6 Viridian City, recipe 7 Pewter City, recipe 8 Route 2, recipe 9 Route 2's gates and the Museum, recipe 10 Viridian City's lamp posts and level ground, recipe 11 signs standing on the ground, recipe 12 the ground's flowers in their own shapes, recipe 13 Mt. Moon's first two floors, recipe 14 Cerulean City, recipe 16 Route 24 and Route 25 (15 is Mt. Moon's B2F, in 0.13.0), recipe 17 Diglett's Cave, recipe 19 Mt. Moon's deepest floor (B2F), recipe 20 Vermilion City with Routes 5, 6 and 11, recipe 21 Diglett's Cave's south entrance, recipe 22 no invisible walls; from recipe 22, nothing.
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":12}]"#).unwrap();
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":13}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":13}]"#).unwrap();
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
@@ -195,12 +195,12 @@ mod tests {
             still_missing(&dir).as_deref(),
             Some("This version can add signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25, Let's Go's Diglett's Cave, Let's Go's Mt. Moon B2F, Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11, Let's Go's Diglett's Cave south entrance, every blocked tile outdoors showing what blocks it, so no invisible walls, Let's Go's own numbers for the wild Pokémon seen in the grass and Let's Go's scenery on Celadon City, Lavender Town, Fuchsia City, Routes 7 to 10 and 12 to 18 and Rock Tunnel's two floors from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
-        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":11}]"#).unwrap();
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":13}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25, Let's Go's Diglett's Cave, Let's Go's Mt. Moon B2F, Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11, Let's Go's Diglett's Cave south entrance, every blocked tile outdoors showing what blocks it, so no invisible walls, Let's Go's own numbers for the wild Pokémon seen in the grass and Let's Go's scenery on Celadon City, Lavender Town, Fuchsia City, Routes 7 to 10 and 12 to 18 and Rock Tunnel's two floors from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
-        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":13}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25, Let's Go's Diglett's Cave, Let's Go's Mt. Moon B2F, Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11, Let's Go's Diglett's Cave south entrance, every blocked tile outdoors showing what blocks it, so no invisible walls, Let's Go's own numbers for the wild Pokémon seen in the grass and Let's Go's scenery on Celadon City, Lavender Town, Fuchsia City, Routes 7 to 10 and 12 to 18 and Rock Tunnel's two floors from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
@@ -254,7 +254,7 @@ mod tests {
         assert_eq!(still_missing(&dir), None);
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         // A newer version's import: no line for it.
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":12}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":13}]"#).unwrap();
         assert!(!still_missing(&dir).unwrap().contains("music"));
         let _ = std::fs::remove_dir_all(&dir);
     }

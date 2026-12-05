@@ -136,6 +136,9 @@ pub(super) struct Team {
     /// A move tutor's lesson (`special ChooseMonForMoveTutor`): the tutor number (0 MEGA PUNCH ... 14 SUBSTITUTE). The screen is then
     /// the item flow's with `TUTOR_ITEM` as its item: the same chooser, the same "Forget which move?", no item used up.
     pub tutor: Option<usize>,
+    /// FireRed's Cape Brink tutor (tutor numbers 15 to 17 under FireRed original, party_menu.c 5793-5815): no choice is made; the lesson goes straight
+    /// to the lead Pokemon the script named (`gPartyMenu.slotId = gSpecialVar_0x8007`, TryTutorSelectedMon). The screen presses A once for it.
+    pub auto_pick: bool,
     /// The lines after the one in `note`, said one by one with A.
     pub pages: std::collections::VecDeque<String>,
     /// Moves waiting on "Forget which move?": (party slot, move).
@@ -322,6 +325,12 @@ impl Team {
     pub fn open_for_tutor(&mut self, tutor: usize) {
         self.open_for_item(TUTOR_ITEM);
         self.tutor = Some(tutor);
+    }
+    /// The Cape Brink tutor under FireRed original: the lesson is taught to the party slot the script named, with no choice.
+    pub fn open_for_tutor_slot(&mut self, tutor: usize, slot: usize) {
+        self.open_for_tutor(tutor);
+        self.cursor = slot;
+        self.auto_pick = true;
     }
     /// Opens as the chooser for an item from the BAG ("Use on which POKéMON?").
     pub fn open_for_item(&mut self, item: u16) {
@@ -630,10 +639,12 @@ pub(super) fn controls(
     // An item from the BAG is being used (item_flow.rs): its keys, and the BAG comes back when it is done.
     if team.item.is_some() {
         let runnable = battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
+        let auto = std::mem::take(&mut team.auto_pick);
         for (key, press) in item_presses() {
-            if !keys.just_pressed(key) {
+            if !auto && !keys.just_pressed(key) {
                 continue;
             }
+            let press = if auto { Press::Confirm } else { press };
             let persistence::Session { data, state, .. } = &mut *session;
             match super::item_flow::press(&mut team, press, state, data, &runnable) {
                 super::item_flow::Then::Stay => {}
@@ -790,6 +801,11 @@ pub(super) fn controls(
 /// moves it knows (and the techniques the player has that are chosen here, field_move.rs), SWITCH, NICKNAME, RIDE or GET OFF when the files let him, CANCEL.
 pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon, ride: super::ride_field::Entry, techniques: &[usize], follow: Option<bool>) -> Vec<Action> {
     let mut list = vec![Action::Summary];
+    // BR-9: an egg's card lists SUMMARY, SWITCH and CANCEL only (party_menu.c SetPartyMonSelectionActions: no field moves, no item, no nickname).
+    if m.is_egg {
+        list.extend([Action::Switch, Action::Cancel]);
+        return list;
+    }
     let own = firered_native_prototype::field_move::listed(data, m);
     // The player's own techniques that need a card to be chosen from (FLY), after the Pokemon's own field moves, each once.
     let extra: Vec<usize> = techniques.iter().copied().filter(|k| !own.contains(k)).collect();
@@ -859,6 +875,21 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
             }
             None => line(fm::NOTHING_TO_CUT),
         }
+    } else if k == fm::ROCK_SMASH {
+        // SetUpFieldMove_RockSmash (fldeff_rocksmash.c): in front of a breakable rock the card closes and the rock's own script runs from its
+        // field-effect entry (EventScript_FldEffRockSmash) with this Pokemon's slot, on either preset. Else FireRed's "Can't use that here."
+        let ahead = s.game.position.offset(s.game.facing);
+        match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_ROCK_SMASH_ROCK") {
+            Some(rock) => {
+                field.field_move = Some((rock.object.local_id, slot));
+                field.field_lent = lent;
+                s.game.pending_script = Some(("EventScript_FldEffRockSmash".into(), String::new()));
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
+            None => line(fm::CANT_USE_HERE),
+        }
     } else if k == fm::DIG {
         // SetUpFieldMove_Dig (fldeff_dig.c): where the map allows escaping and there is an escape warp to go to, the card closes and
         // the Pokemon's scene plays; its release starts the escape effect (escape_scene.rs). Else FireRed's "Can't use that here."
@@ -912,6 +943,17 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
                 None
             }
             (Err(why), _) => line(why),
+            _ => line(fm::CANT_USE_HERE),
+        }
+    } else if k == fm::WATERFALL && (fm::is_on(&session.data, &session.state, k) || !session.state.rules().no_hms()) {
+        // SetUpFieldMove_Waterfall (party_menu.c 4118): a waterfall ahead and he surfs north: the card closes and the Pokemon's scene plays;
+        // its release is the climb (surf_field.rs). Else FireRed's "Can't use that here." FireRed original: the card's own Pokemon does it.
+        let who = if session.state.rules().no_hms() { who } else { Some(fm::Doer::Team(team.cursor)) };
+        match who {
+            Some(who) if firered_native_prototype::waterfall::card(&s.world, &s.game) && super::surf_field::begin_waterfall(field, s, &session.data, &session.state.party, who) => {
+                team.close();
+                None
+            }
             _ => line(fm::CANT_USE_HERE),
         }
     } else if k == fm::STRENGTH && !session.state.rules().no_hms() {

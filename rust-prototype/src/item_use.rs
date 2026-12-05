@@ -325,6 +325,10 @@ fn heal_status(mon: &mut Pokemon, mask: u32, battler: &mut Option<&mut Battler>,
 /// effect, the first test of the original).
 pub fn apply(data: &Data, item: u16, mon: &mut Pokemon, slot: usize, mut battler: Option<&mut Battler>) -> Applied {
     let mut out = Applied { no_effect: true, hp_before: mon.hp, level_before: mon.level, ..Default::default() };
+    // BR-9: an egg takes no item's effect (party_menu.c: GetMonData of an egg's species is SPECIES_EGG, "It won't have any effect.").
+    if mon.is_egg {
+        return out;
+    }
     let Some(row) = row(data, item) else { return out };
     let b = |i: usize| row.get(i).copied().unwrap_or(0);
     let mut idx = ARG_START;
@@ -703,8 +707,16 @@ pub fn field_use(data: &Data, item: u16) -> FieldUse {
         Some("FieldUseFunc_BerryPouch") => FieldUse::Pouch(4),
         // A TM or HM (the TM CASE's pocket) is taught to a Pokemon (ItemUseCB_TMHM).
         _ if data.tm_hm_move(item).is_some() => FieldUse::Party,
+        // 0.25.0 (D-540): the METAL COAT is USED on MELTAN as a stone is.
+        _ if used_for_evolution(data, item) => FieldUse::Party,
         _ => FieldUse::Other,
     }
+}
+
+/// 0.25.0 (D-540): an item FireRed only has a Pokemon hold, which a kind of this game evolves by when it is USED, as a stone is: the METAL COAT,
+/// MELTAN's (`stone_target` names the kind; any other kind is told it would have no effect).
+pub fn used_for_evolution(data: &Data, item: u16) -> bool {
+    data.ids.get("ITEM_METAL_COAT") == Some(&item)
 }
 
 /// The item's battleUseFunc, as imported.

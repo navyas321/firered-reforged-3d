@@ -530,6 +530,10 @@ pub struct Mon {
     /// battle only: the party Pokemon is never changed (`sync_to_pokemon` keeps its own stats).
     #[serde(default)]
     pub mega: Option<String>,
+    /// CASTFORM's look in this battle (`fr_forms::castform::Look`: 0 normal, 1 sunny, 2 rainy, 3 snowy; gBattleMonForms): the picture's key. Its
+    /// types are the look's. It is its own again when it leaves (`switch_out_abilities`).
+    #[serde(default)]
+    pub castform: u8,
 }
 /// The one key rule for a battler's kind (Mon::kind_key, the show's battle boxes): the kind's name as the battle
 /// holds it ("Mr. Mime", "Farfetch'd") to the key the models and pictures use ("mr_mime", "farfetchd").
@@ -633,6 +637,7 @@ impl Mon {
             badges: 0,
             flash_fire: false,
             mega: None,
+            castform: 0,
             // SH-2: a Pokemon made for a battle (a trainer's) is never shiny, as OT_ID_RANDOM_NO_SHINY makes it (pokemon.c 1775-1800).
             ot_id: if crate::core::shiny_value(0, personality) >= crate::core::SHINY_ODDS_MODERN { 0 } else { 0x8000_0000 },
             ot_name: None,
@@ -812,6 +817,7 @@ impl Mon {
             badges: 0,
             flash_fire: false,
             mega: None,
+            castform: 0,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
     }
@@ -2392,6 +2398,13 @@ pub struct Battle {
     /// BATTLE_TYPE_LEGENDARY (StartLegendaryBattle): the song is MUS_VS_LEGEND and the way in is the blur (battle_blur.rs).
     #[serde(default)]
     pub legendary: bool,
+    /// The song StartLegendaryBattle chose for the species (MUS_VS_MEWTWO, 340, for MEWTWO); 0 is MUS_VS_LEGEND's.
+    #[serde(default)]
+    pub legendary_song: u16,
+    /// BATTLE_TYPE_ROAMER (RM-6, StartRoamerBattle): the foe is the player's roaming legendary. It flees every turn unless trapped
+    /// (`roamer_flees`, AI_Roaming); the field carries its HP and status back to the roamer's record when the battle ends.
+    #[serde(default)]
+    pub roamer: bool,
     /// BATTLE_TYPE_DOUBLE: four battlers (0 player left, 1 foe left, 2 player right, 3 foe right). Set only by `Battle::from_double`.
     #[serde(default)]
     pub double: bool,
@@ -2520,6 +2533,9 @@ pub struct Battle {
     /// holding an AMULET COIN that came in, either side, at the start or later; it stays for the battle (D-275).
     #[serde(default)]
     pub prize_doubled: bool,
+    /// BATTLE_TYPE_TRAINER_TOWER: the battle gives no experience (battle_main.c, Cmd_getexp: the Tower's battles skip it). The Tower sets it.
+    #[serde(default)]
+    pub no_exp: bool,
     #[serde(default)]
     pub fled: bool,
     #[serde(default)]
@@ -2868,6 +2884,8 @@ impl Battle {
             ],
             is_wild: false,
             legendary: false,
+            legendary_song: 0,
+            roamer: false,
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
@@ -2917,6 +2935,7 @@ impl Battle {
             team_share: false,
             fled: false,
             prize_doubled: false,
+            no_exp: false,
             catch_rate: 0,
             run_tries: 0,
             safari: None,
@@ -3022,6 +3041,8 @@ impl Battle {
             ],
             is_wild: false,
             legendary: false,
+            legendary_song: 0,
+            roamer: false,
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
@@ -3071,6 +3092,7 @@ impl Battle {
             team_share: false,
             fled: false,
             prize_doubled: false,
+            no_exp: false,
             catch_rate: 0,
             run_tries: 0,
             safari: None,
@@ -3163,6 +3185,8 @@ impl Battle {
             log: vec![format!("Wild {w_name} appeared! Go, {p_name}!")],
             is_wild: true,
             legendary: false,
+            legendary_song: 0,
+            roamer: false,
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
@@ -3212,6 +3236,7 @@ impl Battle {
             team_share: false,
             fled: false,
             prize_doubled: false,
+            no_exp: false,
             catch_rate,
             run_tries: 0,
             safari: None,
@@ -4030,6 +4055,8 @@ impl Battle {
     /// its, D-222); today's rules are not patched (D-221). Call it before the leaving Pokémon is written back.
     pub fn switch_out_abilities(&mut self, side: usize) {
         let engine = crate::engine::active().is_some();
+        // A CASTFORM leaving is its own again (the party's Pokemon is loaded fresh: NORMAL, no look).
+        crate::fr_forms::castform::reset(&mut self.mons[side].types, &mut self.mons[side].castform);
         if engine && self.mons[side].ability == 30 {
             self.mons[side].status = 0;
         }
@@ -4470,6 +4497,9 @@ impl Battle {
     }
     /// Cmd_getexp for the player's Pokémon against the foe on the field: the yield, the lines and the bar's fills, in order.
     fn award_exp(&mut self, data: &Data) {
+        if self.no_exp {
+            return;
+        }
         // Cmd_getexp: the yield split evenly between the participants still standing, at least 1 each, then the held items'
         // and the trainer's and a traded Pokemon's x1.5 (engine_items::exp_gained). The field credits the benched participants (D-42).
         let rival_idx = data
@@ -4551,6 +4581,28 @@ impl Battle {
     /// The foe decides its move for the turn now, before a switch the player has chosen is played: a trainer's
     /// Pokemon by FireRed's decision scripts against the Pokemon that is still in, a wild one by its draw. Nothing
     /// when the turn gives it no choice (a locked move, no usable move, ENCORE), which `enemy_turn` finds itself.
+    /// AI_Roaming (battle_ai_scripts.s 3226-3240, F-77): the roamer's choice every turn is to flee, and its flight always works; it
+    /// does not only when it is wrapped or held (STATUS2_WRAPPED, ESCAPE_PREVENTION), or the player's Pokemon has SHADOW TAG, or ARENA
+    /// TRAP (which a LEVITATE or flying roamer is clear of). Sets the battle's end as the player's RUN does (`fled`, winner 2), which
+    /// never retires the roamer (RM-7). Returns whether it fled.
+    pub fn roamer_flees(&mut self) -> bool {
+        if !self.roamer || self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 || self.roamer_trapped() {
+            return false;
+        }
+        self.fled = true;
+        self.winner = Some(2);
+        let line = format!("Wild {} fled!", self.mons[1].name.to_uppercase());
+        self.say(line, None);
+        true
+    }
+    /// Whether AI_Roaming's three checks keep the roamer from fleeing.
+    pub fn roamer_trapped(&self) -> bool {
+        let (me, foe) = (&self.mons[1], &self.mons[0]);
+        let held = me.status2 & ((1 << 26) | (0b111 << 13)) != 0;
+        let shadow_tag = crate::engine::shadow_tag_holds(self.modern_abilities, foe, me);
+        let arena_trap = foe.ability == 71 && me.ability != 26 && !me.types.contains(&2);
+        held || shadow_tag || arena_trap
+    }
     pub fn foe_decides(&mut self, data: &Data) -> Result<(), String> {
         self.foe_decided = None;
         if self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 {
@@ -4571,6 +4623,10 @@ impl Battle {
         // so a turn that does not happen (the newcomer fainted as it came in) leaves nothing for a later one.
         let decided = self.foe_decided.take();
         if self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 {
+            return Ok(());
+        }
+        // RM-6 (AI_Roaming): after a ball, an item or a switch of the player's, the roamer runs instead of moving.
+        if self.roamer_flees() {
             return Ok(());
         }
         let slot = match self.locked_slot(1) {
@@ -5150,6 +5206,10 @@ impl Battle {
             if let Some(refusal) = refusal {
                 return Err(refusal);
             }
+        }
+        // RM-6 (SetActionsAndBattlersTurnOrder): a foe that chose to run goes first, before the player's move is played.
+        if self.roamer_flees() {
+            return Ok(());
         }
         let enemy_slot = match self.locked_slot(1) {
             Some(slot) => slot,
@@ -5756,6 +5816,37 @@ mod tests {
         fighter.sync_to_pokemon(&mut mon);
         assert_eq!(mon.held_item, 0, "eaten in battle: gone after it");
     }
+    /// RM-6 (AI_Roaming, F-77): the roamer flees every turn it can; wrapped or held (MEAN LOOK's escape prevention), or against a
+    /// SHADOW TAG, it does not; ARENA TRAP does not hold a flier. Its flight ends the battle as a run does (winner 2), which RM-7 says
+    /// never retires it. A Pokemon that is not the roamer never flees this way.
+    #[test]
+    fn a_roamer_flees_every_turn_unless_it_is_trapped() {
+        let d = Data::source();
+        let player_mon = Mon::create(&d, 0, [31; 6], [0; 6], 0).unwrap();
+        let wild = Mon::create_at_level(&d, 3, 3, [15; 6], [0; 6], 1234).unwrap(); // PIDGEY: normal and flying
+        let new = || {
+            let mut b = Battle::wild(&d, player_mon.clone(), wild.clone(), 255, 0x1111);
+            b.roamer = true;
+            b
+        };
+        let mut plain = Battle::wild(&d, player_mon.clone(), wild.clone(), 255, 0x1111);
+        assert!(!plain.roamer_flees() && plain.winner.is_none(), "a wild Pokemon that is not the roamer stays");
+        let mut b = new();
+        b.mons[1].status2 |= 1 << 26;
+        assert!(!b.roamer_flees() && b.winner.is_none(), "escape prevention holds it");
+        let mut b = new();
+        b.mons[0].ability = 23;
+        assert!(!b.roamer_flees() && b.winner.is_none(), "SHADOW TAG holds it");
+        let mut b = new();
+        b.mons[0].ability = 71;
+        assert!(b.roamer_flees(), "ARENA TRAP does not hold a flier");
+        let mut b = new();
+        assert!(b.roamer_flees());
+        assert!(b.fled && b.winner == Some(2) && !b.caught);
+        assert!(b.log.last().is_some_and(|l| l == "Wild PIDGEY fled!"), "{:?}", b.log);
+        assert!(!b.roamer_flees(), "it is over");
+    }
+
     #[test]
     fn wild_battle_catch_and_flee_mechanics() {
         let d = Data::source();

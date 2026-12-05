@@ -44,7 +44,7 @@ pub struct MapEncounters {
     /// The ALTERING CAVE's nine headers, one picked by the variable (wild_encounter.c 184-190); the map's own tables above
     /// are the first. Read by nobody yet (BL-3254).
     pub variants: Option<Variants>,
-    /// The flag that gives the map a header at all (the TANOBY chambers, UnlockedTanobyOrAreNotInTanoby). Read by nobody yet.
+    /// The flag that gives the map a header at all (the TANOBY chambers, UnlockedTanobyOrAreNotInTanoby): read by `Data::locked`.
     pub gated_by: Option<String>,
 }
 
@@ -58,6 +58,10 @@ pub struct Variants {
 pub struct Data {
     pub revision: String,
     pub encounters: HashMap<String, MapEncounters>,
+    /// The kinds FireRed's scripts hand out or fight outside the wild tables (givemon, giveegg, setwildbattle, a fossil), each with
+    /// how (tools/import_encounters.py); PX-16's reach test (reach.rs) reads them.
+    #[serde(default)]
+    pub script_gives: HashMap<String, Vec<String>>,
 }
 
 /// DoWildEncounterRateTest / ApplyFluteEncounterRateMod in source order.
@@ -171,6 +175,11 @@ pub struct EncounterState {
     pub rate_buff: u16,
     pub steps_since_encounter: u8,
     pub previous_behavior: u16,
+    /// RM-5: the last step's encounter was the roamer's (TryStartRoamerEncounter): the caller starts its battle, not the wild
+    /// Pokemon the step returned (an empty name). Set by each step; the caller reads it with `take`.
+    pub roamer_hit: bool,
+    /// The slot (0 to 11 land, 0 to 4 water) the last encounter drew: UNOWN's letter in a chamber is the slot's (`fr_forms::unown`).
+    pub last_slot: usize,
 }
 
 /// Host supplies the first conscious non-egg party member's level for Repel.
@@ -182,7 +191,16 @@ pub struct LandStep {
     pub repel_steps: u16,
     pub repel_lead_level: Option<u8>,
     pub modifiers: RateModifiers,
+    /// RM-5: the level of the roamer that is on this map (FireRed's invisible roll: after the rate test passed, 1 in 4 the roamer takes
+    /// the encounter, F-75). None: no roamer here, or its battles are the visible roaming's.
+    pub roamer_level: Option<u8>,
+    /// The map's Hoenn visitors for this way of meeting (visitors.rs, SV-11), `None` where the gate is shut: Modern only, once Hoenn is
+    /// linked. With none, the draw is FireRed's exactly (no extra draw is made).
+    pub visitors: Option<&'static [crate::visitors::Kind]>,
 }
+
+/// FLAG_SYS_UNLOCKED_TANOBY_RUINS (include/constants/flags.h: SYS_FLAGS 0x800 + 0x49).
+pub const FLAG_SYS_UNLOCKED_TANOBY_RUINS: u16 = 0x849;
 
 /// Which of a map's tables a step draws from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +233,7 @@ pub fn create_land_mon(
     level: u8,
 ) -> Result<crate::core::Pokemon, String> {
     let species = data.id(&format!("SPECIES_{}", name.to_ascii_uppercase()))?;
+    // UNOWN is made by `fr_forms::unown::wild` (a Tanoby chamber's slot decides its letter); the old Unown kinds are not in the game.
     if species == 201 || (252..=276).contains(&species) {
         return Err("Unown generation is not ported".into());
     }
@@ -358,10 +377,42 @@ impl Data {
         self.table_step(map, Table::Land, state, step, random)
     }
 
+    /// Whether the map's header is withheld (the Tanoby chambers: no header until FLAG_SYS_UNLOCKED_TANOBY_RUINS, wild_encounter.c
+    /// UnlockedTanobyOrAreNotInTanoby), by the table key, given how the player's flags read.
+    pub fn locked(&self, key: &str, flag_get: impl Fn(u16) -> bool) -> bool {
+        self.encounters.get(key).and_then(|m| m.gated_by.as_deref()).is_some_and(|f| f == "FLAG_SYS_UNLOCKED_TANOBY_RUINS" && !flag_get(FLAG_SYS_UNLOCKED_TANOBY_RUINS))
+    }
+
     /// The water branch of the same (StandardWildEncounter: the tile's encounter type is water; the player is surfing): the water table's
     /// five slots (ChooseWildMonIndex_WaterRock), everything else as the land's.
     pub fn water_step<F: FnMut() -> u32>(&self, map: &str, state: &mut EncounterState, step: LandStep, random: F) -> Option<(String, u8)> {
         self.table_step(map, Table::Water, state, step, random)
+    }
+
+    /// RockSmashWildEncounter (wild_encounter.c 446-462): after a rock is smashed, the map's rock smash table (no table, no encounter) is
+    /// tried once: the rate test (DoWildEncounterRateTest with the ability ignored: the table's rate times 16 out of 1600, the buffer and
+    /// the flute and the CLEANSE TAG as ever), then one of the five water slots (ChooseWildMonIndex_WaterRock), a level of its range, and the
+    /// Repel's level check. No steps are counted, no cooldown is asked and nothing is reset or added to the buffer (those are the step's).
+    pub fn rock_smash_step<F: FnMut() -> u32>(&self, map: &str, state: &mut EncounterState, step: LandStep, mut random: F) -> Option<(String, u8)> {
+        if step.disabled {
+            return None;
+        }
+        let group = self.encounters.get(map)?.rock_smash.as_ref()?;
+        let boundaries = Table::Water.boundaries();
+        if group.slots.len() != boundaries.len() {
+            return None;
+        }
+        let modifiers = RateModifiers { rate_buff: state.rate_buff, ..step.modifiers };
+        if !state.rate_roll(modifiers.threshold(group.rate, true)) {
+            return None;
+        }
+        let roll = random() % 100;
+        let slot = &group.slots[boundaries.iter().position(|&end| roll < end).unwrap()];
+        let level = choose_level(slot, &mut random);
+        if step.repel_steps != 0 && !step.repel_lead_level.is_some_and(|lead| level >= lead) {
+            return None;
+        }
+        Some((slot.species.clone(), level))
     }
 
     fn table_step<F: FnMut() -> u32>(
@@ -374,6 +425,7 @@ impl Data {
     ) -> Option<(String, u8)> {
         let previous = state.previous_behavior;
         state.previous_behavior = step.behavior;
+        state.roamer_hit = false;
         let land = self.encounters.get(map).and_then(|m| match table {
             Table::Land => m.land.as_ref(),
             Table::Water => m.water.as_ref(),
@@ -398,16 +450,33 @@ impl Data {
             state.failed_rate(land.rate, step.repel_steps);
             return None;
         }
+        // StandardWildEncounter: after the rate test, TryStartRoamerEncounter (1 in 4, Random() % 4) and then Repel at the roamer's level
+        // (IsWildLevelAllowedByRepel): a Repel stronger than it stops the encounter whole, with no regular one drawn.
+        if let Some(level) = step.roamer_level {
+            if random() % 4 == 0 {
+                if step.repel_steps != 0 && !step.repel_lead_level.is_some_and(|lead| level >= lead) {
+                    return None;
+                }
+                state.reset_modifiers();
+                state.roamer_hit = true;
+                return Some((String::new(), level));
+            }
+        }
         let roll = random() % 100;
         let index = table.boundaries().iter().position(|&end| roll < end).unwrap();
         let slot = &land.slots[index];
         let level = choose_level(slot, &mut random);
+        // PX-6: one draw in five is a visitor's (taken evenly from every slot), at this slot's own levels.
+        let visit = step.visitors.filter(|kinds| !kinds.is_empty()).and_then(|kinds| {
+            (random() % crate::visitors::one_in(kinds) == 0).then(|| crate::visitors::pick(kinds, &mut random))
+        });
         if step.repel_steps != 0 && !step.repel_lead_level.is_some_and(|lead| level >= lead) {
             state.failed_rate(land.rate, step.repel_steps);
             return None;
         }
         state.reset_modifiers();
-        Some((slot.species.clone(), level))
+        state.last_slot = index;
+        Some((visit.map_or_else(|| slot.species.clone(), str::to_string), level))
     }
 
     /// Roll land encounter for given map.
@@ -686,6 +755,27 @@ mod tests {
         assert_eq!(state.steps_since_encounter, 0);
     }
 
+    /// RM-5: FireRed's invisible roll. After the rate test passed, the roamer on the map takes the encounter 1 time in 4 (the draw 0 here);
+    /// a Repel whose lead is above its level 50 stops it whole; with no roamer on the map nothing changes.
+    #[test]
+    fn the_roamer_takes_one_encounter_in_four_and_a_repel_stops_it() {
+        let data = Data::source();
+        let step = LandStep { behavior: 2, eligible_terrain: true, roamer_level: Some(50), ..Default::default() };
+        let go = |step: LandStep| {
+            let mut state = EncounterState::seeded(0);
+            state.steps_since_encounter = 6;
+            let got = data.land_step("route1", &mut state, step, || 0);
+            (got, state.roamer_hit, state.steps_since_encounter)
+        };
+        assert_eq!(go(step), (Some((String::new(), 50)), true, 0), "the roamer's encounter, its level 50, the step counter reset");
+        let (got, hit, _) = go(LandStep { roamer_level: None, ..step });
+        assert!(got.is_some_and(|(species, _)| !species.is_empty()) && !hit, "no roamer here: the map's own Pokemon");
+        let (got, hit, _) = go(LandStep { repel_steps: 5, repel_lead_level: Some(51), ..step });
+        assert!(got.is_none() && !hit, "a Repel above level 50 stops the roamer");
+        let (got, hit, _) = go(LandStep { repel_steps: 5, repel_lead_level: Some(50), ..step });
+        assert!(got.is_some() && hit, "a Repel at its level does not");
+    }
+
     #[test]
     fn cooldown_stops_consuming_random_after_required_steps() {
         let mut state = EncounterState::seeded(0);
@@ -785,6 +875,80 @@ mod tests {
             assert!(["Pidgey", "Rattata"].contains(&slot.species.as_str()));
             assert!(slot.min_level >= 2 && slot.max_level <= 5);
         }
+    }
+
+    /// 0.23.0: the wild tables of the Sevii Islands (One to Seven Island's 58 maps with tables) are found by the maps' FireRed names
+    /// (fishing::table_key, the one rule every wild lookup uses), the ALTERING CAVE keeps FireRed's first header (ZUBAT, the variable at
+    /// 0), the Tanoby chambers stay locked until their flag, and every kind in them is in the game's own Pokemon data (the first kinds
+    /// past number 151 in the wild: 28 of them, none has a Let's Go model or battle picture yet; nothing here invents one).
+    #[test]
+    fn the_sevii_tables_are_found_by_name_and_their_kinds_are_in_the_game() {
+        let (data, core) = (Data::source(), crate::core::Data::source());
+        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let sevii = |k: &str| ["one_island", "two_island", "three_island", "four_island", "five_island", "six_island", "seven_island", "mt_ember"].iter().any(|p| k.starts_with(p));
+        let keys: Vec<&String> = data.encounters.keys().filter(|k| sevii(k.as_str())).collect();
+        assert_eq!(keys.len(), 58);
+        let mut past_151 = std::collections::BTreeSet::new();
+        for key in keys {
+            assert!(world.maps.iter().any(|m| &crate::fishing::table_key(&world, &m.id) == key), "{key} has no map in the world");
+            let e = &data.encounters[key];
+            let mut slots: Vec<&WildSlot> = Vec::new();
+            for table in std::iter::once(e).chain(e.variants.iter().flat_map(|v| v.tables.iter())) {
+                for group in [table.land.as_ref(), table.water.as_ref(), table.rock_smash.as_ref()].into_iter().flatten() {
+                    slots.extend(&group.slots);
+                }
+                if let Some(f) = &table.fishing {
+                    slots.extend(&f.slots);
+                }
+            }
+            for slot in slots {
+                let id = core.ids.get(&format!("SPECIES_{}", slot.species.to_uppercase())).unwrap_or_else(|| panic!("{key}: {} is not in the game's data", slot.species));
+                assert!(core.species.contains_key(id), "{key}: {} has no data", slot.species);
+                if *id > 151 {
+                    past_151.insert(slot.species.clone());
+                }
+            }
+        }
+        assert_eq!(past_151.len(), 28, "{past_151:?}");
+        let altering = &data.encounters["six_island_altering_cave"];
+        assert!(altering.land.as_ref().unwrap().slots.iter().all(|s| s.species == "Zubat"));
+        assert_eq!(altering.variants.as_ref().unwrap().tables.len(), 9);
+        let chamber = "seven_island_tanoby_ruins_dilford_chamber";
+        assert!(data.locked(chamber, |_| false) && !data.locked(chamber, |f| f == FLAG_SYS_UNLOCKED_TANOBY_RUINS) && !data.locked("route1", |_| false));
+    }
+
+    /// RockSmashWildEncounter: a smashed rock tries the map's rock smash table once, at the table's own rate (a rate of 50 is 800 of
+    /// 1600), choosing one of its five slots (60 30 5 4 1) and a level of the slot's range; a map with no table gives nothing, and the
+    /// Repel keeps out a Pokemon below the lead's level.
+    #[test]
+    fn a_smashed_rock_rolls_the_maps_rock_smash_table_at_its_rate() {
+        let data = Data::source();
+        let table = data.encounters["cerulean_cave_1f"].rock_smash.as_ref().expect("Cerulean Cave has rocks to smash");
+        assert_eq!(table.rate, 50);
+        let mut state = EncounterState::seeded(1234);
+        let mut main = 7u32;
+        let mut draw = || {
+            main = main.wrapping_mul(1664525).wrapping_add(1013904223);
+            main >> 8
+        };
+        let step = LandStep::default();
+        assert!(data.rock_smash_step("route1", &mut state, step, &mut draw).is_none(), "no table, no encounter");
+        let (mut hits, mut counts) = (0u32, std::collections::BTreeMap::<String, u32>::new());
+        for _ in 0..4000 {
+            if let Some((species, level)) = data.rock_smash_step("cerulean_cave_1f", &mut state, step, &mut draw) {
+                let slot = table.slots.iter().find(|s| s.species == species && (s.min_level..=s.max_level).contains(&level));
+                assert!(slot.is_some(), "{species} at {level} is not in the table");
+                hits += 1;
+                *counts.entry(species).or_default() += 1;
+            }
+        }
+        assert!((1800..2200).contains(&hits), "about half of the smashes meet something: {hits}");
+        // The slots' odds: Geodude holds slots 0, 3 and 4 (60 + 4 + 1 percent), Graveler 1 and 2 (30 + 5).
+        let (geodude, graveler) = (counts["Geodude"], counts["Graveler"]);
+        assert!(geodude > graveler * 3 / 2 && graveler > 0, "{counts:?}");
+        // Repel with a lead above the table's levels: nothing meets him.
+        let repel = LandStep { repel_steps: 50, repel_lead_level: Some(100), ..step };
+        assert!((0..500).all(|_| data.rock_smash_step("cerulean_cave_1f", &mut state, repel, &mut draw).is_none()));
     }
 
     #[test]

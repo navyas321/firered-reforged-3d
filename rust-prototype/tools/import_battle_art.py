@@ -36,6 +36,23 @@ def picture(rom,out,name,species,table,ptr,palptr):
     return dict(name=name,species=species,table=table,sprite_pointer=hex(ptr+0x08000000),
         palette_pointer=hex(palptr+0x08000000),source_tiles_sha256=hashlib.sha256(tiles).hexdigest(),
         output_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+def egg_card_icon(rom,out,symbols):
+    """FireRed's egg icon (gMonIcon_Egg, the party menu's picture of an egg): the first of its two 32 by 32 frames as egg_card_icon.png, in the
+    16 colours gMonIconPaletteIndices names for SPECIES_EGG (412) in gMonIconPalettes. Tiles are raw 4 bits a pixel, 4 by 4 tiles."""
+    start=symbols['gMonIcon_Egg'];tiles=rom[start:start+0x400]
+    index=rom[symbols['gMonIconPaletteIndices']+412]
+    values=struct.unpack_from('<16H',rom,symbols['gMonIconPalettes']+32*index)
+    colors=[tuple(((v>>s)&31)*255//31 for s in [0,5,10])+(255 if i else 0,) for i,v in enumerate(values)]
+    pixels=bytearray()
+    for y in range(32):
+        pixels.append(0)
+        for x in range(32):
+            byte=tiles[((y//8)*4+x//8)*32+(y%8)*4+(x%8)//2]
+            pixels.extend(colors[(byte>>(4*(x%2)))&15])
+    png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',32,32,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(pixels))+chunk(b'IEND',b'')
+    path=out/'egg_card_icon.png';path.write_bytes(png)
+    return dict(name='egg_card_icon',species=412,table='gMonIconTable',sprite_pointer=hex(start+0x08000000),palette_index=index,
+        source_tiles_sha256=hashlib.sha256(tiles).hexdigest(),output_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 # ---- species art begin ------------------------------------------------------------------------------------------------------------
 # Every kind's pictures (0.21.0, PIC-152-386 and ICON-1-386). FireRed's tables are indexed by its species NUMBER (not the National number): the
 # 386 kinds are numbers 1 to 251 and 277 to 411 (252 to 276 are the old UNOWN stand-ins and are not kinds). All of it is read from the
@@ -283,6 +300,10 @@ def main():
     # Recipe 4: FireRed's own picture of the Pokemon Tower's unidentified GHOST (the ghost case of the opponent's picture load,
     # DecompressGhostFrontPic): a 64 by 64 picture and its palette, each one compressed block of the file, named by its symbol.
     records.append(picture(rom,out,'ghost_front',0,'gGhostFrontPic',symbols['gGhostFrontPic'],symbols['gGhostPalette']))
+    # BR-9: FireRed's egg, in the party menu and the summary: its front picture (SPECIES_EGG's entry of gMonFrontPicTable, gMonFrontPic_Egg with
+    # gMonPalette_Egg) and its icon, named egg_front and egg_card_icon as `battle_screen::sprite_path` and `portraits` look for them.
+    records.append(picture(rom,out,'egg_front',412,'gMonFrontPic_Egg',symbols['gMonFrontPic_Egg'],symbols['gMonPalette_Egg']))
+    records.append(egg_card_icon(rom,out,symbols))
     # The egg's party icon (the egg itself and its hatch are breeding's, 0.22.0): egg_icon.png, as `portraits` and the party screen look for it.
     records.append(egg_icon(rom,out,symbols))
     # The twelve mails' cards (mail.c ReadMail, DoInitMailView 8-12; sGfxHeaders): what the BAG's USE on a mail shows. FireRed draws two

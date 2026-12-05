@@ -134,6 +134,8 @@ pub(super) fn update(
     }
     let map_id = s.game.map.clone();
     let party_slot = session.state.party.iter().position(|m| m.hp > 0);
+    // RM-5: the player's legendary roamer, while it is on this map, is one of the spawn draws (roam.rs `legend`).
+    roamers.state.legend = session.state.roamers.here(&map_id).map(|r| (r.species.clone(), r.level));
     let events = {
         let map = s.world.map(&map_id);
         let table = field.encounter_data.encounters.get(&map_id).and_then(|m| m.land.as_ref());
@@ -268,12 +270,18 @@ pub(super) fn update(
         roamers.contact = Some((id, wait));
         if wait <= 0. && !battle.active {
             roamers.contact = None;
-            let picked = roamers.state.get(id).map(|r| (r.species.clone(), r.level));
+            let picked = roamers.state.get(id).map(|r| (r.species.clone(), r.level, r.legend));
             match (picked, party_slot) {
-                (Some((species, level)), Some(slot)) => {
-                    // The Pokemon it was made as (SH-1), else the battle makes one as a step encounter does.
+                (Some((species, level, legend)), Some(slot)) => {
+                    // RM-5, RM-6: the player's roamer is fought from its saved record (HP, status, IVs), the others as made when they appeared (SH-1):
+                    // the Pokemon it was made as, else the battle makes one as a step encounter does.
                     let made = roamers.made.remove(&id);
-                    match field_screen::begin_wild_battle_as(&species, level, slot, firered_native_prototype::battle::Ghost::None, made, &mut field, &mut s, &mut session, &mut battle) {
+                    let started = if legend {
+                        field_screen::begin_roamer_battle(slot, &mut field, &mut s, &mut session, &mut battle)
+                    } else {
+                        field_screen::begin_wild_battle_as(&species, level, slot, firered_native_prototype::battle::Ghost::None, made, &mut field, &mut s, &mut session, &mut battle)
+                    };
+                    match started {
                         Ok(()) => {
                             roamers.in_battle = Some(id);
                             roamers.battles += 1;

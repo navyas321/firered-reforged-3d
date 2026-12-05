@@ -262,6 +262,7 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
         saved.state.day_time = firered_native_prototype::daynight::NEW_GAME_AT;
     }
     saved.save_format = SAVE_FORMAT;
+    saved.state.restore_duel_team();
     saved.state.validate(data)?;
     // A box never renamed is FireRed's BOX1 to BOX14 (a save from before holds the old "Box n").
     saved.state.storage.firered_box_names();

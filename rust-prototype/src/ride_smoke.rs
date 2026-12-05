@@ -61,17 +61,6 @@ enum Step {
     RideHold(KeyCode, &'static str),
     /// RD-7: the BICYCLE used as the BAG's USE does it (FieldUseFunc_Bike), asked of the field directly.
     BikeAsk,
-    /// 0.17.0 (`FR3D_RIDE_SMOKE=daycare`): a Story game with a CHARMANDER and a PIDGEY of level 5 in Route 5's Day Care.
-    SetupDayCare,
-    /// Stand beside the person whose script this is, facing him, and press A.
-    TalkTo(&'static str),
-    /// A pressed every few frames until the script has ended and the field is free (the questions are answered by their first row, the
-    /// chooser by its first Pokemon).
-    Mash,
-    /// Walk left and right in the room until the Day Care has counted this many steps.
-    WalkUntilSteps(u32),
-    /// 0.17.0 (`FR3D_RIDE_SMOKE=daycare`): the Move Deleter's room: the CHARMANDER knows CUT, SCRATCH, GROWL and EMBER.
-    SetupDeleter,
     /// 0.17.0 (`FR3D_RIDE_SMOKE=surf`): a Story game with a LAPRAS in the team, the badges of SURF and STRENGTH and their two HMs in the bag.
     SetupSurf,
     /// Hold a direction until one cell is gone on the water, counting the game's ticks.
@@ -105,6 +94,17 @@ enum Step {
     UntilBattle,
     /// The rematch is won as the field reads it.
     WinBattle,
+    /// 0.17.0 (`FR3D_RIDE_SMOKE=daycare`): a Story game with a CHARMANDER and a PIDGEY of level 5 in Route 5's Day Care.
+    SetupDayCare,
+    /// Stand beside the person whose script this is, facing him, and press A.
+    TalkTo(&'static str),
+    /// A pressed every few frames until the script has ended and the field is free (the questions are answered by their first row, the
+    /// chooser by its first Pokemon).
+    Mash,
+    /// Walk left and right in the room until the Day Care has counted this many steps.
+    WalkUntilSteps(u32),
+    /// 0.17.0 (`FR3D_RIDE_SMOKE=daycare`): the Move Deleter's room: the CHARMANDER knows CUT, SCRATCH, GROWL and EMBER.
+    SetupDeleter,
     /// 0.17.0 (`FR3D_RIDE_SMOKE=fame`): a Story game with the FAME CHECKER in the bag, at the foot of the sign of OAK's lab in Pallet Town.
     SetupFame,
     /// A key at the sign: the player faces it and presses A.
@@ -156,9 +156,6 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("bicycle") {
             return Self { result: enabled.then_some(result), script: bicycle_script(), min_checks: 5, ..default() };
         }
-        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("daycare") {
-            return Self { result: enabled.then_some(result), script: daycare_script(), min_checks: 4, ..default() };
-        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("surf") {
             return Self { result: enabled.then_some(result), script: surf_script(), min_checks: 5, ..default() };
         }
@@ -167,6 +164,9 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look45") {
             return Self { result: enabled.then_some(result), script: look45_script(), min_checks: 8, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("daycare") {
+            return Self { result: enabled.then_some(result), script: daycare_script(), min_checks: 4, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("fame") {
             return Self { result: enabled.then_some(result), script: fame_script(), min_checks: 4, ..default() };
@@ -237,20 +237,6 @@ fn bicycle_script() -> Vec<Step> {
     v
 }
 
-/// 0.17.0, Route 5's Day Care and the Move Deleter from the player's own A press on the person: FireRed's scripts, the party chooser,
-/// the steps walked, the fee. Pictures ride-daycare-*.png.
-fn daycare_script() -> Vec<Step> {
-    const MAN: &str = "Route5_PokemonDayCare_EventScript_DaycareMan";
-    const DELETER: &str = "FuchsiaCity_House3_EventScript_MoveDeleter";
-    let mut v = vec![Step::Wait(40), Step::SetupDayCare, Step::Wait(60), Step::ScriptsOn, Step::Place("route5_daycare", 3, 5, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Shot("ride-daycare-01-room")];
-    v.extend([Step::TalkTo(MAN), Step::Wait(60), Step::Shot("ride-daycare-02-man-asks"), Step::Mash, Step::Check("one POKeMON left with the man, CHARMANDER out of the team")]);
-    v.extend([Step::WalkUntilSteps(110), Step::Check("one point of experience for every step")]);
-    v.extend([Step::TalkTo(MAN), Step::Wait(60), Step::Shot("ride-daycare-03-man-returns"), Step::Mash, Step::Check("taken back at level 7 for 300, in full HP"), Step::Shot("ride-daycare-04-back")]);
-    // The Move Deleter of Fuchsia.
-    v.extend([Step::SetupDeleter, Step::Wait(60), Step::Place("fuchsia_house3", 3, 5, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::TalkTo(DELETER), Step::Wait(60), Step::Shot("ride-daycare-05-deleter-asks"), Step::Mash, Step::Check("CUT forgotten completely, the others moved up"), Step::Shot("ride-daycare-06-deleter-done"), Step::Wait(10)]);
-    v
-}
-
 /// 0.17.0, FH-5 and FH-6 (SURF and STRENGTH without HMs), played with real key events from where the player starts: at Pallet's pond he
 /// faces the water and presses A (no menu, no question); he walks on the water and walks at the land; in the Warden's house he walks
 /// at a boulder. Pictures ride-surf-*.png and ride-strength-*.png.
@@ -280,6 +266,20 @@ fn seeker_script() -> Vec<Step> {
     }
     v.extend([Step::Check("BEN is ready for a rematch"), Step::Place("route3", 17, 5, Cell(0, -1)), Step::Wait(10), Step::Shot("ride-seeker-04-ben-ready"), Step::FaceBen, Step::UntilBattle, Step::Check("A on him begins his stronger team's battle"), Step::WinBattle, Step::Wait(120),
         Step::Dismiss, Step::Check("the win sets the team's flag and takes his readiness away"), Step::Shot("ride-seeker-05-after"), Step::Wait(10)]);
+    v
+}
+
+/// 0.17.0, Route 5's Day Care and the Move Deleter from the player's own A press on the person: FireRed's scripts, the party chooser,
+/// the steps walked, the fee. Pictures ride-daycare-*.png.
+fn daycare_script() -> Vec<Step> {
+    const MAN: &str = "Route5_PokemonDayCare_EventScript_DaycareMan";
+    const DELETER: &str = "FuchsiaCity_House3_EventScript_MoveDeleter";
+    let mut v = vec![Step::Wait(40), Step::SetupDayCare, Step::Wait(60), Step::ScriptsOn, Step::Place("route5_daycare", 3, 5, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Shot("ride-daycare-01-room")];
+    v.extend([Step::TalkTo(MAN), Step::Wait(60), Step::Shot("ride-daycare-02-man-asks"), Step::Mash, Step::Check("one POKeMON left with the man, CHARMANDER out of the team")]);
+    v.extend([Step::WalkUntilSteps(110), Step::Check("one point of experience for every step")]);
+    v.extend([Step::TalkTo(MAN), Step::Wait(60), Step::Shot("ride-daycare-03-man-returns"), Step::Mash, Step::Check("taken back at level 7 for 300, in full HP"), Step::Shot("ride-daycare-04-back")]);
+    // The Move Deleter of Fuchsia.
+    v.extend([Step::SetupDeleter, Step::Wait(60), Step::Place("fuchsia_house3", 3, 5, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::TalkTo(DELETER), Step::Wait(60), Step::Shot("ride-daycare-05-deleter-asks"), Step::Mash, Step::Check("CUT forgotten completely, the others moved up"), Step::Shot("ride-daycare-06-deleter-done"), Step::Wait(10)]);
     v
 }
 
@@ -462,6 +462,72 @@ pub(super) fn drive(
             ride.0 = Some(ride_field::Ask::Bicycle);
             sm.next();
         }
+        Step::SetupSurf => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = false;
+            p.roaming = false;
+            member(&mut session, "SPECIES_LAPRAS");
+            let persistence::Session { data, state, .. } = &mut *session;
+            // The badges of SURF (4) and STRENGTH (3) and their HMs: the save of a player who has been given them (FH-15).
+            for k in [field_move::SURF, field_move::STRENGTH] {
+                state.events.flag_set(0x820 + k as u16);
+            }
+            for hm in ["ITEM_HM03", "ITEM_HM04"] {
+                let id = data.ids[hm];
+                let _ = state.bag.add(data, &mut state.events, id, 1);
+            }
+            s.place("pallet", Cell(8, 16), Some(Cell(0, 1)));
+            sm.next();
+        }
+        Step::SurfStep(k) => {
+            if sm.t == 1 {
+                sm.ticks_from = s.game.ticks;
+                sm.cell_from = Some(s.game.position);
+            }
+            let from = sm.cell_from.unwrap_or(s.game.position);
+            let gone = (s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs();
+            if gone >= 1 && s.game.motion.is_none() {
+                sm.walked = Some(s.game.ticks - sm.ticks_from);
+                sm.next();
+            } else if sm.t > 300 {
+                sm.walked = None;
+                sm.next();
+            } else {
+                keys.press(k);
+            }
+        }
+        Step::HoldUntilLand(k) => {
+            if s.game.surf.is_none() && s.game.motion.is_none() && sm.t > 5 {
+                sm.next();
+            } else if sm.t > 600 {
+                sm.next();
+            } else {
+                keys.press(k);
+            }
+        }
+        Step::PushBoulder(k, name) => {
+            let boulder = field.actors.actors.iter().find(|a| a.present && a.object.script == "EventScript_StrengthBoulder" && (a.at.1 == s.game.position.1)).map(|a| a.at);
+            if sm.t == 1 {
+                sm.boulder_from = boulder;
+                sm.push_seen = false;
+            }
+            if s.game.pushing > 0 {
+                sm.push_seen = true;
+                if s.game.pushing <= 22 && sm.sub == 0 {
+                    sm.sub = 1;
+                    shot(sm, &mut c, name);
+                }
+            }
+            if sm.push_seen && s.game.pushing == 0 {
+                sm.boulder_to = boulder;
+                sm.next();
+            } else if sm.t > 400 {
+                sm.boulder_to = boulder;
+                sm.next();
+            } else {
+                keys.press(k);
+            }
+        }
         Step::SetupDayCare => {
             session.state.play = Some(Play::Story);
             p.wild_encounters = false;
@@ -530,72 +596,6 @@ pub(super) fn drive(
                 sm.next();
             } else {
                 keys.press(if (sm.t / 40) % 2 == 0 { KeyCode::ArrowRight } else { KeyCode::ArrowLeft });
-            }
-        }
-        Step::SetupSurf => {
-            session.state.play = Some(Play::Story);
-            p.wild_encounters = false;
-            p.roaming = false;
-            member(&mut session, "SPECIES_LAPRAS");
-            let persistence::Session { data, state, .. } = &mut *session;
-            // The badges of SURF (4) and STRENGTH (3) and their HMs: the save of a player who has been given them (FH-15).
-            for k in [field_move::SURF, field_move::STRENGTH] {
-                state.events.flag_set(0x820 + k as u16);
-            }
-            for hm in ["ITEM_HM03", "ITEM_HM04"] {
-                let id = data.ids[hm];
-                let _ = state.bag.add(data, &mut state.events, id, 1);
-            }
-            s.place("pallet", Cell(8, 16), Some(Cell(0, 1)));
-            sm.next();
-        }
-        Step::SurfStep(k) => {
-            if sm.t == 1 {
-                sm.ticks_from = s.game.ticks;
-                sm.cell_from = Some(s.game.position);
-            }
-            let from = sm.cell_from.unwrap_or(s.game.position);
-            let gone = (s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs();
-            if gone >= 1 && s.game.motion.is_none() {
-                sm.walked = Some(s.game.ticks - sm.ticks_from);
-                sm.next();
-            } else if sm.t > 300 {
-                sm.walked = None;
-                sm.next();
-            } else {
-                keys.press(k);
-            }
-        }
-        Step::HoldUntilLand(k) => {
-            if s.game.surf.is_none() && s.game.motion.is_none() && sm.t > 5 {
-                sm.next();
-            } else if sm.t > 600 {
-                sm.next();
-            } else {
-                keys.press(k);
-            }
-        }
-        Step::PushBoulder(k, name) => {
-            let boulder = field.actors.actors.iter().find(|a| a.present && a.object.script == "EventScript_StrengthBoulder" && (a.at.1 == s.game.position.1)).map(|a| a.at);
-            if sm.t == 1 {
-                sm.boulder_from = boulder;
-                sm.push_seen = false;
-            }
-            if s.game.pushing > 0 {
-                sm.push_seen = true;
-                if s.game.pushing <= 22 && sm.sub == 0 {
-                    sm.sub = 1;
-                    shot(sm, &mut c, name);
-                }
-            }
-            if sm.push_seen && s.game.pushing == 0 {
-                sm.boulder_to = boulder;
-                sm.next();
-            } else if sm.t > 400 {
-                sm.boulder_to = boulder;
-                sm.next();
-            } else {
-                keys.press(k);
             }
         }
         Step::SetupFame => {
@@ -1025,6 +1025,19 @@ pub(super) fn drive(
                 _ => sm.next(),
             }
         }
+        Step::Check(name) if name.starts_with("the use empties") || name.starts_with("BEN is ready") || name.starts_with("A on him") || name.starts_with("the win sets") => {
+            let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.emote_kind);
+            let flags = &session.state.events;
+            let (ok, detail) = match name {
+                "the use empties the battery and marks BEN" => (session.state.vs_seeker.battery == 0 && ben.is_some_and(|k| k != 0), format!("battery {} BEN's mark {:?}", session.state.vs_seeker.battery, ben)),
+                "BEN is ready for a rematch" => (session.state.vs_seeker.is_ready(9), format!("ready {:?}", session.state.vs_seeker.ready)),
+                "A on him begins his stronger team's battle" => (battle.active, format!("battle {} waiting on {}", battle.active, field.waiting_on())),
+                "the win sets the team's flag and takes his readiness away" => (flags.flag_get(0x500 + 101) && !session.state.vs_seeker.is_ready(9), format!("flag {} ready {:?}", flags.flag_get(0x500 + 101), session.state.vs_seeker.ready)),
+                other => (false, format!("no such check {other}")),
+            };
+            sm.check(name, ok, detail);
+            sm.next();
+        }
         Step::Check(name) if name.starts_with("one POKeMON left") || name.starts_with("one point") || name.starts_with("taken back") || name.starts_with("CUT forgotten") => {
             let st = &session.state;
             let (ok, detail) = match name {
@@ -1039,19 +1052,6 @@ pub(super) fn drive(
                     let m = st.party.first().map(|m| (m.moves, m.pp));
                     (m == Some(([ids["MOVE_SCRATCH"], ids["MOVE_GROWL"], ids["MOVE_EMBER"], 0], [35, 40, 25, 0])), format!("{m:?}"))
                 }
-                other => (false, format!("no such check {other}")),
-            };
-            sm.check(name, ok, detail);
-            sm.next();
-        }
-        Step::Check(name) if name.starts_with("the use empties") || name.starts_with("BEN is ready") || name.starts_with("A on him") || name.starts_with("the win sets") => {
-            let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.emote_kind);
-            let flags = &session.state.events;
-            let (ok, detail) = match name {
-                "the use empties the battery and marks BEN" => (session.state.vs_seeker.battery == 0 && ben.is_some_and(|k| k != 0), format!("battery {} BEN's mark {:?}", session.state.vs_seeker.battery, ben)),
-                "BEN is ready for a rematch" => (session.state.vs_seeker.is_ready(9), format!("ready {:?}", session.state.vs_seeker.ready)),
-                "A on him begins his stronger team's battle" => (battle.active, format!("battle {} waiting on {}", battle.active, field.waiting_on())),
-                "the win sets the team's flag and takes his readiness away" => (flags.flag_get(0x500 + 101) && !session.state.vs_seeker.is_ready(9), format!("flag {} ready {:?}", flags.flag_get(0x500 + 101), session.state.vs_seeker.ready)),
                 other => (false, format!("no such check {other}")),
             };
             sm.check(name, ok, detail);
