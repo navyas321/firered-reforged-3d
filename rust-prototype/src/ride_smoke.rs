@@ -358,10 +358,10 @@ fn look8_script() -> Vec<Step> {
         ("hall_of_fame", 5, 6, "ride-look8-18-hall-of-fame"),
         ("route23", 12, 10, "ride-look8-19-route-23-plateau-foot"),
     ];
-    let mut v = vec![Step::Wait(40)];
+    // The first read of a place is slow (its pictures and shaders are made on first sight, and a shot before that shows the sky): 240 frames\n    // before the first place, and after each place is loaded and shown 180 more, one rule for all of them.\n    let mut v = vec![Step::Wait(240)];
     for (map, x, y, name) in PLACES {
         v.push(Step::Place(map, x, y, Cell(0, -1)));
-        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.extend([Step::Scenery, Step::Wait(180), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
     }
     v
 }
