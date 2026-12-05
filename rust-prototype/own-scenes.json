@@ -15,6 +15,18 @@
     {"name": "MUS_LEVEL_UP", "number": "257", "access": "constant"},
     {"name": "MUS_OBTAIN_KEY_ITEM", "number": "318", "access": "constant"},
     {"name": "ITEM_LINKING_CORD", "number": "375", "access": "constant"},
+    {"name": "ITEM_KEY_STONE", "number": "400", "access": "constant"},
+    {"name": "ITEM_VENUSAURITE", "number": "401", "access": "constant"},
+    {"name": "ITEM_CHARIZARDITE_X", "number": "402", "access": "constant"},
+    {"name": "ITEM_CHARIZARDITE_Y", "number": "403", "access": "constant"},
+    {"name": "ITEM_BLASTOISINITE", "number": "404", "access": "constant"},
+    {"name": "ITEM_BEEDRILLITE", "number": "405", "access": "constant"},
+    {"name": "ITEM_PIDGEOTITE", "number": "406", "access": "constant"},
+    {"name": "ITEM_SLOWBRONITE", "number": "408", "access": "constant"},
+    {"name": "ITEM_KANGASKHANITE", "number": "410", "access": "constant"},
+    {"name": "ITEM_PINSIRITE", "number": "411", "access": "constant"},
+    {"name": "ITEM_GYARADOSITE", "number": "412", "access": "constant"},
+    {"name": "FLAG_HIDE_CELADON_ROCKETS", "number": "0x05F", "access": "read"},
     {"name": "FLAG_BADGE02_GET", "number": "0x821", "access": "read"},
     {"name": "FLAG_BADGE03_GET", "number": "0x822", "access": "read"},
     {"name": "VAR_STARTER_MON", "number": "0x4031", "access": "read"},
@@ -264,6 +276,151 @@
       "script": "OwnScene_AlolanTrade_Exeggutor",
       "built": true,
       "why": "FV-3: trades a Kanto EXEGGUTOR for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 18). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+    },
+    {
+      "id": "HIDEOUT_GIOVANNI_WAITS",
+      "map": "rocket_hideout_b4f",
+      "at": [
+        18,
+        4
+      ],
+      "facing": "south",
+      "kind": "OBJ_EVENT_GFX_GIOVANNI",
+      "local_id": 220,
+      "when": [
+        {
+          "flag": "FLAG_HIDE_CELADON_ROCKETS",
+          "set": true
+        },
+        {
+          "var": "VAR_GAME_MEGA_GIFT_STEP",
+          "op": "lt",
+          "value": 5
+        }
+      ],
+      "script": "OwnScene_Hideout_Giovanni_Waits",
+      "built": true,
+      "why": "0.17.0 Mega Evolution part 2 (D-256, MG-12a, MG-13a): GIOVANNI hands over the KEY STONE and VENUSAURITE, CHARIZARDITE X and Y and BLASTOISINITE straight after the battle (the hook on his own script). A save already past the Hideout, or a bag with no room, finds him here at the cell beside his own, and the same talk gives what is missing (VAR_GAME_MEGA_GIFT_STEP counts the gifts)."
+    },
+    {
+      "id": "MEGA_STONE_PIDGEOT",
+      "map": "route16_house",
+      "at": [
+        2,
+        4
+      ],
+      "facing": "east",
+      "kind": "OBJ_EVENT_GFX_COOLTRAINER_M",
+      "local_id": 221,
+      "when": [
+        {
+          "flag": "FLAG_HIDE_CELADON_ROCKETS",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_MegaStone_Pidgeot",
+      "built": true,
+      "why": "0.17.0 Mega Evolution part 2 (D-256, MEGA-evolution.md MG-12a): gives PIDGEOTITE once, in the route16_house stretch, after the Celadon Hideout (the player has the KEY STONE by then). A save past the Hideout meets the person the same way."
+    },
+    {
+      "id": "MEGA_STONE_SLOWBRO",
+      "map": "route12_fishing_house",
+      "at": [
+        8,
+        5
+      ],
+      "facing": "west",
+      "kind": "OBJ_EVENT_GFX_SAILOR",
+      "local_id": 222,
+      "when": [
+        {
+          "flag": "FLAG_HIDE_CELADON_ROCKETS",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_MegaStone_Slowbro",
+      "built": true,
+      "why": "0.17.0 Mega Evolution part 2 (D-256, MEGA-evolution.md MG-12a): gives SLOWBRONITE once, in the route12_fishing_house stretch, after the Celadon Hideout (the player has the KEY STONE by then). A save past the Hideout meets the person the same way."
+    },
+    {
+      "id": "MEGA_STONE_GYARADOS",
+      "map": "fuchsia_house2",
+      "at": [
+        2,
+        5
+      ],
+      "facing": "east",
+      "kind": "OBJ_EVENT_GFX_FISHER",
+      "local_id": 223,
+      "when": [
+        {
+          "flag": "FLAG_HIDE_CELADON_ROCKETS",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_MegaStone_Gyarados",
+      "built": true,
+      "why": "0.17.0 Mega Evolution part 2 (D-256, MEGA-evolution.md MG-12a): gives GYARADOSITE once, in the fuchsia_house2 stretch, after the Celadon Hideout (the player has the KEY STONE by then). A save past the Hideout meets the person the same way."
+    },
+    {
+      "id": "MEGA_STONE_BEEDRILL",
+      "map": "fuchsia_house1",
+      "at": [
+        9,
+        5
+      ],
+      "facing": "west",
+      "kind": "OBJ_EVENT_GFX_BUG_CATCHER",
+      "local_id": 224,
+      "when": [
+        {
+          "flag": "FLAG_HIDE_CELADON_ROCKETS",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_MegaStone_Beedrill",
+      "built": true,
+      "why": "0.17.0 Mega Evolution part 2 (D-256, MEGA-evolution.md MG-12a): gives BEEDRILLITE once, in the fuchsia_house1 stretch, after the Celadon Hideout (the player has the KEY STONE by then). A save past the Hideout meets the person the same way."
+    },
+    {
+      "id": "MEGA_STONE_PINSIR",
+      "map": "safari_center_rest_house",
+      "at": [
+        10,
+        4
+      ],
+      "facing": "west",
+      "kind": "OBJ_EVENT_GFX_POKE_MANIAC",
+      "local_id": 225,
+      "when": [
+        {
+          "flag": "FLAG_HIDE_CELADON_ROCKETS",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_MegaStone_Pinsir",
+      "built": true,
+      "why": "0.17.0 Mega Evolution part 2 (D-256, MEGA-evolution.md MG-12a): gives PINSIRITE once, in the safari_center_rest_house stretch, after the Celadon Hideout (the player has the KEY STONE by then). A save past the Hideout meets the person the same way."
+    },
+    {
+      "id": "MEGA_STONE_KANGASKHAN",
+      "map": "safari_east_rest_house",
+      "at": [
+        10,
+        5
+      ],
+      "facing": "west",
+      "kind": "OBJ_EVENT_GFX_HIKER",
+      "local_id": 226,
+      "when": [
+        {
+          "flag": "FLAG_HIDE_CELADON_ROCKETS",
+          "set": true
+        }
+      ],
+      "script": "OwnScene_MegaStone_Kangaskhan",
+      "built": true,
+      "why": "0.17.0 Mega Evolution part 2 (D-256, MEGA-evolution.md MG-12a): gives KANGASKHANITE once, in the safari_east_rest_house stretch, after the Celadon Hideout (the player has the KEY STONE by then). A save past the Hideout meets the person the same way."
     }
   ],
   "scripts": [
@@ -600,7 +757,30 @@
         "release",
         "end"
       ]
-    }
+    },
+    {"label": "OwnScene_Hideout_Giovanni_AfterBattle", "commands": ["msgbox RocketHideout_B4F_Text_GiovanniPostBattle", "call OwnScene_Hideout_Stones", "goto OwnScene_Hideout_Giovanni_Resume"]},
+    {"label": "OwnScene_Hideout_Giovanni_Waits", "commands": ["lock", "faceplayer", "call OwnScene_Hideout_Stones", "release", "end"]},
+    {"label": "OwnScene_Hideout_Stones", "commands": ["goto_if_ge VAR_GAME_MEGA_GIFT_STEP, 5, OwnScene_Hideout_Stones_Done", "goto_if_ge VAR_GAME_MEGA_GIFT_STEP, 4, OwnScene_Hideout_Stone4", "goto_if_ge VAR_GAME_MEGA_GIFT_STEP, 3, OwnScene_Hideout_Stone3", "goto_if_ge VAR_GAME_MEGA_GIFT_STEP, 2, OwnScene_Hideout_Stone2", "goto_if_ge VAR_GAME_MEGA_GIFT_STEP, 1, OwnScene_Hideout_Stone1", "msgbox OwnScene_Text_GiovanniStones", "goto OwnScene_Hideout_Stone0"]},
+    {"label": "OwnScene_Hideout_Stones_Done", "commands": ["return"]},
+    {"label": "OwnScene_Hideout_Stones_NoRoom", "commands": ["msgbox OwnScene_Text_GiovanniStonesNoRoom", "return"]},
+    {"label": "OwnScene_Hideout_Stone0", "commands": ["checkitemspace ITEM_KEY_STONE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_Hideout_Stones_NoRoom", "giveitem_msg OwnScene_Text_ReceivedKeyStone, ITEM_KEY_STONE, 1, MUS_OBTAIN_KEY_ITEM", "setvar VAR_GAME_MEGA_GIFT_STEP, 1", "goto OwnScene_Hideout_Stone1"]},
+    {"label": "OwnScene_Hideout_Stone1", "commands": ["checkitemspace ITEM_VENUSAURITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_Hideout_Stones_NoRoom", "giveitem_msg OwnScene_Text_ReceivedVenusaurite, ITEM_VENUSAURITE, 1, MUS_OBTAIN_KEY_ITEM", "setvar VAR_GAME_MEGA_GIFT_STEP, 2", "goto OwnScene_Hideout_Stone2"]},
+    {"label": "OwnScene_Hideout_Stone2", "commands": ["checkitemspace ITEM_CHARIZARDITE_X, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_Hideout_Stones_NoRoom", "giveitem_msg OwnScene_Text_ReceivedCharizarditeX, ITEM_CHARIZARDITE_X, 1, MUS_OBTAIN_KEY_ITEM", "setvar VAR_GAME_MEGA_GIFT_STEP, 3", "goto OwnScene_Hideout_Stone3"]},
+    {"label": "OwnScene_Hideout_Stone3", "commands": ["checkitemspace ITEM_CHARIZARDITE_Y, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_Hideout_Stones_NoRoom", "giveitem_msg OwnScene_Text_ReceivedCharizarditeY, ITEM_CHARIZARDITE_Y, 1, MUS_OBTAIN_KEY_ITEM", "setvar VAR_GAME_MEGA_GIFT_STEP, 4", "goto OwnScene_Hideout_Stone4"]},
+    {"label": "OwnScene_Hideout_Stone4", "commands": ["checkitemspace ITEM_BLASTOISINITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_Hideout_Stones_NoRoom", "giveitem_msg OwnScene_Text_ReceivedBlastoisinite, ITEM_BLASTOISINITE, 1, MUS_OBTAIN_KEY_ITEM", "setvar VAR_GAME_MEGA_GIFT_STEP, 5", "return"]},
+    {"label": "OwnScene_MegaStone_Pidgeot", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEGA_STONE_PIDGEOT, OwnScene_MegaStone_Pidgeot_Given", "checkitemspace ITEM_PIDGEOTITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MegaStonePidgeot", "giveitem_msg OwnScene_Text_MegaStoneReceivedPidgeot, ITEM_PIDGEOTITE, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEGA_STONE_PIDGEOT", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Pidgeot_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Slowbro", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEGA_STONE_SLOWBRO, OwnScene_MegaStone_Slowbro_Given", "checkitemspace ITEM_SLOWBRONITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MegaStoneSlowbro", "giveitem_msg OwnScene_Text_MegaStoneReceivedSlowbro, ITEM_SLOWBRONITE, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEGA_STONE_SLOWBRO", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Slowbro_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Gyarados", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEGA_STONE_GYARADOS, OwnScene_MegaStone_Gyarados_Given", "checkitemspace ITEM_GYARADOSITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MegaStoneGyarados", "giveitem_msg OwnScene_Text_MegaStoneReceivedGyarados, ITEM_GYARADOSITE, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEGA_STONE_GYARADOS", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Gyarados_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Beedrill", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEGA_STONE_BEEDRILL, OwnScene_MegaStone_Beedrill_Given", "checkitemspace ITEM_BEEDRILLITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MegaStoneBeedrill", "giveitem_msg OwnScene_Text_MegaStoneReceivedBeedrill, ITEM_BEEDRILLITE, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEGA_STONE_BEEDRILL", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Beedrill_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Pinsir", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEGA_STONE_PINSIR, OwnScene_MegaStone_Pinsir_Given", "checkitemspace ITEM_PINSIRITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MegaStonePinsir", "giveitem_msg OwnScene_Text_MegaStoneReceivedPinsir, ITEM_PINSIRITE, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEGA_STONE_PINSIR", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Pinsir_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Kangaskhan", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEGA_STONE_KANGASKHAN, OwnScene_MegaStone_Kangaskhan_Given", "checkitemspace ITEM_KANGASKHANITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MegaStoneKangaskhan", "giveitem_msg OwnScene_Text_MegaStoneReceivedKangaskhan, ITEM_KANGASKHANITE, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEGA_STONE_KANGASKHAN", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Kangaskhan_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
+    {"label": "OwnScene_MegaStone_NoRoom", "commands": ["msgbox OwnScene_Text_MegaStoneNoRoom", "release", "end"]}
   ],
   "texts": [
     {"label": "OwnScene_Text_CeruleanGirlOffer", "line": "You beat MISTY? Wow!\\pI have a BULBASAUR I can't keep.\\nWill you take it?"},
@@ -621,10 +801,32 @@
     {"label": "OwnScene_Text_AlolanTradeDone", "line": "Thanks again for the trade!\nTake good care of it."},
     {"label": "OwnScene_Text_AlolanTradeOffer", "line": "Will you trade a {STR_VAR_1} from Kanto\\nfor my {STR_VAR_2} from Alola?"},
     {"label": "OwnScene_Text_BillLinkingCord", "line": "BILL: One more thing, bud!\\nTake this LINKING CORD.\\pIt makes a POKéMON that evolves\\nby trade evolve without one.\\pUse it from your BAG on a\\nPOKéMON of that kind."},
-    {"label": "OwnScene_Text_ReceivedLinkingCord", "line": "{PLAYER} received the\\nLINKING CORD from BILL."}
+    {"label": "OwnScene_Text_ReceivedLinkingCord", "line": "{PLAYER} received the\\nLINKING CORD from BILL."},
+    {"label": "OwnScene_Text_GiovanniStones", "line": "GIOVANNI: Hmph. You have earned\\nthese.\\pThe KEY STONE answers a MEGA\\nSTONE that a POKéMON holds.\\pWith both, that POKéMON can\\nMEGA EVOLVE once in a battle.\\pHere are the stones of the\\nthree first partners."},
+    {"label": "OwnScene_Text_GiovanniStonesNoRoom", "line": "GIOVANNI: Your BAG is full.\\pMake room and speak to me again."},
+    {"label": "OwnScene_Text_ReceivedKeyStone", "line": "{PLAYER} received the\\nKEY STONE from GIOVANNI."},
+    {"label": "OwnScene_Text_ReceivedVenusaurite", "line": "{PLAYER} received VENUSAURITE\\nfrom GIOVANNI."},
+    {"label": "OwnScene_Text_ReceivedCharizarditeX", "line": "{PLAYER} received CHARIZARDITE X\\nfrom GIOVANNI."},
+    {"label": "OwnScene_Text_ReceivedCharizarditeY", "line": "{PLAYER} received CHARIZARDITE Y\\nfrom GIOVANNI."},
+    {"label": "OwnScene_Text_ReceivedBlastoisinite", "line": "{PLAYER} received BLASTOISINITE\\nfrom GIOVANNI."},
+    {"label": "OwnScene_Text_MegaStonePidgeot", "line": "My PIDGEOT and her FEAROW fly\\nthe same sky over this road.\\pTake this PIDGEOTITE. A PIDGEOT\\nthat holds it can MEGA EVOLVE."},
+    {"label": "OwnScene_Text_MegaStoneReceivedPidgeot", "line": "{PLAYER} received PIDGEOTITE."},
+    {"label": "OwnScene_Text_MegaStoneSlowbro", "line": "I fished a SLOWBRO out of the\\nsurf once. It never noticed.\\pTake this SLOWBRONITE. A SLOWBRO\\nthat holds it can MEGA EVOLVE."},
+    {"label": "OwnScene_Text_MegaStoneReceivedSlowbro", "line": "{PLAYER} received SLOWBRONITE."},
+    {"label": "OwnScene_Text_MegaStoneGyarados", "line": "A GYARADOS broke my best rod.\\nI kept this stone as a trophy.\\pTake this GYARADOSITE. A GYARADOS\\nthat holds it can MEGA EVOLVE."},
+    {"label": "OwnScene_Text_MegaStoneReceivedGyarados", "line": "{PLAYER} received GYARADOSITE."},
+    {"label": "OwnScene_Text_MegaStoneBeedrill", "line": "I raise bugs. KOGA's ninjas\\nraise BEEDRILL by the hive.\\pTake this BEEDRILLITE. A BEEDRILL\\nthat holds it can MEGA EVOLVE."},
+    {"label": "OwnScene_Text_MegaStoneReceivedBeedrill", "line": "{PLAYER} received BEEDRILLITE."},
+    {"label": "OwnScene_Text_MegaStonePinsir", "line": "PINSIR in the SAFARI ZONE hold\\non to a tree and never let go.\\pTake this PINSIRITE. A PINSIR\\nthat holds it can MEGA EVOLVE."},
+    {"label": "OwnScene_Text_MegaStoneReceivedPinsir", "line": "{PLAYER} received PINSIRITE."},
+    {"label": "OwnScene_Text_MegaStoneKangaskhan", "line": "A KANGASKHAN carries its baby\\nthrough the whole SAFARI ZONE.\\pTake this KANGASKHANITE. A\\nKANGASKHAN that holds it can\\nMEGA EVOLVE."},
+    {"label": "OwnScene_Text_MegaStoneReceivedKangaskhan", "line": "{PLAYER} received KANGASKHANITE."},
+    {"label": "OwnScene_Text_MegaStoneGiven", "line": "Keep it with its holder.\\nMEGA EVOLUTION needs the\\nKEY STONE, too."},
+    {"label": "OwnScene_Text_MegaStoneNoRoom", "line": "Your BAG is full.\\nCome back when you have room."}
   ],
   "hooks": [
     {"label": "Route25_SeaCottage_EventScript_BillGoToSSAnne", "to": "OwnScene_Route25_Bill_AfterTicket"},
-    {"label": "Route25_SeaCottage_EventScript_BillGoLookAtPC", "to": "OwnScene_Route25_Bill_AtPC"}
+    {"label": "Route25_SeaCottage_EventScript_BillGoLookAtPC", "to": "OwnScene_Route25_Bill_AtPC"},
+    {"label": "RocketHideout_B4F_EventScript_Giovanni", "to": "OwnScene_Hideout_Giovanni_AfterBattle", "at_text": "RocketHideout_B4F_Text_GiovanniPostBattle", "resume": "OwnScene_Hideout_Giovanni_Resume"}
   ]
 }

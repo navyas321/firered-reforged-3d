@@ -11,6 +11,7 @@ pub mod fishing;
 pub mod added_items;
 pub mod added_moves;
 pub mod mega;
+pub mod mega_teams;
 pub mod battle;
 pub mod battle_data;
 pub mod choice_list;
@@ -50,6 +51,7 @@ pub mod slot_art;
 pub mod slots;
 pub mod talk;
 pub mod tm_case;
+pub mod vs_seeker;
 pub mod riding;
 pub mod route;
 pub mod show;
@@ -1224,7 +1226,8 @@ impl Game {
     /// held, is the way back up: a plain walk (PlayerWalkNormal, sixteen ticks a tile) where nothing is in the way. B held with no
     /// direction leaves him where he is (the ordinary rules). Returns whether a step began or the keys were spent on the slope.
     pub fn slope_step(&mut self, world: &World, input: &Input) -> bool {
-        if self.mount.is_none() || self.motion.is_some() || self.script_locked || self.dialogue.is_some() {
+        // Only the bicycle is pulled (bike.c): a rider on a Pokemon (Let's Go's ride) is not on a bike and is not taken down the slope.
+        if !self.mount.is_some_and(|m| m.species == riding::Mount::BICYCLE) || self.motion.is_some() || self.script_locked || self.dialogue.is_some() {
             return false;
         }
         if !is_pull_down(world.map(&self.map).behavior(self.position)) {

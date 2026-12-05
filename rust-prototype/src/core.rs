@@ -169,6 +169,9 @@ pub struct Data {
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
+    /// The VS SEEKER's table (vs_seeker.c sRematches, VS-6): 221 rows of six trainer numbers, SKIP (0xFFFF) or 0 for none.
+    #[serde(default)]
+    pub rematches: Vec<[u16; 6]>,
     /// PlayTrainerEncounterMusic's switch (battle_setup.c): the song of each kind of encounter music, and the default.
     #[serde(default)]
     pub encounter_songs: EncounterSongs,
@@ -1468,6 +1471,10 @@ pub struct State {
     /// gSafariZoneStepCounter (safari_zone.c): the steps left of the Safari Zone game (600 at the start). Absent in an older save: 0.
     #[serde(default)]
     pub safari_steps: u16,
+    /// The VS SEEKER's battery, offer count and marks (vs_seeker.rs; FireRed's trainerRematchStepCounter and trainerRematches). Absent in an
+    /// older save: empty, FireRed's new-game state.
+    #[serde(default)]
+    pub vs_seeker: crate::vs_seeker::Saved,
     /// gSaveBlock1Ptr->fameChecker (fame_checker.rs): what the FAME CHECKER holds of each of sixteen people. Absent in a save made
     /// before the FAME CHECKER was built: `fame_checker::catch_up_save` gives it what the save's story flags say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1844,6 +1851,8 @@ impl State {
     /// ClearTempFieldEventData (overworld.c 762 and 797), so a temporary flag lives one map visit as the scripts expect.
     pub fn map_loaded(&mut self) {
         self.events.clear_temp();
+        // MapResetTrainerRematches (overworld.c 765 and 800): any map load ends an offer of the VS SEEKER.
+        crate::vs_seeker::map_loaded(self);
     }
     /// event_data.c:EnableNationalPokedex/IsNationalPokedexEnabled keeps three
     /// redundant markers and requires all of them when reading the state.
@@ -2077,6 +2086,7 @@ impl State {
             berry_powder: 0,
             safari_balls: 0,
             safari_steps: 0,
+            vs_seeker: Default::default(),
             // NewGameInitData: ResetFameChecker.
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
             pc_box_to_send_mon: 0,

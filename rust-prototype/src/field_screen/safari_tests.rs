@@ -1,6 +1,6 @@
 //! The Safari Zone game and the Cycling Road (0.17.0) through the field's own path: the player's steps, FireRed's scripts, and what
 //! they leave. One test for each system.
-use super::tower_tests::{flag, frame, idle, rig, var};
+use super::tower_tests::{battle_on, flag, frame, idle, rig, var};
 use super::*;
 use firered_native_prototype::{riding::Mount, Cell, Game, Input};
 
@@ -182,6 +182,13 @@ fn the_slope_pulls_a_rider_south_and_a_walker_is_not_pulled() {
         walker.tick(&world, Input::default());
     }
     assert_eq!(walker.position, slope, "a walker stays where he stands");
+    // A rider on a Pokemon (Let's Go's ride) is not on a bike: the slope does not take him.
+    let mut mounted = on(slope, false);
+    mounted.mount = Some(Mount::new(25, 1.0, 0, 7));
+    for _ in 0..40 {
+        mounted.tick(&world, Input::default());
+    }
+    assert_eq!(mounted.position, slope, "a Pokemon's rider is not pulled down the slope");
     let ordinary = Cell(15, 4);
     assert!(!firered_native_prototype::is_pull_down(world.map("route17").behavior(ordinary)));
     let mut rider = on(ordinary, true);
@@ -189,4 +196,50 @@ fn the_slope_pulls_a_rider_south_and_a_walker_is_not_pulled() {
         rider.tick(&world, Input::default());
     }
     assert_eq!(rider.position, ordinary, "off the slope nothing pulls him");
+}
+
+/// FireRed's Safari battle has none of the player's Pokemon in it (DoSafariBattle), so a team that has all fainted still meets the park's
+/// Pokemon: the player walks on the grass of the Safari Zone's centre, with every team Pokemon at 0 HP, and the SAFARI battle begins (its
+/// menu, no Pokemon of his in it), the team left as it was.
+#[test]
+fn a_fainted_team_still_meets_the_safari_zones_pokemon() {
+    let (mut app, dir) = rig("safari_zone_center", Cell(26, 30), false, &[]);
+    let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+    // Two grass cells side by side to walk between.
+    let map = world.map("safari_zone_center");
+    let grass = |c: Cell| map.encounter_type(c) == 1 && map.walkable(c);
+    let (a, b) = (0..map.height() as i32)
+        .flat_map(|y| (0..map.width() as i32 - 1).map(move |x| (Cell(x, y), Cell(x + 1, y))))
+        .find(|(a, b)| grass(*a) && grass(*b))
+        .expect("the centre has grass");
+    {
+        let mut session = app.world_mut().resource_mut::<Session>();
+        session.state.events.flag_set(FLAG_SYS_SAFARI_MODE);
+        session.state.safari_balls = 30;
+        session.state.safari_steps = 600;
+        for p in session.state.party.iter_mut() {
+            p.hp = 0;
+        }
+    }
+    app.world_mut().resource_mut::<Preferences>().wild_encounters = true;
+    {
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        sim.game.position = a;
+        sim.game.motion = None;
+        sim.game.elevation = map.elevation(a).max(1);
+    }
+    let mut said = Vec::new();
+    for n in 0..400 {
+        walk(&mut app, if n % 2 == 0 { Cell(1, 0) } else { Cell(-1, 0) }, 24, &mut said);
+        if battle_on(&app) {
+            break;
+        }
+    }
+    let _ = b;
+    assert!(battle_on(&app), "a battle begins though the whole team has fainted: {said:?}");
+    let screen = app.world().resource::<super::super::battle_screen::Screen>();
+    assert!(screen.battle.safari.is_some(), "it is the Safari battle");
+    assert!(screen.battle.mons[0].hp > 0, "the stand-in is not a fainted one, so the battle does not end on it");
+    assert!(app.world().resource::<Session>().state.party.iter().all(|p| p.hp == 0), "his team is left as it was");
+    let _ = std::fs::remove_dir_all(dir);
 }
