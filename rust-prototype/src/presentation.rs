@@ -25,6 +25,13 @@ fn map_tag(id: &str) -> u64 {
     id.hash(&mut h);
     h.finish() | 1
 }
+impl Art {
+    /// Whether this material is the one a ledge's lip is drawn with (one merged mesh for a map's every ledge: a bound that holds the lens
+    /// is no ground, a lip carries none).
+    pub(super) fn is_lip(&self, material: &Handle<StandardMaterial>) -> bool {
+        self.kit_lip == *material
+    }
+}
 /// Geometry, with the map whose pieces are being made (`TAG`).
 fn geo() -> (Geometry, MapPiece) {
     (Geometry, MapPiece(TAG.with(|t| t.get())))
@@ -41,12 +48,6 @@ pub(super) struct NpcPart {
     model: Option<Entity>,
     /// A Pokemon placed as an object: its model follows the POKEMON models setting, not the people's (BL-3184).
     pokemon: bool,
-}
-impl Art {
-    /// Whether this material is the one a ledge's lip is drawn with (a battle on the world hides the lips near its lens).
-    pub(super) fn is_lip(&self, material: &Handle<StandardMaterial>) -> bool {
-        self.kit_lip == *material
-    }
 }
 #[derive(Resource)]
 pub(super) struct Art {
