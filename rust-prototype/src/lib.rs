@@ -28,6 +28,7 @@ pub mod field_move;
 pub mod flash;
 pub mod strength;
 pub mod surf;
+pub mod waterfall;
 pub mod forms;
 pub mod free;
 pub mod gait;
@@ -952,6 +953,8 @@ pub struct Game {
     spin: Option<Cell>,
     /// A spin step began since the field last asked: it plays the spin's sound (PlaySpinSound).
     pub spun: bool,
+    /// WATERFALL is carrying him up (waterfall.rs, Task_UseWaterfall): he walks north, a tile at a time, while he stands on a waterfall.
+    pub climbing: bool,
     turn_ticks: u8,
     continuous: bool,
     pending_potion: bool,
@@ -986,6 +989,7 @@ impl Game {
             dynamic_warp: None,
             spin: None,
             spun: false,
+            climbing: false,
             map: id.into(),
             position,
             facing: SOUTH,
@@ -1253,6 +1257,10 @@ impl Game {
     /// (PLAYER_AVATAR_FLAG_FORCED and lastSpinTile are kept, TryUpdatePlayerSpinDirection takes it up again). Returns whether a
     /// step began.
     pub fn spin_step(&mut self, world: &World) -> bool {
+        // WATERFALL carries him on (waterfall_3/4: while his tile is a waterfall he walks north again, whatever stands in the way).
+        if self.climbing {
+            return self.climb_step(world);
+        }
         // A surfer on a water current is carried the same way (ForcedMovement_PushedBy*Current: PlayerRideWaterCurrent, MOVE_SPEED_FAST_2).
         let (d, frames, spinning) = match self.spin {
             Some(d) => (d, 8, true),

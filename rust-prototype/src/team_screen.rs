@@ -827,6 +827,16 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
             (Err(why), _) => line(why),
             _ => line(fm::CANT_USE_HERE),
         }
+    } else if k == fm::WATERFALL && fm::is_on(&session.data, &session.state, k) {
+        // SetUpFieldMove_Waterfall (party_menu.c 4118): a waterfall ahead and he surfs north: the card closes and the Pokemon's scene plays;
+        // its release is the climb (surf_field.rs). Else FireRed's "Can't use that here."
+        match who {
+            Some(who) if firered_native_prototype::waterfall::card(&s.world, &s.game) && super::surf_field::begin_waterfall(field, s, &session.data, &session.state.party, who) => {
+                team.close();
+                None
+            }
+            _ => line(fm::CANT_USE_HERE),
+        }
     } else if k == fm::STRENGTH && fm::is_on(&session.data, &session.state, k) {
         // SetUpFieldMove_Strength (fldeff_strength.c): in front of a boulder and not surfing; under Modern it is in use already, so FireRed's
         // words for that. Else "Can't use that here."

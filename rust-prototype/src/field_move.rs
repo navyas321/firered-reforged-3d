@@ -71,7 +71,7 @@ pub fn badge_missing(state: &State, k: usize) -> bool {
 /// A field technique (design FIELD-no-hms.md FH-15 to FH-18, the owner 2026-11-29 and 2026-12-04): the player's, not a Pokemon's.
 /// It is ON once the player holds its badge AND has been given its HM (the HM in the BAG; teaching it stays optional and does not
 /// use the HM up, FH-10); a Pokemon that knows the move is never needed. `wired` says whether the game's world uses the technique
-/// this way yet (CUT, FLASH, FLY, STRENGTH and SURF now; ROCK SMASH and WATERFALL come with their own pieces and stay as they are until then).
+/// this way yet (CUT, FLASH, FLY, STRENGTH, SURF and WATERFALL now; ROCK SMASH comes with its own piece and stay as they are until then).
 #[derive(Clone, Copy, Debug)]
 pub struct Technique {
     /// The field move's number (the index into FIELD_MOVES).
@@ -102,7 +102,7 @@ pub const TECHNIQUES: [Technique; 7] = [
     Technique { k: STRENGTH, hm: "ITEM_HM04", default: "SPECIES_MACHOP", wired: true, on_card: false },
     Technique { k: SURF, hm: "ITEM_HM03", default: "SPECIES_LAPRAS", wired: true, on_card: false },
     Technique { k: ROCK_SMASH, hm: "ITEM_HM06", default: "SPECIES_RHYHORN", wired: false, on_card: false },
-    Technique { k: WATERFALL, hm: "ITEM_HM07", default: "SPECIES_GYARADOS", wired: false, on_card: false },
+    Technique { k: WATERFALL, hm: "ITEM_HM07", default: "SPECIES_GYARADOS", wired: true, on_card: false },
 ];
 
 /// The party slot the script and the scene give to a lent default Pokemon (FireRed's PARTY_SIZE, 6, means none; no party has a seventh).
@@ -324,7 +324,7 @@ mod tests {
     #[test]
     fn a_technique_is_on_only_with_its_badge_and_its_hm() {
         let d = Data::source();
-        for k in [CUT, FLASH, FLY, STRENGTH, SURF] {
+        for k in [CUT, FLASH, FLY, STRENGTH, SURF, WATERFALL] {
             let mut state = State::new(&d, 1, 2);
             assert!(!is_on(&d, &state, k), "{}: neither", FIELD_MOVES[k].1);
             state.events.flag_set(FLAG_BADGE01_GET + k as u16);
@@ -340,14 +340,14 @@ mod tests {
         let mut original = State::new(&d, 1, 2);
         original.rules = Some(crate::core::Rules::firered());
         assert!(!original.rules().no_hms() && State::new(&d, 1, 2).rules().no_hms());
-        for k in [CUT, FLASH, FLY, STRENGTH, SURF] {
+        for k in [CUT, FLASH, FLY, STRENGTH, SURF, WATERFALL] {
             original.events.flag_set(FLAG_BADGE01_GET + k as u16);
             original.bag.add(&d, &mut original.events, d.ids[TECHNIQUES[k].hm], 1);
             assert!(!is_on(&d, &original, k) && doer(&d, &original, k, None).is_none(), "{}: FireRed original", FIELD_MOVES[k].1);
         }
         assert!(tree_visit(&d, &original).is_none() && on_card(&d, &original).is_empty());
         let mut state = State::new(&d, 1, 2);
-        for k in [ROCK_SMASH, WATERFALL] {
+        for k in [ROCK_SMASH] {
             state.events.flag_set(FLAG_BADGE01_GET + k as u16);
             state.bag.add(&d, &mut state.events, d.ids[TECHNIQUES[k].hm], 1);
             assert!(!is_on(&d, &state, k), "{} is data-ready only", FIELD_MOVES[k].1);

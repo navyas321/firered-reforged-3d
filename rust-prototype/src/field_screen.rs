@@ -133,6 +133,9 @@ pub(super) struct Field {
     /// SURF began (A at the water, or the party card's SURF): the Pokemon's scene is playing; once it is released he jumps onto the
     /// water on it (surf_field.rs).
     pub(super) surf_use: Option<firered_native_prototype::surf::Surfer>,
+    /// WATERFALL began (A at the waterfall, or the party card's WATERFALL): the Pokemon's scene is playing; once it is released he
+    /// climbs (waterfall.rs, surf_field.rs).
+    pub(super) waterfall_use: bool,
     /// AnimateFlash's circle growing (flash.rs), while the script waits for it. darkness.rs draws it.
     pub(super) flash_open: Option<firered_native_prototype::flash::Opening>,
     /// What the running script's lock / lockall / release did to the people (actors::Hold).
@@ -340,6 +343,7 @@ impl Field {
             town_map_fly: None,
             flash_use: false,
             surf_use: None,
+            waterfall_use: false,
             flash_open: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
