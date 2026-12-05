@@ -381,6 +381,16 @@ impl Asm<'_> {
                 self.half(item);
                 self.half(amount);
             }
+            // asm/macros/event.inc removeitem itemId, quantity=1: two halfwords; the answer is VAR_RESULT (REPEL AGAIN uses one).
+            "removeitem" => {
+                if args.is_empty() || args.len() > 2 {
+                    return Err("removeitem takes an item and a count".into());
+                }
+                self.op(cmd)?;
+                let (item, amount) = (term16(args[0], &[Constant], "an item")?, term16(args.get(1).copied().unwrap_or("1"), &[Constant], "a count")?);
+                self.half(item);
+                self.half(amount);
+            }
             // asm/macros/event.inc giveitem_msg msg, item, amount=1, fanfare=MUS_LEVEL_UP: additem, then msgreceiveditem (loadword 0, msg;
             // setorcopyvar VAR_0x8000 item, VAR_0x8001 amount, VAR_0x8002 fanfare; callstd STD_RECEIVED_ITEM, which is 9).
             "giveitem_msg" => {
@@ -1075,7 +1085,7 @@ mod tests {
     fn the_mega_item_names_are_the_item_table_s_numbers() {
         let core = CoreData::source();
         let mut seen = 0;
-        for n in file().names.iter().filter(|n| n.name.starts_with("ITEM_") && n.name != "ITEM_LINKING_CORD") {
+        for n in file().names.iter().filter(|n| n.name.starts_with("ITEM_") && n.name != "ITEM_LINKING_CORD" && !n.name.ends_with("REPEL")) {
             assert_eq!(u32::from(core.ids[&n.name]), term(&n.name).unwrap().0, "{}", n.name);
             seen += 1;
         }

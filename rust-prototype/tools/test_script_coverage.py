@@ -83,19 +83,6 @@ NOT_YET_GROUPS = {
     },
     'the S.S. ANNE (0.13.0 R3)': {
     },
-    'the Day Care (0.13.0)': {
-        'GetNumLevelsGainedForRoute5DaycareMon': 'Route5_PokemonDayCare_EventScript_CheckOnMon (data/scripts/day_care.inc)',
-        'GetCostToWithdrawRoute5DaycareMon': 'Route5_PokemonDayCare_EventScript_CheckOnMon',
-        'IsEnoughForCostInVar0x8005': 'Route5_PokemonDayCare_EventScript_CheckOnMon (RetrieveMon)',
-        'SubtractMoneyFromVar0x8005': 'Route5_PokemonDayCare_EventScript_RetrieveMon',
-        'TakePokemonFromRoute5Daycare': 'Route5_PokemonDayCare_EventScript_RetrieveMon',
-        'IsThereMonInRoute5Daycare': 'Route5_PokemonDayCare_EventScript_DaycareMan',
-        'CountPartyNonEggMons': "Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon); also Common_EventScript_UnionRoomAttendant of the Centers' 2F (so it also waits on the Cable Club)",
-        'ChooseSendDaycareMon': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon): the party chooser',
-        'CountPartyAliveNonEggMons_IgnoreVar0x8004Slot': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
-        'GetSelectedMonNicknameAndSpecies': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
-        'PutMonInRoute5Daycare': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
-    },
     'ROCK SMASH (field moves)': {
         'RockSmashWildEncounter': 'EventScript_FldEffRockSmash (data/scripts/field_moves.inc), started by the engine for a smashed rock: the wild encounter roll',
         'movement:rock_smash_break': 'EventScript_FldEffRockSmash / EventScript_RockSmash: the rock breaking (MOVEMENT_ACTION_ROCK_SMASH_BREAK)',
@@ -116,8 +103,6 @@ NOT_YET = {name: f'{group}: {why}' for group, names in NOT_YET_GROUPS.items() fo
 # on the runner's source holds; the day a builder replaces it the test below fails until the name is taken off the list.
 STUB_GROUPS = {
     'CUT, SURF, STRENGTH, ROCK SMASH, WATERFALL, DIVE (the field moves)': {
-        'dofieldeffect FLDEFF_USE_SURF': 'no surf scene (EventScript_UseSurf)',
-        'dofieldeffect FLDEFF_USE_STRENGTH': 'no strength scene (EventScript_FldEffStrength)',
         'dofieldeffect FLDEFF_USE_ROCK_SMASH': 'no rock smash scene (EventScript_FldEffRockSmash)',
         'dofieldeffect FLDEFF_USE_WATERFALL': 'no waterfall scene (EventScript_Waterfall)',
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',

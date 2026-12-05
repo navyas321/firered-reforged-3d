@@ -75,4 +75,70 @@ mod tests {
         assert!(!g.busy());
         assert_eq!(g.position, Cell(12, 6), "he walked in place");
     }
+    /// STRENGTH under each preset. FireRed original (the HMs kept): FireRed's own EventScript_StrengthBoulder runs on the runner: with the
+    /// RAINBOWBADGE's flag (BADGE04) and a party Pokemon that knows STRENGTH it asks, starts FLDEFF_USE_STRENGTH for that party slot and
+    /// sets FLAG_SYS_USE_STRENGTH, and only then do boulders move (`keep` mirrors the flag; the map's entry clears it); with no badge it asks
+    /// nothing and sets nothing. Modern: boulders move with the badge and the HM held, no script, no flag.
+    #[test]
+    fn under_firered_original_the_boulder_script_sets_the_flag_that_moves_boulders_and_modern_needs_none() {
+        use crate::core::{Data as Core, OtId, Pokemon, Rules, State};
+        use crate::field::{Data as Scripts, Host, Step, Vm};
+        let (w, d, scripts) = (World::load(std::path::Path::new("data/world.json")).unwrap(), Core::source(), Scripts::source());
+        let state_of = |rules: Rules, badge: bool, knows: bool| {
+            let mut state = State::new(&d, 1, 2);
+            state.rules = Some(rules);
+            let mut mon = Pokemon::create(&d, &mut state.rng, d.ids["SPECIES_MACHOP"], 30, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+            mon.nickname = Some("SKY".into());
+            if knows {
+                mon.moves[0] = d.ids["MOVE_STRENGTH"];
+            }
+            state.party = vec![mon];
+            if badge {
+                state.events.flag_set(0x820 + crate::field_move::STRENGTH as u16);
+            }
+            state
+        };
+        let strong = |state: &State| {
+            let mut g = Game::new(&w, "pallet");
+            crate::surf::keep(&mut g, &w, &d, state, &|_| true);
+            g.strength
+        };
+        let run = |state: &mut State| {
+            let mut vm = Vm::start(&scripts, "EventScript_StrengthBoulder").unwrap();
+            let (mut asked, mut effect) = (false, None);
+            for _ in 0..50 {
+                match vm.run(&scripts, &d, state, 10_000).unwrap() {
+                    Step::End => break,
+                    Step::Budget => panic!("the script never ended"),
+                    Step::Host(Host::Choice(_)) => {
+                        asked = true;
+                        state.events.var_set(0x800d, 1).unwrap();
+                    }
+                    Step::Host(Host::DoFieldEffect(n)) => effect = Some((n, vm.field_effect_arguments[0])),
+                    Step::Host(_) => {}
+                }
+            }
+            (asked, effect)
+        };
+        let original = Rules::firered();
+        // Original, the badge and a Pokemon that knows it: the question, the effect for slot 0, the flag, and the boulders move.
+        let mut state = state_of(original, true, true);
+        assert!(!strong(&state), "before the script: the boulders stand");
+        assert_eq!(run(&mut state), (true, Some((40, 0))));
+        assert!(state.events.flag_get(crate::field_move::FLAG_SYS_USE_STRENGTH) && strong(&state));
+        state.events.clear_temp();
+        assert!(!strong(&state), "entering a map clears the flag");
+        // Original, no badge: the one line, no question, no flag; nobody who knows it: the same.
+        for (badge, knows) in [(false, true), (true, false)] {
+            let mut state = state_of(original, badge, knows);
+            assert_eq!(run(&mut state), (false, None), "badge {badge}, knows {knows}");
+            assert!(!state.events.flag_get(crate::field_move::FLAG_SYS_USE_STRENGTH) && !strong(&state));
+        }
+        // Modern: the badge and the HM, no script run and no flag set: the boulders move.
+        let mut modern = state_of(Rules::modern(), true, false);
+        assert!(!strong(&modern), "the badge alone is not enough");
+        modern.bag.add(&d, &mut modern.events, d.ids["ITEM_HM04"], 1);
+        assert!(strong(&modern) && !modern.events.flag_get(crate::field_move::FLAG_SYS_USE_STRENGTH));
+    }
+
 }
