@@ -2439,6 +2439,9 @@ pub struct Battle {
     /// holding an AMULET COIN that came in, either side, at the start or later; it stays for the battle (D-275).
     #[serde(default)]
     pub prize_doubled: bool,
+    /// BATTLE_TYPE_TRAINER_TOWER: the battle gives no experience (battle_main.c, Cmd_getexp: the Tower's battles skip it). The Tower sets it.
+    #[serde(default)]
+    pub no_exp: bool,
     #[serde(default)]
     pub fled: bool,
     #[serde(default)]
@@ -2834,6 +2837,7 @@ impl Battle {
             team_share: false,
             fled: false,
             prize_doubled: false,
+            no_exp: false,
             catch_rate: 0,
             run_tries: 0,
             safari: None,
@@ -2989,6 +2993,7 @@ impl Battle {
             team_share: false,
             fled: false,
             prize_doubled: false,
+            no_exp: false,
             catch_rate: 0,
             run_tries: 0,
             safari: None,
@@ -3131,6 +3136,7 @@ impl Battle {
             team_share: false,
             fled: false,
             prize_doubled: false,
+            no_exp: false,
             catch_rate,
             run_tries: 0,
             safari: None,
@@ -4388,6 +4394,9 @@ impl Battle {
     }
     /// Cmd_getexp for the player's Pokémon against the foe on the field: the yield, the lines and the bar's fills, in order.
     fn award_exp(&mut self, data: &Data) {
+        if self.no_exp {
+            return;
+        }
         // Cmd_getexp: the yield split evenly between the participants still standing, at least 1 each, then the held items'
         // and the trainer's and a traded Pokemon's x1.5 (engine_items::exp_gained). The field credits the benched participants (D-42).
         let rival_idx = data

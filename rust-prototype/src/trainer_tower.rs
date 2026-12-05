@@ -11,16 +11,16 @@
 //! variables, the strings, the layout and the battle (nothing here touches the screen).
 //!
 //! Hooks the Seven Island maps and the field must make (each marked `HOOK` below and listed by the build report). 0.24.0 line: the specials,
-//! the layout, the music, the timer and gStringVar4 are hooked (field_screen.rs "CallTrainerTowerFunc", start_menu.rs); the battle start and
-//! the results board are not yet (`CallTrainerTowerFunc` says so when a floor asks for a battle):
+//! the layout, the music, the timer, gStringVar4, the battle start and the results board are hooked (field_screen.rs "CallTrainerTowerFunc",
+//! `start_tower_battle`, start_menu.rs); the eggs are the one left:
 //! - HOOK(TT-1 specials) DONE: field_screen.rs's special match gets an arm for "CallTrainerTowerFunc" that builds a `Call` from VAR_0x8004,
 //!   0x8005, 0x8006, VAR_TEMP_1, VAR_TEMP_3 and the map's layout, runs `call`, and writes the `Out` back (`Out::result` to VAR_RESULT,
 //!   `strings` to the three string variables, `text` to the message buffer, `text_color` to VAR_TEXT_COLOR, `gfx` to the named variables).
 //! - HOOK(TT-1 layout) DONE (`Map::set_layout_named`): `Out::layout` is a layout name to swap the map to (SetCurrentMapLayout); the maps are the other builder's.
-//! - HOOK(battle start): `Out::battle` is an `Encounter` the field turns into a trainer battle (`Battle::from_matchup`, or `from_double`
+//! - HOOK(battle start) DONE (`start_tower_battle`: a trainer battle of mode 200, `Battle::no_exp`, a row of money 0): `Out::battle` is an `Encounter` the field turns into a trainer battle (`Battle::from_matchup`, or `from_double`
 //!   when `double`) with `no_exp` and `no_money` honoured: no experience is given, no prize money is paid.
 //! - HOOK(timer) DONE: `Tower::tick` is called with the real seconds passed, once a frame, next to the play-time chip (start_menu.rs).
-//! - HOOK(board): `Out::board` is the results board's rows; `close_board` takes it down.
+//! - HOOK(board) DONE (a box of `board_text`): `Out::board` is the results board's rows; `close_board` takes it down.
 //! - HOOK(music) DONE: `Out::song` is the encounter song to play (PlayNewMapMusic).
 //! - HOOK(eggs): `usable` and `party_max_level` count every Pokemon that has a species; when eggs are in the party (0.22.0 breeding) an
 //!   egg must not count in either (FireRed: SPECIES_OR_EGG).
@@ -457,6 +457,11 @@ pub fn sets() -> &'static Sets {
 pub fn easy_chat() -> &'static EasyChat {
     static WORDS: std::sync::OnceLock<EasyChat> = std::sync::OnceLock::new();
     WORDS.get_or_init(EasyChat::source)
+}
+
+/// The results board as a box's text: a line for each mode, its name and its best time.
+pub fn board_text(rows: &[(String, String)]) -> String {
+    rows.iter().map(|(mode, time)| format!("{mode}  {time}")).collect::<Vec<_>>().join("\n")
 }
 
 /// `Call::layout_offset` of a map (HOOK(TT-1 specials)): 0 the lobby, 1 to 8 the floors, 9 the roof; None for any other map.

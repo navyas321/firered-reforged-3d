@@ -969,6 +969,51 @@ fn rule_ground(simulation: &Simulation) -> u8 {
 }
 /// TRAINER_ELITE_FOUR_LANCE (opponents.h 413).
 const LANCE_TRAINER: u16 = 413;
+/// The Trainer Tower's battle waits as a trainer battle of this mode and this row of the trainers' table (made for each battle by
+/// `start_tower_battle`; no real trainer has either number). Its end is the trainer battle's, with no money, no pickup, no flag and no
+/// whiteout (a loss goes on to the script's WarpToLobbyLost).
+const TOWER_MODE: u8 = 200;
+const TOWER_TRAINER: u16 = 1000;
+/// DoTrainerTowerBattle (trainer_tower.c): the Tower's foes (`trainer_tower::Encounter`) fight as a trainer's party: a row of the table
+/// for the opponent's name, class and picture, the foes' kinds, levels, held items and moves (their IVs as one number, their EVs and
+/// personalities as a trainer's are made), a double battle when the floor is one. BATTLE_TYPE_TRAINER_TOWER: no experience, and the row pays
+/// no money (class money 0).
+fn start_tower_battle(
+    field: &mut Field,
+    battle: &mut super::battle_screen::Screen,
+    session: &mut Session,
+    encounter: &firered_native_prototype::trainer_tower::Encounter,
+) -> Result<(), String> {
+    let party: Vec<(u16, u8, u8, u16, Vec<u16>)> = encounter
+        .foes
+        .iter()
+        .map(|p| {
+            let iv = ((u32::from(p.ivs[0]) * 255 + 30) / 31).min(255) as u8;
+            (p.species, p.level, iv, p.held_item, p.moves.iter().copied().filter(|m| *m != 0).collect())
+        })
+        .collect();
+    session.data.trainers.insert(
+        TOWER_TRAINER.to_string(),
+        firered_native_prototype::core::Trainer {
+            key: "TRAINER_TRAINER_TOWER".into(),
+            pic: encounter.pic.clone().unwrap_or_default(),
+            cls: encounter.class_name.clone(),
+            name: encounter.name.clone(),
+            double: encounter.double,
+            female: false,
+            money: 0,
+            encounter: String::new(),
+            party,
+        },
+    );
+    if encounter.double {
+        start_double_battle(field, battle, session, TOWER_TRAINER)?;
+    } else {
+        start_trainer_battle(field, battle, session, TOWER_TRAINER)?;
+    }
+    battle.battle.no_exp = true;
+    Ok(())
+}
 fn start_trainer_battle(
     field: &mut Field,
     battle: &mut super::battle_screen::Screen,
@@ -3515,15 +3560,19 @@ pub(super) fn update(
                             let coins = battle.battle.give_payday();
                             session.state.add_money(coins);
                             // Then pickup, the script's next command.
-                            let Session { data, state, .. } = &mut *session;
-                            state.pickup(data);
+                            if mode != TOWER_MODE {
+                                let Session { data, state, .. } = &mut *session;
+                                state.pickup(data);
+                            }
                             // ReturnFromBattle stores B_OUTCOME_WON; the early-rival
                             // callback replaces it with FALSE for its script branch.
                             session
                                 .state
                                 .events
                                 .var_set(0x800d, if mode == 9 { 0 } else { 1 })?;
-                            session.state.events.flag_set(0x500 + trainer);
+                            if mode != TOWER_MODE {
+                                session.state.events.flag_set(0x500 + trainer);
+                            }
                         } else if winner == 1 {
                             session
                                 .state
@@ -3531,7 +3580,9 @@ pub(super) fn update(
                                 .var_set(0x800d, if mode == 9 { 1 } else { 2 })?;
                             // battle_setup.c:CB2_EndTrainerBattle only lets an early
                             // rival loss continue when RIVAL_BATTLE_HEAL_AFTER is set.
-                            if mode == 9 && flags & 1 != 0 {
+                            if mode == TOWER_MODE {
+                                // The Tower's loss is no whiteout: VAR_RESULT is B_OUTCOME_LOST and the script warps to the lobby.
+                            } else if mode == 9 && flags & 1 != 0 {
                                 let sess = &mut *session;
                                 sess.state.heal_party(&sess.data)?;
                                 sess.state.events.flag_set(0x500 + trainer);
@@ -4325,8 +4376,25 @@ pub(super) fn update(
                                 let default = simulation.world.map(&simulation.game.map).music;
                                 script_music.command(firered_native_prototype::field::MusicCmd::Play { song, save: false }, default);
                             }
-                            if out.battle.is_some() {
-                                return Err("The Trainer Tower's battle is not hooked up yet (HOOK(battle start) in trainer_tower.rs)".into());
+                            // The results board: the four modes' best times, in a box; the script's close takes it down.
+                            if let Some(rows) = &out.board {
+                                simulation.game.dialogue = Some(("Trainer Tower".into(), vec![tower::board_text(rows)], 0));
+                            }
+                            if out.close_board {
+                                simulation.game.dialogue = None;
+                            }
+                            // DoTrainerTowerBattle: the battle is a trainer's (the script's `waitstate` holds until it is over, and its end
+                            // sets VAR_RESULT to the outcome). The loser's speech is the opponent's line when the player wins.
+                            if let Some(encounter) = &out.battle {
+                                let at = field.data.imports.iter().find(|(_, n)| n.as_str() == "gStringVar4").map(|(a, _)| *a);
+                                if let (Some(at), Some(vm), Some(last)) = (at, field.vm.as_mut(), encounter.speeches.last()) {
+                                    vm.battle_defeat_text = at;
+                                    vm.string4 = Some(last.lose.clone());
+                                }
+                                start_tower_battle(&mut field, &mut battle, &mut session, encounter)?;
+                                battle.battle.ground = rule_ground(&simulation);
+                                field.waiting = Some(Host::TrainerBattle { mode: TOWER_MODE, trainer: TOWER_TRAINER, flags: 0 });
+                                return Ok(());
                             }
                         }
                         "BufferUnionRoomPlayerName" => {
@@ -6140,6 +6208,107 @@ mod trainer_battle_tests {
         }
     }
 
+    /// 0.24.0 (Trainer Tower HOOK(battle start), HOOK(board)): the first floor's own script (TrainerTower_EventScript_DoBattle) runs to its
+    /// battle through `CallTrainerTowerFunc`, the battle waits as a trainer battle of the Tower's mode, a win ends it with no money, no
+    /// experience and no trainer flag, the script goes on to `ttower_clearedfloor` (the floor is cleared), and the results board reads
+    /// the four best times from the save.
+    #[test]
+    fn a_trainer_tower_floor_runs_to_its_battle_and_a_win_clears_it() -> Result<(), String> {
+        use firered_native_prototype::core::{OtId, Pokemon};
+        use firered_native_prototype::trainer_tower as tower;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "trainer_tower_1f");
+        game.map = "trainer_tower_1f".into();
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        for _ in 0..2 {
+            let id = session.state.trainer_id;
+            let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 30, 31, Some(0), OtId::Player, id)?;
+            session.state.party.push(mon);
+        }
+        // The lobby's script starts a SINGLE run (ttower_startchallenge: VAR_0x8005 the mode).
+        let (sets, words) = (tower::sets(), tower::easy_chat());
+        tower::call(&tower::Env { data: &session.data, sets, ec: words }, &mut session.state, tower::Call { func: tower::func::START_CHALLENGE, arg5: 0, ..tower::Call::default() })?;
+        assert_eq!(session.state.tower.record().floors_cleared, 0);
+        session.state.money = 1000;
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.battle_slice = true;
+        prefs.actor_scenes = false;
+        prefs.music = false;
+        let mut field = Field::new(0);
+        field.actors.load(&field.actor_data, "trainer_tower_1f", &session.state, &[]).unwrap();
+        field.vm = Some(Vm::start(&field.data, "TrainerTower_EventScript_DoBattle")?);
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(field)
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(super::battle_screen::Screen::new(false))
+        .insert_resource(super::roaming::Roamers::new(1))
+        .insert_resource(super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<super::team_screen::Team>()
+        .init_resource::<super::evolution_screen::Evolution>()
+        .init_resource::<super::script_music::ScriptMusic>()
+        .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<super::boxes_screen::BoxesScreen>()
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, update);
+        app.world_mut().resource_mut::<Simulation>().game.script_locked = true;
+        app.update();
+        assert!(app.world().resource::<Session>().error.is_empty(), "{}", app.world().resource::<Session>().error);
+        assert!(app.world().resource::<super::battle_screen::Screen>().active, "the floor's script began the battle");
+        assert!(matches!(app.world().resource::<Field>().waiting, Some(Host::TrainerBattle { mode: TOWER_MODE, trainer: TOWER_TRAINER, .. })));
+        {
+            let battle = app.world().resource::<super::battle_screen::Screen>();
+            assert!(battle.battle.no_exp, "BATTLE_TYPE_TRAINER_TOWER gives no experience");
+            assert!(!battle.battle.double && battle.battle.mons[1].level > 0);
+        }
+        // The player wins.
+        let experience = app.world().resource::<Session>().state.party[0].experience;
+        {
+            let mut battle = app.world_mut().resource_mut::<super::battle_screen::Screen>();
+            battle.battle.winner = Some(0);
+            battle.active = false;
+        }
+        app.update();
+        {
+            let session = app.world().resource::<Session>();
+            assert!(session.error.is_empty(), "{}", session.error);
+            assert_eq!(session.state.money, 1000, "the Tower pays no prize money");
+            assert_eq!(session.state.party[0].experience, experience, "and gives no experience");
+            assert!(!session.state.events.flag_get(0x500 + TOWER_TRAINER), "the Tower sets no trainer flag");
+            assert_eq!(session.state.tower.record().floors_cleared, 1, "the script went on to ttower_clearedfloor: the floor is cleared");
+        }
+        assert!(!matches!(app.world().resource::<Field>().waiting, Some(Host::TrainerBattle { .. })), "the battle's wait is over");
+        // The board reads each mode's best time from the save (a run's time is kept in its mode's record).
+        let mut session = app.world_mut().resource_mut::<Session>();
+        session.state.tower.records[2].best_time = 4000;
+        let Session { data, state, .. } = &mut *session;
+        let board = tower::call(&tower::Env { data: &*data, sets, ec: words }, state, tower::Call { func: tower::func::SHOW_RESULTS, ..tower::Call::default() })?.board.ok_or("no board")?;
+        let text = tower::board_text(&board);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 4, "a line for each of the four modes");
+        assert!(lines[2].ends_with(&tower::time_text(4000)), "{}", lines[2]);
+        assert!(lines[0].ends_with(&tower::time_text(tower::MAX_TIME)), "{}", lines[0]);
+        Ok(())
+    }
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
     /// "!" for 60 frames, then walks the tiles between at walking pace (16 frames a tile) to the one beside the
     /// player, facing it, and only then its own script starts. A player out of its line, or past its sight, is not seen.
