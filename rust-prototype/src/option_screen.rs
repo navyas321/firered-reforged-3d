@@ -60,6 +60,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F32, "REGIONAL FORMS", "ON: as in the newest games, some POKéMON have an ALOLAN form, found with traders in the POKéMON CENTERs. OFF: as in FireRed, none; the ones you have keep working."),
         // THE FIELD. BL-3217: FireRed's poison on the field (every fifth step, with its sound and mosaic), or none.
         row(KeyCode::F28, "POISON IN THE FIELD", "ON: as in FireRed, a poisoned POKéMON loses 1 HP every few steps, with a sound and a screen flicker, and may faint. OFF: walking never hurts."),
+        // 0.20.0 (TD-1): the game's own clock, the PC's, or FireRed's midday that never ends.
+        row(KeyCode::Lang4, "DAY AND NIGHT", "GAME TIME: one day lasts an hour of play, and the sun and sky follow it. PC CLOCK: the PC's hour. ALWAYS DAY: as in FireRed, always midday."),
         // SAVING
         row(KeyCode::F17, "AUTOSAVE", "Keeps a second copy of your progress after each battle, heal and new area. SAVE is not affected."),
     ]),
@@ -129,7 +131,7 @@ pub(super) const SECTIONS: [(&str, &[&str]); 6] = [
     ("CATCHING", &["CATCH FORMULA", "NICKNAME AFTER A CATCH", "FREE PREMIER BALL"]),
     ("BAG", &["TMS NOT USED UP", "NO BAG LIMIT", "REPEL: USE ANOTHER"]),
     ("TEAM", &["BOXES FROM THE MENU", "MOVE MEMORY", "REGIONAL FORMS"]),
-    ("THE FIELD", &["POISON IN THE FIELD"]),
+    ("THE FIELD", &["POISON IN THE FIELD", "DAY AND NIGHT"]),
     ("SAVING", &["AUTOSAVE"]),
 ];
 fn section_of(label: &str) -> Option<&'static str> {
@@ -155,6 +157,8 @@ fn rule_value(label: &str, r: firered_native_prototype::core::Rules) -> Option<b
         "REGIONAL FORMS" => r.regional_forms(),
         "MEGA EVOLUTION" => r.mega_evolution(),
         "BADGE STAT BOOSTS" => r.badge_boost(),
+        // The row has three values; the dot and the CUSTOM comparison ask whether it is Modern's (GAME TIME).
+        "DAY AND NIGHT" => r.day_night() == firered_native_prototype::daynight::DayNight::GameTime,
         _ => return None,
     })
 }
@@ -379,6 +383,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "REGIONAL FORMS" => Some(on_off(rules.regional_forms())),
         "MEGA EVOLUTION" => Some(on_off(rules.mega_evolution())),
         "BADGE STAT BOOSTS" => Some(on_off(rules.badge_boost())),
+        "DAY AND NIGHT" => Some(rules.day_night().label().into()),
         _ => None,
     }
 }
@@ -614,10 +619,10 @@ mod tests {
         assert_eq!(s.rows[1], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
         assert!(!s.rows.iter().any(|r| r.0 == "WILD ENCOUNTERS"));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 3 to 19, AUTOSAVE the last: BL-3218, NICKNAME AFTER A CATCH CT-3, REGIONAL FORMS FV-2, MEGA EVOLUTION MG-1): up from its first row wraps to its last; PRESET shows the
+        // RULES (rows 3 to 20, AUTOSAVE the last, DAY AND NIGHT 0.20.0 before it: BL-3218, NICKNAME AFTER A CATCH CT-3, REGIONAL FORMS FV-2, MEGA EVOLUTION MG-1): up from its first row wraps to its last; PRESET shows the
         // preset's name.
-        assert_eq!(step(3, -1), 19);
-        assert_eq!(step(19, 1), 3);
+        assert_eq!(step(3, -1), 20);
+        assert_eq!(step(20, 1), 3);
         assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("AUTOSAVE"));
         let find = |s: &Shown, l: &str| s.rows.iter().find(|r| r.0 == l).cloned().unwrap_or_default();
         // ABILITIES shows MODERN or FIRERED, not ON or OFF (AB-1).
@@ -631,7 +636,7 @@ mod tests {
         let pfirst = shown(3, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(pfirst.rows[0], ("PRESET".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(pfirst.rows[1].1, "OFF");
-        let plast = shown(19, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        let plast = shown(20, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         let catching = shown(9, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(find(&catching, "CATCH FORMULA"), ("CATCH FORMULA".to_string(), "FIRERED".to_string(), true));
         assert_eq!(find(&shown(7, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default()), "MEGA EVOLUTION"), ("MEGA EVOLUTION".to_string(), "OFF".to_string(), true));
@@ -660,7 +665,14 @@ mod tests {
         assert!(!first.more_above);
         assert_eq!(first.hidden_mark(), (advanced > ROWS_SHOWN).then_some("More below"));
         assert_eq!(shown(0, |_| true, |_| None, false, &Pad::default()).hidden_mark(), None);
-        // RULES has 12 rules where 5 are shown under PRESET: its last row hides the first seven, its first row the last seven.
+        // DAY AND NIGHT (TD-1) shows its three values by name: GAME TIME in Modern, ALWAYS DAY in FireRed original, PC CLOCK between.
+        assert_eq!(find(&modern(19), "DAY AND NIGHT").1, "GAME TIME");
+        assert_eq!(special_value("DAY AND NIGHT", false, 1, true, firered_native_prototype::core::Rules::firered()).as_deref(), Some("ALWAYS DAY"));
+        let pc = firered_native_prototype::core::Rules { day_night: Some(firered_native_prototype::daynight::DayNight::PcClock), ..firered_native_prototype::core::Rules::modern() };
+        assert_eq!(special_value("DAY AND NIGHT", false, 1, true, pc).as_deref(), Some("PC CLOCK"));
+        assert_eq!(special_value("PRESET", false, 1, true, pc).as_deref(), Some("CUSTOM"), "one change from a preset shows CUSTOM");
+        assert!(differs("DAY AND NIGHT", pc) && all().filter(|r| differs(r.label, pc)).count() == 1, "and only its row is marked");
+        // RULES has 18 rules where 5 are shown under PRESET: its last row hides the first seven, its first row the last seven.
         assert_eq!(find(&modern(17), "REGIONAL FORMS"), ("REGIONAL FORMS".to_string(), "ON".to_string(), true));
         assert_eq!(special_value("REGIONAL FORMS", false, 1, true, firered_native_prototype::core::Rules::firered()).as_deref(), Some("OFF"));
         assert!(plast.more_above && !plast.more_below && plast.hidden_mark() == Some("More above"));

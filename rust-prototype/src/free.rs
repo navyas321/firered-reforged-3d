@@ -536,6 +536,7 @@ impl Controller {
             .chain(m.signs.iter().map(|s| s.at))
             .chain(m.hidden.iter().map(|h| h.at))
             .collect();
+        candidates.extend(crate::bed_cells(&game.map));
         // Everything `Game::interact_at` answers at is a candidate here too: people, signs, hidden items, and the cells
         // whose own tile answers A (field_control_avatar.c GetInteractedMetatileScript): a PC.
         let here = cell(self.position);
