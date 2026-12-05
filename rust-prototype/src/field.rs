@@ -61,7 +61,7 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 57] = [
+pub const VM_SPECIALS: [&str; 59] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -119,6 +119,8 @@ pub const VM_SPECIALS: [&str; 57] = [
     "PlayerPartyContainsSpeciesWithPlayerID",
     "SampleResortGorgeousMonAndReward",
     "SetPostgameFlags",
+    "CapeBrinkGetMoveToTeachLeadPokemon",
+    "HasLearnedAllMovesFromCapeBrinkTutor",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -1265,6 +1267,32 @@ impl Vm {
                         if let Some(answer) = crate::sevii_story::special(&name, core, state, &mut self.strings)? {
                             state.events.var_set(result, answer)?;
                         }
+                        return Ok(None);
+                    }
+                    // CapeBrinkGetMoveToTeachLeadPokemon (field_specials.c 2219-2268): VAR_RESULT TRUE when a Pokemon can be taught; 0x8005 is the
+                    // tutor number, 0x8006 the moves it knows, 0x8007 its slot; STR_VAR_2 is the move's name. FireRed original looks at the lead
+                    // only; Modern at the whole party (SV-16, SV-17: State::cape_brink_offer).
+                    "CapeBrinkGetMoveToTeachLeadPokemon" => {
+                        let offer = state.cape_brink_offer(core);
+                        if let Some((tutor, slot, known)) = offer {
+                            state.events.var_set(0x8005, tutor as u16)?;
+                            state.events.var_set(0x8006, known as u16)?;
+                            state.events.var_set(0x8007, slot as u16)?;
+                            let mv = core.tutor_move(tutor).ok_or("No Cape Brink move")?;
+                            *self.strings.get_mut(1).ok_or("Invalid string buffer")? =
+                                core.text.move_name(mv).map_or_else(|| crate::learn::move_label(core, mv), str::to_string);
+                        } else {
+                            state.events.var_set(0x8007, 0)?;
+                        }
+                        state.events.var_set(result, u16::from(offer.is_some()))?;
+                        return Ok(None);
+                    }
+                    // HasLearnedAllMovesFromCapeBrinkTutor (field_specials.c 2269-2290): the move of tutor number 0x8005 is taught (its flag is set);
+                    // TRUE when all three are.
+                    "HasLearnedAllMovesFromCapeBrinkTutor" => {
+                        let tutor = usize::from(state.events.var_get(0x8005)?);
+                        let all = state.cape_brink_taught(tutor);
+                        state.events.var_set(result, u16::from(all))?;
                         return Ok(None);
                     }
                     // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
@@ -2770,4 +2798,112 @@ mod tests {
         run(&mut state, girl, &[1, 0]);
         assert!(state.bag.has(&core, id("ITEM_FRESH_WATER"), 1) && state.bag.has(&core, id("ITEM_TM16"), 1) && !state.bag.has(&core, id("ITEM_TM16"), 2));
     }
+
+    /// The Cape Brink tutor's script (data/scripts/move_tutors.inc 402-465) as the field runs it with `state`: YES to every question. Returns whether the
+    /// party menu was asked for a lesson (ChooseMonForMoveTutor) with VAR_0x8005 and STR_VAR_2 then; the lesson itself is the screen's (item_flow.rs), so
+    /// `taught` plays it: it gives the tutor's move to the slot and answers TRUE, as the screen does.
+    fn visit_cape_brink(field: &Data, core: &crate::core::Data, state: &mut State, taught: Option<usize>) -> Option<(u16, String)> {
+        let mut vm = Vm::start(field, "TwoIsland_CapeBrink_House_EventScript_StarterTutor").unwrap();
+        let mut asked = None;
+        for _ in 0..512 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return asked,
+                Step::Host(Host::Choice(Request::YesNo { .. })) => {
+                    state.events.var_set(0x800d, 1).unwrap();
+                }
+                Step::Host(Host::Special { name, .. }) if name == "ChooseMonForMoveTutor" => {
+                    let tutor = state.events.var_get(0x8005).unwrap();
+                    asked = Some((tutor, vm.strings[1].clone()));
+                    if let Some(slot) = taught {
+                        let mv = core.tutor_move(usize::from(tutor)).unwrap();
+                        crate::learn::give_move(core, &mut state.party[slot], mv).unwrap();
+                        state.events.var_set(0x800d, 1).unwrap();
+                    } else {
+                        state.events.var_set(0x800d, 0).unwrap();
+                    }
+                }
+                Step::Host(Host::Special { destination, .. }) => {
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                }
+                _ => {}
+            }
+        }
+        panic!("the tutor's script did not end");
+    }
+    /// A Pokemon of `kind` at friendship 255 in the party.
+    fn brink_mon(core: &crate::core::Data, state: &mut State, kind: &str) -> usize {
+        let mut mon = crate::core::Pokemon::create(core, &mut state.rng, core.ids[kind], 50, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+        mon.friendship = 255;
+        state.party.push(mon);
+        state.party.len() - 1
+    }
+
+    /// SV-16 (FireRed original): the tutor's own rule through his real script. A SCEPTILE at friendship 255 is refused (his script never asks for a
+    /// lesson: the lead is not VENUSAUR, CHARIZARD or BLASTOISE); a VENUSAUR at 254 is refused; a VENUSAUR at 255 is offered FRENZY PLANT (tutor 15) and,
+    /// taught, sets FLAG_TUTOR_FRENZY_PLANT; after it the same VENUSAUR is refused (once each) and a VENUSAUR that is not the lead is not looked at.
+    #[test]
+    fn the_cape_brink_tutor_of_firered_original_refuses_a_sceptile() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let fresh = || {
+            let mut state = State::new(&core, 42, 1234);
+            state.rules = Some(crate::core::Rules::firered());
+            state
+        };
+        let mut state = fresh();
+        let sceptile = brink_mon(&core, &mut state, "SPECIES_SCEPTILE");
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(sceptile)), None, "a SCEPTILE is no one's of FireRed");
+        assert!(!state.events.flag_get(crate::core::FLAG_TUTOR_FRENZY_PLANT) && state.party[sceptile].moves.iter().all(|m| *m != core.ids["MOVE_FRENZY_PLANT"]));
+        let mut state = fresh();
+        let venusaur = brink_mon(&core, &mut state, "SPECIES_VENUSAUR");
+        state.party[venusaur].friendship = 254;
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(venusaur)), None, "friendship is exactly 255");
+        state.party[venusaur].friendship = 255;
+        let asked = visit_cape_brink(&field, &core, &mut state, Some(venusaur));
+        assert_eq!(asked, Some((15, "FRENZY PLANT".to_string())));
+        assert!(state.events.flag_get(crate::core::FLAG_TUTOR_FRENZY_PLANT) && state.party[venusaur].moves.contains(&core.ids["MOVE_FRENZY_PLANT"]));
+        state.events.flag_clear(2); // FLAG_TEMP_2: a new visit
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(venusaur)), None, "each move is taught once");
+        // Only the lead counts: a VENUSAUR behind a SCEPTILE is not offered the move, and the player picks no one.
+        let mut state = fresh();
+        brink_mon(&core, &mut state, "SPECIES_SCEPTILE");
+        let behind = brink_mon(&core, &mut state, "SPECIES_BLASTOISE");
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(behind)), None);
+        assert!(!state.events.flag_get(crate::core::FLAG_TUTOR_HYDRO_CANNON));
+    }
+
+    /// SV-17 (Modern): the same script, the same player: a SCEPTILE is taught FRENZY PLANT once, wherever it stands in the party (the screen asks which
+    /// Pokemon; here the lesson is played into the slot the player chose). The three flags and the last (FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK) come as
+    /// FireRed sets them: each move's flag at its lesson, the last when the third is taught.
+    #[test]
+    fn the_cape_brink_tutor_of_modern_teaches_a_sceptile_frenzy_plant_once() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        assert!(state.rules().ultimate_finals());
+        let first = crate::core::Pokemon::create(&core, &mut state.rng, core.ids["SPECIES_RATTATA"], 5, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+        state.party.push(first);
+        let sceptile = brink_mon(&core, &mut state, "SPECIES_SCEPTILE");
+        let (offer_tutor, offer_slot, _) = state.cape_brink_offer(&core).unwrap();
+        assert_eq!((offer_tutor, offer_slot), (15, sceptile), "the first of the party that qualifies, not the lead");
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(sceptile)), Some((15, "FRENZY PLANT".to_string())));
+        assert!(state.events.flag_get(crate::core::FLAG_TUTOR_FRENZY_PLANT) && state.party[sceptile].moves.contains(&core.ids["MOVE_FRENZY_PLANT"]));
+        assert!(!state.events.flag_get(crate::core::FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK));
+        state.events.flag_clear(2); // FLAG_TEMP_2: a new visit
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(sceptile)), None, "once: the SCEPTILE is not offered it again");
+        assert!(state.cape_brink_offer(&core).is_none());
+        // The other two moves go to the other two lines' finals; the third lesson ends the tutor.
+        let (blaziken, swampert) = (brink_mon(&core, &mut state, "SPECIES_BLAZIKEN"), brink_mon(&core, &mut state, "SPECIES_SWAMPERT"));
+        state.events.flag_clear(2);
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(blaziken)).map(|a| a.0), Some(16));
+        state.events.flag_clear(2);
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(swampert)).map(|a| a.0), Some(17));
+        assert!(state.events.flag_get(crate::core::FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK));
+        // Friendship below 255 is refused under Modern too.
+        let mut state = State::new(&core, 42, 1234);
+        let low = brink_mon(&core, &mut state, "SPECIES_MEGANIUM");
+        state.party[low].friendship = 200;
+        assert!(state.cape_brink_offer(&core).is_none());
+    }
 }
+

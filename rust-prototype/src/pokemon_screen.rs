@@ -460,7 +460,7 @@ pub(super) fn draw(
                 portrait: Some(portraits.picture(i)),
                 // A move tutor's chooser marks each card ABLE or NOT ABLE (party_menu.c, CanLearnTutorMove), as FireRed's boxes do.
                 tag: match team.tutor {
-                    Some(tutor) => Some(if data.can_learn_tutor(p.species, tutor) { "ABLE" } else { "NOT ABLE" }),
+                    Some(tutor) => Some(if data.can_learn_tutor_as(p.species, tutor, rules.ultimate_finals()) { "ABLE" } else { "NOT ABLE" }),
                     None => (lead == Some(i) && party.len() > 1).then_some("FIRST"),
                 },
                 held: firered_native_prototype::held_items::mark(data, p.held_item),
