@@ -15,8 +15,12 @@ ACE = {735: 66, 736: 68, 737: 70, 738: 72, 739: 75, 740: 75, 741: 75}
 def main():
     second = [int(n) for n in re.search(r'SECOND_TEAMS: \[u16; 7\] = \[([^\]]*)\]', RS)[1].split(',')]
     assert second == [735, 736, 737, 738, 739, 740, 741], second
-    assert 'TODO(PA design' in RS, 'the second teams\' Mega list is a marked TODO, never invented'
-    assert not re.search(r'Row \{ trainer: 7(3[5-9]|4[01])', RS), 'no Mega row for a second team'
+    # The Mega list (ROAD 0.24.0: one Mega each, the first team's): a row for each second team but LANCE's (738, his three-form draw), the form of
+    # its trainer's first team (410 to 412 and 438 to 440).
+    rows = dict(re.findall(r'Row \{ trainer: (\d+), form: "(\w+)"', RS.split('pub const TEAMS', 1)[1].split('];', 1)[0]))
+    for later, first in ((735, 410), (736, 411), (737, 412), (739, 438), (740, 439), (741, 440)):
+        assert rows.get(str(later)) == rows.get(str(first)) and rows.get(str(first)), (later, rows.get(str(later)), rows.get(str(first)))
+    assert '738' not in rows and 'is_lance' in RS, "LANCE's second team draws like his first"
     if not (REF / 'include' / 'constants' / 'opponents.h').exists():
         print('reference/pokefirered absent: shape checks only')
         return 0

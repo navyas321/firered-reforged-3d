@@ -284,6 +284,8 @@ pub(super) struct Scene<'a> {
     pub origin: &'a dyn Fn(f32) -> Vec3,
     pub way: Vec3,
     pub height: f32,
+    /// What the particles' SIZES are measured by (the stage unit may make it more than `height`; speeds, gravity and spread keep `height`).
+    pub size_height: f32,
     pub secs: f32,
     pub dir: f32,
     pub serial: u32,
@@ -351,7 +353,7 @@ pub(super) fn particle(e: &Emitter, k: u32, u: f32, s: &Scene) -> Option<Particl
     let step = age_step(age);
     Some(Particle {
         pos,
-        radius: ((e.size[0] + (e.size[1] - e.size[0]) * age) * s.height).max(0.012),
+        radius: ((e.size[0] + (e.size[1] - e.size[0]) * age) * s.size_height).max(0.012),
         alpha: emitter_alpha(e, step),
         age: step,
         frame: emitter_frame(e, step),
@@ -395,7 +397,7 @@ mod tests {
         }
     }
     fn scene<'a>(origin: &'a dyn Fn(f32) -> Vec3) -> Scene<'a> {
-        Scene { origin, way: Vec3::X, height: 1., secs: 1., dir: 1., serial: 7, piece: 0 }
+        Scene { origin, way: Vec3::X, height: 1., size_height: 1., secs: 1., dir: 1., serial: 7, piece: 0 }
     }
 
     /// A particle is alive only from its birth for its life, is the same every time it is asked, and is born where the emitter's

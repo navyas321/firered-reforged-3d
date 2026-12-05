@@ -973,8 +973,6 @@ pub(super) const PRACTICE_NO_TEAM: &str = "There is no POKéMON on your team tha
 fn rule_ground(simulation: &Simulation) -> u8 {
     simulation.world.map(&simulation.game.map).battle_ground(simulation.game.position)
 }
-/// TRAINER_ELITE_FOUR_LANCE (opponents.h 413).
-const LANCE_TRAINER: u16 = 413;
 /// The Trainer Tower's battle waits as a trainer battle of this mode and this row of the trainers' table (made for each battle by
 /// `start_tower_battle`; no real trainer has either number). Its end is the trainer battle's, with no money, no pickup, no flag and no
 /// whiteout (a loss goes on to the script's WarpToLobbyLost).
@@ -1031,19 +1029,8 @@ fn start_trainer_battle(
     let key_stone = session.state.bag.has(&session.data, firered_native_prototype::mega::KEY_STONE_ITEM, 1);
     let rule_on = session.state.rules().mega_evolution() && battle.modern;
     // 0.21.0: LANCE (413) draws one of his three forms anew for each battle, never the one of his last (D-292, league::lance_draw), from the
-    // save's own random numbers.
-    let mega = if trainer == LANCE_TRAINER {
-        if rule_on && key_stone {
-            let last = session.state.events.var_get(firered_native_prototype::league::VAR_LANCE_LAST_MEGA)?;
-            let number = firered_native_prototype::league::lance_draw(session.state.rng.next32(), last);
-            session.state.events.var_set(firered_native_prototype::league::VAR_LANCE_LAST_MEGA, number)?;
-            firered_native_prototype::mega_teams::lance_row(number, rule_on, key_stone)
-        } else {
-            None
-        }
-    } else {
-        firered_native_prototype::mega_teams::row_for(trainer, rule_on, key_stone)
-    };
+    // save's own random numbers; so does his second team (738); every other trainer has its row (mega_teams::row_in_battle).
+    let mega = firered_native_prototype::mega_teams::row_in_battle(&mut session.state, trainer, rule_on, key_stone)?;
     let (t, mut foes) = trainer_foes_with(&battle.data, &session.data, trainer, mega)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
     // 0.25.0 MT-4: a Master Trainer's duel is one Pokemon each. The team is put aside and a healed copy of the first Pokemon of the kind
@@ -3502,6 +3489,10 @@ pub(super) fn update(
                     disabled: step.disabled || encounter_data.locked(&key, |flag| session.state.events.flag_get(flag)),
                     // SV-11: Modern, once Hoenn is linked, a map on the design's list gains its Hoenn visitors (visitors.rs).
                     visitors: firered_native_prototype::visitors::of(&session.state, &key, if terrain == WATER_TERRAIN { firered_native_prototype::visitors::Way::Water } else { firered_native_prototype::visitors::Way::Land }),
+                    // PX-9: the ALTERING CAVE holds the table the boat trips have stepped to (Modern, after the National Pokedex).
+                    variant: firered_native_prototype::encounter::altering_variant(&session.state),
+                    // PX-1: Modern takes both versions' Pokemon, half each where a slot differs.
+                    both: session.state.rules().beyond_kanto(),
                     ..step
                 };
                 let draw = || u32::from(session.state.rng.next16());
@@ -4311,6 +4302,7 @@ pub(super) fn update(
                                     cycling: simulation.game.mount.is_some(),
                                     ..firered_native_prototype::encounter::RateModifiers::from_party(&session.data, &session.state)
                                 },
+                                both: session.state.rules().beyond_kanto(),
                                 ..Default::default()
                             };
                             let Field { encounter_data, encounters, .. } = &mut *field;
@@ -5617,22 +5609,24 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
                 battle.active = false;
                 (battle.battle.rng.state, battle.battle.rng.calls)
             };
+            // The world's stream goes on from where the battle left it, then the draws the return to the world makes
+            // (ReturnFromBattleToOverworld, battle_main.c 3915-3921: Modern's POKeRUS, one roll of infection and one of
+            // spread, more when it infects), on the party as it stands.
+            let mut after = firered_native_prototype::core::Rng { state: resolved_rng_state, calls: 0 };
+            {
+                let session = app.world().resource::<Session>();
+                if session.state.rules().modern_extras() {
+                    let mut party = session.state.party.clone();
+                    firered_native_prototype::pokerus::after_battle(&mut party, &mut after);
+                }
+            }
             app.update();
             let session = app.world().resource::<Session>();
-            // 0.17.0 known failing, fixed in 0.17.2: the world's random stream does not continue the battle's
-            // after a capture (named in the release pull request); said, not stopped on, so the packaged check
-            // goes on to the rest of its checks.
-            if session.state.rng.state != resolved_rng_state
-                || session.state.rng.calls != world_rng_calls + u64::from(resolved_rng_calls)
-            {
-                eprintln!(
-                    "KNOWN FAILING (0.17.2): the world's random stream does not continue the battle's after a capture: state {} not {}, calls {} not {}",
-                    session.state.rng.state,
-                    resolved_rng_state,
-                    session.state.rng.calls,
-                    world_rng_calls + u64::from(resolved_rng_calls)
-                );
-            }
+            assert_eq!(
+                (session.state.rng.state, session.state.rng.calls),
+                (after.state, world_rng_calls + u64::from(resolved_rng_calls) + after.calls),
+                "the world's random stream continues the battle's after a capture, then the return's POKeRUS draws"
+            );
             assert!(session.state.pokedex.caught(4));
             assert!(session.state.storage.boxes[0][0].is_some());
             assert_eq!(
@@ -5822,19 +5816,22 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         .resource_mut::<Simulation>()
         .game
         .script_locked = true;
+    // The return to the world draws POKeRUS's rolls (Modern) after the battle's own draws.
+    let mut after = firered_native_prototype::core::Rng { state: resolved_state, calls: 0 };
+    {
+        let session = app.world().resource::<Session>();
+        if session.state.rules().modern_extras() {
+            let mut party = session.state.party.clone();
+            firered_native_prototype::pokerus::after_battle(&mut party, &mut after);
+        }
+    }
     app.update();
     let session = app.world().resource::<Session>();
-    // 0.17.0 known failing, fixed in 0.17.2: POKeRUS's draw after a battle is not in the expected stream
-    // (named in the release pull request); said, not stopped on.
-    if session.state.rng.state != resolved_state || session.state.rng.calls != calls + u64::from(resolved_calls) {
-        eprintln!(
-            "KNOWN FAILING (0.17.2): the world's random stream after the lab battle: state {} not {}, calls {} not {}",
-            session.state.rng.state,
-            resolved_state,
-            session.state.rng.calls,
-            calls + u64::from(resolved_calls)
-        );
-    }
+    assert_eq!(
+        (session.state.rng.state, session.state.rng.calls),
+        (after.state, calls + u64::from(resolved_calls) + after.calls),
+        "the world's random stream after the lab battle"
+    );
     assert_eq!(session.state.events.var_get(0x800d)?, 1);
     assert!(session.state.events.flag_get(0x500 + 326));
     assert!(session.state.party.iter().all(|mon| mon.hp == mon.stats[0]));
@@ -6144,7 +6141,6 @@ mod mon_pic_cry_tests {
 #[cfg(test)]
 mod startup_check_tests {
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the wild battle random stream does not continue the world"]
     fn the_checks_the_game_starts_with_check_run() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         super::check_walking(&world).expect("walking encounters");
@@ -6508,7 +6504,7 @@ mod trainer_battle_tests {
     /// experience and no trainer flag, the script goes on to `ttower_clearedfloor` (the floor is cleared), and the results board reads
     /// the four best times from the save.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the floor script does not begin the battle in the test"]
+    #[ignore = "0.17.0 known failing, fixed in 0.17.2: every kind can battle: work/battle-386-0172 un-ignores it (the Tower draws FERALIGATR and MAGCARGO, which data/battle.json lacks)"]
     fn a_trainer_tower_floor_runs_to_its_battle_and_a_win_clears_it() -> Result<(), String> {
         use firered_native_prototype::core::{OtId, Pokemon};
         use firered_native_prototype::trainer_tower as tower;

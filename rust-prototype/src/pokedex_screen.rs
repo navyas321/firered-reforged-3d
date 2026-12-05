@@ -134,8 +134,17 @@ pub(super) fn found_here_with(data: &Data, st: &State, map: &str, land: Option<&
     let land = land?;
     let (lo, hi) = land.slots.iter().fold((u8::MAX, 0u8), |(lo, hi), s| (lo.min(s.min_level.min(s.max_level)), hi.max(s.min_level.max(s.max_level))));
     let levels_of = |lo: u8, hi: u8| if lo == hi { format!("Lv. {lo}") } else { format!("Lv. {lo}-{hi}") };
+    // PX-1: under both versions' Pokemon the table's LeafGreen kinds stand here too (listed once met, like any kind), at the levels of the whole table.
+    let mut shared: Vec<&str> = if st.rules().beyond_kanto() {
+        land.slots.iter().filter_map(|s| s.lg.as_ref()).map(|l| l.species.as_str()).filter(|n| !land.slots.iter().any(|s| s.species.eq_ignore_ascii_case(n))).collect()
+    } else {
+        Vec::new()
+    };
+    shared.sort_unstable();
+    shared.dedup();
     let extra: Vec<(String, String, bool)> = visitors
         .iter()
+        .chain(shared.iter())
         .filter(|name| !land.slots.iter().any(|s| s.species.eq_ignore_ascii_case(name)))
         .filter_map(|name| {
             let id = data.id(&format!("SPECIES_{}", name.to_ascii_uppercase())).ok()?;
@@ -326,7 +335,8 @@ pub(super) fn draw(
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let map = s.game.map.clone();
     let place = super::start_menu::place(&s);
-    let land = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, &map)).and_then(|m| m.land.as_ref());
+    let variant = firered_native_prototype::encounter::altering_variant(&session.state);
+    let land = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, &map)).map(|m| m.chosen(variant)).and_then(|m| m.land.as_ref());
     // PX-14: a visitor is listed only once its gate is open (Modern, Hoenn linked): no early hint.
     let visitors = firered_native_prototype::visitors::listed(&session.state, &firered_native_prototype::fishing::table_key(&s.world, &map));
     let mut shown = shown(dex, &session, pad.shows_pad(), &pad, (&place, &map, land, &visitors));
