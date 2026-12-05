@@ -1111,6 +1111,10 @@ impl Vm {
                         state.events.var_set(result, state.party.len() as u16)?;
                         return Ok(None);
                     }
+                    // StartLegendaryBattle (battle_setup.c 349-380): the battle `setwildbattle` made, fought as `dowildbattle` fights it
+                    // (StartScriptedWildBattle); only the transition and the music differ (ARTICUNO, ZAPDOS, MOLTRES: MUS_VS_LEGEND). The script
+                    // then reads GetBattleOutcome, and a catch is what removes the bird (FLAG_SYS_SPECIAL_WILD_BATTLE, as for SNORLAX).
+                    "StartLegendaryBattle" => return Ok(Some(Host::DoWildBattle)),
                     _ => {}
                 }
                 return Ok(Some(Host::Special { name, destination }));

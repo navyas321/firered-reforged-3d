@@ -116,12 +116,6 @@ NOT_YET_GROUPS = {
     },
     'the PCs (the engine script EventScript_PC)': {
     },
-    'the Fan Club (0.19.0, being built)': {
-        'Script_IsFanClubMemberFanOfPlayer': 'SaffronCity_PokemonTrainerFanClub: which members are fans of the player',
-        'Script_GetNumFansOfPlayerInTrainerFanClub': 'SaffronCity_PokemonTrainerFanClub: the number of fans',
-        'Script_BufferFanClubTrainerName': 'SaffronCity_PokemonTrainerFanClub: the member names',
-        'Script_TryLoseFansFromPlayTime': 'SaffronCity_PokemonTrainerFanClub: fans lost with play time',
-    },
     'Seagallop (the Sevii ferry)': {
         'IsPlayerLeftOfVermilionSailor': 'VermilionCity_EventScript_CheckSeagallopPresent (only once VAR_MAP_SCENE_VERMILION_CITY is 3 and the Sevii Islands are reached)',
         'GetSeagallopNumber': 'VermilionCity_EventScript_CheckSeagallopPresent',
@@ -528,7 +522,7 @@ class Coverage(unittest.TestCase):
         # CLOSED_FOR_NOW), but the pieces other open work builds now.
         words = (ROOT / 'src/own_words.rs').read_text(encoding='utf-8')
         listed = set(re.findall(r'"(\w+)",', words[words.index('pub const CLOSED_FOR_NOW:'):words.index('pub fn closed_line')]))
-        being_built = ('ROCK SMASH (field moves)', 'berry powder', 'the Fan Club')
+        being_built = ('ROCK SMASH (field moves)', 'berry powder')
         open_gap = sorted(k for k, why in NOT_YET.items() if k in self.gaps and not why.startswith(being_built) and k not in listed)
         self.assertEqual(open_gap, [], 'in NOT_YET and reachable, but no closed-for-now line answers it: add it to CLOSED_FOR_NOW in src/own_words.rs')
         gone = sorted(k for k in NOT_YET if k not in self.gaps)

@@ -71,6 +71,8 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "silph_co_7f",
         acts: &[Act::Go("silph_co_elevator", None), Act::Lift("silph_co_7f"), Act::Go("silph_co_7f", None)],
     },
+    // The rival's Mega row (E3, trainers 432 to 434) waits for work/mega-part-2 (#439) to merge into next/0.17.0; its rule is decided (D-289): his
+    // partner at 40 is BLASTOISE (432), VENUSAUR (433) or CHARIZARD (434), and the CHARIZARD holds CHARIZARD X (distinct from Y, the best-looking).
     Beat {
         name: "The rival on 7F",
         reached: |w| fought_on(w, "silph_co_7f"),
@@ -107,7 +109,27 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Heal("saffron_center"), Act::Talk("saffron_gym", "Sabrina")],
     },
     into!("Out of the gym into Saffron City", "saffron"),
+    // ---- The Power Plant (Route 10's far bank, over water: SURF is stretch 5's): the two ELECTRODE static battles and ZAPDOS at level 50
+    // (`special StartLegendaryBattle`); every battle is the smoke's own (first move), the lead trained to 50 first.
+    Beat {
+        name: "The Power Plant",
+        reached: |w| w.s.game.map == "power_plant",
+        acts: &[Act::Heal("saffron_center"), Act::Train("route7", Goal::Level(50), "saffron_center"), Act::Heal("saffron_center"), Act::Go("power_plant", None)],
+    },
+    Beat {
+        name: "The two ELECTRODE",
+        reached: |w| gone_both(w, "power_plant", "Electrode"),
+        acts: &[Act::Meet("power_plant", "Electrode1"), Act::Meet("power_plant", "Electrode2")],
+    },
+    Beat { name: "ZAPDOS at level 50", reached: |w| w.said.iter().any(|l| l.contains("gyaoo")), acts: &[Act::Meet("power_plant", "Zapdos")] },
 ];
+
+/// Both static battles of the map with scripts ending so were fought (their objects are gone, or the battle's lines were said).
+fn gone_both(w: &Seen, map: &str, script: &str) -> bool {
+    w.s.game.map == map
+        && w.field.actors.map == map
+        && w.field.actors.actors.iter().filter(|a| a.object.script.contains(script)).all(|a| !a.present)
+}
 
 /// Every trainer of the Saffron Gym but its leader is beaten (the leader is fought by his own beat).
 fn all_beaten_but_the_leader(w: &Seen) -> bool {

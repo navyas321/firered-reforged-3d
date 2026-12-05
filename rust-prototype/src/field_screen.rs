@@ -4084,6 +4084,14 @@ pub(super) fn update(
                                 vm.strings = strings;
                             }
                         }
+                        // The Pokemon Trainer Fan Club's four specials (trainer_fan_club.c), in the one place the test runs too.
+                        "Script_IsFanClubMemberFanOfPlayer" | "Script_GetNumFansOfPlayerInTrainerFanClub" | "Script_TryLoseFansFromPlayTime" | "Script_BufferFanClubTrainerName" => {
+                            let mut strings = field.vm.as_ref().map(|vm| vm.strings.clone()).unwrap_or_default();
+                            firered_native_prototype::fan_club::special(&name, destination, &mut strings, &mut session.state).unwrap_or(Ok(()))?;
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings = strings;
+                            }
+                        }
                         // StartOldManTutorialBattle (battle_setup.c 301): the old man's lesson, a battle the script waits for.
                         "StartOldManTutorialBattle" => {
                             // A lesson that cannot be set up is skipped and the script goes on: it always ends.

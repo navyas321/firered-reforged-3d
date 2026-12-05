@@ -33,6 +33,7 @@ pub mod forms;
 pub mod free;
 pub mod gait;
 pub mod fame_checker;
+pub mod fan_club;
 pub mod game_flags;
 pub mod gym_beams;
 pub mod held_items;
@@ -2557,5 +2558,31 @@ mod tests {
         }
         let tiles = run(&mut state, "SilphCo_2F_EventScript_Door1");
         assert!(tiles.is_empty(), "an open door is only said to be open");
+    }
+
+    /// 0.19.0 (PowerPlant/scripts.inc EventScript_Zapdos, E7): talking to ZAPDOS makes the level 50 wild battle and `special
+    /// StartLegendaryBattle` starts it as a scripted wild battle; the bird is only marked fought (FLAG_FOUGHT_ZAPDOS) once the battle
+    /// has been left without a win or a run, as the script says.
+    #[test]
+    fn zapdos_is_a_level_50_scripted_wild_battle() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        let mut vm = Vm::start(&field, "PowerPlant_EventScript_Zapdos").unwrap();
+        let mut battle = false;
+        for _ in 0..4096 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::Host(Host::DoWildBattle) => {
+                    battle = true;
+                    break;
+                }
+                Step::End => break,
+                _ => {}
+            }
+        }
+        assert!(battle, "StartLegendaryBattle starts the battle");
+        let zapdos = *core.ids.get("SPECIES_ZAPDOS").unwrap();
+        assert_eq!(vm.wild.map(|(species, level, _)| (species, level)), Some((zapdos, 50)));
+        assert!(!state.events.flag_get(crate::game_flags::id("FLAG_FOUGHT_ZAPDOS")), "not fought before the battle is over");
     }
 }
