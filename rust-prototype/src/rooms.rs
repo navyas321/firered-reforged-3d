@@ -449,7 +449,9 @@ pub fn plan(map: &Map) -> Plan {
     let base_foot = |c: Cell| base_band(c) && map.in_bounds(Cell(c.0, c.1 - 1)) && base_band(Cell(c.0, c.1 - 1)) && !base_band(Cell(c.0, c.1 + 1));
     let top = |c: Cell| {
         let below = Cell(c.0, c.1 + 1);
-        name(c).is_some_and(|n| name(below) == Some(n) && matches!(class(c), Some(Class::Piece | Class::Structure)))
+        // (0.18.0: a top is a blocked cell: the Hideout's spin arrows are open cells of one kind in two rows under a wall.)
+        blocked(c)
+            && name(c).is_some_and(|n| name(below) == Some(n) && matches!(class(c), Some(Class::Piece | Class::Structure)))
             && base_band(Cell(c.0, c.1 - 1))
             && !base_foot(Cell(c.0, c.1 - 1))
     };
@@ -864,7 +866,7 @@ mod tests {
     const RELEASED_NOT_BUILT: usize = 5;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
     /// five rooms above and the rest of 0.10.0's map import in).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 17_171;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 30_942;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -942,6 +944,17 @@ mod tests {
                 "PewterCity_Museum_2F",
                 "PewterCity_PokemonCenter_1F",
                 "PewterCity_PokemonCenter_2F",
+                "PokemonTower_1F",
+                "PokemonTower_2F",
+                "PokemonTower_3F",
+                "PokemonTower_4F",
+                "PokemonTower_5F",
+                "PokemonTower_6F",
+                "PokemonTower_7F",
+                "RocketHideout_B1F",
+                "RocketHideout_B2F",
+                "RocketHideout_B3F",
+                "RocketHideout_B4F",
                 "Route11_EastEntrance_1F",
                 "Route11_EastEntrance_2F",
                 "Route22_NorthEntrance",

@@ -125,3 +125,27 @@ span log names; the 4 ms rule is NOT claimed met until the hidden run says so.
 - Pre-building a ring map's kit pieces before the border (hidden, like `keep_instances`) needs the pieces under a hidden root, which changes how
   `rebuild` moves them; left until the span log shows the spread above is not enough.
 - Doors (72-345 ms): inside the fade (V-12), so not seen; the span log names what the place costs.
+
+### Scenes made ahead of the border (0.18.0, `SceneAhead`)
+
+The two sources the list above left: the kit pieces of the maps a border brings into view, and the people's models. `build_ahead_scenery` (Update,
+after `rebuild`) makes them while the player walks toward the border, under the same `AheadStamp` as the terrain (`build_ahead`): within `AHEAD_NEAR` (8)
+tiles, let go beyond `AHEAD_DROP` (12).
+
+- Kit pieces: one planned map a frame, its blocks, fillers, doors, ponds and ledge lips (`spawn_scenery`, the part of `rebuild`'s per-map block that is not the
+  terrain), hidden (`AheadPiece`, `Visibility::Hidden`), the pieces carrying `ahead_tag(map)` (not the map's tag). Their scenes are given `PIECES_PER_FRAME` (24) a
+  frame, nearest the player first, by this system and not by `release_pieces`. At the crossing `rebuild` keeps the pieces of the maps it draws (tag set right,
+  shown, moved by the shift) and does not make them again; the rest go.
+- People: the models of the planned maps' people, `PEOPLE_AHEAD_PER_FRAME` (2) a frame nearest first (`tree_plan`, as the border trees), hidden by
+  `models::update` while `AheadPerson` stands. A crossing now carries every person's model whose map is still drawn (`PersonModel(map tag, number)`): the
+  neighbours' people become the new map's own people (`Character::set_npc`), the old map's people the neighbours', those made ahead the new neighbours';
+  only a person with no model standing is made in the crossing frame.
+- Tests: `walking_to_a_border_and_back_makes_each_maps_pieces_once_and_leaves_none_behind`, `a_crossing_keeps_what_was_made_ahead_for_the_maps_it_brings_into_view`
+  and `walking_across_a_border_and_back_doubles_nothing_and_the_crossing_frame_stays_in_the_budget` (Pallet Town to Route 1 and back by `Game::tick`).
+
+PC proof (not run yet): `tools/run-smoke.ps1` stutter smoke. In `stutter-smoke-result.json`, each crossing has `ahead_pieces_before` and `ahead_people_before`
+(scene roots made hidden in the 20 s before it), `crossing_frame_pieces` / `crossing_frame_people` (the most any frame at the crossing made) and
+`crossing_frame_roots` (the per-source counts of those frames); the check "a border's crossing frames make no more kit pieces than the budget" must pass. In
+`stutter-frames.csv` the new columns `ahead_pieces`, `ahead_people` give the same per frame, and `stutter-spans.csv` has `ahead-scenery:<map>` rows (what one
+map's pieces cost to queue). Read: the slowest frame at a border should fall from 24-171 ms toward the average, `scene_ms_scenery` and `scene_ms_models` of the
+crossing's window toward 0, and `crossing_frame_people` toward 0 on Pallet to Route 1 and Route 1 to Viridian.

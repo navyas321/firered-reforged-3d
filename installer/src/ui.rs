@@ -676,9 +676,6 @@ impl eframe::App for App {
     }
 }
 
-/// Under the game files list (BL-2955): the games Setup does not read.
-pub(crate) const OTHER_GAMES: &str = "Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It is planned as the source of Pokémon beyond the first 151.";
-
 impl App {
     /// The header: the game's icon and name, and the version on the right, white on flame.
     fn header(&mut self, ui: &mut egui::Ui) {
@@ -1109,9 +1106,20 @@ impl App {
                 Ok(None) => {}
             }
         });
-        // The games Setup does not read (BL-2955).
-        ui.add_space(10.0);
-        ui.add(egui::Label::new(RichText::new(OTHER_GAMES).color(DIM)).wrap());
+        // Brilliant Diamond (0.18.0, road item 9): optional, and its importer is switched off in recipes.json, so there is no file
+        // to choose yet. The row names the file it takes, what it will add and what you see without it.
+        if let Some(row) = crate::notes::optional_row("bdsp_pokemon") {
+            ui.add_space(12.0);
+            card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Pokémon Brilliant Diamond").size(18.0).strong());
+                    ui.label(RichText::new("optional, not switched on yet").color(DIM));
+                });
+                for (head, text) in [("Takes", &row.takes), ("Adds", &row.adds), ("Without it", &row.without)] {
+                    ui.add(egui::Label::new(RichText::new(format!("{head}: {text}.")).color(DIM)).wrap());
+                }
+            });
+        }
     }
 
     fn working(&mut self, ui: &mut egui::Ui) {
@@ -1240,15 +1248,11 @@ mod tests {
     use crate::system::version_newer;
 
     #[test]
-    fn setup_and_the_readme_say_the_same_about_the_games_setup_does_not_read() {
-        // BL-2955: once in the README, right after the line about playing without any game files.
+    fn the_readme_says_the_brilliant_diamond_row_once() {
+        // The row's words live in recipes.json (notes tests hold the README to them); the old "is not used yet" sentence is gone.
         let readme = include_str!("../../README.md");
-        assert_eq!(readme.matches(super::OTHER_GAMES).count(), 1);
-        let at = readme.find(super::OTHER_GAMES).unwrap();
-        // The rule is where the sentence stands, not how the line before it ends: that line's words may be improved
-        // (0.10.1's release check failed here when "or music." became "music or sounds.").
-        let before = readme[..at].trim_end().lines().last().unwrap_or_default();
-        assert!(before.starts_with("Without any of them you can still play"), "the line before it: {before}");
+        assert_eq!(readme.matches("Pokémon Brilliant Diamond or Shining Pearl is optional").count(), 0);
+        assert_eq!(readme.matches("**Pokémon Brilliant Diamond**").count(), 1);
     }
 
     #[test]

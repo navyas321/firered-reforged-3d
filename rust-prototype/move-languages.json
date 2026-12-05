@@ -1,0 +1,1028 @@
+{
+ "format": 1,
+ "about": "The eighteen type languages (design MOVES-animation-overhaul.md MO-10 to MO-13). Each type is known from its motion with the colour taken away: its shapes, TWO colours (`own`, the type's colour of move-looks.json, and one `accent` for cores, edges and sparks), its motion rules (`path`, `gravity`, `aim`, `tempo`, `fade_in`, `flicker`), its blend (`dark` for DARK and GHOST: they take light away; every other type adds light, MO-11), its sound (a note for the added moves' pairing only: FireRed's cues decide the 354 moves' sounds, MO-12) and `signature`, the parts every move of the type gets besides the ones its FireRed script draws (`at`: run, hit or after). Accents and motions are the designer's picks for the owner to judge on step O1's sheets.",
+ "types": {
+  "NORMAL": {
+   "shape": "Impact stars, speed lines; the body is the effect",
+   "own": [
+    200,
+    196,
+    176
+   ],
+   "accent": [
+    255,
+    255,
+    255
+   ],
+   "motion": "Straight, fast, short; a squash at the hit",
+   "sound": "Dry thuds and slaps",
+   "blend": "add",
+   "picture": "soft",
+   "gravity": 0.0,
+   "aim": null,
+   "path": "travel",
+   "tempo": 0.85,
+   "fade_in": false,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "hit",
+     "kind": "mesh",
+     "shape": "glow",
+     "r": 0.14,
+     "count": 3,
+     "spread": 0.25,
+     "life": 0.18,
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.8,
+     "why": "impact stars"
+    },
+    {
+     "at": "run",
+     "kind": "mesh",
+     "shape": "streak",
+     "r": 0.05,
+     "count": 2,
+     "life": 0.2,
+     "alpha": [
+      0.8,
+      0
+     ],
+     "white": 0.6,
+     "why": "speed lines"
+    }
+   ]
+  },
+  "FIGHTING": {
+   "shape": "Fist and foot shapes, shock rings, a cross at the hit",
+   "own": [
+    214,
+    72,
+    52
+   ],
+   "accent": [
+    255,
+    255,
+    255
+   ],
+   "motion": "A snap: fast out, a dead stop, the ring bursts",
+   "sound": "Sharp cracks",
+   "blend": "add",
+   "picture": "spark",
+   "gravity": 0.0,
+   "aim": null,
+   "path": "travel",
+   "tempo": 0.7,
+   "fade_in": false,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "hit",
+     "kind": "mesh",
+     "shape": "ring",
+     "r": 0.34,
+     "count": 1,
+     "life": 0.22,
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.7,
+     "grow": [
+      0.2,
+      1.8
+     ],
+     "why": "the shock ring"
+    },
+    {
+     "at": "hit",
+     "kind": "mesh",
+     "shape": "slash",
+     "r": 0.4,
+     "count": 2,
+     "life": 0.16,
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.8,
+     "why": "the cross"
+    }
+   ]
+  },
+  "FLYING": {
+   "shape": "Crescents of air, feathers, spirals",
+   "own": [
+    150,
+    170,
+    240
+   ],
+   "accent": [
+    255,
+    255,
+    255
+   ],
+   "motion": "Curved sweeps that lift things; never straight",
+   "sound": "Rushing air",
+   "blend": "add",
+   "picture": "streak",
+   "gravity": -0.3,
+   "aim": "up",
+   "path": "arc",
+   "tempo": 1.0,
+   "fade_in": false,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "run",
+     "kind": "mesh",
+     "shape": "slash",
+     "r": 0.45,
+     "count": 2,
+     "life": 0.3,
+     "alpha": [
+      0.9,
+      0
+     ],
+     "white": 0.5,
+     "why": "crescents of air"
+    },
+    {
+     "at": "hit",
+     "kind": "emitter",
+     "picture": "streak",
+     "count": 8,
+     "size": [
+      0.1,
+      0.05
+     ],
+     "speed": 0.9,
+     "spread": 180,
+     "gravity": 0.7,
+     "life": 0.5,
+     "why": "feathers"
+    }
+   ]
+  },
+  "POISON": {
+   "shape": "Bubbles that swell and pop, drops, a low haze",
+   "own": [
+    176,
+    78,
+    200
+   ],
+   "accent": [
+    122,
+    194,
+    74
+   ],
+   "motion": "Slow; it sinks, drips down the target and pools",
+   "sound": "Bubbling, a hiss",
+   "blend": "add",
+   "picture": "drop",
+   "gravity": 1.0,
+   "aim": "down",
+   "path": "arc",
+   "tempo": 1.3,
+   "fade_in": false,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "after",
+     "kind": "emitter",
+     "picture": "drop",
+     "count": 10,
+     "size": [
+      0.07,
+      0.04
+     ],
+     "speed": 0.2,
+     "spread": 30,
+     "gravity": 1.6,
+     "life": 0.6,
+     "aim": "down",
+     "why": "drips down the target"
+    },
+    {
+     "at": "after",
+     "kind": "mesh",
+     "shape": "ring",
+     "r": 0.3,
+     "count": 1,
+     "life": 0.3,
+     "alpha": [
+      0.7,
+      0
+     ],
+     "white": 0.0,
+     "plane": "ground",
+     "grow": [
+      0.4,
+      1.3
+     ],
+     "why": "a pool"
+    }
+   ]
+  },
+  "GROUND": {
+   "shape": "Chunks, columns of dust, cracks",
+   "own": [
+    226,
+    190,
+    96
+   ],
+   "accent": [
+    90,
+    64,
+    32
+   ],
+   "motion": "From below: it rises, then falls back",
+   "sound": "A low rumble",
+   "blend": "add",
+   "picture": "puff",
+   "gravity": 1.4,
+   "aim": "up",
+   "path": "rise",
+   "tempo": 1.1,
+   "fade_in": false,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "hit",
+     "kind": "emitter",
+     "picture": "puff",
+     "count": 14,
+     "size": [
+      0.12,
+      0.3
+     ],
+     "speed": 0.9,
+     "spread": 40,
+     "gravity": 1.2,
+     "life": 0.55,
+     "aim": "up",
+     "blend": "alpha",
+     "why": "a column of dust"
+    },
+    {
+     "at": "hit",
+     "kind": "mesh",
+     "shape": "slash",
+     "r": 0.5,
+     "count": 2,
+     "life": 0.3,
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.0,
+     "plane": "ground",
+     "why": "cracks"
+    }
+   ]
+  },
+  "ROCK": {
+   "shape": "Boulders and shards with flat faces",
+   "own": [
+    190,
+    168,
+    100
+   ],
+   "accent": [
+    138,
+    138,
+    128
+   ],
+   "motion": "Heavy arcs; it falls, bounces once, rolls",
+   "sound": "Knocks and crashes",
+   "blend": "add",
+   "picture": "shard",
+   "gravity": 1.6,
+   "aim": "down",
+   "path": "arc",
+   "tempo": 1.0,
+   "fade_in": false,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "hit",
+     "kind": "emitter",
+     "picture": "shard",
+     "count": 10,
+     "size": [
+      0.14,
+      0.1
+     ],
+     "speed": 1.1,
+     "spread": 70,
+     "gravity": 2.4,
+     "life": 0.5,
+     "aim": "up",
+     "why": "it bounces once"
+    },
+    {
+     "at": "after",
+     "kind": "emitter",
+     "picture": "shard",
+     "count": 6,
+     "size": [
+      0.1,
+      0.06
+     ],
+     "speed": 0.6,
+     "spread": 120,
+     "gravity": 1.4,
+     "life": 0.4,
+     "why": "it rolls"
+    }
+   ]
+  },
+  "BUG": {
+   "shape": "Swarms of motes, needles, threads of silk",
+   "own": [
+    170,
+    206,
+    48
+   ],
+   "accent": [
+    224,
+    160,
+    32
+   ],
+   "motion": "A zigzag swarm; many small quick hits",
+   "sound": "Buzz, a twang",
+   "blend": "add",
+   "picture": "soft",
+   "gravity": 0.0,
+   "aim": "out",
+   "path": "homing",
+   "tempo": 0.9,
+   "fade_in": false,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "run",
+     "kind": "emitter",
+     "picture": "soft",
+     "count": 24,
+     "size": [
+      0.05,
+      0.03
+     ],
+     "speed": 1.1,
+     "spread": 70,
+     "gravity": 0.0,
+     "life": 0.25,
+     "why": "a swarm of motes"
+    },
+    {
+     "at": "hit",
+     "kind": "emitter",
+     "picture": "streak",
+     "count": 8,
+     "size": [
+      0.05,
+      0.02
+     ],
+     "speed": 1.4,
+     "spread": 160,
+     "gravity": 0.0,
+     "life": 0.2,
+     "why": "needles"
+    }
+   ]
+  },
+  "GHOST": {
+   "shape": "Wisps with tails, hollow rings, a shadow under the target",
+   "own": [
+    130,
+    100,
+    190
+   ],
+   "accent": [
+    16,
+    16,
+    24
+   ],
+   "motion": "It fades in from nothing, drifts, passes through, lingers",
+   "sound": "Hollow tones",
+   "blend": "dark",
+   "picture": "puff",
+   "gravity": -0.1,
+   "aim": "up",
+   "path": "travel",
+   "tempo": 1.3,
+   "fade_in": true,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "run",
+     "kind": "emitter",
+     "picture": "puff",
+     "count": 10,
+     "size": [
+      0.1,
+      0.2
+     ],
+     "speed": 0.3,
+     "spread": 60,
+     "gravity": -0.1,
+     "life": 0.7,
+     "trail": true,
+     "blend": "alpha",
+     "why": "wisps with tails"
+    },
+    {
+     "at": "after",
+     "kind": "mesh",
+     "shape": "ring",
+     "r": 0.4,
+     "count": 1,
+     "life": 0.5,
+     "alpha": [
+      0.8,
+      0
+     ],
+     "white": 0.0,
+     "plane": "ground",
+     "grow": [
+      1.0,
+      1.2
+     ],
+     "why": "a shadow under the target"
+    }
+   ]
+  },
+  "STEEL": {
+   "shape": "Hard plates, straight edges, one-frame glints",
+   "own": [
+    184,
+    190,
+    214
+   ],
+   "accent": [
+    255,
+    255,
+    255
+   ],
+   "motion": "Rigid and straight; no trail; sparks only where it touches",
+   "sound": "Ringing metal",
+   "blend": "add",
+   "picture": "shard",
+   "gravity": 0.0,
+   "aim": "path",
+   "path": "travel",
+   "tempo": 0.8,
+   "fade_in": false,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "hit",
+     "kind": "emitter",
+     "picture": "spark",
+     "count": 8,
+     "size": [
+      0.07,
+      0.02
+     ],
+     "speed": 1.6,
+     "spread": 120,
+     "gravity": 0.4,
+     "life": 0.18,
+     "white": 1.0,
+     "why": "sparks only where it touches"
+    },
+    {
+     "at": "hit",
+     "kind": "mesh",
+     "shape": "glow",
+     "r": 0.12,
+     "count": 1,
+     "life": 0.05,
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 1.0,
+     "why": "a one-frame glint"
+    }
+   ]
+  },
+  "FIRE": {
+   "shape": "Tongues of flame, embers, smoke after",
+   "own": [
+    255,
+    126,
+    40
+   ],
+   "accent": [
+    255,
+    224,
+    96
+   ],
+   "motion": "It rises and flickers, spreads at the hit, leaves smoke",
+   "sound": "A roar and crackle",
+   "blend": "add",
+   "picture": "puff",
+   "gravity": -0.7,
+   "aim": "up",
+   "path": "travel",
+   "tempo": 1.0,
+   "fade_in": false,
+   "flicker": true,
+   "signature": [
+    {
+     "at": "hit",
+     "kind": "emitter",
+     "picture": "spark",
+     "count": 12,
+     "size": [
+      0.07,
+      0.02
+     ],
+     "speed": 1.0,
+     "spread": 170,
+     "gravity": -0.4,
+     "life": 0.4,
+     "why": "embers"
+    },
+    {
+     "at": "after",
+     "kind": "emitter",
+     "picture": "puff",
+     "count": 8,
+     "size": [
+      0.12,
+      0.32
+     ],
+     "speed": 0.3,
+     "spread": 40,
+     "gravity": -0.6,
+     "life": 0.7,
+     "aim": "up",
+     "blend": "alpha",
+     "why": "smoke after"
+    }
+   ]
+  },
+  "WATER": {
+   "shape": "Drops, jets, sheets and rings of spray",
+   "own": [
+    64,
+    140,
+    255
+   ],
+   "accent": [
+    255,
+    255,
+    255
+   ],
+   "motion": "Arcs under gravity; it splashes and runs off",
+   "sound": "Splash and rush",
+   "blend": "add",
+   "picture": "drop",
+   "gravity": 1.5,
+   "aim": "out",
+   "path": "arc",
+   "tempo": 1.0,
+   "fade_in": false,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "hit",
+     "kind": "emitter",
+     "picture": "drop",
+     "count": 16,
+     "size": [
+      0.08,
+      0.03
+     ],
+     "speed": 1.4,
+     "spread": 150,
+     "gravity": 2.0,
+     "life": 0.45,
+     "why": "spray"
+    },
+    {
+     "at": "after",
+     "kind": "mesh",
+     "shape": "ring",
+     "r": 0.35,
+     "count": 1,
+     "life": 0.4,
+     "alpha": [
+      0.8,
+      0
+     ],
+     "white": 0.6,
+     "plane": "ground",
+     "grow": [
+      0.3,
+      1.6
+     ],
+     "why": "it runs off"
+    }
+   ]
+  },
+  "GRASS": {
+   "shape": "Leaves, petals, vines, seeds, motes of light",
+   "own": [
+    96,
+    214,
+    84
+   ],
+   "accent": [
+    232,
+    224,
+    96
+   ],
+   "motion": "It spins and flutters; vines whip; things grow",
+   "sound": "Rustle, a whip crack",
+   "blend": "add",
+   "picture": "leaf",
+   "gravity": 0.4,
+   "aim": "out",
+   "path": "travel",
+   "tempo": 1.1,
+   "fade_in": false,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "run",
+     "kind": "emitter",
+     "picture": "leaf",
+     "count": 12,
+     "size": [
+      0.1,
+      0.08
+     ],
+     "speed": 0.8,
+     "spread": 100,
+     "gravity": 0.4,
+     "life": 0.6,
+     "why": "leaves that spin"
+    },
+    {
+     "at": "after",
+     "kind": "emitter",
+     "picture": "soft",
+     "count": 8,
+     "size": [
+      0.05,
+      0.03
+     ],
+     "speed": 0.2,
+     "spread": 180,
+     "gravity": -0.3,
+     "life": 0.7,
+     "why": "motes of light"
+    }
+   ]
+  },
+  "ELECTRIC": {
+   "shape": "Jagged bolts, arcs between two points",
+   "own": [
+    255,
+    220,
+    40
+   ],
+   "accent": [
+    255,
+    255,
+    255
+   ],
+   "motion": "Instant: it is there whole, flickers twice, then crawls",
+   "sound": "Zap and crackle",
+   "blend": "add",
+   "picture": "spark",
+   "gravity": 0.0,
+   "aim": "path",
+   "path": "travel",
+   "tempo": 0.45,
+   "fade_in": false,
+   "flicker": true,
+   "signature": [
+    {
+     "at": "run",
+     "kind": "mesh",
+     "shape": "streak",
+     "r": 0.05,
+     "count": 3,
+     "spread": 0.12,
+     "life": 0.25,
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.9,
+     "pulse": true,
+     "why": "jagged bolts"
+    },
+    {
+     "at": "after",
+     "kind": "emitter",
+     "picture": "spark",
+     "count": 10,
+     "size": [
+      0.05,
+      0.02
+     ],
+     "speed": 0.5,
+     "spread": 170,
+     "gravity": 0.5,
+     "life": 0.5,
+     "why": "sparks crawl on the ground"
+    }
+   ]
+  },
+  "PSYCHIC": {
+   "shape": "Rings, lenses that bend what is behind them",
+   "own": [
+    255,
+    100,
+    170
+   ],
+   "accent": [
+    144,
+    96,
+    224
+   ],
+   "motion": "Nothing travels; it appears on the target, pulses and turns",
+   "sound": "Humming tones",
+   "blend": "add",
+   "picture": "ring",
+   "gravity": 0.0,
+   "aim": "out",
+   "path": "at_target",
+   "tempo": 1.0,
+   "fade_in": false,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "hit",
+     "kind": "mesh",
+     "shape": "ring",
+     "r": 0.3,
+     "count": 3,
+     "lag": 0.08,
+     "life": 0.4,
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.3,
+     "pulse": true,
+     "grow": [
+      0.4,
+      1.5
+     ],
+     "why": "rings that pulse"
+    },
+    {
+     "at": "hit",
+     "kind": "mesh",
+     "shape": "glow",
+     "r": 0.4,
+     "count": 1,
+     "life": 0.4,
+     "alpha": [
+      0.6,
+      0
+     ],
+     "white": 0.2,
+     "pulse": true,
+     "why": "a lens"
+    }
+   ]
+  },
+  "ICE": {
+   "shape": "Crystals, shards, snow, frost that creeps",
+   "own": [
+    140,
+    230,
+    245
+   ],
+   "accent": [
+    255,
+    255,
+    255
+   ],
+   "motion": "It drifts, then snaps: it freezes hard at the hit and shatters",
+   "sound": "Tinkle, a crack",
+   "blend": "add",
+   "picture": "shard",
+   "gravity": 0.5,
+   "aim": "down",
+   "path": "travel",
+   "tempo": 1.2,
+   "fade_in": false,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "hit",
+     "kind": "emitter",
+     "picture": "shard",
+     "count": 16,
+     "size": [
+      0.1,
+      0.04
+     ],
+     "speed": 1.3,
+     "spread": 170,
+     "gravity": 1.2,
+     "life": 0.5,
+     "white": 0.6,
+     "why": "it shatters"
+    },
+    {
+     "at": "after",
+     "kind": "mesh",
+     "shape": "ring",
+     "r": 0.4,
+     "count": 1,
+     "life": 0.5,
+     "alpha": [
+      0.7,
+      0
+     ],
+     "white": 0.7,
+     "plane": "ground",
+     "grow": [
+      0.5,
+      1.4
+     ],
+     "why": "frost creeps"
+    }
+   ]
+  },
+  "DRAGON": {
+   "shape": "Flame with a hard core, claw arcs",
+   "own": [
+    110,
+    80,
+    240
+   ],
+   "accent": [
+    224,
+    176,
+    48
+   ],
+   "motion": "It surges in waves; heavy, with a long tail",
+   "sound": "A deep roar",
+   "blend": "add",
+   "picture": "puff",
+   "gravity": 0.0,
+   "aim": "path",
+   "path": "travel",
+   "tempo": 1.15,
+   "fade_in": false,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "run",
+     "kind": "mesh",
+     "shape": "streak",
+     "r": 0.1,
+     "count": 2,
+     "lag": 0.12,
+     "life": 0.5,
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.5,
+     "tail": 0.9,
+     "why": "a long tail in waves"
+    },
+    {
+     "at": "hit",
+     "kind": "mesh",
+     "shape": "slash",
+     "r": 0.5,
+     "count": 3,
+     "life": 0.22,
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.5,
+     "why": "claw arcs"
+    }
+   ]
+  },
+  "DARK": {
+   "shape": "Smears, cuts that open out of shadow",
+   "own": [
+    112,
+    92,
+    84
+   ],
+   "accent": [
+    176,
+    32,
+    32
+   ],
+   "motion": "Sudden, from behind or below; the light dims near it",
+   "sound": "A muffled hit",
+   "blend": "dark",
+   "picture": "puff",
+   "gravity": 0.2,
+   "aim": "up",
+   "path": "travel",
+   "tempo": 0.75,
+   "fade_in": true,
+   "flicker": false,
+   "signature": [
+    {
+     "at": "hit",
+     "kind": "mesh",
+     "shape": "slash",
+     "r": 0.5,
+     "count": 2,
+     "life": 0.25,
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.0,
+     "why": "a cut out of shadow"
+    },
+    {
+     "at": "hit",
+     "kind": "emitter",
+     "picture": "puff",
+     "count": 8,
+     "size": [
+      0.1,
+      0.25
+     ],
+     "speed": 0.5,
+     "spread": 100,
+     "gravity": 0.2,
+     "life": 0.5,
+     "blend": "alpha",
+     "why": "a smear"
+    }
+   ]
+  },
+  "FAIRY": {
+   "shape": "Sparkles, soft discs, ribbons",
+   "own": [
+    250,
+    160,
+    220
+   ],
+   "accent": [
+    255,
+    255,
+    255
+   ],
+   "motion": "It floats and twinkles; soft pulses, gentle arcs",
+   "sound": "Bells, a shimmer",
+   "blend": "add",
+   "picture": "spark",
+   "gravity": -0.2,
+   "aim": "up",
+   "path": "arc",
+   "tempo": 1.2,
+   "fade_in": false,
+   "flicker": true,
+   "signature": [
+    {
+     "at": "run",
+     "kind": "emitter",
+     "picture": "spark",
+     "count": 14,
+     "size": [
+      0.07,
+      0.03
+     ],
+     "speed": 0.4,
+     "spread": 100,
+     "gravity": -0.2,
+     "life": 0.7,
+     "trail": true,
+     "why": "a ribbon of sparkles"
+    },
+    {
+     "at": "hit",
+     "kind": "mesh",
+     "shape": "glow",
+     "r": 0.3,
+     "count": 1,
+     "life": 0.5,
+     "alpha": [
+      0.8,
+      0
+     ],
+     "white": 0.5,
+     "pulse": true,
+     "why": "a soft disc"
+    }
+   ]
+  }
+ }
+}
