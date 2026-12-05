@@ -242,6 +242,10 @@ pub(super) struct BattleFlowSmoke {
     oak_wait: u32,
     /// The same for the first other waiting line of a run (a picture of the box with the button's cue, BL-3226).
     line_wait: u32,
+    /// The trainer's end (0.17.0, #408's rest): frames the camera stood on the beaten trainer, the prize counted, and the prize page waited.
+    beaten_t: u32,
+    prize_t: u32,
+    prize_wait: u32,
     /// BL-3234: the frames the team's level-up line has been up waiting (its picture is taken at 30).
     team_wait: u32,
     /// The after-catch screens (after_catch.rs): frames the open one has stood, and which one it is.
@@ -565,6 +569,28 @@ pub(super) fn drive(
             }
         }
     }
+    // The trainer's win, pictured by its own beats: the camera on the beaten trainer, the prize counting up, the page that waits for a press.
+    if case == Case::Trainer {
+        if director.player.view == Some(battle_director::View::Beaten) {
+            sm.beaten_t += 1;
+            if sm.beaten_t == 20 {
+                shot(&mut c, sm, "trainer-beaten".into());
+            }
+        }
+        if director.player.standing_at().starts_with("Some(Prize") && !director.waiting_for_button() {
+            sm.prize_t += 1;
+            if sm.prize_t == 12 {
+                shot(&mut c, sm, "trainer-prize-counting".into());
+            }
+        }
+    }
+    let prize_waits = director.waiting_for_button() && director.player.standing_at().starts_with("Some(Prize");
+    if prize_waits {
+        sm.prize_wait += 1;
+        if sm.prize_wait == 20 {
+            shot(&mut c, sm, "trainer-prize-waits".into());
+        }
+    }
     if director.waiting_for_button() {
         let oak = director.player.shown.last().is_some_and(|l| l.starts_with("OAK:"));
         let pictured = sm.shots.iter().any(|n| n.starts_with("oak-wait"));
@@ -590,7 +616,7 @@ pub(super) fn drive(
                 shot(&mut c, sm, format!("line-wait-{tag}"));
             }
         }
-        let held_up = (oak && !pictured && sm.oak_wait <= 45) || (!oak && !line_pictured && sm.line_wait <= 45) || (team_level && sm.team_wait <= 45);
+        let held_up = (oak && !pictured && sm.oak_wait <= 45) || (!oak && !line_pictured && sm.line_wait <= 45) || (team_level && sm.team_wait <= 45) || (prize_waits && sm.prize_wait <= 45);
         if !held_up && sm.frames % 8 == 0 {
             keys.press(KeyCode::Space);
             sm.wait_presses += 1;

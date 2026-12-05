@@ -40,6 +40,15 @@ pub(super) struct Shown {
     /// FOUND HERE: the place, then each kind met there: name, levels, caught. `None`: no wild Pokémon here.
     pub place: String,
     pub here: Option<Vec<(String, String, bool)>>,
+    /// RM-8: where the player's roamer is now, when the kind highlighted is the roamer and it has been seen: FireRed's area page marks the
+    /// map section of its current place (wild_pokemon_area.c, GetRoamerLocationMapSectionId). The line, "AREA  ROUTE 5".
+    pub area: Option<String>,
+}
+
+/// RM-8: the area line for the roamer's map, by the map's name ("Route 21 North" is FireRed's map section ROUTE 21).
+pub(super) fn area_line(map_name: &str) -> String {
+    let name = map_name.to_uppercase();
+    format!("AREA  {}", name.trim_end_matches(" NORTH").trim_end_matches(" SOUTH"))
 }
 
 /// The tabs, in order.
@@ -261,6 +270,7 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
         forms: known.len(),
         place: place.to_string(),
         here: found_here(data, st, map, land),
+        area: None,
     }
 }
 
@@ -287,10 +297,18 @@ pub(super) fn draw(
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let map = s.game.map.clone();
     let place = super::start_menu::place(&s);
-    let land = field.encounter_data.encounters.get(&map).and_then(|m| m.land.as_ref());
-    let shown = shown(dex, &session, pad.shows_pad(), &pad, (&place, &map, land));
+    let land = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, &map)).and_then(|m| m.land.as_ref());
+    let mut shown = shown(dex, &session, pad.shows_pad(), &pad, (&place, &map, land));
     // The highlighted kind, when caught: its live model (BL-3025 point 5) once it is framed.
     let highlighted = dex_list(&session.data, session.state.national_pokedex_enabled()).iter().find(|(n, _)| *n == shown.cursor_number).map(|(_, id)| *id);
+    // RM-8: the roamer's area, for the kind that roams and has been seen.
+    shown.area = highlighted
+        .filter(|id| session.state.pokedex.seen(*id) || session.state.pokedex.caught(*id))
+        .and_then(|id| {
+            let name = session.data.species_id_name(id);
+            session.state.roamers.area_of(&name).or_else(|| session.state.lati.area_of(&name))
+        })
+        .map(|at| area_line(&s.world.maps.iter().find(|m| m.id == at).map_or_else(|| at.to_string(), |m| m.name.clone())));
     dex.model_key = highlighted.filter(|id| session.state.pokedex.caught(*id)).map(|id| form_model_key(&session.data, id, shown.form));
     let model = dex.model_key.as_deref().and_then(|k| live.picture(k));
     let state = format!("{shown:?} {} {}", portraits.done, model.is_some());
@@ -380,6 +398,9 @@ pub(super) fn draw(
                         if let Some(entry) = shown.panel.get(4).filter(|e| !e.is_empty()) {
                             p.spawn(kit.text(t::BODY, entry.clone(), t::INK));
                         }
+                        if let Some(area) = &shown.area {
+                            p.spawn(kit.text(t::BODY, area.clone(), t::INK));
+                        }
                     },
                 );
             });
@@ -429,6 +450,14 @@ mod tests {
         // Bulbasaur: 0.7 m and 6.9 kg are 2'04" and 15.2 lbs. in FireRed (USA).
         let (h, w) = height_weight(&data, data.ids["SPECIES_BULBASAUR"]);
         assert_eq!((h.as_str(), w.as_str()), ("2'04\"", "15.2 lbs."));
+    }
+
+    /// RM-8: the roamer's area line is the map section's name, the same for a route's two halves.
+    #[test]
+    fn the_roamers_area_is_the_map_sections_name() {
+        assert_eq!(area_line("Route 5"), "AREA  ROUTE 5");
+        assert_eq!(area_line("Route 21 North"), "AREA  ROUTE 21");
+        assert_eq!(area_line("Route 21 South"), "AREA  ROUTE 21");
     }
 
     #[test]

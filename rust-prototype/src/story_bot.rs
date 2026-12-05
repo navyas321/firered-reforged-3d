@@ -235,7 +235,7 @@ pub(super) fn run(
         }
         "log" => {
             let party: Vec<String> = session.state.party.iter().map(|m| format!("species{} Lv{} {}hp", m.species, m.level, m.hp)).collect();
-            bot.note(format!("state map {} cell {:?} party {party:?} money {}", s.game.map, s.game.position, session.state.money));
+            bot.note(format!("state map {} cell {:?} party {party:?} money {} safari balls {} steps {}", s.game.map, s.game.position, session.state.money, session.state.safari_balls, session.state.safari_steps));
             done(&mut bot);
         }
         // 0.17.0: what the bag holds of Mega Evolution (the KEY STONE and the stones by name), for the proofs that start at a person.

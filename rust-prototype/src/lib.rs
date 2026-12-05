@@ -5,7 +5,9 @@ pub mod actors;
 pub mod escape;
 pub mod photo;
 pub mod town_map;
+pub mod legend;
 pub mod lift;
+pub mod seagallop;
 pub mod spin_marks;
 pub mod fishing;
 pub mod added_items;
@@ -30,6 +32,7 @@ pub mod field_move;
 pub mod flash;
 pub mod strength;
 pub mod surf;
+pub mod waterfall;
 pub mod forms;
 pub mod free;
 pub mod gait;
@@ -51,11 +54,13 @@ pub mod move_looks;
 pub mod move_sounds;
 pub mod move_tasks;
 pub mod roam;
+pub mod roamer;
 pub mod shops;
 pub mod slot_art;
 pub mod slots;
 pub mod talk;
 pub mod tm_case;
+pub mod vs_seeker;
 pub mod riding;
 pub mod route;
 pub mod show;
@@ -71,6 +76,7 @@ pub mod rooms;
 pub mod reach;
 pub mod diploma;
 pub mod card_stars;
+pub mod safari;
 #[cfg(test)]
 mod water_rule;
 pub mod starter;
@@ -171,6 +177,15 @@ pub fn money(amount: u32) -> String {
 
 /// A counter tile (metatile_behaviors.h MB_COUNTER): the person behind it is talked to across it.
 pub const MB_COUNTER: u16 = 0x80;
+/// MB_CYCLING_ROAD_PULL_DOWN and MB_CYCLING_ROAD_PULL_DOWN_GRASS (metatile_behaviors.h 128-129): the Cycling Road's slope.
+pub const MB_CYCLING_ROAD_PULL_DOWN: u16 = 0xD0;
+pub const MB_CYCLING_ROAD_PULL_DOWN_GRASS: u16 = 0xD1;
+/// MOVE_SPEED_FASTER (event_object_movement.c 162, "going down cycling road on bicycle"): four ticks a tile.
+pub const SLOPE_TICKS: u8 = 4;
+/// MetatileBehavior_IsCyclingRoadPullDownTile.
+pub fn is_pull_down(behavior: u16) -> bool {
+    behavior == MB_CYCLING_ROAD_PULL_DOWN || behavior == MB_CYCLING_ROAD_PULL_DOWN_GRASS
+}
 /// A PC (metatile_behaviors.h MB_PC): A in front of it boots it up (BL-3011).
 pub const MB_PC: u16 = 0x83;
 /// A signpost (metatile_behaviors.h MB_SIGNPOST): a blocked cell that shows a sign (BL-3264, `world_fill::bare_signposts`).
@@ -971,6 +986,8 @@ pub struct Game {
     spin: Option<Cell>,
     /// A spin step began since the field last asked: it plays the spin's sound (PlaySpinSound).
     pub spun: bool,
+    /// WATERFALL is carrying him up (waterfall.rs, Task_UseWaterfall): he walks north, a tile at a time, while he stands on a waterfall.
+    pub climbing: bool,
     turn_ticks: u8,
     continuous: bool,
     pending_potion: bool,
@@ -1006,6 +1023,7 @@ impl Game {
             fell: false,
             spin: None,
             spun: false,
+            climbing: false,
             map: id.into(),
             position,
             facing: SOUTH,
@@ -1099,6 +1117,10 @@ impl Game {
             return;
         }
         if self.dialogue.is_some() {
+            return;
+        }
+        // The Cycling Road's slope pulls him down it (BikeInputHandler_Normal comes with the keypad, after A and before the walk).
+        if self.slope_step(world, &input) {
             return;
         }
         let Some(d) = input.direction else {
@@ -1270,6 +1292,10 @@ impl Game {
     /// (PLAYER_AVATAR_FLAG_FORCED and lastSpinTile are kept, TryUpdatePlayerSpinDirection takes it up again). Returns whether a
     /// step began.
     pub fn spin_step(&mut self, world: &World) -> bool {
+        // WATERFALL carries him on (waterfall_3/4: while his tile is a waterfall he walks north again, whatever stands in the way).
+        if self.climbing {
+            return self.climb_step(world);
+        }
         // A surfer on a water current is carried the same way (ForcedMovement_PushedBy*Current: PlayerRideWaterCurrent, MOVE_SPEED_FAST_2).
         let (d, frames, spinning) = match self.spin {
             Some(d) => (d, 8, true),
@@ -1294,6 +1320,57 @@ impl Game {
         self.continuous = true;
         self.spun = spinning;
         self.motion = Some(Motion { from: self.position, to, target_map: target, ticks: 0, duration: frames, jump: false });
+        true
+    }
+    /// The Cycling Road's slope (bike.c BikeInputHandler_Normal, _Slope, BikeTransition_Downhill and _Uphill): on a pull-down tile
+    /// (MB_CYCLING_ROAD_PULL_DOWN, and its grass) a rider is taken south with no key held, or with DOWN, at MOVE_SPEED_FASTER
+    /// (`SLOPE_TICKS` a tile; a ledge ahead is jumped, anything else in the way stops him). Any other direction, or any direction with B
+    /// held, is the way back up: a plain walk (PlayerWalkNormal, sixteen ticks a tile) where nothing is in the way. B held with no
+    /// direction leaves him where he is (the ordinary rules). Returns whether a step began or the keys were spent on the slope.
+    pub fn slope_step(&mut self, world: &World, input: &Input) -> bool {
+        // Only the bicycle is pulled (bike.c): a rider on a Pokemon (Let's Go's ride) is not on a bike and is not taken down the slope.
+        if !self.mount.is_some_and(|m| m.species == riding::Mount::BICYCLE) || self.motion.is_some() || self.script_locked || self.dialogue.is_some() {
+            return false;
+        }
+        if !is_pull_down(world.map(&self.map).behavior(self.position)) {
+            return false;
+        }
+        // (The bike takes no diagonal: FireRed's keypad gives it one of four.)
+        let (d, downhill) = match (input.direction, input.run) {
+            (None, false) | (Some(SOUTH), false) => (SOUTH, true),
+            (Some(d), _) if [NORTH, SOUTH, EAST, WEST].contains(&d) => (d, false),
+            _ => return false,
+        };
+        self.facing = d;
+        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        let ledge = downhill && self.last_collision == Collision::Ledge;
+        if self.last_collision != Collision::None && !ledge {
+            // Blocked (or, going up, a ledge): the step does not happen. With a key held it is his keys that were spent; on the way
+            // down with none held, the ordinary rules go on (he faces south and stays).
+            self.continuous = false;
+            return input.direction.is_some();
+        }
+        let distance = if ledge { 2 } else { 1 };
+        let Some((target, to)) = world.destination(&self.map, self.position.offset(Cell(d.0 * distance, d.1 * distance))) else {
+            return false;
+        };
+        if distance == 2 && !world.map(&target).walkable(to) {
+            return false;
+        }
+        // GetBikeCollisionAt: a tile that forbids biking is impassable for the bike.
+        if riding::bike_tile(world.map(&target).behavior(to)) == riding::BikeTile::Forbidden {
+            self.continuous = false;
+            return input.direction.is_some();
+        }
+        self.motion = Some(Motion {
+            from: self.position,
+            to,
+            target_map: target,
+            ticks: 0,
+            duration: if ledge { 32 } else if downhill { SLOPE_TICKS } else { 16 },
+            jump: ledge,
+        });
+        self.continuous = true;
         true
     }
     /// UpdateEscapeWarp (overworld.c 639-649, called at every map warp, field_control_avatar.c 980): from an outdoor map into
@@ -1552,10 +1629,14 @@ mod tests {
 "));
         eprintln!("audit: {ways} ways through, {} one-way: {one_way:?}", one_way.len());
         assert!(ways > 400, "{ways} ways through");
-        // The only ways through with no way back in the data are into the two elevators (Celadon's store,
-        // the Rocket Hideout): FireRed picks their way out by floor while the game runs. Any other is a
-        // way back gone missing.
-        let lost: Vec<&String> = one_way.iter().filter(|w| !w.contains("_elevator ")).collect();
+        // The only ways through with no way back in the data are into the elevators (Celadon's store, the Rocket Hideout, Silph Co.,
+        // the Trainer Tower): FireRed picks their way out by floor while the game runs; the Lost Cave's rooms, a maze whose warps lead
+        // on to rooms that do not lead back; and the holes of the Dotted Hole's B2F to B4F, which land on its 1F's ladder. Any other
+        // is a way back gone missing.
+        let lost: Vec<&String> = one_way
+            .iter()
+            .filter(|w| !w.contains("_elevator ") && !w.starts_with("lost_cave_") && !(w.starts_with("dotted_hole_b") && w.contains("-> dotted_hole_1f ")))
+            .collect();
         assert!(lost.is_empty(), "no way back:
 {lost:?}");
     }
@@ -2093,21 +2174,36 @@ mod tests {
         assert!(w.map("silph_co_1f").warps.iter().any(|x| x.map == "silph_co_2f"));
     }
     /// FireRed's `setmaplayoutindex`: the Seafoam Islands' B3F and B4F keep the layout their currents stopped leave beside the first,
-    /// the same size, with fewer current tiles (behaviours 0x50 to 0x53); no other new map has a second layout.
+    /// the same size, with fewer current tiles (behaviours 0x50 to 0x53). The Trainer Tower's eight floors keep the two layouts
+    /// trainer_tower.c's sFloorLayouts gives each of them besides the first (SetCurrentMapLayout: doubles and knockout, the same size and
+    /// tilesets); no other map has a second layout (Seven Island's house of the e-Reader trainer is left out: no e-Reader).
     #[test]
-    fn the_seafoam_floors_keep_their_stopped_current_layout() {
+    fn the_seafoam_floors_and_the_trainer_tower_keep_their_second_layouts() {
         let w = world();
         let currents = |behaviors: &[u16]| behaviors.iter().filter(|&&b| (0x50..=0x53).contains(&b)).count();
+        let mut tower = 0;
         for m in &w.maps {
             let switches = ["seafoam_islands_b3f", "seafoam_islands_b4f"].contains(&m.id.as_str());
-            assert_eq!(m.alt_layouts.len(), usize::from(switches), "{}", m.id);
+            let floor = (1..=8).any(|n| m.id == format!("trainer_tower_{n}f"));
+            let names: Vec<&str> = m.alt_layouts.iter().map(|a| a.name.as_str()).collect();
+            let expected: &[&str] = if switches {
+                &["current_stopped"]
+            } else if floor {
+                &["doubles", "knockout"]
+            } else {
+                &[]
+            };
+            assert_eq!(names, expected, "{}", m.id);
+            tower += usize::from(floor) * (1 + m.alt_layouts.len());
             for alt in &m.alt_layouts {
-                assert_eq!(alt.name, "current_stopped");
                 assert_eq!((alt.tiles.len(), alt.cells.len(), alt.behaviors.len(), alt.encounter_types.len()), (m.tiles.len(), m.cells.len(), m.behaviors.len(), m.encounter_types.len()), "{}", m.id);
                 assert_ne!(alt.cells, m.cells, "{}", m.id);
-                assert!(currents(&alt.behaviors) < currents(&m.behaviors), "{}: the stopped layout has fewer currents", m.id);
+                if switches {
+                    assert!(currents(&alt.behaviors) < currents(&m.behaviors), "{}: the stopped layout has fewer currents", m.id);
+                }
             }
         }
+        assert_eq!(tower, 24, "the Tower's 8 floors with 3 layouts each");
     }
     /// Saffron City and Cinnabar Island are places a whiteout wakes in and FLY lands on (heal_locations.json: the Center's 7,4 and the
     /// city's own 24,39 and 14,12).
@@ -2189,6 +2285,369 @@ mod tests {
         let r = w.respawns.iter().find(|r| r.map.as_deref() == Some("indigo_center")).expect("no heal location in indigo_center");
         assert_eq!((r.x, r.y, r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), (13, 12, Some("indigo_plateau"), Cell(11, 7)));
         assert!(w.map("indigo_center").walkable(Cell(13, 12)));
+    }
+    /// 0.19.0 (the first Sevii visit): the maps tools/import_world.py names for One, Two and Three Island with their buildings and
+    /// harbours, Kindle Road, Treasure Beach, Cape Brink, Bond Bridge, the Berry Forest, Three Isle Port and every floor of Mt. Ember.
+    /// The Centers' 2F is left out, as in every Center; Three Isle Port's Dunsparce Tunnel is the Rockets' story, a later visit.
+    const SEVII_1_3_MAPS: [&str; 40] = [
+        "one_island",
+        "one_island_harbor",
+        "one_island_house1",
+        "one_island_house2",
+        "kindle_road",
+        "kindle_road_ember_spa",
+        "one_island_center",
+        "treasure_beach",
+        "two_island",
+        "two_island_harbor",
+        "two_island_house",
+        "two_island_game_corner",
+        "two_island_center",
+        "cape_brink",
+        "cape_brink_house",
+        "three_island",
+        "three_island_harbor",
+        "three_island_house1",
+        "three_island_house2",
+        "three_island_house3",
+        "three_island_house4",
+        "three_island_house5",
+        "three_island_mart",
+        "three_island_center",
+        "berry_forest",
+        "bond_bridge",
+        "three_isle_port",
+        "mt_ember_exterior",
+        "mt_ember_ruby_path_1f",
+        "mt_ember_ruby_path_b1f",
+        "mt_ember_ruby_path_b1f_stairs",
+        "mt_ember_ruby_path_b2f",
+        "mt_ember_ruby_path_b2f_stairs",
+        "mt_ember_ruby_path_b3f",
+        "mt_ember_ruby_path_b4f",
+        "mt_ember_ruby_path_b5f",
+        "mt_ember_summit",
+        "mt_ember_summit_path_1f",
+        "mt_ember_summit_path_2f",
+        "mt_ember_summit_path_3f",
+    ];
+    #[test]
+    fn the_maps_of_the_first_sevii_visit_are_in_the_world() {
+        let w = world();
+        for id in SEVII_1_3_MAPS {
+            assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
+        }
+        for id in ["one_island_center_2f", "two_island_center_2f", "three_island_center_2f", "three_island_dunsparce_tunnel"] {
+            assert!(!w.maps.iter().any(|m| m.id == id), "{id} is left out");
+        }
+        // The harbours are the same room (LAYOUT_ISLAND_HARBOR), the houses the same layout, with their own people.
+        assert_eq!(w.map("one_island_harbor").tiles, w.map("three_island_harbor").tiles);
+        assert!(w.map("mt_ember_exterior").warps.iter().any(|x| x.map == "kindle_road") && w.map("kindle_road").warps.iter().any(|x| x.map == "mt_ember_exterior"));
+    }
+    /// The islands' roads are joined edge to edge as FireRed's headers join them (offsets from map.json), and the ways across are walked
+    /// both ways: Kindle Road at One Island's east edge, Cape Brink north of Two Island, Three Isle Port south of Three Island and Bond
+    /// Bridge to its west. Treasure Beach's edge is open sea at One Island's south edge: the edge is joined, nobody walks it.
+    #[test]
+    fn the_islands_and_their_roads_are_joined_edge_to_edge() {
+        let w = world();
+        let edges = [
+            ("one_island", "down", "treasure_beach", 0),
+            ("treasure_beach", "up", "one_island", 0),
+            ("one_island", "right", "kindle_road", -120),
+            ("kindle_road", "left", "one_island", 120),
+            ("two_island", "up", "cape_brink", 24),
+            ("cape_brink", "down", "two_island", -24),
+            ("three_island", "down", "three_isle_port", 0),
+            ("three_isle_port", "up", "three_island", 0),
+            ("three_island", "left", "bond_bridge", 0),
+            ("bond_bridge", "right", "three_island", 0),
+        ];
+        for (from, direction, to, offset) in edges {
+            let c = w.map(from).connections.iter().find(|c| c.direction == direction).unwrap_or_else(|| panic!("{from} has no {direction} edge"));
+            assert_eq!((c.map.as_str(), c.offset), (to, offset), "{from} {direction}");
+        }
+        for (from, at, direction, to, landing) in [
+            ("one_island", Cell(23, 12), EAST, "kindle_road", Cell(0, 132)),
+            ("two_island", Cell(36, 0), NORTH, "cape_brink", Cell(12, 39)),
+            ("three_island", Cell(10, 39), SOUTH, "three_isle_port", Cell(10, 0)),
+            ("three_island", Cell(0, 7), WEST, "bond_bridge", Cell(95, 7)),
+        ] {
+            let mut g = Game::new(&w, from);
+            g.position = at;
+            g.elevation = w.map(from).elevation(at);
+            complete(&mut g, &w, direction, false);
+            assert_eq!((g.map.as_str(), g.position), (to, landing), "{from} to {to}");
+            complete(&mut g, &w, Cell(-direction.0, -direction.1), false);
+            assert_eq!((g.map.as_str(), g.position), (from, at), "{to} back to {from}");
+        }
+    }
+    /// Every warp of the first Sevii visit's maps has its way back (the cell it lands on warps to the map it came from), and the
+    /// towns' doors are all there: One Island's four, Two Island's four and Three Island's seven, Mt. Ember's six outside.
+    #[test]
+    fn every_warp_of_the_sevii_maps_has_its_way_back() {
+        let w = world();
+        for id in SEVII_1_3_MAPS {
+            for warp in &w.map(id).warps {
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        let has_all = |id: &str, n: usize| (0..n).all(|i| w.map(id).warps.iter().any(|x| x.source_index == i));
+        // Mt. Ember's outside has FireRed's six, Three Island's seven, Two and One Island's four, Three Isle Port's third (its two
+        // tunnel warps are not in).
+        for (id, n) in [("one_island", 4), ("two_island", 4), ("three_island", 7), ("mt_ember_exterior", 6), ("kindle_road", 3), ("mt_ember_ruby_path_b3f", 3)] {
+            assert!(has_all(id, n), "{id}: FireRed's {n} warps");
+        }
+        assert!(w.map("three_isle_port").warps.iter().any(|x| x.map == "three_island_harbor" && x.source_index == 2));
+        assert_eq!(w.map("three_isle_port").warps.len(), 1);
+        // No map of the visit has a second layout.
+        assert!(SEVII_1_3_MAPS.iter().all(|id| w.map(id).alt_layouts.is_empty()));
+    }
+    /// One, Two and Three Island are places a whiteout wakes in and FLY lands on (heal_locations.json: One Island's Center 5,4, the others'
+    /// 7,4, and the towns' own 14,6, 21,8 and 14,28).
+    #[test]
+    fn the_three_islands_are_heal_locations() {
+        let w = world();
+        for (center, town, wake, at) in [
+            ("one_island_center", "one_island", Cell(5, 4), Cell(14, 6)),
+            ("two_island_center", "two_island", Cell(7, 4), Cell(21, 8)),
+            ("three_island_center", "three_island", Cell(7, 4), Cell(14, 28)),
+        ] {
+            let r = w.respawns.iter().find(|r| r.map.as_deref() == Some(center)).unwrap_or_else(|| panic!("no heal location in {center}"));
+            assert_eq!((Cell(r.x, r.y), r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), (wake, Some(town), at), "{center}");
+        }
+    }
+    /// 0.23.0 (the Sevii Islands, islands 4 to 7): the maps tools/import_world.py names for Four, Five, Six and Seven Island with their
+    /// buildings and harbours, the Icefall Cave, Five Isle Meadow, the Rocket Warehouse, Memorial Pillar, the Water Labyrinth, Resort
+    /// Gorgeous, the Lost Cave, the Dotted Hole, Ruin Valley, Pattern Bush, Green Path, Outcast Island, Water Path, the Altering Cave,
+    /// Tanoby Ruins and its chambers, Sevault Canyon, the Canyon Entrance and the Trainer Tower with its lobby and floors. The Centers' 2F
+    /// is left out, as in every Center; Seven Island's unused house has no warp and nothing leads to it.
+    const SEVII_4_7_MAPS: [&str; 87] = [
+        "four_island",
+        "four_island_harbor",
+        "four_island_house1",
+        "four_island_house2",
+        "four_island_lorelei_house",
+        "four_island_mart",
+        "four_island_center",
+        "four_island_day_care",
+        "icefall_cave_entrance",
+        "icefall_cave_1f",
+        "icefall_cave_b1f",
+        "icefall_cave_back",
+        "five_island",
+        "five_island_harbor",
+        "five_island_house1",
+        "five_island_house2",
+        "five_island_center",
+        "five_isle_meadow",
+        "memorial_pillar",
+        "water_labyrinth",
+        "resort_gorgeous",
+        "resort_gorgeous_house",
+        "rocket_warehouse",
+        "lost_cave_entrance",
+        "lost_cave_room1",
+        "lost_cave_room2",
+        "lost_cave_room3",
+        "lost_cave_room4",
+        "lost_cave_room5",
+        "lost_cave_room6",
+        "lost_cave_room7",
+        "lost_cave_room8",
+        "lost_cave_room9",
+        "lost_cave_room10",
+        "lost_cave_room11",
+        "lost_cave_room12",
+        "lost_cave_room13",
+        "lost_cave_room14",
+        "six_island",
+        "six_island_harbor",
+        "six_island_house",
+        "six_island_mart",
+        "six_island_center",
+        "dotted_hole_1f",
+        "dotted_hole_b1f",
+        "dotted_hole_b2f",
+        "dotted_hole_b3f",
+        "dotted_hole_b4f",
+        "dotted_hole_sapphire_room",
+        "ruin_valley",
+        "pattern_bush",
+        "green_path",
+        "outcast_island",
+        "water_path",
+        "water_path_house1",
+        "water_path_house2",
+        "altering_cave",
+        "seven_island",
+        "seven_island_harbor",
+        "seven_island_house_room1",
+        "seven_island_house_room2",
+        "seven_island_mart",
+        "seven_island_center",
+        "sevault_canyon_entrance",
+        "sevault_canyon",
+        "sevault_canyon_house",
+        "tanoby_key",
+        "tanoby_ruins",
+        "tanoby_ruins_monean_chamber",
+        "tanoby_ruins_liptoo_chamber",
+        "tanoby_ruins_weepth_chamber",
+        "tanoby_ruins_dilford_chamber",
+        "tanoby_ruins_scufib_chamber",
+        "tanoby_ruins_rixy_chamber",
+        "tanoby_ruins_viapois_chamber",
+        "seven_island_trainer_tower",
+        "trainer_tower_lobby",
+        "trainer_tower_1f",
+        "trainer_tower_2f",
+        "trainer_tower_3f",
+        "trainer_tower_4f",
+        "trainer_tower_5f",
+        "trainer_tower_6f",
+        "trainer_tower_7f",
+        "trainer_tower_8f",
+        "trainer_tower_elevator",
+        "trainer_tower_roof",
+    ];
+    #[test]
+    fn the_maps_of_the_sevii_islands_four_to_seven_are_in_the_world() {
+        let w = world();
+        for id in SEVII_4_7_MAPS {
+            assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
+        }
+        for id in ["four_island_center_2f", "five_island_center_2f", "six_island_center_2f", "seven_island_center_2f"] {
+            assert!(!w.maps.iter().any(|m| m.id == id), "{id} is left out");
+        }
+        assert!(!w.maps.iter().any(|m| m.source == "SevenIsland_UnusedHouse"), "the unused house is left out");
+        // The harbours are the same room (LAYOUT_ISLAND_HARBOR); the Trainer Tower's lobby leads to its first floor, its outside and its lift.
+        assert_eq!(w.map("four_island_harbor").tiles, w.map("seven_island_harbor").tiles);
+        let lobby: Vec<&str> = w.map("trainer_tower_lobby").warps.iter().map(|x| x.map.as_str()).collect();
+        assert_eq!(lobby, ["trainer_tower_1f", "seven_island_trainer_tower", "trainer_tower_elevator"]);
+        assert_eq!(w.map("trainer_tower_elevator").dynamic_warps, vec![Cell(2, 5)]);
+    }
+    /// The islands' roads are joined edge to edge as FireRed's headers join them (offsets from map.json): Five Island, its Meadow, Memorial
+    /// Pillar, the Water Labyrinth and Resort Gorgeous; Six Island, Green Path, Outcast Island, Ruin Valley and Water Path (whose west
+    /// edge joins three maps); Seven Island, the Trainer Tower's outside, the Canyon Entrance, Sevault Canyon and Tanoby Ruins.
+    #[test]
+    fn the_sevii_roads_are_joined_edge_to_edge() {
+        let w = world();
+        let edges = [
+            ("five_island", "up", "water_labyrinth", -48),
+            ("water_labyrinth", "down", "five_island", 48),
+            ("five_island", "right", "five_isle_meadow", 0),
+            ("five_isle_meadow", "left", "five_island", 0),
+            ("five_isle_meadow", "right", "memorial_pillar", 20),
+            ("memorial_pillar", "left", "five_isle_meadow", -20),
+            ("water_labyrinth", "up", "resort_gorgeous", 48),
+            ("resort_gorgeous", "down", "water_labyrinth", -48),
+            ("six_island", "right", "water_path", -40),
+            ("ruin_valley", "right", "water_path", -80),
+            ("green_path", "right", "water_path", 0),
+            ("water_path", "left", "green_path", 0),
+            ("water_path", "left", "six_island", 40),
+            ("water_path", "left", "ruin_valley", 80),
+            ("green_path", "up", "outcast_island", 0),
+            ("outcast_island", "down", "green_path", 0),
+            ("seven_island", "up", "seven_island_trainer_tower", -48),
+            ("seven_island_trainer_tower", "down", "seven_island", 48),
+            ("seven_island", "down", "sevault_canyon_entrance", 0),
+            ("sevault_canyon_entrance", "up", "seven_island", 0),
+            ("sevault_canyon_entrance", "right", "sevault_canyon", 20),
+            ("sevault_canyon", "left", "sevault_canyon_entrance", -20),
+            ("sevault_canyon", "down", "tanoby_ruins", -48),
+            ("tanoby_ruins", "up", "sevault_canyon", 48),
+        ];
+        for (from, direction, to, offset) in edges {
+            let c = w.map(from).connections.iter().find(|c| c.direction == direction && c.map == to).unwrap_or_else(|| panic!("{from} has no {direction} edge to {to}"));
+            assert_eq!(c.offset, offset, "{from} {direction} to {to}");
+        }
+        // Four Island has no road: its ways in and out are its doors, the Icefall Cave's and the harbour's.
+        assert!(w.map("four_island").connections.is_empty());
+    }
+    /// 0.24.0 (Navel Rock and Birth Island): the maps tools/import_world.py names for Navel Rock's outside, harbour, first floor, basement,
+    /// fork, summit and base, the four floors of the summit path and the eleven of the base path, and Birth Island's outside and harbour.
+    const NAVEL_ROCK_AND_BIRTH_ISLAND_MAPS: [&str; 24] = [
+        "navel_rock_exterior",
+        "navel_rock_harbor",
+        "navel_rock_1f",
+        "navel_rock_b1f",
+        "navel_rock_fork",
+        "navel_rock_summit",
+        "navel_rock_base",
+        "navel_rock_summit_path_2f",
+        "navel_rock_summit_path_3f",
+        "navel_rock_summit_path_4f",
+        "navel_rock_summit_path_5f",
+        "navel_rock_base_path_b1f",
+        "navel_rock_base_path_b2f",
+        "navel_rock_base_path_b3f",
+        "navel_rock_base_path_b4f",
+        "navel_rock_base_path_b5f",
+        "navel_rock_base_path_b6f",
+        "navel_rock_base_path_b7f",
+        "navel_rock_base_path_b8f",
+        "navel_rock_base_path_b9f",
+        "navel_rock_base_path_b10f",
+        "navel_rock_base_path_b11f",
+        "birth_island_exterior",
+        "birth_island_harbor",
+    ];
+    #[test]
+    fn navel_rock_and_birth_island_are_in_the_world_with_their_ways_back() {
+        let w = world();
+        for id in NAVEL_ROCK_AND_BIRTH_ISLAND_MAPS {
+            let m = w.maps.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("{id} is not in the world"));
+            assert!(!m.warps.is_empty(), "{id} has a way out");
+            for warp in &m.warps {
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        // The rock is a stack: the summit path climbs 2F to 5F and the base path falls B1F to B11F, the base path's last floor ends at the base.
+        let exits = |id: &str| w.map(id).warps.iter().map(|x| x.map.clone()).collect::<Vec<_>>();
+        assert!(exits("navel_rock_summit_path_2f").contains(&"navel_rock_summit_path_3f".to_string()) || exits("navel_rock_summit_path_3f").contains(&"navel_rock_summit_path_2f".to_string()));
+        assert!(exits("navel_rock_base_path_b11f").contains(&"navel_rock_base".to_string()));
+        assert!(exits("navel_rock_fork").contains(&"navel_rock_summit_path_2f".to_string()) || exits("navel_rock_fork").contains(&"navel_rock_base_path_b1f".to_string()));
+    }
+    /// Every warp of the Sevii maps of islands 4 to 7 has its way back (the cell it lands on warps to the map it came from), except the
+    /// Lost Cave's maze, the holes of the Dotted Hole's B2F to B4F (they land on its 1F's ladder) and the Trainer Tower's lift (a dynamic
+    /// warp, set by the way in); the towns' doors, Tanoby Ruins' seven chambers and Pattern Bush's six ways are all there.
+    #[test]
+    fn every_warp_of_the_sevii_four_to_seven_maps_has_its_way_back() {
+        let w = world();
+        for id in SEVII_4_7_MAPS {
+            if id.starts_with("lost_cave_") {
+                continue;
+            }
+            for warp in &w.map(id).warps {
+                if warp.map == "trainer_tower_elevator" || (id.starts_with("dotted_hole_b") && warp.map == "dotted_hole_1f" && id != "dotted_hole_b1f") {
+                    continue;
+                }
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        let has_all = |id: &str, n: usize| (0..n).all(|i| w.map(id).warps.iter().any(|x| x.source_index == i));
+        for (id, n) in [("four_island", 8), ("five_island", 4), ("six_island", 4), ("seven_island", 4), ("tanoby_ruins", 7), ("pattern_bush", 6), ("green_path", 4), ("trainer_tower_lobby", 3)] {
+            assert!(has_all(id, n), "{id}: FireRed's {n} warps");
+        }
+    }
+    /// Four, Five, Six and Seven Island are places a whiteout wakes in and FLY lands on (heal_locations.json: the Centers' 7,4 and the towns'
+    /// own 18,21, 18,7, 11,12 and 12,4).
+    #[test]
+    fn the_four_outer_islands_are_heal_locations() {
+        let w = world();
+        for (center, town, at) in [
+            ("four_island_center", "four_island", Cell(18, 21)),
+            ("five_island_center", "five_island", Cell(18, 7)),
+            ("six_island_center", "six_island", Cell(11, 12)),
+            ("seven_island_center", "seven_island", Cell(12, 4)),
+        ] {
+            let r = w.respawns.iter().find(|r| r.map.as_deref() == Some(center)).unwrap_or_else(|| panic!("no heal location in {center}"));
+            assert_eq!((r.x, r.y, r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), (7, 4, Some(town), at), "{center}");
+        }
     }
     fn open_world() -> World {
         let mut w = world();

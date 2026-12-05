@@ -16,6 +16,7 @@ mod surf_field;
 mod bag_screen;
 mod escape_scene;
 mod itemfinder_scene;
+mod vs_seeker_scene;
 mod fishing_scene;
 mod choice_screen;
 mod slot_screen;
@@ -24,6 +25,7 @@ mod choice_smoke;
 mod bill_smoke;
 mod pc_smoke;
 mod teleporter_screen;
+mod ferry_screen;
 mod ss_anne_screen;
 mod battle_director;
 mod battle_flow_smoke;
@@ -48,6 +50,7 @@ mod pc_screen;
 mod exhibit;
 mod field_hud;
 mod field_screen;
+mod legend_look;
 mod gamepad;
 mod input_gate;
 mod menu_sounds;
@@ -1288,6 +1291,7 @@ fn main() {
         .init_resource::<letsgo_material::LgImages>()
         .init_resource::<letsgo_material::GlbTextures>()
         .init_resource::<letsgo_material::FadeBuffer>()
+        .add_plugins(letsgo_material::FadeUpload)
         .insert_resource(letsgo_material::CharShading::from_args(&args))
         .init_resource::<letsgo_material::LookOnly>()
         .init_resource::<letsgo_material::LgOwners>()
@@ -1301,6 +1305,7 @@ fn main() {
         .init_resource::<bag_screen::BagScreen>()
         .init_resource::<escape_scene::EscapeScene>()
         .init_resource::<itemfinder_scene::ItemfinderScene>()
+        .init_resource::<vs_seeker_scene::VsSeekerScene>()
         .init_resource::<escape_scene::PlayerLift>()
         .init_resource::<fishing_scene::FishingScene>()
         .init_resource::<bag_draw::BagDraw>()
@@ -1435,6 +1440,8 @@ fn main() {
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .init_resource::<ss_anne_screen::ShipDraw>()
         .add_systems(Update, ss_anne_screen::update.after(models::update))
+        .init_resource::<ferry_screen::FerryDraw>()
+        .add_systems(Update, ferry_screen::update.after(presentation::animate).after(battle_stage::camera))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
@@ -1466,17 +1473,18 @@ fn main() {
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
+        .add_systems(Update, legend_look::update.after(presentation::animate))
         .add_systems(PreUpdate, letsgo_material::hold_textures.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .add_systems(PostUpdate, display::pointer)
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, letsgo_material::rebind).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
             Update,
             (
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, itemfinder_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), slot_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),

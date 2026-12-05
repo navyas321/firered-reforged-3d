@@ -169,6 +169,9 @@ pub struct Data {
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
+    /// The VS SEEKER's table (vs_seeker.c sRematches, VS-6): 221 rows of six trainer numbers, SKIP (0xFFFF) or 0 for none.
+    #[serde(default)]
+    pub rematches: Vec<[u16; 6]>,
     /// PlayTrainerEncounterMusic's switch (battle_setup.c): the song of each kind of encounter music, and the default.
     #[serde(default)]
     pub encounter_songs: EncounterSongs,
@@ -1459,6 +1462,14 @@ pub struct State {
     /// as FireRed keeps it in EWRAM).
     #[serde(skip)]
     pub pc_box_to_send_mon: u8,
+    /// RM-4 (0.22.0): FireRed's roamers (roamer.rs): the one roaming now with its place, how many have started, the player's last
+    /// three maps. Absent in a save made before it: none has started.
+    #[serde(default)]
+    pub roamers: crate::roamer::Roamers,
+    /// 0.24.0 (Modern, Hoenn linked): LATIAS and LATIOS roaming the Sevii Islands, the same record as `roamers` on the islands' own sets
+    /// (roamer.rs `lati_map_changed`). Absent in a save made before it: none has started.
+    #[serde(default)]
+    pub lati: crate::roamer::Roamers,
     /// MP-1: the PP its Pokemon hold are counted by Modern's base PP (true) or FireRed's (false: every save made before
     /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
     #[serde(default)]
@@ -1484,6 +1495,17 @@ pub struct State {
     /// way to earn it and needs two players, so it stays what it was: 0. Absent in an older save.
     #[serde(default)]
     pub berry_powder: u32,
+    /// gNumSafariBalls (safari_zone.c): the SAFARI BALLs left in the Safari Zone game; 0 outside it. Absent in an older save: 0, and
+    /// with FLAG_SYS_SAFARI_MODE not set either, the player is not in the Safari Zone.
+    #[serde(default)]
+    pub safari_balls: u8,
+    /// gSafariZoneStepCounter (safari_zone.c): the steps left of the Safari Zone game (600 at the start). Absent in an older save: 0.
+    #[serde(default)]
+    pub safari_steps: u16,
+    /// The VS SEEKER's battery, offer count and marks (vs_seeker.rs; FireRed's trainerRematchStepCounter and trainerRematches). Absent in an
+    /// older save: empty, FireRed's new-game state.
+    #[serde(default)]
+    pub vs_seeker: crate::vs_seeker::Saved,
     /// gSaveBlock1Ptr->fameChecker (fame_checker.rs): what the FAME CHECKER holds of each of sixteen people. Absent in a save made
     /// before the FAME CHECKER was built: `fame_checker::catch_up_save` gives it what the save's story flags say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1589,6 +1611,12 @@ impl Rules {
     /// first step and FireRed's RUNNING SHOES flag is the player's with it; under FireRed original running is FireRed's: from the aide in Pewter
     /// City. It has no row of its own: it follows the preset.
     pub fn shoes_from_start(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
+    /// THE LEGENDS FROM LATER GAMES (POKEDEX-every-kind-in-one-game.md section 5): the places that give REGIROCK, REGICE, REGISTEEL, GROUDON, KYOGRE,
+    /// JIRACHI, LATIAS and LATIOS are Modern's (and Custom's, as NO HMs); under FireRed original FireRed's own Pokemon are all there is. It has no
+    /// row of its own: it follows the preset.
+    pub fn extra_legends(self) -> bool {
         self.preset() != Preset::FireRed
     }
     /// AUTOSAVE's value (on until a save says otherwise).
@@ -1860,6 +1888,8 @@ impl State {
     /// ClearTempFieldEventData (overworld.c 762 and 797), so a temporary flag lives one map visit as the scripts expect.
     pub fn map_loaded(&mut self) {
         self.events.clear_temp();
+        // MapResetTrainerRematches (overworld.c 765 and 800): any map load ends an offer of the VS SEEKER.
+        crate::vs_seeker::map_loaded(self);
     }
     /// event_data.c:EnableNationalPokedex/IsNationalPokedexEnabled keeps three
     /// redundant markers and requires all of them when reading the state.
@@ -2092,9 +2122,14 @@ impl State {
             registered_item: 0,
             coins: 0,
             berry_powder: 0,
+            safari_balls: 0,
+            safari_steps: 0,
+            vs_seeker: Default::default(),
             // NewGameInitData: ResetFameChecker.
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
             pc_box_to_send_mon: 0,
+            roamers: Default::default(),
+            lati: Default::default(),
         }
     }
     /// IsOtherTrainer for one of the player's Pokemon: its original trainer's number or name is not the save's.

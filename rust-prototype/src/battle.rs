@@ -2307,6 +2307,10 @@ pub struct Battle {
     /// The song StartLegendaryBattle chose for the species (MUS_VS_MEWTWO, 340, for MEWTWO); 0 is MUS_VS_LEGEND's.
     #[serde(default)]
     pub legendary_song: u16,
+    /// BATTLE_TYPE_ROAMER (RM-6, StartRoamerBattle): the foe is the player's roaming legendary. It flees every turn unless trapped
+    /// (`roamer_flees`, AI_Roaming); the field carries its HP and status back to the roamer's record when the battle ends.
+    #[serde(default)]
+    pub roamer: bool,
     /// BATTLE_TYPE_DOUBLE: four battlers (0 player left, 1 foe left, 2 player right, 3 foe right). Set only by `Battle::from_double`.
     #[serde(default)]
     pub double: bool,
@@ -2441,6 +2445,9 @@ pub struct Battle {
     pub catch_rate: u16,
     #[serde(default)]
     pub run_tries: u8,
+    /// The Safari Zone game's battle (safari.rs): its bait and rock counts, the factors and the balls left. None in every other battle.
+    #[serde(default)]
+    pub safari: Option<crate::safari::SafariBattle>,
     /// A Pokemon Tower ghost battle (gBattleTypeFlags' BATTLE_TYPE_GHOST), set by `set_ghost` before the battle begins.
     #[serde(default)]
     pub ghost: Ghost,
@@ -2777,6 +2784,7 @@ impl Battle {
             is_wild: false,
             legendary: false,
             legendary_song: 0,
+            roamer: false,
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
@@ -2828,6 +2836,7 @@ impl Battle {
             prize_doubled: false,
             catch_rate: 0,
             run_tries: 0,
+            safari: None,
             ghost: Ghost::None,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
@@ -2930,6 +2939,7 @@ impl Battle {
             is_wild: false,
             legendary: false,
             legendary_song: 0,
+            roamer: false,
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
@@ -2981,6 +2991,7 @@ impl Battle {
             prize_doubled: false,
             catch_rate: 0,
             run_tries: 0,
+            safari: None,
             ghost: Ghost::None,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
@@ -3070,6 +3081,7 @@ impl Battle {
             is_wild: true,
             legendary: false,
             legendary_song: 0,
+            roamer: false,
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
@@ -3121,6 +3133,7 @@ impl Battle {
             prize_doubled: false,
             catch_rate,
             run_tries: 0,
+            safari: None,
             ghost: Ghost::None,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
@@ -3297,7 +3310,9 @@ impl Battle {
             2 => 20,
             3 => 15,
             4 => 10,
-            5 => return Err("Safari Ball needs Safari catch-factor setup".into()),
+            // Cmd_handleballthrow (battle_script_commands.c 9540): the SAFARI BALL is 1.5 in the Safari Zone game; anywhere else it is not thrown.
+            5 if self.safari.is_some() => 15,
+            5 => return Err("The SAFARI BALL is thrown only in the Safari Zone.".into()),
             6 => {
                 if self.catch_context.target_is_water_or_bug {
                     30
@@ -3512,6 +3527,86 @@ impl Battle {
         // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155) and the action's end.
         self.end_action_by_player();
         self.handle_ball_throw(ball)
+    }
+    /// The Safari Zone game's battle begins (battle_main.c 2282-2287): the foe's flee and catch numbers from its species' row.
+    /// `balls` is gNumSafariBalls. Nothing of the player's is in the battle: no Pokemon is sent out (`safari_battle`).
+    pub fn begin_safari(&mut self, flee_rate: u8, catch_rate: u8, balls: u8) {
+        self.safari = Some(crate::safari::SafariBattle::new(flee_rate, catch_rate, balls));
+    }
+    /// One Safari line from the battle data, with the placeholders FireRed's text uses filled in.
+    fn safari_line(&mut self, id: &str, player: &str) -> Result<(), String> {
+        let foe = self.mons[1].name.to_uppercase();
+        let line = crate::engine::text_of(engine_data()?, id, &[("{B_PLAYER_NAME}", player), ("{B_OPPONENT_MON1_NAME}", &foe), ("{B_BUFF1}", &foe), ("{PLAY_SE SE_FLEE}", ""), ("{PLAY_SE SE_DING_DONG}", "")])
+            .ok_or_else(|| format!("The line {id} is missing from the battle data."))?;
+        // The sound tags and pauses that open and close a line are the screen's (text_of leaves none of them).
+        self.say(line, Some(id));
+        Ok(())
+    }
+    /// HandleAction_SafariZoneBallThrow (battle_main.c 4371-4380) and BattleScript_SafariBallThrow: one SAFARI BALL goes, "{PLAYER} used
+    /// SAFARI BALL!", then Cmd_handleballthrow with the catch factor's rate (battle_script_commands.c 9496-9560). A throw that does not
+    /// catch with no ball left prints STRINGID_OUTOFSAFARIBALLS and the battle ends as B_OUTCOME_NO_SAFARI_BALLS. Returns whether caught.
+    pub fn safari_ball(&mut self, player: &str) -> Result<bool, String> {
+        let Some(sf) = self.safari.as_mut() else { return Err("This is not a Safari Zone battle.".into()) };
+        if sf.balls == 0 || self.winner.is_some() {
+            return Err("There are no SAFARI BALLS to throw.".into());
+        }
+        sf.balls -= 1;
+        self.catch_rate = sf.throw_rate();
+        let caught = self.throw_ball(5, player, "SAFARI BALL")?;
+        let sf = self.safari.as_mut().ok_or("This is not a Safari Zone battle.")?;
+        if !caught && sf.balls == 0 {
+            sf.out_of_balls = true;
+            self.winner = Some(2);
+            self.fled = true;
+            self.safari_line("STRINGID_OUTOFSAFARIBALLS", player)?;
+        }
+        Ok(caught)
+    }
+    /// HandleAction_ThrowBait (battle_main.c 4383-4396), BattleScript_ThrowBait: "{PLAYER} threw some BAIT at the {FOE}!"
+    pub fn safari_bait(&mut self, player: &str) -> Result<(), String> {
+        let roll = self.rng.next();
+        let Some(sf) = self.safari.as_mut() else { return Err("This is not a Safari Zone battle.".into()) };
+        sf.throw_bait(roll);
+        self.end_action_by_player();
+        self.safari_line("STRINGID_THREWBAIT", player)
+    }
+    /// HandleAction_ThrowRock (battle_main.c 4398-4412), BattleScript_ThrowRock: "{PLAYER} threw a ROCK at the {FOE}!"
+    pub fn safari_rock(&mut self, player: &str) -> Result<(), String> {
+        let roll = self.rng.next();
+        let Some(sf) = self.safari.as_mut() else { return Err("This is not a Safari Zone battle.".into()) };
+        sf.throw_rock(roll);
+        self.end_action_by_player();
+        self.safari_line("STRINGID_THREWROCK", player)
+    }
+    /// HandleAction_SafariZoneRun (battle_main.c 4414-4421): the battle ends as B_OUTCOME_RAN, with the flee sound and no line.
+    pub fn safari_run(&mut self) -> Result<(), String> {
+        if self.safari.is_none() {
+            return Err("This is not a Safari Zone battle.".into());
+        }
+        self.fled = true;
+        self.winner = Some(2);
+        Ok(())
+    }
+    /// The foe's turn in the Safari Zone game: AI_Safari's if_random_safari_flee (battle_ai_script_commands.c 1713-1736), then either it
+    /// flees ("Wild {FOE} fled!", B_OUTCOME_MON_FLED) or HandleAction_WatchesCarefully (battle_main.c 4335-4369) says what it does.
+    pub fn safari_foe_turn(&mut self) -> Result<(), String> {
+        if self.winner.is_some() {
+            return Ok(());
+        }
+        let roll = self.rng.next();
+        let flees = self.safari.as_ref().ok_or("This is not a Safari Zone battle.")?.flees(roll);
+        if flees {
+            self.fled = true;
+            self.winner = Some(2);
+            return self.safari_line("STRINGID_WILDPKMNFLED", "");
+        }
+        let watch = self.safari.as_mut().ok_or("This is not a Safari Zone battle.")?.watch();
+        let id = match watch {
+            crate::safari::Watch::Carefully => "STRINGID_PKMNWATCHINGCAREFULLY",
+            crate::safari::Watch::Angry => "STRINGID_PKMNANGRY",
+            crate::safari::Watch::Eating => "STRINGID_PKMNEATING",
+        };
+        self.safari_line(id, "")
     }
     fn handle_ball_throw(&mut self, ball: u16) -> Result<bool, String> {
         if self.ghost != Ghost::None {
@@ -4372,6 +4467,28 @@ impl Battle {
     /// The foe decides its move for the turn now, before a switch the player has chosen is played: a trainer's
     /// Pokemon by FireRed's decision scripts against the Pokemon that is still in, a wild one by its draw. Nothing
     /// when the turn gives it no choice (a locked move, no usable move, ENCORE), which `enemy_turn` finds itself.
+    /// AI_Roaming (battle_ai_scripts.s 3226-3240, F-77): the roamer's choice every turn is to flee, and its flight always works; it
+    /// does not only when it is wrapped or held (STATUS2_WRAPPED, ESCAPE_PREVENTION), or the player's Pokemon has SHADOW TAG, or ARENA
+    /// TRAP (which a LEVITATE or flying roamer is clear of). Sets the battle's end as the player's RUN does (`fled`, winner 2), which
+    /// never retires the roamer (RM-7). Returns whether it fled.
+    pub fn roamer_flees(&mut self) -> bool {
+        if !self.roamer || self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 || self.roamer_trapped() {
+            return false;
+        }
+        self.fled = true;
+        self.winner = Some(2);
+        let line = format!("Wild {} fled!", self.mons[1].name.to_uppercase());
+        self.say(line, None);
+        true
+    }
+    /// Whether AI_Roaming's three checks keep the roamer from fleeing.
+    pub fn roamer_trapped(&self) -> bool {
+        let (me, foe) = (&self.mons[1], &self.mons[0]);
+        let held = me.status2 & ((1 << 26) | (0b111 << 13)) != 0;
+        let shadow_tag = crate::engine::shadow_tag_holds(self.modern_abilities, foe, me);
+        let arena_trap = foe.ability == 71 && me.ability != 26 && !me.types.contains(&2);
+        held || shadow_tag || arena_trap
+    }
     pub fn foe_decides(&mut self, data: &Data) -> Result<(), String> {
         self.foe_decided = None;
         if self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 {
@@ -4392,6 +4509,10 @@ impl Battle {
         // so a turn that does not happen (the newcomer fainted as it came in) leaves nothing for a later one.
         let decided = self.foe_decided.take();
         if self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 {
+            return Ok(());
+        }
+        // RM-6 (AI_Roaming): after a ball, an item or a switch of the player's, the roamer runs instead of moving.
+        if self.roamer_flees() {
             return Ok(());
         }
         let slot = match self.locked_slot(1) {
@@ -4971,6 +5092,10 @@ impl Battle {
             if let Some(refusal) = refusal {
                 return Err(refusal);
             }
+        }
+        // RM-6 (SetActionsAndBattlersTurnOrder): a foe that chose to run goes first, before the player's move is played.
+        if self.roamer_flees() {
+            return Ok(());
         }
         let enemy_slot = match self.locked_slot(1) {
             Some(slot) => slot,
@@ -5563,6 +5688,37 @@ mod tests {
         fighter.sync_to_pokemon(&mut mon);
         assert_eq!(mon.held_item, 0, "eaten in battle: gone after it");
     }
+    /// RM-6 (AI_Roaming, F-77): the roamer flees every turn it can; wrapped or held (MEAN LOOK's escape prevention), or against a
+    /// SHADOW TAG, it does not; ARENA TRAP does not hold a flier. Its flight ends the battle as a run does (winner 2), which RM-7 says
+    /// never retires it. A Pokemon that is not the roamer never flees this way.
+    #[test]
+    fn a_roamer_flees_every_turn_unless_it_is_trapped() {
+        let d = Data::source();
+        let player_mon = Mon::create(&d, 0, [31; 6], [0; 6], 0).unwrap();
+        let wild = Mon::create_at_level(&d, 3, 3, [15; 6], [0; 6], 1234).unwrap(); // PIDGEY: normal and flying
+        let new = || {
+            let mut b = Battle::wild(&d, player_mon.clone(), wild.clone(), 255, 0x1111);
+            b.roamer = true;
+            b
+        };
+        let mut plain = Battle::wild(&d, player_mon.clone(), wild.clone(), 255, 0x1111);
+        assert!(!plain.roamer_flees() && plain.winner.is_none(), "a wild Pokemon that is not the roamer stays");
+        let mut b = new();
+        b.mons[1].status2 |= 1 << 26;
+        assert!(!b.roamer_flees() && b.winner.is_none(), "escape prevention holds it");
+        let mut b = new();
+        b.mons[0].ability = 23;
+        assert!(!b.roamer_flees() && b.winner.is_none(), "SHADOW TAG holds it");
+        let mut b = new();
+        b.mons[0].ability = 71;
+        assert!(b.roamer_flees(), "ARENA TRAP does not hold a flier");
+        let mut b = new();
+        assert!(b.roamer_flees());
+        assert!(b.fled && b.winner == Some(2) && !b.caught);
+        assert!(b.log.last().is_some_and(|l| l == "Wild PIDGEY fled!"), "{:?}", b.log);
+        assert!(!b.roamer_flees(), "it is over");
+    }
+
     #[test]
     fn wild_battle_catch_and_flee_mechanics() {
         let d = Data::source();
