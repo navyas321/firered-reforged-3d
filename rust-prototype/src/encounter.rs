@@ -58,6 +58,10 @@ pub struct Variants {
 pub struct Data {
     pub revision: String,
     pub encounters: HashMap<String, MapEncounters>,
+    /// The kinds FireRed's scripts hand out or fight outside the wild tables (givemon, giveegg, setwildbattle, a fossil), each with
+    /// how (tools/import_encounters.py); PX-16's reach test (reach.rs) reads them.
+    #[serde(default)]
+    pub script_gives: HashMap<String, Vec<String>>,
 }
 
 /// DoWildEncounterRateTest / ApplyFluteEncounterRateMod in source order.

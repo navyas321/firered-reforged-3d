@@ -68,6 +68,7 @@ pub mod pc_menu;
 pub mod teleporter_scene;
 pub mod ss_anne_scene;
 pub mod rooms;
+pub mod reach;
 #[cfg(test)]
 mod water_rule;
 pub mod starter;
