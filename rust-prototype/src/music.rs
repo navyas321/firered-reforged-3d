@@ -105,7 +105,7 @@ impl SoundGate {
 /// The songs today's maps play, by their number in FireRed's song table, and the file each is rendered to
 /// (U1, MUSIC-U0-what-the-file-holds.md): always by number, never by FireRed's name for a song. Pallet Town's
 /// and Route 1's keep the names Setup has always used.
-pub(super) const MAP_SONGS: [(u16, &str); 34] = [
+pub(super) const MAP_SONGS: [(u16, &str); 39] = [
     (300, "pallet"), (291, "route1"), (264, "song-264"), (273, "song-273"), (274, "song-274"), (275, "song-275"),
     (280, "song-280"), (287, "song-287"), (288, "song-288"), (289, "song-289"), (292, "song-292"), (293, "song-293"),
     (294, "song-294"), (301, "song-301"), (303, "song-303"), (304, "song-304"), (306, "song-306"), (308, "song-308"),
@@ -119,6 +119,9 @@ pub(super) const MAP_SONGS: [(u16, &str); 34] = [
     // 0.19.0 (recipe 11): MUS_NET_CENTER, MUS_SEVII_CAVE and MUS_SEVII_123, the songs of One Island's Pokemon Center, of Mt. Ember's caves and of the
     // first three islands.
     (328, "song-328"), (331, "song-331"), (335, "song-335"),
+    // 0.23.0 (recipe 11): MUS_SEVII_ROUTE, MUS_SEVII_DUNGEON, MUS_SEVII_45, MUS_SEVII_67 and MUS_TRAINER_TOWER, the songs of the routes and ruins of the
+    // Sevii Islands, of Four and Five Island, of Six and Seven Island and of the Trainer Tower.
+    (333, "song-333"), (334, "song-334"), (336, "song-336"), (337, "song-337"), (344, "song-344"),
 ];
 
 /// A map's song's file name, or Pallet Town's for a song this game does not render.
