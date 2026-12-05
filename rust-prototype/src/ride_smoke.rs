@@ -66,6 +66,9 @@ enum Step {
     Charge,
     /// Until BEN has his mark over his head (the effect ended and the trainers answered), so the picture shows it.
     UntilMarked,
+    /// The picture of BEN's mark, taken on the frame it is up: waits for his emote counter and his mark parts shown, checks they stand
+    /// above the ground and inside the camera's picture (the mark lasts 60 game ticks, a second of the clock: a count of frames can miss it).
+    ShotMark(&'static str),
     /// Stand a little way from BEN, facing north, where the camera sees him and the marks over his head.
     StandByBen,
     /// Until the use has emptied the battery (the effect has run its frames).
@@ -112,7 +115,7 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: bicycle_script(), min_checks: 5, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("seeker") {
-            return Self { result: enabled.then_some(result), script: seeker_script(), min_checks: 4, ..default() };
+            return Self { result: enabled.then_some(result), script: seeker_script(), min_checks: 5, ..default() };
         }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60),
             // The map the run starts on is built before the scenery is known to the field; a placement builds it again with it.
@@ -182,7 +185,7 @@ fn bicycle_script() -> Vec<Step> {
 /// its win sets that team's flag and takes his readiness away. Pictures ride-seeker-*.png.
 fn seeker_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupSeeker, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Wait(120), Step::StandByBen, Step::Wait(240),
-        Step::Shot("ride-seeker-01-before"), Step::UseSeeker, Step::Wait(30), Step::Shot("ride-seeker-02-using"), Step::UntilEmpty, Step::UntilMarked, Step::Wait(10), Step::Shot("ride-seeker-03-marks"), Step::Check("the use empties the battery and marks BEN"), Step::Dismiss];
+        Step::Shot("ride-seeker-01-before"), Step::UseSeeker, Step::Wait(30), Step::Shot("ride-seeker-02-using"), Step::UntilEmpty, Step::UntilMarked, Step::ShotMark("ride-seeker-03-marks"), Step::Check("the use empties the battery and marks BEN"), Step::Dismiss];
     // Until BEN answers "!!": the device used again each time.
     for _ in 0..12 {
         let block = [Step::Charge, Step::UseSeeker, Step::Wait(30), Step::UntilEmpty, Step::Dismiss];
@@ -214,6 +217,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
+    (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -341,6 +345,22 @@ pub(super) fn drive(
                 }
             }
             sm.next();
+        }
+        Step::ShotMark(name) => {
+            let up = field.actors.emote_of(9);
+            let shown: Vec<Vec3> = marks.iter().filter(|(n, _, v)| n.emote && n.id == 9 && **v != Visibility::Hidden).map(|(_, t, _)| t.translation).collect();
+            // A mark that has just started is waited for until it has been shown a frame (the parts follow the counter by one frame).
+            if (up > 0 && !shown.is_empty() && up < 55) || sm.t > 600 {
+                let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.at);
+                let ground = ben.map_or(0., |at| scenery.ground(p.letsgo_scenery, &s.game.map, at.0 as f32, at.1 as f32));
+                let cam = camera.single().ok();
+                let above = !shown.is_empty() && shown.iter().all(|t| t.y > ground);
+                let inside = !shown.is_empty() && cam.is_some_and(|cam| shown.iter().all(|t| super::presentation::in_picture(cam, *t)));
+                shot(sm, &mut c, name);
+                sm.check("BEN's mark is drawn above the ground and inside the picture", up > 0 && above && inside,
+                    format!("emote {up} parts shown {} ground {ground:.2} heights {:?} above {above} inside {inside}", shown.len(), shown.iter().map(|t| t.y).collect::<Vec<_>>()));
+                sm.next();
+            }
         }
         Step::UntilMarked => {
             let marked = field.actors.actors.iter().any(|a| a.object.local_id == 9 && a.emote > 0);

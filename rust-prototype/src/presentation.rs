@@ -35,11 +35,11 @@ pub(super) struct PlayerEmote;
 
 #[derive(Component)]
 pub(super) struct NpcPart {
-    id: u16,
+    pub(super) id: u16,
     offset: Vec3,
-    emote: bool,
+    pub(super) emote: bool,
     /// Which mark an emote part is (firered_native_prototype::actors::EMOTE_*): it shows while the person's mark is that kind. 0 for every other part.
-    kind: u8,
+    pub(super) kind: u8,
     /// A mark of the VS SEEKER's (kind 1 and 2) is turned to the camera and tilted by this much (the bars of the "X").
     tilt: f32,
     model: Option<Entity>,
