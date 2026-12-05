@@ -96,6 +96,25 @@ def plan():
     return out
 
 
+_AREA_GROUND = {}
+
+
+def area_ground_sums(area, models):
+    """0.17.1: the ground faces of every model the table puts in `area` (caves apart), as world_fit.ground_sums adds them; made once per area."""
+    if area not in _AREA_GROUND:
+        acc, total = [0.0, 0.0, 0.0], 0.0
+        for rows in plan().values():
+            for r in rows:
+                if r['area'] != area or r['cave']:
+                    continue
+                rec = models.get(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
+                a, t = world_fit.ground_sums(rec['m'], (r['root'][0], r['root'][1], SCALE), rec['texdir'], gf2glb.decode_vertices, gf2glb.choose, gf2glb.tex_name, terrain.is_ground)
+                acc = [x + y for x, y in zip(acc, a)]
+                total += t
+        _AREA_GROUND[area] = (acc, total)
+    return _AREA_GROUND[area]
+
+
 def carried_models():
     """CE-8/CE-9: the models the table puts on more than one map."""
     seen, out = {}, set()
@@ -1495,6 +1514,14 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                                      gf2glb.choose, gf2glb.tex_name, terrain.is_ground)
             tints.update({d: v for d, v in t.items() if reach[d] and d not in tints})
         heights['edge_tints'] = tints
+    if firered and not cave:
+        # 0.17.1: FireRed's own ground wears the colour of its Let's Go area's ground: measured over every model of the area (a map's own model
+        # may carry no ground at all), against the kit grass, one rule for every area.
+        for md in md_list:
+            t = world_fit.area_ground_tint(area_ground_sums(md['area'], models), md['rec']['texdir'])
+            if t:
+                heights['ground_tint'] = t
+                break
     if cave:
         # D-505: the cave model's own floor colour against the kit's soil: the game's fill in a ladder's opening wears it.
         for md in md_list:

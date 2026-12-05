@@ -1231,18 +1231,24 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
             }
         }
     }
+    // 0.17.1: a map on FireRed's own ground wears its area's measured ground colour away from any seam.
+    let base = ground_base(scenery.heights.get(id).and_then(|g| g.ground_tint), cave);
     move |x: f32, z: f32| {
         let depth = |dir: &str| match dir { "up" => z + 0.5, "down" => h - 0.5 - z, "left" => x + 0.5, _ => w - 0.5 - x };
         let nearest = edges.iter().min_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
         match nearest {
-            None => if cave { cave_tint } else { [1., 1., 1.] },
+            None => if cave { cave_tint } else { base },
             Some((_, t, false)) => *t,
             Some((dir, t, true)) => {
                 let k = (1. - depth(dir) / ROWS).clamp(0., 1.);
-                [1. + (t[0] - 1.) * k, 1. + (t[1] - 1.) * k, 1. + (t[2] - 1.) * k]
+                [base[0] + (t[0] - base[0]) * k, base[1] + (t[1] - base[1]) * k, base[2] + (t[2] - base[2]) * k]
             }
         }
     }
+}
+/// The tint of a map's grass away from every seam: its area's measured ground colour when the import made one, else none (white). A cave has its own.
+pub(crate) fn ground_base(measured: Option<[f32; 3]>, cave: bool) -> [f32; 3] {
+    if cave { [1., 1., 1.] } else { measured.unwrap_or([1., 1., 1.]) }
 }
 /// Which of spawn_ground's three pictures a quad wears: 2 the cliff picture for a face, else 1 the soil for a cave's floor, else 0 the grass.
 /// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
@@ -3718,6 +3724,14 @@ mod tests {
         for kind in ["MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"] {
             assert_eq!(map_light(false, kind), open, "{kind}");
         }
+    }
+
+    /// 0.17.1: a map with a measured area ground colour wears it; one without (an older import) and a cave stay white.
+    #[test]
+    fn the_grass_wears_its_areas_measured_colour() {
+        assert_eq!(ground_base(Some([1.2, 0.9, 0.8]), false), [1.2, 0.9, 0.8]);
+        assert_eq!(ground_base(None, false), [1., 1., 1.]);
+        assert_eq!(ground_base(Some([1.2, 0.9, 0.8]), true), [1., 1., 1.]);
     }
 
     /// 0.17.1: a ledge face's cliff picture hangs from its terrace top: the same face at any height the map stands at wears the picture the same

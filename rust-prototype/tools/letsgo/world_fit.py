@@ -681,15 +681,10 @@ def edge_tints(m, root, fm, maps, texdir, decode, choose, tex_name, is_ground, b
 SOIL = 'soil01_com'
 
 
-def floor_tint(m, root, texdir, decode, choose, tex_name, is_ground):
-    """D-505: a cave's own floor colour against the kit's soil picture (per colour channel, linear light), over all the ground faces the
-    model draws: the game multiplies the soil it fills a ladder's opening with by it, so the fill meets the model's floor. None where the
-    soil picture or the ground is not there (the game keeps its fixed tint)."""
+def ground_sums(m, root, texdir, decode, choose, tex_name, is_ground):
+    """The model's ground faces as (sum of area * picture colour * vertex colour per channel, total area): what floor_tint and
+    area_ground_tint average (the sums of several models add)."""
     import os
-    soil_path = os.path.join(texdir, SOIL + '.png')
-    if not os.path.exists(soil_path):
-        return None
-    ref = picture_mean(soil_path)
     tx, tz, s = root
     total, acc = 0.0, [0.0, 0.0, 0.0]
     for grp in m['groups']:
@@ -719,9 +714,34 @@ def floor_tint(m, root, texdir, decode, choose, tex_name, is_ground):
                 for k in range(3):
                     acc[k] += area * tex[k] * vc[k]
                 total += area
+    return acc, total
+
+
+def floor_tint(m, root, texdir, decode, choose, tex_name, is_ground):
+    """D-505: a cave's own floor colour against the kit's soil picture (per colour channel, linear light), over all the ground faces the
+    model draws: the game multiplies the soil it fills a ladder's opening with by it, so the fill meets the model's floor. None where the
+    soil picture or the ground is not there (the game keeps its fixed tint)."""
+    import os
+    soil_path = os.path.join(texdir, SOIL + '.png')
+    if not os.path.exists(soil_path):
+        return None
+    ref = picture_mean(soil_path)
+    acc, total = ground_sums(m, root, texdir, decode, choose, tex_name, is_ground)
     if total <= 0:
         return None
     return [round(LG_GAIN * acc[k] / total / max(ref[k], 1e-4), 3) for k in range(3)]
+
+
+def area_ground_tint(sums, texdir):
+    """0.17.1: the ground colour of a Let's Go area against the kit grass, from `sums` (ground_sums added over the area's models): the tint of
+    the grass the game lays on a map whose ground is FireRed's own (the same measure as edge_tints). None where nothing was measured."""
+    import os
+    acc, total = sums
+    path = os.path.join(texdir, KIT_GRASS + '.png')
+    if total <= 0 or not os.path.exists(path):
+        return None
+    kit = picture_mean(path)
+    return [round(LG_GAIN * acc[k] / total / max(kit[k], 1e-4), 3) for k in range(3)]
 
 
 # M1 (build session's review): a building's drawn box is its model's footprint on the ground, overhangs included. A
