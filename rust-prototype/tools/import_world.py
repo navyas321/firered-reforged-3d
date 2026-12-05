@@ -165,6 +165,53 @@ NAMES = {
     'SafariZone_West': 'safari_zone_west',
     'SafariZone_West_RestHouse': 'safari_west_rest_house',
     'SafariZone_SecretHouse': 'safari_secret_house',
+    # 0.19.0 (stretches 6 and 7): Saffron City and its buildings (the Center's and the Cable Club's 2F is left out, as in every
+    # Center), the roads' stand-in map Saffron City_Connection, Silph Co., Routes 19 to 21, the Seafoam Islands, Cinnabar Island with
+    # its Lab, and the Pokemon Mansion. Route19_UnusedHouse is never linked to (like Route6_UnusedHouse).
+    'SaffronCity': 'saffron',
+    'SaffronCity_Connection': 'saffron_connection',
+    'SaffronCity_CopycatsHouse_1F': 'saffron_copycat_1f',
+    'SaffronCity_CopycatsHouse_2F': 'saffron_copycat_2f',
+    'SaffronCity_Dojo': 'saffron_dojo',
+    'SaffronCity_Gym': 'saffron_gym',
+    'SaffronCity_House': 'saffron_house',
+    'SaffronCity_Mart': 'saffron_mart',
+    'SaffronCity_MrPsychicsHouse': 'saffron_mr_psychic',
+    'SaffronCity_PokemonCenter_1F': 'saffron_center',
+    'SaffronCity_PokemonTrainerFanClub': 'saffron_fan_club',
+    'SilphCo_1F': 'silph_co_1f',
+    'SilphCo_2F': 'silph_co_2f',
+    'SilphCo_3F': 'silph_co_3f',
+    'SilphCo_4F': 'silph_co_4f',
+    'SilphCo_5F': 'silph_co_5f',
+    'SilphCo_6F': 'silph_co_6f',
+    'SilphCo_7F': 'silph_co_7f',
+    'SilphCo_8F': 'silph_co_8f',
+    'SilphCo_9F': 'silph_co_9f',
+    'SilphCo_10F': 'silph_co_10f',
+    'SilphCo_11F': 'silph_co_11f',
+    'SilphCo_Elevator': 'silph_co_elevator',
+    'Route19': 'route19',
+    'Route20': 'route20',
+    'Route21_North': 'route21_north',
+    'Route21_South': 'route21_south',
+    'SeafoamIslands_1F': 'seafoam_islands_1f',
+    'SeafoamIslands_B1F': 'seafoam_islands_b1f',
+    'SeafoamIslands_B2F': 'seafoam_islands_b2f',
+    'SeafoamIslands_B3F': 'seafoam_islands_b3f',
+    'SeafoamIslands_B4F': 'seafoam_islands_b4f',
+    'CinnabarIsland': 'cinnabar_island',
+    'CinnabarIsland_Gym': 'cinnabar_gym',
+    'CinnabarIsland_Mart': 'cinnabar_mart',
+    'CinnabarIsland_PokemonCenter_1F': 'cinnabar_center',
+    'CinnabarIsland_PokemonLab_Entrance': 'cinnabar_lab_entrance',
+    'CinnabarIsland_PokemonLab_ExperimentRoom': 'cinnabar_lab_experiment_room',
+    'CinnabarIsland_PokemonLab_Lounge': 'cinnabar_lab_lounge',
+    'CinnabarIsland_PokemonLab_ResearchRoom': 'cinnabar_lab_research_room',
+    'PokemonMansion_1F': 'pokemon_mansion_1f',
+    'PokemonMansion_2F': 'pokemon_mansion_2f',
+    'PokemonMansion_3F': 'pokemon_mansion_3f',
+    'PokemonMansion_B1F': 'pokemon_mansion_b1f',
 }
 TILESETS = {
     'gTileset_General': 'primary/general', 'gTileset_PalletTown': 'secondary/pallet_town',
@@ -203,6 +250,12 @@ TILESETS = {
     'gTileset_FuchsiaCity': 'secondary/fuchsia_city',
     'gTileset_FuchsiaGym': 'secondary/fuchsia_gym',
     'gTileset_SafariZoneBuilding': 'secondary/safari_zone_building',
+    'gTileset_SaffronCity': 'secondary/saffron_city',
+    'gTileset_SaffronGym': 'secondary/saffron_gym',
+    'gTileset_CinnabarIsland': 'secondary/cinnabar_island',
+    'gTileset_CinnabarGym': 'secondary/cinnabar_gym',
+    'gTileset_SeafoamIslands': 'secondary/seafoam_islands',
+    'gTileset_PokemonMansion': 'secondary/pokemon_mansion',
 }
 assert subprocess.check_output(['git','-C',str(REF),'rev-parse','HEAD'], text=True).strip() == REV
 layouts = {x['id']:x for x in json.loads((REF/'data/layouts/layouts.json').read_text())['layouts'] if 'id' in x}
@@ -269,11 +322,9 @@ def tree_metatiles(primary,secondary):
         _trees[key]=out
     return _trees[key]
 
-maps=[]; originals={}
-for name,id in NAMES.items():
-    original=json.loads(read(f'data/maps/{name}/map.json'))
-    originals[id]=original
-    layout=layouts[original['layout']]; width=layout['width'];height=layout['height']
+def decode_layout(layout):
+    """One layout's cells and what is read from them: behaviours, terrains, encounter types and the tile letters."""
+    width=layout['width'];height=layout['height']
     raw=read(layout['blockdata_filepath']);words=list(struct.unpack(f'<{width*height}H',raw))
     attrs=[]
     for symbol in [layout['primary_tileset'],layout['secondary_tileset']]:
@@ -292,6 +343,26 @@ for name,id in NAMES.items():
             row+=('W' if b in [0x10,0x11,0x12,0x15] else 'g' if b==2 else 'L' if b in [0x38,0x39,0x3a,0x3b] else
                   'X' if (word>>10)&3 else 'p' if mid in [1,4,0x20,0x21,0x28,0x29] else '.')
         rows.append(row)
+    return dict(cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,tiles=rows)
+def second_layouts(name,original):
+    """The layouts a map's own scripts switch to (setmaplayoutindex: the Seafoam Islands' stopped currents), by the name FireRed's
+    layout id has after the map's own (CURRENT_STOPPED). Same size and tilesets as the first: the switch is in place."""
+    try:text=read(f'data/maps/{name}/scripts.inc').decode()
+    except FileNotFoundError:return []
+    first=layouts[original['layout']];out=[]
+    for lid in dict.fromkeys(re.findall(r'setmaplayoutindex\s+(LAYOUT_\w+)',text)):
+        assert lid.startswith(original['layout']+'_'),(name,lid)
+        other=layouts[lid]
+        assert all(other[k]==first[k] for k in ('width','height','primary_tileset','secondary_tileset')),(name,lid)
+        out.append(dict(name=lid[len(original['layout'])+1:].lower(),**decode_layout(other)))
+    return out
+maps=[]; originals={}
+for name,id in NAMES.items():
+    original=json.loads(read(f'data/maps/{name}/map.json'))
+    originals[id]=original
+    layout=layouts[original['layout']]; width=layout['width'];height=layout['height']
+    decoded=decode_layout(layout)
+    words=decoded['cells'];behaviors=decoded['behaviors'];terrains=decoded['terrains'];encounter_types=decoded['encounter_types'];rows=decoded['tiles']
     npcs=[]
     for local_id,n in enumerate(original['object_events'],1):
         if n.get('type') == 'clone': continue
@@ -413,6 +484,50 @@ for name,id in NAMES.items():
         'safari_zone_north': [10, 34], 'safari_north_rest_house': [3, 9],
         'safari_zone_west': [30, 5], 'safari_west_rest_house': [3, 9],
         'safari_secret_house': [3, 9],
+        'saffron': [24, 39],
+        'saffron_connection': [24, 24],
+        'saffron_copycat_1f': [3, 7],
+        'saffron_copycat_2f': [10, 3],
+        'saffron_dojo': [5, 13],
+        'saffron_gym': [13, 22],
+        'saffron_house': [3, 6],
+        'saffron_mart': [3, 6],
+        'saffron_mr_psychic': [3, 6],
+        'saffron_center': [6, 7],
+        'saffron_fan_club': [5, 14],
+        'silph_co_1f': [7, 20],
+        'silph_co_2f': [28, 3],
+        'silph_co_3f': [28, 3],
+        'silph_co_4f': [28, 3],
+        'silph_co_5f': [28, 3],
+        'silph_co_6f': [14, 3],
+        'silph_co_7f': [19, 3],
+        'silph_co_8f': [16, 3],
+        'silph_co_9f': [16, 3],
+        'silph_co_10f': [6, 3],
+        'silph_co_11f': [7, 3],
+        'silph_co_elevator': [2, 4],
+        'route19': [12, 30],
+        'route20': [60, 9],
+        'route21_north': [12, 25],
+        'route21_south': [12, 25],
+        'seafoam_islands_1f': [10, 7],
+        'seafoam_islands_b1f': [10, 7],
+        'seafoam_islands_b2f': [7, 18],
+        'seafoam_islands_b3f': [31, 5],
+        'seafoam_islands_b4f': [15, 10],
+        'cinnabar_island': [8, 4],
+        'cinnabar_gym': [24, 22],
+        'cinnabar_mart': [3, 6],
+        'cinnabar_center': [7, 7],
+        'cinnabar_lab_entrance': [3, 8],
+        'cinnabar_lab_experiment_room': [7, 8],
+        'cinnabar_lab_lounge': [7, 8],
+        'cinnabar_lab_research_room': [7, 8],
+        'pokemon_mansion_1f': [7, 32],
+        'pokemon_mansion_2f': [9, 4],
+        'pokemon_mansion_3f': [8, 4],
+        'pokemon_mansion_b1f': [34, 30],
     }[id]
     name_map = {
         'pallet': 'Pallet Town', 'route1': 'Route 1', 'home': 'Your home - downstairs',
@@ -568,9 +683,53 @@ for name,id in NAMES.items():
         'safari_zone_west': 'Safari Zone West',
         'safari_west_rest_house': 'Safari Zone West Rest House',
         'safari_secret_house': 'Safari Zone Secret House',
+        'saffron': 'Saffron City',
+        'saffron_connection': 'Saffron City (the roads round it)',
+        'saffron_copycat_1f': "Copycat's House 1F",
+        'saffron_copycat_2f': "Copycat's House 2F",
+        'saffron_dojo': 'Fighting Dojo',
+        'saffron_gym': 'Saffron Gym',
+        'saffron_house': 'Saffron City House',
+        'saffron_mart': 'Saffron Poké Mart',
+        'saffron_mr_psychic': "Mr. Psychic's House",
+        'saffron_center': 'Saffron Pokémon Center',
+        'saffron_fan_club': 'Pokémon Trainer Fan Club',
+        'silph_co_1f': 'Silph Co. 1F',
+        'silph_co_2f': 'Silph Co. 2F',
+        'silph_co_3f': 'Silph Co. 3F',
+        'silph_co_4f': 'Silph Co. 4F',
+        'silph_co_5f': 'Silph Co. 5F',
+        'silph_co_6f': 'Silph Co. 6F',
+        'silph_co_7f': 'Silph Co. 7F',
+        'silph_co_8f': 'Silph Co. 8F',
+        'silph_co_9f': 'Silph Co. 9F',
+        'silph_co_10f': 'Silph Co. 10F',
+        'silph_co_11f': 'Silph Co. 11F',
+        'silph_co_elevator': 'Silph Co. Elevator',
+        'route19': 'Route 19',
+        'route20': 'Route 20',
+        'route21_north': 'Route 21 North',
+        'route21_south': 'Route 21 South',
+        'seafoam_islands_1f': 'Seafoam Islands 1F',
+        'seafoam_islands_b1f': 'Seafoam Islands B1F',
+        'seafoam_islands_b2f': 'Seafoam Islands B2F',
+        'seafoam_islands_b3f': 'Seafoam Islands B3F',
+        'seafoam_islands_b4f': 'Seafoam Islands B4F',
+        'cinnabar_island': 'Cinnabar Island',
+        'cinnabar_gym': 'Cinnabar Gym',
+        'cinnabar_mart': 'Cinnabar Poké Mart',
+        'cinnabar_center': 'Cinnabar Pokémon Center',
+        'cinnabar_lab_entrance': 'Pokémon Lab Entrance',
+        'cinnabar_lab_experiment_room': 'Pokémon Lab Experiment Room',
+        'cinnabar_lab_lounge': 'Pokémon Lab Lounge',
+        'cinnabar_lab_research_room': 'Pokémon Lab Research Room',
+        'pokemon_mansion_1f': 'Pokémon Mansion 1F',
+        'pokemon_mansion_2f': 'Pokémon Mansion 2F',
+        'pokemon_mansion_3f': 'Pokémon Mansion 3F',
+        'pokemon_mansion_b1f': 'Pokémon Mansion B1F',
     }
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,
-                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,
+                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,alt_layouts=second_layouts(name,original),
                      # FireRed's border pattern (2x2 metatiles), drawn outside the map (S2, SW-5)
                      border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8])),
                      # The map's two tilesets (pret's folders): a metatile number above 639 is the secondary
