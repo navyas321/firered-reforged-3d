@@ -33,6 +33,7 @@ pub mod forms;
 pub mod free;
 pub mod gait;
 pub mod fame_checker;
+pub mod fan_club;
 pub mod game_flags;
 pub mod gym_beams;
 pub mod held_items;
@@ -2445,5 +2446,92 @@ mod tests {
         assert_eq!(run(&mut game, &mut state, "RocketHideout_Elevator_EventScript_FloorSelect", 2), 1);
         leave(&mut game);
         assert_eq!(game.map, "rocket_hideout_b4f");
+
+        // Silph Co. (0.19.0): the list's rows run 11F (row 0) to 1F (row 10); the cursor opens on the row of the floor the player came
+        // from (InitElevatorFloorSelectMenuPos: 3F is scroll 4 and cursor 4 = row 8); 3F up to 11F, then down to 1F, then 1F again (no ride).
+        let silph = "silph_co_elevator";
+        let mut game = enter("silph_co_3f", silph);
+        assert_eq!(crate::lift::menu_row(game.dynamic_warp.as_ref().map(|(m, _)| m.as_str())), 8);
+        assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 0), 1);
+        assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 14, "11F is floor 14 of the name table");
+        leave(&mut game);
+        assert_eq!((game.map.as_str(), game.position), ("silph_co_11f", Cell(13, 3)), "SilphCo_Elevator_EventScript_To11F's setdynamicwarp");
+        state.events.flag_clear(0x02);
+        let mut game = enter("silph_co_11f", silph);
+        assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 10), 1);
+        assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 4);
+        leave(&mut game);
+        assert_eq!((game.map.as_str(), game.position), ("silph_co_1f", Cell(22, 3)));
+        state.events.flag_clear(0x02);
+        let mut game = enter("silph_co_1f", silph);
+        assert_eq!(run(&mut game, &mut state, "SilphCo_Elevator_EventScript_FloorSelect", 10), 1);
+        leave(&mut game);
+        assert_eq!(game.map, "silph_co_1f", "the floor he is on takes him back to it");
+    }
+
+    /// 0.19.0 (silphco_doors.inc): a Silph Co. door stays shut until the CARD KEY has been taken from 5F's item ball (the door script's
+    /// own test is the key's hide flag), then the player's reading of the door says it is open, sets the floor's door flag and opens the
+    /// barrier (setmetatile on the door's cells); read again it only says it is open.
+    #[test]
+    fn a_silph_door_opens_once_the_card_key_is_taken() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        // Runs a script to its end as the field would, the lines and the metatiles it asks for collected.
+        let run = |state: &mut crate::core::State, label: &str| -> Vec<(u16, u16)> {
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut tiles = Vec::new();
+            for _ in 0..4096 {
+                match vm.run(&field, &core, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => return tiles,
+                    Step::Budget => {}
+                    Step::Host(Host::SetMetatile { x, y, .. }) => tiles.push((x, y)),
+                    Step::Host(Host::Special { name, destination }) => {
+                        // The door's flag is set by FireRed's SetHiddenItemFlag (the flag in VAR_0x8004), in the one place the field uses.
+                        crate::field::item_special(&name, destination, &mut Default::default(), &core, state);
+                    }
+                    Step::Host(_) => {}
+                }
+            }
+            panic!("{label} did not end")
+        };
+        let door = crate::game_flags::id("FLAG_SILPH_2F_DOOR_1");
+        let tiles = run(&mut state, "SilphCo_2F_EventScript_Door1");
+        assert!(tiles.is_empty() && !state.events.flag_get(door), "without the CARD KEY the door stays shut");
+        // Taking the ball removes its object, and the field sets the object's hide flag (map.json: FLAG_HIDE_SILPH_CO_5F_CARD_KEY).
+        state.events.flag_set(crate::game_flags::id("FLAG_HIDE_SILPH_CO_5F_CARD_KEY"));
+        let tiles = run(&mut state, "SilphCo_2F_EventScript_Door1");
+        assert!(state.events.flag_get(door), "with the CARD KEY the door's flag is set");
+        for cell in [(5, 8), (6, 8), (5, 9), (6, 9), (6, 10)] {
+            assert!(tiles.contains(&cell), "EventScript_Open2FDoor1 sets the metatile at {cell:?}: {tiles:?}");
+        }
+        let tiles = run(&mut state, "SilphCo_2F_EventScript_Door1");
+        assert!(tiles.is_empty(), "an open door is only said to be open");
+    }
+
+    /// 0.19.0 (PowerPlant/scripts.inc EventScript_Zapdos, E7): talking to ZAPDOS makes the level 50 wild battle and `special
+    /// StartLegendaryBattle` starts it as a scripted wild battle; the bird is only marked fought (FLAG_FOUGHT_ZAPDOS) once the battle
+    /// has been left without a win or a run, as the script says.
+    #[test]
+    fn zapdos_is_a_level_50_scripted_wild_battle() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        let mut vm = Vm::start(&field, "PowerPlant_EventScript_Zapdos").unwrap();
+        let mut battle = false;
+        for _ in 0..4096 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::Host(Host::DoWildBattle) => {
+                    battle = true;
+                    break;
+                }
+                Step::End => break,
+                _ => {}
+            }
+        }
+        assert!(battle, "StartLegendaryBattle starts the battle");
+        let zapdos = *core.ids.get("SPECIES_ZAPDOS").unwrap();
+        assert_eq!(vm.wild.map(|(species, level, _)| (species, level)), Some((zapdos, 50)));
+        assert!(!state.events.flag_get(crate::game_flags::id("FLAG_FOUGHT_ZAPDOS")), "not fought before the battle is over");
     }
 }

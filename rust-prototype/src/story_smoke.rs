@@ -28,7 +28,7 @@
 //! FR3D_STORY_HALF=first ends the run at Cerulean City, FR3D_STORY_HALF=second at MISTY's CASCADEBADGE; the third half (the
 //! THUNDERBADGE) starts from the state the second leaves: FR3D_STORY_FROM=<story-state-04.json of the second half's run>,
 //! FR3D_STORY_AFTER=MISTY's CASCADEBADGE.
-use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_thunder, welcome_screen};
+use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_marsh, story_smoke_thunder, welcome_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
@@ -73,6 +73,9 @@ pub(super) enum Act {
     /// Walk toward the map (to the cell) with B held, as a player runs (0.17.0, RUNNING SHOES by preset): the smoke only presses the keys,
     /// and writes down how many ticks each step took (16 on foot, 8 running) until SPRINT_STEPS steps are taken.
     Sprint(&'static str, Option<(i32, i32)>),
+    /// Silph Co.'s lift (0.19.0): inside the lift (the act walks to its panel and presses A), the floor list is moved to the row of the
+    /// floor named (the map) with the arrow keys and chosen with A, as a player does it. The rows are FireRed's own (lift::menu_row).
+    Lift(&'static str),
 }
 
 /// Steps a Sprint takes before it is done.
@@ -384,6 +387,8 @@ pub(super) struct StorySmoke {
     /// Act::Sprint: the ticks each step took, and the cell of the step last counted.
     sprint: Vec<u8>,
     sprint_from: Option<Cell>,
+    /// Act::Lift: the floor (a map) the open floor list is to be moved to.
+    lift_to: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -414,7 +419,7 @@ impl StorySmoke {
         let from = std::env::var_os("FR3D_STORY_FROM").map(PathBuf::from);
         let first_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "first");
         let second_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "second");
-        let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).chain(story_smoke_thunder::BEATS.iter()).chain(story_smoke_flute::BEATS.iter()).collect();
+        let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).chain(story_smoke_thunder::BEATS.iter()).chain(story_smoke_flute::BEATS.iter()).chain(story_smoke_marsh::BEATS.iter()).collect();
         if first_only {
             beats.truncate(BEATS.len());
         } else if second_only {
@@ -859,6 +864,7 @@ pub(super) fn drive(
         sm.beat += 1;
         sm.sprint.clear();
         sm.sprint_from = None;
+        sm.lift_to = None;
         (sm.losses, sm.lost) = (0, false);
         (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map) = (0, 0, 0, None, None, None);
         if sm.beat == sm.beats.len() {
@@ -931,7 +937,22 @@ pub(super) fn drive(
             // YES to every question, the starter's nickname too (its name entry opens, and is left with Esc); a list of more
             // rows is chosen where its cursor is.
             let two_rows = field.choice().is_some_and(|l| l.direct_keys());
-            keys.press(if !two_rows { KeyCode::Space } else if sm.no { KeyCode::Digit2 } else { KeyCode::Digit1 });
+            // The lift's floor list: the cursor goes to the row of the floor the act names, then A.
+            let lift_key = match (sm.lift_to, field.choice()) {
+                (Some(floor), Some(list)) if !two_rows => {
+                    let row = usize::from(firered_native_prototype::lift::menu_row(Some(floor)));
+                    match list.cursor().cmp(&row) {
+                        std::cmp::Ordering::Less => Some(KeyCode::ArrowDown),
+                        std::cmp::Ordering::Greater => Some(KeyCode::ArrowUp),
+                        std::cmp::Ordering::Equal => {
+                            sm.lift_to = None;
+                            Some(KeyCode::Space)
+                        }
+                    }
+                }
+                _ => None,
+            };
+            keys.press(if let Some(k) = lift_key { k } else if !two_rows { KeyCode::Space } else if sm.no { KeyCode::Digit2 } else { KeyCode::Digit1 });
         }
         return;
     }
@@ -1013,6 +1034,12 @@ pub(super) fn drive(
         }
         Act::Read(map, script) => {
             if talk_who(sm, &s, &at, map, Who::Sign(script), &mut keys, &p) {
+                next(sm);
+            }
+        }
+        Act::Lift(floor) => {
+            sm.lift_to = Some(floor);
+            if talk_who(sm, &s, &at, "silph_co_elevator", Who::Sign("FloorSelect"), &mut keys, &p) {
                 next(sm);
             }
         }
