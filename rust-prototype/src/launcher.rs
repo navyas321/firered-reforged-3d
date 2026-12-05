@@ -574,7 +574,7 @@ pub(super) fn summary(slot: Slot, card: &Card) -> String {
 
 
 /// Draws the launcher while it is open, and RETURN TO TITLE's question over the game.
-pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>, pad: Res<super::gamepad::Pad>) {
+pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>, pad: Res<super::gamepad::Pad>, gate: Option<Res<super::title_gate::TitleGate>>) {
     let l = &mut *launcher;
     if !l.open && l.question.is_none() {
         if let Some(root) = l.root.take() {
@@ -584,6 +584,10 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    // Nothing of the title is drawn until the first full frame is ready (title_gate.rs).
+    if !super::title_gate::allows(gate.as_deref()) {
+        return;
+    }
     let list = entries(l.newest, l.any_file);
     let cursor = l.cursor.min(list.len().saturating_sub(1));
     let pad_ui = pad.shows_pad();
