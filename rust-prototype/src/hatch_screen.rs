@@ -336,7 +336,7 @@ pub(super) fn stage(
                 c.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(if i % 2 == 0 { shard_mat.clone() } else { mats.add(StandardMaterial { base_color: colour(shell), ..default() }) }), Transform::from_translation(AT + Vec3::new(0., -2000., 0.)).with_scale(Vec3::new(size, size * 0.55, size * 0.3)), layers.clone())).id()
             })
             .collect();
-        let key = super::models::species_form_key(&session.data, run.species, session.state.party.get(run.slot).map_or(0, |m| m.form));
+        let key = session.state.party.get(run.slot).map_or_else(|| super::models::species_form_key(&session.data, run.species, 0), |m| super::models::pokemon_key(&session.data, m));
         let mon = evolution_screen::spawn_actor(&mut c, catalog.as_deref(), &server, &mut mats, &card, &layers, &key, AT + Vec3::new(0., -2000., 0.));
         let camera = c
             .spawn((

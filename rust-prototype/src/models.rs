@@ -171,6 +171,10 @@ pub(super) struct Model {
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
+/// The model key of a Pokemon in the PC (`pokemon_key`'s forms, for a box slot).
+pub(super) fn box_pokemon_key(data: &firered_native_prototype::core::Data, b: &firered_native_prototype::core::BoxPokemon) -> String {
+    firered_native_prototype::fr_forms::box_pokemon_key(data, b, species_form_key(data, b.species, b.form))
+}
 impl Catalog {
     /// A catalog that holds no model (a test with no assets: nobody is drawn).
     #[cfg(test)]

@@ -223,6 +223,17 @@ pub fn pokemon_key(data: &Data, m: &Pokemon, kind_key: String) -> String {
     kind_key
 }
 
+/// `pokemon_key` for a Pokemon in the PC (the same two forms: an UNOWN's letter, DEOXYS's ATTACK Forme; else the kind's key).
+pub fn box_pokemon_key(data: &Data, b: &crate::core::BoxPokemon, kind_key: String) -> String {
+    if unown::is_unown(data, b.species) {
+        return unown::key(unown::letter(b.personality));
+    }
+    if data.ids.get(deoxys::SPECIES).is_some_and(|&id| id == b.species) {
+        return deoxys::KEY.into();
+    }
+    kind_key
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

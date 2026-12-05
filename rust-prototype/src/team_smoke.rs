@@ -539,7 +539,7 @@ pub(super) fn drive(
                 return;
             }
             sm.check("Enter opens the start menu", menu.open, format!("open = {}", menu.open));
-            let kinds: Vec<String> = session.state.party.iter().map(|m| models::species_form_key(&session.data, m.species, m.form)).collect();
+            let kinds: Vec<String> = session.state.party.iter().map(|m| models::pokemon_key(&session.data, m)).collect();
             let shown: Vec<String> = kinds
                 .iter()
                 .enumerate()
