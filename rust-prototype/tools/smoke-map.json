@@ -39,6 +39,7 @@
     { "paths": ["rust-prototype/src/look_sheet.rs", "rust-prototype/src/model_sheet.rs", "rust-prototype/src/model_probe.rs", "rust-prototype/src/motion_probe.rs", "rust-prototype/src/style_sheet.rs", "rust-prototype/src/core_check.rs"], "smokes": ["check"] },
     { "paths": ["rust-prototype/shaders/*"], "smokes": ["scene-smoke", "battle-smoke", "team-smoke", "roam-smoke"] },
     { "paths": ["rust-prototype/src/story_smoke.rs", "rust-prototype/src/story_smoke_cascade.rs", "rust-prototype/src/story_smoke_thunder.rs"], "smokes": ["check", "story-smoke-thunder"] },
+    { "paths": ["rust-prototype/src/story_watch.rs", "rust-prototype/src/story_route.rs", "rust-prototype/playtest-route.json"], "smokes": ["check", "story-smoke-thunder"] },
     { "paths": ["rust-prototype/tests/*"], "smokes": [] }
   ]
 }
