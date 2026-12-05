@@ -3089,6 +3089,11 @@ pub(super) fn animate(
                 rotation = Quat::from_rotation_y(to.x.atan2(to.z));
             }
             transform.translation = Vec3::new(at[0], 0., at[1]) + rotation * part.offset;
+            // A mark stands on the same ground its person's model does (models.rs Role::Npc adds scenery.ground): on a Let's Go
+            // scenery map with raised ground (Route 3) it would otherwise be drawn under the hill.
+            if part.emote {
+                transform.translation.y += scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+            }
             transform.rotation = rotation * Quat::from_rotation_z(part.tilt);
             // A person who wants a rematch waves (vs_seeker.rs wave_pose): the block stand-in lifts with him.
             if !part.emote {
