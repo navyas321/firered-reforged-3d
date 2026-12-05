@@ -43,7 +43,7 @@ if ($args -contains '--make-state') {
     exit 0
 }
 ("from=$($env:FR3D_STORY_FROM);after=$($env:FR3D_STORY_AFTER);stop=$($env:FR3D_STORY_STOP_AFTER);bt=$($env:RUST_BACKTRACE)") | Set-Content -Encoding ascii (Join-Path $dir 'story-env.txt')
-if ($env:FR3D_PLAYTEST_PROBE) { Start-Sleep -Seconds 60; exit 0 }
+if ($env:FR3D_PLAYTEST_PROBE) { Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"beat":"' + $env:FR3D_TEST_BEAT + '"}'); Start-Sleep -Seconds 60; exit 0 }
 $all = @{ K01 = @('B1', 'B2'); K02 = @('C1', 'C2'); K03 = @('D1') }[$leg]
 $beats = @($all)
 if ($env:FR3D_STORY_AFTER) { $at = [array]::IndexOf($beats, $env:FR3D_STORY_AFTER); if ($at -ge 0) { $beats = @($beats | Select-Object -Skip ($at + 1)) } }
@@ -87,6 +87,7 @@ function Run-Playtest([string[]]$Args2) {
 function Read-Rec([string]$Folder, [string]$RecId) { Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR "queue\$Folder\$RecId.json") | ConvertFrom-Json }
 try {
     # Round 1 and 2: K01 and a game stopped on purpose; twice.
+    $env:FR3D_TEST_BEAT = 'Beat one'
     $o1 = Run-Playtest @('-Round', '-Only', 'K01', '-Probe', '-ProbeSeconds', '4')
     $t = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k1 = @($t.rows) | Where-Object { $_.id -eq 'K01' }
@@ -94,9 +95,10 @@ try {
     Check (@($t.rows).Count -eq 5) 'the table holds the 4 legs and the 1 check of the route'
     $died = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'game-died' })
     Check ($died.Count -eq 1 -and [int]$died[0].count -eq 1) "round 1: one game-died record, count 1 ($($died.Count) found)"
-    Check ($died.Count -eq 1 -and $died[0].signature -like 'game-died|timeout|*') "the game-died signature is the kind, the end and the beat ($($died[0].signature))"
+    Check ($died.Count -eq 1 -and $died[0].signature -eq 'game-died|clock|K01' -and $died[0].beat -eq 'Beat one') "a death the clock stopped has no beat in its signature ($($died[0].signature))"
     $assets = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'missing-asset' })
     Check ($assets.Count -eq 1 -and $assets[0].signature -eq 'missing-asset|textures/test_ground.png') "one missing-asset record per path ($(@($assets | ForEach-Object { $_.signature }) -join ', '))"
+    $env:FR3D_TEST_BEAT = 'Beat two'
     $o2 = Run-Playtest @('-Round', '-Only', 'K01', '-Probe', '-ProbeSeconds', '4')
     $t = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k1 = @($t.rows) | Where-Object { $_.id -eq 'K01' }
