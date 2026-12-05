@@ -122,7 +122,12 @@ pub const TABLE: &[(&str, Needs)] = &[
     ("MAPSEC_SEVAULT_CANYON", Needs::Champion),
     ("MAPSEC_TANOBY_RUINS", Needs::Champion),
     // Named as having no sky for good (FL-15; forests and caves are also shut by their map type).
-    ("MAPSEC_SAFARI_ZONE", Needs::Never),
+    ("MAPSEC_KANTO_SAFARI_ZONE", Needs::Never),
+    ("MAPSEC_BERRY_FOREST", Needs::Never),
+    ("MAPSEC_PATTERN_BUSH", Needs::Never),
+    ("MAPSEC_MT_EMBER", Needs::Never),
+    ("MAPSEC_BIRTH_ISLAND", Needs::Never),
+    ("MAPSEC_NAVEL_ROCK", Needs::Never),
     ("MAPSEC_VIRIDIAN_FOREST", Needs::Never),
     ("MAPSEC_MT_MOON", Needs::Never),
     ("MAPSEC_DIGLETTS_CAVE", Needs::Never),
