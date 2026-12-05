@@ -50,6 +50,7 @@ mod pc_screen;
 mod exhibit;
 mod field_hud;
 mod field_screen;
+mod legend_look;
 mod gamepad;
 mod input_gate;
 mod menu_sounds;
@@ -1466,6 +1467,7 @@ fn main() {
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
+        .add_systems(Update, legend_look::update.after(presentation::animate))
         .add_systems(PreUpdate, letsgo_material::hold_textures.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .add_systems(PostUpdate, display::pointer)

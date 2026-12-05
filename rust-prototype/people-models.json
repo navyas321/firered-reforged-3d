@@ -204,6 +204,6 @@
     "LUGIA": {"kind": "pokemon", "pokemon": "SPECIES_LUGIA"},
     "HO_OH": {"kind": "pokemon", "pokemon": "SPECIES_HO_OH"},
     "DEOXYS_N": {"kind": "pokemon", "pokemon": "SPECIES_DEOXYS"},
-    "METEORITE": {"kind": "thing", "pack": "ob0204_00_monsterball", "size": 4.13, "note": "The METEORITE on Birth Island, the triangle of stones DEOXYS waits in, is drawn as a ball on the ground like an item (Let's Go has no meteorite); a later piece draws the rock itself (0.24.0, Navel Rock and Birth Island)"}
+    "METEORITE": {"kind": "thing", "with": "area", "why": "The triangle of stones DEOXYS waits in on Birth Island is an upright three-sided stone in the colours SetDeoxysTrianglePalette loads, drawn with its slide and its burst by legend_look.rs, not a thing the people's update draws (0.24.0)."}
   }
 }
