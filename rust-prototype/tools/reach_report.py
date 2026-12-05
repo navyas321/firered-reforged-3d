@@ -2,7 +2,7 @@
 a wild table, a gift or fixed battle in a script, an in-game trade, a roamer, a starter, an evolution or the Day Care. Two views:
 
   firered: one FireRed cartridge and nothing else (no trade, no clock, no contests; the ALTERING CAVE's first table only);
-  modern:  FireRed's own plus what this game adds today (the LINKING CORD's trade evolutions, the own scenes' gifts).
+  modern:  FireRed's own plus what this game adds today (the LINKING CORD's trade evolutions, the PRISM SCALE, the own scenes' gifts).
 
 "Reachable" means by some playthrough (a one-time choice, as the starters, the fossils or the Dojo's fighters, counts for every
 choice). Writes tools/reach-allow.json (the lists the Rust test src/reach.rs compares the game's own data against) with --write;
@@ -57,6 +57,10 @@ def egg_groups():
     return out
 
 
+def species_id(name):
+    return 'SPECIES_' + name.upper().replace(' ', '_').replace('.', '').replace("'", '')
+
+
 def wild(data, view):
     """Every kind of a wild table; under Modern the ALTERING CAVE holds each of its nine tables in turn (PX-9), FireRed's holds the first."""
     seen = set()
@@ -66,7 +70,10 @@ def wild(data, view):
             for kind in ('land', 'water', 'rock_smash', 'fishing'):
                 group = table.get(kind)
                 for slot in (group or {}).get('slots', []):
-                    seen.add('SPECIES_' + slot['species'].upper().replace(' ', '_').replace('.', '').replace("'", ''))
+                    seen.add(species_id(slot['species']))
+                    # PX-1: Modern takes both versions' Pokemon, so a slot's LeafGreen kind is reached too.
+                    if view == 'modern' and slot.get('lg'):
+                        seen.add(species_id(slot['lg']['species']))
     return seen
 
 
@@ -124,7 +131,8 @@ def reach(view, data, all_kinds, evo, eggs):
             if sid not in got:
                 continue
             for method, _, target in rows:
-                if method in NEVER_HERE or (method in TRADE and view != 'modern') or target in got:
+                # PX-3: Modern's PRISM SCALE is FEEBAS's road to MILOTIC where FireRed's (beauty) has none.
+                if (method in NEVER_HERE and not (method == 'EVO_BEAUTY' and view == 'modern')) or (method in TRADE and view != 'modern') or target in got:
                     continue
                 got.add(target)
                 changed = True

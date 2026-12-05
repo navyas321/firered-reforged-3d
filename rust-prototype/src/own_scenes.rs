@@ -1859,6 +1859,25 @@ mod tests {
         assert_eq!(state.bag.pockets[1].iter().filter(|s| s.item == core.ids["ITEM_MYSTIC_TICKET"]).map(|s| s.quantity).sum::<u16>(), 1, "the tickets once");
     }
 
+    /// PX-3: at the link Celio also hands over one PRISM SCALE (Modern), once, with the starter and the tickets; none under FireRed original.
+    #[test]
+    fn celio_hands_over_the_prism_scale_once_under_modern_and_never_under_firered_original() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let flag = |n: &str| term(n).unwrap().0 as u16;
+        let scales = |state: &State| state.bag.pockets[0].iter().filter(|s| s.item == core.ids["ITEM_PRISM_SCALE"]).map(|s| s.quantity).sum::<u16>();
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        own_kinds(&mut state, 30);
+        let shown = run_script(&field, &core, &mut state, CELIO_LINK, &[true, false]);
+        assert!(shown.contains(&field.labels["OwnScene_Text_CelioPrismScale"]), "{shown:?}");
+        assert!(scales(&state) == 1 && state.events.flag_get(flag("FLAG_GAME_PRISM_SCALE")));
+        run_script(&field, &core, &mut state, CELIO_TALK, &[true, false]);
+        assert_eq!(scales(&state), 1, "once");
+        let mut original = game(&core, Rules::firered(), &[], 0, 1);
+        own_kinds(&mut original, 30);
+        run_script(&field, &core, &mut original, CELIO_LINK, &[true, false]);
+        assert_eq!(scales(&original), 0, "FireRed original has no scale");
+    }
+
     /// A refused offer gives nothing and counts nothing: the offer comes again on his next talk.
     #[test]
     fn celio_asks_again_after_a_no() {

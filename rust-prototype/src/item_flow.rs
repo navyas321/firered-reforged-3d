@@ -743,6 +743,33 @@ mod tests {
         assert!(state.bag.has(&data, coat, 1) && !state.bag.has(&data, coat, 2));
     }
 
+    /// PX-3 through the real path: a PRISM SCALE used on FEEBAS makes MILOTIC as a stone does, once the National POKéDEX is on (before it: refused,
+    /// the scale kept); used on any other kind it would have no effect.
+    #[test]
+    fn a_prism_scale_used_on_feebas_makes_milotic() {
+        let (data, mut state, run) = setup();
+        let scale = give(&mut state, &data, "ITEM_PRISM_SCALE", 2);
+        assert_eq!(iu::field_use(&data, scale), iu::FieldUse::Party);
+        let (feebas, milotic) = (data.ids["SPECIES_FEEBAS"], data.ids["SPECIES_MILOTIC"]);
+        state.party = vec![mon_of(&data, "SPECIES_ONIX", 30), mon_of(&data, "SPECIES_FEEBAS", 30)];
+        let mut team = Team::default();
+        begin(&mut team, &mut state, &data, scale);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
+        assert_eq!(lines(&team), vec![iu::wont_have_effect(&data)]);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Left);
+        begin(&mut team, &mut state, &data, scale);
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
+        assert_eq!((lines(&team), state.party[1].species), (vec![iu::wont_have_effect(&data)], feebas));
+        assert!(state.bag.has(&data, scale, 2));
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Left);
+        state.enable_national_pokedex().unwrap();
+        begin(&mut team, &mut state, &data, scale);
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Evolve(1, milotic));
+        assert!(state.bag.has(&data, scale, 1) && !state.bag.has(&data, scale, 2));
+    }
+
     #[test]
     fn a_potion_asks_who_heals_uses_itself_up_and_says_firered_s_line() {
         let (data, mut state, run) = setup();

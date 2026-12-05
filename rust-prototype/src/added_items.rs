@@ -17,6 +17,11 @@ pub const LINKING_CORD_ID: u16 = 375;
 pub const DESTINY_KNOT: &str = "ITEM_DESTINY_KNOT";
 pub const DESTINY_KNOT_ID: u16 = 376;
 
+/// The PRISM SCALE (PX-3): the later games' item that makes FEEBAS MILOTIC where FireRed's way (beauty, the contests) has no road here. It is used on
+/// the Pokemon as a stone is (the evolution table's EVO_ITEM row for FEEBAS is added with it) and is used up. Celio hands one over at the Hoenn link.
+pub const PRISM_SCALE: &str = "ITEM_PRISM_SCALE";
+pub const PRISM_SCALE_ID: u16 = 377;
+
 /// One added item's row of the table, in the shape of FireRed's own rows (the fields `Data::items` readers look at).
 fn key_item(name: &str, id: &str, description: &str) -> Item {
     let mut fields: HashMap<String, serde_json::Value> = HashMap::new();
@@ -64,6 +69,20 @@ It passes on five IVs to a baby.",
         "battleUseFunc": "NULL", "secondaryId": 0,
     });
     data.items.insert(DESTINY_KNOT_ID, serde_json::from_value(row).map_err(|e| format!("{DESTINY_KNOT}: {e}"))?);
+    if data.items.contains_key(&PRISM_SCALE_ID) || data.ids.insert(PRISM_SCALE.into(), PRISM_SCALE_ID).is_some() {
+        return Err(format!("{PRISM_SCALE}: already in the tables"));
+    }
+    // An item of the ITEMS pocket the BAG's USE takes to the Pokemon chooser, as a stone (FieldUseFunc_EvoItem); it is used up by the evolution.
+    let scale = serde_json::json!({
+        "pocket": "POCKET_ITEMS", "english": "PRISM SCALE", "itemId": PRISM_SCALE, "price": 0, "holdEffect": "HOLD_EFFECT_NONE", "holdEffectParam": 0,
+        "description_english": "A mysterious scale that makes a\nFEEBAS evolve into MILOTIC\nwhen it is used on it.",
+        "importance": 0, "registrability": 0, "type": "ITEM_TYPE_BAG_MENU", "fieldUseFunc": "FieldUseFunc_EvoItem", "battleUsage": 0,
+        "battleUseFunc": "NULL", "secondaryId": 0,
+    });
+    data.items.insert(PRISM_SCALE_ID, serde_json::from_value(scale).map_err(|e| format!("{PRISM_SCALE}: {e}"))?);
+    // FireRed's FEEBAS evolves by beauty (EVO_BEAUTY, the contests' condition), which nothing here raises: the scale is its way.
+    let (feebas, milotic) = (data.ids["SPECIES_FEEBAS"], data.ids["SPECIES_MILOTIC"]);
+    data.species.get_mut(&feebas).ok_or("FEEBAS has no row")?.evolutions.push(("EVO_ITEM".to_string(), PRISM_SCALE_ID, milotic));
     Ok(())
 }
 
@@ -85,7 +104,7 @@ mod tests {
         let firered_ids = data.ids.iter().filter(|(k, v)| k.starts_with("ITEM_") && **v == id).count();
         assert_eq!(firered_ids, 1, "no other item has the number");
         // The KEY STONE and the Mega Stones (mega.rs) are numbered above this one, from 400.
-        assert!(data.items.keys().filter(|k| **k != id && **k < crate::mega::KEY_STONE_ITEM).all(|k| *k < id), "above every item FireRed has");
+        assert!(data.items.keys().filter(|k| **k != id && **k < crate::mega::KEY_STONE_ITEM).all(|k| *k < id || [DESTINY_KNOT_ID, PRISM_SCALE_ID].contains(k)), "above every item FireRed has");
     }
 
     /// BR-6: the DESTINY KNOT is an item of the game's data, in the ITEMS pocket, under a number of its own, held by nobody and sold nowhere.

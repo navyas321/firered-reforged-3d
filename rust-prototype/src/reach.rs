@@ -64,7 +64,8 @@ pub fn reachable(data: &Data, wild: &encounter::Data, modern: bool) -> BTreeSet<
         for table in tables {
             let slots = [&table.land, &table.water, &table.rock_smash].into_iter().flatten().flat_map(|g| g.slots.iter());
             let fishing = table.fishing.iter().flat_map(|g| g.slots.iter());
-            got.extend(slots.chain(fishing).filter_map(|s| from_table(data, &s.species)));
+            // PX-1: Modern takes both versions' Pokemon, so a slot's LeafGreen kind is reached too; FireRed original has FireRed's alone.
+            got.extend(slots.chain(fishing).flat_map(|s| s.kinds(modern)).filter_map(|name| from_table(data, name)));
         }
     }
     // FireRed's own cartridge reaches LUGIA, HO-OH and DEOXYS only by event tickets nobody can get: a kind only an event battle gives is Modern's.
@@ -90,8 +91,10 @@ pub fn reachable(data: &Data, wild: &encounter::Data, modern: bool) -> BTreeSet<
         let snapshot: Vec<u16> = got.iter().copied().collect();
         for sid in snapshot {
             let Some(kind) = data.species.get(&sid) else { continue };
-            for (method, _, to) in &kind.evolutions {
-                if NEVER_HERE.contains(&method.as_str()) || (TRADE.contains(&method.as_str()) && !modern) {
+            for (method, param, to) in &kind.evolutions {
+                // MILOTIC comes by the PRISM SCALE's EVO_ITEM row (added_items.rs), Modern only; EVO_BEAUTY's own row stays unreachable.
+                let scale = method == "EVO_ITEM" && !modern && data.ids.get(crate::added_items::PRISM_SCALE) == Some(param);
+                if NEVER_HERE.contains(&method.as_str()) || (TRADE.contains(&method.as_str()) && !modern) || scale {
                     continue;
                 }
                 if all.contains(to) {
