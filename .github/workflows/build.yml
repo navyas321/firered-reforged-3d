@@ -425,6 +425,9 @@ jobs:
           python -m pip install --disable-pip-version-check numpy lz4 texture2ddecoder
           python -I tools/letsgo/test_ride_rule.py
           if ($LASTEXITCODE) { throw 'ride_rule.py tests failed' }
+          # Setup's import by every core (0.17.2): the pool and the one-core run make the same files, on made-up input.
+          python -I tools/letsgo/test_import_pool.py
+          if ($LASTEXITCODE) { throw 'import pool tests failed' }
           # The bicycle's own look (RD-7): its parts cut by rule, its motions, and the rider's two-bone limbs, on made-up meshes.
           python -I tools/letsgo/test_bike_rule.py
           if ($LASTEXITCODE) { throw 'bike_rule.py tests failed' }

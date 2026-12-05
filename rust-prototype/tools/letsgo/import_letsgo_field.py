@@ -41,7 +41,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, wall_faces, register_areas, glb_merge, door_rule  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, wall_faces, register_areas, glb_merge, door_rule, par, field_parts  # noqa: E402
 
 SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
@@ -1927,26 +1927,38 @@ def main(romfs, out, work, only=None, log=print):
         # Setup shows a player the import moving and counts each "field: <area> (n of N)" line as progress (a long run
         # is never taken for a stuck one): one line as each area begins, N the areas made here.
         only = [m for m, v in MAPS.items() if not v.get('released')]
+        if os.environ.get('FR3D_LETSGO_FIELD_MAPS'):
+            only = [m for m in only if m in os.environ['FR3D_LETSGO_FIELD_MAPS'].split(',')]     # developers: a few maps, to try a change
         order = [m for m in plan() if m in only] + [m for m in HARBOURS if m in only]
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
         subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
+        open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. A part made alone is what a whole run makes (a map is levelled to the maps made before it, read back from
         # `out`; one made later is not yet there either way), so the files are the same ones.
-        cut = order.index('route25') + 1 if 'route25' in order else len(order)
         # S45: the maps after V-1's in parts of four (a part's memory grows with each map it makes).
-        rest = order[cut:]
-        v1 = [m for m in rest if m in V1_MAPS]
-        later = [m for m in rest if m not in V1_MAPS]
-        done = 0
-        for part in [order[:cut], v1] + [later[i:i + 4] for i in range(0, len(later), 4)]:
-            if part:
+        parts = field_parts.partition(order, V1_MAPS)
+        count = par.workers(len(parts), field_parts.PART_MEMORY)
+        if count <= 1:
+            done = 0
+            for part in parts:
                 subprocess.run([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, out] + part, check=True,
                                env=dict(os.environ, FR3D_LETSGO_NO_WALLS='1', FR3D_LETSGO_FIELD_BASE=str(done),
                                         FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
                 done += len(part)
+            write_walls(out, log=log)
+            return
+        # Several parts at once (0.17.2): see field_parts.py. The released maps' walls first; each part writes the walls of its own maps.
         write_walls(out, log=log)
+
+        def launch(index, part, part_out, part_work, base):
+            return subprocess.Popen([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, part_out] + part, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, encoding='utf-8', errors='replace', bufsize=1,
+                                    env=dict(os.environ, FR3D_LETSGO_FIELD_BASE=str(base), FR3D_LETSGO_FIELD_TOTAL=str(len(order)), FR3D_LETSGO_WORK=part_work))
+        maps_ = world()
+        field_parts.run_parts(parts, {m: {c['map'] for c in maps_[m]['connections']} for m in order}, out, work, launch,
+                              say=lambda line: print(line, flush=True), workers=count, released=[m for m, v in MAPS.items() if v.get('released')])
         return
     maps = world()
     models = Models(romfs, work)
