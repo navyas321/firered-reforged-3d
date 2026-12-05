@@ -70,7 +70,13 @@ pub(super) enum Act {
     /// The TOWN MAP opened from the BAG (0.16.0, LEFT-OUT row 56), as a player does it: START, BAG, the KEY ITEMS pocket, the TOWN MAP,
     /// USE; the map is pictured once it has stood on screen, then closed with B and every menu shut.
     TownMap,
+    /// Walk toward the map (to the cell) with B held, as a player runs (0.17.0, RUNNING SHOES by preset): the smoke only presses the keys,
+    /// and writes down how many ticks each step took (16 on foot, 8 running) until SPRINT_STEPS steps are taken.
+    Sprint(&'static str, Option<(i32, i32)>),
 }
+
+/// Steps a Sprint takes before it is done.
+pub(super) const SPRINT_STEPS: usize = 8;
 
 /// What a training stop trains for: ONE rule, read from the game's own trainer data (0.12.0 G-2).
 #[derive(Clone, Copy, Debug)]
@@ -99,6 +105,8 @@ pub(super) struct Seen<'a> {
     pub fought: &'a [String],
     /// The TOWN MAP has been open and pictured (Act::TownMap).
     pub town_map_seen: bool,
+    /// The ticks each step of the last Sprint took (16 on foot, 8 running).
+    pub sprint: &'a [u8],
 }
 
 pub(super) struct Beat {
@@ -173,6 +181,31 @@ const BEATS: &[Beat] = &[
     },
     Beat { name: "Out of Mt. Moon onto Route 4", reached: |w| w.s.game.map == "route4", acts: &[Act::Go("cerulean", None)] },
     Beat { name: "Cerulean City", reached: |w| w.s.game.map == "cerulean", acts: &[Act::Go("cerulean", None)] },
+];
+
+/// RUNNING SHOES by preset (0.17.0), the proof's beats (FR3D_STORY_SHOES=modern | firered): every one is known from how the player moves with B held
+/// and from what the game says, never from a flag written by the smoke.
+const SHOES_MODERN: &[Beat] = &[Beat {
+    name: "Modern: B runs from the first steps, no aide",
+    reached: |w| w.sprint.len() >= SPRINT_STEPS && w.sprint.iter().all(|t| *t == 8) && w.s.game.running_shoes && w.session.state.has_running_shoes(),
+    acts: &[Act::Sprint("route1", None)],
+}];
+const SHOES_FIRERED: &[Beat] = &[
+    Beat {
+        name: "FireRed original: B held does not run before the aide",
+        reached: |w| w.sprint.len() >= SPRINT_STEPS && w.sprint.iter().all(|t| *t == 16) && !w.s.game.running_shoes && !w.session.state.has_running_shoes(),
+        acts: &[Act::Sprint("pewter", Some((28, 19)))],
+    },
+    Beat {
+        name: "FireRed original: the aide gives the RUNNING SHOES",
+        reached: |w| w.session.state.has_running_shoes() && w.s.game.running_shoes && w.said.iter().any(|l| l.contains("running shoes")),
+        acts: &[Act::Go("route3", None)],
+    },
+    Beat {
+        name: "FireRed original: B runs after the aide",
+        reached: |w| w.sprint.len() >= SPRINT_STEPS && w.sprint.iter().all(|t| *t == 8) && w.s.game.running_shoes,
+        acts: &[Act::Sprint("pewter", Some((28, 19)))], // back west from where the aide left him (Route 3)
+    },
 ];
 
 /// The beats a run plays, in order: the whole story to the CASCADEBADGE, the first half only (FR3D_STORY_HALF=first, which
@@ -348,6 +381,9 @@ pub(super) struct StorySmoke {
     /// The TOWN MAP: frames it has stood open, and whether its picture is taken.
     tm_frames: u32,
     tm_shot: bool,
+    /// Act::Sprint: the ticks each step took, and the cell of the step last counted.
+    sprint: Vec<u8>,
+    sprint_from: Option<Cell>,
 }
 
 #[derive(Default)]
@@ -388,7 +424,14 @@ impl StorySmoke {
         if let Some(stop) = std::env::var("FR3D_STORY_STOP_AFTER").ok().and_then(|n| beats.iter().position(|b| b.name == n)) {
             beats.truncate(stop + 1);
         }
-        if from.is_some() {
+        // FR3D_STORY_SHOES: the RUNNING SHOES proof (0.17.0). `modern` is a NEW GAME to Pallet Town and B held; `firered` is LOAD GAME on a
+        // saved game of the FireRed original preset in Pewter City (FR3D_STORY_FROM), B held, the aide, B held (the saved game is after BROCK's win, with the aide waiting at the east of the city).
+        let shoes = std::env::var("FR3D_STORY_SHOES").ok();
+        if shoes.as_deref() == Some("modern") {
+            beats = BEATS.iter().take(3).chain(SHOES_MODERN.iter()).collect();
+        } else if shoes.as_deref() == Some("firered") {
+            beats = SHOES_FIRERED.iter().collect();
+        } else if from.is_some() {
             // A run from a saved state plays the beats after the one the state was saved at (FR3D_STORY_AFTER names it; the
             // default is the first half's end, Cerulean City).
             let after = std::env::var("FR3D_STORY_AFTER").unwrap_or_else(|_| FIRST_HALF_ENDS.to_string());
@@ -771,7 +814,22 @@ pub(super) fn drive(
             sm.note("the TOWN MAP is open (story-town-map.png)".into());
         }
     }
-    let seen = Seen { s: &s, session: &session, field: &field, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22, said: &sm.said, fought: &sm.fought, town_map_seen: sm.tm_shot };
+    // Act::Sprint writes down the ticks of each step taken where the map lets the player run (an indoor map never does: its steps say nothing).
+    if matches!(beat.acts.get(sm.act), Some(Act::Sprint(..))) {
+        if let Some(m) = &s.game.motion {
+            if sm.sprint_from != Some(m.from) && s.world.map(&s.game.map).allow_running {
+                sm.sprint_from = Some(m.from);
+                sm.sprint.push(m.duration);
+                // The picture of the way he moves, taken in the middle of the sprint.
+                if sm.sprint.len() == SPRINT_STEPS / 2 {
+                    let shot = format!("story-sprint-{:02}.png", sm.beat + 1);
+                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
+                    sm.shots.push(shot);
+                }
+            }
+        }
+    }
+    let seen = Seen { s: &s, session: &session, field: &field, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22, said: &sm.said, fought: &sm.fought, town_map_seen: sm.tm_shot, sprint: &sm.sprint };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
     // A menu left open is not a beat reached (CUT is known the moment it is learned, with the party card still up).
     let menus = menu.open || bag.open || team.open;
@@ -799,10 +857,13 @@ pub(super) fn drive(
             }
         }
         sm.beat += 1;
+        sm.sprint.clear();
+        sm.sprint_from = None;
         (sm.losses, sm.lost) = (0, false);
         (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map) = (0, 0, 0, None, None, None);
         if sm.beat == sm.beats.len() {
-            finish(sm, &path, &session, &mut exit);
+            // A few frames more, so the last beat's picture is saved before the run ends.
+            sm.finish_at = Some(sm.frames + 30);
         }
         return;
     }
@@ -968,6 +1029,29 @@ pub(super) fn drive(
         Act::TownMap => {
             if town_map(sm, &session, &menu, &bag, &bag_shown, &town, &mut keys) {
                 next(sm);
+            }
+        }
+        Act::Sprint(map, cell) => {
+            if sm.sprint.len() >= SPRINT_STEPS {
+                let line = format!(
+                    "B held for {} steps on {}: ticks per step {:?}; the movement gate {}, the player's flag {}",
+                    sm.sprint.len(), s.game.map, sm.sprint, s.game.running_shoes, session.state.has_running_shoes()
+                );
+                sm.note(line);
+                next(sm);
+            } else {
+                match route(&s.world, &at, map, cell.map(|(x, y)| Cell(x, y))) {
+                    Some(path) if path.is_empty() => next(sm),
+                    Some(path) => {
+                        keys.press(KeyCode::ShiftLeft);
+                        keys.press(arrow(path[0], &p));
+                    }
+                    None => {
+                        if sm.act_t % 600 == 1 {
+                            sm.note(format!("no way from {} {:?} to {map}", at.map, at.cell));
+                        }
+                    }
+                }
             }
         }
         Act::Answer(yes) => {
