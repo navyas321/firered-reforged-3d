@@ -221,6 +221,10 @@ impl Table {
     pub fn picture(&self, id: u16) -> Option<String> {
         self.kinds.iter().find(|(_, r)| r.id == Some(id)).map(|(k, _)| format!("{PREFIX}{k}"))
     }
+    /// FireRed's number of the picture `graphics` names (what a script's VAR_OBJ_GFX_ID_n holds), if the table has it.
+    pub fn number(&self, graphics: &str) -> Option<u16> {
+        self.row(graphics).and_then(|r| r.id)
+    }
     /// The picture to draw at play time (PM-8): a variable picture becomes the one its variable holds; any
     /// other comes back as it is. A value the table has no row for stays the variable picture (the stand-in).
     pub fn resolve(&self, graphics: &str, var: impl Fn(u16) -> Option<u16>) -> String {
@@ -363,7 +367,8 @@ mod tests {
             total += objects;
         }
         println!("THINGS: {total} objects");
-        assert_eq!(total, 145, "the things on the maps: 87 balls, 33 cut trees, 15 rocks, 2 + 2 + 2 + 1 + 1 + 1 + 1 of the rest");
+        // The Sevii maps brought the rest: FireRed's map.json files place 178 balls (the game's own scenes add two), 58 boulders and 97 rocks.
+        assert_eq!(total, 394, "the things on the maps: 180 balls, 49 cut trees, 58 boulders, 97 rocks, 2 + 3 + 2 + 1 + 1 + 1 of the rest");
         // A Pokemon placed in the world is not a person; a graphic with no row is not one; people are.
         for pokemon in ["SNORLAX", "CLEFAIRY", "PIKACHU"] {
             assert!(!t.is_person(&format!("{PREFIX}{pokemon}")), "{pokemon}");

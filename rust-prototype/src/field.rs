@@ -58,10 +58,15 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
     (1..KANTO_DEX_COUNT).chain(KANTO_DEX_COUNT + 1..=JOHTO_DEX_COUNT - 3).chain(JOHTO_DEX_COUNT + 1..=NATIONAL_DEX_COUNT - 2).all(caught)
 }
 
+/// HasAllKantoMons (pokedex.c 110-121): every Pokemon of the Kanto Dex caught but MEW.
+pub fn has_all_kanto_mons(caught: impl Fn(u16) -> bool) -> bool {
+    (1..KANTO_DEX_COUNT).all(caught)
+}
+
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
-/// rematch questions (vs_seeker.rs), whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
+/// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 40] = [
+pub const VM_SPECIALS: [&str; 67] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -86,6 +91,10 @@ pub const VM_SPECIALS: [&str; 40] = [
     "HasEnoughMonsForDoubleBattle",
     "ShowTrainerCantBattleSpeech",
     "GetTrainerBattleMode",
+    "EnterSafariMode",
+    "ExitSafariMode",
+    "IsThereRoomInAnyBoxForMorePokemon",
+    "CreateEnemyEventMon",
     "IsThereMonInRoute5Daycare",
     "CountPartyNonEggMons",
     "CountPartyAliveNonEggMons_IgnoreVar0x8004Slot",
@@ -99,9 +108,34 @@ pub const VM_SPECIALS: [&str; 40] = [
     "GetNumMovesSelectedMonHas",
     "BufferMoveDeleterNicknameAndMove",
     "MoveDeleterForgetMove",
-    "EnterSafariMode",
-    "ExitSafariMode",
-    "IsThereRoomInAnyBoxForMorePokemon",
+    "GetDaycareState",
+    "GetDaycarePokemonCount",
+    "GetDaycareMonNicknames",
+    "StoreSelectedPokemonInDaycare",
+    "GetNumLevelsGainedFromDaycare",
+    "GetDaycareCost",
+    "DaycareMonReceivedMail",
+    "RejectEggFromDayCare",
+    "GiveEggFromDaycare",
+    "SetDaycareCompatibilityString",
+    "ShowFieldMessageStringVar4",
+    "BufferBigGuyOrBigGirlString",
+    "DoesPlayerPartyContainSpecies",
+    "PlayerPartyContainsSpeciesWithPlayerID",
+    "SampleResortGorgeousMonAndReward",
+    "SetPostgameFlags",
+    "CapeBrinkGetMoveToTeachLeadPokemon",
+    "HasLearnedAllMovesFromCapeBrinkTutor",
+    // The own specials (own_scenes.rs OWN_SPECIALS, numbered from OWN_SPECIAL_BASE): answered below by name, the same as FireRed's.
+    "MasterDuelCheck",
+    "MasterShowMeCheck",
+    "MasterGiveTitle",
+    "MasterTitleCount",
+    "MasterNextTitle",
+    // The bed's and OAK's (0.20.0): the own specials of the other line.
+    "BedRestTarget",
+    "RestAtBed",
+    "JohtoStarterOpen",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -255,11 +289,15 @@ pub enum Host {
     OldManLesson,
     /// A map cell's metatile changed (setmetatile), on the current map, at map coordinates.
     SetMetatile { x: u16, y: u16, metatile: u16, impassable: bool },
+    /// `setmaplayoutindex` (scrcmd.c ScrCmd_setmaplayoutindex): the current map takes the second layout of this LAYOUT_ number (Map::set_layout).
+    SetMapLayout(u16),
     /// `getplayerxy`: the player's cell goes into the two variables (their numbers), x then y.
     PlayerXy { x: u16, y: u16 },
     /// `setdynamicwarp`: where the doors of a lift lead now (scrcmd.c ScrCmd_setdynamicwarp: the map, the warp id, and x and y
     /// through VarGet). The field keeps it on the game (Game::dynamic_warp).
     DynamicWarp { map: [u8; 2], x: u16, y: u16 },
+    /// setescapewarp (ScrCmd_setescapewarp, SetEscapeWarp): where the ESCAPE ROPE and DIG lead from this map on.
+    EscapeWarp { map: [u8; 2], x: u16, y: u16 },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -296,13 +334,14 @@ pub fn mons_state_to_doubles(party: &[crate::core::Pokemon]) -> u16 {
     if party.len() == 1 {
         return PLAYER_HAS_ONE_MON;
     }
-    let alive = party.iter().filter(|p| p.hp != 0 && p.species != 0 && p.species != SPECIES_EGG).count();
+    let alive = party.iter().filter(|p| p.hp != 0 && p.species != 0 && p.species != SPECIES_EGG && !p.is_egg).count();
     if alive > 1 {
         PLAYER_HAS_TWO_USABLE_MONS
     } else {
         PLAYER_HAS_ONE_USABLE_MON
     }
 }
+
 
 pub struct Vm {
     pub pc: Option<u32>,
@@ -330,6 +369,10 @@ pub struct Vm {
     /// A text the script shows in place of an original one (its address), as raw script text: Oak's aide's last line
     /// under the EXP. SHARE row ON (D-297, A-149). None otherwise.
     pub text_override: Option<(u32, String)>,
+    /// gStringVar4: the text a special wrote for `msgbox gStringVar4` to show (the Trainer Tower's speeches), in the field text's form.
+    pub string4: Option<String>,
+    /// gStringVar4 as the Four Island Day Care woman's compatibility line leaves it (breeding.rs): what `ShowFieldMessageStringVar4` shows. None otherwise.
+    pub string_var4: Option<String>,
     /// gFieldEffectArguments (field_effect.c): what `setfieldeffectargument` stored for the field effect that follows
     /// (a field move's party slot is argument 0).
     pub field_effect_arguments: [i16; 8],
@@ -353,6 +396,11 @@ const AIDE_SCRIPTS: [&str; 3] = [
 ];
 /// The aide's line that explains the EXP. SHARE itself.
 const AIDE_EXPLAIN: &str = "Route15_WestEntrance_2F_Text_ExplainExpShare";
+/// JE-2: OAK's aide in the Route 11 gate (data/maps/Route11_EastEntrance_2F/scripts.inc), who gives the ITEMFINDER at 30 kinds caught: the
+/// last line of both his talks (the one that gives it and every later one) explains it, and under Modern one line follows it.
+const JUDGE_AIDE_EXPLAIN: &str = "Route11_EastEntrance_2F_Text_ExplainItemfinder";
+/// JE-6: the Pokemon Center nurse's line before she takes the team (pkmn_center_nurse.inc, EventScript_PkmnCenterNurse_HealPkmn).
+const NURSE_TAKES_TEAM: &str = "Text_TakeYourPkmnForFewSeconds";
 
 /// Whether `pc` is inside one of the aide's scripts: each from its label to the next label of the archive (worked out
 /// once: the archive is the pinned one).
@@ -424,6 +472,8 @@ impl Vm {
             battle_not_enough_text: 0,
             intro_stage: 0,
             text_override: None,
+            string4: None,
+            string_var4: None,
             field_effect_arguments: [0; 8],
             lent: None,
             wild: None,
@@ -497,6 +547,12 @@ impl Vm {
     fn result(state: &mut State, value: u16) -> Result<(), String> {
         Self::write(state, 0x800d, value)
     }
+    /// Calls the archive's script `label` from the command after the one just run (`call`): a special that goes on with an own script,
+    /// whose `return` brings the script back to what follows the special.
+    pub fn call_label(&mut self, data: &Data, label: &str) -> Result<(), String> {
+        let address = data.label(label)?;
+        self.jump(data, address, true)
+    }
     fn jump(&mut self, data: &Data, address: u32, call: bool) -> Result<(), String> {
         if address as usize >= data.bytes.len() {
             return Err(format!(
@@ -544,6 +600,9 @@ impl Vm {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
+        // The game's own scripts ask which world they run in (SV-11 to SV-14): VAR_GAME_MODERN_WORLD is 1 where the preset has what FireRed
+        // does not (`Rules::beyond_kanto`). Only the runner writes it; FireRed's scripts never read it.
+        let _ = state.events.var_set(crate::own_scenes::VAR_GAME_MODERN_WORLD, u16::from(state.rules().beyond_kanto()));
         for _ in 0..budget {
             let Some(pc) = self.pc else {
                 return Ok(Step::End);
@@ -636,6 +695,13 @@ impl Vm {
                     let egg = core.ids.get("ITEM_LUCKY_EGG").and_then(|id| core.items.get(id));
                     let text = egg.and_then(|i| i.fields.get("description_english")).and_then(|v| v.as_str()).ok_or("Missing LUCKY EGG description")?;
                     self.text_override = Some((value, text.replacen("\\n", "\\p", 1) + "$"));
+                }
+                // JE-2: under Modern the aide of Route 11 adds one line after his own about the ITEMFINDER, and the JUDGE is the player's
+                // (a save already past him gets it on the next talk, which says the same last line).
+                if state.rules().modern_extras() && data.labels.get(JUDGE_AIDE_EXPLAIN) == Some(&value) {
+                    let own = data.text(value)?.trim_end_matches('$');
+                    self.text_override = Some((value, format!("{own}\\p{}$", crate::judge::AIDE_LINE)));
+                    state.events.flag_set(crate::game_flags::id(crate::game_flags::JUDGE_FROM_OAKS_AIDE));
                 }
             }
             "copylocal" => {
@@ -882,6 +948,12 @@ impl Vm {
                     map,
                 }));
             }
+            // ScrCmd_setweather and ScrCmd_doweather (scrcmd.c 1100-1120): the field's weather. The game has no field weather (none is drawn on
+            // any map), so the kind it is told is read and left: the Navel Rock summit's HO-OH scene clears the summit's shade with it.
+            "setweather" => {
+                let _kind = self.half(data)?;
+            }
+            "doweather" => {}
             "setworldmapflag" => {
                 let id = self.half(data)?;
                 state.events.flag_set(id);
@@ -895,11 +967,13 @@ impl Vm {
             "faceplayer" => return Ok(Some(Host::FacePlayer)),
             "message" => {
                 let address = self.word(data)?;
-                return Ok(Some(Host::Message(if address == 0 {
-                    self.locals[0]
-                } else {
-                    address
-                })));
+                let address = if address == 0 { self.locals[0] } else { address };
+                // JE-6: under Modern the nurse, before she takes the team, says that a member may be infected with POKeRUS.
+                if state.rules().modern_extras() && crate::pokerus::team_infected(&state.party) && data.labels.get(NURSE_TAKES_TEAM) == Some(&address) {
+                    let own = data.text(address)?;
+                    self.text_override = Some((address, format!("{}{own}", crate::pokerus::NURSE_LINE)));
+                }
+                return Ok(Some(Host::Message(address)));
             }
             "closemessage" => return Ok(Some(Host::CloseMessage)),
             "waitmessage" => return Ok(Some(Host::WaitMessage)),
@@ -994,6 +1068,11 @@ impl Vm {
                 let (metatile, impassable) = (self.value(data, state)?, self.value(data, state)? != 0);
                 return Ok(Some(Host::SetMetatile { x, y, metatile, impassable }));
             }
+            // ScrCmd_setmaplayoutindex: SetCurrentMapLayout(VarGet(ScriptReadHalfword)).
+            "setmaplayoutindex" => {
+                let layout = self.value(data, state)?;
+                return Ok(Some(Host::SetMapLayout(layout)));
+            }
             // The message box's frame: a sign's or the usual one (ScrCmd_signmsg / normalmsg). The field draws one
             // box for both.
             "signmsg" | "normalmsg" => {}
@@ -1017,19 +1096,65 @@ impl Vm {
                     None
                 };
                 let index = self.half(data)?;
-                let table = data.label("gSpecials")? as usize + usize::from(index) * 4;
-                let address = data
-                    .bytes
-                    .get(table..table + 4)
-                    .ok_or("Invalid special index")?;
-                let address = u32::from_le_bytes(address.try_into().unwrap());
-                let name = data
-                    .imports
-                    .get(&address)
-                    .ok_or("Unresolved special")?
-                    .clone();
+                let name = if index >= crate::own_scenes::OWN_SPECIAL_BASE {
+                    // An own special (own_scenes.rs OWN_SPECIALS): past FireRed's table, answered below.
+                    crate::own_scenes::OWN_SPECIALS.get(usize::from(index - crate::own_scenes::OWN_SPECIAL_BASE)).ok_or("Invalid own special")?.to_string()
+                } else {
+                    let table = data.label("gSpecials")? as usize + usize::from(index) * 4;
+                    let address = data
+                        .bytes
+                        .get(table..table + 4)
+                        .ok_or("Invalid special index")?;
+                    let address = u32::from_le_bytes(address.try_into().unwrap());
+                    data.imports
+                        .get(&address)
+                        .ok_or("Unresolved special")?
+                        .clone()
+                };
                 let result = destination.unwrap_or(0x800d);
                 match name.as_str() {
+                    // The Master Trainers' own specials (0.25.0, master_trainers.rs): the kind is VAR_0x8004's.
+                    // MasterDuelCheck: the verdict's code (0 ready, 1 no Pokemon of the kind, 2 no Pokemon at all, 3 beaten today, 4 the rule is off).
+                    "MasterDuelCheck" => {
+                        let kind = state.events.var_get(0x8004)?;
+                        let verdict = crate::master_trainers::verdict(state, kind, crate::master_trainers::today());
+                        state.events.var_set(result, verdict.code())?;
+                        return Ok(None);
+                    }
+                    // MasterShowMeCheck (MT-5): 0 a Pokemon of the kind at level 70 or above is in the team, 1 none is, 2 the title is won already.
+                    "MasterShowMeCheck" => {
+                        let kind = state.events.var_get(0x8004)?;
+                        let code = if !state.rules().master_trainers() {
+                            1
+                        } else if state.masters.won.contains_key(&kind) {
+                            2
+                        } else if crate::master_trainers::show_me_bar(state, kind) {
+                            0
+                        } else {
+                            1
+                        };
+                        state.events.var_set(result, code)?;
+                        return Ok(None);
+                    }
+                    // MasterGiveTitle: the title of the kind is won (a show-me trainer's); TRUE when it makes the GRAND MASTER.
+                    "MasterGiveTitle" => {
+                        let kind = state.events.var_get(0x8004)?;
+                        let grand = crate::master_trainers::record_win(state, kind, crate::master_trainers::today());
+                        state.events.var_set(result, u16::from(grand))?;
+                        return Ok(None);
+                    }
+                    // MasterTitleCount: how many titles the player can show (the GRAND MASTER counts).
+                    "MasterTitleCount" => {
+                        state.events.var_set(result, state.masters.titles().len() as u16)?;
+                        return Ok(None);
+                    }
+                    // MasterNextTitle (MT-7): the title after the shown one is the shown one now; its kind's name is {STR_VAR_1} ("GRAND" for the GRAND MASTER).
+                    "MasterNextTitle" => {
+                        let next = state.masters.next_title(state.masters.shown);
+                        state.masters.shown = next;
+                        self.strings[0] = if next == crate::master_trainers::GRAND { "GRAND".to_string() } else { core.species_label(next) };
+                        return Ok(None);
+                    }
                     // GetProfOaksRatingMessage (prof_pc.c 106-109): ShowFieldMessage of the rating for VAR_0x8004's count,
                     // VAR_RESULT TRUE when complete; the script waits on it (waitmessage) as on any message.
                     "GetProfOaksRatingMessage" => {
@@ -1037,6 +1162,36 @@ impl Vm {
                         let (text, complete) = rating_text(&data.rating, count, state.pokedex.caught_national(KANTO_DEX_COUNT));
                         state.events.var_set(0x800d, u16::from(complete))?;
                         return Ok(Some(Host::Message(data.label(text)?)));
+                    }
+                    // The bed (TD-5, own special): VAR_RESULT is 0 when there is nothing to rest through (PC CLOCK, ALWAYS DAY), 1 when the
+                    // bed offers a rest until night, 2 until morning.
+                    "BedRestTarget" => {
+                        let offer = crate::daynight::bed_offer(state.rules().day_night(), state.day_time);
+                        state.events.var_set(result, match offer {
+                            None => 0,
+                            Some(crate::daynight::Rest::UntilNight) => 1,
+                            Some(crate::daynight::Rest::UntilMorning) => 2,
+                        })?;
+                        return Ok(None);
+                    }
+                    // Script_UpdateTrainerFanClubGameClear: the Hall of Fame's own script calls it as the game is cleared (hall_of_fame.inc
+                    // EventScript_SetDefeatedEliteFourFlagsVars). The Fan Club is not in the game; the two tickets of the event islands
+                    // come here (AL-4a, AL-4b).
+                    "Script_UpdateTrainerFanClubGameClear" => {
+                        state.give_event_tickets(core);
+                        return Ok(None);
+                    }
+                    // PX-10: how many Johto starters OAK can give now (own_scenes::johto_starters_open).
+                    "JohtoStarterOpen" => {
+                        state.events.var_set(result, crate::own_scenes::johto_starters_open(state))?;
+                        return Ok(None);
+                    }
+                    // The rest itself: the game's time moves to the next 20:00 or 07:00. Nothing else changes (no healing).
+                    "RestAtBed" => {
+                        if let Some(rest) = crate::daynight::bed_offer(state.rules().day_night(), state.day_time) {
+                            state.day_time = crate::daynight::rest_until(rest);
+                        }
+                        return Ok(None);
                     }
                     // HasAllMons (pokedex.c 123-150).
                     "HasAllMons" => {
@@ -1046,7 +1201,7 @@ impl Vm {
                     // HasAllKantoMons (pokedex.c 110-121): every Pokemon of the Kanto Dex caught but MEW (the Condominiums' designer,
                     // the trainer card's star).
                     "HasAllKantoMons" => {
-                        state.events.var_set(result, u16::from((1..KANTO_DEX_COUNT).all(|n| state.pokedex.caught_national(n))))?;
+                        state.events.var_set(result, u16::from(has_all_kanto_mons(|n| state.pokedex.caught_national(n))))?;
                         return Ok(None);
                     }
                     // ShouldTryRematchBattle (vs_seeker.c 1013-1045): TRUE when the trainer of the command just run is in the table and
@@ -1186,6 +1341,70 @@ impl Vm {
                         }
                         return Ok(None);
                     }
+                    // Four Island's Day Care (breeding.rs; daycare.c): the two kept Pokemon, the egg and the woman's words.
+                    "GetDaycareState"
+                    | "GetDaycarePokemonCount"
+                    | "GetDaycareMonNicknames"
+                    | "StoreSelectedPokemonInDaycare"
+                    | "GetNumLevelsGainedFromDaycare"
+                    | "GetDaycareCost"
+                    | "DaycareMonReceivedMail"
+                    | "RejectEggFromDayCare"
+                    | "GiveEggFromDaycare" => {
+                        if let Some(answer) = crate::breeding::special(&name, core, state, &mut self.strings)? {
+                            state.events.var_set(result, answer)?;
+                        }
+                        return Ok(None);
+                    }
+                    // SetDaycareCompatibilityString (daycare.c 1338): gStringVar4 is the line of the pair's score; ShowFieldMessageStringVar4
+                    // (field_specials.c 120) shows it as the script's message, in the place of an original text the script does not use after it.
+                    "SetDaycareCompatibilityString" => {
+                        self.string_var4 = Some(crate::breeding::compatibility_line(core, state));
+                        return Ok(None);
+                    }
+                    "ShowFieldMessageStringVar4" if self.string_var4.is_some() => {
+                        let at = data.label("DayCare_Text_Huh")?;
+                        self.text_override = Some((at, self.string_var4.take().unwrap_or_default() + "$"));
+                        return Ok(Some(Host::Message(at)));
+                    }
+                    // The Sevii story's specials (sevii_story.rs; field_specials.c, save_location.c): Lostelle's "Big guy", Selphy's wish and the
+                    // party checks of her house and the Egg Gentleman's, the postgame flag Celio's link sets.
+                    "BufferBigGuyOrBigGirlString"
+                    | "DoesPlayerPartyContainSpecies"
+                    | "PlayerPartyContainsSpeciesWithPlayerID"
+                    | "SampleResortGorgeousMonAndReward"
+                    | "SetPostgameFlags" => {
+                        if let Some(answer) = crate::sevii_story::special(&name, core, state, &mut self.strings)? {
+                            state.events.var_set(result, answer)?;
+                        }
+                        return Ok(None);
+                    }
+                    // CapeBrinkGetMoveToTeachLeadPokemon (field_specials.c 2219-2268): VAR_RESULT TRUE when a Pokemon can be taught; 0x8005 is the
+                    // tutor number, 0x8006 the moves it knows, 0x8007 its slot; STR_VAR_2 is the move's name. FireRed original looks at the lead
+                    // only; Modern at the whole party (SV-16, SV-17: State::cape_brink_offer).
+                    "CapeBrinkGetMoveToTeachLeadPokemon" => {
+                        let offer = state.cape_brink_offer(core);
+                        if let Some((tutor, slot, known)) = offer {
+                            state.events.var_set(0x8005, tutor as u16)?;
+                            state.events.var_set(0x8006, known as u16)?;
+                            state.events.var_set(0x8007, slot as u16)?;
+                            let mv = core.tutor_move(tutor).ok_or("No Cape Brink move")?;
+                            *self.strings.get_mut(1).ok_or("Invalid string buffer")? =
+                                core.text.move_name(mv).map_or_else(|| crate::learn::move_label(core, mv), str::to_string);
+                        } else {
+                            state.events.var_set(0x8007, 0)?;
+                        }
+                        state.events.var_set(result, u16::from(offer.is_some()))?;
+                        return Ok(None);
+                    }
+                    // HasLearnedAllMovesFromCapeBrinkTutor (field_specials.c 2269-2290): the move of tutor number 0x8005 is taught (its flag is set);
+                    // TRUE when all three are.
+                    "HasLearnedAllMovesFromCapeBrinkTutor" => {
+                        let tutor = usize::from(state.events.var_get(0x8005)?);
+                        let all = state.cape_brink_taught(tutor);
+                        state.events.var_set(result, u16::from(all))?;
+                        return Ok(None);
+                    }
                     // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
                     // HasEnoughMonsForDoubleBattle (script_pokemon_util.c 91-108): GetMonsStateToDoubles in VAR_RESULT.
                     "HasEnoughMonsForDoubleBattle" => {
@@ -1196,6 +1415,13 @@ impl Vm {
                     "ShowTrainerCantBattleSpeech" => return Ok(Some(Host::Message(self.battle_not_enough_text))),
                     "CalculatePlayerPartyCount" => {
                         state.events.var_set(result, state.party.len() as u16)?;
+                        return Ok(None);
+                    }
+                    // CreateEnemyEventMon (pokemon.c 6215): what `seteventmon` named (VAR_0x8004 the species, 0x8005 the level, 0x8006 the held
+                    // item) is the Pokemon the battle that follows (StartLegendaryBattle) fights, as `setwildbattle` makes it.
+                    "CreateEnemyEventMon" => {
+                        let (species, level, item) = (state.events.var_get(0x8004)?, state.events.var_get(0x8005)?, state.events.var_get(0x8006)?);
+                        self.wild = Some((species, u8::try_from(level).map_err(|_| format!("CreateEnemyEventMon: level {level}"))?, item));
                         return Ok(None);
                     }
                     _ => {}
@@ -1251,6 +1477,12 @@ impl Vm {
                 };
                 Self::result(state, res)?;
             }
+            // ScrCmd_giveegg (scrcmd.c): ScriptGiveEgg(VarGet(species)), GiveMonToPlayer's answer in VAR_RESULT (sevii_story.rs).
+            "giveegg" => {
+                let species = self.value(data, state)?;
+                let answer = crate::sevii_story::give_egg(core, state, species)?;
+                Self::result(state, answer)?;
+            }
             "bufferspeciesname" => {
                 let i = self.byte(data)? as usize;
                 let species = self.value(data, state)?;
@@ -1304,6 +1536,12 @@ impl Vm {
                 let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
                 let (x, y) = (self.value(data, state)?, self.value(data, state)?);
                 self.set_warp = Some(([group, num], x, y));
+            }
+            // ScrCmd_setescapewarp (scrcmd.c 855-865): the escape warp the ESCAPE ROPE and DIG take, set by the map (Berry Forest's).
+            "setescapewarp" => {
+                let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                let (x, y) = (self.value(data, state)?, self.value(data, state)?);
+                return Ok(Some(Host::EscapeWarp { map: [group, num], x, y }));
             }
             "setdynamicwarp" => {
                 let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
@@ -1419,6 +1657,17 @@ impl Vm {
                         self.battle_flags = flags;
                         self.post_battle_pc = self.pc;
                         self.pc = Some(data.label(if mode == 5 { "EventScript_TryDoRematchBattle" } else { "EventScript_TryDoDoubleRematchBattle" })?);
+                    }
+                    // 0.25.0 MT-4: the duel with the Master Trainer of the kind in VAR_0x8004 (own_scenes.rs `masterbattle`): no intro, no text,
+                    // no trainer flag (the Book keeps the wins), the script goes on after the battle with VAR_RESULT 1 (won) or 0.
+                    crate::master_trainers::DUEL_MODE => {
+                        let kind = state.events.var_get(0x8004)?;
+                        self.battle_defeat_text = 0;
+                        self.battle_victory_text = 0;
+                        self.battle_trainer = crate::master_trainers::trainer_number(kind);
+                        self.battle_flags = 0;
+                        self.post_battle_pc = self.pc;
+                        self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
                     }
                     _ => return Err(format!("Unported trainer battle mode {mode}")),
                 }
@@ -1574,6 +1823,10 @@ mod tests {
     }
     /// The same for any of Oak's aides, by his script's label.
     fn talk_to_aide_at(field: &Data, core: &crate::core::Data, state: &mut State, label: &str) -> (Vec<u32>, [String; 3], Option<(u32, String)>) {
+        talk_to(label, field, core, state)
+    }
+    /// Runs the script at `label` to its end, answering YES (and the first row of a list): see `talk_to_aide`.
+    fn talk_to(label: &str, field: &Data, core: &crate::core::Data, state: &mut State) -> (Vec<u32>, [String; 3], Option<(u32, String)>) {
         let mut vm = Vm::start(field, label).unwrap();
         let mut shown = Vec::new();
         for _ in 0..256 {
@@ -1582,6 +1835,10 @@ mod tests {
                 Step::Host(Host::Message(a)) => shown.push(a),
                 Step::Host(Host::Choice(Request::YesNo { .. })) => {
                     state.events.var_set(0x800D, 1).unwrap(); // VAR_RESULT: YES
+                }
+                // The nurse's YES / NO is a list whose first row is YES.
+                Step::Host(Host::Choice(Request::Multichoice { .. })) => {
+                    state.events.var_set(0x800D, 0).unwrap();
                 }
                 // As the field runs it (field_screen.rs): the Kanto counts into VAR_0x8005 and VAR_0x8006.
                 Step::Host(Host::Special { name, destination }) if name == "GetPokedexCount" => {
@@ -1687,6 +1944,69 @@ mod tests {
                 talk_to_aide_at(&field, &core, &mut state, label);
                 assert_eq!(held(&state), 1, "{label}: once");
             }
+        }
+    }
+
+    /// JE-2 (the player's start: talking to OAK's aide in the Route 11 gate): under Modern one line follows his own about the
+    /// ITEMFINDER and the JUDGE is the player's, on the talk that gives the ITEMFINDER and on a later one for a save already past him;
+    /// under FireRed original his lines are FireRed's and nothing is given.
+    #[test]
+    fn oaks_aide_on_route_11_gives_the_judge_under_modern_only() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let judge = crate::game_flags::id(crate::game_flags::JUDGE_FROM_OAKS_AIDE);
+        let explain = field.labels["Route11_EastEntrance_2F_Text_ExplainItemfinder"];
+        let aide = "Route11_EastEntrance_2F_EventScript_Aide";
+        let fresh = |rules: crate::core::Rules| {
+            let mut state = State::new(&core, 42, 1234);
+            state.rules = Some(rules);
+            for kind in 1..=60u16 {
+                state.pokedex.set_caught(kind, 1).unwrap();
+            }
+            state
+        };
+        let mut state = fresh(crate::core::Rules::modern());
+        let (shown, _, put) = talk_to(aide, &field, &core, &mut state);
+        assert!(shown.contains(&explain) && state.events.flag_get(judge));
+        let own = field.text(explain).unwrap().trim_end_matches('$');
+        assert_eq!(put, Some((explain, format!("{own}\\p{}$", crate::judge::AIDE_LINE))), "FireRed's own words first, then the one line");
+        assert!(crate::judge::unlocked(&state));
+        // A save already past him: ITEMFINDER's flag set, the JUDGE not yet; the next talk gives it.
+        let mut past = fresh(crate::core::Rules::modern());
+        past.events.flag_set(0x252); // FLAG_GOT_ITEMFINDER
+        assert!(!crate::judge::unlocked(&past));
+        talk_to(aide, &field, &core, &mut past);
+        assert!(crate::judge::unlocked(&past));
+        // FireRed original: no line, no JUDGE, even with the ITEMFINDER given.
+        let mut off = fresh(crate::core::Rules::firered());
+        let (shown, _, put) = talk_to(aide, &field, &core, &mut off);
+        assert!(shown.contains(&explain) && put.is_none() && !off.events.flag_get(judge) && !crate::judge::unlocked(&off));
+    }
+
+    /// JE-6: under Modern the Center nurse says a team member may be infected with POKeRUS before she takes the team; never when
+    /// none has it now, and never under FireRed original (FireRed's nurse says nothing of it).
+    #[test]
+    fn the_nurse_warns_of_pokerus_under_modern_only() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let takes = field.labels["Text_TakeYourPkmnForFewSeconds"];
+        let nurse = "EventScript_PkmnCenterNurse";
+        let team = |rules: crate::core::Rules, byte: u8| {
+            let mut state = State::new(&core, 42, 1234);
+            state.rules = Some(rules);
+            let mut mon = crate::core::Pokemon::create(&core, &mut state.rng.clone(), core.ids["SPECIES_PIDGEY"], 10, 15, Some(1), crate::core::OtId::Player, 1).unwrap();
+            mon.pokerus = byte;
+            state.party.push(mon);
+            state
+        };
+        let mut sick = team(crate::core::Rules::modern(), 0x21);
+        let (shown, _, put) = talk_to(nurse, &field, &core, &mut sick);
+        assert!(shown.contains(&takes));
+        let own = field.text(takes).unwrap();
+        assert_eq!(put, Some((takes, format!("{}{own}", crate::pokerus::NURSE_LINE))));
+        for (rules, byte) in [(crate::core::Rules::modern(), 0), (crate::core::Rules::modern(), 0x20), (crate::core::Rules::firered(), 0x21)] {
+            let mut state = team(rules, byte);
+            assert_eq!(talk_to(nurse, &field, &core, &mut state).2, None);
         }
     }
 
@@ -2148,7 +2468,7 @@ mod tests {
     /// the item is in the BAG, its flag is set, FireRed's lines are said ("found one", or the TM's with its move, then
     /// "put ... in the ... POCKET") and a ball is gone. Zero that cannot. Apart, counted: the story's own balls (a
     /// starter, an ELECTRODE, the SILPH SCOPE: their scenes' scripts), the hidden items underfoot (the ITEMFINDER's) and
-    /// the GAME CORNER's coins (the COIN CASE's). All 87 balls and 93 hidden items are one of these.
+    /// the GAME CORNER's coins (the COIN CASE's). Every ball and hidden item of the maps is one of these.
     #[test]
     fn every_item_ball_and_hidden_item_can_be_picked_up() {
         let (field, core, actor_data) = (Data::source(), CoreData::source(), crate::actors::Data::source());
@@ -2215,8 +2535,10 @@ mod tests {
         }
         assert_eq!(cannot, Vec::<String>::new(), "every one can be picked up");
         assert!(tms > 0, "a TM ball says its move");
-        assert_eq!((balls, story_balls), (79, 8), "the 87 balls");
-        assert_eq!((hidden, underfoot, coins), (77, 4, 12), "the 93 hidden items");
+        // The counts of the maps the game has: FireRed's map.json files hold 178 balls (168 with an `_EventScript_Item` script, 10 of the story),
+        // all of them here; the two more story balls are the game's own scenes' (own-scenes.json). Hidden: 164 to find, 6 underfoot, 12 coin spots.
+        assert_eq!((balls, story_balls), (168, 12), "the 180 balls");
+        assert_eq!((hidden, underfoot, coins), (164, 6, 12), "the 182 hidden items");
     }
 
     /// The Game Corner's coin spots (the 12 hidden items whose item is ITEM_NONE), each through FireRed's own script
@@ -2495,6 +2817,96 @@ mod tests {
         panic!("Oak's script did not end");
     }
 
+    /// Runs a script of FireRed's to its end the way the field answers the National POKéDEX's specials (field_screen.rs: GetPokedexCount,
+    /// IsNationalPokedexEnabled, EnableNationalPokedex), every other special giving 0: the texts shown and the places warped to.
+    fn run_dex_script(field: &Data, core: &crate::core::Data, state: &mut State, label: &str) -> (Vec<u32>, Vec<[u8; 2]>) {
+        let mut vm = Vm::start(field, label).unwrap();
+        let (mut shown, mut warps) = (Vec::new(), Vec::new());
+        for _ in 0..2048 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return (shown, warps),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Warp { map, .. }) => warps.push(map),
+                Step::Host(Host::Special { name, destination }) => {
+                    let dest = destination.unwrap_or(0x800d);
+                    match name.as_str() {
+                        "GetPokedexCount" => {
+                            let national = state.events.var_get(0x8004).unwrap() != 0;
+                            let (seen, caught) = (state.pokedex.count(false, national), state.pokedex.count(true, national));
+                            state.events.var_set(0x8005, seen).unwrap();
+                            state.events.var_set(0x8006, caught).unwrap();
+                            state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap();
+                        }
+                        "IsNationalPokedexEnabled" => drop(state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap()),
+                        "EnableNationalPokedex" => state.enable_national_pokedex().unwrap(),
+                        _ => drop(state.events.var_set(dest, 0).unwrap()),
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("{label} did not end");
+    }
+
+    /// The National POKéDEX at 60 kinds, FireRed's own gate (D-134 AL-2): after the Hall of Fame, OAK meets the player outside his house
+    /// (PalletTown_EventScript_OakRatingScene); with 59 kinds caught he only praises the effort and nothing opens; with 60 he leads the
+    /// way to his lab, where the scene upgrades the POKéDEX (EnableNationalPokedex). Only after that do the eleven evolutions open.
+    #[test]
+    fn oak_gives_the_national_pokedex_at_sixty_kinds_and_not_at_fifty_nine() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let (scene_var, lab_var, one_island) = (0x4050, 0x4055, 0x89B);
+        let text = |l: &str| field.labels[l];
+        for (kinds, gets) in [(59u16, false), (60, true)] {
+            let mut state = State::new(&core, 5, 9);
+            for species in 1..=kinds {
+                state.pokedex.set_caught(species, 1).unwrap();
+            }
+            state.events.flag_set(one_island);
+            // The Hall of Fame's own script readies the scene (VAR_MAP_SCENE_PALLET_TOWN_OAK 2) while the POKéDEX is still Kanto's.
+            run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
+            assert_eq!(state.events.var_get(scene_var).unwrap(), 2, "{kinds}: OAK waits outside");
+            let (shown, warps) = run_dex_script(&field, &core, &mut state, "PalletTown_EventScript_OakRatingScene");
+            assert_eq!(state.events.var_get(scene_var).unwrap(), 3, "{kinds}: the scene is over either way");
+            if !gets {
+                assert!(shown.contains(&text("PalletTown_Text_CaughtXPuttingInHonestEffort")) && warps.is_empty(), "{kinds}");
+                assert!(!state.national_pokedex_enabled() && state.events.var_get(lab_var).unwrap() != 7, "{kinds}: nothing opens");
+                continue;
+            }
+            assert!(shown.contains(&text("PalletTown_Text_CaughtXImpressiveFollowMe")), "{kinds}");
+            assert_eq!(warps.len(), 1, "into the lab");
+            assert_eq!(state.events.var_get(lab_var).unwrap(), 7);
+            assert!(!state.national_pokedex_enabled(), "not until the lab's scene");
+            run_dex_script(&field, &core, &mut state, "PalletTown_ProfessorOaksLab_EventScript_NationalDexScene");
+            assert!(state.national_pokedex_enabled(), "{kinds}: the POKéDEX is National");
+            assert_eq!(state.events.var_get(lab_var).unwrap(), 8);
+        }
+        // Once on, the Hall of Fame does not ready the scene again.
+        let mut state = State::new(&core, 5, 9);
+        state.enable_national_pokedex().unwrap();
+        run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
+        assert_eq!(state.events.var_get(scene_var).unwrap(), 0);
+    }
+
+    /// AL-4a, AL-4b through the Hall of Fame's own script (EventScript_SetDefeatedEliteFourFlagsVars): under FireRed original and under Modern
+    /// the MYSTICTICKET and the AURORATICKET are in the Bag afterwards, once (a second Hall of Fame gives no more), not before.
+    #[test]
+    fn the_two_tickets_come_into_the_bag_with_the_hall_of_fame() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let (mystic, aurora) = (core.ids["ITEM_MYSTIC_TICKET"], core.ids["ITEM_AURORA_TICKET"]);
+        for rules in [crate::core::Rules::firered(), crate::core::Rules::modern()] {
+            let mut state = State::new(&core, 5, 9);
+            state.rules = Some(rules);
+            assert!(!state.bag.has(&core, mystic, 1) && !state.bag.has(&core, aurora, 1), "not before");
+            run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
+            assert!(state.bag.has(&core, mystic, 1) && state.bag.has(&core, aurora, 1), "{rules:?}: both after");
+            run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
+            let count = |item| state.bag.pockets.iter().flatten().filter(|s| s.item == item).map(|s| s.quantity).sum::<u16>();
+            assert_eq!((count(mystic), count(aurora)), (1, 1), "{rules:?}: once");
+        }
+    }
+
     /// The four specials of Oak's rating (the first part's script coverage): with only the starter caught he asks after the team
     /// (no rating); with two kinds caught he rates the POKeDEX in FireRed's words; with only the starter, no POKe BALL
     /// and Route 22's rival met, he gives five POKe BALLS.
@@ -2670,4 +3082,115 @@ mod tests {
         run(&mut state, girl, &[1, 0]);
         assert!(state.bag.has(&core, id("ITEM_FRESH_WATER"), 1) && state.bag.has(&core, id("ITEM_TM16"), 1) && !state.bag.has(&core, id("ITEM_TM16"), 2));
     }
+
+    /// The Cape Brink tutor's script (data/scripts/move_tutors.inc 402-465) as the field runs it with `state`: YES to every question. Returns whether the
+    /// party menu was asked for a lesson (ChooseMonForMoveTutor) with VAR_0x8005 and STR_VAR_2 then; the lesson itself is the screen's (item_flow.rs), so
+    /// `taught` plays it: it gives the tutor's move to the slot and answers TRUE, as the screen does.
+    fn visit_cape_brink(field: &Data, core: &crate::core::Data, state: &mut State, taught: Option<usize>) -> Option<(u16, String)> {
+        let mut vm = Vm::start(field, "TwoIsland_CapeBrink_House_EventScript_StarterTutor").unwrap();
+        let mut asked = None;
+        for _ in 0..512 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return asked,
+                Step::Host(Host::Choice(Request::YesNo { .. })) => {
+                    state.events.var_set(0x800d, 1).unwrap();
+                }
+                Step::Host(Host::Special { name, .. }) if name == "ChooseMonForMoveTutor" => {
+                    let tutor = state.events.var_get(0x8005).unwrap();
+                    asked = Some((tutor, vm.strings[1].clone()));
+                    if let Some(slot) = taught {
+                        let mv = core.tutor_move(usize::from(tutor)).unwrap();
+                        // A full set forgets its first move, as the player's answer on the lesson screen does (a level 50 starter knows four).
+                        if crate::learn::give_move(core, &mut state.party[slot], mv).unwrap().is_none() {
+                            crate::learn::give_move_replacing_first(core, &mut state.party[slot], mv).unwrap();
+                        }
+                        state.events.var_set(0x800d, 1).unwrap();
+                    } else {
+                        state.events.var_set(0x800d, 0).unwrap();
+                    }
+                }
+                Step::Host(Host::Special { destination, .. }) => {
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                }
+                _ => {}
+            }
+        }
+        panic!("the tutor's script did not end");
+    }
+    /// A Pokemon of `kind` at friendship 255 in the party.
+    fn brink_mon(core: &crate::core::Data, state: &mut State, kind: &str) -> usize {
+        let mut mon = crate::core::Pokemon::create(core, &mut state.rng, core.ids[kind], 50, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+        mon.friendship = 255;
+        state.party.push(mon);
+        state.party.len() - 1
+    }
+
+    /// SV-16 (FireRed original): the tutor's own rule through his real script. A SCEPTILE at friendship 255 is refused (his script never asks for a
+    /// lesson: the lead is not VENUSAUR, CHARIZARD or BLASTOISE); a VENUSAUR at 254 is refused; a VENUSAUR at 255 is offered FRENZY PLANT (tutor 15) and,
+    /// taught, sets FLAG_TUTOR_FRENZY_PLANT; after it the same VENUSAUR is refused (once each) and a VENUSAUR that is not the lead is not looked at.
+    #[test]
+    fn the_cape_brink_tutor_of_firered_original_refuses_a_sceptile() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let fresh = || {
+            let mut state = State::new(&core, 42, 1234);
+            state.rules = Some(crate::core::Rules::firered());
+            state
+        };
+        let mut state = fresh();
+        let sceptile = brink_mon(&core, &mut state, "SPECIES_SCEPTILE");
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(sceptile)), None, "a SCEPTILE is no one's of FireRed");
+        assert!(!state.events.flag_get(crate::core::FLAG_TUTOR_FRENZY_PLANT) && state.party[sceptile].moves.iter().all(|m| *m != core.ids["MOVE_FRENZY_PLANT"]));
+        let mut state = fresh();
+        let venusaur = brink_mon(&core, &mut state, "SPECIES_VENUSAUR");
+        state.party[venusaur].friendship = 254;
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(venusaur)), None, "friendship is exactly 255");
+        state.party[venusaur].friendship = 255;
+        let asked = visit_cape_brink(&field, &core, &mut state, Some(venusaur));
+        assert_eq!(asked, Some((15, "FRENZY PLANT".to_string())));
+        assert!(state.events.flag_get(crate::core::FLAG_TUTOR_FRENZY_PLANT) && state.party[venusaur].moves.contains(&core.ids["MOVE_FRENZY_PLANT"]));
+        state.events.flag_clear(2); // FLAG_TEMP_2: a new visit
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(venusaur)), None, "each move is taught once");
+        // Only the lead counts: a VENUSAUR behind a SCEPTILE is not offered the move, and the player picks no one.
+        let mut state = fresh();
+        brink_mon(&core, &mut state, "SPECIES_SCEPTILE");
+        let behind = brink_mon(&core, &mut state, "SPECIES_BLASTOISE");
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(behind)), None);
+        assert!(!state.events.flag_get(crate::core::FLAG_TUTOR_HYDRO_CANNON));
+    }
+
+    /// SV-17 (Modern): the same script, the same player: a SCEPTILE is taught FRENZY PLANT once, wherever it stands in the party (the screen asks which
+    /// Pokemon; here the lesson is played into the slot the player chose). The three flags and the last (FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK) come as
+    /// FireRed sets them: each move's flag at its lesson, the last when the third is taught.
+    #[test]
+    fn the_cape_brink_tutor_of_modern_teaches_a_sceptile_frenzy_plant_once() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        assert!(state.rules().ultimate_finals());
+        let first = crate::core::Pokemon::create(&core, &mut state.rng, core.ids["SPECIES_RATTATA"], 5, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+        state.party.push(first);
+        let sceptile = brink_mon(&core, &mut state, "SPECIES_SCEPTILE");
+        let (offer_tutor, offer_slot, _) = state.cape_brink_offer(&core).unwrap();
+        assert_eq!((offer_tutor, offer_slot), (15, sceptile), "the first of the party that qualifies, not the lead");
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(sceptile)), Some((15, "FRENZY PLANT".to_string())));
+        assert!(state.events.flag_get(crate::core::FLAG_TUTOR_FRENZY_PLANT) && state.party[sceptile].moves.contains(&core.ids["MOVE_FRENZY_PLANT"]));
+        assert!(!state.events.flag_get(crate::core::FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK));
+        state.events.flag_clear(2); // FLAG_TEMP_2: a new visit
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(sceptile)), None, "once: the SCEPTILE is not offered it again");
+        assert!(state.cape_brink_offer(&core).is_none());
+        // The other two moves go to the other two lines' finals; the third lesson ends the tutor.
+        let (blaziken, swampert) = (brink_mon(&core, &mut state, "SPECIES_BLAZIKEN"), brink_mon(&core, &mut state, "SPECIES_SWAMPERT"));
+        state.events.flag_clear(2);
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(blaziken)).map(|a| a.0), Some(16));
+        state.events.flag_clear(2);
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(swampert)).map(|a| a.0), Some(17));
+        assert!(state.events.flag_get(crate::core::FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK));
+        // Friendship below 255 is refused under Modern too.
+        let mut state = State::new(&core, 42, 1234);
+        let low = brink_mon(&core, &mut state, "SPECIES_MEGANIUM");
+        state.party[low].friendship = 200;
+        assert!(state.cape_brink_offer(&core).is_none());
+    }
 }
+

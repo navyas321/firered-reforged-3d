@@ -240,7 +240,10 @@ pub fn kind(movement: u8) -> Kind {
         0x25 => Kind::Sequence { route: [WEST, NORTH, SOUTH, EAST], skip: 2, by_row: true },
         0x28 => Kind::Sequence { route: [SOUTH, EAST, WEST, NORTH], skip: 2, by_row: false },
         0x29 => Kind::Sequence { route: [EAST, NORTH, SOUTH, WEST], skip: 2, by_row: true },
+        0x2e => Kind::Sequence { route: [SOUTH, EAST, NORTH, WEST], skip: 2, by_row: true },
         0x2f => Kind::Sequence { route: [WEST, SOUTH, EAST, NORTH], skip: 2, by_row: false },
+        0x31 => Kind::Sequence { route: [NORTH, EAST, SOUTH, WEST], skip: 2, by_row: true },
+        0x32 => Kind::Sequence { route: [SOUTH, WEST, NORTH, EAST], skip: 2, by_row: true },
         0x34 => Kind::Sequence { route: [EAST, SOUTH, WEST, NORTH], skip: 2, by_row: false },
         _ => Kind::Stand,
     }
@@ -442,6 +445,10 @@ pub struct Actor {
     /// its Bow clip once for each, for anyone whose movement FireRed's scripts end in that action.
     pub bows: u32,
     task: Option<Task>,
+    /// A boulder that came to rest on a hole is sinking into it: the frames played (None when it is not), `BOULDER_FALL_FRAMES` in all.
+    fall: Option<u16>,
+    /// A boulder that has pressed a floor switch (MB_STRENGTH_BUTTON) and not left it: the switch's script ran for it already.
+    pressed: bool,
     /// Where the movement type's range is counted from (the object's initialCoords).
     pub home: Cell,
     pub walk: Walk,
@@ -449,7 +456,7 @@ pub struct Actor {
 impl Actor {
     fn new(object: Object, present: bool, visible: bool) -> Self {
         let face = facing(object.movement);
-        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, emote: 0, emote_kind: 0, waving: None, bows: 0, walk: Walk::default() }
+        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, fall: None, pressed: false, emote: 0, emote_kind: 0, waving: None, bows: 0, walk: Walk::default() }
     }
     /// Back on its own cell, facing its own way, its movement type started over.
     pub fn reset(&mut self) {
@@ -494,6 +501,9 @@ struct Task {
     cut: bool,
     /// The step is a jump (MOVEMENT_ACTION_JUMP_2_*): the person is lifted over it (`crate::jump_rise`).
     jump: bool,
+    /// MOVEMENT_ACTION_LOCK_FACING_DIRECTION is in force (facingDirectionLocked): a walk moves the person but leaves the way they face,
+    /// until MOVEMENT_ACTION_UNLOCK_FACING_DIRECTION.
+    locked: bool,
 }
 #[derive(Clone, Default)]
 pub struct Actors {
@@ -688,6 +698,7 @@ impl Actors {
                 native: None,
                 cut: false,
                 jump: false,
+                locked: false,
             });
             if id == 0xff {
                 if self.player.is_none() {
@@ -704,7 +715,7 @@ impl Actors {
     /// it faces, at walking pace (16 frames a tile), the look having proved the way free.
     pub fn approach(&mut self, id: u16, steps: u8) {
         if let Some(a) = self.object(id) {
-            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), cut: false, jump: false });
+            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), cut: false, jump: false, locked: false });
         }
     }
     /// The "!" over a person, for trainer_see.c's 60 frames (a trainer that has seen the player).
@@ -872,6 +883,64 @@ impl Actors {
         a.at = to;
         a.walk.step = Some(Stride { from: at, to, remaining: frames, duration: frames });
         true
+    }
+    /// HandleBoulderFallThroughHole (field_control_avatar.c 1066-1074): a boulder that has come to rest on a hole (MB_FALL_WARP) falls
+    /// through: the object is removed from the room (RemoveObjectEventByLocalIdAndMap: its own hiding flag is not touched, so it is
+    /// back when the room is entered again) and the flag its template names in its trainer-type field (GetBoulderRevealFlagByLocalIdAndMap)
+    /// is cleared, which is what shows the boulder of the room below. The flags to clear, one for each boulder that fell.
+    pub fn boulders_through_holes(&mut self, world: &World) -> Vec<u16> {
+        let Some(m) = world.maps.iter().find(|m| m.id == self.map) else { return Vec::new() };
+        let mut reveal = Vec::new();
+        for a in &mut self.actors {
+            if a.present && a.fall.is_none() && a.task.is_none() && a.walk.step.is_none() && a.object.script == "EventScript_StrengthBoulder" && m.behavior(a.at) == crate::MB_FALL_WARP {
+                a.fall = Some(0);
+                if a.object.trainer_type != 0 {
+                    reveal.push(u16::from(a.object.trainer_type));
+                }
+            }
+        }
+        reveal
+    }
+    /// HandleBoulderActivateVictoryRoadSwitch (field_control_avatar.c 1076-1092): a boulder that has come to rest on a floor switch
+    /// (MB_STRENGTH_BUTTON) runs the coord event of its cell. Returns the scripts to run, one for each boulder that has just pressed a
+    /// switch; a boulder presses once, and again when it has left and come back. `can_run` is false while another script holds the field:
+    /// nothing is pressed then and the boulder is looked at again on the next frame.
+    pub fn boulder_buttons(&mut self, world: &World, coords: &[Coord], can_run: bool) -> Vec<String> {
+        let Some(m) = world.maps.iter().find(|m| m.id == self.map) else { return Vec::new() };
+        let mut scripts = Vec::new();
+        for a in &mut self.actors {
+            if !a.present || a.fall.is_some() || a.task.is_some() || a.walk.step.is_some() || a.object.script != "EventScript_StrengthBoulder" {
+                continue;
+            }
+            if m.behavior(a.at) != crate::MB_STRENGTH_BUTTON {
+                a.pressed = false;
+            } else if !a.pressed && can_run {
+                for c in coords.iter().filter(|c| c.at == a.at) {
+                    scripts.push(c.script.clone());
+                    a.pressed = true;
+                }
+            }
+        }
+        scripts
+    }
+    /// A frame of the boulders sinking into their holes (the game's own: FireRed's boulder only vanishes, HandleBoulderFallThroughHole);
+    /// one that has sunk for `BOULDER_FALL_FRAMES` is gone from the room.
+    pub fn advance_falls(&mut self) {
+        for a in &mut self.actors {
+            if let Some(f) = a.fall {
+                if f + 1 >= BOULDER_FALL_FRAMES {
+                    a.present = false;
+                    a.fall = None;
+                } else {
+                    a.fall = Some(f + 1);
+                }
+            }
+        }
+    }
+    /// How far the boulder is into its fall, 0 to 1 (None when it is not sinking).
+    pub fn fall_progress(&self, id: u16) -> Option<f32> {
+        let a = self.actors.iter().find(|a| a.object.local_id == id && a.present)?;
+        a.fall.map(|f| f32::from(f) / f32::from(BOULDER_FALL_FRAMES))
     }
     /// How many frames of its cut (MOVEMENT_ACTION_CUT_TREE) the object has played, None when it is not being cut.
     pub fn cut_frames(&self, id: u16) -> Option<u16> {
@@ -1089,6 +1158,17 @@ fn step(
         0x29..=0x2c => (Some(action - 0x29), 8, false),
         0x2d..=0x30 => (Some(action - 0x2d), 4, false),
         0x35..=0x38 => (Some(action - 0x35), 4, true),
+        // MOVEMENT_ACTION_PLAYER_RUN_DOWN/UP/LEFT/RIGHT (event_object_movement.c 6449): StartRunningAnim's MOVE_SPEED_FAST_1, the pace of
+        // walk_fast, in the order down, up, left, right.
+        0x3d..=0x40 => (Some(action - 0x3d), 8, true),
+        // MOVEMENT_ACTION_LOCK_FACING_DIRECTION and _UNLOCK_ (event_object_movement.c 6796-6808): the flag a walk reads to keep the facing.
+        0x4c | 0x4d => {
+            t.locked = action == 0x4c;
+            (None, 1, false)
+        }
+        // MOVEMENT_ACTION_SLIDE_DOWN/UP/LEFT/RIGHT (event_object_movement.c 6385: InitMovementNormal at MOVE_SPEED_FASTEST, the object
+        // turned the way it slides): the thief that falls into the Sapphire Room. Four frames a tile, as WALK_FASTER's.
+        0x39..=0x3c => (Some(action - 0x39), 4, true),
         0x4a | 0x4b => {
             let dx = player.0 - at.0;
             let dy = player.1 - at.1;
@@ -1102,32 +1182,42 @@ fn step(
             }
             (None, 1, false)
         }
+        // MOVEMENT_ACTION_LOCK_FACING_DIRECTION and _UNLOCK_ (event_object_movement.c): one frame that sets or clears the lock on his
+        // facing, which the walks here never turn.
+        0x4c | 0x4d => (None, 1, false),
         0x5a => {
             *face = original;
             (None, 1, false)
         }
         // MOVEMENT_ACTION_CUT_TREE (event_object_movement.c 7163-7189): ANIM_REMOVE_OBSTACLE's four frames of 6, then 32 frames in
-        // which the object blinks, and it is invisible.
-        0x69 => {
+        // which the object blinks, and it is invisible. MOVEMENT_ACTION_ROCK_SMASH_BREAK (7135-7160) is the same: four frames of the
+        // animation and 32 of blinking.
+        0x68 | 0x69 => {
             t.cut = true;
             (None, CUT_TREE_FRAMES, false)
         }
         // BOW_ACTION: MovementAction_NurseJoyBowDown starts the sprite's sAnim_NurseBow and waits for it (WaitSpriteAnim): 8 + 32 + 8
         // frames. (The coverage test reads this table by its numbers.)
         0x5b => (Some(0), BOW_FRAMES, false),
-        0x60 | 0x61 | 0x67 => (None, 1, false),
+        // DISABLE_ANIMATION / RESTORE_ANIMATION (event_object_movement.c 7040-7052) stop and start the sprite's walking frames: the thief
+        // of the Sapphire Room falls without them. The frames are the sprite's, so they take no time here.
+        0x5e | 0x5f | 0x60 | 0x61 | 0x67 => (None, 1, false),
         _ => return Err(format!("Unported original movement action {action:#x}")),
     };
     if let Some(d) = dir {
-        *face = direction(d + 1)?;
+        // A walk with the facing locked goes the way it says and keeps the way the person faces (the step is `d`'s, not `face`'s).
+        let way = direction(d + 1)?;
+        if !(t.locked && walk) {
+            *face = way;
+        }
         if walk {
-            t.to = at.offset(*face);
+            t.to = at.offset(way);
             if (0x14..=0x17).contains(&action) {
-                t.to = t.to.offset(*face);
+                t.to = t.to.offset(way);
             }
         }
     }
-    if action != 0x69 {
+    if !matches!(action, 0x68 | 0x69) {
         t.cut = false;
     }
     t.jump = (0x14..=0x17).contains(&action);
@@ -1139,6 +1229,8 @@ fn step(
 /// The tree's cut: the animation (4 frames of 6) and the 32 frames of blinking after it.
 pub const CUT_TREE_ANIMATION: u16 = 24;
 pub const CUT_TREE_FRAMES: u16 = CUT_TREE_ANIMATION + 32;
+/// Frames a boulder takes to sink into a hole (about half a second at FireRed's 60 a second).
+pub const BOULDER_FALL_FRAMES: u16 = 30;
 
 /// Bounded native startup integration, not original-C parity verification.
 pub fn check(world: &World) -> Result<(), String> {
@@ -1249,7 +1341,9 @@ mod tests {
             }
         }
         types.sort();
-        assert_eq!(types, vec![0x02, 0x03, 0x05, 0x19, 0x1a, 0x1b, 0x25, 0x28, 0x29, 0x2f, 0x34, 0x50]);
+        // 0x31 (Three Isle Port's walkers) is no type of this list: free play leaves out an object FireRed hides behind a flag (World::load), and
+        // both of its objects are; its route is checked by the walk-sequence test.
+        assert_eq!(types, vec![0x02, 0x03, 0x05, 0x19, 0x1a, 0x1b, 0x1c, 0x25, 0x28, 0x29, 0x2e, 0x2f, 0x32, 0x34, 0x50]);
         let mut report = Vec::new();
         for t in types {
             let maps: Vec<String> = base
@@ -1300,6 +1394,63 @@ mod tests {
             assert!(steps >= goal, "type {t:#x}: only {steps} steps on {maps:?}");
         }
         eprintln!("{}", report.join("\n"));
+    }
+
+    /// 0.19.0 (Seafoam, HandleBoulderFallThroughHole): a boulder at rest on a hole falls through and gives back the flag its template
+    /// names (the boulder of the floor below is shown when it is cleared); one anywhere else, or still walking, stays.
+    #[test]
+    fn a_boulder_at_rest_on_a_hole_falls_through_and_names_its_reveal_flag() {
+        let data = Data::source();
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let object = data.maps["seafoam_islands_1f"].objects.iter().find(|o| o.script == "EventScript_StrengthBoulder").cloned().expect("the 1F has boulders");
+        assert_ne!(object.trainer_type, 0, "a boulder's template names the flag of the one below");
+        let mut actors = Actors::default();
+        actors.map = "seafoam_islands_1f".to_string();
+        actors.push_actor(object.clone(), true, true);
+        assert!(actors.boulders_through_holes(&world).is_empty(), "on its own cell it is not on a hole");
+        actors.actors[0].at = Cell(21, 8);
+        assert_eq!(actors.boulders_through_holes(&world), vec![u16::from(object.trainer_type)]);
+        let id = object.local_id;
+        assert_eq!(actors.fall_progress(id), Some(0.), "it sinks first");
+        assert!(actors.boulders_through_holes(&world).is_empty(), "and falls once");
+        for _ in 0..BOULDER_FALL_FRAMES - 1 {
+            actors.advance_falls();
+        }
+        assert!(actors.fall_progress(id).is_some_and(|p| p > 0.9), "nearly down");
+        actors.advance_falls();
+        assert!(!actors.actors[0].present, "it is gone from the room"); 
+    }
+
+    /// 0.21.0 (Victory Road, HandleBoulderActivateVictoryRoadSwitch): a boulder at rest on a floor switch runs the coord event of its cell, once
+    /// until it has left and come back; one still walking, or anywhere else, runs nothing; and nothing is pressed while a script holds the field.
+    #[test]
+    fn a_boulder_at_rest_on_a_floor_switch_runs_its_cells_script_once() {
+        let data = Data::source();
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        for (map, switches) in [("victory_road_1f", 1), ("victory_road_2f", 2), ("victory_road_3f", 1)] {
+            let m = &data.maps[map];
+            let found: Vec<&Coord> = m.coords.iter().filter(|c| c.script.contains("_FloorSwitch")).collect();
+            assert_eq!(found.len(), switches, "{map}: the floor switches of its coord events");
+            let object = m.objects.iter().find(|o| o.script == "EventScript_StrengthBoulder").cloned().expect("a boulder in the room");
+            let mut actors = Actors::default();
+            actors.map = map.to_string();
+            actors.push_actor(object, true, true);
+            let off = actors.actors[0].at;
+            assert!(actors.boulder_buttons(&world, &m.coords, true).is_empty() || world.maps.iter().any(|w| w.id == map && w.behavior(off) == crate::MB_STRENGTH_BUTTON), "{map}: on its own cell it presses nothing");
+            for coord in &found {
+                // Off every switch first: a boulder that goes from one switch straight onto the next has not left the first.
+                actors.actors[0].at = off;
+                actors.boulder_buttons(&world, &m.coords, true);
+                actors.actors[0].at = coord.at;
+                assert!(actors.boulder_buttons(&world, &m.coords, false).is_empty(), "{map}: not while a script holds the field");
+                assert_eq!(actors.boulder_buttons(&world, &m.coords, true), vec![coord.script.clone()], "{map}: it presses");
+                assert!(actors.boulder_buttons(&world, &m.coords, true).is_empty(), "{map}: once");
+                actors.actors[0].at = off;
+                actors.boulder_buttons(&world, &m.coords, true);
+                actors.actors[0].at = coord.at;
+                assert_eq!(actors.boulder_buttons(&world, &m.coords, true).len(), 1, "{map}: again when it has come back");
+            }
+        }
     }
 
     /// C-3 test 2: spoken to, a person finishes the step it is taking, turns to the player and stays turned
@@ -1492,7 +1643,7 @@ mod tests {
         let scripts = Scripts::source();
         // ViridianCity_Movement_JumpDownLedge: jump_2_down, then step_end (FireRed's own movement).
         let pc = scripts.labels["ViridianCity_Movement_JumpDownLedge"];
-        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false };
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, locked: false };
         let (mut at, mut face) = (Cell(5, 5), NORTH);
         let mut frames = 0;
         while !step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap() {
@@ -1548,6 +1699,13 @@ mod tests {
         assert_eq!(facing(0x0a), EAST);
         assert_eq!(facing(0x1a), SOUTH); // WALK_DOWN_AND_UP
         assert_eq!(facing(0x34), EAST); // WALK_SEQUENCE_RIGHT_DOWN_LEFT_UP
+        // The Sevii islands' three (event_object_movement.c, movement_type_func_tables.h): each walks its four legs in order and skips the
+        // third once it stands on the home row again (the Step1 of each compares the y of the start and the place).
+        for (movement, route) in [(0x2e, [SOUTH, EAST, NORTH, WEST]), (0x31, [NORTH, EAST, SOUTH, WEST]), (0x32, [SOUTH, WEST, NORTH, EAST])] {
+            assert_eq!(kind(movement), Kind::Sequence { route, skip: 2, by_row: true }, "{movement:#x}");
+            assert!(has_rule(movement));
+            assert_eq!(facing(movement), route[0]);
+        }
         assert_eq!(facing(0x50), SOUTH);
         assert_eq!(kind(0x08), Kind::Stand);
         assert_eq!(kind(0x4c), Kind::Stand);
@@ -1599,7 +1757,7 @@ mod tests {
                 continue;
             }
             let dir = |name: &str| word.strip_prefix(name).filter(|d| matches!(*d, "up" | "down" | "left" | "right"));
-            let walking = ["walk_", "walk_slow_", "walk_fast_", "walk_faster_", "player_run_", "run_"].iter().find_map(|f| dir(f));
+            let walking = ["walk_", "walk_slow_", "walk_slower_", "walk_fast_", "walk_faster_", "player_run_", "run_"].iter().find_map(|f| dir(f));
             match walking {
                 Some("up") => y -= 1,
                 Some("down") => y += 1,
@@ -1609,6 +1767,14 @@ mod tests {
                     return Err(format!("{label}: {word}"));
                 }
                 _ => {}
+            }
+        }
+        // A list with no step_end runs on into the label that follows it, as the bytes do (TrainerTower_Movement_SingleTrainerApproach is one
+        // walk_left of four: RightKnockoutTrainerApproach and PushPlayerBack follow it, and the last has the step_end).
+        if !lines.iter().any(|l| l == "step_end") {
+            if let Some(next) = text.get(&format!("next:{label}")).and_then(|n| n.first()) {
+                let (dx, dy) = firered_walk(text, next)?;
+                (x, y) = (x + dx, y + dy);
             }
         }
         Ok((x, y))
@@ -1647,6 +1813,10 @@ mod tests {
                     }
                 } else if let Some(name) = t.strip_suffix("::").or_else(|| t.strip_suffix(':')) {
                     if let Some((n, l)) = current.take() {
+                        // The label this one's lines run on into when they stop without a step_end ("next:LABEL"; a macro has none).
+                        if !n.starts_with("macro:") {
+                            out.insert(format!("next:{n}"), vec![name.to_string()]);
+                        }
                         out.insert(n, l);
                     }
                     current = Some((name.to_string(), Vec::new()));
@@ -1708,7 +1878,9 @@ mod tests {
                         return;
                     }
                 };
-                let finish = matches!(step, Step::End) || matches!(step, Step::Host(Host::WaitMovement { .. }));
+                // A message is read while the people finish what they were told (the field ticks them under it): the next movement is
+                // given to people who are free, as FireRed's frames leave them.
+                let finish = matches!(step, Step::End) || matches!(step, Step::Host(Host::WaitMovement { .. } | Host::Message(_)));
                 if finish && !pending.is_empty() {
                     for _ in 0..8000 {
                         actors.tick(&scripts, game, &around).unwrap();
@@ -1999,6 +2171,142 @@ mod tests {
         let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
         assert!(v.asked && v.effect_slot == Some(0), "FireRed original, a Pokemon that knows CUT: the question");
         assert_eq!((v.strings[0].as_str(), v.strings[1].as_str()), ("SKY", "CUT"));
+    }
+
+    /// ROCK SMASH (0.23.0) through the player's own start: A on a breakable rock of Rock Tunnel's B1F from the cell below it. FireRed's
+    /// own script (data/scripts/field_moves.inc EventScript_RockSmash) gates it with BADGE06 and a party Pokemon that knows the move, asks,
+    /// runs the effect for that party slot, plays the break (movement 0x68), removes the rock and asks the field for the rock smash
+    /// encounter (`special RockSmashWildEncounter`). With no badge: the one refusal. Modern: the badge and HM06 are the technique, no
+    /// question, FH-17's Pokemon (nobody on the list: the default, lent) and the same effect script as the card's.
+    #[test]
+    fn rock_smash_runs_the_script_breaks_the_rock_and_asks_for_the_encounter_under_both_presets() {
+        use crate::field::{Host, Step};
+        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let data = Data::source();
+        let scripts = Scripts::source();
+        let core = crate::core::Data::source();
+        let map = "rock_tunnel_b1f";
+        let rock = data.maps[map].objects.iter().find(|o| o.script == "EventScript_RockSmash").expect("a rock on the map");
+        let rock_cell = rock.at;
+        struct Visit {
+            asked: bool,
+            effect_slot: Option<i16>,
+            break_frames: u16,
+            encounter_asked: bool,
+            strings: [String; 3],
+            lines: Vec<String>,
+        }
+        let visit = |state: &mut State, actors: &mut Actors, game: &mut Game, world: &mut World| -> Visit {
+            actors.sync(world, state);
+            game.interact_at(world, rock_cell);
+            let (label, _) = game.pending_script.take().expect("A on the rock starts its script");
+            assert_eq!(label, "EventScript_RockSmash");
+            let lent = crate::field_move::rock_visit(&core, state);
+            let id = actors.actors.iter().find(|a| a.object.script == label && a.at == rock_cell && a.present).expect("the rock stands there").object.local_id;
+            let label = lent.map_or(label, |(effect, _)| effect.to_string());
+            state.events.var_set(0x800f, id).unwrap();
+            let mut vm = crate::field::Vm::start(&scripts, &label).unwrap();
+            if let Some((_, who)) = lent {
+                vm.field_effect_arguments[0] = who.slot() as i16;
+                vm.lent = match who {
+                    crate::field_move::Doer::Lent(species) => Some(species),
+                    crate::field_move::Doer::Team(_) => None,
+                };
+            }
+            let mut out = Visit { asked: false, effect_slot: None, break_frames: 0, encounter_asked: false, strings: Default::default(), lines: vec![] };
+            for _ in 0..200 {
+                match vm.run(&scripts, &core, state, 10_000).unwrap() {
+                    Step::End => break,
+                    Step::Budget => panic!("the script never ended"),
+                    Step::Host(Host::Message(address)) => out.lines.push(scripts.text(address).unwrap().to_string()),
+                    Step::Host(Host::Choice(_)) => {
+                        out.asked = true;
+                        state.events.var_set(0x800d, 1).unwrap();
+                    }
+                    Step::Host(Host::DoFieldEffect(37)) => out.effect_slot = Some(vm.field_effect_arguments[0]),
+                    Step::Host(Host::ApplyMovement { id, address, .. }) => actors.apply(id, address, game),
+                    Step::Host(Host::WaitMovement { .. }) => {
+                        let hold = Hold { all: true, released: false };
+                        for _ in 0..400 {
+                            out.break_frames = out.break_frames.max(actors.cut_frames(id).unwrap_or(0));
+                            if !actors.moving(id) {
+                                break;
+                            }
+                            actors.tick(&scripts, game, &hold.around(&world, true, id)).unwrap();
+                        }
+                    }
+                    Step::Host(Host::Object { command, id, .. }) if command == "removeobject" => actors.remove(id, state),
+                    Step::Host(Host::Special { name, .. }) if name == "RockSmashWildEncounter" => {
+                        out.encounter_asked = true;
+                        state.events.var_set(0x800d, 0).unwrap();
+                    }
+                    Step::Host(_) => {}
+                }
+            }
+            out.strings = vm.strings.clone();
+            out
+        };
+        let fixed = world.clone();
+        let start = || {
+            let mut state = State::new(&core, 1, 2);
+            let mut mon = crate::core::Pokemon::create(&core, &mut state.rng, core.ids["SPECIES_MACHOP"], 20, 31, Some(0), crate::core::OtId::Player, state.trainer_id).unwrap();
+            mon.nickname = Some("SKY".into());
+            state.party = vec![mon];
+            let mut game = Game::new(&fixed, map);
+            game.position = Cell(rock_cell.0, rock_cell.1 + 1);
+            game.facing = NORTH;
+            game.field_scripts = true;
+            let mut actors = Actors::default();
+            actors.load(&data, map, &state, &[]).unwrap();
+            (state, actors, game)
+        };
+        let standing = |actors: &Actors| actors.actors.iter().any(|a| a.at == rock_cell && a.object.script == "EventScript_RockSmash" && a.present);
+        let badge06 = 0x820 + 5;
+        let original = |state: &mut State| state.rules = Some(crate::core::Rules::firered());
+        // FireRed original, the badge and a Pokemon that knows it: the question, the effect for slot 0, the break, the rock gone, the encounter asked.
+        let (mut state, mut actors, mut game) = start();
+        original(&mut state);
+        state.events.flag_set(badge06);
+        state.party[0].moves[1] = core.ids["MOVE_ROCK_SMASH"];
+        let v = visit(&mut state, &mut actors, &mut game, &mut world);
+        assert!(v.asked && v.effect_slot == Some(0) && v.encounter_asked, "asked {}, effect {:?}, encounter {}", v.asked, v.effect_slot, v.encounter_asked);
+        assert_eq!((v.strings[0].as_str(), v.strings[1].as_str()), ("SKY", "ROCK SMASH"));
+        assert!(v.break_frames > 0 && v.break_frames < CUT_TREE_FRAMES && !standing(&actors), "the rock broke ({} frames seen) and is gone", v.break_frames);
+        // Without the badge (BADGE06 is the one FireRed reads), or with it and nobody who knows the move: the one refusal; the rock stays.
+        for (badge, knows) in [(false, true), (true, false)] {
+            let (mut state, mut actors, mut game) = start();
+            original(&mut state);
+            state.events.flag_set(0x824);
+            if badge {
+                state.events.flag_set(badge06);
+            }
+            if knows {
+                state.party[0].moves[1] = core.ids["MOVE_ROCK_SMASH"];
+            }
+            let v = visit(&mut state, &mut actors, &mut game, &mut world);
+            assert!(!v.asked && v.effect_slot.is_none() && !v.encounter_asked && standing(&actors), "badge {badge}, knows {knows}: {:?}", v.lines);
+            assert!(v.lines.len() == 1 && v.lines[0].starts_with("It's a rugged rock"), "FireRed's one refusal: {:?}", v.lines);
+        }
+        // Modern, BADGE06 and HM06 in the bag: no question; a team Pokemon that can learn it (the Machop), else the lent default (RHYHORN).
+        let hm_given = |state: &mut State| assert!(state.bag.add(&core, &mut state.events, core.ids["ITEM_HM06"], 1));
+        let (mut state, mut actors, mut game) = start();
+        state.events.flag_set(badge06);
+        hm_given(&mut state);
+        let v = visit(&mut state, &mut actors, &mut game, &mut world);
+        assert!(!v.asked && v.effect_slot == Some(0) && v.encounter_asked && !standing(&actors), "Modern, a team Pokemon: asked {}, effect {:?}", v.asked, v.effect_slot);
+        let cannot = *core.tmhm_learnsets.keys().filter(|s| !core.can_learn_tmhm(**s, 55)).min().expect("a kind that cannot learn ROCK SMASH");
+        let (mut state, mut actors, mut game) = start();
+        state.party[0].species = cannot;
+        state.events.flag_set(badge06);
+        hm_given(&mut state);
+        let v = visit(&mut state, &mut actors, &mut game, &mut world);
+        assert!(!v.asked && v.effect_slot == Some(crate::field_move::LENT_SLOT as i16) && v.encounter_asked && !standing(&actors), "Modern, the lent default: {:?}", v.effect_slot);
+        assert_eq!(state.party.len(), 1, "a lent Pokemon never enters the team");
+        // Modern without the HM (or without the badge): the refusal, the rock stays.
+        let (mut state, mut actors, mut game) = start();
+        state.events.flag_set(badge06);
+        let v = visit(&mut state, &mut actors, &mut game, &mut world);
+        assert!(!v.asked && v.effect_slot.is_none() && standing(&actors), "no HM: {:?}", v.lines);
     }
 
     /// RUNNING SHOES by preset (the owner's choice, 2026-12-04): the aide's scene in Pewter City is FireRed's own, and under Modern it never

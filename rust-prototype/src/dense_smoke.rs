@@ -2,7 +2,7 @@
 //! each kind. A wild battle against Pidgey on the battle stage (the player's Pokémon and the foe: two models), the menu
 //! up; then, in turn,
 //! 1. the row DENSE PARTICLES off: five seconds of frames (nothing is emitted: `spawn_dense` answers None),
-//! 2. the row on: four emitters of each kind (fire, smoke, spray, sparks: sixteen), alternately on the two models; a
+//! 2. the row on: four emitters of each kind (fire, smoke, spray, sparks: sixteen, or `--dense-emitters N`), alternately on the two models; a
 //!    second to let the library build its pipelines (its own mean and worst), then five seconds of frames,
 //! 3. one emitter of each kind alone, a second to fill, and a still of the scene (`dense-<kind>.png` in `<dir>`).
 //! The battle is really going: the hidden run presses A through the opening's text pages as a player does and the counts begin
@@ -19,6 +19,13 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy_hanabi::ParticleEffect;
 use firered_native_prototype::Cell;
 use std::path::PathBuf;
+
+/// `--dense-emitters N` (O4, MO-29, MO-35): how many emitters the run puts up at once, four kinds in turn (default 16); tools/move_dense_measure.py
+/// runs the smoke at several counts and prints the table the default is chosen from.
+fn emitters() -> usize {
+    let args: Vec<String> = std::env::args().collect();
+    args.iter().position(|a| a == "--dense-emitters").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).filter(|n| (1..=256).contains(n)).unwrap_or(16)
+}
 
 const SEGMENT: f32 = 5.0;
 const WARM: f32 = 1.0;
@@ -210,7 +217,7 @@ pub(super) fn drive(
                     smoke.next(Stage::Stills);
                     return;
                 }
-                for i in 0..16 {
+                for i in 0..emitters() {
                     let (kind, _) = KINDS[i % 4];
                     let mut spec = DenseSpec::of(kind);
                     spec.offset = Vec3::new((i / 8) as f32 * 0.15 - 0.1, 0.35 + (i / 4 % 2) as f32 * 0.25, 0.);
@@ -341,7 +348,7 @@ fn finish(smoke: &mut DenseSmoke, usable: bool, info: Option<&RenderAdapterInfo>
         "passed": measured && rule_holds && smoke.notes.iter().all(|n| !n.contains("answered None") && !n.contains("fewer than two") && !n.contains("no model")),
         "usable": usable,
         "gpu": info.map(|i| i.name.clone()),
-        "emitters": 16,
+        "emitters": emitters(),
         "off": smoke.off,
         "off_after": smoke.off_after,
         "on_warmup_second": smoke.warm,

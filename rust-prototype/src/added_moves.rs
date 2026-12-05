@@ -332,7 +332,8 @@ mod tests {
         assert!(d.initial_moves_where(d.ids["SPECIES_PIDGEOTTO"], 40, claimed(&d, true)).contains(&air));
         crate::engine::set_modern(false);
         let fire = Data::source();
-        for (&kind, info) in &fire.species {
+        // FireRed's own kinds (MELTAN and MELMETAL, numbered past them, have only Let's Go's list: FireRed has none for them).
+        for (&kind, info) in fire.species.iter().filter(|(kind, _)| **kind < crate::added_species::MELTAN) {
             if info.learnset.is_empty() {
                 continue;
             }

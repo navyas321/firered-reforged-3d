@@ -393,7 +393,10 @@ mod tests {
         let session = app.world().resource::<persistence::Session>();
         let mut expected = before;
         let tv = session.data.id("ITEM_TEACHY_TV").unwrap();
+        // The runner writes VAR_GAME_MODERN_WORLD at every run of a script (field.rs Vm::run): the game's own bookkeeping, not the script's.
+        let modern_world = u16::from(expected.rules().beyond_kanto());
         let firered_native_prototype::core::State { events, bag, .. } = &mut expected;
+        events.var_set(firered_native_prototype::own_scenes::VAR_GAME_MODERN_WORLD, modern_world).unwrap();
         events.var_set(0x4051, 2).unwrap();
         assert!(bag.add(&session.data, events, tv, 1));
         let (a, b) = (serde_json::to_value(&expected).unwrap(), serde_json::to_value(&session.state).unwrap());
