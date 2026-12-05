@@ -5617,22 +5617,24 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
                 battle.active = false;
                 (battle.battle.rng.state, battle.battle.rng.calls)
             };
+            // The world's stream goes on from where the battle left it, then the draws the return to the world makes
+            // (ReturnFromBattleToOverworld, battle_main.c 3915-3921: Modern's POKeRUS, one roll of infection and one of
+            // spread, more when it infects), on the party as it stands.
+            let mut after = firered_native_prototype::core::Rng { state: resolved_rng_state, calls: 0 };
+            {
+                let session = app.world().resource::<Session>();
+                if session.state.rules().modern_extras() {
+                    let mut party = session.state.party.clone();
+                    firered_native_prototype::pokerus::after_battle(&mut party, &mut after);
+                }
+            }
             app.update();
             let session = app.world().resource::<Session>();
-            // 0.17.0 known failing, fixed in 0.17.2: the world's random stream does not continue the battle's
-            // after a capture (named in the release pull request); said, not stopped on, so the packaged check
-            // goes on to the rest of its checks.
-            if session.state.rng.state != resolved_rng_state
-                || session.state.rng.calls != world_rng_calls + u64::from(resolved_rng_calls)
-            {
-                eprintln!(
-                    "KNOWN FAILING (0.17.2): the world's random stream does not continue the battle's after a capture: state {} not {}, calls {} not {}",
-                    session.state.rng.state,
-                    resolved_rng_state,
-                    session.state.rng.calls,
-                    world_rng_calls + u64::from(resolved_rng_calls)
-                );
-            }
+            assert_eq!(
+                (session.state.rng.state, session.state.rng.calls),
+                (after.state, world_rng_calls + u64::from(resolved_rng_calls) + after.calls),
+                "the world's random stream continues the battle's after a capture, then the return's POKeRUS draws"
+            );
             assert!(session.state.pokedex.caught(4));
             assert!(session.state.storage.boxes[0][0].is_some());
             assert_eq!(
@@ -5822,19 +5824,22 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         .resource_mut::<Simulation>()
         .game
         .script_locked = true;
+    // The return to the world draws POKeRUS's rolls (Modern) after the battle's own draws.
+    let mut after = firered_native_prototype::core::Rng { state: resolved_state, calls: 0 };
+    {
+        let session = app.world().resource::<Session>();
+        if session.state.rules().modern_extras() {
+            let mut party = session.state.party.clone();
+            firered_native_prototype::pokerus::after_battle(&mut party, &mut after);
+        }
+    }
     app.update();
     let session = app.world().resource::<Session>();
-    // 0.17.0 known failing, fixed in 0.17.2: POKeRUS's draw after a battle is not in the expected stream
-    // (named in the release pull request); said, not stopped on.
-    if session.state.rng.state != resolved_state || session.state.rng.calls != calls + u64::from(resolved_calls) {
-        eprintln!(
-            "KNOWN FAILING (0.17.2): the world's random stream after the lab battle: state {} not {}, calls {} not {}",
-            session.state.rng.state,
-            resolved_state,
-            session.state.rng.calls,
-            calls + u64::from(resolved_calls)
-        );
-    }
+    assert_eq!(
+        (session.state.rng.state, session.state.rng.calls),
+        (after.state, calls + u64::from(resolved_calls) + after.calls),
+        "the world's random stream after the lab battle"
+    );
     assert_eq!(session.state.events.var_get(0x800d)?, 1);
     assert!(session.state.events.flag_get(0x500 + 326));
     assert!(session.state.party.iter().all(|mon| mon.hp == mon.stats[0]));
@@ -6144,7 +6149,6 @@ mod mon_pic_cry_tests {
 #[cfg(test)]
 mod startup_check_tests {
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the wild battle random stream does not continue the world"]
     fn the_checks_the_game_starts_with_check_run() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         super::check_walking(&world).expect("walking encounters");
