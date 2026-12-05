@@ -703,12 +703,33 @@ pub(super) fn look(look: Res<LookPass>, only: Res<LookOnly>, owners: Res<LgOwner
     }
 }
 
+/// A texture's mip chain being built on a worker thread (Bevy's own pattern for work too long for a frame: `examples/async_tasks/
+/// async_compute.rs`: a task spawned on `AsyncComputeTaskPool`, polled each frame with `block_on(future::poll_once(..))`). Building the
+/// chain of a 2048 x 2048 texture on the main thread took a frame of its own, and a map's file brings dozens of them in one frame.
+pub(super) struct MipJob {
+    id: AssetId<Image>,
+    clamp: bool,
+    task: bevy::tasks::Task<(Vec<u8>, u32)>,
+}
+/// How many mip chains are built at once, and how many bytes of finished chains are given back to the image assets in one frame (each is
+/// then copied for the render world and uploaded: `RenderAssetBytesPerFrame` takes it from there; at least one is given back a frame).
+const MIP_JOBS: usize = 2;
+const MIP_APPLY_BYTES: usize = 8 << 20;
+
 /// Mipmaps + 8x anisotropic filtering for every loaded RGBA8 texture; clamp for light ramps.
 /// Alpha-tested foliage keeps its coverage in the smaller mips.
-pub(super) fn images(mut events: MessageReader<AssetEvent<Image>>, mut images: ResMut<Assets<Image>>, mut lg_images: ResMut<LgImages>, server: Res<AssetServer>) {
+pub(super) fn images(
+    mut events: MessageReader<AssetEvent<Image>>,
+    mut images: ResMut<Assets<Image>>,
+    mut lg_images: ResMut<LgImages>,
+    server: Res<AssetServer>,
+    mut queued: Local<std::collections::VecDeque<AssetId<Image>>>,
+    mut jobs: Local<Vec<MipJob>>,
+) {
     let _slow = Timed::new("letsgo_images");
-    // Ramps registered after their image loaded.
-    let pending: Vec<AssetId<Image>> = lg_images.clamp.difference(&lg_images.clamped).copied().collect();
+    // Ramps registered after their image loaded (not one whose chain is being built: its pixels are with the worker, and the
+    // image is given back with its clamp then).
+    let pending: Vec<AssetId<Image>> = lg_images.clamp.difference(&lg_images.clamped).copied().filter(|id| !jobs.iter().any(|j| j.id == *id)).collect();
     for id in pending {
         let Some(image) = images.get_mut(id) else { continue };
         let mut d = match &image.sampler { ImageSampler::Descriptor(d) => d.clone(), ImageSampler::Default => ImageSamplerDescriptor::linear() };
@@ -734,7 +755,7 @@ pub(super) fn images(mut events: MessageReader<AssetEvent<Image>>, mut images: R
     }).collect();
     for id in ids {
         // Only file / glTF textures (never font atlases or render targets).
-        if lg_images.done.contains(&id) || server.get_path(id).is_none() {
+        if lg_images.done.contains(&id) || queued.contains(&id) || jobs.iter().any(|j| j.id == id) || server.get_path(id).is_none() {
             continue;
         }
         let Some(image) = images.get(id) else { continue };
@@ -746,12 +767,30 @@ pub(super) fn images(mut events: MessageReader<AssetEvent<Image>>, mut images: R
             || image.data.is_none() || size.width < 4 || size.height < 4 {
             continue;
         }
+        queued.push_back(id);
+    }
+    // Start the chains (the pixels are taken without a change event: the image still shows what it showed, and nothing is made of
+    // it by the render world until it is given back).
+    while jobs.len() < MIP_JOBS {
+        let Some(id) = queued.pop_front() else { break };
         let clamp = lg_images.clamp.contains(&id);
+        let Some(image) = images.get_mut_untracked(id) else { continue };
+        let (w, h) = (image.texture_descriptor.size.width as usize, image.texture_descriptor.size.height as usize);
+        let Some(data) = image.data.take() else { continue };
+        let task = bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default).spawn(async move { build_mips(&data, w, h) });
+        jobs.push(MipJob { id, clamp, task });
+    }
+    // Give back the finished ones, within the byte budget of a frame.
+    let mut given = 0usize;
+    let mut i = 0;
+    while i < jobs.len() && given < MIP_APPLY_BYTES {
+        let Some((all, levels)) = bevy::tasks::block_on(bevy::tasks::futures_lite::future::poll_once(&mut jobs[i].task)) else {
+            i += 1;
+            continue;
+        };
+        let MipJob { id, clamp, .. } = jobs.swap_remove(i);
         let Some(image) = images.get_mut(id) else { continue };
-        let w = size.width as usize;
-        let h = size.height as usize;
-        let data = image.data.take().unwrap_or_default();
-        let (all, levels) = build_mips(&data, w, h);
+        given += all.len();
         image.data = Some(all);
         image.texture_descriptor.mip_level_count = levels;
         let mut d = match &image.sampler {
@@ -762,7 +801,7 @@ pub(super) fn images(mut events: MessageReader<AssetEvent<Image>>, mut images: R
         d.min_filter = ImageFilterMode::Linear;
         d.mipmap_filter = ImageFilterMode::Linear;
         d.anisotropy_clamp = 8;
-        if clamp {
+        if clamp || lg_images.clamp.contains(&id) {
             d.address_mode_u = ImageAddressMode::ClampToEdge;
             d.address_mode_v = ImageAddressMode::ClampToEdge;
             lg_images.clamped.insert(id);
