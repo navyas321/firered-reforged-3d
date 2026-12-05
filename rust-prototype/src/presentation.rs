@@ -2578,7 +2578,7 @@ const AHEAD_NEAR: i32 = 8;
 const AHEAD_DROP: i32 = 12;
 /// The most one frame spends making terrain ahead (milliseconds); a slice stops after the row in which it passes this, and a row
 /// of a map's ground costs well under a millisecond.
-const AHEAD_SLICE_MS: f32 = 2.5;
+const AHEAD_SLICE_MS: f32 = 2.0;
 /// The terrain (own ground and floor) of the maps a border's crossing will bring into view, made a slice a frame while the player
 /// walks toward it, so the crossing only keeps it (`rebuild`). Its pieces carry their map's `MapPiece` like all others, and sit in
 /// the frame of the map the player is on; `rebuild` moves them with the rest.
@@ -2598,6 +2598,8 @@ struct AheadJob {
     via: String,
     floor: bool,
     row: i32,
+    /// The floor's rows are all made; the strips past the map's edge are the next slice's.
+    outer: bool,
 }
 impl TerrainAhead {
     fn holds(&self, tag: u64) -> bool {
@@ -2679,7 +2681,7 @@ pub(super) fn build_ahead(
     }
     if ahead.job.is_none() {
         if let Some((id, via)) = plan.iter().find(|(id, _)| !ahead.ready.contains(&map_tag(id))) {
-            ahead.job = Some(AheadJob { id: id.clone(), via: via.clone(), floor: false, row: 0 });
+            ahead.job = Some(AheadJob { id: id.clone(), via: via.clone(), floor: false, row: 0, outer: false });
         }
     }
     let Some(job) = ahead.job.as_mut() else { return };
@@ -2731,8 +2733,11 @@ pub(super) fn build_ahead(
             job.row = -FLOOR_WIDER_OWN;
         }
         if own {
-            job.row = floor_rows(&mut c, &a, &mut meshes, map, g, &beyond, job.row, Some(until));
-            if job.row < map.height() as i32 + FLOOR_WIDER_OWN {
+            if !job.outer {
+                job.row = floor_rows(&mut c, &a, &mut meshes, map, g, &beyond, job.row, Some(until));
+                if job.row >= map.height() as i32 + FLOOR_WIDER_OWN {
+                    job.outer = true;
+                }
                 break;
             }
             spawn_outer_ground(&mut c, &a, &mut meshes, map, g, &beyond, sea);
