@@ -22,6 +22,7 @@ pub mod engine_items;
 mod engine_sweep;
 pub mod controls_guide;
 pub mod core;
+pub mod evolution_rules;
 pub mod day_care;
 pub mod encounter;
 pub mod field;
