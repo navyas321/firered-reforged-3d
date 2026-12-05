@@ -304,7 +304,10 @@ pub(super) fn draw(
     // RM-8: the roamer's area, for the kind that roams and has been seen.
     shown.area = highlighted
         .filter(|id| session.state.pokedex.seen(*id) || session.state.pokedex.caught(*id))
-        .and_then(|id| session.state.roamers.area_of(&session.data.species_id_name(id)))
+        .and_then(|id| {
+            let name = session.data.species_id_name(id);
+            session.state.roamers.area_of(&name).or_else(|| session.state.lati.area_of(&name))
+        })
         .map(|at| area_line(&s.world.maps.iter().find(|m| m.id == at).map_or_else(|| at.to_string(), |m| m.name.clone())));
     dex.model_key = highlighted.filter(|id| session.state.pokedex.caught(*id)).map(|id| form_model_key(&session.data, id, shown.form));
     let model = dex.model_key.as_deref().and_then(|k| live.picture(k));

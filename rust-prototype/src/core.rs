@@ -1443,6 +1443,10 @@ pub struct State {
     /// three maps. Absent in a save made before it: none has started.
     #[serde(default)]
     pub roamers: crate::roamer::Roamers,
+    /// 0.24.0 (Modern, Hoenn linked): LATIAS and LATIOS roaming the Sevii Islands, the same record as `roamers` on the islands' own sets
+    /// (roamer.rs `lati_map_changed`). Absent in a save made before it: none has started.
+    #[serde(default)]
+    pub lati: crate::roamer::Roamers,
     /// MP-1: the PP its Pokemon hold are counted by Modern's base PP (true) or FireRed's (false: every save made before
     /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
     #[serde(default)]
@@ -1584,6 +1588,12 @@ impl Rules {
     /// first step and FireRed's RUNNING SHOES flag is the player's with it; under FireRed original running is FireRed's: from the aide in Pewter
     /// City. It has no row of its own: it follows the preset.
     pub fn shoes_from_start(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
+    /// THE LEGENDS FROM LATER GAMES (POKEDEX-every-kind-in-one-game.md section 5): the places that give REGIROCK, REGICE, REGISTEEL, GROUDON, KYOGRE,
+    /// JIRACHI, LATIAS and LATIOS are Modern's (and Custom's, as NO HMs); under FireRed original FireRed's own Pokemon are all there is. It has no
+    /// row of its own: it follows the preset.
+    pub fn extra_legends(self) -> bool {
         self.preset() != Preset::FireRed
     }
     /// AUTOSAVE's value (on until a save says otherwise).
@@ -2095,6 +2105,7 @@ impl State {
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
             pc_box_to_send_mon: 0,
             roamers: Default::default(),
+            lati: Default::default(),
         }
     }
     /// IsOtherTrainer for one of the player's Pokemon: its original trainer's number or name is not the save's.

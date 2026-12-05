@@ -2117,7 +2117,9 @@ pub(super) fn begin_roamer_battle(
     session: &mut Session,
     battle: &mut super::battle_screen::Screen,
 ) -> Result<(), String> {
-    let made = session.state.roamers.battle_mon(&session.data, session.state.trainer_id)?;
+    // The pair of the Sevii Islands (roamer.rs) is met on its own maps, the three of Kanto on theirs.
+    let sevii = session.state.lati.here(&simulation.game.map).is_some();
+    let made = if sevii { session.state.lati.battle_mon(&session.data, session.state.trainer_id)? } else { session.state.roamers.battle_mon(&session.data, session.state.trainer_id)? };
     let name = session.data.species_label(made.species);
     let level = made.level;
     begin_wild_battle_as(&name, level, party_slot, Ghost::None, Some(made), field, simulation, session, battle)?;
@@ -2995,7 +2997,13 @@ pub(super) fn update(
                 if let Some(mut seen) = field.wild_mon.clone() {
                     battle.battle.mons[1].sync_to_pokemon(&mut seen);
                     let outcome = firered_native_prototype::roamer::Outcome::of(winner, battle.battle.caught);
-                    state.roamers.after_battle(&mut state.rng, outcome, seen.hp, seen.status);
+                    // The Sevii pair's record when the one fought is its (LATIAS or LATIOS), else the three's.
+                    let sevii = state.lati.current.as_ref().is_some_and(|r| r.active && core_data.ids.get(&format!("SPECIES_{}", r.species)) == Some(&seen.species));
+                    if sevii {
+                        state.lati.after_battle_in(&firered_native_prototype::roamer::SEVII_SETS, &mut state.rng, outcome, seen.hp, seen.status);
+                    } else {
+                        state.roamers.after_battle(&mut state.rng, outcome, seen.hp, seen.status);
+                    }
                 }
             }
             state.rng.calls = state
@@ -3120,7 +3128,14 @@ pub(super) fn update(
         if previous.as_ref().is_some_and(|(map, _)| map != &cur_cell.0) {
             let moved = {
                 let Session { data, state, .. } = &mut *session;
-                firered_native_prototype::roamer::map_changed(data, state, &cur_cell.0)
+                firered_native_prototype::roamer::map_changed(data, state, &cur_cell.0).and_then(|()| {
+                    // The Sevii Islands' pair (Modern and Custom, once Hoenn is linked).
+                    if state.rules().extra_legends() {
+                        firered_native_prototype::roamer::lati_map_changed(data, state, &cur_cell.0)
+                    } else {
+                        Ok(())
+                    }
+                })
             };
             if let Err(e) = moved {
                 session.error = format!("The roamer's move was not kept: {e}");
@@ -3292,7 +3307,7 @@ pub(super) fn update(
                     repel_lead_level: Some(session.state.party[party_slot].level),
                     modifiers,
                     // RM-5: FireRed's invisible roll for the roamer on this map (land with visible roaming off, and water always).
-                    roamer_level: session.state.roamers.here(&cur_cell.0).map(|r| r.level),
+                    roamer_level: firered_native_prototype::roamer::on_map(&session.state, &cur_cell.0).map(|(r, _)| r.level),
                     ..Default::default()
                 };
                 let Field {
