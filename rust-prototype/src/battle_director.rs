@@ -2301,7 +2301,15 @@ impl Player {
                 self.ball = Some(Ball::Resting(0.));
                 self.ball_clip = Some((BallClip::Click, self.t.min(CLICK_SECS)));
                 self.inside[1] = 1.;
-                self.t >= CLICK_DONE_SECS && self.fanfare_left <= 0.
+                // A catch that holds ends with the success sparkle on the ball, as Let's Go's last click does: the shiny sparkle's own gold
+                // stars (shiny.rs), from the click. Only this beat (a caught ball) plays it; a break-out never reaches it.
+                let frame = (self.t - CLICK_AT_SECS) * firered_native_prototype::shiny::FPS;
+                self.sparkle = (frame >= 0. && frame < firered_native_prototype::shiny::effect_frames()).then_some((1u8 << 1, frame));
+                let done = self.t >= CLICK_DONE_SECS && self.fanfare_left <= 0.;
+                if done {
+                    self.sparkle = None;
+                }
+                done
             }
             // The stage was asked to play something; it says when it is done. With no stage to ask (no model on it),
             // the wait is short.
@@ -4002,6 +4010,26 @@ fainted!".into(), id: None },
             secs += 1. / 60.;
         }
         assert!(secs > 2.0, "a button already down at the start hurries nothing: {secs:.2} s");
+    }
+
+    /// A catch that holds ends its last click with the success sparkle on the ball; a ball that breaks open never shows it.
+    #[test]
+    fn a_caught_ball_sparkles_at_its_click_and_a_break_out_never_does() {
+        let sparked = |beats: Vec<Beat>| {
+            let mut p = Player::default();
+            p.begin(beats);
+            let mut seen = false;
+            for _ in 0..20_000 {
+                p.step(1. / 60., p.waiting_for_button(), false);
+                seen |= p.sparkle.is_some_and(|(mask, _)| mask == 0b10);
+                if p.choosing() {
+                    break;
+                }
+            }
+            seen
+        };
+        assert!(sparked(vec![Beat::Throw(4), Beat::Rock, Beat::Click, Beat::Line("Gotcha! Pidgey was caught!".into()), Beat::Choose]));
+        assert!(!sparked(vec![Beat::Throw(4), Beat::Rock, Beat::BreakOut, Beat::Line("Oh no! The POKeMON broke free!".into()), Beat::Choose]));
     }
 
     #[test]
