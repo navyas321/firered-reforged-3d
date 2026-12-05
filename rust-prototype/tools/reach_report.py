@@ -130,7 +130,7 @@ def main():
         print(f'{view}: {len(got)} reachable, {len(names)} not')
         print('  ' + ' '.join(n[8:] for n in names))
     result = {
-        '_about': 'PX-16: the kinds (by internal species number) no source of the decomposition and of this game gives, per view (tools/reach_report.py). The Rust test src/reach.rs computes the same from the game\'s own data and compares: FireRed\'s list must be equal, Modern\'s may only be inside its list. A release that lands a source deletes the kinds it reaches from `modern`. Counted per some playthrough: the design's 13 'a choice made once' kinds (two starters' lines, the other fossil, the other Hitmon, two of the three roamers) are reachable here and unreachable per save; the doc has no 204, its rows sum to 217.',
+        '_about': 'PX-16: the kinds (by internal species number) no source of the decomposition and of this game gives, per view (tools/reach_report.py). The Rust test src/reach.rs computes the same from the game\'s own data and compares: FireRed\'s list must be equal, Modern\'s may only be inside its list. A release that lands a source deletes the kinds it reaches from `modern`. Counted per some playthrough: the design's 13 kinds of a choice made once (two starter lines, the other fossil, the other Hitmon, two of the three roamers) are reachable here and unreachable per save; the doc has no 204, its rows sum to 217.',
         'firered': out['firered'], 'modern': out['modern'],
     }
     if '--write' in sys.argv:
