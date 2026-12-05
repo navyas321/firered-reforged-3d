@@ -2870,8 +2870,9 @@ pub(super) fn update(
                 }
             }
             // ReturnFromBattleToOverworld (battle_main.c 3915-3921): POKeRUS, after the battle (JE-5: Modern's; FireRed's own is a stub).
-            if state.rules().modern_extras() {
-                firered_native_prototype::pokerus::after_battle(&mut state.party, &mut state.rng);
+            if session.state.rules().modern_extras() {
+                let st = &mut session.state;
+                firered_native_prototype::pokerus::after_battle(&mut st.party, &mut st.rng);
             }
         }
         field.waiting = None;
