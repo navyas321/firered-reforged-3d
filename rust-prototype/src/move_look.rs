@@ -721,7 +721,8 @@ pub(super) fn draw(
     let unit = stage_unit(layout.eye(), layout.battler(look.side), layout.battler(target_side));
     let own_of = |side: Side| (if side == Side::User { user.height } else { target.height }).max(MIN_HEIGHT_M);
     let size_of = |side: Side| own_of(side).max(unit);
-    let over = place_of(&row.end).unwrap_or(target.feet) + Vec3::Y * 2. * target.height.max(MIN_HEIGHT_M);
+    // What falls on the target (a bolt, rocks) starts above it by at least its reach (a far, small target is struck from as high as a near one).
+    let over = place_of(&row.end).unwrap_or(target.feet) + Vec3::Y * 2. * target.height.max(MIN_HEIGHT_M).max(reach_m(target.feet)) ;
     let at = |p: Place| match p {
         Place::Start => start,
         Place::End => end,
@@ -733,7 +734,9 @@ pub(super) fn draw(
         let Some(piece) = row.parts.get(lp.piece) else { continue };
         let want = match piece {
             Piece::Emitter(e) => {
-                let (height, size_height) = (own_of(e.on), size_of(e.on));
+                // What lands on the target is measured on its reach (THE REACH RULE): a cluster of flames over it is as big as it looks.
+                let land = if e.on == Side::Target && e.from == Place::End && e.to == Place::End { reach_m(end) } else { 0. };
+                let (height, size_height) = (own_of(e.on).max(land), size_of(e.on).max(land));
                 let (from, to) = (at(e.from), at(e.to));
                 let origin = |p: f32| move_kit::path_point(e.path, e.bend, from, to, p);
                 let scene = move_kit::Scene { origin: &origin, way: to - from, height, size_height, secs, dir: f32::from(row.dir), serial: look.serial, piece: lp.piece as u32 };
@@ -793,7 +796,8 @@ pub(super) fn draw(
                         }
                     }
                     None => {
-                        let mut spec = dense_spec_of(e, &ramp, (own_of(e.on), size_of(e.on)), secs, to - from, kit.picture(&e.picture));
+                        let land = if e.on == Side::Target && e.from == Place::End && e.to == Place::End { reach_m(end) } else { 0. };
+                        let mut spec = dense_spec_of(e, &ramp, (own_of(e.on).max(land), size_of(e.on).max(land)), secs, to - from, kit.picture(&e.picture));
                         // Never smaller on the screen than the kit's own quad would be (a far or small Pokemon's particles are still seen).
                         let least = floor(place, e.min_screen) * 0.6;
                         spec.size = (spec.size.0.max(least), spec.size.1.max(least));
@@ -905,6 +909,19 @@ fn draw_mesh(
             Transform::from_translation(p).with_rotation(Quat::from_rotation_arc(Vec3::Y, up)).with_scale(Vec3::new(r, r * 1.8, r))
         }
         Shape::Cylinder => Transform::from_translation(p).with_rotation(Quat::from_rotation_arc(Vec3::Y, way)).with_scale(Vec3::new(r, r * 2., r)),
+        Shape::Streak if part.jag > 0. && part.count > 1 => {
+            // THE BOLT RULE: this copy is one segment of a jagged bolt, between two nodes that swing to alternate sides of the line.
+            let n = part.count;
+            let right = facing * Vec3::X;
+            let node = |k: u32| {
+                let side = if k == 0 || k >= n { 0. } else if k % 2 == 1 { 1. } else { -1. };
+                from.lerp(to, k as f32 / n as f32) + right * side * part.jag * reach.length()
+            };
+            let (a, b) = (node(lp.copy), node(lp.copy + 1));
+            let span = b - a;
+            let len = span.length().max(0.02);
+            Transform::from_translation((a + b) * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::Y, span / len)).with_scale(Vec3::new(r, len * 1.05, r))
+        }
         Shape::Streak => {
             // The head runs from the start to the end; its tail follows `tail` of the way behind.
             let head = move_kit::path_point(part.path, part.bend, from, to, w);

@@ -207,6 +207,48 @@ def wave_pieces(hit_f, typ, lang, k):
 HOLD_TO = 0.8
 
 
+CONTACT = ('strike', 'punch', 'kick', 'slice', 'bite')
+
+
+def contact_hit(parts, hit_f, typ, lang, size):
+    """THE CONTACT RULE: a hit of the body (a strike, punch, kick, slice or bite) is a short starburst: three crossing cuts, a flash and
+    a few streaks, gone a few frames after the hit (the target's own hurt clip is its recoil). Never a dome: a dome is a screen or a
+    guard. What lands on the target of the recipe's own parts is replaced by it; what flies to the target stays."""
+    kept = [p for p in parts if not (p['from'] == 'end' and p['to'] == 'end' and p.get('ref', 'target') == 'target' and p.get('plane') != 'ground')]
+    dark = lang['blend'] == 'dark'
+    t0, t1 = round(max(0.0, hit_f - 0.03), 3), round(min(1.0, hit_f + 0.12), 3)
+    fresh = []
+    for roll in (0.0, 1.05, 2.1):
+        fresh.append(g.mesh('slash', 'end', 'end', t0, t1, 0.3, ref='target', grow=(0.5, 1.3), alpha=(1, 0), plane='screen', roll=roll, white=0.4))
+    fresh.append(g.mesh('glow', 'end', 'end', t0, round(min(1.0, hit_f + 0.1), 3), 0.3, ref='target', grow=(0.4, 1.3), alpha=(1, 0), white=0.5))
+    k = g.SIZES[size]
+    for q in fresh:
+        q['r'] = round(q['r'] * k, 4)
+        q['white'] = min(q['white'], g.WHITE_MAX) if not dark else 0.0
+        q['path'], q['bend'], q['blend'], q['plane'] = 'straight', 0.0, 'dark' if dark else 'add', 'screen'
+        q['min_screen'] = g.min_screen(q, 'strike')
+    streaks = g.emitter('end', 'end', round(hit_f, 3), round(min(0.97, hit_f + 0.04), 3), min(g.MAX_PARTICLES, round(8 * g.SIZE_COUNT[size])), 0.2, 2.4,
+                        180, (round(0.12 * k, 4), round(0.02 * k, 4)), picture='streak')
+    fresh.append(finish_emitter(streaks, typ, lang))
+    parts[:] = kept + fresh
+    return parts
+
+
+def jag_bolt(parts, hit_f):
+    """THE BOLT RULE: a bolt that falls from above onto the target is a jagged bolt (a line of segments that swing to either side), not a
+    block; it is on from before the hit to a little after it, and the flash on the target (the recipe's own glow) opens as it lands."""
+    for p in parts:
+        if p['kind'] == 'mesh' and p['shape'] == 'streak' and p['from'] == 'over' and p['to'] == 'end':
+            p['count'], p['lag'], p['spread'], p['jag'] = 7, 0.0, 0.0, 0.12
+            p['t0'] = round(max(0.0, hit_f - 0.1), 3)
+            p['t1'] = round(min(1.0, max(p['t1'], hit_f + 0.25)), 3)
+            p['alpha'] = [1, 0.5]
+            p['pulse'] = False
+            p['r'] = round(min(p['r'], 0.05), 4)
+            p['min_screen'] = 0.012
+    return parts
+
+
 def hold_through(parts):
     """THE HOLD RULE: what lands on the target lasts through the row, to the move's end: nothing of it is gone before 70 percent, so
     the look can be read at any moment. A part on the target (from and to `end`) lives to HOLD_TO of the look at least; an emitter
@@ -217,8 +259,16 @@ def hold_through(parts):
             continue
         if p['kind'] == 'mesh':
             p['t1'] = round(max(p['t1'], min(1.0, HOLD_TO)), 3)
+            # It has not faded away by 70 percent: at that moment it is at half its opacity at least.
+            span = p['t1'] - p['t0']
+            w70 = (0.7 - p['t0']) / span if span > 0 else 1.0
+            if not p.get('pulse') and 0.5 < w70 <= 1.0 and p['alpha'][1] < p['alpha'][0]:
+                p['alpha'] = [p['alpha'][0], round(max(p['alpha'][1], p['alpha'][0] * (1 - 0.5 / w70)), 3)]
         else:
             p['t1'] = round(min(0.97, max(p['t1'], HOLD_TO - p['life'])), 3)
+            # A cluster: its particles are born over a patch of the target (a share of its reach).
+            if p['picture'] != 'streak' and not p.get('area'):
+                p['area'] = 0.4
     return parts
 
 
@@ -396,6 +446,8 @@ def change(row, axis, i, script_frames):
                 continue          # a step's shock ring stays a ring
             key = p['shape'] if p['kind'] == 'mesh' else p['picture']
             new = table.get(key, key)
+            if row.get('recipe') in CONTACT and p['kind'] == 'mesh' and p['from'] == 'end' and p['to'] == 'end' and new not in ('slash', 'ring', 'glow'):
+                continue          # a hit of the body is never a dome or a cone (THE CONTACT RULE)
             if p['kind'] == 'mesh':
                 p['shape'] = new if new in ('sphere', 'cone', 'ring', 'streak', 'cylinder', 'slash', 'glow') else p['shape']
             elif new in PICTURES:
@@ -462,7 +514,7 @@ def resolve(rows, bases, made, facts):
             return {'parts': parts_, 'start': row_['start'], 'length': row_['length']}
         best = None
         for attempt in range(40):
-            row = {'parts': json.loads(json.dumps(parts)), 'start': bases[mid]['start'], 'length': length}
+            row = {'parts': json.loads(json.dumps(parts)), 'start': bases[mid]['start'], 'length': length, 'recipe': rows[mid]['recipe']}
             if attempt:
                 pair = combos_for(facts[mid])[(attempt - 1) % 10]
                 for axis in pair:
@@ -533,6 +585,8 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         n = step_of(mid, m['power'], m['category'], steps)
         step_row = steps['steps'][n - 1]
         made[mid] = (n, step_row) + compose(mid, fact, bases[like] if like else row, step_row, typ, lang, form_row, forms, row['recipe'])
+        if row['recipe'] in CONTACT and row['end'].startswith('target.'):
+            contact_hit(made[mid][2], made[mid][3] / made[mid][4], typ, lang, row['size'])
     # MO-5: moves of one family (a type's moves of one step) differ in at least two of shape, count, path, origin, length. Where the
     # script's own parts leave two moves alike, the one with the smaller script is changed in the two axes ITS script is busiest in.
     resolve(rows, bases, made, facts)
@@ -541,9 +595,13 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         like = fact.get('like')
         typ = m['type_name']
         n, step_row, parts, hit, length, used = made[mid]
-        if rows[mid]['end'].startswith('target.'):
-            hit_flash(parts, hit / length, languages['types'][m['type_name']])
-        hold_through(parts)
+        recipe = rows[mid]['recipe']
+        if not (recipe in CONTACT and rows[mid]['end'].startswith('target.')):
+            if rows[mid]['end'].startswith('target.'):
+                hit_flash(parts, hit / length, languages['types'][m['type_name']])
+            if recipe == 'bolt':
+                jag_bolt(parts, hit / length)
+            hold_through(parts)
         lead_in(parts, hit / length)
         base = bases[mid]
         like = fact.get('like')
