@@ -165,6 +165,9 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look45") {
             return Self { result: enabled.then_some(result), script: look45_script(), min_checks: 8, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look8") {
+            return Self { result: enabled.then_some(result), script: look8_script(), min_checks: 8, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("daycare") {
             return Self { result: enabled.then_some(result), script: daycare_script(), min_checks: 4, ..default() };
         }
@@ -324,6 +327,40 @@ fn look45_script() -> Vec<Step> {
         if map.starts_with("rock_tunnel") {
             v.push(Step::FlashOn);
         }
+        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+    }
+    v
+}
+
+/// 0.17.1, the look of stretch 8: the player placed in the middle of each changed place, once its scenery is fitted, and a picture
+/// (ride-look8-*.png): Route 22's west part with the League gate, Route 23 at four places along it, Victory Road's three floors, the Indigo
+/// Plateau and its Pokemon Center (both floors), the Elite Four's four rooms, the Champion's room and the Hall of Fame. The cells are open cells
+/// of the middle of each map; a place is a warp, so it is built as the game builds it.
+fn look8_script() -> Vec<Step> {
+    const PLACES: [(&str, i32, i32, &str); 19] = [
+        ("route22", 9, 8, "ride-look8-01-route-22-gate"),
+        ("route22", 20, 12, "ride-look8-02-route-22-west"),
+        ("route23", 12, 152, "ride-look8-03-route-23-south"),
+        ("route23", 12, 100, "ride-look8-04-route-23-middle"),
+        ("route23", 12, 60, "ride-look8-05-route-23-north"),
+        ("route23", 6, 32, "ride-look8-06-route-23-cave-doors"),
+        ("victory_road_1f", 21, 11, "ride-look8-07-victory-road-1f"),
+        ("victory_road_2f", 25, 11, "ride-look8-08-victory-road-2f"),
+        ("victory_road_3f", 22, 11, "ride-look8-09-victory-road-3f"),
+        ("indigo_plateau", 12, 12, "ride-look8-10-indigo-plateau"),
+        ("indigo_center", 13, 10, "ride-look8-11-indigo-center"),
+        ("indigo_center_2f", 7, 5, "ride-look8-12-indigo-center-2f"),
+        ("league_lorelei", 6, 7, "ride-look8-13-lorelei"),
+        ("league_bruno", 6, 7, "ride-look8-14-bruno"),
+        ("league_agatha", 6, 7, "ride-look8-15-agatha"),
+        ("league_lance", 15, 12, "ride-look8-16-lance"),
+        ("league_champion", 6, 12, "ride-look8-17-champion"),
+        ("hall_of_fame", 5, 6, "ride-look8-18-hall-of-fame"),
+        ("route23", 12, 10, "ride-look8-19-route-23-plateau-foot"),
+    ];
+    let mut v = vec![Step::Wait(40)];
+    for (map, x, y, name) in PLACES {
+        v.push(Step::Place(map, x, y, Cell(0, -1)));
         v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
     }
     v

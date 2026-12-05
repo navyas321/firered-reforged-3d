@@ -17,7 +17,8 @@ import sys
 
 # The released stretch (FA-15): the indoor maps of these places.
 RELEASED = ("PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_", "CeruleanCity_", "Route25_",
-            "VermilionCity_", "Route5_", "Route6_", "Route11_", "UndergroundPath_", "SSAnne_", "PokemonTower_", "RocketHideout_")
+            "VermilionCity_", "Route5_", "Route6_", "Route11_", "UndergroundPath_", "SSAnne_", "PokemonTower_", "RocketHideout_",
+            "IndigoPlateau_", "PokemonLeague_")
 PRIMARY_COUNT = 0x280
 
 # What each kind is. "structure": built from the grid (walls, floor, ways through); "wall": hung flat on
@@ -52,7 +53,7 @@ PIECE = {
     "fountain": ["fountain"], "bicycle": ["bike"], "tree": ["tree", "plant"], "machine": ["machine", "machinery"],
     "network machine": ["machine", "machinery"], "generator": ["machine", "machinery"], "quiz machine": ["machine"],
     "record machine": ["machine"], "slot machine": ["machine"], "teleporter": ["machine"], "lamp post": ["lamp"],
-    "rubble": ["rock"], "pillar": ["pillar"], "electric barrier": [], "truck": ["truck"], "cable": ["cable"], "wall computer": ["pc", "machine"],
+    "rubble": ["rock"], "pillar": ["pillar"], "pole": ["pole"], "electric barrier": [], "truck": ["truck"], "cable": ["cable"], "wall computer": ["pc", "machine"],
 }
 STAND = {"bed"}
 PARTS = {"counter": {"center": ["fb2558fe88db4a06964ca92fd6"]}}
@@ -98,6 +99,13 @@ VERMILION_UNCLEAR = {("GenericBuilding2", (0x2a8, 0x2a9)): "window", ("SSAnne", 
 # and the orange slatted panels are its "shutter" (the Hideout's fourth floor has one).
 HIDEOUT_UNCLEAR = {("SilphCo", (0x28a, 0x292)): "vent", ("SilphCo", (0x2b8, 0x2b9, 0x2ba)): "shutter",
                    ("SilphCo", (0x310, 0x311)): "shutter"}
+
+# 0.17.1 (the Elite Four's rooms): the two "unclear" metatiles of the League's rooms. Lance's room has six cells of the primary
+# Building metatile 249 (a grey box with a small screen, standing in rows against his back wall and the way in) and Let's Go's
+# Lance room has exactly six poles (champ05_pole1 to 6): the cells are the poles, a new kind with that word. The Champion's room
+# has six cells of the League's own 3c7 (a white ring on black, two columns of three along the carpet) and Let's Go's champion
+# stage stands on its pillars (stage_pillar): the cells are pillars.
+LEAGUE_UNCLEAR = {("Building", (0x249,)): "pole", ("PokemonLeague", (0x3c7,)): "pillar"}
 
 
 def snake(name):
@@ -161,6 +169,9 @@ def make(names, root):
         if kind == "unclear" and (ts, tuple(ids)) in HIDEOUT_UNCLEAR:
             kind = HIDEOUT_UNCLEAR[(ts, tuple(ids))]
             note = "0.18.0: " + note
+        if kind == "unclear" and (ts, tuple(ids)) in LEAGUE_UNCLEAR:
+            kind = LEAGUE_UNCLEAR[(ts, tuple(ids))]
+            note = "0.17.1: " + note
         if ts not in used:
             continue
         folder = sets[ts][0]
