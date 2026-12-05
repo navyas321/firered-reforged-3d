@@ -1172,4 +1172,99 @@ mod tests {
             assert_eq!(state.bag.pockets[0].iter().filter(|s| s.item == core.ids[&item]).map(|s| s.quantity).sum::<u16>(), 1);
         }
     }
+    // ---- 0.19.0 stretch 7: the second fossil, the Lab's second revive, BILL's trip ----
+
+    /// Runs the script at `label` as a player would, with the first `yes` questions answered YES and the rest NO (the specials answer
+    /// 0). The texts shown by address, and the specials asked, in order.
+    fn play(field: &Scripts, core: &CoreData, state: &mut State, label: &str, yes: usize) -> (Vec<u32>, Vec<String>) {
+        let mut vm = Vm::start(field, label).unwrap();
+        let (mut shown, mut specials, mut questions) = (Vec::new(), Vec::new(), 0);
+        for _ in 0..4096 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return (shown, specials),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Choice(crate::field::Request::YesNo { .. })) => {
+                    state.events.var_set(0x800d, u16::from(questions < yes)).unwrap();
+                    questions += 1;
+                }
+                Step::Host(Host::Special { name, destination }) => {
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                    specials.push(name);
+                }
+                _ => {}
+            }
+        }
+        panic!("{label} did not end");
+    }
+
+    /// PX-4: the man in Mt. Moon, who took the fossil the player left, gives it after the League and only then, once. He gives the one
+    /// the player did not take (HELIX FOSSIL to a player of the DOME FOSSIL and the other way round).
+    #[test]
+    fn the_man_in_mt_moon_gives_the_fossil_he_took_after_the_league_once() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let (clear, got_helix, got_dome) = (term("FLAG_SYS_GAME_CLEAR").unwrap().0 as u16, term("FLAG_GOT_HELIX_FOSSIL").unwrap().0 as u16, term("FLAG_GOT_DOME_FOSSIL").unwrap().0 as u16);
+        let (once, picked) = (term("FLAG_GAME_MIGUEL_SECOND_FOSSIL").unwrap().0 as u16, "MtMoon_B2F_EventScript_MiguelFossilPicked");
+        for (took, gives) in [(got_helix, "ITEM_DOME_FOSSIL"), (got_dome, "ITEM_HELIX_FOSSIL")] {
+            let mut state = game(&core, Rules::modern(), &[], 0, 1);
+            state.events.flag_set(took);
+            let (shown, _) = play(&field, &core, &mut state, picked, 0);
+            assert_eq!(shown, [field.labels["MtMoon_B2F_Text_LabOnCinnabarRegeneratesFossils"]], "before the League he only talks");
+            assert!(!has(&core, &state, gives) && !state.events.flag_get(once));
+            state.events.flag_set(clear);
+            let (shown, _) = play(&field, &core, &mut state, picked, 0);
+            assert!(shown.contains(&field.labels["OwnScene_Text_MiguelSecondFossil"]), "{shown:?}");
+            assert!(has(&core, &state, gives) && state.events.flag_get(once), "{gives}");
+            let (shown, _) = play(&field, &core, &mut state, picked, 0);
+            assert_eq!(shown, [field.labels["MtMoon_B2F_Text_LabOnCinnabarRegeneratesFossils"]], "once");
+            assert_eq!(state.bag.pockets.iter().flatten().filter(|s| s.item == core.ids[gives]).map(|s| s.quantity).sum::<u16>(), 1);
+        }
+    }
+
+    /// PX-4: the Cinnabar Lab revives the second fossil of the pair too: a player who revived the first and holds the other is offered it
+    /// (FireRed's own show and revive scripts), it takes its time, and the Pokemon comes back (KABUTO from the DOME FOSSIL). A player
+    /// with both revived and nothing in the bag hears FireRed's own goodbye.
+    #[test]
+    fn the_lab_revives_the_second_fossil_of_the_pair() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let scientist = "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist";
+        let (state_var, which_var) = (term("VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE").unwrap().0 as u16, 0x4069);
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        // The HELIX FOSSIL was revived already (the player took it at Mt. Moon); the DOME FOSSIL came from the man after the League.
+        state.events.flag_set(term("FLAG_GOT_HELIX_FOSSIL").unwrap().0 as u16);
+        state.events.flag_set(0x2ED);
+        let dome = core.ids["ITEM_DOME_FOSSIL"];
+        assert!(state.bag.add(&core, &mut state.events, dome, 1));
+        let (shown, _) = play(&field, &core, &mut state, scientist, 1);
+        assert!(shown.contains(&field.labels["CinnabarIsland_PokemonLab_ExperimentRoom_Text_ThatFossilIsOfMonMakeItLiveAgain"]), "{shown:?}");
+        assert!(!state.bag.has(&core, dome, 1), "handed over");
+        assert_eq!((state.events.var_get(state_var).unwrap(), state.events.var_get(which_var).unwrap()), (1, 2), "reviving; the DOME FOSSIL is the second kind");
+        // Still reviving: the scientist says it takes time. Then (the Entrance's walk turns 1 into 2) the Pokemon is given.
+        let (shown, _) = play(&field, &core, &mut state, scientist, 0);
+        assert_eq!(shown, [field.labels["CinnabarIsland_PokemonLab_ExperimentRoom_Text_TakesTimeGoForWalk"]]);
+        state.events.var_set(state_var, 2).unwrap();
+        let before = state.party.len();
+        let (shown, _) = play(&field, &core, &mut state, scientist, 0);
+        assert!(shown.contains(&field.labels["CinnabarIsland_PokemonLab_ExperimentRoom_Text_FossilMonBackToLife"]), "{shown:?}");
+        assert_eq!(state.party.len(), before + 1);
+        assert_eq!(state.party.last().unwrap().species, core.ids["SPECIES_KABUTO"]);
+        assert!(state.events.flag_get(0x2EC), "FLAG_REVIVED_DOME");
+        // Both revived and the bag empty of fossils: FireRed's own goodbye.
+        state.events.flag_set(0x2EE); // FLAG_REVIVED_AMBER
+        let (shown, _) = play(&field, &core, &mut state, scientist, 0);
+        assert_eq!(shown, [field.labels["CinnabarIsland_PokemonLab_ExperimentRoom_Text_YouComeAgain"]]);
+    }
+
+    /// BILL's trip after the seventh badge: the first Sevii visit is not in this game yet, so the YES at his offer outside and at the
+    /// Center ends at a plain line instead of a boat (the SEAGALLOP is not sailed), and the NO and the first words are FireRed's own.
+    #[test]
+    fn bill_on_cinnabar_says_the_ferry_is_not_sailing_yet() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        let (shown, specials) = play(&field, &core, &mut state, "CinnabarIsland_PokemonCenter_1F_EventScript_Bill", 1);
+        assert_eq!(shown, [field.labels["OwnScene_Text_BillCenterNoFerry"]]);
+        assert!(specials.is_empty());
+        let (shown, _) = play(&field, &core, &mut state, "CinnabarIsland_EventScript_AgreeSailToOneIsland", 1);
+        assert_eq!(shown.first(), Some(&field.labels["OwnScene_Text_BillNoFerry"]));
+        assert!(shown.contains(&field.labels["CinnabarIsland_Text_IllBeWaitingInPokeCenter"]), "{shown:?}");
+    }
 }

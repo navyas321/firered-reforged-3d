@@ -1435,6 +1435,26 @@ mod tests {
         assert!(m.terrain_walkable(p));
         m.set_metatile(Cell(-1, 99), 1, true);
     }
+    /// 0.19.0 (Seafoam): every second layout carries FireRed's own LAYOUT_ number (the importer's `id`), `set_layout` swaps the cells by
+    /// it and refuses a number the map has no layout for; the Seafoam 1F's two holes are fall warps (MB_FALL_WARP).
+    #[test]
+    fn second_layouts_swap_by_their_number_and_the_seafoam_holes_are_fall_warps() {
+        let mut w = world();
+        let with: Vec<usize> = (0..w.maps.len()).filter(|&i| !w.maps[i].alt_layouts.is_empty()).collect();
+        assert!(!with.is_empty(), "the Seafoam Islands' stopped currents are second layouts");
+        for i in with {
+            let m = &mut w.maps[i];
+            assert!(m.alt_layouts.iter().all(|a| a.id != 0), "{}: a second layout without its number (import the world again)", m.id);
+            let alt = m.alt_layouts[0].clone();
+            assert!(m.set_layout(alt.id), "{}", m.id);
+            assert_eq!((&m.cells, &m.behaviors), (&alt.cells, &alt.behaviors), "{}", m.id);
+            assert!(!m.set_layout(0), "{}: no layout is number 0", m.id);
+        }
+        let one = w.maps.iter().find(|m| m.id == "seafoam_islands_1f").unwrap();
+        for hole in [Cell(21, 8), Cell(30, 8)] {
+            assert_eq!(one.behavior(hole), MB_FALL_WARP, "{hole:?}");
+        }
+    }
     /// S-1 (BL-3017; SO-1, SO-7): world.json keeps every object with its flag; Free play places only those without
     /// one, exactly the ones it placed before; the script runner's objects are the world's, by local id.
     #[test]

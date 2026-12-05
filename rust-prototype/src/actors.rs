@@ -1292,6 +1292,24 @@ mod tests {
         eprintln!("{}", report.join("\n"));
     }
 
+    /// 0.19.0 (Seafoam, HandleBoulderFallThroughHole): a boulder at rest on a hole falls through and gives back the flag its template
+    /// names (the boulder of the floor below is shown when it is cleared); one anywhere else, or still walking, stays.
+    #[test]
+    fn a_boulder_at_rest_on_a_hole_falls_through_and_names_its_reveal_flag() {
+        let data = Data::source();
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let object = data.maps["seafoam_islands_1f"].objects.iter().find(|o| o.script == "EventScript_StrengthBoulder").cloned().expect("the 1F has boulders");
+        assert_ne!(object.trainer_type, 0, "a boulder's template names the flag of the one below");
+        let mut actors = Actors::default();
+        actors.map = "seafoam_islands_1f".to_string();
+        actors.push_actor(object.clone(), true, true);
+        assert!(actors.boulders_through_holes(&world).is_empty(), "on its own cell it is not on a hole");
+        actors.actors[0].at = Cell(21, 8);
+        assert_eq!(actors.boulders_through_holes(&world), vec![u16::from(object.trainer_type)]);
+        assert!(!actors.actors[0].present, "it is gone from the room");
+        assert!(actors.boulders_through_holes(&world).is_empty(), "and falls once");
+    }
+
     /// C-3 test 2: spoken to, a person finishes the step it is taking, turns to the player and stays turned
     /// on its cell while the words are open (FireRed's lock and faceplayer); everyone else stands still,
     /// even half-way through a step. When the words close, it goes on moving.
