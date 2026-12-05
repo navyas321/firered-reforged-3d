@@ -174,6 +174,9 @@ pub(super) enum Ctx {
     /// "Forget which move?": D-pad and A pick, B highlights "Do not learn"; X, Y, LB, RB highlight a move,
     /// and the same button again forgets it (CB-4).
     BattleLearn,
+    /// A battle's YES/NO ("Use next POKéMON?", "Will X change POKéMON?"): D-pad left/right moves the cursor, A answers the lit one,
+    /// B is NO. (Before, the plain battle keys gave A the key 1 = YES whatever the cursor said.)
+    BattleAsk,
     /// SAVE's question in the start menu: D-pad moves, A answers, B and Menu go back (Menu never answers YES).
     SaveQuestion,
     /// The start menu (BL-2977): D-pad moves, A chooses, B closes, X party order, Menu closes.
@@ -417,6 +420,11 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::LeftTrigger2 => vec![KeyCode::KeyI],
             b => SEND_BUTTONS.iter().position(|s| *s == b).map(|i| vec![SEND_JUMP[i]]).unwrap_or_default(),
         },
+        Ctx::BattleAsk => match button {
+            B::South => vec![KeyCode::Space],
+            B::East => vec![KeyCode::ShiftLeft],
+            _ => vec![],
+        },
         Ctx::BattleLearn => match button {
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::ShiftLeft],
@@ -578,6 +586,8 @@ pub(super) fn context(
         Ctx::Boxes
     } else if battle.active && !battle.learn.is_empty() {
         Ctx::BattleLearn
+    } else if battle.active && battle.use_next.as_ref().is_some_and(|u| u.answer.is_none()) {
+        Ctx::BattleAsk
     } else if battle.active && battle.item_move.is_none() && battle.team.is_some() {
         Ctx::BattleSend
     } else if battle.active && (battle.bag.is_some() || battle.item_move.is_some()) {
@@ -794,7 +804,7 @@ pub(super) fn translate(
     let view = Source::Button(GamepadButton::Select);
     let view_held = down.iter().any(|(_, s)| *s == view);
     let view_pressed_now = down.iter().any(|k| k.1 == view && !pad.held.contains_key(k));
-    let in_battle = matches!(ctx, Ctx::Battle { .. } | Ctx::BattlePage | Ctx::BattleTeam | Ctx::BattleSend | Ctx::BattleLearn);
+    let in_battle = matches!(ctx, Ctx::Battle { .. } | Ctx::BattlePage | Ctx::BattleTeam | Ctx::BattleSend | Ctx::BattleLearn | Ctx::BattleAsk);
     if let Some(key) = view_gesture(&mut pad.view_since, &mut pad.view_fired, view_pressed_now, view_held, in_battle, time.elapsed_secs()) {
         keys.press(key);
         pad.pulse.push(key);
@@ -2030,6 +2040,16 @@ mod tests {
         assert_eq!(map(yes_no, B::South), [K::Space]);
         assert_eq!(map(yes_no, B::East), [K::Backspace]);
         assert_eq!(map(yes_no, B::West), [K::Digit2]);
+        // The battle's YES/NO: A answers the lit one (Space), B is NO, the D-pad moves the cursor; never A = the key 1 (YES).
+        assert_eq!(map(Ctx::BattleAsk, B::South), [K::Space]);
+        assert_eq!(map(Ctx::BattleAsk, B::East), [K::ShiftLeft]);
+        assert_eq!(map(Ctx::BattleAsk, B::DPadLeft), [K::ArrowLeft]);
+        // Every other question (save, return to title, the PC's counts, a script's YES/NO list, the nickname, a shop's amount):
+        // A is Space, the lit answer, never the key 1 that means YES whatever the cursor says.
+        for ctx in [Ctx::SaveQuestion, Ctx::Dialogue, Ctx::List { back: true, direct: true }, Ctx::List { back: true, direct: false }, Ctx::List { back: false, direct: false }, Ctx::List { back: false, direct: true }] {
+            let a_keys = map(ctx, B::South);
+            assert!(a_keys.contains(&K::Space) && !a_keys.contains(&K::Digit1), "A in {ctx:?} answers the lit one: {a_keys:?}");
+        }
         let fight = Ctx::Battle { over: false };
         assert_eq!(map(fight, B::South), [K::Digit1]);
         assert_eq!(map(fight, B::East), [K::Digit2]);
