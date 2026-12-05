@@ -122,6 +122,15 @@ pub(super) const LEVEL_SLOPE: f32 = 0.5;
 pub(super) const LEVEL_STEP: f32 = 1.0;
 pub(super) const HALF_WIDTH_NARROW: f32 = 1.0;
 pub(super) const HALF_WIDTH_DOUBLE_NARROW: f32 = 2.2;
+/// Where the main camera's lens stands in the row's own frame (x, z; its height is the camera's own): a single battle's, and a double's.
+pub(super) const LENS: Vec2 = Vec2::new(0.9, 5.6);
+pub(super) const LENS_DOUBLE: Vec2 = Vec2::new(0., 5.6);
+/// How near the lens the ground must be level, in metres, and how far it may step from the ground under the lens (a bank beside the
+/// camera shows as a wall across the picture's corner, and no scenery rule can take a bank's own wall away).
+pub(super) const LENS_RADIUS: f32 = 4.;
+pub(super) const LENS_STEP: f32 = 0.5;
+/// What a row whose lens stands by a bank costs more, in steps of turn: a clear row up to this much dearer is chosen, else the bank is borne.
+const LENS_PENALTY: f32 = 5.;
 /// The steps the row is turned in, in degrees, tried from the wanted way outwards, both sides.
 const TURN_STEP: f32 = 15.;
 
@@ -158,6 +167,25 @@ pub(super) fn fits(frame: Frame, double: bool, ground: &Ground, level: f32, narr
     true
 }
 
+/// Whether the ground within `LENS_RADIUS` of the lens of the row laid by `frame` stays within `LENS_STEP` of the ground under the lens.
+pub(super) fn lens_clear(frame: Frame, double: bool, ground: &Ground) -> bool {
+    let lens = if double { LENS_DOUBLE } else { LENS };
+    let at = frame.world(Vec3::new(lens.x, 0., lens.y));
+    let here = (ground.height)(at.x, at.z);
+    let mut dz = -LENS_RADIUS;
+    while dz <= LENS_RADIUS + 1e-3 {
+        let mut dx = -LENS_RADIUS;
+        while dx <= LENS_RADIUS + 1e-3 {
+            if dx * dx + dz * dz <= LENS_RADIUS * LENS_RADIUS && ((ground.height)(at.x + dx, at.z + dz) - here).abs() > LENS_STEP {
+                return false;
+            }
+            dx += 1.;
+        }
+        dz += 1.;
+    }
+    true
+}
+
 /// How far the row may slide along its own length from where RED stands, in metres, and what a metre of it costs against a step of turn:
 /// RED's own place is what the world shows, so a slide is the dearer of the two.
 const SLIDE_MAX: f32 = 5.;
@@ -180,15 +208,30 @@ pub(super) fn find(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: 
         }
     }
     options.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.abs().cmp(&b.1.abs())).then(a.2.abs().cmp(&b.2.abs())));
-    [(LEVEL, false), (LEVEL_SLOPE, false), (LEVEL_STEP, true)].into_iter().find_map(|(level, narrow)| options.iter().find_map(|&(_, k, slide)| {
-        let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
-        // RED's place slides along the row (towards the foe when positive): the frame is laid so he stands where he is, then its origin
-        // moves by the slide, so the row (and its camera) lies elsewhere and he is moved to his own place on it.
-        let base = Frame::at_red(red, red_local, yaw);
-        let along = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
-        let frame = Frame { origin: base.origin + along * slide as f32, yaw };
-        fits(frame, double, ground, level, narrow).then_some(frame)
-    }))
+    [(LEVEL, false), (LEVEL_SLOPE, false), (LEVEL_STEP, true)].into_iter().find_map(|(level, narrow)| {
+        // The cheapest row of this tier that fits, a row whose lens stands by a bank counting `LENS_PENALTY` dearer (the options run
+        // from the cheapest up, so the scan ends where no option can beat the best so far; a tie keeps the first).
+        let mut best: Option<(f32, Frame)> = None;
+        for &(cost, k, slide) in &options {
+            if best.is_some_and(|(score, _)| cost >= score) {
+                break;
+            }
+            let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
+            // RED's place slides along the row (towards the foe when positive): the frame is laid so he stands where he is, then its origin
+            // moves by the slide, so the row (and its camera) lies elsewhere and he is moved to his own place on it.
+            let base = Frame::at_red(red, red_local, yaw);
+            let along = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
+            let frame = Frame { origin: base.origin + along * slide as f32, yaw };
+            if !fits(frame, double, ground, level, narrow) {
+                continue;
+            }
+            let score = cost + if lens_clear(frame, double, ground) { 0. } else { LENS_PENALTY };
+            if best.is_none_or(|(s, _)| score < s) {
+                best = Some((score, frame));
+            }
+        }
+        best.map(|(_, frame)| frame)
+    })
 }
 
 #[cfg(test)]
@@ -251,5 +294,40 @@ mod tests {
         // Ground that rises away from him on every side does not fit either.
         let hill = |x: f32, z: f32| ((x - 16.).abs() + (z - 9.).abs()).min(3.) * 0.5;
         assert!(find(red, local, Vec2::new(1., 0.), false, &open(&|_, _| true, &|_, _| false, &hill)).is_none());
+    }
+
+    #[test]
+    fn the_lens_clear_test_reads_the_ground_heights_round_the_lens() {
+        let frame = Frame { origin: Vec3::new(30., 0., 30.), yaw: 0.4 };
+        let lens = frame.world(Vec3::new(LENS.x, 0., LENS.y));
+        let flat = open(&|_, _| true, &|_, _| false, &|_, _| 0.);
+        assert!(lens_clear(frame, false, &flat), "flat ground is clear");
+        // A bank a metre high that begins 3 m east of the lens stands inside the radius: not clear. Beginning 5 m east, it is outside: clear.
+        let near_bank = move |x: f32, _z: f32| if x > lens.x + 3. { 1. } else { 0. };
+        assert!(!lens_clear(frame, false, &open(&|_, _| true, &|_, _| false, &near_bank)));
+        let far_bank = move |x: f32, _z: f32| if x > lens.x + 5. { 1. } else { 0. };
+        assert!(lens_clear(frame, false, &open(&|_, _| true, &|_, _| false, &far_bank)));
+        // A step of a third of a metre is borne (below LENS_STEP).
+        let low = move |x: f32, _z: f32| if x > lens.x + 3. { 0.3 } else { 0. };
+        assert!(lens_clear(frame, false, &open(&|_, _| true, &|_, _| false, &low)));
+    }
+
+    #[test]
+    fn a_row_whose_camera_stands_by_a_bank_slides_to_one_that_stands_clear() {
+        let red = Vec3::new(16., 0., 9.);
+        let local = Vec3::new(-0.3, 0., 3.9);
+        let way = Vec2::new(1., 0.);
+        let flat = open(&|_, _| true, &|_, _| false, &|_, _| 0.);
+        let plain = find(red, local, way, false, &flat).unwrap();
+        let lens = plain.world(Vec3::new(LENS.x, 0., LENS.y));
+        // A bank a metre high begins 2.5 m behind the plain row's lens (behind the row's own reach, so the plain row still fits).
+        let back = plain.dir(Vec3::Z);
+        let back = Vec2::new(back.x, back.z);
+        let bank = move |x: f32, z: f32| if Vec2::new(x - lens.x, z - lens.z).dot(back) > 2.5 { 1. } else { 0. };
+        let g = open(&|_, _| true, &|_, _| false, &bank);
+        assert!(fits(plain, false, &g, LEVEL, false) && !lens_clear(plain, false, &g), "the plain row fits but its lens stands by the bank");
+        let f = find(red, local, way, false, &g).unwrap();
+        assert!(lens_clear(f, false, &g), "the row chosen stands clear of the bank: {f:?}");
+        assert!(fits(f, false, &g, LEVEL, false) && f != plain);
     }
 }

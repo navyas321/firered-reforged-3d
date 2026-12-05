@@ -80,7 +80,7 @@ impl Layout {
     }
     /// The main view's eye: a single battle's 0.9 m to the side puts its one Pokemon beside the foe; a double's pair frames the foes.
     pub(super) fn eye(self) -> Vec3 {
-        self.frame.world(if self.double { Vec3::new(0., 1.5, 5.6) } else { MAIN_EYE })
+        self.frame.world(if self.double { Vec3::new(battle_strip::LENS_DOUBLE.x, 1.5, battle_strip::LENS_DOUBLE.y) } else { MAIN_EYE })
     }
     /// What the main view looks at.
     pub(super) fn aim(self) -> Vec3 {
@@ -308,7 +308,7 @@ const CATCH_SIDE: f32 = 0.16;
 const CATCH_UP: f32 = 0.11;
 const CATCH_FOV_DEGREES: f32 = 30.;
 /// The player's camera, relative to the stage (the main view's eye).
-const MAIN_EYE: Vec3 = Vec3::new(0.9, 1.5, 5.6);
+const MAIN_EYE: Vec3 = Vec3::new(battle_strip::LENS.x, 1.5, battle_strip::LENS.y);
 
 /// How far the ball's shadow reaches from its foot, in ball radii (the lowest point on the screen the shot must keep above the text box).
 const CATCH_SHADOW: f32 = 1.5;
