@@ -204,13 +204,14 @@ pub(super) fn cant_use_line(player: &str) -> String {
 /// use function's name in the item data and the function that does it; `true` ends the BAG (the effect has begun), `false` is
 /// FireRed's refusal ("not the time"). A new field use is a new row here (the fishing rods' is one: FieldUseFunc_Rod).
 type FieldUse = fn(&mut persistence::Session, &super::Simulation, &mut FieldScenes, u16) -> bool;
-const FIELD_USES: &[(&str, FieldUse)] = &[("ItemUseOutOfBattle_EscapeRope", use_escape_rope), ("FieldUseFunc_Rod", use_rod), ("ItemUseOutOfBattle_Itemfinder", use_itemfinder)];
+const FIELD_USES: &[(&str, FieldUse)] = &[("ItemUseOutOfBattle_EscapeRope", use_escape_rope), ("FieldUseFunc_Rod", use_rod), ("ItemUseOutOfBattle_Itemfinder", use_itemfinder), ("FieldUseFunc_VsSeeker", use_vs_seeker)];
 
 /// What a field use can start: the scenes it hands the effect to, and whether a roaming touch has begun.
 struct FieldScenes<'a> {
     escape: &'a mut super::escape_scene::EscapeScene,
     fishing: &'a mut super::fishing_scene::FishingScene,
     itemfinder: &'a mut super::itemfinder_scene::ItemfinderScene,
+    seeker: &'a mut super::vs_seeker_scene::VsSeekerScene,
     roaming_touched: bool,
 }
 
@@ -218,6 +219,12 @@ struct FieldScenes<'a> {
 fn use_itemfinder(_: &mut persistence::Session, _: &super::Simulation, scenes: &mut FieldScenes, _: u16) -> bool {
     scenes.itemfinder.begin();
     true
+}
+
+/// FieldUseFunc_VsSeeker (item_use.c 712-730): works on a route, in a town or a city (not in four places); the use is played on the field
+/// (vs_seeker_scene.rs). Anywhere else FireRed's "not the time" refusal.
+fn use_vs_seeker(session: &mut persistence::Session, sim: &super::Simulation, scenes: &mut FieldScenes, _: u16) -> bool {
+    super::vs_seeker_scene::use_it(session, sim, scenes.seeker)
 }
 
 /// FieldUseFunc_Rod (item_use.c 286-295): used facing water it starts fishing (all three rods are this one part, fishing_scene.rs);
@@ -431,7 +438,7 @@ pub(super) fn controls(
     evolution: Res<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
     mut ride: ResMut<super::ride_field::RideAsk>,
-    (sim, mut escape, mut fishing, roamers, mut itemfinder): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>, ResMut<super::itemfinder_scene::ItemfinderScene>),
+    (sim, mut escape, mut fishing, roamers, mut itemfinder, mut seeker): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>, ResMut<super::itemfinder_scene::ItemfinderScene>, ResMut<super::vs_seeker_scene::VsSeekerScene>),
     mut menu: ResMut<super::start_menu::StartMenu>,
     mut fame: ResMut<super::fame_screen::FameScreen>,
 ) {
@@ -535,7 +542,7 @@ pub(super) fn controls(
                 FIELD_USES.iter().find(|(n, _)| *n == name).map(|(_, f)| (id, *f))
             });
             if let Some((id, field_use)) = row {
-                let mut scenes = FieldScenes { escape: &mut escape, fishing: &mut fishing, itemfinder: &mut itemfinder, roaming_touched: roamers.touched() };
+                let mut scenes = FieldScenes { escape: &mut escape, fishing: &mut fishing, itemfinder: &mut itemfinder, seeker: &mut seeker, roaming_touched: roamers.touched() };
                 if field_use(&mut session, &sim, &mut scenes, id) {
                     menu.leave_for_field();
                     bag.open = false;

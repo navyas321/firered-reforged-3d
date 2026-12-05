@@ -169,6 +169,9 @@ pub struct Data {
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
+    /// The VS SEEKER's table (vs_seeker.c sRematches, VS-6): 221 rows of six trainer numbers, SKIP (0xFFFF) or 0 for none.
+    #[serde(default)]
+    pub rematches: Vec<[u16; 6]>,
     /// PlayTrainerEncounterMusic's switch (battle_setup.c): the song of each kind of encounter music, and the default.
     #[serde(default)]
     pub encounter_songs: EncounterSongs,
@@ -1169,6 +1172,10 @@ impl Slot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Bag {
     pub pockets: Vec<Vec<Slot>>,
+    /// NO BAG LIMIT (the Modern rows): a full pocket grows by a slot instead of refusing the item. Not saved; the
+    /// session sets it from the rule each frame (`State::follow_bag_rule`).
+    #[serde(skip)]
+    pub unlimited: bool,
 }
 impl Default for Bag {
     fn default() -> Self {
@@ -1177,6 +1184,7 @@ impl Default for Bag {
                 .iter()
                 .map(|&n| vec![Slot::default(); n])
                 .collect(),
+            unlimited: false,
         }
     }
 }
@@ -1194,7 +1202,14 @@ impl Bag {
         if let Some(s) = self.pockets[p].iter().find(|s| s.item == item) {
             return u32::from(s.quantity) + u32::from(count) <= 999;
         }
-        self.pockets[p].iter().any(|s| s.item == 0)
+        self.unlimited || self.pockets[p].iter().any(|s| s.item == 0)
+    }
+    /// An empty slot of pocket `p`; under NO BAG LIMIT a full pocket grows by one.
+    fn free_slot(&mut self, p: usize) -> Option<&mut Slot> {
+        if self.unlimited && !self.pockets[p].iter().any(|s| s.item == 0) {
+            self.pockets[p].push(Slot::default());
+        }
+        self.pockets[p].iter_mut().find(|s| s.item == 0)
     }
     /// AddBagItem: container insertion occurs before checking destination space.
     pub fn add(&mut self, data: &Data, events: &mut Events, item: u16, count: u16) -> bool {
@@ -1218,7 +1233,7 @@ impl Bag {
         if let Some(name) = container {
             let id = data.ids[name];
             if !self.has(data, id, 1) {
-                let Some(s) = self.pockets[1].iter_mut().find(|s| s.item == 0) else {
+                let Some(s) = self.free_slot(1) else {
                     return false;
                 };
                 *s = Slot {
@@ -1233,7 +1248,7 @@ impl Bag {
         if item == data.ids["ITEM_BERRY_POUCH"] {
             events.flag_set(0x847);
         }
-        let Some(s) = self.pockets[p].iter_mut().find(|s| s.item == 0) else {
+        let Some(s) = self.free_slot(p) else {
             return false;
         };
         *s = Slot {
@@ -1426,6 +1441,9 @@ pub struct State {
     /// before 0.6.0: it moves to Modern when loaded (with a one-time line).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<Rules>,
+    /// The REPEL kind used last (REPEL AGAIN asks "use another?" for it when it wears off). 0: none yet.
+    #[serde(default, skip_serializing_if = "is_zero_item")]
+    pub last_repel: u16,
     /// Y-8 (0.10.0 S-3): how this game is played, Story or Free play. A save made before 0.10.0 has none and is Free
     /// play for good (A-18, D-145): it is never turned into a Story save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1465,10 +1483,33 @@ pub struct State {
     /// way to earn it and needs two players, so it stays what it was: 0. Absent in an older save.
     #[serde(default)]
     pub berry_powder: u32,
+    /// gNumSafariBalls (safari_zone.c): the SAFARI BALLs left in the Safari Zone game; 0 outside it. Absent in an older save: 0, and
+    /// with FLAG_SYS_SAFARI_MODE not set either, the player is not in the Safari Zone.
+    #[serde(default)]
+    pub safari_balls: u8,
+    /// gSafariZoneStepCounter (safari_zone.c): the steps left of the Safari Zone game (600 at the start). Absent in an older save: 0.
+    #[serde(default)]
+    pub safari_steps: u16,
+    /// The VS SEEKER's battery, offer count and marks (vs_seeker.rs; FireRed's trainerRematchStepCounter and trainerRematches). Absent in an
+    /// older save: empty, FireRed's new-game state.
+    #[serde(default)]
+    pub vs_seeker: crate::vs_seeker::Saved,
     /// gSaveBlock1Ptr->fameChecker (fame_checker.rs): what the FAME CHECKER holds of each of sixteen people. Absent in a save made
     /// before the FAME CHECKER was built: `fame_checker::catch_up_save` gives it what the save's story flags say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fame_checker: Option<crate::fame_checker::FameChecker>,
+    /// gSaveBlock1Ptr->route5DayCareMon (daycare.c; day_care.rs): the Pokemon left at the Route 5 Day Care, with the steps
+    /// the player has walked since. Absent in a save made before it: nothing is left there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route5_day_care: Option<DayCareMon>,
+}
+/// struct DaycareMon (global.h) of the Route 5 Day Care, without the mail slot (no Pokemon holds mail in this game): the
+/// Pokemon as it went in (a box Pokemon: its level and stats are worked out when it comes out) and `steps`, one for every
+/// step the player has walked since, each of them one point of experience when it is taken back.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DayCareMon {
+    pub mon: BoxPokemon,
+    pub steps: u32,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1530,11 +1571,29 @@ pub struct Rules {
     /// OFF is FireRed's. On in Modern, off in FireRed original. Missing from a save made before it: it follows CATCH FORMULA's row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub premier_bonus: Option<bool>,
+    /// TMS KEPT (the Modern rows, RULES-modern-mechanics section 4): ON, a TM teaches its move and stays in the bag (today's games' reusable
+    /// TMs); OFF is FireRed's, where it is used up. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tms_kept: Option<bool>,
+    /// NO BAG LIMIT: ON, a pocket takes any number of kinds of item (today's games' bag grows with you); OFF is FireRed's, a pocket of fixed size.
+    /// On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bag_unlimited: Option<bool>,
+    /// REPEL AGAIN: ON, when a REPEL wears off and another of the same kind is in the bag the game asks "use another?" (today's games'); OFF is
+    /// FireRed's, which only says it wore off. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repel_again: Option<bool>,
     /// MEGA EVOLUTION (MG-1): ON, a Pokemon holding its Mega Stone can Mega Evolve in battle once the player has the KEY STONE
     /// (today's games' rule); OFF, stones do nothing and nobody Mega Evolves, as in FireRed. On in Modern, off in FireRed original.
     /// Missing from a save made before it: it follows MODERN BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mega: Option<bool>,
+    /// BADGE STAT BOOSTS (the Modern rows, RULES-modern-mechanics section 4; LEFT-OUT-pieces row 59): ON, FireRed's badge boosts: the player's
+    /// Pokemon get a tenth more ATTACK (BOULDERBADGE), DEFENSE (SOULBADGE), SP. ATK and SP. DEF (VOLCANOBADGE) and SPEED (THUNDERBADGE) in
+    /// battle; OFF, today's games', where a badge boosts nothing. Off in Modern, on in FireRed original. Missing from a save made before it: it
+    /// follows MODERN BATTLES (off with it, on without).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_boost: Option<bool>,
     /// REGIONAL FORMS (FV-2): ON, the Alolan forms can be met and received (the traders of the Pokemon Centers, forms.rs);
     /// OFF, as in FireRed, none can: a form already owned stays the player's and keeps working. On in Modern, off in FireRed
     /// original. Missing from a save made before it: it follows MODERN BATTLES' row.
@@ -1544,6 +1603,9 @@ pub struct Rules {
 
 fn yes() -> bool {
     true
+}
+fn is_zero_item(n: &u16) -> bool {
+    *n == 0
 }
 
 /// Which preset the rules match.
@@ -1556,10 +1618,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), regional_forms: Some(true), mega: Some(true), badge_boost: Some(false) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), regional_forms: Some(false), mega: Some(false), badge_boost: Some(true) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -1586,11 +1648,27 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), badge_boost: Some(self.badge_boost()), ..self }
+    }
+    /// TMS KEPT's value: the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn tms_kept(self) -> bool {
+        self.tms_kept.unwrap_or(self.split)
+    }
+    /// NO BAG LIMIT's value: the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn bag_unlimited(self) -> bool {
+        self.bag_unlimited.unwrap_or(self.split)
+    }
+    /// REPEL AGAIN's value: the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn repel_again(self) -> bool {
+        self.repel_again.unwrap_or(self.split)
     }
     /// REGIONAL FORMS' value (FV-2): the row's own, else what MODERN BATTLES says (a save from before the row).
     pub fn regional_forms(self) -> bool {
         self.regional_forms.unwrap_or(self.split)
+    }
+    /// BADGE STAT BOOSTS' value: the row's own, else the reverse of MODERN BATTLES' (a save from before the row: FireRed's boosts without it).
+    pub fn badge_boost(self) -> bool {
+        self.badge_boost.unwrap_or(!self.split)
     }
     /// MEGA EVOLUTION's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn mega_evolution(self) -> bool {
@@ -1841,6 +1919,8 @@ impl State {
     /// ClearTempFieldEventData (overworld.c 762 and 797), so a temporary flag lives one map visit as the scripts expect.
     pub fn map_loaded(&mut self) {
         self.events.clear_temp();
+        // MapResetTrainerRematches (overworld.c 765 and 800): any map load ends an offer of the VS SEEKER.
+        crate::vs_seeker::map_loaded(self);
     }
     /// event_data.c:EnableNationalPokedex/IsNationalPokedexEnabled keeps three
     /// redundant markers and requires all of them when reading the state.
@@ -2063,6 +2143,7 @@ impl State {
             met_here: Default::default(),
             stood_on: Default::default(),
             rules: Some(Rules::modern()),
+            last_repel: 0,
             play: None,
             player_name: None,
             rival_name: None,
@@ -2073,6 +2154,10 @@ impl State {
             registered_item: 0,
             coins: 0,
             berry_powder: 0,
+            route5_day_care: None,
+            safari_balls: 0,
+            safari_steps: 0,
+            vs_seeker: Default::default(),
             // NewGameInitData: ResetFameChecker.
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
             pc_box_to_send_mon: 0,
@@ -2097,6 +2182,10 @@ impl State {
     /// The rules this game is played by (Modern when the save has none yet).
     pub fn rules(&self) -> Rules {
         self.rules.unwrap_or_else(Rules::modern)
+    }
+    /// NO BAG LIMIT: the bag takes the rule's value (called every frame by the session, and after a rule changes in a test).
+    pub fn follow_bag_rule(&mut self) {
+        self.bag.unlimited = self.rules().bag_unlimited();
     }
     /// A wild kind met in battle on this map (once per kind).
     pub fn meet_here(&mut self, map: &str, species: u16) {
@@ -2270,7 +2359,8 @@ impl State {
             || self.pokedex.owned.len() != DEX_FLAG_BYTES
             || self.events.flags.len() != 288
             || self.events.vars.len() != 256
-            || self.bag.pockets.iter().map(Vec::len).collect::<Vec<_>>() != [42, 30, 13, 58, 43]
+            || self.bag.pockets.len() != 5
+            || self.bag.pockets.iter().zip([42, 30, 13, 58, 43]).any(|(slots, n)| slots.len() < n)
             || self.bag.pockets.iter().enumerate().any(|(p, slots)| {
                 slots
                     .iter()
@@ -2465,6 +2555,52 @@ mod repel_tests {
         assert!(!state.national_pokedex_enabled());
     }
 
+    /// The Modern rows (RULES-modern-mechanics section 4): TMS NOT USED UP, NO BAG LIMIT and REPEL: USE ANOTHER are on in Modern and off in
+    /// FireRed original; a save from before them follows MODERN BATTLES; one moved shows CUSTOM and back shows the preset. NO BAG LIMIT through
+    /// the real bag: a full pocket takes one more kind of item with the rule on and refuses it with FireRed's, and a save with a longer pocket loads.
+    #[test]
+    fn the_modern_item_rows_follow_the_presets_and_the_bag_grows() {
+        use crate::core::{Preset, Rules};
+        let (m, f) = (Rules::modern(), Rules::firered());
+        assert_eq!((m.tms_kept(), m.bag_unlimited(), m.repel_again()), (true, true, true));
+        assert_eq!((f.tms_kept(), f.bag_unlimited(), f.repel_again()), (false, false, false));
+        for row in [Rules { tms_kept: Some(false), ..m }, Rules { bag_unlimited: Some(false), ..m }, Rules { repel_again: Some(false), ..m }] {
+            assert_eq!(row.preset(), Preset::Custom);
+        }
+        assert_eq!(Rules { tms_kept: Some(true), ..f }.preset(), Preset::Custom);
+        // A save from before the rows: they follow MODERN BATTLES, so a Modern save stays Modern and a FireRed one FireRed original.
+        let old = |r: Rules| Rules { tms_kept: None, bag_unlimited: None, repel_again: None, ..r };
+        assert_eq!((old(m).preset(), old(f).preset()), (Preset::Modern, Preset::FireRed));
+        let text = serde_json::to_string(&old(m)).unwrap();
+        assert!(!text.contains("tms_kept") && !text.contains("repel_again"), "absent rows are not written");
+        assert_eq!(serde_json::from_str::<Rules>(&text).unwrap().tms_kept, None);
+        // The bag.
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        let potions: Vec<u16> = data.items.keys().copied().filter(|&i| i != 0 && data.pocket(i) == Some(0)).take(state.bag.pockets[0].len() + 1).collect();
+        assert_eq!(potions.len(), 43, "one more kind than the pocket holds places");
+        for &item in &potions[..42] {
+            let State { bag, events, .. } = &mut state;
+            assert!(bag.add(&data, events, item, 1));
+        }
+        state.rules = Some(f);
+        state.follow_bag_rule();
+        assert!(!state.bag.has_space(&data, potions[42], 1));
+        let State { bag, events, .. } = &mut state;
+        assert!(!bag.add(&data, events, potions[42], 1), "FireRed's pocket is full");
+        state.rules = Some(m);
+        state.follow_bag_rule();
+        assert!(state.bag.has_space(&data, potions[42], 1));
+        let State { bag, events, .. } = &mut state;
+        assert!(bag.add(&data, events, potions[42], 1), "no limit under Modern");
+        assert_eq!((state.bag.pockets[0].len(), state.bag.has(&data, potions[42], 1)), (43, true));
+        // Saved and loaded: the longer pocket is a whole save.
+        let back: State = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert_eq!(back.bag.pockets[0].len(), 43);
+        assert!(!back.bag.unlimited, "the flag is the session's, not saved");
+        back.validate(&data).unwrap();
+    }
+
     #[test]
     fn field_poison_uses_five_step_counter_and_faint_cleanup() {
         let data = Data::source();
@@ -2589,6 +2725,23 @@ mod repel_tests {
         // Task_FieldPoisonEffect: the mosaic on each frame the task runs.
         let frames: Vec<Option<u8>> = (0..11).map(field_poison_mosaic).collect();
         assert_eq!(frames, [Some(1), Some(2), Some(3), Some(4), Some(5), Some(4), Some(3), Some(2), Some(1), Some(0), None]);
+    }
+    /// BADGE STAT BOOSTS (LEFT-OUT row 59, the fourth Modern row): OFF in Modern (today's games: a badge boosts nothing) and ON in FireRed
+    /// original; one change shows Custom; a save from before the row follows MODERN BATTLES, and the row survives a save and a load.
+    #[test]
+    fn the_badge_stat_boosts_row_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        assert!(!Rules::modern().badge_boost() && Rules::firered().badge_boost());
+        assert_eq!(Rules { badge_boost: Some(true), ..Rules::modern() }.preset(), Preset::Custom);
+        assert_eq!(Rules { badge_boost: Some(false), ..Rules::firered() }.preset(), Preset::Custom);
+        let old_modern = Rules { badge_boost: None, ..Rules::modern() };
+        let old_firered = Rules { badge_boost: None, ..Rules::firered() };
+        assert!(!old_modern.badge_boost() && old_firered.badge_boost());
+        assert_eq!((old_modern.preset(), old_firered.preset()), (Preset::Modern, Preset::FireRed));
+        let absent: Rules = serde_json::from_str(&serde_json::to_string(&old_modern).unwrap()).unwrap();
+        assert_eq!(absent.badge_boost, None, "a missing row is not written");
+        let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { badge_boost: Some(true), ..Rules::modern() }).unwrap()).unwrap();
+        assert_eq!(kept.badge_boost, Some(true));
     }
     /// MG-1: MEGA EVOLUTION is ON in Modern and OFF in FireRed original; one change shows Custom; a save from before the row
     /// follows MODERN BATTLES (nothing is written for it), and the row survives a save and a load.

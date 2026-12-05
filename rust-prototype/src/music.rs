@@ -622,8 +622,7 @@ mod real_path_tests {
         std::env::temp_dir().join(format!("fr3d-music-{name}-{}", std::process::id()))
     }
 
-    /// A NEW GAME's opening asks for FireRed's songs in its order, keeps OAK's as it fades after the opening, and then the
-    /// bedroom's own song is asked for; the guide read again from HELP, on a route, gives that route's song back.
+    /// While surfing MUS_SURF plays (the file Setup made), the map's own song returns on land, and Victory Road keeps its own.
     #[test]
     fn the_surf_song_plays_on_the_water_and_the_map_s_song_returns_on_land() {
         let d = dir("surf");
@@ -640,6 +639,8 @@ mod real_path_tests {
         let _ = std::fs::remove_dir_all(d);
     }
 
+    /// A NEW GAME's opening asks for FireRed's songs in its order, keeps OAK's as it fades after the opening, and then the
+    /// bedroom's own song is asked for; the guide read again from HELP, on a route, gives that route's song back.
     #[test]
     fn the_opening_and_the_help_pages_ask_the_songs_they_should() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
