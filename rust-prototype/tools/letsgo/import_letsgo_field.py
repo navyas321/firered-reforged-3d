@@ -72,7 +72,7 @@ MAPS = {
     'route7': dict(north=True),
     'celadon': dict(north=True),
     'route16': dict(north=True),
-    'route17': dict(north=True),
+    'route17': dict(north=True, own_ground=True),   # the Cycling Road keeps Let's Go's own long downhill (its 8 ledge cells are one small step at the south end)
     'route18': dict(north=True),
     'fuchsia': dict(north=True),
     'route15': dict(north=True),
@@ -1061,7 +1061,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     res = md_list[0]['res']
     own_grid = join_heights(md_list, res, w, h)
     flat, n_ledges = ledges_unstepped(fm, res, own_grid)
-    firered = n_ledges > 0 and flat * 2 > n_ledges and not cave      # MC-2: a cave's floor is always the model's own
+    firered = n_ledges > 0 and flat * 2 > n_ledges and not cave and not MAPS.get(mid, {}).get('own_ground')      # MC-2: a cave's floor is always the model's own
     log(f'{mid}: {len(md_list)} model(s); ledge cells {n_ledges}, of them {flat} the model does not step at -> '
         f'{"FireRed" if firered else "the model"}\'s ground')
     terrace = None      # MC-10: a terraced map's walking height function and its weight (terrace_ground)

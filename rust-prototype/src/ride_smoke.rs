@@ -271,11 +271,16 @@ fn look45_script() -> Vec<Step> {
         ("route17", 12, 80, "ride-look45-09-cycling-road-17"),
         ("route18", 30, 10, "ride-look45-10-cycling-road-18"),
         ("route8", 36, 10, "ride-look45-11-route-8"),
-        ("safari_zone_center", 25, 19, "ride-look45-12-safari-zone"),
+        ("safari_zone_center", 24, 10, "ride-look45-12-safari-zone"),
     ];
-    let mut v = vec![Step::Wait(40), Step::FlashOn];
+    let mut v = vec![Step::Wait(40)];
     for (map, x, y, name) in PLACES {
-        v.extend([Step::Place(map, x, y, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.push(Step::Place(map, x, y, Cell(0, -1)));
+        // A warp to a dark cave clears FLASH (a place is a warp): it is used there, as the game's own FLASH does, to light the cave for the picture.
+        if map.starts_with("rock_tunnel") {
+            v.push(Step::FlashOn);
+        }
+        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
     }
     v
 }
