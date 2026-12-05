@@ -289,6 +289,21 @@ impl Asm<'_> {
             None => Err(format!("No label {name}")),
         }
     }
+    /// A special's number: its place in FireRed's gSpecials (found by the names the archive's import table gives the table's addresses)
+    /// first, else an own special's `OWN_SPECIAL_BASE` plus its place in `OWN_SPECIALS`; neither is an error.
+    fn special_index(&self, name: &str) -> Result<u16, String> {
+        if let Some(&table) = self.data.labels.get("gSpecials") {
+            let table = table as usize;
+            for i in 0..2048usize {
+                let Some(raw) = self.data.bytes.get(table + i * 4..table + i * 4 + 4) else { break };
+                let address = u32::from_le_bytes(raw.try_into().unwrap());
+                if self.data.imports.get(&address).is_some_and(|n| n == name) {
+                    return Ok(i as u16);
+                }
+            }
+        }
+        OWN_SPECIALS.iter().position(|s| *s == name).map(|at| OWN_SPECIAL_BASE + at as u16).ok_or_else(|| format!("{name}: neither FireRed's special nor an own one"))
+    }
     fn assemble(&mut self, line: &str) -> Result<(), String> {
         let line = line.trim();
         let (cmd, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
@@ -392,7 +407,7 @@ impl Asm<'_> {
                 self.half(x);
                 self.half(y);
             }
-            // `special NAME` / `specialvar VAR, NAME` of the own specials: the index past FireRed's table (field.rs answers it).
+            // `special NAME` / `specialvar VAR, NAME`: FireRed's gSpecials first, else an own special's index past the table (field.rs answers both).
             "special" | "specialvar" => {
                 let (var, name) = if cmd == "special" {
                     want(1)?;
@@ -401,12 +416,12 @@ impl Asm<'_> {
                     want(2)?;
                     (Some(term16(args[0], &[Scratch], "a variable")?), args[1])
                 };
-                let at = OWN_SPECIALS.iter().position(|s| *s == name).ok_or_else(|| format!("{name}: not an own special"))?;
+                let index = self.special_index(name)?;
                 self.op(cmd)?;
                 if let Some(v) = var {
                     self.half(v);
                 }
-                self.half(OWN_SPECIAL_BASE + at as u16);
+                self.half(index);
             }
             // trainerbattle mode 20 (field.rs): the duel with the Master Trainer of the kind in VAR_0x8004 (MT-4); the number is read there.
             "masterbattle" => {
@@ -679,6 +694,21 @@ mod tests {
 
     fn world() -> World {
         World::load(Path::new("data/world.json")).unwrap()
+    }
+    /// `special NAME`: FireRed's table first (a number under 0x400), an own special's name only after it (from OWN_SPECIAL_BASE), and a
+    /// name in neither is an error; VM_SPECIALS (the one pinned list) names every own special too.
+    #[test]
+    fn a_special_is_found_in_firereds_table_first_then_among_the_own() {
+        let data = Scripts::source();
+        let own = HashMap::new();
+        let asm = Asm { data: &data, own: &own, sizing: true, bytes: vec![], ops: vec![] };
+        let fr = asm.special_index("HasEnoughMonsForDoubleBattle").unwrap();
+        assert!(fr < 0x400, "FireRed's special {fr}");
+        for (i, name) in OWN_SPECIALS.iter().enumerate() {
+            assert_eq!(asm.special_index(name).unwrap(), OWN_SPECIAL_BASE + i as u16, "{name}");
+            assert!(crate::field::VM_SPECIALS.contains(name), "{name} is not in VM_SPECIALS");
+        }
+        assert!(asm.special_index("NoSuchSpecial").is_err());
     }
     fn person(id: &str) -> &'static Person {
         file().people.iter().find(|p| p.id == id).unwrap()
