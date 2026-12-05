@@ -171,6 +171,8 @@ pub struct EncounterState {
     pub rate_buff: u16,
     pub steps_since_encounter: u8,
     pub previous_behavior: u16,
+    /// The slot (0 to 11 land, 0 to 4 water) the last encounter drew: UNOWN's letter in a chamber is the slot's (`fr_forms::unown`).
+    pub last_slot: usize,
 }
 
 /// Host supplies the first conscious non-egg party member's level for Repel.
@@ -218,6 +220,7 @@ pub fn create_land_mon(
     level: u8,
 ) -> Result<crate::core::Pokemon, String> {
     let species = data.id(&format!("SPECIES_{}", name.to_ascii_uppercase()))?;
+    // UNOWN is made by `fr_forms::unown::wild` (a Tanoby chamber's slot decides its letter); the old Unown kinds are not in the game.
     if species == 201 || (252..=276).contains(&species) {
         return Err("Unown generation is not ported".into());
     }
@@ -411,6 +414,7 @@ impl Data {
             return None;
         }
         state.reset_modifiers();
+        state.last_slot = index;
         Some((slot.species.clone(), level))
     }
 

@@ -226,6 +226,11 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
                 let types: Vec<&str> = if f.types[0] == f.types[1] { vec![firered_native_prototype::move_looks::type_name_of(f.types[0])] } else { vec![firered_native_prototype::move_looks::type_name_of(f.types[0]), firered_native_prototype::move_looks::type_name_of(f.types[1])] };
                 (f.shown_name(&name(id)), format!("TYPE {}", types.join(" / ")))
             }
+            // UNOWN's page shows the letter of the first one seen (the Pokedex keeps its personality, as FireRed does).
+            None if firered_native_prototype::fr_forms::unown::is_unown(data, id) => {
+                let letter = firered_native_prototype::fr_forms::unown::letter(st.pokedex.unown_personality);
+                (format!("{} {}", name(id), firered_native_prototype::fr_forms::unown::chip(letter)), format!("{category} POKéMON"))
+            }
             None => (firered_native_prototype::forms::full_name(&name(id), form), format!("{category} POKéMON")),
         };
         vec![

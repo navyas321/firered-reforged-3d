@@ -3160,13 +3160,23 @@ pub(super) fn update(
                 let Some((species_name, level)) = selected else {
                     return Ok(());
                 };
+                let last_slot = field.encounters.last_slot;
                 // In the Safari Zone game the encounter is the Safari battle (StartWildBattle: DoSafariBattle), begun below.
                 // StartWildBattle (battle_setup.c 222-248): in the Pokemon Tower without the SILPH SCOPE the wild Pokemon is a
                 // GHOST; with it, it is an ordinary one.
                 let ghost = if tower && !has_silph_scope(&session) { Ghost::Unknown } else { Ghost::None };
                 // CT-6i: a Pokemon met on the water is "on the water" for the DIVE BALL.
                 field.wild_on_water = terrain == WATER_TERRAIN;
-                begin_wild_battle_as(&species_name, level, party_slot, ghost, None, &mut field, &mut simulation, &mut session, &mut battle)?;
+                // GenerateWildMon for UNOWN (wild_encounter.c): in a Tanoby chamber its personality is drawn until its letter is the one the
+                // slot gives (`fr_forms::unown`); anywhere else it has no chamber and is made as any wild kind (an error, as before).
+                let made = match firered_native_prototype::fr_forms::unown::chamber_of(&key) {
+                    Some(chamber) if species_name.eq_ignore_ascii_case("unown") && terrain != WATER_TERRAIN => {
+                        let Session { data, state, .. } = &mut *session;
+                        Some(firered_native_prototype::fr_forms::unown::wild(data, state, chamber, last_slot, level)?)
+                    }
+                    _ => None,
+                };
+                begin_wild_battle_as(&species_name, level, party_slot, ghost, made, &mut field, &mut simulation, &mut session, &mut battle)?;
                 Ok(())
             })();
             if let Err(e) = step_result {

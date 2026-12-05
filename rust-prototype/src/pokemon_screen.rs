@@ -136,7 +136,7 @@ fn nature(data: &Data, m: &Pokemon) -> String {
 fn info_pairs(data: &Data, m: &Pokemon, player: &str) -> Vec<(String, String)> {
     let dex = data.kind_row(m.species, m.form).map_or(0, |s| s.dex);
     vec![
-        ("KIND".into(), format!("No.{dex:03} {}", firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form))),
+        ("KIND".into(), format!("No.{dex:03} {}{}", firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form), firered_native_prototype::fr_forms::unown::letter_of(data, m).map_or(String::new(), |l| format!(" {}", firered_native_prototype::fr_forms::unown::chip(l))))),
         // The ball it was caught in (MON_DATA_POKEBALL, which the summary page shows as the ball's own picture; here as its name).
         ("BALL".into(), firered_native_prototype::held_items::item_name(data, m.poke_ball)),
         ("OT".into(), m.ot_name_or(player).into()),
@@ -321,7 +321,10 @@ fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<Strin
     let mut out = vec![format!("{} Lv{}", super::battle_screen::party_name_of(data, m), m.level), format!("HP {}/{}", m.hp, m.stats[0])];
     match &team.mode {
         Mode::Summary(0) => {
-            let kind = firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form);
+            let mut kind = firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form);
+            if let Some(letter) = firered_native_prototype::fr_forms::unown::letter_of(data, m) {
+                kind = format!("{kind} {}", firered_native_prototype::fr_forms::unown::chip(letter));
+            }
             let dex = data.kind_row(m.species, m.form).map_or(0, |s| s.dex);
             out.push(format!("No. {dex:03} {kind}"));
             // The original trainer: the player for every Pokemon caught, given or bought; the other trainer's name for one from an in-game trade.
@@ -526,6 +529,10 @@ pub(super) fn draw(
                                     // FV-11: the form's word beside the name.
                                     if let Some(word) = firered_native_prototype::forms::chip(m.form) {
                                         parts::form_chip(n, &kit, word);
+                                    }
+                                    // An UNOWN's letter beside its name (fr_forms::unown).
+                                    if let Some(letter) = firered_native_prototype::fr_forms::unown::letter_of(data, m) {
+                                        parts::form_chip(n, &kit, &firered_native_prototype::fr_forms::unown::chip(letter));
                                     }
                                     // FireRed's summary shows the status icon beside the name (shorter than the name's line: no move).
                                     if let Some(word) = if m.hp == 0 { Some("FNT") } else { start_menu::status_word(m.status) } {
