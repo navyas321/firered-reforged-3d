@@ -726,6 +726,519 @@
    ]
   },
   {
+   "map": "route9",
+   "area": "area04",
+   "model": "road009_00",
+   "root": [
+    -133.0,
+    -1.0
+   ],
+   "how": "chain from cerulean, settled",
+   "band": [
+    0,
+    72,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.499,
+   "registration": [
+    -133.0,
+    -1.0
+   ],
+   "sharpness": 0.053,
+   "chain_start": [
+    -131.75,
+    -2.75
+   ]
+  },
+  {
+   "map": "route10",
+   "area": "area04",
+   "model": "road010_2_00",
+   "root": [
+    -204.0,
+    0.0
+   ],
+   "how": "chain from route9, settled",
+   "band": [
+    0,
+    24,
+    0,
+    50
+   ],
+   "cave": false,
+   "score": 1.196,
+   "registration": [
+    -204.0,
+    17.75
+   ],
+   "sharpness": 0.071,
+   "chain_start": [
+    -205.0,
+    -1.0
+   ],
+   "strip_scores": [
+    1.063,
+    1.433,
+    1.365,
+    1.56,
+    1.271,
+    -0.245,
+    -0.087,
+    0.0
+   ]
+  },
+  {
+   "map": "route10",
+   "area": "area08",
+   "model": "road010_1_00",
+   "root": [
+    -72.0,
+    79.5
+   ],
+   "how": "chain from lavender, settled",
+   "band": [
+    0,
+    24,
+    50,
+    80
+   ],
+   "cave": false,
+   "score": 0.236,
+   "registration": [
+    -72.0,
+    79.5
+   ],
+   "sharpness": 0.03,
+   "chain_start": [
+    -71.75,
+    77.5
+   ],
+   "strip_scores": [
+    0.0,
+    0.0,
+    0.0,
+    -0.028,
+    0.0,
+    0.797,
+    0.509,
+    0.32
+   ]
+  },
+  {
+   "map": "lavender",
+   "area": "area08",
+   "model": "town005_00",
+   "root": [
+    -71.75,
+    -2.5
+   ],
+   "how": "chain from route12, settled",
+   "band": [
+    0,
+    24,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.236,
+   "registration": [
+    -72.25,
+    2.0
+   ],
+   "sharpness": 0.056,
+   "chain_start": [
+    -71.75,
+    -5.5
+   ]
+  },
+  {
+   "map": "route8",
+   "area": "area08",
+   "model": "road008_00",
+   "root": [
+    1.0,
+    0.5
+   ],
+   "how": "chain from lavender, settled",
+   "band": [
+    0,
+    72,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.568,
+   "registration": [
+    1.0,
+    0.75
+   ],
+   "sharpness": 0.055,
+   "chain_start": [
+    0.25,
+    -2.5
+   ]
+  },
+  {
+   "map": "route7",
+   "area": "area06",
+   "model": "road007_00",
+   "root": [
+    -62.0,
+    -12.5
+   ],
+   "how": "chain from celadon, settled",
+   "band": [
+    0,
+    24,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.376,
+   "registration": [
+    -62.0,
+    -12.5
+   ],
+   "sharpness": 0.05,
+   "chain_start": [
+    -60.75,
+    -13.25
+   ]
+  },
+  {
+   "map": "celadon",
+   "area": "area06",
+   "model": "town007_00",
+   "root": [
+    -0.75,
+    -3.25
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    60,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 1.144,
+   "registration": [
+    -0.75,
+    -3.25
+   ],
+   "sharpness": 0.366
+  },
+  {
+   "map": "route16",
+   "area": "area06",
+   "model": "road016_2_00",
+   "root": [
+    47.5,
+    -15.25
+   ],
+   "how": "chain from celadon, settled",
+   "band": [
+    10,
+    48,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.356,
+   "registration": [
+    47.5,
+    -15.25
+   ],
+   "sharpness": 0.031,
+   "chain_start": [
+    47.25,
+    -13.25
+   ],
+   "strip_scores": [
+    0.0,
+    0.106,
+    0.329,
+    0.414,
+    0.699
+   ]
+  },
+  {
+   "map": "route16",
+   "area": "area05",
+   "model": "road016_1_00",
+   "root": [
+    7.5,
+    23.5
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    10,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.58,
+   "registration": [
+    7.5,
+    23.5
+   ],
+   "sharpness": 0.129,
+   "strip_scores": [
+    0.282,
+    0.085,
+    0.278,
+    0.353,
+    0.041
+   ]
+  },
+  {
+   "map": "route17",
+   "area": "area05",
+   "model": "road017_00",
+   "root": [
+    5.75,
+    1.25
+   ],
+   "how": "chain from route16, settled",
+   "band": [
+    0,
+    24,
+    0,
+    160
+   ],
+   "cave": false,
+   "score": 0.175,
+   "registration": [
+    0.25,
+    -21.25
+   ],
+   "sharpness": 0.052,
+   "chain_start": [
+    7.5,
+    3.5
+   ]
+  },
+  {
+   "map": "route18",
+   "area": "area05",
+   "model": "road018_1_00",
+   "root": [
+    8.0,
+    -161.75
+   ],
+   "how": "chain from route17, settled",
+   "band": [
+    0,
+    30,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.058,
+   "registration": [
+    8.5,
+    -180.5
+   ],
+   "sharpness": 0.048,
+   "chain_start": [
+    5.75,
+    -158.75
+   ],
+   "strip_scores": [
+    0.042,
+    0.0,
+    0.056,
+    0.125,
+    0.0,
+    0.019
+   ]
+  },
+  {
+   "map": "route18",
+   "area": "area02",
+   "model": "road018_2_00",
+   "root": [
+    -83.0,
+    -49.5
+   ],
+   "how": "chain from fuchsia, settled",
+   "band": [
+    30,
+    60,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.509,
+   "registration": [
+    -84.25,
+    -50.0
+   ],
+   "sharpness": 0.029,
+   "chain_start": [
+    -80.0,
+    -50.5
+   ],
+   "strip_scores": [
+    0.0,
+    0.0,
+    0.0,
+    0.78,
+    0.661,
+    0.738
+   ]
+  },
+  {
+   "map": "fuchsia",
+   "area": "area02",
+   "model": "town008_00",
+   "root": [
+    -140.0,
+    -40.5
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    48,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 1.051,
+   "registration": [
+    -140.0,
+    -40.5
+   ],
+   "sharpness": 0.225
+  },
+  {
+   "map": "route15",
+   "area": "area02",
+   "model": "road015_2_00",
+   "root": [
+    -188.0,
+    -51.25
+   ],
+   "how": "chain from fuchsia, settled",
+   "band": [
+    0,
+    20,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.189,
+   "registration": [
+    -188.0,
+    -51.25
+   ],
+   "sharpness": 0.012,
+   "chain_start": [
+    -188.0,
+    -50.5
+   ],
+   "strip_scores": [
+    0.595,
+    0.235,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "map": "route15",
+   "area": "area08",
+   "model": "road015_1_00",
+   "root": [
+    71.25,
+    -185.0
+   ],
+   "how": "chain from route14, settled",
+   "band": [
+    0,
+    72,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.402,
+   "registration": [
+    69.25,
+    -185.0
+   ],
+   "sharpness": 0.015,
+   "chain_start": [
+    72.25,
+    -185.5
+   ],
+   "strip_scores": [
+    0.272,
+    0.466,
+    0.378,
+    0.344,
+    0.44,
+    0.411,
+    0.456,
+    0.278
+   ]
+  },
+  {
+   "map": "route14",
+   "area": "area08",
+   "model": "road014_00",
+   "root": [
+    0.25,
+    -145.5
+   ],
+   "how": "chain from route13, settled",
+   "band": [
+    0,
+    24,
+    0,
+    60
+   ],
+   "cave": false,
+   "score": 0.52,
+   "registration": [
+    0.25,
+    -145.5
+   ],
+   "sharpness": 0.066,
+   "chain_start": [
+    -0.5,
+    -145.5
+   ]
+  },
+  {
+   "map": "route13",
+   "area": "area08",
+   "model": "road013_00",
+   "root": [
+    -24.5,
+    -145.5
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    72,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.496,
+   "registration": [
+    -24.5,
+    -145.5
+   ],
+   "sharpness": 0.105
+  },
+  {
    "map": "route12",
    "area": "area08",
    "model": "road012_00",
@@ -733,7 +1246,7 @@
     -71.75,
     -25.5
    ],
-   "how": "registration",
+   "how": "chain from route13, settled",
    "band": [
     0,
     24,
@@ -747,6 +1260,10 @@
     -25.5
    ],
    "sharpness": 0.03,
+   "chain_start": [
+    -72.5,
+    -25.5
+   ],
    "strip_scores": [
     0.71,
     0.882,
@@ -770,7 +1287,7 @@
     -71.75,
     -25.5
    ],
-   "how": "registration, shared with road012_00",
+   "how": "chain from route13, shared with road012_00",
    "band": [
     0,
     24,
@@ -784,6 +1301,10 @@
     -24.75
    ],
    "sharpness": 0.014,
+   "chain_start": [
+    -72.5,
+    -25.5
+   ],
    "strip_scores": [
     0.0,
     0.0,
@@ -807,7 +1328,7 @@
     -71.75,
     -25.5
    ],
-   "how": "registration, shared with road012_00",
+   "how": "chain from route13, shared with road012_00",
    "band": [
     0,
     24,
@@ -821,6 +1342,10 @@
     -33.25
    ],
    "sharpness": 0.012,
+   "chain_start": [
+    -72.5,
+    -25.5
+   ],
    "strip_scores": [
     0.0,
     0.0,
@@ -835,6 +1360,95 @@
     0.782,
     0.605
    ]
+  },
+  {
+   "map": "rock_tunnel_1f",
+   "area": "r010d01",
+   "model": "r010d0101_00",
+   "root": [
+    -5.5,
+    -5.5
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    48,
+    0,
+    40
+   ],
+   "cave": true,
+   "score": 0.883,
+   "registration": [
+    -5.5,
+    -5.5
+   ],
+   "sharpness": 0.319
+  },
+  {
+   "map": "rock_tunnel_b1f",
+   "area": "r010d01",
+   "model": "r010d0102_00",
+   "root": [
+    -122.5,
+    -5.5
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    48,
+    0,
+    40
+   ],
+   "cave": true,
+   "score": 0.949,
+   "registration": [
+    -122.5,
+    -5.5
+   ],
+   "sharpness": 0.392
+  },
+  {
+   "map": "safari_zone_center",
+   "area": "gogo_park",
+   "model": "gogo_park_00",
+   "root": [
+    -4.25,
+    -8.0
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    51,
+    0,
+    36
+   ],
+   "cave": false,
+   "score": 0.448,
+   "registration": [
+    -4.25,
+    -8.0
+   ],
+   "sharpness": 0.02
+  }
+ ],
+ "pending": [],
+ "pending_note": "0.18.0 (look of stretches 4 and 5): rows named from the folders of a Let's Go RomFS (bin/archive/field/<area>/) but not yet placed: `python register_areas.py <RomFS root>` gives each its root, band and score beside the rows above (which it never moves) and moves them to `models`. Rock Tunnel's two floors (area r010d01, the caves of Route 10) and the Safari Zone's centre (GO Park, a candidate to confirm: see `todo`) are in it too. The town numbers are read from which roads share a folder, not from a file: town005 (Lavender: roads 8, 10, 12 to 15 in area08), town007 (Celadon: roads 7 and 16 in area06) and town008 (Fuchsia: roads 15, 18 and 19 in area02); a low score or sharpness for one of them says the number is another town's.",
+ "todo": [
+  {
+   "map": "safari_zone_center",
+   "why": "TODO (the import run confirms it): Let's Go has no Safari Zone, but its GO Park (field/gogo_park/gogo_park_00) stands where the Safari Zone was (the coordinator's call, 0.18.0): it is the candidate row of this map in `pending`. The run's registration says whether it fits: read its score and sharpness (a cave-like or low-sharpness answer means the park is not drawn on this map's blockers) and the importer's door pairing (the Safari Zone has no buildings but its entrance and rest houses). If it does not fit, drop the row and keep the stand-in; either way remove this entry."
+  },
+  {
+   "map": "safari_zone_east",
+   "why": "TODO (the import run fills in): Let's Go has no Safari Zone, so no model of its is known by name; field/gogo_park/gogo_park_00 (the GO Park) is the candidate row of Safari Zone Center only. This part of the Safari Zone may be drawn by the same park model (a second row, band by the registration run) or keep its stand-in: decide from the Center's score. Until a row is written the map keeps its stand-in look; it is in MAPS so the importer takes it up as soon as the table has its row."
+  },
+  {
+   "map": "safari_zone_north",
+   "why": "TODO (the import run fills in): Let's Go has no Safari Zone, so no model of its is known by name; field/gogo_park/gogo_park_00 (the GO Park) is the candidate row of Safari Zone Center only. This part of the Safari Zone may be drawn by the same park model (a second row, band by the registration run) or keep its stand-in: decide from the Center's score. Until a row is written the map keeps its stand-in look; it is in MAPS so the importer takes it up as soon as the table has its row."
+  },
+  {
+   "map": "safari_zone_west",
+   "why": "TODO (the import run fills in): Let's Go has no Safari Zone, so no model of its is known by name; field/gogo_park/gogo_park_00 (the GO Park) is the candidate row of Safari Zone Center only. This part of the Safari Zone may be drawn by the same park model (a second row, band by the registration run) or keep its stand-in: decide from the Center's score. Until a row is written the map keeps its stand-in look; it is in MAPS so the importer takes it up as soon as the table has its row."
   }
  ]
 }

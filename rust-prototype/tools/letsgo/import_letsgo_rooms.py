@@ -23,6 +23,7 @@ This is a new kind of import (MR-8): it reads room models only and changes nothi
 Needs numpy-free Python 3.10+ with lz4, texture2ddecoder and Pillow (as the other Let's Go importers).
 """
 import bisect
+import hashlib
 import json
 import math
 import os
@@ -40,7 +41,7 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 12
+RECIPE = 13
 # FR3D_ONLY_ROOMS=Room_A,Room_B: the import makes only these rooms (to try a correction row; the manifest then holds only them).
 ONLY = {n for n in os.environ.get("FR3D_ONLY_ROOMS", "").split(",") if n}
 UNIT = 100.0          # Let's Go units to a cell
@@ -1130,17 +1131,16 @@ def base_texture(model, texdir, bone, level=False):
     return t, round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0
 
 
-def wall_texture(model, texdir):
-    """RC-2, by shape: the wall picture is the material covering the most area of the model's own upright faces at
-    the room's outer bounds that reach its wall height (four fifths of the tallest there or more; the walls the model
-    really has, not what stands against them; the floor part's outline is the bounds). Returns
-    (texture, cells per repeat, area share) or (None, None, 0) when the model has no upright faces at its bounds."""
+def wall_measure(model, texdir):
+    """What wall_texture and wall_trim read from the model's upright faces at its bounds: the area of each material, the
+    picture's rate along an edge, and the band each material's faces cover (lowest and highest vertex, in the model's units).
+    (None when the model has no upright faces at its bounds.)"""
     (x0, x1), (z0, z1) = room_box(model)
     if x0 < -1e8:
-        return None, None, 0.0
+        return None
     near = 40.0
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
-    area, span, faces = {}, {}, []
+    area, span, faces, band = {}, {}, [], {}
     for mi, f, cols, nr in model.triangles(roots):
         pa, pb, pc = (cols[0][v] for v in f)
         ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
@@ -1154,11 +1154,9 @@ def wall_texture(model, texdir):
         edge = min(abs(cx - x0), abs(cx - x1), abs(cz - z0), abs(cz - z1)) <= near
         if not (inside and edge):
             continue
-        faces.append((mi, f, cols, size, max(pa[1], pb[1], pc[1])))
-    # Only faces whose top reaches four fifths of the tallest upright face at the bounds count: shelves and
-    # cupboards standing against the wall do not, the wall itself does even under a frame that rises above it.
+        faces.append((mi, f, cols, size, max(pa[1], pb[1], pc[1]), min(pa[1], pb[1], pc[1])))
     tallest = max((x[4] for x in faces), default=0.0)
-    for mi, f, cols, size, top in faces:
+    for mi, f, cols, size, top, low in faces:
         if top < 0.8 * tallest:
             continue
         mat = model.m["materials"][mi]
@@ -1167,6 +1165,8 @@ def wall_texture(model, texdir):
         if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
             continue
         area[t] = area.get(t, 0.0) + size / 2
+        lo, hi = band.get(t, (1e30, -1e30))
+        band[t] = (min(lo, low), max(hi, top))
         uv = cols.get(3)
         if uv:
             for a, b in ((f[0], f[1]), (f[1], f[2])):
@@ -1174,12 +1174,47 @@ def wall_texture(model, texdir):
                 du = math.dist(uv[a][:2], uv[b][:2])
                 if d > 1 and du > 1e-4:
                     span.setdefault(t, []).append(du / d)
-    if not area:
-        return None, None, 0.0
-    t = max(area, key=area.get)
+    return (area, span, band) if area else None
+
+
+def cells_per_repeat(span, t):
     rates = sorted(span.get(t, [0.01]))
     per_unit = rates[len(rates) // 2]
-    return t, (round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0), round(area[t] / sum(area.values()), 2)
+    return round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0
+
+
+def wall_trim(model, texdir, trim_share=0.2):
+    """The wall's second picture (a cabin's wood frame beside its paint): the runner-up material of wall_texture when it
+    covers `trim_share` of the area or more, else None. Returns {texture, cells, share, band: [low, high] (cells above the
+    lowest wall face), post: the width in cells of a strip of it at each end of a wall side}. The split is by area: the
+    posts are as wide as the share says one cell's side gives the trim (never over half a cell), and a band that does not
+    reach the wall's height is laid continuously along the side."""
+    m = wall_measure(model, texdir)
+    if m is None or len(m[0]) < 2:
+        return None
+    area, span, band = m
+    ranked = sorted(area, key=area.get, reverse=True)
+    t, total = ranked[1], sum(area.values())
+    share = area[t] / total
+    if share < trim_share:
+        return None
+    base = min(lo for lo, _ in band.values())
+    lo, hi = band[t]
+    return {"texture": t, "cells": cells_per_repeat(span, t), "share": round(share, 2),
+            "band": [round((lo - base) / UNIT, 3), round((hi - base) / UNIT, 3)], "post": round(min(0.5, share), 2)}
+
+
+def wall_texture(model, texdir):
+    """RC-2, by shape: the wall picture is the material covering the most area of the model's own upright faces at
+    the room's outer bounds that reach its wall height (four fifths of the tallest there or more; the walls the model
+    really has, not what stands against them; the floor part's outline is the bounds). Returns
+    (texture, cells per repeat, area share) or (None, None, 0) when the model has no upright faces at its bounds."""
+    m = wall_measure(model, texdir)
+    if m is None:
+        return None, None, 0.0
+    area, span, _ = m
+    t = max(area, key=area.get)
+    return t, cells_per_repeat(span, t), round(area[t] / sum(area.values()), 2)
 
 
 def textures_for(romfs, folder, work):
@@ -1449,6 +1484,42 @@ def beam_piece(out, w, d):
     return [round(2 * half, 3), round(max(ys) - min(ys), 3), round(max(p[2] for p in pos) - min(p[2] for p in pos), 3)], [round(min(ys), 3), round(max(ys), 3)]
 
 
+def glb_box(path):
+    """The (min, max) corners of every position a glb holds, in its own units."""
+    import struct
+    data = open(path, "rb").read()
+    j = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+    lo, hi = [1e30] * 3, [-1e30] * 3
+    for mesh in j["meshes"]:
+        for prim in mesh["primitives"]:
+            a = j["accessors"][prim["attributes"]["POSITION"]]
+            lo = [min(x, y) for x, y in zip(lo, a["min"])]
+            hi = [max(x, y) for x, y in zip(hi, a["max"])]
+    return lo, hi
+
+
+def scene_room(romfs, room, fr, dest, work, log=print):
+    """A room drawn as ONE whole scene (rooms.json `"scene": true`: the S.S. Anne's deck, an open-air scene and not a closed
+    room): the Let's Go model converted whole to `rooms/<map>_scene.glb`, one cell to 100 of its units, and its manifest entry:
+    no floor, wall or pieces. `at` is where the scene's origin stands from the map's own origin, in cells: its middle over the
+    middle of FireRed's map and its lowest point on the floor (a first rule: the import run scores it against FireRed's cells
+    and corrects it in the room's row with `scene_at`, `scene_turn` degrees)."""
+    folder, name = room["letsgo"].split("/")
+    texdir = textures_for(romfs, folder, work)
+    dst = os.path.join(dest, room["map"] + "_scene.glb")
+    gf2glb.convert(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), texdir, dst, root=(0.0, 0.0, 1.0 / UNIT))
+    lo, hi = glb_box(dst)
+    w = len(fr["tiles"][0])
+    h = len(fr["cells"]) // w
+    at = room.get("scene_at") or [round(w / 2 - (lo[0] + hi[0]) / 2, 3), round(-lo[1], 3), round(h / 2 - (lo[2] + hi[2]) / 2, 3)]
+    log(f"rooms: {room['map']}: whole scene {name}: extent {[round(b - a, 2) for a, b in zip(lo, hi)]} cells, at {at}")
+    return {
+        "scene": {"path": "letsgo/rooms/" + os.path.basename(dst), "source": f"bin/field/model/{room['letsgo']}.gfbmdl", "at": at,
+                  "turn": room.get("scene_turn", 0), "sha256": hashlib.sha256(open(dst, "rb").read()).hexdigest()},
+        "pieces": {},
+    }
+
+
 def import_rooms(romfs, out, proto=PROTO, log=print):
     rooms_data = load_json(os.path.join(proto, "rooms.json"))
     plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
@@ -1488,6 +1559,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     for room in rooms_data["rooms"]:
         name = room["map"]
         if ONLY and name not in ONLY:
+            continue
+        if room.get("scene"):
+            fr = world.get(name)
+            if fr is None:
+                log(f"rooms: {name}: not in the game's world import; not built")
+                continue
+            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log)
             continue
         if room.get("status"):
             log(f"rooms: {name}: not built (status): {room['status']}")
@@ -1550,6 +1628,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
             if tint_of(own, t):
                 entry["wall"]["tint"] = tint_of(own, t)
+            # The second picture of the wall (a cabin's wood frame), never on a room released as built (RC-24).
+            trim = None if frozen(name) else wall_trim(own, texdir)
+            if trim:
+                file = f"{own.folder}_{trim['texture']}.png"
+                shutil.copy2(os.path.join(texdir, trim["texture"] + ".png"), os.path.join(dest, file))
+                entry["wall"]["trim"] = {**trim, "texture": "letsgo/rooms/" + file}
+                log(f"rooms: {name}: wall trim {file} {trim['share']:.0%}, band {trim['band']}")
             walls.append((name, t, before))
         else:
             log(f"rooms: {name}: the model has no upright faces at its bounds: no wall picture (stop and ask)")
