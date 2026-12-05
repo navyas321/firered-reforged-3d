@@ -29,6 +29,7 @@ pub mod forms;
 pub mod free;
 pub mod gait;
 pub mod fame_checker;
+pub mod fan_club;
 pub mod game_flags;
 pub mod gym_beams;
 pub mod held_items;

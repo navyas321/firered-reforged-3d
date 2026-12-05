@@ -71,6 +71,8 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "silph_co_7f",
         acts: &[Act::Go("silph_co_elevator", None), Act::Lift("silph_co_7f"), Act::Go("silph_co_7f", None)],
     },
+    // The rival's Mega row (E3, trainers 432 to 434) waits for work/mega-part-2 (#439) to merge into next/0.17.0; its rule is decided (D-289): his
+    // partner at 40 is BLASTOISE (432), VENUSAUR (433) or CHARIZARD (434), and the CHARIZARD holds CHARIZARD X (distinct from Y, the best-looking).
     Beat {
         name: "The rival on 7F",
         reached: |w| fought_on(w, "silph_co_7f"),
