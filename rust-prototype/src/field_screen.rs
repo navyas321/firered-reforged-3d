@@ -5745,7 +5745,9 @@ mod trainer_battle_tests {
             // A press every half second, one frame long.
             p.step(dt, frame % 30 == 29, false);
             viewed |= p.view == Some(View::Beaten);
-            if let Some(l) = p.line().filter(|l| l.contains("for winning!")) {
+            // What the message box shows (a picture of the run found it still on "Player defeated ...").
+            let boxed = p.box_line();
+            if let Some(l) = Some(boxed.as_str()).filter(|l| l.contains("for winning!")) {
                 if counted.last().map(String::as_str) != Some(l) {
                     counted.push(l.to_string());
                 }

@@ -1207,7 +1207,14 @@ fn exp_bar_before(beats: &[Beat]) -> Option<(u32, u32)> {
 impl Player {
     /// The line the message box shows now: the last one said, or none while a flow screen has cleared the box.
     pub fn box_line(&self) -> String {
-        if self.line_cleared { String::new() } else { self.shown.last().cloned().unwrap_or_default() }
+        if self.line_cleared {
+            String::new()
+        } else if matches!(self.current, Some(Beat::Prize { .. })) {
+            // The prize line is no page of `shown`: it is the one counting up (a hidden run's picture showed the line before it).
+            self.prize_line.clone()
+        } else {
+            self.shown.last().cloned().unwrap_or_default()
+        }
     }
     pub fn begin(&mut self, beats: Vec<Beat>) {
         // What the run has counted is kept (the hidden run reads it after a battle was begun again).
@@ -1650,6 +1657,11 @@ impl Player {
             }
             self.level_up_page = 0;
             match self.current.clone() {
+                // The count starts from nothing: the line is made here, not left as the last battle's.
+                Some(Beat::Prize { before, after, .. }) => {
+                    self.line_cleared = false;
+                    self.prize_line = format!("{before}0{after}");
+                }
                 Some(Beat::Flow(stage)) => {
                     self.flow = Some(stage);
                     self.line_cleared = true;
