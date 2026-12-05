@@ -465,7 +465,7 @@ pub(super) fn draw(
                 },
                 held: firered_native_prototype::held_items::mark(data, p.held_item),
             };
-            let info = if p.is_egg { super::ui_parts::egg_card(info) } else { info };
+            let info = if p.is_egg { super::ui_parts::egg_card(info, portraits.egg_icon()) } else { info };
             let state = if team.picked == Some(i) {
                 CardState::PickedUp
             } else if p.hp == 0 && !p.is_egg && i == team.cursor {
@@ -488,7 +488,8 @@ pub(super) fn draw(
         .with_children(|root| {
             parts::screen_backdrop(root);
             parts::header(root, &kit, accent, Icon::Pokemon, "POKéMON", |r| {
-                if let Mode::Summary(page) = team.mode {
+                // BR-9: an egg's summary is one page, with no tabs (FireRed's egg summary has no pages).
+                if let (Mode::Summary(page), false) = (team.mode, m.is_egg) {
                     let (lb, rb) = if pad_ui { (pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { ("Q", "E") };
                     parts::tabs(r, &kit, accent, &PAGES, page, lb, rb);
                 } else if let Some(pc) = &shown.pc {
@@ -520,7 +521,7 @@ pub(super) fn draw(
                         // BR-9: an egg's panel is its name and FireRed's two lines (how long it will be, where it came from): no level, HP, moves or item.
                         if m.is_egg {
                             p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
-                                parts::big_disc(top, &kit, Some(parts::Portrait::Letter('E')));
+                                parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
                                 top.spawn(kit.text(t::DETAIL_NAME, "EGG", t::INK));
                             });
                             p.spawn(kit.text(t::BODY, firered_native_prototype::breeding::hatch_line(data, m.friendship), t::INK));

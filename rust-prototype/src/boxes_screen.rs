@@ -338,7 +338,7 @@ pub(super) fn draw(
                             tag: None,
                             held: firered_native_prototype::held_items::mark(data, m.held_item),
                         };
-                        let info = if m.is_egg { super::ui_parts::egg_card(info) } else { info };
+                        let info = if m.is_egg { super::ui_parts::egg_card(info, portraits.egg_icon()) } else { info };
                         let here = screen.cursor == Place::Party(i);
                         let state = if held_at(Place::Party(i)) {
                             CardState::PickedUp
@@ -368,7 +368,7 @@ pub(super) fn draw(
                                 grid.spawn(Node { column_gap: px(t::BOX_GAP), ..default() }).with_children(|r| {
                                     for col in 0..COLS {
                                         let k = row * COLS + col;
-                                        let picture = shown_box[k].as_ref().map(|b| portraits.of_kind(&server, &super::models::species_form_key(data, b.species, b.form)));
+                                        let picture = shown_box[k].as_ref().map(|b| portraits.of_kind(&server, &if b.is_egg { "egg".to_string() } else { super::models::species_form_key(data, b.species, b.form) }));
                                         parts::box_slot(r, &kit, picture, screen.cursor == Place::Box(k), held_at(Place::Box(k)), accent);
                                     }
                                 });

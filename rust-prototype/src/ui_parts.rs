@@ -169,7 +169,7 @@ pub struct CardInfo {
 }
 
 /// An egg's card (BR-9): FireRed's party menu shows only "EGG": no level, no HP, no status, no sex, no item, and not the kind's picture.
-pub fn egg_card(mut info: CardInfo) -> CardInfo {
+pub fn egg_card(mut info: CardInfo, icon: Portrait) -> CardInfo {
     info.name = "EGG".into();
     info.level = 0;
     info.hp = 0;
@@ -177,7 +177,7 @@ pub fn egg_card(mut info: CardInfo) -> CardInfo {
     info.gender = None;
     info.status = None;
     info.held = Default::default();
-    info.portrait = Some(Portrait::Letter('E'));
+    info.portrait = Some(icon);
     info
 }
 
