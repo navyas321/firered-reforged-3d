@@ -679,6 +679,88 @@ mod tests {
         assert!(open_sections(&w, &p).is_empty(), "FL-17");
     }
 
+    /// Test 11 (FL-10): landing is walking, in general. For many seeded cases (home tile, SURF on or off, a seeded set of tiles that count as
+    /// blocked: a story tile or a trainer's line) the tiles the landing question allows are exactly the tiles a walk played through the
+    /// field's own step (`Game::tick`) reaches, door and ledge and water included; none it refuses has such a walk.
+    #[test]
+    fn landing_is_walking_in_general() {
+        let w = world();
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for map in ["pallet", "route1", "viridian", "pewter", "cerulean"] {
+            for case in 0..4 {
+                let surf = case % 2 == 1;
+                let salt = next();
+                let blocked = move |id: &str, c: Cell| -> bool {
+                    let mut h = salt ^ (c.0 as u64).wrapping_mul(0x100_0000_01B3) ^ (c.1 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+                    for b in id.bytes() {
+                        h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01B3);
+                    }
+                    h % 19 == 0
+                };
+                let m = w.map(map);
+                let walkable: Vec<Cell> = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.walkable(*c) && !m.water(*c) && !blocked(map, *c) && !m.warps.iter().any(|k| k.at == *c)).collect();
+                let home = walkable[(next() % walkable.len() as u64) as usize];
+                // The field's own step, from every tile reached: each way, one press, until the step is over.
+                let mut start = Game::new(&w, map);
+                start.mount = Some(Mount::new(6, 8.0, 0, 1));
+                start.sky_pass = pass(&w, true, surf, &[3], &[]);
+                let step = |from: &(String, Cell, u8), d: Cell| -> Option<(String, Cell, u8)> {
+                    let mut g = start.clone();
+                    g.map = from.0.clone();
+                    g.position = from.1;
+                    g.elevation = from.2;
+                    g.facing = d;
+                    g.continuous = false;
+                    for _ in 0..80 {
+                        g.tick(&w, Input { direction: Some(d), ..Input::default() });
+                        if g.motion.is_none() && (g.map != from.0 || g.position != from.1) {
+                            break;
+                        }
+                    }
+                    (g.map != from.0 || g.position != from.1).then(|| (g.map.clone(), g.position, g.elevation))
+                };
+                let e0 = m.elevation(home);
+                let mut seen: HashSet<(String, Cell)> = HashSet::new();
+                let mut queue = VecDeque::new();
+                seen.insert((map.to_string(), home));
+                queue.push_back((map.to_string(), home, e0));
+                while let Some(node) = queue.pop_front() {
+                    if seen.len() > 20_000 {
+                        break;
+                    }
+                    for d in WAYS {
+                        if let Some(n) = step(&node, d) {
+                            if blocked(&n.0, n.1) || !seen.insert((n.0.clone(), n.1)) {
+                                continue;
+                            }
+                            queue.push_back(n);
+                        }
+                    }
+                }
+                let mut checked = 0;
+                for c in walkable.iter().step_by(11).chain(std::iter::once(&home)) {
+                    let walked = seen.contains(&(map.to_string(), *c));
+                    let lands = can_land(&w, (map, home), (map, *c), surf, &blocked);
+                    assert_eq!(lands, walked, "{map} from {home:?} to {c:?} (SURF {surf}, case {case})");
+                    checked += 1;
+                }
+                // Water tiles: only a SURF walk reaches them.
+                for c in (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.water(*c) && !blocked(map, *c)).step_by(17) {
+                    let walked = seen.contains(&(map.to_string(), c));
+                    assert_eq!(can_land(&w, (map, home), (map, c), surf, &blocked), walked, "{map} water {c:?} from {home:?} (SURF {surf})");
+                    checked += 1;
+                }
+                assert!(checked > 3, "{map}: {checked}");
+            }
+        }
+    }
+
     /// FL-13: a flyer that is gone from under him puts him on the ground where he rose, never in the air or in a wall.
     #[test]
     fn he_is_never_stranded() {
