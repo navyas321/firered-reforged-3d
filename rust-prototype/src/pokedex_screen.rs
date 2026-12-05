@@ -360,7 +360,13 @@ pub(super) fn draw(
                     for (n, name, caught, seen) in &shown.rows {
                         let icon = if *caught { Icon::Ball } else { Icon::Pokedex };
                         let mark = if *caught { "OWN" } else if *seen { "SEEN" } else { "" };
-                        parts::list_row(col, &kit, icon, &format!("{n:03}  {name}"), mark, *n == shown.cursor_number, accent, t::CARD_W);
+                        // 0.21.0 (ICON-1-386): a seen or owned kind shows its party icon when the file is there, else today's disc.
+                        let mon = (*caught || *seen)
+                            .then(|| list.iter().find(|(m, _)| m == n).map(|(_, id)| super::portraits::icon_path(&super::models::species_key(data, *id))))
+                            .flatten()
+                            .filter(|file| super::models::asset_root().join(file).is_file())
+                            .map(|file| server.load(file));
+                        parts::list_row_mon(col, &kit, icon, mon, &format!("{n:03}  {name}"), mark, *n == shown.cursor_number, accent, t::CARD_W);
                     }
                 });
                 parts::panel(
