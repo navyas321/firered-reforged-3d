@@ -421,6 +421,36 @@ impl Data {
             == Some("HOLD_EFFECT_PREVENT_EVOLVE");
         if everstone { None } else { self.level_evolution(mon.species, mon.level) }
     }
+    /// GetEvolutionTargetSpecies(mon, EVO_MODE_NORMAL) as the game plays it now (pokemon.c 5028-5107): the level methods and the two the
+    /// original has commented out, EVO_FRIENDSHIP_DAY and EVO_FRIENDSHIP_NIGHT (5061-5077; FireRed has no clock to ask). Those two read
+    /// `world.hour`: day is the sun being up (`daynight::is_day`), night the rest; both need a friendship of 220 (as EVO_FRIENDSHIP does).
+    /// As in FireRed the last method that fits wins, an EVERSTONE holder never evolves, and a kind past the first 151 waits for the National
+    /// POKéDEX (pokemon.c 5128; D-149), so Eevee does not become Espeon or Umbreon before it.
+    pub fn evolution_target_in(&self, mon: &Pokemon, world: EvoWorld) -> Option<u16> {
+        let holds_stone = self
+            .items
+            .get(&mon.held_item)
+            .and_then(|i| i.fields.get("holdEffect"))
+            .and_then(serde_json::Value::as_str)
+            == Some("HOLD_EFFECT_PREVENT_EVOLVE");
+        if holds_stone {
+            return None;
+        }
+        let (timed, day) = (world.hour.is_some(), world.hour.is_some_and(crate::daynight::is_day));
+        let mut found = None;
+        for (method, at, into) in &self.species.get(&mon.species)?.evolutions {
+            let fits = match method.as_str() {
+                "EVO_LEVEL" => u16::from(mon.level) >= *at,
+                "EVO_FRIENDSHIP_DAY" => timed && mon.friendship >= FRIENDSHIP_EVOLVES && day,
+                "EVO_FRIENDSHIP_NIGHT" => timed && mon.friendship >= FRIENDSHIP_EVOLVES && !day,
+                _ => false,
+            };
+            if fits {
+                found = Some(*into);
+            }
+        }
+        found.filter(|into| !crate::item_use::evolution_gated(self, *into, world.national))
+    }
     pub fn trainer(&self, number: u16) -> Option<&Trainer> {
         self.trainers.get(&number.to_string())
     }
@@ -458,6 +488,17 @@ impl Data {
             .try_fold(false, |found, value| Ok(found || value? == wanted))
     }
 }
+/// The friendship an evolution by friendship asks (pokemon.c 5058: `friendship >= 220`).
+pub const FRIENDSHIP_EVOLVES: u8 = 220;
+
+/// What an evolution reads beyond the Pokémon: whether the National POKéDEX is on and the hour the rules go by (TD-12, TD-13).
+#[derive(Clone, Copy, Debug)]
+pub struct EvoWorld {
+    pub national: bool,
+    /// The hour the rules go by; None where FireRed original has no hour (ALWAYS DAY without Modern): its time-of-day methods never fit.
+    pub hour: Option<f32>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Rng {
     pub state: u32,
@@ -1859,6 +1900,18 @@ impl State {
         self.events.flag_set(0x840);
         Ok(())
     }
+    /// What an evolution reads now: the National POKéDEX, and the hour of TD-12/TD-13 (`daynight::rules_hour`: ALWAYS DAY under Modern
+    /// follows the PC's clock, so a look setting never closes the Pokédex). `pc` is the PC's time of day in seconds.
+    pub fn evo_world(&self, pc: u32) -> EvoWorld {
+        let rules = self.rules();
+        let (mode, modern) = (rules.day_night(), rules.preset() != Preset::FireRed);
+        let none = mode == crate::daynight::DayNight::AlwaysDay && !modern;
+        EvoWorld { national: self.national_pokedex_enabled(), hour: (!none).then(|| crate::daynight::rules_hour(mode, modern, self.day_time, pc)) }
+    }
+    /// The kind the Pokémon in a party slot evolves into now (after a level), by every rule above: the one question the evolution scene asks.
+    pub fn evolves_into(&self, data: &Data, mon: &Pokemon, pc: u32) -> Option<u16> {
+        data.evolution_target_in(mon, self.evo_world(pc))
+    }
     pub fn national_pokedex_enabled(&self) -> bool {
         self.pokedex.national_enabled
             && self.events.var_get(0x404e) == Ok(0x6258)
@@ -2776,6 +2829,53 @@ mod evolution_tests {
         assert_eq!(data.evolution_target(&mon), None, "HOLD_EFFECT_PREVENT_EVOLVE");
         mon.held_item = data.ids["ITEM_LEFTOVERS"];
         assert_eq!(data.evolution_target(&mon), Some(data.ids["SPECIES_CHARMELEON"]));
+    }
+    /// TD-12, TD-13 (the rule the evolution scene asks, `State::evolves_into`): EEVEE with a friendship of 220 becomes ESPEON by day and UMBREON
+    /// by night, and not before the National POKéDEX (D-149); a lower friendship, an EVERSTONE and ALWAYS DAY under FireRed original (no
+    /// clock) keep it EEVEE; ALWAYS DAY under Modern follows the PC's clock.
+    #[test]
+    fn eevee_becomes_espeon_by_day_and_umbreon_by_night_after_the_national_pokedex() {
+        use crate::daynight::DayNight;
+        let data = Data::source();
+        let mut state = State::new(&data, 7, 1);
+        let id = |n: &str| data.ids[n];
+        let mut mon = Pokemon::create(&data, &mut state.rng, id("SPECIES_EEVEE"), 20, 31, Some(0), OtId::Player, 1).unwrap();
+        let (noon, midnight) = (12 * 3600, 0);
+        let at = |state: &mut State, mon: &Pokemon, game: u32, pc: u32| {
+            state.day_time = game;
+            state.evolves_into(&data, mon, pc)
+        };
+        state.rules = Some(Rules::modern());
+        mon.friendship = 220;
+        // Before the National POKeDEX: neither, by day or by night.
+        assert_eq!((at(&mut state, &mon, noon, 0), at(&mut state, &mon, midnight, 0)), (None, None));
+        state.enable_national_pokedex().unwrap();
+        assert_eq!(at(&mut state, &mon, noon, 0), Some(id("SPECIES_ESPEON")));
+        assert_eq!(at(&mut state, &mon, midnight, 0), Some(id("SPECIES_UMBREON")));
+        // The edges of the day: the sun's rising and setting.
+        assert_eq!(at(&mut state, &mon, 6 * 3600, 0), Some(id("SPECIES_ESPEON")));
+        assert_eq!(at(&mut state, &mon, 19 * 3600 - 1, 0), Some(id("SPECIES_ESPEON")));
+        assert_eq!(at(&mut state, &mon, 19 * 3600, 0), Some(id("SPECIES_UMBREON")));
+        assert_eq!(at(&mut state, &mon, 6 * 3600 - 1, 0), Some(id("SPECIES_UMBREON")));
+        // Friendship 219 is not enough; an EVERSTONE holds it back.
+        mon.friendship = 219;
+        assert_eq!(at(&mut state, &mon, noon, 0), None);
+        mon.friendship = 255;
+        mon.held_item = id("ITEM_EVERSTONE");
+        assert_eq!(at(&mut state, &mon, noon, 0), None);
+        mon.held_item = 0;
+        // PC CLOCK: the PC's hour, not the game's.
+        let mut rules = Rules::modern();
+        rules.day_night = Some(DayNight::PcClock);
+        state.rules = Some(rules);
+        assert_eq!(at(&mut state, &mon, midnight, 12 * 3600), Some(id("SPECIES_ESPEON")));
+        assert_eq!(at(&mut state, &mon, noon, 2 * 3600), Some(id("SPECIES_UMBREON")));
+        // ALWAYS DAY under Modern follows the PC's clock (TD-13); under FireRed original there is no hour: nothing.
+        rules.day_night = Some(DayNight::AlwaysDay);
+        state.rules = Some(rules);
+        assert_eq!(at(&mut state, &mon, noon, 2 * 3600), Some(id("SPECIES_UMBREON")));
+        state.rules = Some(Rules::firered());
+        assert_eq!(at(&mut state, &mon, noon, 12 * 3600), None, "FireRed original has no hour to read");
     }
     /// Every level evolution of the first 151 fires at its level and not one level before (BL-3010).
     #[test]

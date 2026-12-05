@@ -125,13 +125,17 @@ pub enum Mark {
     Moon,
 }
 
-/// TD-14: a sun while the sun is up (06:00 to 19:00, the middle of dawn and of dusk), a moon the rest of the day; none under ALWAYS DAY
-/// (FireRed has no hour to show).
+/// Whether the sun is up at an hour (06:00 to 19:00, the middle of dawn and of dusk): what the mark, and Eevee's two evolutions (TD-12), call day.
+pub fn is_day(hour: f32) -> bool {
+    (SUNRISE..SUNSET).contains(&hour.rem_euclid(24.))
+}
+
+/// TD-14: a sun while the sun is up, a moon the rest of the day; none under ALWAYS DAY (FireRed has no hour to show).
 pub fn mark(mode: DayNight, hour: f32) -> Option<Mark> {
     if mode == DayNight::AlwaysDay {
         return None;
     }
-    Some(if (SUNRISE..SUNSET).contains(&hour.rem_euclid(24.)) { Mark::Sun } else { Mark::Moon })
+    Some(if is_day(hour) { Mark::Sun } else { Mark::Moon })
 }
 
 // ---- the bed (TD-5) -------------------------------------------------------------------------------------------------------
