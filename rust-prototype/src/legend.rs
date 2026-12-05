@@ -431,13 +431,16 @@ mod tests {
     /// is FireRed's own legendary pattern: the cry, the Pokemon `seteventmon` names at the level of the later games' own encounters (Emerald:
     /// the three golems 40, GROUDON and KYOGRE 70; the Colosseum bonus disc's JIRACHI 5), StartLegendaryBattle (the blur and MUS_VS_LEGEND),
     /// and the flag of its own set when it is beaten or caught (D-134); one that was run from is there the next time.
-    const LATER: [(&str, &str, u8, u16, u16, &str, (i32, i32)); 6] = [
+    const LATER: [(&str, &str, u8, u16, u16, &str, (i32, i32)); 9] = [
         ("SPECIES_REGIROCK", "LEGEND_REGIROCK", 40, 0x0C6, 230, "tanoby_ruins_monean_chamber", (11, 8)),
         ("SPECIES_REGICE", "LEGEND_REGICE", 40, 0x0C7, 231, "tanoby_ruins_weepth_chamber", (11, 8)),
         ("SPECIES_REGISTEEL", "LEGEND_REGISTEEL", 40, 0x0C9, 232, "tanoby_ruins_viapois_chamber", (11, 8)),
-        ("SPECIES_GROUDON", "LEGEND_GROUDON", 70, 0x0CA, 233, "mt_ember_ruby_path_b5f", (7, 4)),
-        ("SPECIES_KYOGRE", "LEGEND_KYOGRE", 70, 0x0CB, 234, "dotted_hole_sapphire_room", (7, 4)),
+        ("SPECIES_GROUDON", "LEGEND_GROUDON", 45, 0x0CA, 233, "mt_ember_ruby_path_b5f", (7, 4)),
+        ("SPECIES_KYOGRE", "LEGEND_KYOGRE", 45, 0x0CB, 234, "dotted_hole_sapphire_room", (7, 4)),
         ("SPECIES_JIRACHI", "LEGEND_JIRACHI", 5, 0x0CC, 235, "mt_moon_b2f", (17, 4)),
+        ("SPECIES_RAYQUAZA", "LEGEND_RAYQUAZA", 70, 0x0CD, 236, "trainer_tower_roof", (14, 6)),
+        ("SPECIES_MEW", "LEGEND_MEW", 30, 0x0CE, 237, "pokemon_mansion_b1f", (24, 25)),
+        ("SPECIES_CELEBI", "LEGEND_CELEBI", 30, 0x0CF, 238, "berry_forest", (7, 6)),
     ];
 
     #[test]
@@ -459,12 +462,13 @@ mod tests {
         }
     }
 
-    /// Where they are, and when: only under Modern (and Custom), Hoenn linked (FLAG_SYS_CAN_LINK_WITH_RS), the three golems also with the Tanoby
+    /// Where the first six are, and when: only under Modern (and Custom), Hoenn linked (FLAG_SYS_CAN_LINK_WITH_RS), the three golems also with the Tanoby
     /// Key solved (FLAG_SYS_UNLOCKED_TANOBY_RUINS), and never once gone for good.
     #[test]
     fn the_legends_of_the_later_games_are_there_only_when_the_design_says() {
         let core = CoreData::source();
-        for (_, id, _, flag, _, map, _) in LATER {
+        for (_, id, _, flag, _, map, _) in &LATER[..6] {
+            let (id, flag, map) = (*id, *flag, *map);
             let person = crate::own_scenes::file().people.iter().find(|p| p.id == id).unwrap();
             let conditions = crate::own_scenes::conditions(person).unwrap();
             let tanoby = map.starts_with("tanoby");
@@ -484,6 +488,42 @@ mod tests {
             assert!(!present(Rules::firered(), true, true, false), "{id}: FireRed original has only FireRed's own");
             assert!(!present(Rules::modern(), true, true, true), "{id}: gone for good");
         }
+    }
+
+    /// The last three of the design's section 5: RAYQUAZA on the Trainer Tower's roof once GROUDON and KYOGRE are both met (their own flags), MEW
+    /// in the Pokemon Mansion's last diary room once MEWTWO is caught or beaten (FLAG_FOUGHT_MEWTWO), CELEBI in the Berry Forest's deepest clearing
+    /// with the National POKeDEX; each Modern and Custom only.
+    #[test]
+    fn rayquaza_mew_and_celebi_are_there_when_section_5_says() {
+        let core = CoreData::source();
+        let state_with = |rules: Rules, flags: &[u16], national: bool| {
+            let mut state = State::new(&core, 7, 8);
+            state.rules = Some(rules);
+            for f in flags {
+                state.events.flag_set(*f);
+            }
+            if national {
+                state.pokedex.national_enabled = true;
+                state.events.var_set(0x404e, 0x6258).unwrap();
+                state.events.flag_set(0x840);
+            }
+            state
+        };
+        let holds = |id: &str, state: &State| {
+            let person = crate::own_scenes::file().people.iter().find(|p| p.id == id).unwrap();
+            crate::own_scenes::conditions(person).unwrap().iter().all(|c| c.holds(state))
+        };
+        let (groudon, kyogre, rayquaza, mew, celebi) = (0x0CA, 0x0CB, 0x0CD, 0x0CE, 0x0CF);
+        assert!(holds("LEGEND_RAYQUAZA", &state_with(Rules::modern(), &[groudon, kyogre], false)));
+        assert!(!holds("LEGEND_RAYQUAZA", &state_with(Rules::modern(), &[groudon], false)) && !holds("LEGEND_RAYQUAZA", &state_with(Rules::modern(), &[kyogre], false)));
+        assert!(!holds("LEGEND_RAYQUAZA", &state_with(Rules::firered(), &[groudon, kyogre], false)));
+        assert!(!holds("LEGEND_RAYQUAZA", &state_with(Rules::modern(), &[groudon, kyogre, rayquaza], false)), "gone for good");
+        assert!(holds("LEGEND_MEW", &state_with(Rules::modern(), &[0x2BC], false)));
+        assert!(!holds("LEGEND_MEW", &state_with(Rules::modern(), &[], false)) && !holds("LEGEND_MEW", &state_with(Rules::firered(), &[0x2BC], false)));
+        assert!(!holds("LEGEND_MEW", &state_with(Rules::modern(), &[0x2BC, mew], false)), "gone for good");
+        assert!(holds("LEGEND_CELEBI", &state_with(Rules::modern(), &[], true)));
+        assert!(!holds("LEGEND_CELEBI", &state_with(Rules::modern(), &[], false)) && !holds("LEGEND_CELEBI", &state_with(Rules::firered(), &[], true)));
+        assert!(!holds("LEGEND_CELEBI", &state_with(Rules::modern(), &[celebi], true)), "gone for good");
     }
 
 }

@@ -65,7 +65,14 @@
     {"name": "LOCALID_LEGEND_REGISTEEL", "number": "232", "access": "constant"},
     {"name": "LOCALID_LEGEND_GROUDON", "number": "233", "access": "constant"},
     {"name": "LOCALID_LEGEND_KYOGRE", "number": "234", "access": "constant"},
-    {"name": "LOCALID_LEGEND_JIRACHI", "number": "235", "access": "constant"}
+    {"name": "LOCALID_LEGEND_JIRACHI", "number": "235", "access": "constant"},
+    {"name": "FLAG_FOUGHT_MEWTWO", "number": "0x2BC", "access": "read"},
+    {"name": "SPECIES_MEW", "number": "151", "access": "constant"},
+    {"name": "SPECIES_CELEBI", "number": "251", "access": "constant"},
+    {"name": "SPECIES_RAYQUAZA", "number": "406", "access": "constant"},
+    {"name": "LOCALID_LEGEND_RAYQUAZA", "number": "236", "access": "constant"},
+    {"name": "LOCALID_LEGEND_MEW", "number": "237", "access": "constant"},
+    {"name": "LOCALID_LEGEND_CELEBI", "number": "238", "access": "constant"}
   ],
   "people": [
     {
@@ -495,7 +502,7 @@
       "when": [{ "rule": "extra_legends", "set": true }, { "flag": "FLAG_SYS_CAN_LINK_WITH_RS", "set": true }, { "flag": "FLAG_GAME_LEGEND_GROUDON", "set": false }],
       "script": "OwnScene_Legend_GROUDON",
       "built": true,
-      "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only, Hoenn linked): GROUDON stands in the bottom of the Ruby Path, where the RUBY lay, a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 70, the level of Emerald's own (70). Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_GROUDON); run from, it is there the next time. It stands where it blocks nothing, a cell facing the way the player comes in."
+      "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only, Hoenn linked): GROUDON stands in the bottom of the Ruby Path, where the RUBY lay, a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 45, the level the owner's design gives (POKEDEX-every-kind-in-one-game.md section 5). Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_GROUDON); run from, it is there the next time. It stands where it blocks nothing, a cell facing the way the player comes in."
     },
     {
       "id": "LEGEND_KYOGRE",
@@ -507,7 +514,7 @@
       "when": [{ "rule": "extra_legends", "set": true }, { "flag": "FLAG_SYS_CAN_LINK_WITH_RS", "set": true }, { "flag": "FLAG_GAME_LEGEND_KYOGRE", "set": false }],
       "script": "OwnScene_Legend_KYOGRE",
       "built": true,
-      "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only, Hoenn linked): KYOGRE stands in the SAPPHIRE room at the bottom of the Dotted Hole, a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 70, the level of Emerald's own (70). Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_KYOGRE); run from, it is there the next time. It stands where it blocks nothing, a cell facing the way the player comes in."
+      "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only, Hoenn linked): KYOGRE stands in the SAPPHIRE room at the bottom of the Dotted Hole, a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 45, the level the owner's design gives (POKEDEX-every-kind-in-one-game.md section 5). Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_KYOGRE); run from, it is there the next time. It stands where it blocks nothing, a cell facing the way the player comes in."
     },
     {
       "id": "LEGEND_JIRACHI",
@@ -520,6 +527,42 @@
       "script": "OwnScene_Legend_JIRACHI",
       "built": true,
       "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only, Hoenn linked): JIRACHI stands in the deepest room of Mt. Moon, the chamber of the fossils, a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 5, the level of the Colosseum bonus disc's event JIRACHI (5). Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_JIRACHI); run from, it is there the next time. It stands where it blocks nothing, a cell facing the way the player comes in."
+    },
+    {
+      "id": "LEGEND_RAYQUAZA",
+      "map": "trainer_tower_roof",
+      "at": [14, 6],
+      "facing": "south",
+      "kind": "OBJ_EVENT_GFX_RAYQUAZA",
+      "local_id": 236,
+      "when": [{ "rule": "extra_legends", "set": true }, { "flag": "FLAG_GAME_LEGEND_GROUDON", "set": true }, { "flag": "FLAG_GAME_LEGEND_KYOGRE", "set": true }, { "flag": "FLAG_GAME_LEGEND_RAYQUAZA", "set": false }],
+      "script": "OwnScene_Legend_RAYQUAZA",
+      "built": true,
+      "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only, Hoenn linked and GROUDON and KYOGRE both met (caught or beaten: their own flags)): RAYQUAZA stands in the roof of the Trainer Tower, a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 70, the level of the design (Emerald's own: 70). Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_RAYQUAZA); run from, it is there the next time."
+    },
+    {
+      "id": "LEGEND_MEW",
+      "map": "pokemon_mansion_b1f",
+      "at": [24, 25],
+      "facing": "south",
+      "kind": "OBJ_EVENT_GFX_MEW",
+      "local_id": 237,
+      "when": [{ "rule": "extra_legends", "set": true }, { "flag": "FLAG_FOUGHT_MEWTWO", "set": true }, { "flag": "FLAG_GAME_LEGEND_MEW", "set": false }],
+      "script": "OwnScene_Legend_MEW",
+      "built": true,
+      "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only, after MEWTWO is caught or beaten (FLAG_FOUGHT_MEWTWO)): MEW stands in Pokemon Mansion B1F, the room of the last diary (September 1st), a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 30, the design's. Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_MEW); run from, it is there the next time."
+    },
+    {
+      "id": "LEGEND_CELEBI",
+      "map": "berry_forest",
+      "at": [7, 6],
+      "facing": "south",
+      "kind": "OBJ_EVENT_GFX_CELEBI",
+      "local_id": 238,
+      "when": [{ "rule": "extra_legends", "set": true }, { "rule": "national_dex", "set": true }, { "flag": "FLAG_GAME_LEGEND_CELEBI", "set": false }],
+      "script": "OwnScene_Legend_CELEBI",
+      "built": true,
+      "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only, from the National POKeDEX): CELEBI stands in the Berry Forest's deepest clearing, the far west pocket, a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 30, the design's. Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_CELEBI); run from, it is there the next time."
     }
   ],
   "scripts": [
@@ -910,18 +953,30 @@
     {"label": "OwnScene_Legend_REGISTEEL_Beaten", "commands": ["setflag FLAG_GAME_LEGEND_REGISTEEL", "goto OwnScene_Legend_REGISTEEL_Left"]},
     {"label": "OwnScene_Legend_REGISTEEL_Left", "commands": ["setvar VAR_0x8004, SPECIES_REGISTEEL", "goto EventScript_MonFlewAway"]},
     {"label": "OwnScene_Legend_REGISTEEL_Caught", "commands": ["setflag FLAG_GAME_LEGEND_REGISTEEL", "removeobject LOCALID_LEGEND_REGISTEEL", "release", "end"]},
-    {"label": "OwnScene_Legend_GROUDON", "commands": ["lock", "faceplayer", "playmoncry SPECIES_GROUDON, CRY_MODE_ENCOUNTER", "waitmoncry", "delay 20", "seteventmon SPECIES_GROUDON, 70", "special StartLegendaryBattle", "waitstate", "specialvar VAR_RESULT, GetBattleOutcome", "goto_if_eq VAR_RESULT, B_OUTCOME_WON, OwnScene_Legend_GROUDON_Beaten", "goto_if_eq VAR_RESULT, B_OUTCOME_CAUGHT, OwnScene_Legend_GROUDON_Caught", "goto_if_eq VAR_RESULT, B_OUTCOME_RAN, OwnScene_Legend_GROUDON_Left", "goto_if_eq VAR_RESULT, B_OUTCOME_PLAYER_TELEPORTED, OwnScene_Legend_GROUDON_Left", "release", "end"]},
+    {"label": "OwnScene_Legend_GROUDON", "commands": ["lock", "faceplayer", "playmoncry SPECIES_GROUDON, CRY_MODE_ENCOUNTER", "waitmoncry", "delay 20", "seteventmon SPECIES_GROUDON, 45", "special StartLegendaryBattle", "waitstate", "specialvar VAR_RESULT, GetBattleOutcome", "goto_if_eq VAR_RESULT, B_OUTCOME_WON, OwnScene_Legend_GROUDON_Beaten", "goto_if_eq VAR_RESULT, B_OUTCOME_CAUGHT, OwnScene_Legend_GROUDON_Caught", "goto_if_eq VAR_RESULT, B_OUTCOME_RAN, OwnScene_Legend_GROUDON_Left", "goto_if_eq VAR_RESULT, B_OUTCOME_PLAYER_TELEPORTED, OwnScene_Legend_GROUDON_Left", "release", "end"]},
     {"label": "OwnScene_Legend_GROUDON_Beaten", "commands": ["setflag FLAG_GAME_LEGEND_GROUDON", "goto OwnScene_Legend_GROUDON_Left"]},
     {"label": "OwnScene_Legend_GROUDON_Left", "commands": ["setvar VAR_0x8004, SPECIES_GROUDON", "goto EventScript_MonFlewAway"]},
     {"label": "OwnScene_Legend_GROUDON_Caught", "commands": ["setflag FLAG_GAME_LEGEND_GROUDON", "removeobject LOCALID_LEGEND_GROUDON", "release", "end"]},
-    {"label": "OwnScene_Legend_KYOGRE", "commands": ["lock", "faceplayer", "playmoncry SPECIES_KYOGRE, CRY_MODE_ENCOUNTER", "waitmoncry", "delay 20", "seteventmon SPECIES_KYOGRE, 70", "special StartLegendaryBattle", "waitstate", "specialvar VAR_RESULT, GetBattleOutcome", "goto_if_eq VAR_RESULT, B_OUTCOME_WON, OwnScene_Legend_KYOGRE_Beaten", "goto_if_eq VAR_RESULT, B_OUTCOME_CAUGHT, OwnScene_Legend_KYOGRE_Caught", "goto_if_eq VAR_RESULT, B_OUTCOME_RAN, OwnScene_Legend_KYOGRE_Left", "goto_if_eq VAR_RESULT, B_OUTCOME_PLAYER_TELEPORTED, OwnScene_Legend_KYOGRE_Left", "release", "end"]},
+    {"label": "OwnScene_Legend_KYOGRE", "commands": ["lock", "faceplayer", "playmoncry SPECIES_KYOGRE, CRY_MODE_ENCOUNTER", "waitmoncry", "delay 20", "seteventmon SPECIES_KYOGRE, 45", "special StartLegendaryBattle", "waitstate", "specialvar VAR_RESULT, GetBattleOutcome", "goto_if_eq VAR_RESULT, B_OUTCOME_WON, OwnScene_Legend_KYOGRE_Beaten", "goto_if_eq VAR_RESULT, B_OUTCOME_CAUGHT, OwnScene_Legend_KYOGRE_Caught", "goto_if_eq VAR_RESULT, B_OUTCOME_RAN, OwnScene_Legend_KYOGRE_Left", "goto_if_eq VAR_RESULT, B_OUTCOME_PLAYER_TELEPORTED, OwnScene_Legend_KYOGRE_Left", "release", "end"]},
     {"label": "OwnScene_Legend_KYOGRE_Beaten", "commands": ["setflag FLAG_GAME_LEGEND_KYOGRE", "goto OwnScene_Legend_KYOGRE_Left"]},
     {"label": "OwnScene_Legend_KYOGRE_Left", "commands": ["setvar VAR_0x8004, SPECIES_KYOGRE", "goto EventScript_MonFlewAway"]},
     {"label": "OwnScene_Legend_KYOGRE_Caught", "commands": ["setflag FLAG_GAME_LEGEND_KYOGRE", "removeobject LOCALID_LEGEND_KYOGRE", "release", "end"]},
     {"label": "OwnScene_Legend_JIRACHI", "commands": ["lock", "faceplayer", "playmoncry SPECIES_JIRACHI, CRY_MODE_ENCOUNTER", "waitmoncry", "delay 20", "seteventmon SPECIES_JIRACHI, 5", "special StartLegendaryBattle", "waitstate", "specialvar VAR_RESULT, GetBattleOutcome", "goto_if_eq VAR_RESULT, B_OUTCOME_WON, OwnScene_Legend_JIRACHI_Beaten", "goto_if_eq VAR_RESULT, B_OUTCOME_CAUGHT, OwnScene_Legend_JIRACHI_Caught", "goto_if_eq VAR_RESULT, B_OUTCOME_RAN, OwnScene_Legend_JIRACHI_Left", "goto_if_eq VAR_RESULT, B_OUTCOME_PLAYER_TELEPORTED, OwnScene_Legend_JIRACHI_Left", "release", "end"]},
     {"label": "OwnScene_Legend_JIRACHI_Beaten", "commands": ["setflag FLAG_GAME_LEGEND_JIRACHI", "goto OwnScene_Legend_JIRACHI_Left"]},
     {"label": "OwnScene_Legend_JIRACHI_Left", "commands": ["setvar VAR_0x8004, SPECIES_JIRACHI", "goto EventScript_MonFlewAway"]},
-    {"label": "OwnScene_Legend_JIRACHI_Caught", "commands": ["setflag FLAG_GAME_LEGEND_JIRACHI", "removeobject LOCALID_LEGEND_JIRACHI", "release", "end"]}
+    {"label": "OwnScene_Legend_JIRACHI_Caught", "commands": ["setflag FLAG_GAME_LEGEND_JIRACHI", "removeobject LOCALID_LEGEND_JIRACHI", "release", "end"]},
+    {"label": "OwnScene_Legend_RAYQUAZA", "commands": ["lock", "faceplayer", "playmoncry SPECIES_RAYQUAZA, CRY_MODE_ENCOUNTER", "waitmoncry", "delay 20", "seteventmon SPECIES_RAYQUAZA, 70", "special StartLegendaryBattle", "waitstate", "specialvar VAR_RESULT, GetBattleOutcome", "goto_if_eq VAR_RESULT, B_OUTCOME_WON, OwnScene_Legend_RAYQUAZA_Beaten", "goto_if_eq VAR_RESULT, B_OUTCOME_CAUGHT, OwnScene_Legend_RAYQUAZA_Caught", "goto_if_eq VAR_RESULT, B_OUTCOME_RAN, OwnScene_Legend_RAYQUAZA_Left", "goto_if_eq VAR_RESULT, B_OUTCOME_PLAYER_TELEPORTED, OwnScene_Legend_RAYQUAZA_Left", "release", "end"]},
+    {"label": "OwnScene_Legend_RAYQUAZA_Beaten", "commands": ["setflag FLAG_GAME_LEGEND_RAYQUAZA", "goto OwnScene_Legend_RAYQUAZA_Left"]},
+    {"label": "OwnScene_Legend_RAYQUAZA_Left", "commands": ["setvar VAR_0x8004, SPECIES_RAYQUAZA", "goto EventScript_MonFlewAway"]},
+    {"label": "OwnScene_Legend_RAYQUAZA_Caught", "commands": ["setflag FLAG_GAME_LEGEND_RAYQUAZA", "removeobject LOCALID_LEGEND_RAYQUAZA", "release", "end"]},
+    {"label": "OwnScene_Legend_MEW", "commands": ["lock", "faceplayer", "playmoncry SPECIES_MEW, CRY_MODE_ENCOUNTER", "waitmoncry", "delay 20", "seteventmon SPECIES_MEW, 30", "special StartLegendaryBattle", "waitstate", "specialvar VAR_RESULT, GetBattleOutcome", "goto_if_eq VAR_RESULT, B_OUTCOME_WON, OwnScene_Legend_MEW_Beaten", "goto_if_eq VAR_RESULT, B_OUTCOME_CAUGHT, OwnScene_Legend_MEW_Caught", "goto_if_eq VAR_RESULT, B_OUTCOME_RAN, OwnScene_Legend_MEW_Left", "goto_if_eq VAR_RESULT, B_OUTCOME_PLAYER_TELEPORTED, OwnScene_Legend_MEW_Left", "release", "end"]},
+    {"label": "OwnScene_Legend_MEW_Beaten", "commands": ["setflag FLAG_GAME_LEGEND_MEW", "goto OwnScene_Legend_MEW_Left"]},
+    {"label": "OwnScene_Legend_MEW_Left", "commands": ["setvar VAR_0x8004, SPECIES_MEW", "goto EventScript_MonFlewAway"]},
+    {"label": "OwnScene_Legend_MEW_Caught", "commands": ["setflag FLAG_GAME_LEGEND_MEW", "removeobject LOCALID_LEGEND_MEW", "release", "end"]},
+    {"label": "OwnScene_Legend_CELEBI", "commands": ["lock", "faceplayer", "playmoncry SPECIES_CELEBI, CRY_MODE_ENCOUNTER", "waitmoncry", "delay 20", "seteventmon SPECIES_CELEBI, 30", "special StartLegendaryBattle", "waitstate", "specialvar VAR_RESULT, GetBattleOutcome", "goto_if_eq VAR_RESULT, B_OUTCOME_WON, OwnScene_Legend_CELEBI_Beaten", "goto_if_eq VAR_RESULT, B_OUTCOME_CAUGHT, OwnScene_Legend_CELEBI_Caught", "goto_if_eq VAR_RESULT, B_OUTCOME_RAN, OwnScene_Legend_CELEBI_Left", "goto_if_eq VAR_RESULT, B_OUTCOME_PLAYER_TELEPORTED, OwnScene_Legend_CELEBI_Left", "release", "end"]},
+    {"label": "OwnScene_Legend_CELEBI_Beaten", "commands": ["setflag FLAG_GAME_LEGEND_CELEBI", "goto OwnScene_Legend_CELEBI_Left"]},
+    {"label": "OwnScene_Legend_CELEBI_Left", "commands": ["setvar VAR_0x8004, SPECIES_CELEBI", "goto EventScript_MonFlewAway"]},
+    {"label": "OwnScene_Legend_CELEBI_Caught", "commands": ["setflag FLAG_GAME_LEGEND_CELEBI", "removeobject LOCALID_LEGEND_CELEBI", "release", "end"]}
   ],
   "texts": [
     {"label": "OwnScene_Text_CeruleanGirlOffer", "line": "You beat MISTY? Wow!\\pI have a BULBASAUR I can't keep.\\nWill you take it?"},

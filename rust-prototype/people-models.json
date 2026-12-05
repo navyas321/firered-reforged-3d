@@ -209,6 +209,9 @@
     "GROUDON": {"kind": "pokemon", "pokemon": "SPECIES_GROUDON"},
     "KYOGRE": {"kind": "pokemon", "pokemon": "SPECIES_KYOGRE"},
     "JIRACHI": {"kind": "pokemon", "pokemon": "SPECIES_JIRACHI"},
+    "RAYQUAZA": {"kind": "pokemon", "pokemon": "SPECIES_RAYQUAZA"},
+    "MEW": {"kind": "pokemon", "pokemon": "SPECIES_MEW"},
+    "CELEBI": {"kind": "pokemon", "pokemon": "SPECIES_CELEBI"},
     "DEOXYS_N": {"kind": "pokemon", "pokemon": "SPECIES_DEOXYS"},
     "METEORITE": {"kind": "thing", "with": "area", "why": "The triangle of stones DEOXYS waits in on Birth Island is an upright three-sided stone in the colours SetDeoxysTrianglePalette loads, drawn with its slide and its burst by legend_look.rs, not a thing the people's update draws (0.24.0)."}
   }
