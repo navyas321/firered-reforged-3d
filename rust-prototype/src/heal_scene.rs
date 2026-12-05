@@ -344,15 +344,46 @@ mod tests {
         assert!(nurses > 0, "no nurse in the game");
     }
 
-    /// A Center still drawn as FireRed's blocks (its counter runs over the machine's cells on the plan) has the machine
+    /// A Center still drawn as FireRed's blocks (not built from Let's Go's things: its plan has no machine piece) has the machine
     /// where FireRed's metatiles put it: the two blocks of the row behind the counter, beside the nurse.
     #[test]
     fn a_center_drawn_as_firered_s_blocks_has_the_machine_on_its_blocks() {
         let w = world();
-        let m = w.maps.iter().find(|m| m.source == "PewterCity_PokemonCenter_1F").unwrap();
-        assert!(rooms::plan(m).pieces.iter().all(|p| p.kind != "healing machine"), "the plan has a machine here");
+        let m = w.maps.iter().find(|m| m.source == "LavenderTown_PokemonCenter_1F").unwrap();
+        assert!(!rooms::built(m), "a built room here");
         let found = machine(m, Cell(7, 2)).unwrap();
-        assert_eq!((found.rect.lo, found.rect.hi, found.front), ([4.5, 1.5], [6.5, 2.5], Side::South));
+        // The plan's piece over those blocks (a room not built still has its plan), inset a hair from the cells' edges.
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.06 && (a[1] - b[1]).abs() < 0.06;
+        assert!(near(found.rect.lo, [4.5, 1.5]) && near(found.rect.hi, [6.5, 2.5]) && found.front == Side::South, "{:?}", found);
+    }
+
+    /// 0.17.2 (C7, the owner's find: three balls floating over the counter and no machine drawn in Pewter's Center): in every room with a
+    /// healing nurse the balls stand on a machine that is drawn. A room built from Let's Go's things has the plan's "healing machine" piece
+    /// (and so its model); a room still drawn as FireRed's blocks has FireRed's own machine blocks. Named, never skipped silently: the Trainer
+    /// Tower's lobby, drawn from FireRed's blocks that have no machine at all (the balls rest at FireRed's fixed place beside the nurse).
+    #[test]
+    fn every_room_with_a_nurse_draws_a_healing_machine_under_the_balls() {
+        const KNOWN: [(&str, &str); 1] = [("TrainerTower_Lobby", "no machine blocks, no machine piece: FireRed's effect is drawn beside the nurse")];
+        let w = world();
+        let (mut built_rooms, mut block_rooms, mut named) = (0, 0, 0);
+        for m in &w.maps {
+            for n in m.npcs.iter().filter(|n| n.graphics == "OBJ_EVENT_GFX_NURSE" && m.service(n) == Some(Service::Heal)) {
+                if let Some((_, why)) = KNOWN.iter().find(|(room, _)| *room == m.source) {
+                    println!("known, no machine drawn: {}: {why}", m.source);
+                    named += 1;
+                    continue;
+                }
+                if rooms::built(m) {
+                    built_rooms += 1;
+                    assert!(rooms::plan(m).pieces.iter().any(|p| p.kind == KIND), "{}: a built Center with a nurse and no healing machine piece", m.source);
+                } else {
+                    block_rooms += 1;
+                    assert!(!blocks(m).is_empty(), "{}: a room with a nurse and no machine drawn (no piece, no FireRed blocks)", m.source);
+                }
+            }
+        }
+        println!("nurse rooms: {built_rooms} built with a machine piece, {block_rooms} drawn as FireRed's blocks with a machine, {named} named");
+        assert!(built_rooms >= 6, "{built_rooms} built nurse rooms");
     }
 
     #[test]
@@ -366,7 +397,7 @@ mod tests {
         assert_eq!(facing_toward([nurse.at.0 as f32, nurse.at.1 as f32], c), Cell(-1, 0), "machine at {c:?}, nurse {:?}", nurse.at);
     }
 
-    /// Every Center whose plan has no machine piece (the nurse's counter stands on the machine's cells) puts its balls over the
+    /// Every Center (if any is left) whose plan has no machine piece (the nurse's counter stands on the machine's cells) puts its balls over the
     /// counter: the piece under the machine is found, and the six places lie inside it, so the balls rest on its top.
     #[test]
     fn a_center_with_a_counter_over_its_machine_rests_the_balls_on_the_counter() {
@@ -382,6 +413,8 @@ mod tests {
                 }
             }
         }
-        assert!(found_any > 0, "no Center with a counter over its machine");
+        // 0.17.2: every built Center draws its machine now (Pewter's and Route 4's no longer have a counter over it), so none may be left; the rule
+        // stays for a room whose machine part is ever missing.
+        println!("Centers with a counter over their machine: {found_any}");
     }
 }
