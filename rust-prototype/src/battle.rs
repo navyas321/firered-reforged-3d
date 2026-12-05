@@ -522,6 +522,10 @@ pub struct Mon {
     /// battle only: the party Pokemon is never changed (`sync_to_pokemon` keeps its own stats).
     #[serde(default)]
     pub mega: Option<String>,
+    /// CASTFORM's look in this battle (`fr_forms::castform::Look`: 0 normal, 1 sunny, 2 rainy, 3 snowy; gBattleMonForms): the picture's key. Its
+    /// types are the look's. It is its own again when it leaves (`switch_out_abilities`).
+    #[serde(default)]
+    pub castform: u8,
 }
 /// The one key rule for a battler's kind (Mon::kind_key, the show's battle boxes): the kind's name as the battle
 /// holds it ("Mr. Mime", "Farfetch'd") to the key the models and pictures use ("mr_mime", "farfetchd").
@@ -624,6 +628,7 @@ impl Mon {
             badges: 0,
             flash_fire: false,
             mega: None,
+            castform: 0,
             ot_id: 0,
             ot_name: None,
         })
@@ -799,6 +804,7 @@ impl Mon {
             badges: 0,
             flash_fire: false,
             mega: None,
+            castform: 0,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
     }
@@ -3935,6 +3941,8 @@ impl Battle {
     /// its, D-222); today's rules are not patched (D-221). Call it before the leaving Pokémon is written back.
     pub fn switch_out_abilities(&mut self, side: usize) {
         let engine = crate::engine::active().is_some();
+        // A CASTFORM leaving is its own again (the party's Pokemon is loaded fresh: NORMAL, no look).
+        crate::fr_forms::castform::reset(&mut self.mons[side].types, &mut self.mons[side].castform);
         if engine && self.mons[side].ability == 30 {
             self.mons[side].status = 0;
         }

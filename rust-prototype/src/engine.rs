@@ -4285,10 +4285,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.chooser = chooser;
                 }
             }
-            // Cmd_trycastformdatachange: only CASTFORM changes with the weather; its forms are not built yet.
+            // Cmd_trycastformdatachange (battle_script_commands.c 9302-9313): the battler sBATTLER (BattleScript_WeatherFormChanges walks the
+            // battlers after a weather starts or ends) takes the look CastformDataTypeChange says, with BattleScript_CastformChange's line.
             "trycastformdatachange" => {
-                if b.mons.iter().any(|m| m.species.eq_ignore_ascii_case("castform")) {
-                    return Err(format!("{}: CASTFORM's weather forms are not built yet", r.move_id));
+                let side = r.scr_counter as usize;
+                if side < b.mons.len() {
+                    castform_change(b, data, side)?;
                 }
             }
             // Cmd_weatherdamage (battle_script_commands.c 7216): a sixteenth (at least 1) in a sandstorm (not
@@ -6895,7 +6897,8 @@ pub fn replacement_effects(b: &mut Battle, data: &BattleData, side: usize) -> Re
 pub fn fainted_actions_case6(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     intimidate(b, data)?;
     trace(b, data)?;
-    items_normal(b, data, 0, true)
+    items_normal(b, data, 0, true)?;
+    castform_all(b, data, false)
 }
 
 fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) -> Result<(), String> {
@@ -6959,9 +6962,43 @@ fn items_switch_in(b: &mut Battle, data: &BattleData, side: usize) -> Result<(),
 /// The other switch-in abilities that act at once (the Mega Evolutions' G2): DROUGHT (battle_util.c 1766-1773: the sun, permanent,
 /// with BattleScript_DroughtActivates; unless it is permanent already; MODERN's row, data/abilities.ts 1088-1096: five turns,
 /// none when the sun is up already) and MOLD BREAKER's line (MODERN only, data/abilities.ts onStart).
+/// CastformDataTypeChange for one battler and, when it changes, BattleScript_CastformChange (the animation is the picture's: the look's key,
+/// `Mon::form_key`; then "{CASTFORM} transformed!"). True when it changed. FireRed's code, whatever the abilities rule (the MODERN FORECAST
+/// is not built: ability table, Forms::Waiting).
+fn castform_change(b: &mut Battle, data: &BattleData, side: usize) -> Result<bool, String> {
+    let m = &b.mons[side];
+    let Some(look) = crate::fr_forms::castform::change(&m.species, m.ability, m.hp, m.types, b.weather, weather_has_effect(b)) else { return Ok(false) };
+    let m = &mut b.mons[side];
+    crate::fr_forms::castform::apply(&mut m.types, &mut m.castform, look);
+    let r = script_run(data, "BattleScript_CastformChange", side, 0)?;
+    say(b, data, "STRINGID_PKMNTRANSFORMED", &r)?;
+    Ok(true)
+}
+
+/// The form's trigger points that walk the battlers: ABILITYEFFECT_FORECAST (HandleFaintedMonActions case 6) and a CLOUD NINE or AIR LOCK
+/// coming in (AbilityBattleEffects, ABILITYEFFECT_ON_SWITCHIN 1797-1810, which stops at the first that changes) change every CASTFORM that
+/// must; `stop_at_first` is the second's.
+fn castform_all(b: &mut Battle, data: &BattleData, stop_at_first: bool) -> Result<(), String> {
+    for side in 0..b.mons.len() {
+        if castform_change(b, data, side)? && stop_at_first {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn announce_abilities(b: &mut Battle, data: &BattleData, side: usize) -> Result<(), String> {
     if b.mons[side].hp == 0 {
         return Ok(());
+    }
+    // ABILITYEFFECT_ON_SWITCHIN, FORECAST (battle_util.c 1782-1790): a CASTFORM coming in takes the weather's look; CLOUD NINE and AIR LOCK
+    // coming in change any that must (1797-1810).
+    match b.mons[side].ability {
+        59 => {
+            castform_change(b, data, side)?;
+        }
+        13 | 77 => castform_all(b, data, true)?,
+        _ => {}
     }
     match b.mons[side].ability {
         70 => {
