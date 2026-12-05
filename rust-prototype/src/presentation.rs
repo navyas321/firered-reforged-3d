@@ -1174,6 +1174,8 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
     const CAVE_FLOOR_TINT: [f32; 3] = [0.65, 0.65, 1.5];
     let m = world.map(id);
     let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
+    // D-505: the cave model's own floor colour when the import measured it, else the fixed tint.
+    let cave_tint = scenery.heights.get(id).and_then(|g| g.floor_tint).unwrap_or(CAVE_FLOOR_TINT);
     let (w, h) = (m.width() as f32, m.height() as f32);
     // (direction of this map's edge, tint, fade over ROWS or not)
     let mut edges: Vec<(String, [f32; 3], bool)> = Vec::new();
@@ -1194,7 +1196,7 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
         let depth = |dir: &str| match dir { "up" => z + 0.5, "down" => h - 0.5 - z, "left" => x + 0.5, _ => w - 0.5 - x };
         let nearest = edges.iter().min_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
         match nearest {
-            None => if cave { CAVE_FLOOR_TINT } else { [1., 1., 1.] },
+            None => if cave { cave_tint } else { [1., 1., 1.] },
             Some((_, t, false)) => *t,
             Some((dir, t, true)) => {
                 let k = (1. - depth(dir) / ROWS).clamp(0., 1.);

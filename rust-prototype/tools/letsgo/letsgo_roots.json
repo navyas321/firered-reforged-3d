@@ -516,10 +516,10 @@
    "area": "area04",
    "model": "road024_00",
    "root": [
-    -95.75,
-    47.25
+    -94.25,
+    48.5
    ],
-   "how": "chain from cerulean, same model carried",
+   "how": "chain from cerulean, settled",
    "band": [
     0,
     24,
@@ -527,7 +527,7 @@
     30
    ],
    "cave": false,
-   "score": 0.341,
+   "score": 0.572,
    "registration": [
     -94.25,
     48.5
@@ -600,8 +600,8 @@
    ],
    "sharpness": 0.288,
    "chain_start": [
-    -119.75,
-    47.25
+    -118.25,
+    48.5
    ]
   },
   {
@@ -723,6 +723,117 @@
     0.491,
     0.691,
     0.412
+   ]
+  },
+  {
+   "map": "route12",
+   "area": "area08",
+   "model": "road012_00",
+   "root": [
+    -71.75,
+    -25.5
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    24,
+    0,
+    50
+   ],
+   "cave": false,
+   "score": 0.331,
+   "registration": [
+    -71.75,
+    -25.5
+   ],
+   "sharpness": 0.03,
+   "strip_scores": [
+    0.71,
+    0.882,
+    0.888,
+    1.0,
+    0.2,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "map": "route12",
+   "area": "area08",
+   "model": "road012_2_00",
+   "root": [
+    -71.75,
+    -25.5
+   ],
+   "how": "registration, shared with road012_00",
+   "band": [
+    0,
+    24,
+    40,
+    90
+   ],
+   "cave": false,
+   "score": 0.207,
+   "registration": [
+    -72.0,
+    -24.75
+   ],
+   "sharpness": 0.014,
+   "strip_scores": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.771,
+    0.725,
+    0.516,
+    0.338,
+    0.42,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "map": "route12",
+   "area": "area08",
+   "model": "road012_3_00",
+   "root": [
+    -71.75,
+    -25.5
+   ],
+   "how": "registration, shared with road012_00",
+   "band": [
+    0,
+    24,
+    80,
+    120
+   ],
+   "cave": false,
+   "score": 0.204,
+   "registration": [
+    -70.75,
+    -33.25
+   ],
+   "sharpness": 0.012,
+   "strip_scores": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.26,
+    0.835,
+    0.782,
+    0.605
    ]
   }
  ]
