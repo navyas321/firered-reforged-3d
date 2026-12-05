@@ -67,7 +67,7 @@ pub(super) struct Portraits {
     /// How many of the slots are the team's.
     team: usize,
     fallback: Vec<Portrait>,
-    /// FireRed's egg icon for a party card (BR-9), when the player's file made it (assets/battle/egg_icon.png).
+    /// FireRed's egg icon for a party card (BR-9), when the player's file made it (assets/battle/egg_card_icon.png).
     egg_icon: Option<Portrait>,
     /// Drawn pictures whose model drew nothing at all.
     blank: Vec<bool>,
@@ -130,7 +130,7 @@ impl Portraits {
         }
         let failed = std::mem::take(&mut self.failed);
         *self = Portraits { failed, ..default() };
-        self.egg_icon = models::asset_root().join("battle/egg_icon.png").is_file().then(|| Portrait::Battle(server.load("battle/egg_icon.png")));
+        self.egg_icon = models::asset_root().join("battle/egg_card_icon.png").is_file().then(|| Portrait::Battle(server.load("battle/egg_card_icon.png")));
         let mut all = keys[..keys.len().min(6)].to_vec();
         self.team = all.len();
         // RED, for the Trainer Card, drawn with the team (the same pass, one more camera).
