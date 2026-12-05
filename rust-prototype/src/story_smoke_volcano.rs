@@ -10,9 +10,11 @@
 //! OnTransition wants), BLAINE's quiz (`Act::Unlock` reads the machines until a way to him is open; a right answer or the paired trainer
 //! opens each door), the VOLCANOBADGE and TM38, and BILL's scene outside the Gym.
 //!
-//! What the smoke does NOT walk, and why (the unit tests and the proof pictures carry them): the boulders of the Seafoam Islands are not
-//! pushed (a solver act is its own piece: the walk goes by the stairs and the water), the second fossil and the second fighter come after
-//! the League (own_scenes.rs tests), and the first Sevii visit is not in the game (BILL's YES ends at "not sailing yet").
+//! The Seafoam Islands' boulders are pushed as FireRed's solution has it (`Act::Push`, story_smoke_boulders.rs: the two boulders of each
+//! floor into its two holes), so the current of B4F is plugged and ARTICUNO is reached on the water the player walks.
+//!
+//! What the smoke does NOT walk, and why (the unit tests and the proof pictures carry them): the second fossil and the second fighter come
+//! after the League (own_scenes.rs tests), and the first Sevii visit is not in the game (BILL's YES ends at "not sailing yet").
 use super::story_smoke::{Act, Beat, Goal, Seen, has_item, healthy};
 
 /// BLAINE's highest Pokemon is 47 (CHARIZARD Y in place of ARCANINE, D-289); ARTICUNO is 50: the lead trains to 50 once, before the sea.
@@ -27,6 +29,11 @@ fn owns(w: &Seen, kind: &str) -> bool {
     let data = &w.session.data;
     w.session.state.party.iter().any(|m| data.species_id_name(m.species) == kind)
         || w.session.state.storage.boxes.iter().flatten().flatten().any(|m| data.species_id_name(m.species) == kind)
+}
+
+/// The room the player stands in still has a boulder to push (one not yet through a hole).
+fn boulders_left(w: &Seen, map: &str) -> bool {
+    w.s.game.map == map && w.s.world.map(map).npcs.iter().any(|n| n.pushable() && !n.invisible)
 }
 
 /// A line the game (or a battle) said, lower case, a line break a space.
@@ -50,7 +57,7 @@ macro_rules! sail {
 
 pub(super) const BEATS: &[Beat] = &[
     // ---- The half starts with SURF (HM03 from the Safari Zone's secret house) and the SOULBADGE; the lead trains to ARTICUNO's level.
-    Beat { name: "SURF's HM is in the BAG", reached: |w| has_item(w.session, "ITEM_HM03"), acts: &[] },
+    Beat { name: "SURF's and STRENGTH's HMs are in the BAG", reached: |w| has_item(w.session, "ITEM_HM03") && has_item(w.session, "ITEM_HM04"), acts: &[] },
     Beat {
         name: "Fuchsia City, the lead trained for the sea",
         reached: |w| w.s.game.map == "fuchsia",
@@ -61,7 +68,16 @@ pub(super) const BEATS: &[Beat] = &[
     sail!("Route 19 by sea", "route19"),
     sail!("Route 20 by sea", "route20"),
     sail!("The Seafoam Islands' 1F", "seafoam_islands_1f"),
-    sail!("Down to the Seafoam Islands' B4F", "seafoam_islands_b4f"),
+    // FireRed's solution: on each floor the two boulders are pushed into the two holes; what falls from a floor shows a boulder on the one
+    // below, and the last two, from B3F, plug B4F's current (SeafoamIslands_B4F_EventScript_CheckStoppedCurrent). Act::Push finds the pushes.
+    Beat { name: "The 1F's boulders pushed into its holes", reached: |w| !boulders_left(w, "seafoam_islands_1f") && w.s.game.map == "seafoam_islands_1f", acts: &[Act::Push("seafoam_islands_1f")] },
+    Beat { name: "Down to the Seafoam Islands' B1F", reached: |w| w.s.game.map == "seafoam_islands_b1f", acts: &[Act::Go("seafoam_islands_b1f", None)] },
+    Beat { name: "The B1F's boulders pushed into its holes", reached: |w| !boulders_left(w, "seafoam_islands_b1f") && w.s.game.map == "seafoam_islands_b1f", acts: &[Act::Push("seafoam_islands_b1f")] },
+    Beat { name: "Down to the Seafoam Islands' B2F", reached: |w| w.s.game.map == "seafoam_islands_b2f", acts: &[Act::Go("seafoam_islands_b2f", None)] },
+    Beat { name: "The B2F's boulders pushed into its holes", reached: |w| !boulders_left(w, "seafoam_islands_b2f") && w.s.game.map == "seafoam_islands_b2f", acts: &[Act::Push("seafoam_islands_b2f")] },
+    Beat { name: "Down to the Seafoam Islands' B3F", reached: |w| w.s.game.map == "seafoam_islands_b3f", acts: &[Act::Go("seafoam_islands_b3f", None)] },
+    Beat { name: "The B3F's boulders pushed into its holes", reached: |w| !boulders_left(w, "seafoam_islands_b3f") && w.s.game.map == "seafoam_islands_b3f", acts: &[Act::Push("seafoam_islands_b3f")] },
+    sail!("Down to the Seafoam Islands' B4F, its current plugged", "seafoam_islands_b4f"),
     // ARTICUNO (level 50, a fixed battle): its battle leaves no line and no trainer; its own flag (FLAG_FOUGHT_ARTICUNO, 0x2BE) is the witness.
     Beat {
         name: "ARTICUNO fought on B4F",

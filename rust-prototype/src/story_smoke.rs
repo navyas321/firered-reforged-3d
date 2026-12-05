@@ -85,6 +85,9 @@ pub(super) enum Act {
     /// last) is read, as a player presses the switch or the machine that turns the doors; then the way is asked for again. Done when
     /// the map is reached (`who` None), or when there is a way to stand beside the person of that script on it.
     Unlock(&'static [&'static str], &'static str, &'static str, Option<&'static str>),
+    /// Push the boulders of the map into its holes (0.19.0, the Seafoam Islands): the player walks to the map, then, boulder by boulder, to
+    /// the cell behind it and into it, by the shortest way (story_smoke_boulders.rs), until no boulder is left that a hole takes.
+    Push(&'static str),
 }
 
 /// Steps a Sprint takes before it is done.
@@ -1072,6 +1075,18 @@ pub(super) fn drive(
                     if sm.act_t % 600 == 1 {
                         sm.note(format!("no way by sea from {} {:?} to {map}", at.map, at.cell));
                     }
+                }
+            }
+        }
+        Act::Push(map) => {
+            if s.game.map != map {
+                if let Some(d) = route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
+                    keys.press(arrow(d, &p));
+                }
+            } else {
+                match super::story_smoke_boulders::plan(&s.world, map, at.cell) {
+                    Some(presses) => keys.press(arrow(presses[0], &p)),
+                    None => next(sm),
                 }
             }
         }

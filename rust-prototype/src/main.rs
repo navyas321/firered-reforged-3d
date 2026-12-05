@@ -61,6 +61,7 @@ mod launcher;
 mod launcher_smoke;
 mod battle_blur;
 mod story_smoke;
+mod story_smoke_boulders;
 mod story_smoke_cascade;
 mod story_smoke_flute;
 mod story_smoke_marsh;
