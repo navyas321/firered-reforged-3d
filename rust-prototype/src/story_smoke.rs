@@ -1031,6 +1031,20 @@ pub(super) fn drive(
                         .iter()
                         .map(|d| format!("{d:?} {:?}", step(&s.world, &at, *d).map(|a| (a.map, a.cell))))
                         .collect();
+                    // What the walk can reach on this map alone: how many cells, the corners, and the lowest rows (the lift's door is at the bottom of B1F).
+                    let mut seen = std::collections::HashSet::from([at.cell]);
+                    let mut queue = std::collections::VecDeque::from([at.clone()]);
+                    while let Some(a) = queue.pop_front() {
+                        for d in [firered_native_prototype::NORTH, firered_native_prototype::SOUTH, firered_native_prototype::WEST, firered_native_prototype::EAST] {
+                            if let Some(n) = step(&s.world, &a, d).filter(|n| n.map == at.map) {
+                                if seen.insert(n.cell) {
+                                    queue.push_back(n);
+                                }
+                            }
+                        }
+                    }
+                    let (xs, ys): (Vec<i32>, Vec<i32>) = (seen.iter().map(|c| c.0).collect(), seen.iter().map(|c| c.1).collect());
+                    sm.note(format!("on this map alone {} cells are reached, x {:?}..{:?}, y {:?}..{:?}", seen.len(), xs.iter().min(), xs.iter().max(), ys.iter().min(), ys.iter().max()));
                     sm.note(format!("no way from {} {:?} (elevation {}) to {map}; the steps from here: {}", at.map, at.cell, at.elevation, dirs.join(", ")));
                 }
                 // A Cut tree grows back at every map load (its hide flag is a temporary one): when it shuts the way, a player cuts it again.
