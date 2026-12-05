@@ -127,6 +127,10 @@ pub(super) struct Field {
     /// none; a script's `waitstate` waits while it is not 0. `town_map_fly` is the party slot of a FLY.
     pub(super) town_map: u8,
     pub(super) town_map_fly: Option<usize>,
+    /// The HALL OF FAME's record screen (hall_of_fame_screen.rs): 1 asked for (`EnterHallOfFame`, or the PC's row), 2 open, 0 none; a script's
+    /// `waitstate` waits while it is not 0. `hof_pc` is set when it was asked for by the PC (the other teams can be turned to).
+    pub(super) hall_of_fame: u8,
+    pub(super) hof_pc: bool,
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
@@ -158,6 +162,9 @@ pub(super) struct Field {
     /// The frames of the ride that have gone (the shake's count), and the floor the current-floor window names while it is up.
     pub(super) elevator_elapsed: u32,
     pub(super) lift_floor: Option<&'static str>,
+    /// The Pokemon League room's lighting (DoPokemonLeagueLightingEffect, league.rs): the palette it shows, ticked a game frame at a time.
+    /// None outside the League rooms. The renderer reads `step` for the room's tint.
+    pub(super) league_light: Option<firered_native_prototype::league::Lighting>,
     /// The coins box is up (showcoinsbox until hidecoinsbox): field_hud.rs draws it with the money box.
     pub(super) coins_box: bool,
     /// The berry powder vendor's POWDER window is up (field_hud.rs draws it with what the player holds).
@@ -334,6 +341,7 @@ impl Field {
             ferry_east: false,
             elevator_elapsed: 0,
             lift_floor: None,
+            league_light: None,
             coins_box: false,
             powder_box: false,
             slots: None,
@@ -347,6 +355,8 @@ impl Field {
             dig: None,
             town_map: 0,
             town_map_fly: None,
+            hall_of_fame: 0,
+            hof_pc: false,
             flash_use: false,
             surf_use: None,
             flash_open: None,
@@ -944,6 +954,8 @@ pub(super) const PRACTICE_NO_TEAM: &str = "There is no POKéMON on your team tha
 fn rule_ground(simulation: &Simulation) -> u8 {
     simulation.world.map(&simulation.game.map).battle_ground(simulation.game.position)
 }
+/// TRAINER_ELITE_FOUR_LANCE (opponents.h 413).
+const LANCE_TRAINER: u16 = 413;
 fn start_trainer_battle(
     field: &mut Field,
     battle: &mut super::battle_screen::Screen,
@@ -953,9 +965,30 @@ fn start_trainer_battle(
     battle.follow_rules(session.state.rules().split);
     // 0.17.0: a trainer of mega_teams' table holds its stone under MODERN, once the player has the KEY STONE (the Hideout's GIOVANNI before).
     let key_stone = session.state.bag.has(&session.data, firered_native_prototype::mega::KEY_STONE_ITEM, 1);
-    let mega = firered_native_prototype::mega_teams::row_for(trainer, session.state.rules().mega_evolution() && battle.modern, key_stone);
+    let rule_on = session.state.rules().mega_evolution() && battle.modern;
+    // 0.21.0: LANCE (413) draws one of his three forms anew for each battle, never the one of his last (D-292, league::lance_draw), from the
+    // save's own random numbers.
+    let mega = if trainer == LANCE_TRAINER {
+        if rule_on && key_stone {
+            let last = session.state.events.var_get(firered_native_prototype::league::VAR_LANCE_LAST_MEGA)?;
+            let number = firered_native_prototype::league::lance_draw(session.state.rng.next32(), last);
+            session.state.events.var_set(firered_native_prototype::league::VAR_LANCE_LAST_MEGA, number)?;
+            firered_native_prototype::mega_teams::lance_row(number, rule_on, key_stone)
+        } else {
+            None
+        }
+    } else {
+        firered_native_prototype::mega_teams::row_for(trainer, rule_on, key_stone)
+    };
     let (t, mut foes) = trainer_foes_with(&battle.data, &session.data, trainer, mega)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
+    // battle_main.c 712-713: a LEADER, ELITE FOUR or CHAMPION battle gives each Pokemon FRIENDSHIP_EVENT_LEAGUE_BATTLE as it begins.
+    if matches!(t.cls.as_str(), "LEADER" | "ELITE FOUR" | "CHAMPION") {
+        let Session { data, state, .. } = &mut *session;
+        for mon in &mut state.party {
+            mon.adjust_friendship(data, firered_native_prototype::core::FriendshipEvent::LeagueBattle);
+        }
+    }
     let (party_slot, player_mon) = first_usable(&battle.data, &session.data, &session.state.party)?;
     session.state.pokedex.set_seen(t.party[0].0, first.personality)?;
     battle.battle = firered_native_prototype::battle::Battle::from_matchup(
@@ -1679,6 +1712,7 @@ const FLAG_SYS_SPECIAL_WILD_BATTLE: u16 = 0x807;
 /// tile, and the map's entry scripts that follow as with any warp.
 fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
     let target_map = field.actor_data.map_id(number)?.to_string();
+    field.league_light = None;
     // The one move function (BL-2935): tile, facing, height and free movement together.
     simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
     simulation.went_through = true;
@@ -2841,6 +2875,14 @@ pub(super) fn update(
                 lift_bell = true;
             }
             field.elevator_elapsed = if field.elevator_frames > 1 { field.elevator_elapsed + 1 } else { 0 };
+            // Task_RunPokemonLeagueLightingEffect: FLAG_TEMP_2 (walked in), FLAG_TEMP_5 (a speech or battle holds the room), FLAG_TEMP_4 (the door is open).
+            if let Some(light) = field.league_light.as_mut() {
+                let flag = |n: u16| session.state.events.flag_get(n);
+                light.tick(flag(0x2), flag(0x5));
+                if flag(0x4) {
+                    light.end();
+                }
+            }
             field.elevator_frames = field.elevator_frames.saturating_sub(1);
             field.ferry_frames = field.ferry_frames.saturating_sub(1);
             // A script or words on screen hold everyone still (lock / lockall).
@@ -3080,6 +3122,12 @@ pub(super) fn update(
             let secret_base = map.source.contains("SecretBase_");
             if prefs.field_scripts {
                 if let Err(e) = session.state.massage_step() {
+                    session.error = format!("Original step counter unavailable: {e}");
+                    return;
+                }
+                // The happiness steps (UpdateHappinessStepCounter): every 128 steps, a chance of FRIENDSHIP_EVENT_WALKING for each Pokemon.
+                let Session { data, state, .. } = &mut *session;
+                if let Err(e) = state.happiness_step(data) {
                     session.error = format!("Original step counter unavailable: {e}");
                     return;
                 }
@@ -3423,7 +3471,7 @@ pub(super) fn update(
                 }
                 // A field move's scene: the script (`waitstate`, `waitfieldeffect`) goes on when the effect is released.
                 Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
-                    if field.town_map != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                    if field.town_map != 0 || field.hall_of_fame != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                         return Ok(());
                     }
                 }
@@ -3851,7 +3899,7 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WaitState => {
-                        if field.town_map != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                        if field.town_map != 0 || field.hall_of_fame != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                             field.waiting = Some(Host::WaitState);
                             return Ok(());
                         }
@@ -3966,11 +4014,17 @@ pub(super) fn update(
                             item_pc_show(&mut field, &mut simulation, &session);
                             return Ok(());
                         }
-                        // The HALL OF FAME (only after the game is cleared, which the game has no end for yet): one honest line, then its
-                        // own exit's answer, 4 (LOG OFF). tools/test_script_coverage.py lists it in STUBS while it stands in.
+                        // The PC's HALL OF FAME row (only after the game is cleared): the teams recorded, newest first (hall_of_fame_screen.rs), then its
+                        // own exit's answer, 4 (LOG OFF); with none recorded one line stands in. tools/test_script_coverage.py lists the stand-in.
                         "HallOfFamePCBeginFade" => {
                             session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 4)?;
-                            stand_in(&mut field, &mut simulation, "The HALL OF FAME is not in the game yet.");
+                            if session.state.hall_of_fame.is_empty() {
+                                stand_in(&mut field, &mut simulation, "No team is recorded in the HALL OF FAME yet.");
+                            } else {
+                                // The record screen (hall_of_fame_screen.rs); the script's waitstate holds until it is closed.
+                                field.hall_of_fame = 1;
+                                field.hof_pc = true;
+                            }
                             return Ok(());
                         }
                         // FireRed's DoSSAnneDepartureCutscene (ss_anne.c): the horn at once, then the ship slides out on the task's frames
@@ -4553,6 +4607,77 @@ pub(super) fn update(
                         }
                         // The trainer's walk to the player (trainer_see.c): the one talked to stands beside him already,
                         // and one who saw him has walked up (field_screen's sighting).
+                        // GetStarterSpecies (field_specials.c 1525): the species of the player's own starter (VAR_STARTER_MON), which the
+                        // Champion's scene has OAK say.
+                        "GetStarterSpecies" => {
+                            let var = session.state.events.var_get(firered_native_prototype::starter::VAR_STARTER_MON)?;
+                            let species = session.data.id(&format!("SPECIES_{}", firered_native_prototype::league::starter_species_name(var)))?;
+                            session.state.events.var_set(destination.unwrap_or(0x800d), species)?;
+                        }
+                        // DoPokemonLeagueLightingEffect (field_specials.c 2133): the room's lighting begins (league.rs); with FLAG_TEMP_3 set (the room's
+                        // battle is being fought) it only waits for the door. The Champion's room has its own, shorter ring.
+                        "DoPokemonLeagueLightingEffect" => {
+                            let champion = simulation.game.map == "league_champion";
+                            field.league_light = Some(if session.state.events.flag_get(0x3) {
+                                firered_native_prototype::league::Lighting::cancel_task(champion)
+                            } else {
+                                firered_native_prototype::league::Lighting::new(champion)
+                            });
+                        }
+                        // Script_UpdateTrainerFanClubGameClear (trainer_fan_club.c 54-70): the first time the game is cleared the Club has its first
+                        // fans (fan_club.rs), the four members' hiding flags clear and the Club's scene is 1.
+                        "Script_UpdateTrainerFanClubGameClear" => {
+                            if firered_native_prototype::fan_club::first_fans(&mut session.state)? {
+                                for flag in ["FLAG_HIDE_SAFFRON_FAN_CLUB_BLACK_BELT", "FLAG_HIDE_SAFFRON_FAN_CLUB_ROCKER", "FLAG_HIDE_SAFFRON_FAN_CLUB_WOMAN", "FLAG_HIDE_SAFFRON_FAN_CLUB_BEAUTY"] {
+                                    let id = session.data.id(flag)?;
+                                    session.state.events.flag_clear(id);
+                                }
+                                let scene = session.data.id("VAR_MAP_SCENE_SAFFRON_CITY_POKEMON_TRAINER_FAN_CLUB")?;
+                                session.state.events.var_set(scene, 1)?;
+                            }
+                        }
+                        // Script_TryGainNewFanFromCounter (trainer_fan_club.c 77-92, 344): once the Club is open (its scene is 2) the counter VAR_0x8004
+                        // names counts toward a new fan (fan_club.rs).
+                        "Script_TryGainNewFanFromCounter" => {
+                            let scene = session.data.id("VAR_MAP_SCENE_SAFFRON_CITY_POKEMON_TRAINER_FAN_CLUB")?;
+                            if session.state.events.var_get(scene)? == 2 {
+                                firered_native_prototype::fan_club::try_gain_new_fan(&mut session.state)?;
+                            }
+                        }
+                        // EnterHallOfFame (hall_of_fame.c): the game is cleared (FLAG_SYS_GAME_CLEAR), the team's six are shown in the HALL OF FAME, one
+                        // page each, and then SetWarpsToRollCredits: the Plateau's scene is 1 and the player is warped to its door (the own script
+                        // OwnScene_HallOfFame_Warp), where the credits' scene runs. The record in the PC and the screen's own picture are not in the game.
+                        "EnterHallOfFame" => {
+                            session.state.events.flag_set(0x82c);
+                            session.state.events.var_set(0x4085, 1)?;
+                            session.state.enter_hall_of_fame();
+                            field.hall_of_fame = 1;
+                            field.hof_pc = false;
+                            field.waiting = Some(Host::WaitState);
+                            if let Field { vm: Some(vm), data, .. } = &mut *field {
+                                vm.call_label(data, "OwnScene_HallOfFame_Warp")?;
+                            }
+                            return Ok(());
+                        }
+                        // DoCredits (credits.c): the roll is the game's own words (not FireRed's staff list), one page each; the end is FireRed's
+                        // soft reset, which here is the player's own door in Pallet Town (the HEAL_LOCATION_PALLET_TOWN of the Hall of Fame's setrespawn).
+                        "DoCredits" => {
+                            let player = session.state.player_name().to_string();
+                            let pages = vec![
+                                "THE END".to_string(),
+                                format!("{player} is the POKéMON LEAGUE CHAMPION!"),
+                                "POKéMON FIRERED REFORGED 3D, a fan-made game with FireRed's own world, people and rules.".to_string(),
+                                "The world is read from the pret/pokefirered decompilation.".to_string(),
+                                format!("Thank you for playing, {player}!"),
+                            ];
+                            simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            field.message_ack = false;
+                            field.waiting = Some(Host::WaitButton);
+                            if let Field { vm: Some(vm), data, .. } = &mut *field {
+                                vm.call_label(data, "OwnScene_Credits_End")?;
+                            }
+                            return Ok(());
+                        }
                         "NullFieldSpecial"
                         | "SetUpTrainerMovement"
                         | "ShowTrainerIntroSpeech"
@@ -7659,6 +7784,7 @@ mod no_save_tests {
         .init_resource::<super::super::trainer_card::TrainerCard>()
         .init_resource::<super::super::fame_screen::FameScreen>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
+        .init_resource::<super::super::hall_of_fame_screen::HallOfFameScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
@@ -8335,6 +8461,7 @@ mod pc_back_out_tests {
         .init_resource::<super::super::trainer_card::TrainerCard>()
         .init_resource::<super::super::fame_screen::FameScreen>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
+        .init_resource::<super::super::hall_of_fame_screen::HallOfFameScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::report::ReportScreen>()

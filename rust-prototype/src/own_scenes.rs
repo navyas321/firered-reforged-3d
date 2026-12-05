@@ -57,9 +57,40 @@ pub fn is_reserved_flag(n: u16) -> bool {
 /// archive). Taken: `TAKEN_VARIABLES` (the Hideout's gifts since 0.17.0), every other number of the range is free (`free_variables`).
 pub const VARIABLES: std::ops::RangeInclusive<u16> = 0x40BD..=0x40C6;
 /// The game's own variables taken, by name (a script may write these): a row is added here when a scene needs one.
-/// VAR_GAME_MEGA_GIFT_STEP: how many of the Celadon Hideout's five gifts (the KEY STONE, then VENUSAURITE, CHARIZARDITE X, CHARIZARDITE Y and
-/// BLASTOISINITE) are in the bag, 0 to 5: a bag with no room for the next stops the giving there and the talk goes on from that gift.
-pub const TAKEN_VARIABLES: [(&str, u16); 1] = [("VAR_GAME_MEGA_GIFT_STEP", 0x40BD)];
+pub const TAKEN_VARIABLES: [(&str, u16); 5] = [
+    // VAR_GAME_MEGA_GIFT_STEP: how many of the Celadon Hideout's five gifts (the KEY STONE, then VENUSAURITE, CHARIZARDITE X, CHARIZARDITE Y and
+    // BLASTOISINITE) are in the bag, 0 to 5: a bag with no room for the next stops the giving there and the talk goes on from that gift.
+    ("VAR_GAME_MEGA_GIFT_STEP", 0x40BD),
+    // 0x40BD (the Hideout's gifts, 0.17.0), 0x40BE (LANCE's last form, stretch 8) and 0x40BF (held for stretch 8) are other pieces' numbers.
+    ("VAR_GAME_JOHTO_STARTER_CHIKORITA", 0x40C0),
+    ("VAR_GAME_JOHTO_STARTER_CYNDAQUIL", 0x40C1),
+    ("VAR_GAME_JOHTO_STARTER_TOTODILE", 0x40C2),
+    // 0.21.0: VAR_GAME_LANCE_LAST_MEGA: the form LANCE had in the player's last battle with him, 1 to 3 (0: none yet; league::lance_draw).
+    ("VAR_GAME_LANCE_LAST_MEGA", 0x40BE),
+];
+/// PX-10: how many of Oak's Johto starters he can give now. None before the National POKéDEX; one with it, and one more for every 20
+/// kinds owned beyond the 60 it asks for (the POKéDEX's own count of every kind caught, Johto's too), three at most, less the ones given.
+pub fn johto_starters_open(state: &State) -> u16 {
+    if !state.national_pokedex_enabled() {
+        return 0;
+    }
+    let allowed = (1 + state.pokedex.count(true, true).saturating_sub(60) / 20).min(3);
+    let given = TAKEN_VARIABLES.iter().filter(|(name, n)| name.starts_with("VAR_GAME_JOHTO_STARTER_") && state.events.var_get(*n) == Ok(1)).count() as u16;
+    allowed.saturating_sub(given)
+}
+/// MG-12: the label of the Indigo Plateau stone seller's list in the script archive (the `pokemart` command's operand), and what it sells.
+pub const STONE_SELLER_MART: &str = "OwnScene_Mart_IndigoStones";
+/// The forms whose stones are not for sale: the first partners' (MG-12a: given after the Celadon Rocket Hideout) and MEWTWO's (not before
+/// Cerulean Cave).
+const NOT_SOLD: [&str; 6] = ["venusaur_mega", "charizard_mega_x", "charizard_mega_y", "blastoise_mega", "mewtwo_mega_x", "mewtwo_mega_y"];
+/// The stones on sale, as (the item's constant, its number): every form's stone (numbered as `mega::add_items` numbers them) but `NOT_SOLD`.
+pub fn stones_on_sale() -> Vec<(String, u16)> {
+    crate::mega::forms().iter().enumerate().filter(|(_, f)| !NOT_SOLD.contains(&f.key.as_str())).map(|(i, f)| (f.stone.clone(), crate::mega::KEY_STONE_ITEM + 1 + i as u16)).collect()
+}
+/// Gives the shops the seller's mart (`Shops::load`): the same row FireRed's marts have, found by the label the script names.
+pub fn merge_marts(shops: &mut crate::shops::Shops) {
+    shops.marts.insert(STONE_SELLER_MART.to_string(), crate::shops::Mart { map: "OwnScene".to_string(), items: stones_on_sale().into_iter().map(|(name, _)| name).collect() });
+}
 /// The numbers of FLAGS no row of game-flags.json has.
 pub fn free_flags() -> Vec<u16> {
     FLAGS.chain(EXTRA_FLAGS).filter(|n| !crate::game_flags::all().iter().any(|f| f.id() == *n)).collect()
@@ -165,6 +196,11 @@ impl Cmp {
         }
     }
 }
+/// The own specials (0.20.0 TD-5, PX-10): `special NAME` in an own script is the index `OWN_SPECIAL_BASE` plus the place in this list, which
+/// FireRed's gSpecials table (under 0x400) never reaches; the runner (field.rs) answers each itself, and VM_SPECIALS pins each name.
+pub const OWN_SPECIAL_BASE: u16 = 0xF000;
+pub const OWN_SPECIALS: [&str; 3] = ["BedRestTarget", "RestAtBed", "JohtoStarterOpen"];
+
 /// A person's condition with its numbers: the terms FireRed's scripts test (a flag set or clear, a variable against a value).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cond {
@@ -172,6 +208,8 @@ pub enum Cond {
     Var { id: u16, op: Cmp, value: u16 },
     /// The REGIONAL FORMS rule (FV-2) is on or off: the Alolan traders are there only while it is on.
     RegionalForms { on: bool },
+    /// The MEGA EVOLUTION rule is on or off: the Indigo Plateau's stone seller is there only while it is on (MG-13f: FireRed original has none).
+    MegaEvolution { on: bool },
 }
 impl Cond {
     pub fn holds(&self, state: &State) -> bool {
@@ -179,6 +217,7 @@ impl Cond {
             Self::Flag { id, set } => state.events.flag_get(id) == set,
             Self::Var { id, op, value } => state.events.var_get(id).is_ok_and(|v| op.holds(v, value)),
             Self::RegionalForms { on } => state.rules().regional_forms() == on,
+            Self::MegaEvolution { on } => state.rules().mega_evolution() == on,
         }
     }
 }
@@ -222,6 +261,7 @@ pub fn conditions(p: &Person) -> Result<Vec<Cond>, String> {
         .map(|w| match (&w.flag, &w.var, w.rule.as_deref()) {
             (Some(flag), None, None) => Ok(Cond::Flag { id: term16(flag, &[Access::Read, Access::Own], "a condition's flag")?, set: w.set.ok_or("A flag condition says `set`")? }),
             (None, None, Some("regional_forms")) => Ok(Cond::RegionalForms { on: w.set.ok_or("A rule condition says `set`")? }),
+            (None, None, Some("mega_evolution")) => Ok(Cond::MegaEvolution { on: w.set.ok_or("A rule condition says `set`")? }),
             (None, Some(var), None) => Ok(Cond::Var {
                 id: term16(var, &[Access::Read, Access::Own, Access::Scratch], "a condition's variable")?,
                 op: Cmp::of(w.op.as_deref().ok_or("A variable condition says `op`")?)?,
@@ -342,7 +382,7 @@ impl Asm<'_> {
                 self.half(y);
             }
             // The bed's (TD-5): `fadescreen FADE_TO_BLACK` (a byte), `special NAME` and `specialvar VAR, NAME` with one of the game's own specials
-            // (field.rs OWN_SPECIALS: a number above FireRed's table).
+            // (OWN_SPECIALS: a number above FireRed's table).
             "fadescreen" => {
                 want(1)?;
                 self.op(cmd)?;
@@ -350,7 +390,7 @@ impl Asm<'_> {
                 self.bytes.push(mode as u8);
             }
             "special" | "specialvar" => {
-                let own = |name: &str| crate::field::OWN_SPECIALS.iter().position(|s| *s == name).map(|i| crate::field::OWN_SPECIAL_BASE + i as u16).ok_or_else(|| format!("{name}: not one of the game's own specials (field.rs OWN_SPECIALS)"));
+                let own = |name: &str| OWN_SPECIALS.iter().position(|s| *s == name).map(|i| OWN_SPECIAL_BASE + i as u16).ok_or_else(|| format!("{name}: not one of the game's own specials (field.rs OWN_SPECIALS)"));
                 if cmd == "special" {
                     want(1)?;
                     self.op(cmd)?;
@@ -362,6 +402,13 @@ impl Asm<'_> {
                     self.half(var);
                     self.half(own(args[1])?);
                 }
+            }
+            // The seller's shop (MG-12): `pokemart list`, the list's address.
+            "pokemart" => {
+                want(1)?;
+                self.op(cmd)?;
+                let a = self.label(args[0])?;
+                self.word(a);
             }
             "playfanfare" | "delay" => {
                 want(1)?;
@@ -401,6 +448,19 @@ impl Asm<'_> {
                 let (var, value) = (term16(args[0], &[Read, Own, Scratch], "a variable")?, term16(args[1], &[Constant], "a value")?);
                 self.half(var);
                 self.half(value);
+            }
+            // 0.21.0: warp group, number, x, y (asm/macros/event.inc warp: the map's group and number, the warp number 0xFF for none, then the cell).
+            // How a special sends the player on (SetWarpsToRollCredits, the credits' end): by the numbers of FireRed's map_groups.json.
+            "warp" => {
+                want(4)?;
+                self.op(cmd)?;
+                let (group, num) = (term16(args[0], &[Constant], "a map group")?, term16(args[1], &[Constant], "a map number")?);
+                self.bytes.push(group as u8);
+                self.bytes.push(num as u8);
+                self.bytes.push(0xFF);
+                let (x, y) = (term16(args[2], &[Constant], "a cell")?, term16(args[3], &[Constant], "a cell")?);
+                self.half(x);
+                self.half(y);
             }
             "goto" | "call" => {
                 want(1)?;
@@ -550,6 +610,13 @@ pub fn assemble(data: &Scripts) -> Result<Built, String> {
         built.bytes.push(0);
         built.texts.insert(at, format!("{}$", t.line));
     }
+    // The stone seller's list (MG-12): .2byte item numbers ending with ITEM_NONE, as FireRed's marts are, at a label of its own.
+    let at = start + built.bytes.len() as u32;
+    claim(&mut built, STONE_SELLER_MART, at)?;
+    for (_, number) in stones_on_sale() {
+        built.bytes.extend(number.to_le_bytes());
+    }
+    built.bytes.extend(0u16.to_le_bytes());
     // The scripts: sizes first, so that a script may name one that follows.
     let size_of = |script: &Script, own: &HashMap<String, u32>, sizing: bool| -> Result<(Vec<u8>, Vec<String>), String> {
         let mut asm = Asm { data, own, sizing, bytes: Vec::new(), ops: Vec::new() };
@@ -789,6 +856,20 @@ mod tests {
         assert_eq!(free_flags().len() + crate::game_flags::all().len(), FLAGS.clone().count() + EXTRA_FLAGS.len());
         assert_eq!(free_variables().len() + TAKEN_VARIABLES.len(), VARIABLES.count());
         assert!(TAKEN_VARIABLES.iter().all(|(n, v)| n.starts_with("VAR_GAME_") && VARIABLES.contains(v)));
+        // The one table: no name twice and no number twice, and none of the numbers is another own name's (`names` rows, flags aside).
+        let mut numbers: Vec<u16> = TAKEN_VARIABLES.iter().map(|(_, v)| *v).collect();
+        let mut taken: Vec<&str> = TAKEN_VARIABLES.iter().map(|(n, _)| *n).collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        taken.sort_unstable();
+        taken.dedup();
+        assert_eq!((numbers.len(), taken.len()), (TAKEN_VARIABLES.len(), TAKEN_VARIABLES.len()), "two own variables share a number or a name");
+        assert!(f.names.iter().filter(|n| n.name.starts_with("VAR_")).all(|n| !numbers.iter().any(|v| parse_number(&n.number) == Some(u32::from(*v)))), "an own variable's number is a name of the names table");
+        // The game's own specials: no name twice.
+        let mut specials = OWN_SPECIALS.to_vec();
+        specials.sort_unstable();
+        specials.dedup();
+        assert_eq!(specials.len(), OWN_SPECIALS.len());
         // R-11 took the last two free flags (0x4AE, 0x4AF); 0.16.0 took 0x0AF of the extra list; the next piece that needs one adds to it.
         assert!(!free_variables().is_empty());
         let scripts = Scripts::source();
@@ -814,7 +895,7 @@ mod tests {
     fn every_own_person_stands_where_it_blocks_nothing() {
         let (world, actors, scripts) = (world(), crate::actors::Data::source(), Scripts::source());
         let mut local_ids = HashSet::new();
-        for p in &file().people {
+        for p in file().people.iter().filter(|p| p.built) {
             let map = world.map(&p.map);
             assert!(local_ids.insert((p.map.clone(), p.local_id)), "{}: a local id twice", p.id);
             assert!(scripts.labels.contains_key(&p.script), "{}: script {} is not in the archive", p.id, p.script);
@@ -998,7 +1079,7 @@ mod tests {
                 match vm.run(&field, &core, state, 64).unwrap() {
                     Step::End => return (shown, fades),
                     Step::Host(Host::Message(a)) => shown.push(a),
-                    Step::Host(Host::Choice(crate::field::Request::YesNo { .. })) => state.events.var_set(0x800d, u16::from(answer)).unwrap(),
+                    Step::Host(Host::Choice(crate::field::Request::YesNo { .. })) => drop(state.events.var_set(0x800d, u16::from(answer)).unwrap()),
                     Step::Host(Host::FadeScreen { mode, .. }) => fades.push(mode),
                     _ => {}
                 }
@@ -1266,6 +1347,139 @@ mod tests {
             assert_eq!(state.bag.pockets[0].iter().filter(|s| s.item == core.ids[&item]).map(|s| s.quantity).sum::<u16>(), 1);
         }
     }
+
+    /// Talks to Professor OAK in his lab once the POKéDEX is National (FireRed's own ProfOak script, the lab's scene at 9) as the field
+    /// runs it: every offer answered `take`, every nickname question NO, the POKéDEX's specials as the field answers them. Returns the texts.
+    fn oak_talk(field: &Scripts, core: &CoreData, state: &mut State, take: bool) -> Vec<u32> {
+        let mut vm = Vm::start(field, "PalletTown_ProfessorOaksLab_EventScript_ProfOak").unwrap();
+        let (mut shown, nickname) = (Vec::new(), field.labels["Text_GiveNicknameToThisMon"]);
+        for _ in 0..4096 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return shown,
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Choice(crate::field::Request::YesNo { .. })) => {
+                    state.events.var_set(0x800d, u16::from(take && shown.last() != Some(&nickname))).unwrap();
+                }
+                Step::Host(Host::Special { name, destination }) => {
+                    let dest = destination.unwrap_or(0x800d);
+                    match name.as_str() {
+                        "GetPokedexCount" => {
+                            let national = state.events.var_get(0x8004).unwrap() != 0;
+                            let (seen, caught) = (state.pokedex.count(false, national), state.pokedex.count(true, national));
+                            state.events.var_set(0x8005, seen).unwrap();
+                            state.events.var_set(0x8006, caught).unwrap();
+                            state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap();
+                        }
+                        "IsNationalPokedexEnabled" => drop(state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap()),
+                        _ => drop(state.events.var_set(dest, 0).unwrap()),
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("OAK's script did not end");
+    }
+
+    /// PX-10 through the real path (OAK's lab, FireRed's rating talk with the way in hooked): nothing before the National POKéDEX; with it,
+    /// one Johto starter (CHIKORITA, level 5) when the player asks; another for every 20 kinds owned beyond 60; each once; the player may say
+    /// no and be asked again; the team full, the box.
+    #[test]
+    fn oak_gives_a_johto_starter_with_the_national_pokedex_and_one_more_for_every_twenty_kinds() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let (chikorita, cyndaquil, totodile) = (core.ids["SPECIES_CHIKORITA"], core.ids["SPECIES_CYNDAQUIL"], core.ids["SPECIES_TOTODILE"]);
+        let offer = |n: &str| field.labels[&format!("OwnScene_Text_OakJohto{n}")];
+        let mut state = State::new(&core, 42, 1234);
+        state.events.var_set(0x4055, 9).unwrap();
+        let catch = |state: &mut State, up_to: u16| (1..=up_to).for_each(|s| state.pokedex.set_caught(s, 1).unwrap());
+        catch(&mut state, 100);
+        // Kanto's POKéDEX only: nothing, however many kinds.
+        let shown = oak_talk(&field, &core, &mut state, true);
+        assert!(!shown.contains(&offer("Chikorita")) && state.party.is_empty(), "before the National POKéDEX");
+        state.enable_national_pokedex().unwrap();
+        // The player says no to all three: nothing is given, the last line is said, and he can be asked again.
+        let shown = oak_talk(&field, &core, &mut state, false);
+        assert!(shown.contains(&offer("Chikorita")) && shown.contains(&offer("Cyndaquil")) && shown.contains(&offer("Totodile")), "{shown:?}");
+        assert!(shown.contains(&field.labels["OwnScene_Text_OakJohtoDeclined"]) && state.party.is_empty());
+        // The first: one starter (100 kinds owned would allow three, so the count is the ceiling: ask for what is open).
+        let mut state = State::new(&core, 42, 1234);
+        state.events.var_set(0x4055, 9).unwrap();
+        state.enable_national_pokedex().unwrap();
+        catch(&mut state, 60);
+        assert_eq!(johto_starters_open(&state), 1);
+        let shown = oak_talk(&field, &core, &mut state, true);
+        assert!(shown.contains(&offer("Chikorita")) && shown.contains(&field.labels["OwnScene_Text_OakGaveChikorita"]), "{shown:?}");
+        assert_eq!((state.party.len(), state.party[0].species, state.party[0].level), (1, chikorita, 5));
+        assert!(state.pokedex.caught_national(152) && johto_starters_open(&state) == 0, "once, until 20 more kinds are owned");
+        let again = oak_talk(&field, &core, &mut state, true);
+        assert!(!again.contains(&offer("Cyndaquil")) && state.party.len() == 1, "{again:?}");
+        // 20 more: the second (CHIKORITA is not asked again), then 20 more: the third.
+        catch(&mut state, 80);
+        assert_eq!(johto_starters_open(&state), 1);
+        let shown = oak_talk(&field, &core, &mut state, true);
+        assert!(!shown.contains(&offer("Chikorita")) && shown.contains(&offer("Cyndaquil")), "{shown:?}");
+        assert_eq!(state.party.iter().map(|m| m.species).collect::<Vec<_>>(), [chikorita, cyndaquil]);
+        catch(&mut state, 100);
+        // A full team: the box, as every gift's.
+        while state.party.len() < 6 {
+            let mon = crate::core::Pokemon::create(&core, &mut state.rng, core.ids["SPECIES_RATTATA"], 5, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+            state.party.push(mon);
+        }
+        let shown = oak_talk(&field, &core, &mut state, true);
+        assert!(shown.contains(&offer("Totodile")) && shown.contains(&field.labels["Text_MonSentToBoxInSomeonesPC"]), "{shown:?}");
+        let boxed: Vec<_> = state.storage.boxes.iter().flatten().flatten().collect();
+        assert_eq!((state.party.len(), boxed.len(), boxed[0].clone().into_pokemon(&core).unwrap().species), (6, 1, totodile));
+        // All three given: nothing more, however many kinds.
+        catch(&mut state, 250);
+        assert_eq!(johto_starters_open(&state), 0);
+    }
+
+    /// MG-12 through the real path: the Indigo Plateau's seller is there only once the League is won and under the MEGA EVOLUTION rule; his script
+    /// says his line, opens the shop on the list its `pokemart` command names (the archive's own list, found by the shop as it finds FireRed's),
+    /// and that list is the nine stones nobody gives (not the first partners' four, not MEWTWO's two, not the KEY STONE), each priced.
+    #[test]
+    fn the_indigo_plateau_seller_sells_the_stones_nobody_gives() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let shops = crate::shops::Shops::load(Path::new("data/shops.json")).unwrap();
+        let seller = person("INDIGO_STONE_SELLER");
+        assert!(!seller.built && seller.not_built.is_some(), "his map is not in the game yet");
+        let there = |rules: Rules, cleared: bool| {
+            let mut state = State::new(&core, 1, 2);
+            state.rules = Some(rules);
+            if cleared {
+                state.events.flag_set(term("FLAG_SYS_GAME_CLEAR").unwrap().0 as u16);
+            }
+            conditions(seller).unwrap().iter().all(|c| c.holds(&state))
+        };
+        assert_eq!([there(Rules::modern(), true), there(Rules::modern(), false), there(Rules::firered(), true)], [true, false, false]);
+        // His script, as the field runs it.
+        let mut state = State::new(&core, 1, 2);
+        let mut vm = Vm::start(&field, &seller.script).unwrap();
+        let (mut shown, mut mart) = (Vec::new(), None);
+        for _ in 0..64 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::End => break,
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Pokemart(a)) => mart = Some(a),
+                _ => {}
+            }
+        }
+        assert_eq!(shown, [field.labels["OwnScene_Text_StoneSellerHello"], field.labels["OwnScene_Text_StoneSellerBye"]]);
+        let label = shops.mart_at(&field, mart.expect("the shop opens")).expect("on a list of the archive");
+        assert_eq!(label, STONE_SELLER_MART);
+        let stock = shops.stock(label, &core).unwrap();
+        let bought: Vec<String> = stock.iter().map(|i| crate::shops::item_name(&core, *i)).collect();
+        assert_eq!(stock.len(), 9, "{bought:?}");
+        assert!(stock.iter().all(|i| crate::shops::price(&core, *i) == crate::mega::STONE_PRICE && core.pocket(*i) == Some(0)), "{bought:?}");
+        assert!(!stock.contains(&core.ids[crate::mega::KEY_STONE]));
+        for form in ["venusaur_mega", "charizard_mega_x", "charizard_mega_y", "blastoise_mega", "mewtwo_mega_x", "mewtwo_mega_y"] {
+            assert!(!stock.contains(&core.ids[&crate::mega::form_named(form).unwrap().stone]), "{form} is not for sale");
+        }
+        // The list in the archive is the stock, ending with ITEM_NONE.
+        let at = field.labels[label] as usize;
+        let words: Vec<u16> = field.bytes[at..at + 2 * (stock.len() + 1)].chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        assert_eq!((&words[..9], words[9]), (&stock[..], 0));
+    }
+
     // ---- 0.19.0 stretch 7: the second fossil, the Lab's second revive, BILL's trip ----
 
     /// Runs the script at `label` as a player would, with the first `yes` questions answered YES and the rest NO (the specials answer
@@ -1473,6 +1687,24 @@ mod tests {
                 Step::Host(Host::Warp { map: m, x, y, .. }) => assert_eq!((m, (x, y)), (map, at), "{label}"),
                 other => panic!("{label}: {other:?}"),
             }
+        }
+    }
+
+    /// 0.21.0: the two scripts a special calls into after its pages are read: the Hall of Fame's warp to the Plateau's door (SetWarpsToRollCredits:
+    /// group 3, number 9, cell 11, 6) and the credits' end at Pallet Town (group 3, number 0, cell 6, 8: HEAL_LOCATION_PALLET_TOWN); each is the
+    /// `warp` command, a 0xFF warp number and the cell, then `return`, and a special's call into them comes back to the script's next command.
+    #[test]
+    fn the_hall_of_fame_and_the_credits_warp_on_to_the_plateau_and_to_pallet() {
+        let scripts = Scripts::source();
+        let warp = scripts.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some("warp")).expect("FireRed has warp") as u8;
+        let ret = scripts.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some("return")).expect("FireRed has return") as u8;
+        for (label, group, num, x, y) in [("OwnScene_HallOfFame_Warp", 3u8, 9u8, 11u16, 6u16), ("OwnScene_Credits_End", 3, 0, 6, 8)] {
+            let at = scripts.label(label).unwrap() as usize;
+            let b = &scripts.bytes[at..at + 9];
+            assert_eq!(b[0], warp, "{label}");
+            assert_eq!((b[1], b[2], b[3]), (group, num, 0xFF), "{label}");
+            assert_eq!((u16::from_le_bytes([b[4], b[5]]), u16::from_le_bytes([b[6], b[7]])), (x, y), "{label}");
+            assert_eq!(b[8], ret, "{label}: it returns");
         }
     }
 }

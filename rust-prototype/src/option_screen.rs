@@ -604,6 +604,23 @@ mod tests {
         assert_eq!(special_value("PRESET", false, 1, true, one.step_preset(0)).as_deref(), Some("MODERN"));
     }
 
+    /// option-keys.json is the one table of the keys: every row is in it with its key, nothing else is, and no key stands twice.
+    #[test]
+    fn the_key_table_is_the_rows_and_no_key_stands_twice() {
+        let table: serde_json::Value = serde_json::from_str(include_str!("../option-keys.json")).unwrap();
+        let (rows, reserved) = (table["rows"].as_object().unwrap(), table["reserved"].as_object().unwrap());
+        assert_eq!(rows.len(), all().count());
+        for r in all() {
+            let key = format!("{:?}", r.key);
+            assert_eq!(rows.get(r.label).and_then(|k| k.as_str()), Some(key.as_str()), "{}", r.label);
+        }
+        let mut keys: Vec<&str> = rows.values().chain(reserved.values()).filter_map(|k| k.as_str()).collect();
+        let all_keys = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), all_keys, "a key stands twice");
+    }
+
     #[test]
     fn every_row_once_and_the_cursor_stays_in_its_group() {
         let keys: Vec<KeyCode> = all().map(|r| r.key).collect();

@@ -21,6 +21,8 @@ pub const KEY_STONE: &str = "ITEM_KEY_STONE";
 /// The Key Stone's number in the game's item table; the stones follow it in `KEYS` order (saves hold these numbers, so
 /// a form added later takes a new number after the last and never moves one).
 pub const KEY_STONE_ITEM: u16 = 400;
+/// What a Mega Stone costs at the Indigo Plateau's seller (MG-12); the KEY STONE has no price. Half of it is what a shop would pay.
+pub const STONE_PRICE: u32 = 3000;
 
 /// The 15 Mega Evolutions of Let's Go, in the order that numbers their stones (KEY_STONE_ITEM + 1 + place).
 pub const KEYS: [&str; 15] = [
@@ -142,7 +144,7 @@ pub fn add_items(data: &mut crate::core::Data) -> Result<(), String> {
         }
         let row = serde_json::json!({
             "pocket": if key { "POCKET_KEY_ITEMS" } else { "POCKET_ITEMS" },
-            "english": name, "itemId": constant, "price": 0, "holdEffect": "HOLD_EFFECT_NONE", "holdEffectParam": 0,
+            "english": name, "itemId": constant, "price": if key { 0 } else { STONE_PRICE }, "holdEffect": "HOLD_EFFECT_NONE", "holdEffectParam": 0,
             "description_english": line, "importance": u8::from(key), "registrability": 0,
             "type": "ITEM_TYPE_BAG_MENU", "fieldUseFunc": "FieldUseFunc_OakStopsYou", "battleUsage": 0,
             "battleUseFunc": "NULL", "secondaryId": 0,

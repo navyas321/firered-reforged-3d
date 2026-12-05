@@ -811,6 +811,79 @@ pub(super) fn ghost_board(
     }
 }
 
+/// A battler of a kind with no model, drawn as FireRed's own picture standing on its spot and turned to the camera (0.21.0, billboard.rs):
+/// the front picture for the foe, the back for the player's side, the shiny pair for a shiny Pokemon.
+#[derive(Component)]
+pub(super) struct BattleBoard {
+    slot: usize,
+    key: String,
+    shiny: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn battle_boards(
+    mut c: Commands,
+    p: Res<Preferences>,
+    stages: Res<Stages>,
+    screen: Res<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
+    catalog: Res<models::Catalog>,
+    server: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut files: Local<HashMap<String, bool>>,
+    mut boards: Query<(Entity, &BattleBoard, &mut Transform, &mut Visibility)>,
+) {
+    use super::billboard as b;
+    let directed = screen.active && director.directing();
+    let layout = Layout::of(&screen);
+    let ghost = firered_native_prototype::battle::kind_key_of(firered_native_prototype::battle::GHOST_KIND);
+    let on = screen.active && p.pokemon_models && enabled(&p, &stages);
+    // What each battler should stand as now: (the kind's key, shiny), for the ones whose kind has no model and has a picture.
+    let mut want: Vec<Option<(String, bool)>> = Vec::new();
+    for slot in 0..layout.count().min(screen.battle.mons.len()) {
+        let shown = director.player.kind_on(slot, directed, &screen.battle);
+        let mon = &screen.battle.mons[slot];
+        // The picture is the kind's own (a Mega's form has none: its plain kind's), the GHOST's is `ghost_board`'s.
+        let key = mon.kind_key();
+        let stand = on && key != ghost && shown != ghost && !catalog.has(&shown);
+        let shiny = mon.is_shiny();
+        let found = stand
+            && b::battle_file(false, |f| *files.entry(f.to_owned()).or_insert_with(|| b::exists(f)), &key, slot, shiny).is_some();
+        want.push(found.then_some((key, shiny)));
+    }
+    for (e, board, mut at, mut visible) in &mut boards {
+        let same = want.get(board.slot).is_some_and(|w| w.as_ref() == Some(&(board.key.clone(), board.shiny)));
+        if !same {
+            c.entity(e).despawn();
+            continue;
+        }
+        let slot = board.slot;
+        let gone = director.player.gone[slot] || director.player.held_gone[slot];
+        // It shrinks into its ball and grows out of it (`inside`), as the model's scene does.
+        let size = b::BATTLE_FRAME_M * (1. - director.player.inside[slot]).clamp(0.02, 1.) * (1. - director.player.squeezed[slot]).clamp(0.02, 1.);
+        at.translation = layout.battler(slot) + director.player.body[slot] + Vec3::Y * (size * 0.5);
+        at.scale = Vec3::new(size, size, 1.);
+        *visible = if gone { Visibility::Hidden } else { Visibility::Inherited };
+    }
+    for (slot, w) in want.iter().enumerate() {
+        let Some((key, shiny)) = w else { continue };
+        if boards.iter().any(|(_, board, _, _)| board.slot == slot) {
+            continue;
+        }
+        let Some(file) = b::battle_file(false, |f| files.get(f).copied().unwrap_or(false), key, slot, *shiny) else { continue };
+        let (mesh, material) = b::parts(&server, &mut meshes, &mut materials, &file);
+        c.spawn((
+            BattleBoard { slot, key: key.clone(), shiny: *shiny },
+            b::Billboard,
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::from_translation(layout.battler(slot) + Vec3::Y * (b::BATTLE_FRAME_M * 0.5)).with_scale(Vec3::new(b::BATTLE_FRAME_M, b::BATTLE_FRAME_M, 1.)),
+            Visibility::Inherited,
+        ));
+    }
+}
+
 /// The camera's vertical field of view.
 const FOV_Y_DEGREES: f32 = 42.;
 /// The part of the screen a battle view keeps its subject in, as fractions of the screen's height from the top: under the

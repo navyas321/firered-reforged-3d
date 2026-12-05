@@ -447,6 +447,8 @@ pub struct Actor {
     task: Option<Task>,
     /// A boulder that came to rest on a hole is sinking into it: the frames played (None when it is not), `BOULDER_FALL_FRAMES` in all.
     fall: Option<u16>,
+    /// A boulder that has pressed a floor switch (MB_STRENGTH_BUTTON) and not left it: the switch's script ran for it already.
+    pressed: bool,
     /// Where the movement type's range is counted from (the object's initialCoords).
     pub home: Cell,
     pub walk: Walk,
@@ -454,7 +456,7 @@ pub struct Actor {
 impl Actor {
     fn new(object: Object, present: bool, visible: bool) -> Self {
         let face = facing(object.movement);
-        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, fall: None, emote: 0, emote_kind: 0, waving: None, bows: 0, walk: Walk::default() }
+        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, fall: None, pressed: false, emote: 0, emote_kind: 0, waving: None, bows: 0, walk: Walk::default() }
     }
     /// Back on its own cell, facing its own way, its movement type started over.
     pub fn reset(&mut self) {
@@ -895,6 +897,28 @@ impl Actors {
         }
         reveal
     }
+    /// HandleBoulderActivateVictoryRoadSwitch (field_control_avatar.c 1076-1092): a boulder that has come to rest on a floor switch
+    /// (MB_STRENGTH_BUTTON) runs the coord event of its cell. Returns the scripts to run, one for each boulder that has just pressed a
+    /// switch; a boulder presses once, and again when it has left and come back. `can_run` is false while another script holds the field:
+    /// nothing is pressed then and the boulder is looked at again on the next frame.
+    pub fn boulder_buttons(&mut self, world: &World, coords: &[Coord], can_run: bool) -> Vec<String> {
+        let Some(m) = world.maps.iter().find(|m| m.id == self.map) else { return Vec::new() };
+        let mut scripts = Vec::new();
+        for a in &mut self.actors {
+            if !a.present || a.fall.is_some() || a.task.is_some() || a.walk.step.is_some() || a.object.script != "EventScript_StrengthBoulder" {
+                continue;
+            }
+            if m.behavior(a.at) != crate::MB_STRENGTH_BUTTON {
+                a.pressed = false;
+            } else if !a.pressed && can_run {
+                for c in coords.iter().filter(|c| c.at == a.at) {
+                    scripts.push(c.script.clone());
+                    a.pressed = true;
+                }
+            }
+        }
+        scripts
+    }
     /// A frame of the boulders sinking into their holes (the game's own: FireRed's boulder only vanishes, HandleBoulderFallThroughHole);
     /// one that has sunk for `BOULDER_FALL_FRAMES` is gone from the room.
     pub fn advance_falls(&mut self) {
@@ -1130,6 +1154,8 @@ fn step(
         0x29..=0x2c => (Some(action - 0x29), 8, false),
         0x2d..=0x30 => (Some(action - 0x2d), 4, false),
         0x35..=0x38 => (Some(action - 0x35), 4, true),
+        // MOVEMENT_ACTION_PLAYER_RUN_DOWN/UP/LEFT/RIGHT (StartRunningAnim: MOVE_SPEED_FAST_1, a tile in 8 frames).
+        0x3d..=0x40 => (Some(action - 0x3d), 8, true),
         0x4a | 0x4b => {
             let dx = player.0 - at.0;
             let dy = player.1 - at.1;
@@ -1143,6 +1169,9 @@ fn step(
             }
             (None, 1, false)
         }
+        // MOVEMENT_ACTION_LOCK_FACING_DIRECTION and _UNLOCK_ (event_object_movement.c): one frame that sets or clears the lock on his
+        // facing, which the walks here never turn.
+        0x4c | 0x4d => (None, 1, false),
         0x5a => {
             *face = original;
             (None, 1, false)
@@ -1370,6 +1399,38 @@ mod tests {
         assert!(actors.fall_progress(id).is_some_and(|p| p > 0.9), "nearly down");
         actors.advance_falls();
         assert!(!actors.actors[0].present, "it is gone from the room"); 
+    }
+
+    /// 0.21.0 (Victory Road, HandleBoulderActivateVictoryRoadSwitch): a boulder at rest on a floor switch runs the coord event of its cell, once
+    /// until it has left and come back; one still walking, or anywhere else, runs nothing; and nothing is pressed while a script holds the field.
+    #[test]
+    fn a_boulder_at_rest_on_a_floor_switch_runs_its_cells_script_once() {
+        let data = Data::source();
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        for (map, switches) in [("victory_road_1f", 1), ("victory_road_2f", 2), ("victory_road_3f", 1)] {
+            let m = &data.maps[map];
+            let found: Vec<&Coord> = m.coords.iter().filter(|c| c.script.contains("_FloorSwitch")).collect();
+            assert_eq!(found.len(), switches, "{map}: the floor switches of its coord events");
+            let object = m.objects.iter().find(|o| o.script == "EventScript_StrengthBoulder").cloned().expect("a boulder in the room");
+            let mut actors = Actors::default();
+            actors.map = map.to_string();
+            actors.push_actor(object, true, true);
+            let off = actors.actors[0].at;
+            assert!(actors.boulder_buttons(&world, &m.coords, true).is_empty() || world.maps.iter().any(|w| w.id == map && w.behavior(off) == crate::MB_STRENGTH_BUTTON), "{map}: on its own cell it presses nothing");
+            for coord in &found {
+                // Off every switch first: a boulder that goes from one switch straight onto the next has not left the first.
+                actors.actors[0].at = off;
+                actors.boulder_buttons(&world, &m.coords, true);
+                actors.actors[0].at = coord.at;
+                assert!(actors.boulder_buttons(&world, &m.coords, false).is_empty(), "{map}: not while a script holds the field");
+                assert_eq!(actors.boulder_buttons(&world, &m.coords, true), vec![coord.script.clone()], "{map}: it presses");
+                assert!(actors.boulder_buttons(&world, &m.coords, true).is_empty(), "{map}: once");
+                actors.actors[0].at = off;
+                actors.boulder_buttons(&world, &m.coords, true);
+                actors.actors[0].at = coord.at;
+                assert_eq!(actors.boulder_buttons(&world, &m.coords, true).len(), 1, "{map}: again when it has come back");
+            }
+        }
     }
 
     /// C-3 test 2: spoken to, a person finishes the step it is taking, turns to the player and stays turned

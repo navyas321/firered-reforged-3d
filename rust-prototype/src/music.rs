@@ -119,6 +119,10 @@ pub(super) const MAP_SONGS: [(u16, &str); 35] = [
     // 0.19.0 (recipe 11): MUS_NET_CENTER, MUS_SEVII_CAVE and MUS_SEVII_123, the songs of One Island's Pokemon Center, of Mt. Ember's caves and of the
     // first three islands.
     (328, "song-328"), (331, "song-331"), (335, "song-335"),
+    // 0.21.0 (recipe 12): MUS_VICTORY_ROAD (Route 23, the Indigo Plateau, Lance's and the Champion's rooms) and MUS_SLOW_PALLET (the Hall of Fame).
+    (295, "song-295"), (345, "song-345"),
+    // MUS_CREDITS: the credits' scene at the Indigo Plateau's door.
+    (290, "song-290"),
 ];
 
 /// A map's song's file name, or Pallet Town's for a song this game does not render.
