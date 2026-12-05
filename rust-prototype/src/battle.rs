@@ -988,7 +988,29 @@ pub fn base_damage_screened(
     solar_beam: bool,
     screen: bool,
 ) -> u32 {
-    base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false, true, screen, Doubles::default())
+    // The trainer AI's damage (AI_CalcDmg is CalculateBaseDamage, FireRed's form): HUGE POWER and PURE POWER double a physical move's
+    // ATTACK (pokemon.c 2437-2438), PLUS and MINUS pair with the other on the field (2484-2487; here the two battlers).
+    let mut user = attacker.clone();
+    if physical && matches!(user.ability, 37 | 74) {
+        user.stats[1] = (2 * u32::from(user.stats[1])).min(u32::from(u16::MAX)) as u16;
+    }
+    let paired = (attacker.ability == 57 && defender.ability == 58) || (attacker.ability == 58 && defender.ability == 57);
+    let doubles = Doubles { today: Today { plus_minus: !physical && paired, ..Today::default() }, ..Doubles::default() };
+    base_damage_core(&user, defender, power, move_type, critical, physical, weather, solar_beam, false, true, screen, doubles)
+}
+/// The confusion self-hit, FireRed's form (battle_util.c 1424: a full CalculateBaseDamage, POUND's 40 power, the Pokemon at
+/// itself): HUGE POWER and PURE POWER double the ATTACK, and HUSTLE, GUTS and MARVEL SCALE read as they do in a move.
+/// Today's confusion damage reads no ability (`base_damage`).
+pub fn base_damage_self_hit(mon: &Mon) -> u32 {
+    let mut user = mon.clone();
+    if matches!(user.ability, 37 | 74) {
+        user.stats[1] = (2 * u32::from(user.stats[1])).min(u32::from(u16::MAX)) as u16;
+    }
+    let mut target = mon.clone();
+    if target.ability == 169 {
+        target.ability = 0; // FUR COAT is an Alolan ability, not CalculateBaseDamage's
+    }
+    base_damage_core(&user, &target, 40, 0, false, true, 0, false, true, true, false, Doubles::default())
 }
 /// What a double battle changes in CalculateBaseDamage (pokemon.c): both of these read CountAliveMonsInBattle(BATTLE_ALIVE_DEF_SIDE)
 /// == 2, which counts the places not in gAbsentBattlerFlags (pokemon.c 2672-2678), not the ones with HP.
@@ -1014,16 +1036,19 @@ pub struct Today {
     pub on: bool,
     /// The chain as a fraction of 4096 (4096 for none).
     pub atk_chain: u32,
+    /// FireRed's form of PLUS and MINUS (pokemon.c 2484-2487): the attacker holds one and any battler on the field holds the other,
+    /// so a special move's SP. ATK is half again (today's form is the chain's, with an ally only).
+    pub plus_minus: bool,
 }
 impl Default for Today {
     fn default() -> Self {
-        Today { on: false, atk_chain: 4096 }
+        Today { on: false, atk_chain: 4096, plus_minus: false }
     }
 }
 impl Today {
     /// The chain after one more handler's factor (chainModify: previous times next, rounded, over 4096).
     pub fn chained(self, factor: u32) -> Self {
-        Today { on: true, atk_chain: (self.atk_chain * factor + 2048) >> 12 }
+        Today { on: true, atk_chain: (self.atk_chain * factor + 2048) >> 12, plus_minus: self.plus_minus }
     }
     /// The attacking stat through the chain.
     pub fn apply(self, atk: u32) -> u32 {
@@ -1081,6 +1106,10 @@ fn base_damage_core(
     if engine && physical && attacker.ability == 55 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
+    // PLUS and MINUS (pokemon.c 2484-2487), FireRed's form: the pairing is found by the caller (`Today::plus_minus`).
+    if engine && !physical && doubles.today.plus_minus {
+        attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
+    }
     if engine && physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
@@ -1090,11 +1119,19 @@ fn base_damage_core(
         stage(attack, attacker.stages[attack_stage])
     };
     let atk = doubles.today.apply(atk);
+    // MARVEL SCALE (pokemon.c 2490-2491): half again the DEFENSE of a physical move at a Pokemon with a status.
+    // Today's form (data/abilities.ts marvelscale onModifyDef) is a chain on the stat after its stage.
+    let marvel = engine && physical && defender.ability == 63 && defender.status != 0;
+    let mut defense = defender.stats[defense_stat];
+    if marvel && !doubles.today.on {
+        defense = (150 * u32::from(defense) / 100).min(u32::from(u16::MAX)) as u16;
+    }
     let def = if critical && defender.stages[defense_stage] >= 6 {
-        defender.stats[defense_stat] as u32
+        defense as u32
     } else {
-        stage(defender.stats[defense_stat], defender.stages[defense_stage])
+        stage(defense, defender.stages[defense_stage])
     };
+    let def = if marvel && doubles.today.on { modern_modify(def, 6144, 4096) } else { def };
     // FUR COAT (an Alolan ability, FV-6f: owned under FireRed's rules too): a physical hit's DEFENSE doubled, after its stage.
     let def = if engine && physical && defender.ability == 169 { def * 2 } else { def };
     let mut damage = atk * power as u32 * (2 * attacker.level as u32 / 5 + 2) / def / 50;
@@ -1187,16 +1224,25 @@ pub fn base_damage_modern_today(attacker: &Mon, defender: &Mon, power: u16, move
     if physical && attacker.ability == 55 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
+    if !physical && today.plus_minus {
+        attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
+    }
     if physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
     let atk = if critical && attacker.stages[attack_stage] <= 6 { u32::from(attack) } else { stage(attack, attacker.stages[attack_stage]) };
     let atk = today.apply(atk);
+    let marvel = physical && defender.ability == 63 && defender.status != 0;
+    let mut defense = defender.stats[defense_stat];
+    if marvel && !today.on {
+        defense = (150 * u32::from(defense) / 100).min(u32::from(u16::MAX)) as u16;
+    }
     let def = if critical && defender.stages[defense_stage] >= 6 {
-        u32::from(defender.stats[defense_stat])
+        u32::from(defense)
     } else {
-        stage(defender.stats[defense_stat], defender.stages[defense_stage])
+        stage(defense, defender.stages[defense_stage])
     };
+    let def = if marvel && today.on { modern_modify(def, 6144, 4096) } else { def };
     let def = if defense_x2 { def * 2 } else { def };
     let rain = weather & 1 != 0;
     let sun = weather & (0b11 << 5) != 0;
