@@ -56,8 +56,8 @@ impl Looks {
     fn of(&mut self, aura: size::Aura, materials: &mut Assets<StandardMaterial>, kit: &move_kit::Kit) -> Set {
         let slot = if aura == size::Aura::Red { &mut self.red } else { &mut self.blue };
         slot.get_or_insert_with(|| Set {
-            shell: materials.add(glow(aura.rgb(), 0.13, None, false)),
-            glow: materials.add(glow(aura.rgb(), 0.7, Some(kit.picture("soft")), true)),
+            shell: materials.add(glow(aura.rgb(), 0.3, None, false)),
+            glow: materials.add(glow(aura.rgb(), 1., Some(kit.picture("soft")), true)),
             spark: materials.add(glow(aura.spark_rgb(), 1., Some(kit.picture("spark")), true)),
         })
         .clone()
@@ -121,15 +121,15 @@ pub(super) fn field_auras(
         let grow = r.scale().clamp(0., 1.);
         let breathe = size::breathe(t, part.id);
         *at = match part.part {
-            SHELL => Transform::from_translation(Vec3::new(x, ground + h * 0.5, z)).with_scale(Vec3::new(h * 0.6, h * 0.62, h * 0.6) * (breathe * grow).max(0.001)),
-            GLOW => Transform::from_translation(Vec3::new(x, ground + 0.015, z))
+            SHELL => Transform::from_translation(Vec3::new(x, ground + h * 0.5, z)).with_scale(Vec3::new(h.max(0.6) * 0.75, h.max(0.6) * 0.78, h.max(0.6) * 0.75) * (breathe * grow).max(0.001)),
+            GLOW => Transform::from_translation(Vec3::new(x, ground + 0.55, z))
                 .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
-                .with_scale(Vec3::splat((h * 1.7 * breathe * grow).max(0.001))),
+                .with_scale(Vec3::splat((h.max(0.6) * 2.6 * breathe * grow).max(0.001))),
             k => {
                 let spark = size::sparks(t, part.id)[usize::from(k - FIRST_SPARK)];
                 let place = Vec3::new(x, ground, z) + Vec3::new(spark.offset[0], spark.offset[1], spark.offset[2]) * h;
                 // The kit's four-point picture has clear margins: drawn larger than its size, never smaller than a finger's width, fading by its opacity.
-                Transform::from_translation(place).with_rotation(rotation).with_scale(Vec3::splat(((spark.size * h * 2.2).max(0.06) * spark.alpha * grow).max(0.001)))
+                Transform::from_translation(place).with_rotation(rotation).with_scale(Vec3::splat(((spark.size * h * 3.2).max(0.12) * spark.alpha * grow).max(0.001)))
             }
         };
         if *visibility != Visibility::Inherited {
