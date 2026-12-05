@@ -137,20 +137,21 @@ pub fn frontier_report(world: &World, from: &At, map: &str) -> Vec<String> {
 /// The item balls that shut the way: the scripts of the balls on `from`'s map that stand beside a cell the walk reaches there and leave
 /// something beyond them unreached, nearest first. A ball is taken by talking to it and is gone after, so a player whose way is shut
 /// by one takes it and walks on (FireRed's Hideout B2F has balls in its corridors).
-pub fn blocking_items(world: &World, from: &At) -> Vec<String> {
+pub fn blocking_items(world: &World, from: &At) -> Vec<(String, String)> {
     let mut seen: std::collections::HashSet<At> = std::collections::HashSet::from([from.clone()]);
     let mut queue = VecDeque::from([from.clone()]);
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<(String, String)> = Vec::new();
     while let Some(at) = queue.pop_front() {
         if seen.len() > LIMIT {
             break;
         }
         for d in [NORTH, SOUTH, WEST, EAST] {
-            if at.map == from.map && collision(world, &at.map, at.cell, at.elevation, d) == Collision::Npc {
+            if collision(world, &at.map, at.cell, at.elevation, d) == Collision::Npc {
                 let q = at.cell.offset(d);
                 if let Some(n) = world.map(&at.map).npcs.iter().find(|n| n.claims(q) && n.graphics == "OBJ_EVENT_GFX_ITEM_BALL") {
-                    if !out.contains(&n.script) {
-                        out.push(n.script.clone());
+                    let found = (at.map.clone(), n.script.clone());
+                    if !out.contains(&found) {
+                        out.push(found);
                     }
                 }
             }
@@ -256,7 +257,7 @@ mod tests {
         b2f.npcs.push(ball(Cell(15, 3)));
         let on_b2f = At { map: "rocket_hideout_b2f".into(), cell: Cell(14, 3), elevation: 3 };
         let found = blocking_items(&w, &on_b2f);
-        assert_eq!(found, ["RocketHideout_B2F_EventScript_ItemTest"], "the ball in the corridor shuts the way");
+        assert_eq!(found.first(), Some(&("rocket_hideout_b2f".to_string(), "RocketHideout_B2F_EventScript_ItemTest".to_string())), "the ball in the corridor shuts the way");
     }
     /// The Rocket Hideout's spinner floor (B2F and B3F) is part of the way down to GIOVANNI (0.16.0 R-12): a way from B1F's entrance to
     /// B4F exists, every step of it is one the game takes (`step` slides the player on a spinner tile as `Game::spin_step` does), and

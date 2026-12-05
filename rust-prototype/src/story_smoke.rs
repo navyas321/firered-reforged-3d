@@ -1054,7 +1054,7 @@ pub(super) fn drive(
                 }
                 // An item ball in a corridor shuts the way until it is taken: a player takes it (FireRed's Hideout B2F has them in its halls).
                 if let Some(ball) = firered_native_prototype::route::blocking_items(&s.world, &at).first() {
-                    let (here, script) = (at.map.clone(), ball.clone());
+                    let (here, script) = ball.clone();
                     if sm.act_t % 600 == 1 {
                         sm.note(format!("an item ball shuts the way: taking {script} on {here}"));
                     }
