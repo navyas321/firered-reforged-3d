@@ -157,6 +157,13 @@ class GLB:
         out += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(self.bin), 0x004E4942) + self.bin
         open(path, 'wb').write(out)
 
+# D-505 (Route 3's pale dirt patches): the ground's grass and soil pictures are blended by the soil weight at each vertex, as Let's Go's
+# terrain does, not picked one per face (S-24's cut line left whole faces of the paler grass picture inside a dirt path). The grass picture
+# lies under every ground face; the soil picture lies over it as a second layer whose vertex alpha is the soil weight.
+SMOOTH_GROUND = True
+SOIL_LIFT = 0.3     # model units: the soil layer rides this far above the grass layer so the two never fight for the depth
+
+
 def is_cut_card(mat):
     """BL-3289: a card cut out by its 'green_hikari' atlas (no blend, the second coordinates)."""
     values = mat.get('values', {})
@@ -723,7 +730,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 col_ext.append((1.0, 1.0, 1.0, 1.0))
             return i
         for pi, poly in enumerate(mesh['polys']):
-            if not (m['materials'][poly['material']]['shader'] or '').startswith('FieldGroundShader'):
+            if SMOOTH_GROUND or not (m['materials'][poly['material']]['shader'] or '').startswith('FieldGroundShader'):
                 continue
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
@@ -772,6 +779,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 uv_acc[t] = g.acc([(u[0], 1 - u[1] if flipv else u[1]) for u in src], 'VEC2')
             return uv_acc[t]
         prims = {}
+        soil_layer = {}
         for pi, poly in enumerate(mesh['polys']):
             mat = m['materials'][poly['material']]
             shader = mat['shader'] or ''
@@ -808,6 +816,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
                 tc = near[1] if near else (colr[a] + colr[b2] + colr[c]) / 3
                 s, uvt = choose(shader_t, mat_t, m, tn, tc)
+                if SMOOTH_GROUND and near is None and shader_t.startswith('FieldGroundShader'):
+                    s, uvt = choose(shader_t, mat_t, m, tn, 0.0)           # the grass picture under every ground face
+                    if max(colr[a], colr[b2], colr[c]) > 0.02:
+                        soil_layer.setdefault((mi_t, choose(shader_t, mat_t, m, tn, 1.0)), []).extend((a, b2, c))
                 prims.setdefault((mi_t, s, uvt), []).extend((a, b2, c))
         primitives = []
         for (mi, s, uvt), idx in prims.items():
@@ -837,6 +849,22 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             if u1 is not None: attrs['TEXCOORD_1'] = u1
             if ca is not None: attrs['COLOR_0'] = ca
             primitives.append(dict(attributes=attrs, indices=ia, material=mid))
+        if soil_layer:
+            # The soil layer: the soil picture over the grass, alpha = the soil weight at each vertex (the vertex colours' own tint and shade kept).
+            base_cols = colours if colours is not None else [(1.0, 1.0, 1.0, 1.0)] * len(pos)
+            sa = g.acc([(c_[0], c_[1], c_[2], max(0.0, min(1.0, colr[v] if v < len(colr) else 0.0))) for v, c_ in enumerate(base_cols)], 'VEC4')
+            pa_up = g.acc([(x, y + SOIL_LIFT, z) for x, y, z in pos], 'VEC3', minmax=True)
+            for (mi, (s, uvt)), idx in soil_layer.items():
+                mat = m['materials'][mi]
+                tn = tex_name(m, mat, s) if s else None
+                if not tn:
+                    continue
+                ex = lg_extras(g, m, mat, mat['shader'] or '', texdir, tn)
+                mid = g.material('%s|%s_soil' % (mat['name'], tn), os.path.join(texdir, tn + '.png'), False, False, None, ex, 0.5, True)
+                ia = g.acc(idx, 'SCALAR', comp=5125, target=34963)
+                attrs = dict(POSITION=pa_up, NORMAL=na, TEXCOORD_0=uva(3 if ex and ex['kind'] != KIND_PLAIN else uvt), COLOR_0=sa)
+                if u1 is not None: attrs['TEXCOORD_1'] = u1
+                primitives.append(dict(attributes=attrs, indices=ia, material=mid))
         if not primitives:
             continue
         g.j['meshes'].append(dict(name=bone['name'] if bone else 'mesh%d' % grp['mesh'], primitives=primitives))
