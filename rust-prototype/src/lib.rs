@@ -46,6 +46,7 @@ pub mod own_words;
 pub mod people_models;
 pub mod ma0;
 pub mod answers;
+pub mod letsgo_dress;
 pub mod big_moments;
 pub mod move_looks;
 pub mod move_sounds;

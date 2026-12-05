@@ -461,6 +461,8 @@ struct BigRun {
     turn: u8,
     charging: bool,
     armed: bool,
+    /// Where Let's Go's timeline cuts the camera (a part of the look), O4 (MO-37): the look has the three shots without being a big move.
+    cut: Option<f32>,
 }
 
 /// A critical hit, a faint or the hit that ends a battle playing (MO-22): `t` of `secs`, on `side`.
@@ -1595,6 +1597,14 @@ impl Player {
                 self.shot = Some(Shot { weights, mods, amount: 1., side: b.side, target: b.target, swing: 0. });
                 return;
             }
+            // O4: a Let's Go timeline that names a camera cuts the look: the three shots, the first until the camera's frame.
+            if let (None, Some(cut)) = (b.mv.as_ref(), b.cut.filter(|_| b.serial == l.serial)) {
+                let windup = (cut * l.row_length).min(l.hit_secs * 0.8);
+                let weights = big_moments::shot_weights(l.t, windup, l.hit_secs, l.length, ease);
+                let mods = big_moments::style_mods("three", b.turn, false);
+                self.shot = Some(Shot { weights, mods, amount: 1., side: b.side, target: b.target, swing: 0. });
+                return;
+            }
         }
         // The Mega scene (MO-28): the side view, turning a slow quarter circle round the Pokemon through the scene.
         if let Some(l) = self.look.as_ref().filter(|l| l.move_id.starts_with(firered_native_prototype::move_looks::MEGA_SCENE)) {
@@ -1666,8 +1676,9 @@ impl Player {
                 if self.battle_scenes == Scenes::Full && !firered_native_prototype::move_looks::is_stat_look(&move_id) {
                     if let Some(r) = row.as_ref() {
                         let mv = big_moments::big(&move_id).cloned();
-                        if mv.is_some() || r.step >= 2 {
-                            self.big = Some(BigRun { serial: self.look_serial, mv, windup: r.windup, step: r.step, kind: r.kind.clone(), side, target: if at_self { side } else { target }, turn, charging, armed: false });
+                        let cut = r.cuts.first().copied();
+                        if mv.is_some() || r.step >= 2 || cut.is_some() {
+                            self.big = Some(BigRun { serial: self.look_serial, mv, windup: r.windup, step: r.step, kind: r.kind.clone(), side, target: if at_self { side } else { target }, turn, charging, armed: false, cut });
                         }
                     }
                 }

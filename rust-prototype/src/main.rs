@@ -578,6 +578,14 @@ fn main() {
     } else {
         PathBuf::from("assets")
     };
+    // O4 (MO-37, MO-39): a player with Let's Go has its effects manifest Setup made on this PC (assets/letsgo_effects): the rows it dresses are
+    // installed before anything draws. With FireRed alone there is no manifest and every row plays as the file has it.
+    if let Some(fx) = firered_native_prototype::letsgo_dress::read(&asset_root) {
+        let rows = firered_native_prototype::letsgo_dress::dress_all(firered_native_prototype::move_looks::looks(), &fx);
+        let (pictures, _) = firered_native_prototype::letsgo_dress::needed(&rows);
+        move_kit::set_external(pictures.iter().map(|s| format!("{}{s}", firered_native_prototype::letsgo_dress::PICTURE_PREFIX)).collect());
+        firered_native_prototype::move_looks::install_dress(rows);
+    }
     if args.iter().any(|v| v == "--check") {
         persistence::check_world(&world, &base).expect("Native field startup/integration");
         field_screen::check_walking(&world).expect("Native walking encounters/Repel integration");
@@ -1376,6 +1384,7 @@ fn main() {
         .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
         .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
+        .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))

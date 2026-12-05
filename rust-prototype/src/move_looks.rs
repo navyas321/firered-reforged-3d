@@ -302,6 +302,31 @@ pub struct Row {
     /// MO-6: for an added move, the FireRed move whose parts it started from (the sounds' own pairing).
     #[serde(default)]
     pub like: String,
+    /// The game's own number of the move (a FireRed move's place in its table, an added move's national number): what Let's Go's files are
+    /// numbered by (O4, `letsgo_dress`).
+    #[serde(default)]
+    pub num: u32,
+    /// O4: effect models of Let's Go's drawn on this look (only a Row made by `letsgo_dress`: the file has none) and the places on the look
+    /// where its timeline cuts the camera, as parts of the look.
+    #[serde(default)]
+    pub models: Vec<ModelPart>,
+    #[serde(default)]
+    pub cuts: Vec<f32>,
+}
+
+/// One of Let's Go's effect models (a .glb Setup made) on a look: it shows from `t0` to `t1` (parts of the look) moving from the place `from`
+/// to `to`, `r` of the height of `on`'s Pokemon across.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct ModelPart {
+    /// Under the assets folder: `letsgo_effects/models/<name>.glb`.
+    pub file: String,
+    pub t0: f32,
+    pub t1: f32,
+    pub from: Place,
+    pub to: Place,
+    #[serde(rename = "ref")]
+    pub on: Side,
+    pub r: f32,
 }
 
 /// The part of a row the charge turn replaces: a charge on the user, the user staying on its spot.
@@ -420,6 +445,11 @@ impl Looks {
     pub fn row(&self, move_id: &str) -> Option<&Row> {
         self.moves.get(move_id)
     }
+    /// Every row as the game plays it: Let's Go's dress (O4) where a player has one, else the file's own.
+    pub fn playing(&self) -> impl Iterator<Item = &Row> {
+        let dress = dress();
+        self.moves.iter().map(move |(id, r)| dress.and_then(|d| d.get(id)).unwrap_or(r))
+    }
     /// The row a look plays: the move's own, or on the FIRST turn of a two-turn move (`charging`, which the engine's event
     /// says: its effect takes two turns and the user is not yet charged) a charge on the user.
     pub fn row_for(&self, move_id: &str, charging: bool) -> Option<Row> {
@@ -429,7 +459,7 @@ impl Looks {
         if let Some(key) = move_id.strip_prefix(MEGA_SCENE) {
             return mega_scene(key);
         }
-        let mut row = self.moves.get(move_id)?.clone();
+        let mut row = dress().and_then(|d| d.get(move_id)).or_else(|| self.moves.get(move_id))?.clone();
         if charging {
             let c = &self.charge_turn;
             (row.recipe, row.body, row.start, row.end, row.hit, row.length, row.fast, row.parts, row.view, row.push) = (c.recipe.clone(), c.body.clone(), c.start.clone(), c.end.clone(), c.hit, c.length, c.fast, c.parts.clone(), c.view.clone(), c.push);
@@ -650,6 +680,19 @@ fn check_pieces(id: &str, parts: &[Piece]) -> Result<(), String> {
 }
 
 /// The checked-in rows, read once.
+/// The rows Let's Go's files dress (O4, made once at the game's start by `letsgo_dress`, from the player's own files; none without them).
+static DRESS: OnceLock<HashMap<String, Row>> = OnceLock::new();
+
+/// Sets the dressed rows (once; a second call is ignored).
+pub fn install_dress(rows: HashMap<String, Row>) {
+    let _ = DRESS.set(rows);
+}
+
+/// The dressed rows, if any were installed.
+pub fn dress() -> Option<&'static HashMap<String, Row>> {
+    DRESS.get().filter(|d| !d.is_empty())
+}
+
 pub fn looks() -> &'static Looks {
     static LOOKS: OnceLock<Looks> = OnceLock::new();
     LOOKS.get_or_init(|| Looks::parse(FILE).expect("move-looks.json (made by tools/gen_move_looks.py)"))

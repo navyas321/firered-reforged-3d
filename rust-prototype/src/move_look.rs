@@ -38,11 +38,95 @@ const MIN_HEIGHT_M: f32 = 0.3;
 const UNKNOWN_HEIGHT_M: f32 = 0.7;
 
 /// Makes the kit and the shared materials once, at the game's start: nothing is built when a look begins.
-pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut assets: ResMut<Assets<StandardMaterial>>) {
-    let kit = Kit::new(&mut meshes, &mut images);
+pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut assets: ResMut<Assets<StandardMaterial>>, server: Res<AssetServer>) {
+    let mut kit = Kit::new(&mut meshes, &mut images);
+    // O4 (MO-37): for a player with Let's Go, the pictures and effect models its dressed rows ask for are started loading now, from the files
+    // Setup made on this PC (nothing is loaded while a look plays); without Let's Go there are none.
+    let mut scenes = LookScenes::default();
+    if let Some(rows) = move_looks::dress() {
+        let (pictures, models) = firered_native_prototype::letsgo_dress::needed(rows);
+        for stem in pictures {
+            kit.external.insert(format!("{}{stem}", firered_native_prototype::letsgo_dress::PICTURE_PREFIX), server.load(format!("letsgo_effects/pictures/{stem}.png")));
+        }
+        for file in models {
+            let scene = server.load(GltfAssetLabel::Scene(0).from_asset(file.clone()));
+            scenes.0.insert(file, scene);
+        }
+    }
+    c.insert_resource(scenes);
     c.insert_resource(Materials::new(&mut assets));
     c.insert_resource(DrawStats::default());
     c.insert_resource(kit);
+}
+
+/// Let's Go's effect models the dressed rows ask for, loaded at the game's start (O4); empty without Let's Go.
+#[derive(Resource, Default)]
+pub(super) struct LookScenes(pub HashMap<String, Handle<Scene>>);
+
+/// One of Let's Go's effect models on the look playing: which look (its serial) and which of the row's models.
+#[derive(Component)]
+pub(super) struct LookModel {
+    serial: u32,
+    index: usize,
+}
+
+/// Draws the effect models of a dressed look (O4): each is made when its look begins, shown from its `t0` to its `t1` at its place, and gone
+/// with the look. A row with none (every row without Let's Go) costs one query over nothing.
+pub(super) fn models_on_look(
+    mut c: Commands,
+    screen: Res<battle_screen::Screen>,
+    director: Res<battle_director::Director>,
+    scenes: Res<LookScenes>,
+    catalog: Option<Res<models::Catalog>>,
+    characters: Query<&models::Character>,
+    mut live: Query<(Entity, &LookModel, &mut Transform, &mut Visibility)>,
+    mut last: Local<[f32; 4]>,
+) {
+    let look = director.player.look.clone().filter(|l| screen.active && l.delay <= 0.);
+    let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging)).filter(|r| !r.models.is_empty());
+    let (Some(look), Some(row)) = (look, row) else {
+        for (e, ..) in &live {
+            c.entity(e).despawn();
+        }
+        return;
+    };
+    for (e, m, ..) in &live {
+        if m.serial != look.serial {
+            c.entity(e).despawn();
+        }
+    }
+    if !live.iter().any(|(_, m, ..)| m.serial == look.serial) {
+        for (index, part) in row.models.iter().enumerate() {
+            if let Some(scene) = scenes.0.get(&part.file) {
+                c.spawn((LookModel { serial: look.serial, index }, SceneRoot(scene.clone()), Transform::default(), Visibility::Hidden));
+            }
+        }
+        return;
+    }
+    let layout = battle_stage::Layout::of(&screen);
+    let heights = heights_now(&characters, &catalog, &mut last);
+    let target_side = if look.at_self { look.side } else { look.target };
+    let spot = |side: usize| layout.battler(side) + director.player.body[side];
+    let (user, target) = (spot(look.side), spot(target_side));
+    let u = (look.t / look.row_length.max(0.01)).clamp(0., 1.);
+    for (_, m, mut tr, mut vis) in &mut live {
+        let Some(part) = row.models.get(m.index).filter(|_| m.serial == look.serial) else { continue };
+        if u < part.t0 || u > part.t1 {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        let w = (u - part.t0) / (part.t1 - part.t0).max(0.01);
+        let place = |p: Place| match p {
+            Place::Start => user + Vec3::Y * heights[look.side] * 0.5,
+            Place::End => target + Vec3::Y * heights[target_side] * 0.5,
+            Place::Over => target + Vec3::Y * heights[target_side] * 2.,
+            Place::Mid => (user + target) * 0.5 + Vec3::Y * heights[look.side] * 0.5,
+        };
+        let height = if part.on == Side::User { heights[look.side] } else { heights[target_side] };
+        tr.translation = place(part.from).lerp(place(part.to), w);
+        tr.scale = Vec3::splat((part.r * height).max(0.1));
+        *vis = Visibility::Inherited;
+    }
 }
 
 /// A tiny piece drawn once at a battle's start for each pipeline variant (shape, picture, blend) the rows can ask for.
@@ -67,7 +151,7 @@ pub(super) fn warm_set() -> &'static WarmSet {
         let stats = move_looks::stat_rows();
         // MO-21, MO-31: the ground marks are drawn from the same shared materials as any mesh part, so every mark of every type is in the set.
         let mark_pieces: Vec<Piece> = firered_native_prototype::big_moments::mark_names().into_iter().filter_map(|n| firered_native_prototype::big_moments::mark_part(n, 1.0)).map(Piece::Mesh).collect();
-        let mut rows: Vec<(&str, &[Piece])> = looks.moves.values().chain(stats.iter()).map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
+        let mut rows: Vec<(&str, &[Piece])> = looks.playing().chain(stats.iter()).map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
         // The charge turn is worn by a move of any type: its parts take that move's type's colour.
         let kinds: std::collections::BTreeSet<&str> = looks.moves.values().map(|r| r.kind.as_str()).collect();
         for kind in kinds {
