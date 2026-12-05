@@ -4332,7 +4332,7 @@ mod tests {
         let grass = Sway { base: Quat::IDENTITY, phase: 0., amount: 0.07 };
         let tree = Sway { base: Quat::IDENTITY, phase: 0., amount: 0.012 };
         let mut gust = Gust::default();
-        let ev = MarkEvent { serial: 1, marks: vec![("scorch".into(), 1.0)], side: 1, kind: "FIRE".into() };
+        let ev = MarkEvent { serial: 1, marks: vec![("scorch".into(), 1.0)], side: 1, kind: "FIRE".into(), clear: false };
         take_mark(&mut gust, Some(&ev), |side| {
             assert_eq!(side, 1);
             Vec3::new(10., 0., 10.)

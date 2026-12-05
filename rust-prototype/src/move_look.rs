@@ -942,6 +942,7 @@ pub(super) struct LookMark {
     born: f32,
     at: Vec3,
     tint: [f32; 3],
+    side: usize,
 }
 
 /// The marks a hit leaves (the director's `mark`, once for each): a scorch, a puddle, frost, a crack, cut grass, dust. They are the one thing
@@ -969,6 +970,14 @@ pub(super) fn marks(
         let layout = battle_stage::Layout::of(&screen);
         let at = layout.battler(ev.side.min(layout.count() - 1));
         let tint = move_looks::type_ramp(if ev.kind.is_empty() { "NORMAL" } else { ev.kind.as_str() })[1];
+        if ev.clear {
+            for (e, m, ..) in &live {
+                if m.side == ev.side {
+                    c.entity(e).despawn();
+                }
+            }
+            return;
+        }
         // MO-30: at most six alive; the oldest go first.
         let mut alive: Vec<(f32, Entity)> = live.iter().map(|(e, m, ..)| (m.born, e)).collect();
         alive.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -980,7 +989,7 @@ pub(super) fn marks(
         for (name, scale) in &ev.marks {
             let Some(part) = big_moments::mark_part(name, *scale) else { continue };
             c.spawn((
-                LookMark { part, born: now, at, tint },
+                LookMark { part, born: now, at, tint, side: ev.side },
                 Mesh3d(kit.ring.clone()),
                 MeshMaterial3d(mats.clear.clone()),
                 Transform::default(),
