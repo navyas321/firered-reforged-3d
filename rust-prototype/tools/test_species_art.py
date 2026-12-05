@@ -80,8 +80,10 @@ def main():
         tiles = bytes((n + i) % 16 | (((n + i + 1) % 16) << 4) for i in range(2048))
         for table in ('gMonFrontPicTable', 'gMonBackPicTable'):
             rom[sym[table] + 8 * n:sym[table] + 8 * n + 4] = place(lz_stored(tiles))
-        rom[sym['gMonPaletteTable'] + 8 * n:sym['gMonPaletteTable'] + 8 * n + 4] = place(lz_stored(pal(n)))
-        rom[sym['gMonShinyPaletteTable'] + 8 * n:sym['gMonShinyPaletteTable'] + 8 * n + 4] = place(lz_stored(pal(n + 50)))
+        # CASTFORM (number 385) has four palettes in each block, one for each form, as FireRed's own file has (normal first).
+        extra = pal(n + 1) * 3 if n == 385 else b''
+        rom[sym['gMonPaletteTable'] + 8 * n:sym['gMonPaletteTable'] + 8 * n + 4] = place(lz_stored(pal(n) + extra))
+        rom[sym['gMonShinyPaletteTable'] + 8 * n:sym['gMonShinyPaletteTable'] + 8 * n + 4] = place(lz_stored(pal(n + 50) + extra))
         rom[sym['gMonIconTable'] + 4 * n:sym['gMonIconTable'] + 4 * n + 4] = place(icon_tiles(n))
         rom[sym['gMonIconPaletteIndices'] + n] = n % 3
     with tempfile.TemporaryDirectory() as tmp:
@@ -100,7 +102,7 @@ def main():
         # 386 kinds: 4 pictures and 1 icon each (the first ten are some of those names), and the egg.
         assert len(list(out.glob('*.png'))) == 386 * 5 + 1, len(list(out.glob('*.png')))
         # A picture's colours: the normal and the shiny palette of the kind.
-        for key, n in (('chikorita', 152), ('deoxys', 410)):
+        for key, n in (('chikorita', 152), ('deoxys', 410), ('castform', 385)):
             if (key, n) not in kinds:
                 continue
             w, h, normal = png_pixels((out / (key + '_front.png')).read_bytes())
@@ -119,6 +121,13 @@ def main():
         # The egg's icon is number 412's.
         _, _, egg = png_pixels((out / 'egg_icon.png').read_bytes())
         assert egg[0][0] == rgb(struct.unpack_from('<16H', rom, 0x8000 + 32 * (412 % 3))[(0 + 412) % 15 + 1])
+    # A picture that cannot be read is left out with a line; the rest are still made (never a failed Setup).
+    bad = bytearray(rom)
+    bad[sym['gMonFrontPicTable'] + 8 * 25:sym['gMonFrontPicTable'] + 8 * 25 + 4] = struct.pack('<I', 0x08000000 + 0x3FFFF0)
+    with tempfile.TemporaryDirectory() as tmp:
+        records = iba.species_art(bytes(bad), sym, Path(tmp), kinds)
+        assert not (Path(tmp) / 'pikachu_front.png').exists() and (Path(tmp) / 'pikachu.png').is_file() and (Path(tmp) / 'bulbasaur_front.png').is_file()
+        assert len(list(Path(tmp).glob('*.png'))) == 386 * 5 - 2 and len(records) == len(set(r['name'] for r in records))
     print('species art: ok (386 kinds, 5 files each, and the egg icon)')
 
 if __name__ == '__main__':
