@@ -105,7 +105,7 @@ impl SoundGate {
 /// The songs today's maps play, by their number in FireRed's song table, and the file each is rendered to
 /// (U1, MUSIC-U0-what-the-file-holds.md): always by number, never by FireRed's name for a song. Pallet Town's
 /// and Route 1's keep the names Setup has always used.
-pub(super) const MAP_SONGS: [(u16, &str); 40] = [
+pub(super) const MAP_SONGS: [(u16, &str); 41] = [
     (300, "pallet"), (291, "route1"), (264, "song-264"), (273, "song-273"), (274, "song-274"), (275, "song-275"),
     (280, "song-280"), (287, "song-287"), (288, "song-288"), (289, "song-289"), (292, "song-292"), (293, "song-293"),
     (294, "song-294"), (301, "song-301"), (303, "song-303"), (304, "song-304"), (306, "song-306"), (308, "song-308"),
@@ -122,10 +122,18 @@ pub(super) const MAP_SONGS: [(u16, &str); 40] = [
     // 0.23.0 (recipe 11): MUS_SEVII_ROUTE, MUS_SEVII_DUNGEON, MUS_SEVII_45, MUS_SEVII_67 and MUS_TRAINER_TOWER, the songs of the routes and ruins of the
     // Sevii Islands, of Four and Five Island, of Six and Seven Island and of the Trainer Tower.
     (333, "song-333"), (334, "song-334"), (336, "song-336"), (337, "song-337"), (344, "song-344"),
+    // 0.24.0 (recipe 11): MUS_ENCOUNTER_DEOXYS, the song DEOXYS rises to on Birth Island (BirthIsland_Exterior_EventScript_Deoxys: playbgm).
+    (343, "song-343"),
 ];
 
-/// A map's song's file name, or Pallet Town's for a song this game does not render.
+/// MUS_NONE: a map that has no song (Birth Island's outside and harbour); the game is silent there until a script asks for one.
+pub const MUS_NONE: u16 = 0xFFFF;
+
+/// A map's song's file name, silence for a map with none (MUS_NONE), or Pallet Town's for a song this game does not render.
 pub(super) fn map_song(song: u16) -> &'static str {
+    if song == MUS_NONE {
+        return NO_SONG;
+    }
     MAP_SONGS.iter().find(|(n, _)| *n == song).map_or("pallet", |(_, f)| f)
 }
 
@@ -255,7 +263,7 @@ pub(super) fn update(
     }
     // An import from before every map had its song (FireRed music recipe 2) has Pallet Town's and Route 1's
     // only: Route 1's song on Route 1, Pallet Town's everywhere else, as before.
-    if !battle.active && !from_script && !music.base.join("music").join(format!("{theme}.wav")).exists() {
+    if !battle.active && !from_script && theme != NO_SONG && !music.base.join("music").join(format!("{theme}.wav")).exists() {
         theme = if song == 291 { "route1" } else { "pallet" };
     }
     // A song a script asked for: through the same file names every song has; a song with no file in the installed set is
@@ -492,7 +500,7 @@ mod tests {
     #[test]
     fn every_map_s_song_is_rendered_and_played() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-        let missing: Vec<(String, u16)> = world.maps.iter().filter(|m| !super::MAP_SONGS.iter().any(|(n, _)| *n == m.music)).map(|m| (m.id.clone(), m.music)).collect();
+        let missing: Vec<(String, u16)> = world.maps.iter().filter(|m| m.music != super::MUS_NONE && !super::MAP_SONGS.iter().any(|(n, _)| *n == m.music)).map(|m| (m.id.clone(), m.music)).collect();
         assert!(missing.is_empty(), "maps whose song is not rendered: {missing:?}");
         let script = include_str!("../tools/import_music.py");
         for (n, file) in super::MAP_SONGS {

@@ -435,6 +435,8 @@ layout_numbers = {x['id']:i for i,x in enumerate(json.loads((REF/'data/layouts/l
 # Each map's own song by its number (U1, MUSIC-U0-what-the-file-holds.md): always by number, never by
 # FireRed's name for it (its "Fuchsia" song is Cerulean City's).
 SONGS = {m.group(1): int(m.group(2)) for m in re.finditer(r'#define\s+(MUS_\w+)\s+(\d+)', (REF/'include/constants/songs.h').read_text())}
+# MUS_NONE (0xFFFF) is a map with no song at all (Birth Island's): the game plays none there (music.rs MUS_NONE), not the stand-in 0 a song it cannot name gets.
+SONGS['MUS_NONE'] = 0xFFFF
 source_hashes = {}
 def read(path):
     data=(REF/path).read_bytes();source_hashes[path]=hashlib.sha256(data).hexdigest();return data

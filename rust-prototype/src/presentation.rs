@@ -3183,6 +3183,8 @@ pub(super) fn animate(
         // The lift's ride shakes the picture a pixel up and down (Task_ElevatorShake's SetCameraPanning).
         let shake = Vec3::Y * field.lift_shake();
         *camera.0 = Transform::from_translation(eye + shake).looking_at(target + shake, Vec3::Y);
+        let (pan_x, pan_y) = field.legend_pan();
+        camera.0.translation += camera.0.right() * pan_x - Vec3::Y * pan_y;
         *camera.1 = Projection::Perspective(PerspectiveProjection {
             fov: 60_f32.to_radians(),
             near: 0.05,
@@ -3210,6 +3212,8 @@ pub(super) fn animate(
     let offset = Vec3::new(p.angle.sin() * 22., 24., p.angle.cos() * 22.);
     let shake = Vec3::Y * field.lift_shake();
     *camera.0 = Transform::from_translation(target + offset + shake).looking_at(target + shake, Vec3::Y);
+    let (pan_x, pan_y) = field.legend_pan();
+    camera.0.translation += camera.0.right() * pan_x - Vec3::Y * pan_y;
     if let Projection::Orthographic(o) = &mut *camera.1 {
         o.scaling_mode = ScalingMode::FixedVertical {
             viewport_height: if let Some((_, high)) = view.frame {

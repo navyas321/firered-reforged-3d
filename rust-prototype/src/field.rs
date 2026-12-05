@@ -59,9 +59,9 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 }
 
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
-/// rematch questions (vs_seeker.rs), whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
+/// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 27] = [
+pub const VM_SPECIALS: [&str; 28] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -89,6 +89,7 @@ pub const VM_SPECIALS: [&str; 27] = [
     "EnterSafariMode",
     "ExitSafariMode",
     "IsThereRoomInAnyBoxForMorePokemon",
+    "CreateEnemyEventMon",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -876,6 +877,12 @@ impl Vm {
                     map,
                 }));
             }
+            // ScrCmd_setweather and ScrCmd_doweather (scrcmd.c 1100-1120): the field's weather. The game draws none (the maps' own weather is not
+            // drawn either), so the kind it is told is read and left: the Navel Rock summit's HO-OH scene clears the summit's shade with it.
+            "setweather" => {
+                let _kind = self.half(data)?;
+            }
+            "doweather" => {}
             "setworldmapflag" => {
                 let id = self.half(data)?;
                 state.events.flag_set(id);
@@ -1175,6 +1182,13 @@ impl Vm {
                     "ShowTrainerCantBattleSpeech" => return Ok(Some(Host::Message(self.battle_not_enough_text))),
                     "CalculatePlayerPartyCount" => {
                         state.events.var_set(result, state.party.len() as u16)?;
+                        return Ok(None);
+                    }
+                    // CreateEnemyEventMon (pokemon.c 6215): what `seteventmon` named (VAR_0x8004 the species, 0x8005 the level, 0x8006 the held
+                    // item) is the Pokemon the battle that follows (StartLegendaryBattle) fights, as `setwildbattle` makes it.
+                    "CreateEnemyEventMon" => {
+                        let (species, level, item) = (state.events.var_get(0x8004)?, state.events.var_get(0x8005)?, state.events.var_get(0x8006)?);
+                        self.wild = Some((species, u8::try_from(level).map_err(|_| format!("CreateEnemyEventMon: level {level}"))?, item));
                         return Ok(None);
                     }
                     _ => {}

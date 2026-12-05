@@ -42,6 +42,9 @@ MARSH = re.compile(r'^(SaffronCity|SilphCo)(_|$)')
 # Stretch 7 (0.19.0): Routes 19 to 21, the Seafoam Islands' five floors, Cinnabar Island with its Gym, Mart, Center and the Lab's four rooms,
 # and the Pokemon Mansion's four floors: 23 of the decompilation, less the Center's Cable Club floor and Route 19's unused house.
 VOLCANO = re.compile(r'^(Route19|Route20|Route21|SeafoamIslands|CinnabarIsland|PokemonMansion)(_|$)')
+# 0.24.0: Navel Rock (LUGIA at its base, HO-OH at its summit, the two long paths) and Birth Island (DEOXYS and its triangle): 24 maps, the
+# decompilation's every one.
+ISLES = re.compile(r'^(NavelRock|BirthIsland)(_|$)')
 # Maps of the patterns above that are NOT in the game (data/world.json has no map with that source): not walked. The test fails
 # when a map is missing from the game and not named here, and when a map named here is in the game after all.
 NOT_IN_THE_GAME = {
@@ -136,6 +139,10 @@ STUBS = {name: f'{group}: {why}' for group, names in STUB_GROUPS.items() for nam
 # Names the runner has whose arm DOES NOTHING (empty, or only reads its operands, or answers a constant) and whose lack no player
 # sees: FireRed's own effect is invisible, or belongs to something the game does not have. Each with its reason. Two-way, as the others.
 NOOP_ON_PURPOSE = {
+    # Navel Rock's summit and Birth Island: the weather and the colours of a stone
+    'setweather': 'the game draws no weather on the field: the summit of Navel Rock has HO-OH clear its shade, and there is none drawn to clear',
+    'doweather': 'the game draws no weather on the field (see setweather)',
+    'SetDeoxysTrianglePalette': "the colours of the triangle's stones by the touches done: the triangle is drawn as a ball (people-models.json METEORITE), which has no such colours to shift",
     # the quest log, the fame checker, the help system, link play, the VS SEEKER, Mystery Gift: not in this game
     'QuestLog_CutRecording': 'no quest log: FireRed records the player\'s inputs for a replay screen',
     'QuestLog_StartRecordingInputsAfterDeferredEvent': 'no quest log',
@@ -446,7 +453,7 @@ def walk_scripts(starts, archive, seen=None):
     return gaps, seen
 
 
-def coverage(pattern_list=(FIRST_PART, STRETCH, TOWER, MARSH, VOLCANO)):
+def coverage(pattern_list=(FIRST_PART, STRETCH, TOWER, MARSH, VOLCANO, ISLES)):
     """The walk over the covered maps and the engine's scripts. Returns a dict: maps (walked), absent (decomp maps of the
     patterns that are not in the game), starts, gaps (commands, specials, movement), uses (stand-ins reached: dofieldeffect),
     reached (every command and special reached), seen, labels, missing (events naming a label the archive lacks), engine
@@ -495,11 +502,13 @@ class Coverage(unittest.TestCase):
         tower = [m for m in self.maps if TOWER.match(m)]
         marsh = [m for m in self.maps if MARSH.match(m)]
         volcano = [m for m in self.maps if VOLCANO.match(m)]
+        isles = [m for m in self.maps if ISLES.match(m)]
         self.assertEqual(len(first), 50, "the built story's maps in the game: the first part's 37 and 0.12.0's stretch's 13 (Cerulean City, Routes 24 and 25)")
         self.assertEqual(len(stretch), 51, "the stretch to the THUNDERBADGE in the game: 53 of the decompilation, less two named in NOT_IN_THE_GAME")
         self.assertEqual(len(tower), 7, "the Pokemon Tower's floors in the game: 1F to 7F, all of the decompilation's")
         self.assertEqual(len(marsh), 23, "stretch 6 in the game: 24 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
         self.assertEqual(len(volcano), 21, "stretch 7 in the game: 23 of the decompilation, less the Center's Cable Club floor and Route 19's unused house named in NOT_IN_THE_GAME")
+        self.assertEqual(len(isles), 24, "Navel Rock's 22 maps and Birth Island's two, all of the decompilation's")
         self.assertEqual(sorted(self.c['absent']), sorted(NOT_IN_THE_GAME), 'a covered map that is not in the game is named in NOT_IN_THE_GAME, and none named there is in the game')
         self.assertGreater(len(self.c['starts']), 1400, 'their scripts: the table entries, objects, signs, triggers, labels and the engine\'s')
         self.assertEqual(self.c['missing'], [], 'an event names a script label the archive does not have')

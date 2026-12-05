@@ -5,6 +5,7 @@ pub mod actors;
 pub mod escape;
 pub mod photo;
 pub mod town_map;
+pub mod legend;
 pub mod lift;
 pub mod seagallop;
 pub mod spin_marks;

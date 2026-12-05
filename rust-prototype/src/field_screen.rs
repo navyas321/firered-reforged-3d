@@ -120,6 +120,9 @@ pub(super) struct Field {
     pub(super) field_lent: Option<u16>,
     /// The field move's scene while it plays.
     pub(super) fx: Option<FieldMoveFx>,
+    /// The scenes of Navel Rock and Birth Island under way (legend.rs): the screen's shaking, the wing beats, the rock's bursting and the
+    /// triangle's journey.
+    pub(super) legend: firered_native_prototype::legend::Stage,
     /// DIG chosen in the party card: where it takes the player. The escape effect (escape_scene.rs) starts from it once the
     /// Pokemon's scene is released.
     pub(super) dig: Option<firered_native_prototype::escape::Destination>,
@@ -247,6 +250,12 @@ impl Field {
         firered_native_prototype::lift::shake_pixels(self.elevator_elapsed) as f32 / 16.
     }
 
+    /// How far the scenes of legend.rs pan the camera (ShakeScreen's, the rock burst's), in tiles: across to the camera's right and down.
+    pub(super) fn legend_pan(&self) -> (f32, f32) {
+        let (x, y) = self.legend.pan();
+        (x as f32 / 16., y as f32 / 16.)
+    }
+
     /// A script applies the movement at `address` to the person `id`: the bows in it are counted for them (actors.rs).
     fn count_bows(&mut self, id: u16, address: u32) {
         self.actors.count_bows(&self.data, id, address);
@@ -347,6 +356,7 @@ impl Field {
             field_move: None,
             field_lent: None,
             fx: None,
+            legend: Default::default(),
             dig: None,
             town_map: 0,
             town_map_fly: None,
@@ -452,6 +462,7 @@ impl Field {
         self.money_box = false;
         self.elevator_frames = 0;
         self.ferry_frames = 0;
+        self.legend = Default::default();
         self.elevator_elapsed = 0;
         self.lift_floor = None;
         self.coins_box = false;
@@ -2628,6 +2639,8 @@ fn stand_in(field: &mut Field, simulation: &mut Simulation, line: &str) {
 const FLDEFF_POKECENTER_HEAL: u16 = 25;
 /// FLDEFF_PHOTO_FLASH (include/constants/field_effects.h): the Game Corner's photo printer.
 const FLDEFF_PHOTO_FLASH: u16 = 69;
+/// FLDEFF_DESTROY_DEOXYS_ROCK (include/constants/field_effects.h): the bursting of the rock of Birth Island.
+const FLDEFF_DESTROY_DEOXYS_ROCK: u16 = 68;
 
 /// The field takes the keys that act on it (field_control_avatar.c: input is not processed while a script's context is enabled): no script runs or waits
 /// (a chooser, a naming screen, a shop, a message), no trainer has seen the player, no map is being entered, nothing holds the
@@ -2858,6 +2871,33 @@ pub(super) fn update(
             field.elevator_elapsed = if field.elevator_frames > 1 { field.elevator_elapsed + 1 } else { 0 };
             field.elevator_frames = field.elevator_frames.saturating_sub(1);
             field.ferry_frames = field.ferry_frames.saturating_sub(1);
+            // Navel Rock's and Birth Island's scenes (legend.rs): the wing beats, the thunder of the rock bursting, the rock taken away and
+            // the triangle set down where its journey ends.
+            let beat = field.legend.tick();
+            if beat.flap {
+                sound.sounds.effect("SE_M_WING_ATTACK");
+            }
+            if beat.thunder2 {
+                sound.sounds.effect("SE_THUNDER2");
+            }
+            if beat.thunder {
+                // BlendPalettes to white and a fade back (DestroyDeoxysRockEffect_RockFragments), as the photo's flash.
+                sound.sounds.effect("SE_THUNDER");
+                field.fade.start(2, -1);
+            }
+            if beat.hide_rock {
+                field.actors.command(&mut session.state, "hideobjectat", firered_native_prototype::legend::LOCALID_ROCK, &[])?;
+            }
+            if beat.burst_done {
+                field.actors.command(&mut session.state, "removeobject", firered_native_prototype::legend::LOCALID_ROCK, &[])?;
+            }
+            if let Some(stage) = beat.arrived {
+                // ShiftStillObjectEventCoords and SetObjEventTemplateCoords: the triangle stands at its new place, and is made there again.
+                let (x, y) = firered_native_prototype::legend::COORDS[stage];
+                for command in ["setobjectxy", "setobjectxyperm"] {
+                    field.actors.command(&mut session.state, command, firered_native_prototype::legend::LOCALID_ROCK, &[x, y])?;
+                }
+            }
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
             let (selected, hold) = (field.selected, field.hold);
@@ -3085,10 +3125,20 @@ pub(super) fn update(
             let map = simulation.world.map(&simulation.game.map);
             let behavior = map.behavior(simulation.game.position);
             let secret_base = map.source.contains("SecretBase_");
+            let birth_island = map.source == "BirthIsland_Exterior";
             if prefs.field_scripts {
                 if let Err(e) = session.state.massage_step() {
                     session.error = format!("Original step counter unavailable: {e}");
                     return;
+                }
+                // IncrementBirthIslandRockStepCount: the steps on Birth Island's outside since the triangle was touched (legend.rs).
+                if birth_island {
+                    use firered_native_prototype::legend as lg;
+                    let events = &mut session.state.events;
+                    if let Err(e) = events.var_get(lg::VAR_STEP_COUNTER).and_then(|n| events.var_set(lg::VAR_STEP_COUNTER, lg::count_step(n))) {
+                        session.error = format!("Original step counter unavailable: {e}");
+                        return;
+                    }
                 }
             }
             // The VS SEEKER's steps (UpdateVsSeekerStepCounter, field_control_avatar.c 649-668): before the poison count, never on a
@@ -3423,8 +3473,14 @@ pub(super) fn update(
                     simulation.game.dialogue = None;
                 }
                 // A field move's scene: the script (`waitstate`, `waitfieldeffect`) goes on when the effect is released.
+                // The rock of Birth Island is bursting (FLDEFF_DESTROY_DEOXYS_ROCK): the script (`waitfieldeffect`) goes on when it is gone.
+                Host::WaitFieldEffect(FLDEFF_DESTROY_DEOXYS_ROCK) => {
+                    if field.legend.burst.is_some() {
+                        return Ok(());
+                    }
+                }
                 Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE | FLDEFF_USE_ROCK_SMASH) => {
-                    if field.town_map != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                    if field.town_map != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                         return Ok(());
                     }
                 }
@@ -3689,6 +3745,17 @@ pub(super) fn update(
                     Host::DoFieldEffect(FLDEFF_PHOTO_FLASH) => {
                         field.fade.start(2, -1);
                     }
+                    // FldEff_DestroyDeoxysRock (field_effect.c 3846): the screen shakes, the rock bursts in white and thunder, and the script's
+                    // `waitfieldeffect` goes on when it has been taken away (legend.rs).
+                    Host::DoFieldEffect(FLDEFF_DESTROY_DEOXYS_ROCK) => {
+                        field.legend.burst = Some(0);
+                    }
+                    Host::WaitFieldEffect(FLDEFF_DESTROY_DEOXYS_ROCK) => {
+                        if field.legend.burst.is_some() {
+                            field.waiting = Some(Host::WaitFieldEffect(FLDEFF_DESTROY_DEOXYS_ROCK));
+                            return Ok(());
+                        }
+                    }
                     Host::DoFieldEffect(_) | Host::WaitFieldEffect(_) => {}
                     Host::Message(address) => {
                         let pages = field.text(address)?;
@@ -3818,7 +3885,7 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WaitState => {
-                        if field.town_map != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                        if field.town_map != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                             field.waiting = Some(Host::WaitState);
                             return Ok(());
                         }
@@ -4321,6 +4388,42 @@ pub(super) fn update(
                                 sim.game.surf = None;
                             }
                         }
+                        // ShakeScreen (field_specials.c 462-476): the camera is panned to one side and the other, 0x8006 times, each 0x8007 frames,
+                        // by 0x8005 pixels across and 0x8004 up and down, with SE_M_STRENGTH; the script goes on at once (it has its own `delay`).
+                        "ShakeScreen" => {
+                            let events = &session.state.events;
+                            let (y, x, times, duration) = (events.var_get(0x8004)?, events.var_get(0x8005)?, events.var_get(0x8006)?, events.var_get(0x8007)?);
+                            field.legend.shake = Some(firered_native_prototype::legend::ScreenShake::new(y, x, times, duration));
+                            sound.sounds.effect("SE_M_STRENGTH");
+                        }
+                        // LoopWingFlapSound (field_specials.c 2535-2555): 0x8004 wing beats, one each 0x8005 frames, the first at once.
+                        "LoopWingFlapSound" => {
+                            let events = &session.state.events;
+                            field.legend.flaps = Some(firered_native_prototype::legend::WingFlaps::new(events.var_get(0x8004)?, events.var_get(0x8005)?));
+                            sound.sounds.effect("SE_M_WING_ATTACK");
+                        }
+                        // DoDeoxysTriangleInteraction (field_specials.c 2360-2410): a touch of the triangle of stones, its answer in VAR_RESULT; the
+                        // triangle goes on (or back) to a place of the table, and the script's `waitstate` holds until it has arrived (legend.rs).
+                        "DoDeoxysTriangleInteraction" => {
+                            use firered_native_prototype::legend as lg;
+                            let events = &mut session.state.events;
+                            let touch = lg::touch(events.flag_get(lg::FLAG_DEOXYS_AWAKENED), events.var_get(lg::VAR_NUM)?, events.var_get(lg::VAR_STEP_COUNTER)?);
+                            if touch.result != 3 {
+                                events.var_set(lg::VAR_STEP_COUNTER, 0)?;
+                                events.var_set(lg::VAR_NUM, touch.num)?;
+                            }
+                            if touch.awakened {
+                                events.flag_set(lg::FLAG_DEOXYS_AWAKENED);
+                            }
+                            events.var_set(destination.unwrap_or(0x800d), touch.result)?;
+                            if let Some(stage) = touch.moves_to {
+                                field.legend.rock = Some((if stage == 0 { lg::RESET_FRAMES } else { lg::MOVE_FRAMES }, stage));
+                                sound.sounds.effect(if stage == 0 { "SE_M_CONFUSE_RAY" } else { "SE_DEOXYS_MOVE" });
+                            }
+                        }
+                        // SetDeoxysTrianglePalette (field_specials.c 2451-2456): the colours of the triangle's stones by the touches done: the triangle is
+                        // drawn as a ball (people-models.json METEORITE), which has no such colours to shift.
+                        "SetDeoxysTrianglePalette" => {}
                         // ShowTownMap (field_specials.c 182-186): the wall map's screen; the script's `waitstate` holds until it is closed.
                         "ShowTownMap" => {
                             field.town_map = 1;
