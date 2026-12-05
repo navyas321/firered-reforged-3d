@@ -171,6 +171,9 @@ pub struct EncounterState {
     pub rate_buff: u16,
     pub steps_since_encounter: u8,
     pub previous_behavior: u16,
+    /// RM-5: the last step's encounter was the roamer's (TryStartRoamerEncounter): the caller starts its battle, not the wild
+    /// Pokemon the step returned (an empty name). Set by each step; the caller reads it with `take`.
+    pub roamer_hit: bool,
 }
 
 /// Host supplies the first conscious non-egg party member's level for Repel.
@@ -182,6 +185,9 @@ pub struct LandStep {
     pub repel_steps: u16,
     pub repel_lead_level: Option<u8>,
     pub modifiers: RateModifiers,
+    /// RM-5: the level of the roamer that is on this map (FireRed's invisible roll: after the rate test passed, 1 in 4 the roamer takes
+    /// the encounter, F-75). None: no roamer here, or its battles are the visible roaming's.
+    pub roamer_level: Option<u8>,
 }
 
 /// Which of a map's tables a step draws from.
@@ -369,6 +375,7 @@ impl Data {
     ) -> Option<(String, u8)> {
         let previous = state.previous_behavior;
         state.previous_behavior = step.behavior;
+        state.roamer_hit = false;
         let land = self.encounters.get(map).and_then(|m| match table {
             Table::Land => m.land.as_ref(),
             Table::Water => m.water.as_ref(),
@@ -392,6 +399,18 @@ impl Data {
         if !state.rate_roll(modifiers.threshold(land.rate, false)) {
             state.failed_rate(land.rate, step.repel_steps);
             return None;
+        }
+        // StandardWildEncounter: after the rate test, TryStartRoamerEncounter (1 in 4, Random() % 4) and then Repel at the roamer's level
+        // (IsWildLevelAllowedByRepel): a Repel stronger than it stops the encounter whole, with no regular one drawn.
+        if let Some(level) = step.roamer_level {
+            if random() % 4 == 0 {
+                if step.repel_steps != 0 && !step.repel_lead_level.is_some_and(|lead| level >= lead) {
+                    return None;
+                }
+                state.reset_modifiers();
+                state.roamer_hit = true;
+                return Some((String::new(), level));
+            }
         }
         let roll = random() % 100;
         let index = table.boundaries().iter().position(|&end| roll < end).unwrap();
@@ -604,6 +623,27 @@ mod tests {
         );
         assert!(result.is_some());
         assert_eq!(state.steps_since_encounter, 0);
+    }
+
+    /// RM-5: FireRed's invisible roll. After the rate test passed, the roamer on the map takes the encounter 1 time in 4 (the draw 0 here);
+    /// a Repel whose lead is above its level 50 stops it whole; with no roamer on the map nothing changes.
+    #[test]
+    fn the_roamer_takes_one_encounter_in_four_and_a_repel_stops_it() {
+        let data = Data::source();
+        let step = LandStep { behavior: 2, eligible_terrain: true, roamer_level: Some(50), ..Default::default() };
+        let go = |step: LandStep| {
+            let mut state = EncounterState::seeded(0);
+            state.steps_since_encounter = 6;
+            let got = data.land_step("route1", &mut state, step, || 0);
+            (got, state.roamer_hit, state.steps_since_encounter)
+        };
+        assert_eq!(go(step), (Some((String::new(), 50)), true, 0), "the roamer's encounter, its level 50, the step counter reset");
+        let (got, hit, _) = go(LandStep { roamer_level: None, ..step });
+        assert!(got.is_some_and(|(species, _)| !species.is_empty()) && !hit, "no roamer here: the map's own Pokemon");
+        let (got, hit, _) = go(LandStep { repel_steps: 5, repel_lead_level: Some(51), ..step });
+        assert!(got.is_none() && !hit, "a Repel above level 50 stops the roamer");
+        let (got, hit, _) = go(LandStep { repel_steps: 5, repel_lead_level: Some(50), ..step });
+        assert!(got.is_some() && hit, "a Repel at its level does not");
     }
 
     #[test]

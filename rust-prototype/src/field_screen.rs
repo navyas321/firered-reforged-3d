@@ -2041,6 +2041,25 @@ pub(super) fn begin_wild_battle(
     begin_wild_battle_as(species_name, level, party_slot, Ghost::None, None, field, simulation, session, battle)
 }
 
+/// RM-5, RM-6 (StartRoamerBattle, battle_setup.c; CreateRoamerMonInstance): the battle with the player's roamer, from its saved record (its
+/// personality, all six IVs, HP and status), fought as a legendary one (MUS_VS_LEGEND and the blur) in which it flees every turn
+/// unless trapped (battle.rs `roamer`). The result goes back to the record when the battle ends (the end of `field_update`'s battle block).
+pub(super) fn begin_roamer_battle(
+    party_slot: usize,
+    field: &mut Field,
+    simulation: &mut Simulation,
+    session: &mut Session,
+    battle: &mut super::battle_screen::Screen,
+) -> Result<(), String> {
+    let made = session.state.roamers.battle_mon(&session.data, session.state.trainer_id)?;
+    let name = session.data.species_label(made.species);
+    let level = made.level;
+    begin_wild_battle_as(&name, level, party_slot, Ghost::None, Some(made), field, simulation, session, battle)?;
+    battle.battle.legendary = true;
+    battle.battle.roamer = true;
+    Ok(())
+}
+
 /// CreateMonWithGenderNatureLetter(gEnemyParty, SPECIES_MAROWAK, 30, 31, MON_FEMALE, NATURE_SERIOUS, 0): a personality drawn
 /// again until its nature is SERIOUS (12) and its low byte is below the kind's gender ratio (female), perfect IVs.
 fn marowak_with_scope(session: &mut Session) -> Result<firered_native_prototype::core::Pokemon, String> {
@@ -2816,6 +2835,19 @@ pub(super) fn update(
             state.rng.state = battle.battle.rng.state;
             // E-1b (#97's read): a HEAL BELL on the battle's last turn still reaches the team.
             party_heal_back(&mut field, &mut battle.battle, state);
+            // RM-6, RM-7 (ReturnFromBattleToOverworld): the roamer keeps the HP and status it ended with and moves to another set at
+            // once; only a win or a catch retires it (a run, a white-out, a ROAR or its own flight do not).
+            if battle.battle.roamer {
+                if let Some(mut seen) = field.wild_mon.clone() {
+                    battle.battle.mons[1].sync_to_pokemon(&mut seen);
+                    let outcome = match winner {
+                        0 if battle.battle.caught => firered_native_prototype::roamer::Outcome::Caught,
+                        0 => firered_native_prototype::roamer::Outcome::Won,
+                        _ => firered_native_prototype::roamer::Outcome::Left,
+                    };
+                    state.roamers.after_battle(&mut state.rng, outcome, seen.hp, seen.status);
+                }
+            }
             state.rng.calls = state
                 .rng
                 .calls
@@ -3057,6 +3089,8 @@ pub(super) fn update(
                     repel_steps: session.state.events.var_get(0x4020)?,
                     repel_lead_level: Some(session.state.party[party_slot].level),
                     modifiers,
+                    // RM-5: FireRed's invisible roll for the roamer on this map (land with visible roaming off, and water always).
+                    roamer_level: session.state.roamers.here(&cur_cell.0).map(|r| r.level),
                     ..Default::default()
                 };
                 let Field {
@@ -3074,6 +3108,12 @@ pub(super) fn update(
                 let Some((species_name, level)) = selected else {
                     return Ok(());
                 };
+                // RM-5, RM-6 (StartRoamerBattle): the roamer took the encounter.
+                if std::mem::take(&mut field.encounters.roamer_hit) {
+                    field.wild_on_water = terrain == WATER_TERRAIN;
+                    begin_roamer_battle(party_slot, &mut field, &mut simulation, &mut session, &mut battle)?;
+                    return Ok(());
+                }
                 // The Safari battle needs its own battle initialization.
                 if session.state.events.flag_get(0x800) {
                     return Err("Safari battle initialization is not ported".into());
