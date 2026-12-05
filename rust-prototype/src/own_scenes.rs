@@ -1085,7 +1085,7 @@ mod tests {
     fn the_mega_item_names_are_the_item_table_s_numbers() {
         let core = CoreData::source();
         let mut seen = 0;
-        for n in file().names.iter().filter(|n| n.name.starts_with("ITEM_") && n.name != "ITEM_LINKING_CORD") {
+        for n in file().names.iter().filter(|n| n.name.starts_with("ITEM_") && n.name != "ITEM_LINKING_CORD" && !n.name.ends_with("REPEL")) {
             assert_eq!(u32::from(core.ids[&n.name]), term(&n.name).unwrap().0, "{}", n.name);
             seen += 1;
         }

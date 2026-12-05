@@ -1899,9 +1899,9 @@ pub fn weather_speed(mon: &Mon, weather: u16, modern_status: bool) -> u32 {
     let base = if doubled { mon.stats[3].saturating_mul(2) } else { mon.stats[3] };
     let mut speed = stage(base, mon.stages[2]);
     // THUNDERBADGE (GetWhoStrikesFirst, battle_main.c 3442-3446, 3467-3471): the player's Pokemon's speed times 1.1,
-    // after its stage and before MACHO BRACE and paralysis; under FireRed's rules only (today's games have no badge
-    // boosts, S-8).
-    if !modern_status && mon.badges & (1 << 2) != 0 {
+    // after its stage and before MACHO BRACE and paralysis; the badges the field gives (BADGE STAT BOOSTS: none in
+    // today's games, S-8).
+    if mon.badges & (1 << 2) != 0 {
         speed = speed * 110 / 100;
     }
     if mon.status & (1 << 6) != 0 {

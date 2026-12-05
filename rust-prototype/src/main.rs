@@ -1813,6 +1813,12 @@ fn input(
             r.repel_again = Some(!r.repel_again());
             session.state.rules = Some(r);
         }
+        // BADGE STAT BOOSTS: FireRed's tenth from the badges in battle, or none.
+        if pick == Some(KeyCode::Lang3) {
+            let mut r = session.state.rules();
+            r.badge_boost = Some(!r.badge_boost());
+            session.state.rules = Some(r);
+        }
         // MEGA EVOLUTION (MG-1): stones and the KEY STONE work in battle, or do nothing.
         if pick == Some(KeyCode::F33) {
             let mut r = session.state.rules();

@@ -1565,6 +1565,12 @@ pub struct Rules {
     /// Missing from a save made before it: it follows MODERN BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mega: Option<bool>,
+    /// BADGE STAT BOOSTS (the Modern rows, RULES-modern-mechanics section 4; LEFT-OUT-pieces row 59): ON, FireRed's badge boosts: the player's
+    /// Pokemon get a tenth more ATTACK (BOULDERBADGE), DEFENSE (SOULBADGE), SP. ATK and SP. DEF (VOLCANOBADGE) and SPEED (THUNDERBADGE) in
+    /// battle; OFF, today's games', where a badge boosts nothing. Off in Modern, on in FireRed original. Missing from a save made before it: it
+    /// follows MODERN BATTLES (off with it, on without).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_boost: Option<bool>,
     /// REGIONAL FORMS (FV-2): ON, the Alolan forms can be met and received (the traders of the Pokemon Centers, forms.rs);
     /// OFF, as in FireRed, none can: a form already owned stays the player's and keeps working. On in Modern, off in FireRed
     /// original. Missing from a save made before it: it follows MODERN BATTLES' row.
@@ -1589,10 +1595,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), regional_forms: Some(true), mega: Some(true) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), regional_forms: Some(true), mega: Some(true), badge_boost: Some(false) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), regional_forms: Some(false), mega: Some(false) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), regional_forms: Some(false), mega: Some(false), badge_boost: Some(true) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -1619,7 +1625,7 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), badge_boost: Some(self.badge_boost()), ..self }
     }
     /// TMS KEPT's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn tms_kept(self) -> bool {
@@ -1636,6 +1642,10 @@ impl Rules {
     /// REGIONAL FORMS' value (FV-2): the row's own, else what MODERN BATTLES says (a save from before the row).
     pub fn regional_forms(self) -> bool {
         self.regional_forms.unwrap_or(self.split)
+    }
+    /// BADGE STAT BOOSTS' value: the row's own, else the reverse of MODERN BATTLES' (a save from before the row: FireRed's boosts without it).
+    pub fn badge_boost(self) -> bool {
+        self.badge_boost.unwrap_or(!self.split)
     }
     /// MEGA EVOLUTION's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn mega_evolution(self) -> bool {
@@ -2688,6 +2698,23 @@ mod repel_tests {
         // Task_FieldPoisonEffect: the mosaic on each frame the task runs.
         let frames: Vec<Option<u8>> = (0..11).map(field_poison_mosaic).collect();
         assert_eq!(frames, [Some(1), Some(2), Some(3), Some(4), Some(5), Some(4), Some(3), Some(2), Some(1), Some(0), None]);
+    }
+    /// BADGE STAT BOOSTS (LEFT-OUT row 59, the fourth Modern row): OFF in Modern (today's games: a badge boosts nothing) and ON in FireRed
+    /// original; one change shows Custom; a save from before the row follows MODERN BATTLES, and the row survives a save and a load.
+    #[test]
+    fn the_badge_stat_boosts_row_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        assert!(!Rules::modern().badge_boost() && Rules::firered().badge_boost());
+        assert_eq!(Rules { badge_boost: Some(true), ..Rules::modern() }.preset(), Preset::Custom);
+        assert_eq!(Rules { badge_boost: Some(false), ..Rules::firered() }.preset(), Preset::Custom);
+        let old_modern = Rules { badge_boost: None, ..Rules::modern() };
+        let old_firered = Rules { badge_boost: None, ..Rules::firered() };
+        assert!(!old_modern.badge_boost() && old_firered.badge_boost());
+        assert_eq!((old_modern.preset(), old_firered.preset()), (Preset::Modern, Preset::FireRed));
+        let absent: Rules = serde_json::from_str(&serde_json::to_string(&old_modern).unwrap()).unwrap();
+        assert_eq!(absent.badge_boost, None, "a missing row is not written");
+        let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { badge_boost: Some(true), ..Rules::modern() }).unwrap()).unwrap();
+        assert_eq!(kept.badge_boost, Some(true));
     }
     /// MG-1: MEGA EVOLUTION is ON in Modern and OFF in FireRed original; one change shows Custom; a save from before the row
     /// follows MODERN BATTLES (nothing is written for it), and the row survives a save and a load.

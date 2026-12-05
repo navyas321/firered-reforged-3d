@@ -3009,8 +3009,8 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
     // S-8, the badges (CalculateBaseDamage, pokemon.c 2440-2447; ShouldGetStatBadgeBoost 2381-2382): on the player's
     // Pokemon only, before the held items and the stages, each times 1.1: BOULDERBADGE the attacker's ATTACK,
     // SOULBADGE the defender's DEFENSE, VOLCANOBADGE the attacker's SP. ATK and the defender's SP. DEF. Under
-    // FireRed's rules only: today's games have none (the pinned simulator has no badge rule).
-    if !b.modern_formula {
+    // the badges the field gives (BADGE STAT BOOSTS: none in today's games, the pinned simulator has no badge rule).
+    {
         let boost = |v: u16| (110 * u32::from(v) / 100).min(u32::from(u16::MAX)) as u16;
         if atk.badges & 1 != 0 {
             atk.stats[1] = boost(atk.stats[1]);
@@ -14118,7 +14118,7 @@ mod tests {
 
     /// S-8: the badges under FireRed's rules (pokemon.c 2440-2447, battle_main.c 3442-3471): BOULDERBADGE makes the
     /// player's TACKLE stronger, SOULBADGE what the player takes weaker, THUNDERBADGE the player's speed 1.1 times; a
-    /// foe gets none; under MODERN BATTLES (the newest formula) no badge changes anything.
+    /// foe gets none; the badges are the ones the field gives the battle (BADGE STAT BOOSTS: none given in today's games' rules).
     #[test]
     fn the_badges_boost_the_player_s_side_under_firered_s_rules() {
         let (d, fire) = data();
@@ -14146,12 +14146,13 @@ mod tests {
         assert!(hit(0, 1, false) > plain, "BOULDERBADGE: the player's ATTACK");
         assert!(hit(1, 1 << 4, false) < hit(1, 0, false), "SOULBADGE: the player's DEFENSE");
         assert_eq!(hit(1, 1, false), hit(1, 0, false), "the foe's ATTACK is not the player's");
-        assert_eq!(hit(0, 0xff, true), hit(0, 0, true), "none under MODERN BATTLES");
+        assert_eq!(hit(0, 0, true), plain, "no badges given: none");
+        assert!(hit(0, 1, true) > hit(0, 0, true), "the badges given count, as the field decides");
         let mut m = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &fire);
         m.stats[3] = 100;
         let plain = battle::weather_speed(&m, 0, false);
         m.badges = 1 << 2;
-        assert_eq!((battle::weather_speed(&m, 0, false), battle::weather_speed(&m, 0, true)), (plain * 110 / 100, plain));
+        assert_eq!((battle::weather_speed(&m, 0, false), battle::weather_speed(&m, 0, true)), (plain * 110 / 100, plain * 110 / 100));
     }
 
     /// D-222: the abilities still to build whole, most kinds first (run with --nocapture to read it); the gate leaves
