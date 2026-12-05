@@ -24,6 +24,7 @@ mod choice_smoke;
 mod bill_smoke;
 mod pc_smoke;
 mod teleporter_screen;
+mod ferry_screen;
 mod ss_anne_screen;
 mod battle_director;
 mod battle_flow_smoke;
@@ -1429,6 +1430,8 @@ fn main() {
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .init_resource::<ss_anne_screen::ShipDraw>()
         .add_systems(Update, ss_anne_screen::update.after(models::update))
+        .init_resource::<ferry_screen::FerryDraw>()
+        .add_systems(Update, ferry_screen::update.after(presentation::animate).after(battle_stage::camera))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)

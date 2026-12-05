@@ -119,10 +119,7 @@ NOT_YET_GROUPS = {
         'Script_TryLoseFansFromPlayTime': 'SaffronCity_PokemonTrainerFanClub: fans lost with play time',
     },
     'Seagallop (the Sevii ferry)': {
-        'IsPlayerLeftOfVermilionSailor': 'VermilionCity_EventScript_CheckSeagallopPresent (only once VAR_MAP_SCENE_VERMILION_CITY is 3 and the Sevii Islands are reached)',
-        'GetSeagallopNumber': 'VermilionCity_EventScript_CheckSeagallopPresent',
-        'DrawSeagallopDestinationMenu': 'the Seagallop destination menu',
-        'GetSelectedSeagallopDestination': 'the Seagallop destination menu',
+        'DoSeagallopFerryScene': 'a sailing to a place the game has no map for (Four to Seven Island, Navel Rock, Birth Island): the Rainbow Pass lists them, the boat sails only to Vermilion, Cinnabar and One to Three Island',
     },
 }
 NOT_YET = {name: f'{group}: {why}' for group, names in NOT_YET_GROUPS.items() for name, why in names.items()}

@@ -1282,6 +1282,102 @@ mod tests {
         assert!(!specials.iter().any(|s| s == "DoSeagallopFerryScene"));
     }
 
+    /// Runs a sailor's script from the real data until the ferry sails (or the script ends): the player answers each list with the next of
+    /// `answers` (the row it is asked for), the specials of the ferry answer as the field answers them (seagallop.rs; the player stands
+    /// at `at` of `map`). Returns the texts shown, the rows of the menus the player was shown, and the sailing (VAR_0x8004 and VAR_0x8006)
+    /// if the boat set out.
+    fn sail(field: &Scripts, core: &CoreData, state: &mut State, label: &str, answers: &[u16], map: &str, x: i32) -> (Vec<u32>, Vec<Vec<String>>, Option<(u16, u16)>) {
+        use crate::seagallop as sea;
+        let mut vm = Vm::start(field, label).unwrap();
+        let (mut shown, mut menus, mut next) = (Vec::new(), Vec::new(), 0);
+        let answer = |next: &mut usize| {
+            let a = answers[*next];
+            *next += 1;
+            a
+        };
+        for _ in 0..4096 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return (shown, menus, None),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Choice(crate::field::Request::Multichoice { id, .. })) => {
+                    menus.push(core.choice_lists.set(id).unwrap().rows.iter().map(|r| r.left.clone()).collect());
+                    let a = answer(&mut next);
+                    state.events.var_set(0x800d, a).unwrap();
+                }
+                Step::Host(Host::Special { name, destination }) => {
+                    let var = |state: &State, n: u16| state.events.var_get(n).unwrap();
+                    let result = match name.as_str() {
+                        "DrawSeagallopDestinationMenu" => {
+                            menus.push(sea::destination_rows(var(state, 0x8004), var(state, 0x8005)).0);
+                            let a = answer(&mut next);
+                            state.events.var_set(0x800d, a).unwrap();
+                            continue;
+                        }
+                        "GetSelectedSeagallopDestination" => sea::selected_destination(var(state, 0x8004), var(state, 0x8005), var(state, 0x800d)),
+                        "GetSeagallopNumber" => sea::number(var(state, 0x8004), var(state, 0x8006)),
+                        "IsPlayerLeftOfVermilionSailor" => u16::from(sea::left_of_vermilion_sailor(map, x)),
+                        "DoSeagallopFerryScene" => return (shown, menus, Some((var(state, 0x8004), var(state, 0x8006)))),
+                        _ => 0,
+                    };
+                    state.events.var_set(destination.unwrap_or(0x800d), result).unwrap();
+                }
+                _ => {}
+            }
+        }
+        panic!("{label} did not end");
+    }
+
+    /// ONE ISLAND's harbour before the RAINBOW PASS: the sailor asks FireRed's own list (the TRI-PASS's), each row sails where it says with the
+    /// boat's own number, and the last row (and B) cancels.
+    #[test]
+    fn the_sailor_of_one_island_offers_the_tri_pass_places_and_sails() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        let one_island_scene = term("VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F").unwrap().0 as u16;
+        state.events.var_set(one_island_scene, 1).unwrap();
+        let sailor = "OneIsland_Harbor_EventScript_Sailor";
+        let (shown, menus, sailing) = sail(&field, &core, &mut state, sailor, &[0], "one_island_harbor", 8);
+        assert_eq!(menus, [["TWO ISLAND", "THREE ISLAND", "EXIT"].map(String::from).to_vec()]);
+        assert_eq!(sailing, Some((1, 2)), "ONE ISLAND to TWO ISLAND");
+        assert!(shown.contains(&field.labels["Text_AllAboardSeagallopNum"]), "{shown:?}");
+        let (_, _, sailing) = sail(&field, &core, &mut state, sailor, &[1], "one_island_harbor", 8);
+        assert_eq!(sailing, Some((1, 3)));
+        for cancel in [2, 127] {
+            let (_, _, sailing) = sail(&field, &core, &mut state, sailor, &[cancel], "one_island_harbor", 8);
+            assert_eq!(sailing, None, "{cancel}");
+        }
+    }
+
+    /// The RAINBOW PASS (the Center's scene at 5): the sailor of any harbour shows the paged list of FireRed's DrawSeagallopDestinationMenu,
+    /// OTHER turns the page, and a choice sails there; from VERMILION the player asked left of the pier walks back up on EXIT.
+    #[test]
+    fn the_rainbow_pass_lists_every_place_and_vermilions_sailor_walks_the_player_back() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        state.events.var_set(term("VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F").unwrap().0 as u16, 5).unwrap();
+        let sailor = "TwoIsland_Harbor_EventScript_Sailor";
+        // The first page from TWO ISLAND, OTHER, the second page, OTHER back, the first page again, and THREE ISLAND (row 2 of VERMILION, ONE, THREE, FOUR).
+        let (shown, menus, sailing) = sail(&field, &core, &mut state, sailor, &[4, 3, 4, 2], "two_island_harbor", 8);
+        let first = ["VERMILION", "ONE ISLAND", "THREE ISLAND", "FOUR ISLAND", "OTHER", "EXIT"].map(String::from).to_vec();
+        let second = ["FIVE ISLAND", "SIX ISLAND", "SEVEN ISLAND", "OTHER", "EXIT"].map(String::from).to_vec();
+        assert_eq!(menus, [first.clone(), second, first]);
+        assert_eq!(sailing, Some((2, 3)), "TWO ISLAND to THREE ISLAND");
+        assert!(shown.contains(&field.labels["Text_AllAboardSeagallopNum"]));
+        // VERMILION is the first row of the first page.
+        let (_, _, sailing) = sail(&field, &core, &mut state, sailor, &[0], "two_island_harbor", 8);
+        assert_eq!(sailing, Some((2, 0)), "VERMILION");
+        // VERMILION's sailor: the boat is 7; EXIT with the player left of the pier makes him walk up, from the pier he just stays.
+        state.events.var_set(term("VAR_MAP_SCENE_VERMILION_CITY").unwrap().0 as u16, 3).unwrap();
+        let ferry = "VermilionCity_EventScript_FerrySailor";
+        let (shown, menus, sailing) = sail(&field, &core, &mut state, ferry, &[0], "vermilion", 23);
+        assert_eq!(menus.len(), 1);
+        assert_eq!(menus[0][..4], ["ONE ISLAND", "TWO ISLAND", "THREE ISLAND", "FOUR ISLAND"]);
+        assert_eq!(sailing, Some((0, 1)));
+        assert!(shown.contains(&field.labels["VermilionCity_Text_Seagallop7Departing"]), "{shown:?}");
+        let (_, _, sailing) = sail(&field, &core, &mut state, ferry, &[5], "vermilion", 23);
+        assert_eq!(sailing, None, "EXIT");
+    }
+
     /// The ferry lands where it sailed: each arrival is a warp to the harbour of the place (the SEAGALLOP's own table).
     #[test]
     fn the_seagallop_lands_at_the_harbour_it_sailed_to() {

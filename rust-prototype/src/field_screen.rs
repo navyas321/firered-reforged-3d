@@ -151,8 +151,10 @@ pub(super) struct Field {
     elevator_frames: u32,
     /// The Seagallop's crossing (special DoSeagallopFerryScene, then waitstate): the frames it has left and the place it sails to
     /// (VAR_0x8006); when they are over the script goes on at the place's arrival (seagallop.rs).
-    ferry_frames: u32,
+    pub(super) ferry_frames: u32,
     ferry_to: u16,
+    /// The boat sails east (seagallop::eastbound), for the picture of the crossing (ferry_screen.rs).
+    pub(super) ferry_east: bool,
     /// The frames of the ride that have gone (the shake's count), and the floor the current-floor window names while it is up.
     pub(super) elevator_elapsed: u32,
     pub(super) lift_floor: Option<&'static str>,
@@ -326,6 +328,7 @@ impl Field {
             elevator_frames: 0,
             ferry_frames: 0,
             ferry_to: 0,
+            ferry_east: false,
             elevator_elapsed: 0,
             lift_floor: None,
             coins_box: false,
@@ -3847,12 +3850,42 @@ pub(super) fn update(
                         }
                         // The ferry (seagallop.c): the screen is black already (the script faded it); the boat runs its crossing and the
                         // script goes on at the other shore.
-                        "DoSeagallopFerryScene" => {
-                            field.ferry_to = session.state.events.var_get(0x8006)?;
-                            field.ferry_frames = firered_native_prototype::seagallop::FERRY_FRAMES;
+                        // A place the game has no map for (FOUR ISLAND on, NAVEL ROCK, BIRTH ISLAND) is not sailed to: its special falls to the
+                        // unported ones below and answers as closed for now.
+                        "DoSeagallopFerryScene" if firered_native_prototype::seagallop::arrival_script(session.state.events.var_get(0x8006).unwrap_or(u16::MAX)).is_some() => {
+                            let (origin, to) = (session.state.events.var_get(0x8004)?, session.state.events.var_get(0x8006)?);
+                            field.ferry_to = to;
+                            field.ferry_east = firered_native_prototype::seagallop::eastbound(origin, to);
+                            field.ferry_frames = firered_native_prototype::seagallop::TOTAL_FRAMES;
                             sound.sounds.effect("SE_SHIP");
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
+                        }
+                        // The ferry's own specials (seagallop.c, script_menu.c): the number of the boat, which side of the pier the player is on
+                        // in Vermilion, and the RAINBOW PASS's list of places with the answer it gives.
+                        "GetSeagallopNumber" => {
+                            let n = firered_native_prototype::seagallop::number(session.state.events.var_get(0x8004)?, session.state.events.var_get(0x8006)?);
+                            session.state.events.var_set(destination.unwrap_or(firered_native_prototype::choice_list::VAR_RESULT), n)?;
+                        }
+                        "IsPlayerLeftOfVermilionSailor" => {
+                            let left = firered_native_prototype::seagallop::left_of_vermilion_sailor(&simulation.game.map, simulation.game.position.0);
+                            session.state.events.var_set(destination.unwrap_or(firered_native_prototype::choice_list::VAR_RESULT), u16::from(left))?;
+                        }
+                        "DrawSeagallopDestinationMenu" => {
+                            let (origin, page) = (session.state.events.var_get(0x8004)?, session.state.events.var_get(0x8005)?);
+                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
+                            let (rows, top) = firered_native_prototype::seagallop::destination_rows(origin, page);
+                            let rows = rows.into_iter().map(|left| firered_native_prototype::choice_list::Row { left, right: String::new() }).collect();
+                            // CreateWindowFromRect(17, top, ...) sets the window one tile in; B is SCR_MENU_CANCEL.
+                            field.choice = Some(ChoiceList::from_rows(rows, 0, Some(firered_native_prototype::choice_list::SCR_MENU_CANCEL), (18, top + 1)));
+                            field.choice_answer = None;
+                            field.waiting = Some(Host::Choice(Request::PcMenu));
+                            return Ok(());
+                        }
+                        "GetSelectedSeagallopDestination" => {
+                            let events = &mut session.state.events;
+                            let (origin, page, result) = (events.var_get(0x8004)?, events.var_get(0x8005)?, events.var_get(firered_native_prototype::choice_list::VAR_RESULT)?);
+                            events.var_set(destination.unwrap_or(firered_native_prototype::choice_list::VAR_RESULT), firered_native_prototype::seagallop::selected_destination(origin, page, result))?;
                         }
                         "AnimatePcTurnOn" => field.pc.turn_on(simulation.game.position, simulation.game.facing),
                         "AnimatePcTurnOff" => field.pc.turn_off(),

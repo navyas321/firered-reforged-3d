@@ -240,7 +240,10 @@ pub fn kind(movement: u8) -> Kind {
         0x25 => Kind::Sequence { route: [WEST, NORTH, SOUTH, EAST], skip: 2, by_row: true },
         0x28 => Kind::Sequence { route: [SOUTH, EAST, WEST, NORTH], skip: 2, by_row: false },
         0x29 => Kind::Sequence { route: [EAST, NORTH, SOUTH, WEST], skip: 2, by_row: true },
+        0x2e => Kind::Sequence { route: [SOUTH, EAST, NORTH, WEST], skip: 2, by_row: true },
         0x2f => Kind::Sequence { route: [WEST, SOUTH, EAST, NORTH], skip: 2, by_row: false },
+        0x31 => Kind::Sequence { route: [NORTH, EAST, SOUTH, WEST], skip: 2, by_row: true },
+        0x32 => Kind::Sequence { route: [SOUTH, WEST, NORTH, EAST], skip: 2, by_row: true },
         0x34 => Kind::Sequence { route: [EAST, SOUTH, WEST, NORTH], skip: 2, by_row: false },
         _ => Kind::Stand,
     }
@@ -1262,7 +1265,7 @@ mod tests {
             }
         }
         types.sort();
-        assert_eq!(types, vec![0x02, 0x03, 0x05, 0x19, 0x1a, 0x1b, 0x1c, 0x25, 0x28, 0x29, 0x2f, 0x34, 0x50]);
+        assert_eq!(types, vec![0x02, 0x03, 0x05, 0x19, 0x1a, 0x1b, 0x1c, 0x25, 0x28, 0x29, 0x2e, 0x2f, 0x31, 0x32, 0x34, 0x50]);
         let mut report = Vec::new();
         for t in types {
             let maps: Vec<String> = base
@@ -1586,6 +1589,13 @@ mod tests {
         assert_eq!(facing(0x0a), EAST);
         assert_eq!(facing(0x1a), SOUTH); // WALK_DOWN_AND_UP
         assert_eq!(facing(0x34), EAST); // WALK_SEQUENCE_RIGHT_DOWN_LEFT_UP
+        // The Sevii islands' three (event_object_movement.c, movement_type_func_tables.h): each walks its four legs in order and skips the
+        // third once it stands on the home row again (the Step1 of each compares the y of the start and the place).
+        for (movement, route) in [(0x2e, [SOUTH, EAST, NORTH, WEST]), (0x31, [NORTH, EAST, SOUTH, WEST]), (0x32, [SOUTH, WEST, NORTH, EAST])] {
+            assert_eq!(kind(movement), Kind::Sequence { route, skip: 2, by_row: true }, "{movement:#x}");
+            assert!(has_rule(movement));
+            assert_eq!(facing(movement), route[0]);
+        }
         assert_eq!(facing(0x50), SOUTH);
         assert_eq!(kind(0x08), Kind::Stand);
         assert_eq!(kind(0x4c), Kind::Stand);

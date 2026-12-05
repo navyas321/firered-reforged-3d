@@ -160,7 +160,7 @@
     "FOSSIL": {"kind": "thing", "object": "fossil", "why": "Let's Go's own fossil (field/buildmodel obj_fossil01, 0.64 m across, a little under a cell); the DOME and the HELIX are one picture in FireRed and are one model here (BL-3184)."},
     "OLD_AMBER": {"kind": "thing", "object": "amber", "why": "Let's Go's own amber (field/buildmodel obj_amber01, 0.29 m long); drawn lying on what the cell holds (BL-3184)."},
     "SS_ANNE": {"kind": "thing", "with": "area", "why": "The ship of Vermilion's harbour is drawn by ss_anne_screen.rs, not by the people's update: Let's Go's own ship (t006r0301_00, named once there as LETS_GO_SHIP) when the player's models hold it, else a plain hull the game builds until scenery reaches Vermilion. It slides out on FireRed's frames (ss_anne_scene.rs). 0.13.0 T-4."},
-    "SEAGALLOP": {"kind": "thing", "with": "area", "why": "The ferry of Cinnabar Island's harbour (OBJ_EVENT_GFX_SEAGALLOP) is a boat the story's sailing scenes draw, not a person the people's update draws; it is placed so now that Cinnabar is in the game (0.19.0). The ferry scenes are a later piece."},
+    "SEAGALLOP": {"kind": "thing", "with": "area", "why": "The ferry of Cinnabar Island's harbour (OBJ_EVENT_GFX_SEAGALLOP) is a boat the story's sailing scenes draw, not a person the people's update draws; it is placed so now that Cinnabar is in the game (0.19.0). The crossing is drawn by ferry_screen.rs."},
     "VAR_0": {"kind": "person", "variable": "VAR_OBJ_GFX_ID_0"},
     "PIDGEY": {"kind": "pokemon", "pokemon": "SPECIES_PIDGEY"},
     "CLEFAIRY": {"kind": "pokemon", "pokemon": "SPECIES_CLEFAIRY"},
