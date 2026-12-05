@@ -395,6 +395,16 @@ impl Vec3Like {
 
 pub use firered_native_prototype::doors::{way_of, MB_WARP_DOOR};
 
+/// Doors FireRed keeps shut until a script opens them: the warp's cell is blocked (no MB_WARP_DOOR) and the map's script sets the open door's
+/// metatile over it. Walking into one does not go in (FireRed's FiveIsland_Meadow scripts.inc 9-35: the Rocket warehouse's door opens with the
+/// password and `setmetatile 12, 21`); the doorway is still drawn and still has its building.
+#[cfg(test)]
+const SHUT_UNTIL_A_SCRIPT: [(&str, Cell); 1] = [("five_isle_meadow", Cell(12, 21))];
+#[cfg(test)]
+fn shut_until_a_script(m: &Map, c: Cell) -> bool {
+    SHUT_UNTIL_A_SCRIPT.iter().any(|(id, at)| *id == m.id && *at == c) && tile(m, c.0, c.1) == b'X' && m.behavior(c) != MB_WARP_DOOR
+}
+
 /// A row of the kit's door table (WR-10 to WR-12): where a way into a building is drawn on a map dressed with kit
 /// pieces.
 #[derive(Clone, Debug, PartialEq)]
@@ -816,7 +826,6 @@ mod tests {
     /// tile a door row spans, walking straight across its part of the face fires a warp of that doorway, into its
     /// building.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: five_isle_meadow door (12, 21) does not enter"]
     fn walking_into_every_door_enters_its_building() {
         use firered_native_prototype::{Game, Input};
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
@@ -825,7 +834,7 @@ mod tests {
         for m in world.maps.iter().filter(|m| !m.indoor) {
             for d in kit_doors(m, &indoor) {
                 let want: Vec<&str> = m.warps.iter().filter(|w| d.members.contains(&w.at)).map(|w| w.map.as_str()).collect();
-                for s in &d.span {
+                for s in d.span.iter().filter(|s| !shut_until_a_script(m, **s)) {
                     walked += 1;
                     let from = Cell(s.0 - d.into.0, s.1 - d.into.1);
                     let mut g = Game::new(&world, &m.id);
@@ -855,7 +864,6 @@ mod tests {
     /// walkable, and the cell behind it part of the body; (3) walking onto any cell of a doorway, as the player does,
     /// goes in.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: five_isle_meadow door (12, 21) does not enter"]
     fn every_door_has_a_building_behind_its_face_and_nothing_walkable_behind_it() {
         use firered_native_prototype::{doors, Game, Input};
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
@@ -881,7 +889,7 @@ mod tests {
                     }
                     // The door's face is the edge of the warp cell one steps over: stepping onto the cell goes in.
                     let from = Cell(s.0 - d.into.0, s.1 - d.into.1);
-                    if m.in_bounds(from) && m.terrain_walkable(from) {
+                    if m.in_bounds(from) && m.terrain_walkable(from) && !shut_until_a_script(m, *s) {
                         cells_walked += 1;
                         let mut g = Game::new(&world, &m.id);
                         g.position = from;
@@ -991,7 +999,6 @@ mod tests {
     /// same tree layer as FireRed's own trees), for every outdoor map's second tileset: these are trees, and of
     /// 0x2aa, 0x2ab, 0x2b2 and 0x2ba no others are.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: tanoby_ruins_monean_chamber trees differ"]
     fn the_imported_trees_are_the_ones_the_tile_data_draws() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let want: [(&str, &[u16]); 4] = [
@@ -1012,8 +1019,11 @@ mod tests {
             for id in [0x2aa, 0x2ab, 0x2b2, 0x2ba] {
                 assert_eq!(is_tree(m, id), own.contains(&id), "{} {id:#x}", m.id);
             }
-            // FireRed's own trees, in every tileset.
-            assert!([0x0e, 0x0f, 0x14, 0x15, 0xb4, 0xb5].iter().all(|id| is_tree(m, *id)), "{}", m.id);
+            // FireRed's own trees, in every map drawn with the general tileset (the trees are its metatiles; the Tanoby Ruins' chambers, dressed with
+            // the building tileset, have a few of their own and none of these).
+            if m.tilesets.first().map(String::as_str) == Some("primary/general") {
+                assert!([0x0e, 0x0f, 0x14, 0x15, 0xb4, 0xb5].iter().all(|id| is_tree(m, *id)), "{}", m.id);
+            }
             seen += usize::from(!own.is_empty());
         }
         assert!(seen >= 4);

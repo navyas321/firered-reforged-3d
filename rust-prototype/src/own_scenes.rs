@@ -1372,7 +1372,6 @@ mod tests {
 
     /// The names the Mega scenes give numbers to are the item table's own (mega.rs numbers them from 400 in `KEYS` order).
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the item count is 19, the test holds 15"]
     fn the_mega_item_names_are_the_item_table_s_numbers() {
         let core = CoreData::source();
         let mut seen = 0;
@@ -1380,7 +1379,7 @@ mod tests {
             assert_eq!(u32::from(core.ids[&n.name]), term(&n.name).unwrap().0, "{}", n.name);
             seen += 1;
         }
-        assert_eq!(seen, 15, "the KEY STONE, twelve stones and the two fossils");
+        assert_eq!(seen, 19, "the KEY STONE, twelve stones, the four fossils and the two tickets");
     }
 
     fn has(core: &CoreData, state: &State, item: &str) -> bool {
@@ -1899,7 +1898,6 @@ mod tests {
     /// ship's flag and the ticket in the bag, both. Without both the RAINBOW PASS's list is the only one the sailor shows; with both the sailor
     /// asks SEVII ISLANDS or the ticket's place, and that place sails with its own boat's number.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the flag list differs"]
     fn the_tickets_open_navel_rock_and_birth_island_behind_the_ships_flags() {
         let (field, core) = (Scripts::source(), CoreData::source());
         let ferry = "VermilionCity_EventScript_FerrySailor";
@@ -1919,9 +1917,10 @@ mod tests {
             }
             state
         };
-        for (flag, item, place, row) in [
-            (SYS_FLAGS + 0x4A, "ITEM_MYSTIC_TICKET", crate::seagallop::NAVEL_ROCK, "NAVEL ROCK"),
-            (SYS_FLAGS + 0x4B, "ITEM_AURORA_TICKET", crate::seagallop::BIRTH_ISLAND, "BIRTH ISLAND"),
+        // Each ticket's boat has its own departing line (EventScript_SailToNavelRock, _SailToBirthIsland: the 10 and the 12), not the ferries' "All aboard".
+        for (flag, item, place, row, departing) in [
+            (SYS_FLAGS + 0x4A, "ITEM_MYSTIC_TICKET", crate::seagallop::NAVEL_ROCK, "NAVEL ROCK", "VermilionCity_Text_Seagallop10Departing"),
+            (SYS_FLAGS + 0x4B, "ITEM_AURORA_TICKET", crate::seagallop::BIRTH_ISLAND, "BIRTH ISLAND", "VermilionCity_Text_Seagallop12Departing"),
         ] {
             // The ticket without the ship's flag, the flag without the ticket, and the other ticket's pair: the paged list, no ticket's list.
             for mut state in [ready(None, Some(item)), ready(Some(flag), None)] {
@@ -1932,7 +1931,7 @@ mod tests {
             let (shown, menus, sailing) = sail(&field, &core, &mut state, ferry, &[1], "vermilion", 23);
             assert_eq!(menus, [["SEVII ISLANDS", row, "EXIT"].map(String::from).to_vec()], "{flag:#x}");
             assert_eq!(sailing, Some((crate::seagallop::VERMILION_CITY, place)), "{row}");
-            assert!(shown.contains(&field.labels["Text_AllAboardSeagallopNum"]), "{shown:?}");
+            assert!(shown.contains(&field.labels[departing]), "{shown:?}");
         }
     }
     /// NAVEL ROCK's harbour (MAP_NAVEL_ROCK_HARBOR, 8, 5) and BIRTH ISLAND's (MAP_BIRTH_ISLAND_HARBOR, 8, 5), 0.24.0.
