@@ -15,6 +15,23 @@ pub const LOCALID_ROCK: u16 = 1;
 pub const LOCALID_DEOXYS: u16 = 2;
 /// Where the triangle stands at each of the puzzle's eleven stages (sDeoxysCoords): the first is where it starts and where a mistake sends it.
 pub const COORDS: [(u16, u16); 11] = [(15, 12), (11, 14), (15, 8), (19, 14), (12, 11), (18, 11), (15, 14), (11, 14), (19, 14), (15, 15), (15, 10)];
+/// The colours of the triangle's stones at each stage of the puzzle (graphics/field_specials/deoxys_rock_0.pal to 10.pal, colours 1 to 3:
+/// the dark side, the middle and the light one), which SetDeoxysTrianglePalette loads by the touches done: grey at the start, going to red
+/// as DEOXYS wakes.
+pub const PALETTE: [[[u8; 3]; 3]; 11] = [
+    [[32, 32, 32], [82, 82, 82], [139, 139, 139]],
+    [[41, 32, 32], [82, 82, 82], [139, 139, 139]],
+    [[49, 32, 32], [90, 82, 82], [148, 148, 139]],
+    [[65, 32, 32], [115, 82, 82], [156, 148, 139]],
+    [[74, 32, 32], [123, 82, 82], [164, 156, 139]],
+    [[98, 32, 32], [139, 82, 82], [172, 156, 139]],
+    [[98, 32, 32], [148, 82, 82], [180, 164, 139]],
+    [[106, 32, 32], [156, 82, 82], [189, 164, 139]],
+    [[123, 32, 32], [172, 82, 82], [197, 172, 148]],
+    [[131, 32, 32], [180, 82, 82], [205, 172, 148]],
+    [[205, 32, 32], [255, 82, 82], [255, 205, 156]],
+];
+
 /// How many steps may be taken between a touch and the next, by the touch that was made (sDeoxysStepCaps).
 pub const STEP_CAPS: [u16; 10] = [4, 8, 8, 8, 4, 4, 4, 6, 3, 3];
 /// The frames the triangle takes to go back to its start (a mistake: 60) and to go on to the next place (5): gFieldEffectArguments[5].
@@ -150,8 +167,31 @@ pub struct Stage {
     pub flaps: Option<WingFlaps>,
     /// FLDEFF_DESTROY_DEOXYS_ROCK: the frame of the rock's bursting.
     pub burst: Option<u32>,
-    /// The triangle on its way (FLDEFF_MOVE_DEOXYS_ROCK): the frames it has left and the stage it goes to.
-    pub rock: Option<(u32, usize)>,
+    /// The triangle on its way (FLDEFF_MOVE_DEOXYS_ROCK).
+    pub rock: Option<RockMove>,
+}
+
+/// The triangle's journey (Task_MoveDeoxysRock_Step: it slides from its place to the next over `total` frames).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RockMove {
+    pub left: u32,
+    pub total: u32,
+    /// The place it leaves and the stage of COORDS it goes to.
+    pub from: (u16, u16),
+    pub stage: usize,
+}
+
+impl RockMove {
+    /// How far along the slide is, 0 to 1.
+    pub fn progress(&self) -> f32 {
+        1. - self.left as f32 / self.total.max(1) as f32
+    }
+    /// How far the stone has slid from the place it left, in cells, towards the one it goes to.
+    pub fn offset(&self) -> (f32, f32) {
+        let (x, y) = COORDS[self.stage];
+        let t = self.progress();
+        ((f32::from(x) - f32::from(self.from.0)) * t, (f32::from(y) - f32::from(self.from.1)) * t)
+    }
 }
 
 /// What a frame of the stage asks the field to do.
@@ -194,10 +234,10 @@ impl Stage {
                 self.burst = None;
             }
         }
-        if let Some((frames, stage)) = self.rock.as_mut() {
-            *frames = frames.saturating_sub(1);
-            if *frames == 0 {
-                beat.arrived = Some(*stage);
+        if let Some(rock) = self.rock.as_mut() {
+            rock.left = rock.left.saturating_sub(1);
+            if rock.left == 0 {
+                beat.arrived = Some(rock.stage);
                 self.rock = None;
             }
         }
@@ -302,7 +342,13 @@ mod tests {
     /// The triangle's journey: the script's `waitstate` holds the frames of it and the stage arrives at its end.
     #[test]
     fn the_triangle_arrives_after_its_frames() {
-        let mut stage = Stage { rock: Some((MOVE_FRAMES, 3)), ..Default::default() };
+        let mut stage = Stage { rock: Some(RockMove { left: MOVE_FRAMES, total: MOVE_FRAMES, from: COORDS[2], stage: 3 }), ..Default::default() };
+        // Two frames of five on, it has slid two fifths of the way from (15, 8) to (19, 14).
+        stage.tick();
+        stage.tick();
+        let (x, y) = stage.rock.unwrap().offset();
+        assert!((x - 4. * 0.4).abs() < 1e-5 && (y - 6. * 0.4).abs() < 1e-5, "{x} {y}");
+        stage = Stage { rock: Some(RockMove { left: MOVE_FRAMES, total: MOVE_FRAMES, from: COORDS[2], stage: 3 }), ..Default::default() };
         let mut frames = 0;
         loop {
             assert!(stage.busy());

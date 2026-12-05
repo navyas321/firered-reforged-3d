@@ -4407,7 +4407,8 @@ pub(super) fn update(
                         "DoDeoxysTriangleInteraction" => {
                             use firered_native_prototype::legend as lg;
                             let events = &mut session.state.events;
-                            let touch = lg::touch(events.flag_get(lg::FLAG_DEOXYS_AWAKENED), events.var_get(lg::VAR_NUM)?, events.var_get(lg::VAR_STEP_COUNTER)?);
+                            let was = events.var_get(lg::VAR_NUM)?;
+                            let touch = lg::touch(events.flag_get(lg::FLAG_DEOXYS_AWAKENED), was, events.var_get(lg::VAR_STEP_COUNTER)?);
                             if touch.result != 3 {
                                 events.var_set(lg::VAR_STEP_COUNTER, 0)?;
                                 events.var_set(lg::VAR_NUM, touch.num)?;
@@ -4417,12 +4418,13 @@ pub(super) fn update(
                             }
                             events.var_set(destination.unwrap_or(0x800d), touch.result)?;
                             if let Some(stage) = touch.moves_to {
-                                field.legend.rock = Some((if stage == 0 { lg::RESET_FRAMES } else { lg::MOVE_FRAMES }, stage));
+                                let total = if stage == 0 { lg::RESET_FRAMES } else { lg::MOVE_FRAMES };
+                                field.legend.rock = Some(lg::RockMove { left: total, total, from: lg::COORDS[usize::from(was).min(10)], stage });
                                 sound.sounds.effect(if stage == 0 { "SE_M_CONFUSE_RAY" } else { "SE_DEOXYS_MOVE" });
                             }
                         }
-                        // SetDeoxysTrianglePalette (field_specials.c 2451-2456): the colours of the triangle's stones by the touches done: the triangle is
-                        // drawn as a ball (people-models.json METEORITE), which has no such colours to shift.
+                        // SetDeoxysTrianglePalette (field_specials.c 2451-2456): the colours of the triangle's stones by the touches done: the
+                        // triangle's pieces take them from VAR_DEOXYS_INTERACTION_NUM every frame (legend_look.rs), so there is nothing to load.
                         "SetDeoxysTrianglePalette" => {}
                         // ShowTownMap (field_specials.c 182-186): the wall map's screen; the script's `waitstate` holds until it is closed.
                         "ShowTownMap" => {
