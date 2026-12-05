@@ -322,7 +322,18 @@ pub(super) fn drive(
                     m.set_moves(data, data.initial_moves(m.species, m.level));
                 }
             }
-            s.place("route1", Cell(10, 6), None);
+            // `--battle-looks-at MAP:X:Y`: where the battle is fought (a place with no clear strip of ground gets the far stage).
+            let args: Vec<String> = std::env::args().collect();
+            let (at_map, at_cell) = args
+                .iter()
+                .position(|a| a == "--battle-looks-at")
+                .and_then(|i| args.get(i + 1))
+                .and_then(|v| {
+                    let mut p = v.split(':');
+                    Some((p.next()?.to_string(), Cell(p.next()?.parse().ok()?, p.next()?.parse().ok()?)))
+                })
+                .unwrap_or(("route1".to_string(), Cell(10, 6)));
+            s.place(&at_map, at_cell, None);
             sm.phase = Phase::Begin;
             sm.phase_frames = 0;
         }
@@ -448,7 +459,8 @@ pub(super) fn drive(
                 return;
             }
             let (id, class, at_self) = sm.moves[sm.at].clone();
-            let side = sm.user.unwrap_or(sm.at % 2);
+            // A sheet shoots the player's own Pokemon using the move (the near one); the checks alternate the side.
+            let side = sm.user.unwrap_or(if sm.sheet { 0 } else { sm.at % 2 });
             // A status condition's own look (`STATUS_BRN`, `_PSN`, `_PRZ`, `_SLP`, `_FRZ`, `_CNF`): the engine's event, played on the side.
             if let Some(key) = id.strip_prefix("STATUS_") {
                 if !sm.injected {
@@ -565,6 +577,13 @@ pub(super) fn drive(
                     Kind::Multi => (0..3).map(|n| event(false, true, n)).collect(),
                     Kind::TwoTurn => vec![event(true, true, 0), event(false, true, 1)],
                 };
+                // A picture run shows the move's own words in the box (FireRed's "<name> used <MOVE>!"), not the real turn's last line.
+                let mut events = events;
+                if sm.pictures && matches!(kind, Kind::Plain) && !move_looks::is_stat_look(&id) && scene.is_none() {
+                    let user = battle.battle.mons.get(side).map_or_else(String::new, |m| if side == 1 { format!("Wild {}", m.name) } else { m.name.clone() });
+                    let words = id.trim_start_matches("MOVE_").replace('_', " ");
+                    events.insert(0, ShowEvent::Line { text: format!("{user} used {words}!"), id: None });
+                }
                 if kind == Kind::Plain {
                     *sm.recipes.entry(row.recipe.clone()).or_default() += 1;
                 }
@@ -639,7 +658,7 @@ pub(super) fn drive(
                         sm.shots.push(name);
                         sm.times_done += 1;
                     }
-                    let plan: &[f32] = if !sm.times.is_empty() { &[] } else if scene.is_some() { &SCENE_STILLS } else if sm.late { &[-1.0] } else if sm.sheet || sm.when == "hit" { &[0.0] } else { &STILLS };
+                    let plan: &[f32] = if !sm.times.is_empty() { &[] } else if scene.is_some() { &SCENE_STILLS } else if sm.late { &[-1.0] } else if sm.sheet { &[0.0, 0.7] } else if sm.when == "hit" { &[0.0] } else { &STILLS };
                     // `--battle-looks-when`: the one still is taken when the asked screen task shows (or, if it never does, near the end).
                     let fx = &director.player.screen_fx;
                     let shaking = fx.camera != [0.; 3] || fx.ground != [0.; 3] || director.player.mon_pose.iter().any(|p| p.offset.iter().any(|v| v.abs() > 0.05));
