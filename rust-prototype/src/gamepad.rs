@@ -1294,7 +1294,7 @@ pub(super) fn pad_smoke(
             // BL-3244: first the POKeMON screen's row of choices (steps 170 to 180), then back to the walk down to SAVE.
             t.step = 168;
         }
-        // The team screen's SUMMARY, SWITCH, ITEM are drawn in one row: the d-pad's right and left walk it, up and
+        // The team screen's SUMMARY and ITEM are drawn in one row: the d-pad's right and left walk it, up and
         // down do nothing there. Each press is a release in one frame and a press in a later one (BL-3139).
         168 => {
             out.push(b(B::DPadDown, 1.0));
@@ -1321,34 +1321,52 @@ pub(super) fn pad_smoke(
             out.push(b(B::South, 0.0));
             t.wait = 15;
         }
-        174 | 176 | 178 | 180 | 182 => {
+        174 | 176 | 178 | 180 => {
             use super::team_screen::Mode as M;
             let (want, button) = match step {
                 174 => (M::Actions(0), B::DPadRight),
-                176 => (M::Actions(1), B::DPadRight),
-                178 => (M::Actions(2), B::DPadLeft),
-                180 => (M::Actions(1), B::DPadDown),
-                _ => (M::Actions(1), B::East),
+                176 => (M::Actions(1), B::DPadLeft),
+                178 => (M::Actions(0), B::DPadDown),
+                _ => (M::Actions(0), B::East),
             };
             let what = match step {
                 174 => "A twice on the start menu's POKeMON opens the choices on SUMMARY",
-                176 => "d-pad right on the team's row of choices moves to SWITCH",
-                178 => "d-pad right again moves to ITEM",
-                180 => "d-pad left moves back to SWITCH",
+                176 => "d-pad right on the team's row of choices moves to ITEM",
+                178 => "d-pad left moves back to SUMMARY",
                 _ => "d-pad down does nothing on a row of choices",
             };
             t.check(what, team.open && team.mode == want, format!("open {}, mode {:?}", team.open, team.mode));
             if step == 176 {
-                // The row with SWITCH highlighted after one RIGHT.
+                // The row with ITEM highlighted after one RIGHT.
                 commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-team-row.png")));
             }
             out.push(b(button, 1.0));
             t.wait = 4;
         }
-        184 => {
+        // SELECT (LT) on the cards picks the highlighted card up; B puts it back (the team's SWITCH, FireRed's party menu).
+        182 => {
             t.check("B on the row of choices goes back to the team's cards", team.open && team.mode == super::team_screen::Mode::List, format!("open {}, mode {:?}", team.open, team.mode));
-            // NICKNAME has its own button, RT, on the cards: it opens the name entry (the row has no NICKNAME and no CANCEL).
-            t.check("the row of choices has no CANCEL and no NICKNAME", !team.list().iter().any(|a| matches!(a.label(), "CANCEL" | "NICKNAME")), format!("{:?}", team.list().iter().map(|a| a.label()).collect::<Vec<_>>()));
+            t.check("the row of choices has no SWITCH, CANCEL or NICKNAME", !team.list().iter().any(|a| matches!(a.label(), "SWITCH" | "CANCEL" | "NICKNAME")), format!("{:?}", team.list().iter().map(|a| a.label()).collect::<Vec<_>>()));
+            out.push(b(B::LeftTrigger2, 1.0));
+            t.wait = 4;
+        }
+        183 => {
+            out.push(b(B::LeftTrigger2, 0.0));
+            t.wait = 15;
+        }
+        184 => {
+            t.check("LT (SELECT) on the cards picks the highlighted card up", team.open && team.mode == super::team_screen::Mode::List && team.picked == Some(team.cursor), format!("open {}, mode {:?}, picked {:?}, cursor {}", team.open, team.mode, team.picked, team.cursor));
+            out.push(b(B::East, 1.0));
+            t.wait = 4;
+            t.step = 191;
+        }
+        191 => {
+            out.push(b(B::East, 0.0));
+            t.wait = 15;
+        }
+        192 => {
+            t.check("B puts the picked-up card back and the cards stay open", team.open && team.mode == super::team_screen::Mode::List && team.picked.is_none(), format!("open {}, mode {:?}, picked {:?}", team.open, team.mode, team.picked));
+            // NICKNAME has its own button, RT, on the cards: it opens the name entry.
             out.push(b(B::RightTrigger2, 1.0));
             t.wait = 4;
             t.step = 187;
@@ -1380,11 +1398,11 @@ pub(super) fn pad_smoke(
             t.check("B on the cards closes the team and the start menu comes back", !team.open && menu.open, format!("team {}, start menu {}", team.open, menu.open));
             t.step = 18;
         }
-        175 | 177 | 179 | 181 | 183 => {
+        175 | 177 | 179 | 181 => {
             let button = match step {
-                175 | 177 => B::DPadRight,
-                179 => B::DPadLeft,
-                181 => B::DPadDown,
+                175 => B::DPadRight,
+                177 => B::DPadLeft,
+                179 => B::DPadDown,
                 _ => B::East,
             };
             out.push(b(button, 0.0));
@@ -2091,6 +2109,7 @@ mod tests {
         assert_eq!(map(Ctx::Field, B::RightThumb), [K::KeyR]);
         // RT is NICKNAME on the POKéMON screen's list (Y stays BOXES, X closes).
         assert_eq!(map(Ctx::Field, B::RightTrigger2), [crate::team_screen::NICKNAME_KEY]);
+        assert_eq!(map(Ctx::Field, B::LeftTrigger2), [crate::team_screen::SELECT_KEY], "SELECT starts a switch on the cards");
         assert_eq!(map(Ctx::Field, B::West), [K::KeyT]);
         assert_eq!(map(Ctx::Field, B::DPadLeft), [K::ArrowLeft]);
         assert_eq!(keys_for(Ctx::Field, Source::Stick(Dir::Down), true, &mut 0), [K::ArrowDown]);
