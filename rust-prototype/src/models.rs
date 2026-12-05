@@ -3241,10 +3241,12 @@ mod tests {
         use super::Scenery;
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let mut scenery = Scenery::default();
-        for id in HEIGHT_MAPS {
+        let shape_of = |id: &str| -> Box<dyn Fn(f32, f32) -> f32> {
             let h = world.map(id).height() as f32;
-            let shape: Box<dyn Fn(f32, f32) -> f32> = if id == "pallet" { Box::new(move |_, z| 6.0 * (z + 0.5) / h) } else { Box::new(|_, _| 0.) };
-            scenery.heights.insert(id.to_string(), made_heights(&world, id, &*shape));
+            if id == "pallet" { Box::new(move |_, z| 6.0 * (z + 0.5) / h) } else { Box::new(|_, _| 0.) }
+        };
+        for id in HEIGHT_MAPS {
+            scenery.heights.insert(id.to_string(), made_heights(&world, id, &*shape_of(id)));
         }
         let borders = |scenery: &Scenery, tol: f32, checked: &mut std::collections::BTreeSet<(String, String)>| {
             let mut worst = (0f32, String::new());
@@ -3276,11 +3278,30 @@ mod tests {
         let ramps = ["route1", "route3", "route9", "route12", "route13", "route14", "route17", "route23", "route24"];
         let fit = fit_levels(&world, &scenery.heights, &|id| ramps.contains(&id));
         scenery.bases = fit.levels;
+        scenery.slopes = fit.slopes.clone();
         for (id, slope) in &fit.slopes {
             scenery.heights.get_mut(id).unwrap().tilt(*slope);
         }
         let mut checked = std::collections::BTreeSet::new();
         borders(&scenery, 0.1, &mut checked).unwrap();
+        // Every building and gate stands on the ground of its own map's final level, ramp included: the model of a map is placed by
+        // `scene_transform` (level and ramp), the ground it stands on is the height grid (level, and the ramp baked in), and the game's
+        // door and kit pieces read `ground`. A point of the model on the map's own raw ground (a door cell, FireRed's warp) comes out
+        // where the game's ground is, on every outdoor map with a height map.
+        let mut doors = 0;
+        for m in world.maps.iter().filter(|m| !m.indoor && scenery.heights.contains_key(&m.id)) {
+            let raw = shape_of(&m.id);
+            let at = scenery.scene_transform(&m.id, bevy::prelude::Vec3::ZERO);
+            for w in &m.warps {
+                let (x, z) = (w.at.0 as f32, w.at.1 as f32);
+                let on_model = at.transform_point(bevy::prelude::Vec3::new(x, raw(x, z), z));
+                let ground = scenery.ground(true, &m.id, x, z);
+                assert!((on_model.y - ground).abs() < 0.05, "{}'s door at ({x}, {z}) stands on the model's ground at {} but the game's ground is at {ground}", m.id, on_model.y);
+                assert!((on_model.x - x).abs() < 0.2 && (on_model.z - z).abs() < 0.2, "{}'s door at ({x}, {z}) moved to {on_model:?}", m.id);
+                doors += 1;
+            }
+        }
+        assert!(doors > 20, "{doors} doors");
         for (id, s) in &fit.slopes {
             assert!(s[0].abs() <= super::MAX_RAMP && s[1].abs() <= super::MAX_RAMP, "{id}'s ramp {s:?} is steeper than {}", super::MAX_RAMP);
         }
