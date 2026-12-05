@@ -441,6 +441,26 @@ mod tests {
         assert_eq!(state.party.iter().map(|p| (p.held_item, p.hp)).collect::<Vec<_>>(), before.iter().map(|p| (p.held_item, p.hp)).collect::<Vec<_>>());
     }
 
+    /// MT-4: a save made in the middle of a duel (the team swapped for the copy) holds the real team too, and loading it gives the team back.
+    #[test]
+    fn a_save_made_in_a_duel_gives_the_team_back() {
+        let core = Data::source();
+        let mut state = State::new(&core, 7, 1234);
+        made(&core, &mut state, "SPECIES_PIDGEY", 30, Some("ITEM_ORAN_BERRY"));
+        made(&core, &mut state, "SPECIES_PIKACHU", 30, None);
+        let team: Vec<(u16, u8)> = state.party.iter().map(|p| (p.species, p.level)).collect();
+        let copy = duel_copy(&state, &core, 25).unwrap();
+        state.duel_team = Some(std::mem::replace(&mut state.party, vec![copy]));
+        assert_eq!(state.party.len(), 1);
+        let saved = serde_json::to_string(&state).unwrap();
+        let mut loaded: State = serde_json::from_str(&saved).unwrap();
+        loaded.restore_duel_team();
+        assert_eq!(loaded.party.iter().map(|p| (p.species, p.level)).collect::<Vec<_>>(), team);
+        assert!(loaded.duel_team.is_none());
+        // A save made outside a duel carries no such field.
+        assert!(!serde_json::to_string(&loaded).unwrap().contains("duel_team"));
+    }
+
     /// MT-1, MT-2: the Master Trainers are there after the Hall of Fame and only under a rule that has them: Modern's, not FireRed original's.
     #[test]
     fn the_masters_stand_after_the_hall_of_fame_and_only_in_modern() {

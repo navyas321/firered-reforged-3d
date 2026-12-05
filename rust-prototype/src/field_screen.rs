@@ -187,9 +187,6 @@ pub(super) struct Field {
     participants: u8,
     /// The benched participants' experience for the foe has been credited.
     exp_credited: bool,
-    /// 0.25.0 MT-4: while a Master Trainer's duel is on, the team as it was (the duel's team is one healed copy of the Pokemon of the
-    /// kind, so no EXP, item or PP of the duel reaches the real one); it goes back when the duel is over.
-    duel_team: Option<Vec<firered_native_prototype::core::Pokemon>>,
     /// The battle's end has been said (say_battle_end): once per battle.
     end_said: bool,
     /// The save's player and rival names ({PLAYER}, {RIVAL}) for the scripts' texts (Y-6), kept from the session.
@@ -359,7 +356,6 @@ impl Field {
             wild_party_slot: 0,
             participants: 0,
             exp_credited: false,
-            duel_team: None,
             end_said: false,
             names: [firered_native_prototype::core::DEFAULT_PLAYER_NAME.into(), firered_native_prototype::core::DEFAULT_RIVAL_NAME.into()],
             learned: false,
@@ -972,7 +968,8 @@ fn start_trainer_battle(
     if let Some(kind) = firered_native_prototype::master_trainers::kind_of_trainer(trainer) {
         let copy = firered_native_prototype::master_trainers::duel_copy(&session.state, &session.data, kind)?;
         let real = std::mem::replace(&mut session.state.party, vec![copy]);
-        field.duel_team = Some(real);
+        // The real team is kept in the state itself, so it is in every save (State::duel_team).
+        session.state.duel_team = Some(real);
         battle.duel = true;
     }
     let (party_slot, player_mon) = first_usable(&battle.data, &session.data, &session.state.party)?;
@@ -3212,9 +3209,7 @@ pub(super) fn update(
                         // 0.25.0 MT-4, MT-9: a Master Trainer's duel. The team comes back as it was (nothing gained or lost: no EXP, money,
                         // trainer flag or white-out); a win goes in the Book, a loss may be tried again at once.
                         session.state.rng.state = battle.battle.rng.state;
-                        if let Some(real) = field.duel_team.take() {
-                            session.state.party = real;
-                        }
+                        session.state.restore_duel_team();
                         battle.duel = false;
                         battle.learn.clear();
                         battle.evolve_after.clear();

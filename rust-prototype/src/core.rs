@@ -1464,6 +1464,10 @@ pub struct State {
     /// 0.25.0 (MT-7, MT-9): the Master Trainers won, the day of each and the title the Trainer Card shows (master_trainers.rs).
     #[serde(default, skip_serializing_if = "crate::master_trainers::Book::is_empty")]
     pub masters: crate::master_trainers::Book,
+    /// 0.25.0 MT-4: while a Master Trainer's duel is on, the team as it was (the duel's team is one healed copy). It is saved with the
+    /// state, so no save or crash loses the team: a load puts it back (`restore_duel_team`) and the duel is over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duel_team: Option<Vec<Pokemon>>,
     /// MP-1: the PP its Pokemon hold are counted by Modern's base PP (true) or FireRed's (false: every save made before
     /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
     #[serde(default)]
@@ -2110,6 +2114,7 @@ impl State {
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
             pc_box_to_send_mon: 0,
             masters: Default::default(),
+            duel_team: None,
         }
     }
     /// IsOtherTrainer for one of the player's Pokemon: its original trainer's number or name is not the save's.
@@ -2291,8 +2296,15 @@ impl State {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let mut state: Self = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         state.storage.firered_box_names();
+        state.restore_duel_team();
         state.validate(data)?;
         Ok(state)
+    }
+    /// MT-4: puts the team back when the save was made in a duel (the copy that fought is dropped, nothing of the duel is kept).
+    pub fn restore_duel_team(&mut self) {
+        if let Some(real) = self.duel_team.take() {
+            self.party = real;
+        }
     }
     pub fn validate(&self, data: &Data) -> Result<(), String> {
         if self.version != 1
