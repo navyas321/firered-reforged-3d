@@ -20,6 +20,15 @@
    "hold": 10,
    "slow_secs": 0.3,
    "added": 0.5
+  },
+  "mega": {
+   "hold": 18,
+   "added": 0.0,
+   "orbit": 1.5708,
+   "marks": [
+    "light",
+    "wind"
+   ]
   }
  },
  "marks": {
@@ -121,6 +130,24 @@
     0.0
    ],
    "white": 0.6
+  },
+  "light": {
+   "r": 1.1,
+   "blend": "add",
+   "alpha": [
+    0.6,
+    0.0
+   ],
+   "white": 0.8
+  },
+  "wind": {
+   "r": 1.5,
+   "blend": "add",
+   "alpha": [
+    0.35,
+    0.0
+   ],
+   "white": 0.5
   }
  },
  "mark_of_type": {
@@ -152,7 +179,10 @@
    "aftermath": 0.36,
    "mark": "dust",
    "face": true,
-   "type": "FLYING"
+   "type": "FLYING",
+   "legend": [
+    "LUGIA"
+   ]
   },
   "MOVE_BLAST_BURN": {
    "category": "big",
@@ -202,7 +232,10 @@
    "aftermath": 0.36,
    "mark": "static",
    "face": true,
-   "type": "STEEL"
+   "type": "STEEL",
+   "legend": [
+    "JIRACHI"
+   ]
   },
   "MOVE_DOUBLE_EDGE": {
    "category": "big",
@@ -412,7 +445,11 @@
    "aftermath": 0.36,
    "mark": "ring",
    "face": true,
-   "type": "PSYCHIC"
+   "type": "PSYCHIC",
+   "legend": [
+    "LATIAS",
+    "LATIOS"
+   ]
   },
   "MOVE_MEGAHORN": {
    "category": "big",
@@ -442,7 +479,11 @@
    "aftermath": 0.36,
    "mark": "ring",
    "face": true,
-   "type": "PSYCHIC"
+   "type": "PSYCHIC",
+   "legend": [
+    "LATIAS",
+    "LATIOS"
+   ]
   },
   "MOVE_OUTRAGE": {
    "category": "big",
@@ -482,7 +523,10 @@
    "aftermath": 0.36,
    "mark": "ring",
    "face": true,
-   "type": "PSYCHIC"
+   "type": "PSYCHIC",
+   "legend": [
+    "DEOXYS"
+   ]
   },
   "MOVE_SACRED_FIRE": {
    "category": "signature",
@@ -492,7 +536,11 @@
    "aftermath": 0.36,
    "mark": "scorch",
    "face": true,
-   "type": "FIRE"
+   "type": "FIRE",
+   "legend": [
+    "HO_OH",
+    "HOOH"
+   ]
   },
   "MOVE_SELF_DESTRUCT": {
    "category": "blast",
@@ -603,6 +651,236 @@
    "mark": "static",
    "face": false,
    "type": "ELECTRIC"
+  },
+  "MOVE_BELCH": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "puddle",
+   "face": false,
+   "type": "POISON"
+  },
+  "MOVE_BOOMBURST": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "dust",
+   "face": false,
+   "type": "NORMAL"
+  },
+  "MOVE_BRAVE_BIRD": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "dust",
+   "face": false,
+   "type": "FLYING"
+  },
+  "MOVE_BURN_UP": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "scorch",
+   "face": false,
+   "type": "FIRE"
+  },
+  "MOVE_CLOSE_COMBAT": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "crack",
+   "face": false,
+   "type": "FIGHTING"
+  },
+  "MOVE_DRACO_METEOR": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "scorch",
+   "face": false,
+   "type": "DRAGON"
+  },
+  "MOVE_DRAGON_ASCENT": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "dust",
+   "face": false,
+   "type": "FLYING"
+  },
+  "MOVE_DRAGON_RUSH": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "mark": "scorch",
+   "face": false,
+   "type": "DRAGON"
+  },
+  "MOVE_FLARE_BLITZ": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "scorch",
+   "face": false,
+   "type": "FIRE"
+  },
+  "MOVE_FOCUS_BLAST": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "crack",
+   "face": false,
+   "type": "FIGHTING"
+  },
+  "MOVE_GIGA_IMPACT": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "dust",
+   "face": false,
+   "type": "NORMAL"
+  },
+  "MOVE_GUNK_SHOT": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "puddle",
+   "face": false,
+   "type": "POISON"
+  },
+  "MOVE_HAMMER_ARM": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "mark": "crack",
+   "face": false,
+   "type": "FIGHTING"
+  },
+  "MOVE_HEAD_SMASH": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "crack",
+   "face": false,
+   "type": "ROCK"
+  },
+  "MOVE_HURRICANE": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "mark": "dust",
+   "face": false,
+   "type": "FLYING"
+  },
+  "MOVE_INFERNO": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "mark": "scorch",
+   "face": false,
+   "type": "FIRE"
+  },
+  "MOVE_LAST_RESORT": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "dust",
+   "face": false,
+   "type": "NORMAL"
+  },
+  "MOVE_LEAF_STORM": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "cut_grass",
+   "face": false,
+   "type": "GRASS"
+  },
+  "MOVE_ORIGIN_PULSE": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "mark": "puddle",
+   "face": false,
+   "type": "WATER"
+  },
+  "MOVE_POWER_WHIP": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "cut_grass",
+   "face": false,
+   "type": "GRASS"
+  },
+  "MOVE_PRECIPICE_BLADES": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "crack",
+   "face": false,
+   "type": "GROUND"
+  },
+  "MOVE_STONE_EDGE": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "mark": "crack",
+   "face": false,
+   "type": "ROCK"
+  },
+  "MOVE_WOOD_HAMMER": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "cut_grass",
+   "face": false,
+   "type": "GRASS"
   }
  }
 }

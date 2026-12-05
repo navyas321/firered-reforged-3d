@@ -39,7 +39,14 @@ MARKS = {
     'shadow': dict(r=0.7, blend='dark', alpha=[0.6, 0.0], white=0.0),
     'ring': dict(r=0.6, blend='add', alpha=[0.5, 0.0], white=0.4),
     'dust': dict(r=0.5, blend='add', alpha=[0.45, 0.0], white=0.6),
+    # The Mega scene's field (MO-28): light on the ground and a ring of wind in the grass.
+    'light': dict(r=1.1, blend='add', alpha=[0.6, 0.0], white=0.8),
+    'wind': dict(r=1.5, blend='add', alpha=[0.35, 0.0], white=0.5),
 }
+# The legendary each signature move is its own (MO-28): its camera starts on that one's face. The move is the event whoever uses it (SMEARGLE
+# too), but only the legendary gets the extra shot. Matched on the species' name.
+LEGEND = {'MOVE_AEROBLAST': ['LUGIA'], 'MOVE_SACRED_FIRE': ['HO_OH', 'HOOH'], 'MOVE_DOOM_DESIRE': ['JIRACHI'], 'MOVE_PSYCHO_BOOST': ['DEOXYS'],
+          'MOVE_LUSTER_PURGE': ['LATIAS', 'LATIOS'], 'MOVE_MIST_BALL': ['LATIAS', 'LATIOS']}
 FADE_SECS = 8.0
 MOST_MARKS = 6
 
@@ -59,7 +66,9 @@ def category(mid):
 def table(modern, steps_of):
     """The big moves: `steps_of(mid)` is the move's step 1 to 5 (gen_move_o1.step_of). Returns the document."""
     moves = {}
-    for mid, m in modern['moves'].items():
+    every = dict(modern['moves'])
+    every.update(modern.get('added_moves', {}))
+    for mid, m in every.items():
         step = steps_of(mid, m)
         if step < 4 and mid not in OHKO and mid not in SIGNATURE:
             continue
@@ -78,6 +87,8 @@ def table(modern, steps_of):
             style, added, hold = 'three', 0.6 if step == 5 or cat == 'signature' else 0.45, 4
         moves[mid] = {'category': cat, 'style': style, 'hold': hold, 'windup': round(added * 0.4, 3), 'aftermath': round(added * 0.6, 3),
                       'mark': mark, 'face': cat == 'signature', 'type': typ}
+        if cat == 'signature':
+            moves[mid]['legend'] = LEGEND[mid]
     return {
         'format': 1,
         'about': 'Made by tools/gen_move_big.py (run by tools/gen_move_looks.py); never edited by hand. The big moves of MO-18 by rule, with the '
@@ -88,6 +99,9 @@ def table(modern, steps_of):
             'crit': {'hold': 6, 'added': 0.25, 'push': 0.10, 'mark': 'dust'},
             'faint': {'hold': 0, 'added': 0.0, 'mark': 'dust'},
             'ending': {'hold': 10, 'slow_secs': 0.3, 'added': 0.5},
+            # The Mega scene (MO-28): a slow quarter circle round the Pokemon, light and a ring of wind on the ground, 0.3 s (18 frames) still as the
+            # sphere breaks; it adds nothing (it stays inside its own 5 s).
+            'mega': {'hold': 18, 'added': 0.0, 'orbit': 1.5708, 'marks': ['light', 'wind']},
         },
         'marks': MARKS,
         'mark_of_type': MARK_OF_TYPE,

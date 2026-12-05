@@ -192,7 +192,7 @@ CHARGE_TURN = {'recipe': 'charge', 'body': 'spot', 'start': 'user.center', 'end'
 # models only the last exists, so every move plays exactly the clip it plays now.
 MOTIONS = {
     'bite': ['Attack_bite', 'Attack'], 'punch': ['Attack_punch', 'Attack'], 'kick': ['Attack_kick', 'Attack'],
-    'tail': ['Attack_tail', 'Attack'], 'horn': ['Attack_horn', 'Attack'], 'slice': ['Attack_slice', 'Attack'],
+    'tail': ['Attack_tail', 'Attack'], 'horn': ['Attack_horn', 'Attack'], 'wing': ['Attack_wing', 'Attack'], 'slice': ['Attack_slice', 'Attack'],
     'breath': ['Special_breath', 'Special'], 'plain': ['Attack'],
 }
 

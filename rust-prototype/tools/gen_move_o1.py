@@ -379,7 +379,7 @@ def combos_for(fact):
 def resolve(rows, bases, made, facts):
     """Make every pair of moves of one family (type and step) differ in two axes at least (MO-5), by changes that come from each
     script; the size nudge (`vary`) is the last resort and is counted."""
-    order = sorted(made, key=lambda mid: (-len(facts[mid]['templates']), -facts[mid]['frames'], -len(facts[mid]['tasks']), mid))
+    order = sorted(made, key=lambda mid: ('like' in facts[mid], -len(facts[mid]['templates']), -facts[mid]['frames'], -len(facts[mid]['tasks']), mid))
     done = {}
     NUDGED.clear()
     for mid in order:
@@ -439,6 +439,7 @@ def look_digest(parts):
 def apply(rows, modern, facts, parts_table, steps, languages):
     """Dress the 354 FireRed moves' rows in place (O1's data is what the game plays) and return the no-twins table (MO-4)."""
     import gen_move_big
+    import gen_move_o3
     doc = gen_move_big.table(modern, lambda mid, m: step_of(mid, m['power'], m['category'], steps))
     BIG.clear()
     BIG.update(doc['moves'])
@@ -446,24 +447,37 @@ def apply(rows, modern, facts, parts_table, steps, languages):
     LAST_BIG.update(doc)
     form_row, forms = parts_table['templates'], parts_table['forms']
     rung_rows, forms_of, made, bases = {}, {}, {}, {}
-    for mid, m in modern['moves'].items():
+    # MO-6: the 182 added moves take the parts of the FireRed move nearest to them (`like`, the pairing of the sounds), in their own type's
+    # language and their own step; the FireRed moves are made first, so their looks are what they were.
+    every = dict(modern['moves'])
+    every.update(modern['added_moves'])
+    for mid in every:
+        bases[mid] = dict(rows[mid])
+    for mid, m in every.items():
         row, fact = rows[mid], facts[mid]
+        like = fact.get('like')
         typ = m['type_name']
         lang = languages['types'][typ]
         n = step_of(mid, m['power'], m['category'], steps)
         step_row = steps['steps'][n - 1]
-        bases[mid] = dict(row)
-        made[mid] = (n, step_row) + compose(mid, fact, row, step_row, typ, lang, form_row, forms)
+        made[mid] = (n, step_row) + compose(mid, fact, bases[like] if like else row, step_row, typ, lang, form_row, forms)
     # MO-5: moves of one family (a type's moves of one step) differ in at least two of shape, count, path, origin, length. Where the
     # script's own parts leave two moves alike, the one with the smaller script is changed in the two axes ITS script is busiest in.
     resolve(rows, bases, made, facts)
-    for mid, m in modern['moves'].items():
+    for mid, m in every.items():
         row, fact = rows[mid], facts[mid]
+        like = fact.get('like')
         typ = m['type_name']
         n, step_row, parts, hit, length, used = made[mid]
         base = bases[mid]
+        like = fact.get('like')
         row['parts'], row['hit'], row['length'] = parts, hit, length
         row['step'], row['marks'], row['answer'] = n, step_row['marks'], step_row['answer']
+        # MO-7, MO-8 (step O3): the striking part, and the way the target answers.
+        row['motion'] = gen_move_o3.strike_of(mid, row['motion'], m['category'])
+        row['reaction'] = gen_move_o3.answer_of(mid, fact, row['recipe'], typ)
+        if like:
+            row['like'] = like
         stage = BIG.get(mid) or step_row
         row['windup'], row['aftermath'] = round(stage['windup'], 3), round(stage['aftermath'], 3)
         forms_of[mid] = used
@@ -487,12 +501,14 @@ def apply(rows, modern, facts, parts_table, steps, languages):
                 level[mid] = depth
                 undecided.discard(mid)
     table = {}
-    for mid, m in modern['moves'].items():
+    for mid, m in every.items():
         digest = hashlib.sha1(sig[mid].encode()).hexdigest()[:12]
         rows[mid]['signature'] = digest
         table[mid] = {'type': m['type_name'], 'step': rows[mid]['step'], 'power': m['power'],
                       'by_damage': m['category'] != 'Status' and m['power'] == 0 and mid not in OHKO,
                       'forms': forms_of[mid], 'settled_at': level.get(mid, 0), 'signature': digest}
+        if facts[mid].get('like'):
+            table[mid]['like'] = facts[mid]['like']
     LAST_TABLE.clear()
     LAST_TABLE.update(table)
     return table
@@ -509,6 +525,10 @@ def table_doc(table):
 def load_files(root):
     j = lambda p: json.loads((root / p).read_text(encoding='utf-8'))
     facts = j('move-facts.json')['moves']
+    import gen_move_o3
+    # MO-6: an added move reads the script facts of the FireRed move nearest to it (the sounds' own pairing), marked `like`.
+    for mid, like in gen_move_o3.pairs(root).items():
+        facts[mid] = dict(facts[like], like=like)
     return facts, j('move-parts.json'), j('move-steps.json'), j('move-languages.json')
 
 
