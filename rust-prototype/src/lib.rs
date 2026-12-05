@@ -7,6 +7,7 @@ pub mod photo;
 pub mod town_map;
 pub mod lift;
 pub mod seagallop;
+pub mod tower_sets;
 pub mod spin_marks;
 pub mod fishing;
 pub mod added_items;

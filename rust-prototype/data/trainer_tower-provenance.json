@@ -1,0 +1,12 @@
+{
+  "revision": "037335f4c725d7c9aecdac87066f2002b4bd7e14",
+  "sources": {
+    "src/trainer_tower_sets.c": "967c0e51db5d41af4ab1a640fa6d9469a38c8e850c718a80d9b28e88c2492590",
+    "src/trainer_tower.c": "7ab95e0e8c5722a0d92fe02a9078463c7bae70b822b2983ea040d96b2876e7cb",
+    "include/constants/trainer_tower.h": "e18de9c79b5c4a384f546e29437fe46efaf711166a7345045530afffbfc68e05"
+  },
+  "floors": 32,
+  "floors_in_sets": 28,
+  "trainers": 60,
+  "pokemon": 360
+}
