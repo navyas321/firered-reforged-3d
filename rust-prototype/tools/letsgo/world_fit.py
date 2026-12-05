@@ -634,45 +634,55 @@ def edge_tints(m, root, fm, maps, texdir, decode, choose, tex_name, is_ground, b
         if not cells:
             continue
         d = c['direction']
-        def inside(x, z):
-            if d in ('up', 'down'):
-                near = any(abs(x - cx) <= 0.5 for cx, _ in cells)
-                depth = (z + 0.5) if d == 'up' else (len(fm['tiles']) - 0.5 - z)
-            else:
-                near = any(abs(z - cz) <= 0.5 for _, cz in cells)
-                depth = (x + 0.5) if d == 'left' else (len(fm['tiles'][0]) - 0.5 - x)
-            return near and 0 <= depth <= band
-        total, acc = 0.0, [0.0, 0.0, 0.0]
-        for grp in m['groups']:
-            mesh = m['meshes'][grp['mesh']]
-            n, cols = decode(mesh)
-            pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
-            nrm = cols.get(1)
-            colr = [cc[0] / 255.0 for cc in cols.get(7, [(0, 0, 0, 0)] * n)]
-            for poly in mesh['polys']:
-                mat = m['materials'][poly['material']]
-                if not is_ground(mat['name'] or '') or not (mat['shader'] or '').startswith('FieldGroundShader'):
-                    continue
-                f = poly['faces']
-                for t in range(0, len(f) - 2, 3):
-                    a, b, cc = f[t], f[t + 1], f[t + 2]
-                    cx, cz = (pos[a][0] + pos[b][0] + pos[cc][0]) / 3, (pos[a][2] + pos[b][2] + pos[cc][2]) / 3
-                    if not inside(cx, cz):
+        def measure(reach):
+            def inside(x, z):
+                if d in ('up', 'down'):
+                    near = any(abs(x - cx) <= 0.5 for cx, _ in cells)
+                    depth = (z + 0.5) if d == 'up' else (len(fm['tiles']) - 0.5 - z)
+                else:
+                    near = any(abs(z - cz) <= 0.5 for _, cz in cells)
+                    depth = (x + 0.5) if d == 'left' else (len(fm['tiles'][0]) - 0.5 - x)
+                return near and 0 <= depth <= reach
+            total, acc = 0.0, [0.0, 0.0, 0.0]
+            for grp in m['groups']:
+                mesh = m['meshes'][grp['mesh']]
+                n, cols = decode(mesh)
+                pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
+                nrm = cols.get(1)
+                colr = [cc[0] / 255.0 for cc in cols.get(7, [(0, 0, 0, 0)] * n)]
+                for poly in mesh['polys']:
+                    mat = m['materials'][poly['material']]
+                    if not is_ground(mat['name'] or '') or not (mat['shader'] or '').startswith('FieldGroundShader'):
                         continue
-                    area = abs((pos[b][0] - pos[a][0]) * (pos[cc][2] - pos[a][2]) - (pos[cc][0] - pos[a][0]) * (pos[b][2] - pos[a][2])) / 2
-                    if area <= 0:
-                        continue
-                    tn = (nrm[a][1] + nrm[b][1] + nrm[cc][1]) / 3 if nrm else 1.0
-                    sampler, _ = choose(mat['shader'], mat, m, tn, (colr[a] + colr[b] + colr[cc]) / 3)
-                    name = tex_name(m, mat, sampler) if sampler else None
-                    path = os.path.join(texdir, name + '.png') if name else None
-                    if not path or not os.path.exists(path):
-                        continue
-                    tex = picture_mean(path)
-                    vc = [sum((cols[7][v][k] / 255.0 if 7 in cols else 1.0) for v in (a, b, cc)) / 3 for k in range(3)]
-                    for k in range(3):
-                        acc[k] += area * tex[k] * vc[k]
-                    total += area
+                    f = poly['faces']
+                    for t in range(0, len(f) - 2, 3):
+                        a, b, cc = f[t], f[t + 1], f[t + 2]
+                        cx, cz = (pos[a][0] + pos[b][0] + pos[cc][0]) / 3, (pos[a][2] + pos[b][2] + pos[cc][2]) / 3
+                        if not inside(cx, cz):
+                            continue
+                        area = abs((pos[b][0] - pos[a][0]) * (pos[cc][2] - pos[a][2]) - (pos[cc][0] - pos[a][0]) * (pos[b][2] - pos[a][2])) / 2
+                        if area <= 0:
+                            continue
+                        tn = (nrm[a][1] + nrm[b][1] + nrm[cc][1]) / 3 if nrm else 1.0
+                        sampler, _ = choose(mat['shader'], mat, m, tn, (colr[a] + colr[b] + colr[cc]) / 3)
+                        name = tex_name(m, mat, sampler) if sampler else None
+                        path = os.path.join(texdir, name + '.png') if name else None
+                        if not path or not os.path.exists(path):
+                            continue
+                        tex = picture_mean(path)
+                        vc = [sum((cols[7][v][k] / 255.0 if 7 in cols else 1.0) for v in (a, b, cc)) / 3 for k in range(3)]
+                        for k in range(3):
+                            acc[k] += area * tex[k] * vc[k]
+                        total += area
+            return total, acc
+        # 0.17.2: where the model has no ground along this edge (Route 17's north end: Let's Go's road starts 21 rows in), the tint is
+        # that of the model's ground NEAREST the edge: the band is widened until it holds some, never left to another edge's look.
+        span = len(fm['tiles']) if d in ('up', 'down') else len(fm['tiles'][0])
+        reach = band
+        total, acc = measure(reach)
+        while total <= 0 and reach < span:
+            reach = min(span, reach * 2)
+            total, acc = measure(reach)
         if total > 0:
             out[d] = [round(LG_GAIN * acc[k] / total / max(kit[k], 1e-4), 3) for k in range(3)]
     return out
