@@ -1610,7 +1610,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 r.chooser = 1;
                 r.foe = a;
                 r.self_hit = true;
-                r.damage = i64::from(battle::base_damage(&b.mons[a], &b.mons[a], 40, 0, false));
+                r.damage = i64::from(if b.modern_abilities { battle::base_damage(&b.mons[a], &b.mons[a], 40, 0, false) } else { battle::base_damage_self_hit(&b.mons[a]) });
                 b.unable[a] = true;
                 return Some(Then::Goto("BattleScript_MoveUsedIsConfused"));
             }
@@ -3045,6 +3045,10 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
         if pinch {
             today = today.chained(6144);
         }
+        // HUGE POWER and PURE POWER, today's form (data/abilities.ts hugepower, purepower: onModifyAtk, chainModify(2)): on the stat after its stage.
+        if physical && matches!(user.ability, 37 | 74) {
+            today = today.chained(8192);
+        }
     }
     // REFLECT halves the physical branch, LIGHT SCREEN the special (by the split's branch, RULES s3).
     let screen = if physical { b.reflect_turns[battle::side_of(r.foe)] != 0 } else { b.light_screen_turns[battle::side_of(r.foe)] != 0 };
@@ -3067,7 +3071,7 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
         }
     }
     // HUGE POWER and PURE POWER (pokemon.c 2437-2438): the ATTACK doubled, before the badges and the items.
-    if physical && matches!(atk.ability, 37 | 74) {
+    if physical && !b.modern_abilities && matches!(atk.ability, 37 | 74) {
         atk.stats[1] = (2 * u32::from(atk.stats[1])).min(u32::from(u16::MAX)) as u16;
     }
     // S-8, the badges (CalculateBaseDamage, pokemon.c 2440-2447; ShouldGetStatBadgeBoost 2381-2382): on the player's
@@ -3096,6 +3100,11 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
     // E-1b: SELF-DESTRUCT and EXPLOSION halve the target's DEFENSE (CalculateBaseDamage, pokemon.c 2505-2507), after its
     // items and before its stages; not with the newest games' formula.
     if !b.modern_formula && r.mv.effect == "EFFECT_EXPLOSION" {
+        // MARVEL SCALE's x1.5 comes first (pokemon.c 2490-2491), then the half (2505-2507): take it here and let the core skip it.
+        if physical && !b.modern_abilities && def.ability == 63 && def.status != 0 {
+            def.stats[2] = (150 * u32::from(def.stats[2]) / 100).min(u32::from(u16::MAX)) as u16;
+            def.status = 0;
+        }
         def.stats[2] /= 2;
     }
     let base = if b.modern_formula {
@@ -4030,7 +4039,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_typecalc (battle_script_commands.c 1274-1342): not for STRUGGLE. STAB (x 15 / 10); LEVITATE
             // against GROUND; else every gTypeEffectiveness entry for the move's type in the table's order, each
             // rounding (ModulateDmgByType), the ones after TYPE_FORESIGHT skipped for a target under FORESIGHT.
-            // WONDER GUARD is not built (a named stop).
+            // WONDER GUARD (1328-1337) is at the end of this arm.
             "typecalc" => {
                 if r.move_id != "MOVE_STRUGGLE" {
                     let move_type = r.mv.move_type;
@@ -4302,7 +4311,6 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_adjustsetdamage: FOCUS BAND and ENDURE only, neither in a battle yet.
             "adjustsetdamage" => hang_on(b, data, &mut r, true),
             // Cmd_typecalc2: LEVITATE against GROUND, and "doesn't affect" (the other flags come with damagecalc).
-            // WONDER GUARD waits for its ability.
             "typecalc2" => {
                 let t = b.mons[r.foe].clone();
                 // gBattleMoves[].type (not a dynamic type); a 0 for either type ends the walk with DOESNT_AFFECT_FOE;
@@ -7202,7 +7210,9 @@ fn announce_abilities(b: &mut Battle, data: &BattleData, side: usize) -> Result<
             if modern {
                 (b.weather, b.weather_turns) = (temporary, 5);
             } else {
-                b.weather = group;
+                // The decomp sets the permanent and the temporary bit (battle_util.c 1750, 1760, 1769), not the whole group: RAIN's
+                // downpour bit stays clear.
+                b.weather = temporary | permanent;
             }
             run_script(b, data, script, side, 0)?;
         }
@@ -14375,7 +14385,7 @@ mod tests {
         got.sort_unstable();
         assert_eq!(got, want);
         // What waits only shrinks: the abilities not built, with a difference.
-        assert!(count(Forms::Waiting) <= 11, "the unbuilt abilities with a difference: DRIZZLE, COLOR CHANGE, ROUGH SKIN, WONDER GUARD, SAND STREAM, TRUANT, HUSTLE, PLUS, MINUS, FORECAST, AIR LOCK");
+        assert!(count(Forms::Waiting) <= 11, "abilities that wait unbuilt with a difference (none since 0.17.2; the count only shrinks)");
         assert_eq!(count(Forms::Same) + count(Forms::Both) + count(Forms::Waiting), 77);
         // The abilities of the kinds in the game (the first 151 among them) are each `Same` or `Both` or built: none waits.
         let (d, _) = data();
@@ -15632,11 +15642,13 @@ and found its ORAN BERRY!"), "{:?}", go(true));
                 (b.weather, b.weather_turns, b.log.len())
             };
             for via_start in [false, true] {
-                assert_eq!(come_in(false, (0, 0), via_start), (group, 0, 1), "FireRed: for good, said ({ability})");
+                assert_eq!(come_in(false, (0, 0), via_start), (temporary | permanent, 0, 1), "FireRed: for good, said ({ability})");
                 assert_eq!(come_in(true, (0, 0), via_start), (temporary, 5, 1), "today: five turns ({ability})");
-                assert_eq!(come_in(false, (temporary, 2), via_start), (group, 2, 1), "FireRed: a temporary one becomes permanent ({ability})");
+                assert_eq!(come_in(false, (temporary, 2), via_start), (temporary | permanent, 2, 1), "FireRed: a temporary one becomes permanent ({ability})");
                 assert_eq!(come_in(true, (temporary, 2), via_start), (temporary, 2, 0), "today: it is up already ({ability})");
                 assert_eq!(come_in(false, (permanent, 0), via_start).2, 0, "FireRed: permanent already, nothing ({ability})");
+                // The decomp sets permanent + temporary only: RAIN's downpour bit (0b10) stays clear (battle_util.c 1750).
+                assert_eq!(come_in(false, (0, 0), via_start).0 & 0b10, 0, "no downpour bit ({ability})");
                 assert_eq!(come_in(true, (WEATHER_HAIL, 3), via_start).0, temporary, "another weather is replaced ({ability})");
             }
         }
@@ -15801,5 +15813,93 @@ and found its ORAN BERRY!"), "{:?}", go(true));
         b.weather = WEATHER_RAIN;
         switch_in_effects(&mut b, &all, 0).unwrap();
         assert_ne!(b.mons[0].types, [11, 11], "AIR LOCK on the field: the rain has no effect");
+    }
+
+    /// Fable's read of #475, the damage paths beside the move's own: the confusion self-hit (FireRed's form) has HUGE POWER, PURE POWER,
+    /// HUSTLE, GUTS and MARVEL SCALE; the trainer AI's damage has HUGE POWER, PURE POWER, PLUS and MINUS; EXPLOSION halves the DEFENSE
+    /// after MARVEL SCALE; today's HUGE POWER and MARVEL SCALE are chains on the stat after its stage.
+    #[test]
+    fn ab386_damage_paths_beside_the_move() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        // The self-hit.
+        let hit = |ability: u8, status: u32| {
+            let mut m = mon(&d, "Machop", 50, &["MOVE_TACKLE"], &all);
+            m.ability = ability;
+            m.status = status;
+            battle::base_damage_self_hit(&m)
+        };
+        let plain = hit(0, 0);
+        for ability in [37u8, 74] {
+            let doubled = hit(ability, 0);
+            assert!(doubled * 10 >= plain * 17 && doubled * 10 <= plain * 21, "{ability}: {plain} {doubled}");
+        }
+        assert!(hit(55, 0) > plain, "HUSTLE");
+        assert!(hit(62, 8) > hit(0, 8), "GUTS with a status");
+        assert!(hit(63, 8) < hit(0, 8), "MARVEL SCALE with a status, the Pokemon its own target");
+        assert_eq!(hit(63, 0), plain);
+        // Through the real path: a confused HUGE POWER holder hurts itself for more than a plain one, in FireRed's form only.
+        let confused = |ability: u8, modern: bool| {
+            let mut b = ab386_battle(&d, &all, 7, modern, ("Machop", ability, &["MOVE_TACKLE"]), ("Snorlax", 0));
+            b.mons[0].status2 |= 3;
+            for _ in 0..40 {
+                let before = b.mons[0].hp;
+                b.mons[0].hp = b.mons[0].stats[0];
+                let _ = before;
+                b.mons[0].status2 |= 3;
+                run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+                if b.log.iter().any(|l| l.contains("hurt itself")) {
+                    return b.mons[0].stats[0] - b.mons[0].hp;
+                }
+                b.log.clear();
+            }
+            panic!("never hurt itself");
+        };
+        assert!(confused(37, false) > confused(0, false), "FireRed's self-hit has HUGE POWER");
+        assert_eq!(confused(37, true), confused(0, true), "today's confusion reads no ability");
+        // The trainer AI.
+        let ai = |user: &str, ability: u8, foe_ability: u8, mv: &str| {
+            let mut u = mon(&d, user, 50, &[mv], &all);
+            u.ability = ability;
+            let mut f = mon(&d, "Snorlax", 50, &["MOVE_TACKLE"], &all);
+            f.ability = foe_ability;
+            ai_damage(&all, &u, &f, mv, false, 0, 0).unwrap()
+        };
+        let (p, h) = (ai("Machop", 0, 0, "MOVE_TACKLE"), ai("Machop", 37, 0, "MOVE_TACKLE"));
+        assert!(h * 10 >= p * 17, "the AI sees HUGE POWER: {p} {h}");
+        assert!(ai("Machop", 57, 58, "MOVE_WATER_GUN") * 10 >= ai("Machop", 0, 0, "MOVE_WATER_GUN") * 13, "the AI sees PLUS against MINUS");
+        assert_eq!(ai("Machop", 57, 0, "MOVE_WATER_GUN"), ai("Machop", 0, 0, "MOVE_WATER_GUN"));
+        // EXPLOSION at a statused MARVEL SCALE holder: DEFENSE 103 -> 154 -> 77, as a plain DEFENSE of 77 (not 51 -> 76).
+        let boom = |ability: u8, status: u32, defense: u16| {
+            let mut b = ab386_battle(&d, &all, 7, false, ("Machop", 0, &["MOVE_EXPLOSION"]), ("Milotic", ability));
+            b.mons[1].status = status;
+            b.mons[1].stats[2] = defense;
+            b.mons[1].hp = b.mons[1].stats[0];
+            run_move_in_turn(&mut b, &all, 0, 0, true).unwrap().damage
+        };
+        assert_eq!(boom(63, 8, 103), boom(0, 0, 154), "MARVEL SCALE first, then EXPLOSION's half (both read 77)");
+        assert_ne!(boom(0, 0, 154), boom(0, 0, 152), "the check can tell 77 from 76");
+        // Today's form: HUGE POWER and MARVEL SCALE on the stat after its stage.
+        let today = |seed: u32, attack: (u16, u8, u8), defense: (u16, u8, u8, u32)| {
+            let mut b = ab386_battle(&d, &all, seed, true, ("Machop", attack.2, &["MOVE_TACKLE"]), ("Snorlax", defense.2));
+            (b.mons[0].stats[1], b.mons[0].stages[0]) = (attack.0, attack.1);
+            (b.mons[1].stats[2], b.mons[1].stages[1], b.mons[1].status) = (defense.0, defense.1, defense.3);
+            let out = run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+            (out.damage, out.critical)
+        };
+        // A seed without a critical hit (it ignores the target's raised stages) for both sides of each comparison.
+        let same = |a: (u16, u8, u8), da: (u16, u8, u8, u32), b: (u16, u8, u8), db: (u16, u8, u8, u32)| {
+            (1..60).any(|seed| {
+                let (x, y) = (today(seed, a, da), today(seed, b, db));
+                if !x.1 && !y.1 {
+                    assert_eq!(x.0, y.0);
+                    true
+                } else {
+                    false
+                }
+            })
+        };
+        assert!(same((101, 7, 37), (200, 6, 0, 0), (302, 6, 0), (200, 6, 0, 0)), "ATTACK 101 at +1: 151, then x2 = 302");
+        assert!(same((200, 6, 0), (101, 7, 63, 8), (200, 6, 0), (226, 6, 0, 0)), "DEFENSE 101 at +1: 151, then x1.5 = 226");
     }
 }
