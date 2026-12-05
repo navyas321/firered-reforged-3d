@@ -468,7 +468,7 @@ pub(super) fn next_run(queue: &mut VecDeque<usize>, session: &Session, runnable:
             continue;
         }
         // An EVERSTONE holder does not evolve (GetEvolutionTargetSpecies, D-275).
-        if let Some(into) = session.data.evolution_target(m).filter(|k| runnable(*k)) {
+        if let Some(into) = session.state.evolves_into(&session.data, m, super::persistence::pc_clock_secs()).filter(|k| runnable(*k)) {
             let name = m.nickname.clone().unwrap_or_else(|| super::team_screen::species_name(&session.data, m.species));
             return Some(Run { slot, name, into, phase: Phase::Hold(0.), trade: None });
         }

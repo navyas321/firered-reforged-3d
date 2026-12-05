@@ -424,6 +424,37 @@ impl Data {
             == Some("HOLD_EFFECT_PREVENT_EVOLVE");
         if everstone { None } else { self.level_evolution(mon.species, mon.level) }
     }
+    /// GetEvolutionTargetSpecies(mon, EVO_MODE_NORMAL) as the game plays it now (pokemon.c 5028-5107): the level methods and the two the
+    /// original has commented out, EVO_FRIENDSHIP_DAY and EVO_FRIENDSHIP_NIGHT (5061-5077; FireRed has no clock to ask). Those two read
+    /// `world.hour`: day is the sun being up (`daynight::is_day`), night the rest; both need a friendship of 220 (as EVO_FRIENDSHIP does).
+    /// As in FireRed the last method that fits wins, an EVERSTONE holder never evolves, and a kind past the first 151 waits for the National
+    /// POKéDEX (pokemon.c 5128; D-149), so Eevee does not become Espeon or Umbreon before it.
+    pub fn evolution_target_in(&self, mon: &Pokemon, world: EvoWorld) -> Option<u16> {
+        let holds_stone = self
+            .items
+            .get(&mon.held_item)
+            .and_then(|i| i.fields.get("holdEffect"))
+            .and_then(serde_json::Value::as_str)
+            == Some("HOLD_EFFECT_PREVENT_EVOLVE");
+        if holds_stone {
+            return None;
+        }
+        let (timed, day) = (world.hour.is_some(), world.hour.is_some_and(crate::daynight::is_day));
+        let mut found = None;
+        for (method, at, into) in &self.species.get(&mon.species)?.evolutions {
+            let fits = match method.as_str() {
+                "EVO_LEVEL" => u16::from(mon.level) >= *at,
+                "EVO_FRIENDSHIP" => mon.friendship >= FRIENDSHIP_EVOLVES,
+                "EVO_FRIENDSHIP_DAY" => timed && mon.friendship >= FRIENDSHIP_EVOLVES && day,
+                "EVO_FRIENDSHIP_NIGHT" => timed && mon.friendship >= FRIENDSHIP_EVOLVES && !day,
+                _ => false,
+            };
+            if fits {
+                found = Some(*into);
+            }
+        }
+        found.filter(|into| !crate::item_use::evolution_gated(self, *into, world.national))
+    }
     pub fn trainer(&self, number: u16) -> Option<&Trainer> {
         self.trainers.get(&number.to_string())
     }
@@ -461,6 +492,17 @@ impl Data {
             .try_fold(false, |found, value| Ok(found || value? == wanted))
     }
 }
+/// The friendship an evolution by friendship asks (pokemon.c 5058: `friendship >= 220`).
+pub const FRIENDSHIP_EVOLVES: u8 = 220;
+
+/// What an evolution reads beyond the Pokémon: whether the National POKéDEX is on and the hour the rules go by (TD-12, TD-13).
+#[derive(Clone, Copy, Debug)]
+pub struct EvoWorld {
+    pub national: bool,
+    /// The hour the rules go by; None where FireRed original has no hour (ALWAYS DAY without Modern): its time-of-day methods never fit.
+    pub hour: Option<f32>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Rng {
     pub state: u32,
@@ -1416,6 +1458,10 @@ pub struct State {
     /// older save loads with 0, and the save format number is unchanged.
     #[serde(default)]
     pub play_seconds: u64,
+    /// The game's time of day in seconds since midnight (daynight.rs, TD-4): a new game starts at ten in the morning; a save made
+    /// before the day and night cycle (save format 2) loads at ten too.
+    #[serde(default = "crate::daynight::new_game_time")]
+    pub day_time: u32,
     #[serde(default = "default_respawn")]
     pub respawn: u16,
     /// FireRed's escape warp (see lib.rs Game::escape_warp). Absent in a save made before it: None, and the ESCAPE ROPE
@@ -1595,6 +1641,11 @@ pub struct Rules {
     /// original. Missing from a save made before it: it follows MODERN BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regional_forms: Option<bool>,
+    /// DAY AND NIGHT (TD-1): GAME TIME (the game's own clock, one day to an hour of play), PC CLOCK (the PC's hour) or ALWAYS DAY
+    /// (FireRed's: the sun never moves). GAME TIME in Modern, ALWAYS DAY in FireRed original. Missing from a save made before it:
+    /// it follows MODERN BATTLES' row (`day_night`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_night: Option<crate::daynight::DayNight>,
 }
 
 fn yes() -> bool {
@@ -1614,10 +1665,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), regional_forms: Some(true), mega: Some(true), badge_boost: Some(false) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), regional_forms: Some(true), mega: Some(true), badge_boost: Some(false), day_night: Some(crate::daynight::DayNight::GameTime) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), regional_forms: Some(false), mega: Some(false), badge_boost: Some(true) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), regional_forms: Some(false), mega: Some(false), badge_boost: Some(true), day_night: Some(crate::daynight::DayNight::AlwaysDay) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -1644,7 +1695,7 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), badge_boost: Some(self.badge_boost()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), badge_boost: Some(self.badge_boost()), day_night: Some(self.day_night()), ..self }
     }
     /// TMS KEPT's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn tms_kept(self) -> bool {
@@ -1665,6 +1716,10 @@ impl Rules {
     /// BADGE STAT BOOSTS' value: the row's own, else the reverse of MODERN BATTLES' (a save from before the row: FireRed's boosts without it).
     pub fn badge_boost(self) -> bool {
         self.badge_boost.unwrap_or(!self.split)
+    }
+    /// DAY AND NIGHT's value: the row's own, else GAME TIME when MODERN BATTLES is on and ALWAYS DAY when it is off (a save from before the row).
+    pub fn day_night(self) -> crate::daynight::DayNight {
+        self.day_night.unwrap_or(if self.split { crate::daynight::DayNight::GameTime } else { crate::daynight::DayNight::AlwaysDay })
     }
     /// MEGA EVOLUTION's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn mega_evolution(self) -> bool {
@@ -1926,6 +1981,31 @@ impl State {
         self.events.flag_set(0x840);
         Ok(())
     }
+    /// What an evolution reads now: the National POKéDEX, and the hour of TD-12/TD-13 (`daynight::rules_hour`: ALWAYS DAY under Modern
+    /// follows the PC's clock, so a look setting never closes the Pokédex). `pc` is the PC's time of day in seconds.
+    pub fn evo_world(&self, pc: u32) -> EvoWorld {
+        let rules = self.rules();
+        let (mode, modern) = (rules.day_night(), rules.preset() != Preset::FireRed);
+        let none = mode == crate::daynight::DayNight::AlwaysDay && !modern;
+        EvoWorld { national: self.national_pokedex_enabled(), hour: (!none).then(|| crate::daynight::rules_hour(mode, modern, self.day_time, pc)) }
+    }
+    /// The kind the Pokémon in a party slot evolves into now (after a level), by every rule above: the one question the evolution scene asks.
+    pub fn evolves_into(&self, data: &Data, mon: &Pokemon, pc: u32) -> Option<u16> {
+        data.evolution_target_in(mon, self.evo_world(pc))
+    }
+    /// AL-4a, AL-4b: the MYSTICTICKET and the AURORATICKET come into the Bag with the Hall of Fame, under both presets (FireRed gave them by
+    /// MYSTERY GIFT, which the game has not). Each only if the Bag has none; a full pocket gives nothing and it is tried again at the next
+    /// Hall of Fame. Returns how many were given.
+    pub fn give_event_tickets(&mut self, data: &Data) -> u16 {
+        let mut given = 0;
+        for name in ["ITEM_MYSTIC_TICKET", "ITEM_AURORA_TICKET"] {
+            let Some(item) = data.ids.get(name).copied() else { continue };
+            if !self.bag.has(data, item, 1) && self.bag.add(data, &mut self.events, item, 1) {
+                given += 1;
+            }
+        }
+        given
+    }
     pub fn national_pokedex_enabled(&self) -> bool {
         self.pokedex.national_enabled
             && self.events.var_get(0x404e) == Ok(0x6258)
@@ -2132,6 +2212,7 @@ impl State {
             map: "PalletTown_PlayersHouse_2F".into(),
             position: [6, 6],
             play_seconds: 0,
+            day_time: crate::daynight::NEW_GAME_AT,
             moves_caught_up: true,
             respawn: default_respawn(),
             escape_warp: None,
@@ -2738,6 +2819,27 @@ mod repel_tests {
         let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { badge_boost: Some(true), ..Rules::modern() }).unwrap()).unwrap();
         assert_eq!(kept.badge_boost, Some(true));
     }
+    /// TD-1: DAY AND NIGHT is GAME TIME in Modern and ALWAYS DAY in FireRed original; one change shows Custom; a save from before the
+    /// row follows MODERN BATTLES (nothing is written for it), and the row survives a save and a load.
+    #[test]
+    fn the_day_and_night_row_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        use crate::daynight::DayNight;
+        assert_eq!((Rules::modern().day_night(), Rules::firered().day_night()), (DayNight::GameTime, DayNight::AlwaysDay));
+        assert_eq!(Rules { day_night: Some(DayNight::PcClock), ..Rules::modern() }.preset(), Preset::Custom);
+        assert_eq!(Rules { day_night: Some(DayNight::GameTime), ..Rules::firered() }.preset(), Preset::Custom);
+        let old_modern = Rules { day_night: None, ..Rules::modern() };
+        let old_firered = Rules { day_night: None, ..Rules::firered() };
+        assert_eq!((old_modern.day_night(), old_firered.day_night()), (DayNight::GameTime, DayNight::AlwaysDay));
+        assert_eq!((old_modern.preset(), old_firered.preset()), (Preset::Modern, Preset::FireRed));
+        let absent: Rules = serde_json::from_str(&serde_json::to_string(&old_modern).unwrap()).unwrap();
+        assert_eq!(absent.day_night, None, "a missing row is not written");
+        let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { day_night: Some(DayNight::PcClock), ..Rules::modern() }).unwrap()).unwrap();
+        assert_eq!(kept.day_night, Some(DayNight::PcClock));
+        // A new game starts at ten in the morning, saved with the state.
+        let state: String = serde_json::to_string(&Rules::modern()).unwrap();
+        assert!(state.contains("\"day_night\":\"game_time\""), "{state}");
+    }
     /// MG-1: MEGA EVOLUTION is ON in Modern and OFF in FireRed original; one change shows Custom; a save from before the row
     /// follows MODERN BATTLES (nothing is written for it), and the row survives a save and a load.
     #[test]
@@ -2894,6 +2996,105 @@ mod evolution_tests {
         assert_eq!(data.evolution_target(&mon), None, "HOLD_EFFECT_PREVENT_EVOLVE");
         mon.held_item = data.ids["ITEM_LEFTOVERS"];
         assert_eq!(data.evolution_target(&mon), Some(data.ids["SPECIES_CHARMELEON"]));
+    }
+    /// TD-12, TD-13 (the rule the evolution scene asks, `State::evolves_into`): EEVEE with a friendship of 220 becomes ESPEON by day and UMBREON
+    /// by night, and not before the National POKéDEX (D-149); a lower friendship, an EVERSTONE and ALWAYS DAY under FireRed original (no
+    /// clock) keep it EEVEE; ALWAYS DAY under Modern follows the PC's clock.
+    #[test]
+    fn eevee_becomes_espeon_by_day_and_umbreon_by_night_after_the_national_pokedex() {
+        use crate::daynight::DayNight;
+        let data = Data::source();
+        let mut state = State::new(&data, 7, 1);
+        let id = |n: &str| data.ids[n];
+        let mut mon = Pokemon::create(&data, &mut state.rng, id("SPECIES_EEVEE"), 20, 31, Some(0), OtId::Player, 1).unwrap();
+        let (noon, midnight) = (12 * 3600, 0);
+        let at = |state: &mut State, mon: &Pokemon, game: u32, pc: u32| {
+            state.day_time = game;
+            state.evolves_into(&data, mon, pc)
+        };
+        state.rules = Some(Rules::modern());
+        mon.friendship = 220;
+        // Before the National POKeDEX: neither, by day or by night.
+        assert_eq!((at(&mut state, &mon, noon, 0), at(&mut state, &mon, midnight, 0)), (None, None));
+        state.enable_national_pokedex().unwrap();
+        assert_eq!(at(&mut state, &mon, noon, 0), Some(id("SPECIES_ESPEON")));
+        assert_eq!(at(&mut state, &mon, midnight, 0), Some(id("SPECIES_UMBREON")));
+        // The edges of the day: the sun's rising and setting.
+        assert_eq!(at(&mut state, &mon, 6 * 3600, 0), Some(id("SPECIES_ESPEON")));
+        assert_eq!(at(&mut state, &mon, 19 * 3600 - 1, 0), Some(id("SPECIES_ESPEON")));
+        assert_eq!(at(&mut state, &mon, 19 * 3600, 0), Some(id("SPECIES_UMBREON")));
+        assert_eq!(at(&mut state, &mon, 6 * 3600 - 1, 0), Some(id("SPECIES_UMBREON")));
+        // Friendship 219 is not enough; an EVERSTONE holds it back.
+        mon.friendship = 219;
+        assert_eq!(at(&mut state, &mon, noon, 0), None);
+        mon.friendship = 255;
+        mon.held_item = id("ITEM_EVERSTONE");
+        assert_eq!(at(&mut state, &mon, noon, 0), None);
+        mon.held_item = 0;
+        // PC CLOCK: the PC's hour, not the game's.
+        let mut rules = Rules::modern();
+        rules.day_night = Some(DayNight::PcClock);
+        state.rules = Some(rules);
+        assert_eq!(at(&mut state, &mon, midnight, 12 * 3600), Some(id("SPECIES_ESPEON")));
+        assert_eq!(at(&mut state, &mon, noon, 2 * 3600), Some(id("SPECIES_UMBREON")));
+        // ALWAYS DAY under Modern follows the PC's clock (TD-13); under FireRed original there is no hour: nothing.
+        rules.day_night = Some(DayNight::AlwaysDay);
+        state.rules = Some(rules);
+        assert_eq!(at(&mut state, &mon, noon, 2 * 3600), Some(id("SPECIES_UMBREON")));
+        state.rules = Some(Rules::firered());
+        assert_eq!(at(&mut state, &mon, noon, 12 * 3600), None, "FireRed original has no hour to read");
+    }
+    /// D-149, PX-5a: the eleven evolutions FireRed stops until the National POKéDEX, each by its own way (friendship, the hour, a stone, a
+    /// trade by the LINKING CORD, an item held through one), are refused before it and open after it; the rest of Kanto's are never stopped.
+    #[test]
+    fn the_eleven_evolutions_open_with_the_national_pokedex_and_only_then() {
+        use crate::item_use::{evolution_gated, stone_target, trade_evolution};
+        let data = Data::source();
+        let id = |n: &str| data.ids[&format!("SPECIES_{n}")];
+        let eleven = [
+            ("GOLBAT", "CROBAT"), ("CHANSEY", "BLISSEY"), ("EEVEE", "ESPEON"), ("EEVEE", "UMBREON"), ("GLOOM", "BELLOSSOM"),
+            ("POLIWHIRL", "POLITOED"), ("SLOWPOKE", "SLOWKING"), ("ONIX", "STEELIX"), ("SCYTHER", "SCIZOR"), ("SEADRA", "KINGDRA"),
+            ("PORYGON", "PORYGON2"),
+        ];
+        let mut state = State::new(&data, 7, 1);
+        let mut ways = std::collections::BTreeSet::new();
+        for national in [false, true] {
+            if national {
+                state.enable_national_pokedex().unwrap();
+            }
+            for (from, into) in eleven {
+                let (from, into) = (id(from), id(into));
+                let mut mon = Pokemon::create(&data, &mut state.rng, from, 30, 31, Some(0), OtId::Player, 1).unwrap();
+                mon.friendship = 255;
+                // Every way FireRed's table has of this one evolution, as the game asks for it.
+                let table = &data.species[&from].evolutions;
+                let mut opens = Vec::new();
+                for (method, param, to) in table.iter().filter(|e| e.2 == into) {
+                    ways.insert(method.clone());
+                    let day = match method.as_str() {
+                        "EVO_FRIENDSHIP_NIGHT" => 0,
+                        _ => 12 * 3600,
+                    };
+                    state.day_time = day;
+                    opens.push(match method.as_str() {
+                        "EVO_FRIENDSHIP" | "EVO_FRIENDSHIP_DAY" | "EVO_FRIENDSHIP_NIGHT" | "EVO_LEVEL" => state.evolves_into(&data, &mon, 0) == Some(*to),
+                        "EVO_ITEM" => stone_target(&data, from, *param) == Some(*to) && !evolution_gated(&data, *to, state.national_pokedex_enabled()),
+                        "EVO_TRADE" | "EVO_TRADE_ITEM" => {
+                            mon.held_item = *param;
+                            trade_evolution(&data, &mon) == Some((*to, method == "EVO_TRADE_ITEM")) && !evolution_gated(&data, *to, state.national_pokedex_enabled())
+                        }
+                        other => panic!("a way the test does not know: {other}"),
+                    });
+                }
+                assert!(!opens.is_empty(), "{from} has a way into {into}");
+                assert!(opens.iter().all(|o| *o == national), "{from} to {into} with the National POKéDEX {national}: {opens:?}");
+            }
+        }
+        // The ways seen are the table's: the friendship methods, the hours, the stone and both trades.
+        assert!(["EVO_FRIENDSHIP", "EVO_FRIENDSHIP_DAY", "EVO_FRIENDSHIP_NIGHT", "EVO_ITEM", "EVO_TRADE_ITEM"].iter().all(|m| ways.contains(*m)), "{ways:?}");
+        // Kanto's own are never stopped, with or without it: EEVEE's three stones, GLOOM's VILEPLUME.
+        let fresh = State::new(&data, 7, 1);
+        assert!(!evolution_gated(&data, id("VAPOREON"), fresh.national_pokedex_enabled()) && !evolution_gated(&data, id("VILEPLUME"), false));
     }
     /// Every level evolution of the first 151 fires at its level and not one level before (BL-3010).
     #[test]

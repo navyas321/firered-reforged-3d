@@ -45,12 +45,34 @@ pub fn add_to(data: &mut Data) -> Result<(), String> {
         LINKING_CORD_ID,
         key_item("LINKING CORD", LINKING_CORD, "A strange cord that makes a\nPOK\u{e9}MON that evolves by trade\nevolve when it is used on it."),
     );
+    // AL-4a, AL-4b: the two tickets of FireRed's table come with the Hall of Fame (`State::give_event_tickets`). FireRed gave them by MYSTERY
+    // GIFT, which this game does not have; their lines (FireRed's three-line form) say so honestly.
+    for (name, line) in [
+        ("ITEM_MYSTIC_TICKET", "Boards the ship to NAVEL ROCK.\nThere is no MYSTERY GIFT in this\ngame; the HALL OF FAME gave it."),
+        ("ITEM_AURORA_TICKET", "Boards the ship to BIRTH ISLAND.\nThere is no MYSTERY GIFT in this\ngame; the HALL OF FAME gave it."),
+    ] {
+        let id = *data.ids.get(name).ok_or_else(|| format!("{name}: not in FireRed's table"))?;
+        data.items.get_mut(&id).ok_or_else(|| format!("{name}: no row"))?.fields.insert("description_english".into(), line.into());
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// AL-4a/AL-4b: the two tickets are key items of FireRed's table whose lines say where they come from, three lines of 36 characters at most.
+    #[test]
+    fn the_two_tickets_say_where_they_come_from() {
+        let data = Data::source();
+        for (name, place) in [("ITEM_MYSTIC_TICKET", "NAVEL ROCK"), ("ITEM_AURORA_TICKET", "BIRTH ISLAND")] {
+            let id = data.ids[name];
+            assert_eq!(data.pocket(id), Some(1), "{name}: KEY ITEMS");
+            let line = data.items[&id].fields["description_english"].as_str().unwrap();
+            let rows: Vec<&str> = line.split("\n").collect();
+            assert!(line.contains(place) && line.contains("MYSTERY GIFT") && rows.len() == 3 && rows.iter().all(|r| r.chars().count() <= 36), "{name}: {line:?}");
+        }
+    }
 
     /// The cord is a key item (pocket 1, importance 1), used on a Pokemon from the BAG, with a name, a line and a number no
     /// FireRed item has.
