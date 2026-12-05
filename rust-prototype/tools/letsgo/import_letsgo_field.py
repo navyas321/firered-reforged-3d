@@ -1812,7 +1812,9 @@ def make_exterior(mid, models, out):
     root = (row['root'][0], row['root'][1], SCALE)
     pier = models.get(SHIPS[mid]['pier'][0], SHIPS[mid]['pier'][1], root)
     res, grid, holes = terrain.heightmap(pier['m'], root, w, h, holes=True)
-    heights = dict(res=res, width=w, height=h, grid=grid, trees=[], ponds=[], ramps=[], cover=[[1.0] * w for _ in range(h)],
+    # The sea's surface (the harbour sea's flat plane), so the game draws sea, not a hole, on a water cell the pier's ground leaves bare.
+    sea_y = max(a['min'][1] for a in json.loads(open(os.path.join(out, '%s_sea.glb' % mid), 'rb').read()[20:20 + int.from_bytes(open(os.path.join(out, '%s_sea.glb' % mid), 'rb').read()[12:16], 'little')])['accessors'] if a.get('type') == 'VEC3' and a.get('min') and a['min'][1] == a['max'][1]) * SCALE
+    heights = dict(res=res, width=w, height=h, grid=grid, water=sea_y, trees=[], ponds=[], ramps=[], cover=[[1.0] * w for _ in range(h)],
                    holes=[''.join('1' if v else '0' for v in r) for r in holes])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     return dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right'],

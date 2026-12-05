@@ -1439,7 +1439,34 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     } else {
         // 0.17.1: a cell with no Let's Go ground under it gets FireRed's own ground, never over water (the sea round a dock stays open sea).
         let dry = |x: i32, z: i32| !m.in_bounds(Cell(x, z)) || m.tiles[z as usize].as_bytes()[x as usize] != b'W';
+        let all = fill.clone();
         super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &dry);
+        // A water cell the model's ground leaves bare is sea at the harbour's own level, never a hole one sees black through.
+        if let Some(level) = g.water {
+            let step = 1. / g.res();
+            let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+            for (n, wet) in all.iter().enumerate() {
+                if !*wet || fill[n] {
+                    continue;
+                }
+                let (x, z) = (((n % cols.max(1)) as f32 + 0.5) * step - 0.5, ((n / cols.max(1)) as f32 + 0.5) * step - 0.5);
+                let first = pos.len() as u32;
+                for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+                    pos.push([x + dx * step, level - 0.03, z + dz * step]);
+                    nrm.push([0., 1., 0.]);
+                    uv.push([x + dx * step, z + dz * step]);
+                }
+                idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            }
+            if !idx.is_empty() {
+                let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+                    .with_inserted_indices(Indices::U32(idx));
+                c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
+            }
+        }
     }
     spawn_ground(c, a, meshes, m, g, Some(&fill), cave, 0.012, tint, beyond);
 }

@@ -699,6 +699,8 @@ pub(super) struct Heights {
     pub floor_tint: Option<[f32; 3]>,
     /// 0.17.1: the colour of the Let's Go area's ground against the kit grass, for a map whose ground is FireRed's own (the grass is tinted by it).
     pub ground_tint: Option<[f32; 3]>,
+    /// The sea's surface level where the import measured it (a harbour map): a water cell the model's ground leaves bare is drawn as sea at this level, never as a hole.
+    pub water: Option<f32>,
     /// M1: the ground footprints (x0, x1, z0, z1) of the buildings the area's models draw, overhangs included.
     pub buildings: Vec<[f32; 4]>,
     /// SF-6: the blocking cells the area's models leave bare that the import fills with the area's own Let's Go
@@ -717,7 +719,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false }
     }
     /// The lowest ground of the height map.
     pub fn lowest(&self) -> f32 {
@@ -1247,6 +1249,7 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
                 .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
                 .collect();
             let floor_tint = h["floor_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
+            let water = h["water"].as_f64().map(|v| v as f32);
             let ground_tint = h["ground_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
             let fills = h["fill"].as_array().map(|list| list.iter()
                 .filter(|f| f["drawn"].as_bool() == Some(true))
@@ -1271,6 +1274,7 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
                     edge_tints,
                     floor_tint,
                     ground_tint,
+                    water,
                     buildings,
                     fills,
                     grass_missing,
