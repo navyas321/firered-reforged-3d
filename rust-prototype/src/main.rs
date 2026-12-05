@@ -251,6 +251,8 @@ fn gpu_preprocessing_for_run(p: &Preferences, args: &[String]) -> bool {
 /// part was drawn and only the blended ones (sorted, batched apart) were: 142 of 151 portraits empty, the 9 drawn
 /// exactly the kinds with fire or wings. With the setting off this says the card has no GPU preprocessing, after
 /// the render plugins have read it, so each view's phases are the CPU path's own. Holds whether the setting is off.
+/// What one frame may upload of meshes and textures to the GPU (the soft limit of `RenderAssetBytesPerFrame`: an asset is never cut).
+const RENDER_ASSET_BYTES_PER_FRAME: usize = 4 << 20;
 struct CpuPreprocessingEverywhere(bool);
 impl Plugin for CpuPreprocessingEverywhere {
     fn build(&self, _: &mut App) {}
@@ -1172,6 +1174,7 @@ fn main() {
         .init_resource::<presentation::RingScenes>()
         .init_resource::<presentation::BorderTrees>()
         .init_resource::<presentation::TerrainAhead>()
+        .init_resource::<presentation::SceneAhead>()
         .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
             focused_mode: UpdateMode::Continuous,
@@ -1296,6 +1299,10 @@ fn main() {
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
+        .add_plugins(stutter_smoke::RenderMarks)
+        // A map's Let's Go scenes load a few at a time after a crossing, and their meshes and textures each cost the frame they are put on
+        // the GPU in whole (PrepareAssets: 100 ms and more in one frame): given at most this much a frame, they wait a few frames instead.
+        .insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(RENDER_ASSET_BYTES_PER_FRAME))
         // The particle library and the OPTION row's setting (after DefaultPlugins: it reads the render device in finish).
         .add_plugins(dense::DensePlugin)
         .add_systems(Update, dense::follow_option)
@@ -1492,6 +1499,8 @@ fn main() {
         .add_systems(Update, presentation::keep_instances.after(presentation::rebuild))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
         .add_systems(Update, presentation::build_ahead.after(presentation::rebuild))
+        .add_systems(Update, presentation::build_ahead_scenery.after(presentation::rebuild))
+        .add_systems(Update, presentation::hide_ahead_pieces.after(presentation::build_ahead_scenery))
         .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
         .add_systems(Last, fade::drawn)
         .add_systems(Update, stutter_smoke::mark_rebuild_start.before(presentation::rebuild))

@@ -199,7 +199,7 @@ pub(super) fn load_glb<A: Asset>(server: &AssetServer, path: bevy::asset::AssetP
     use bevy::asset::LoadState;
     let reads = server.get_path_id(path.clone()).is_none_or(|id| matches!(server.get_load_state(id), None | Some(LoadState::NotLoaded | LoadState::Failed(_))));
     if reads {
-        eprintln!("[glb] read {path} for {}", std::panic::Location::caller());
+        eprintln!("[glb] t={:.3} read {path} for {}", super::stutter_smoke::seconds(), std::panic::Location::caller());
     }
     server.load(path)
 }
@@ -1690,7 +1690,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift, follow): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>),
+    (roamers, mut director, team, close, replay, lift, follow, held): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -1977,7 +1977,8 @@ pub(super) fn update(
                 true
             }
         };
-        *visibility = if enabled && root.ready { Visibility::Inherited } else { Visibility::Hidden };
+        // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
+        *visibility = if enabled && root.ready && !held.contains(entity) { Visibility::Inherited } else { Visibility::Hidden };
         let distance = root.previous.map_or(0., |at| {
             let delta = transform.translation - at;
             Vec2::new(delta.x, delta.z).length()
@@ -2409,6 +2410,14 @@ impl Character {
     /// A person of the field with this local id (the healing scene turns and bows the nurse's).
     pub(super) fn is_person(&self, id: u16) -> bool {
         matches!(self.role, Role::Npc(i) if i == id)
+    }
+    /// A person's model that goes through a border's crossing takes the part it has on the map the player is on then: 0 for a
+    /// neighbour's person, the person's own number for the map's own.
+    pub(super) fn set_npc(&mut self, id: u16) {
+        self.role = Role::Npc(id);
+        self.previous = None;
+        self.motion = 0;
+        self.mover = Default::default();
     }
     /// How many bows of this person have been played (the Bow clip, once each).
     pub(super) fn bows_played(&self) -> u32 {
