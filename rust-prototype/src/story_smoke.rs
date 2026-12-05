@@ -1027,7 +1027,11 @@ pub(super) fn drive(
             }
             None => {
                 if sm.act_t % 600 == 1 {
-                    sm.note(format!("no way from {} {:?} to {map}", at.map, at.cell));
+                    let dirs: Vec<String> = [firered_native_prototype::NORTH, firered_native_prototype::SOUTH, firered_native_prototype::WEST, firered_native_prototype::EAST]
+                        .iter()
+                        .map(|d| format!("{d:?} {:?}", step(&s.world, &at, *d).map(|a| (a.map, a.cell))))
+                        .collect();
+                    sm.note(format!("no way from {} {:?} (elevation {}) to {map}; the steps from here: {}", at.map, at.cell, at.elevation, dirs.join(", ")));
                 }
                 // A Cut tree grows back at every map load (its hide flag is a temporary one): when it shuts the way, a player cuts it again.
                 if person_now(&field, &at.map, "CutTree", at.cell).is_some() {
@@ -1484,7 +1488,7 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
     sm.done = true;
     // A picture run passes when it took the pictures it was asked for; it proves nothing about the story's beats, and
     // its result says which it was ("picture_run"), so it is never read as a story run.
-    let passed = sm.reached.len() == sm.beats.len() || sm.pictured || sm.leg;
+    let passed = sm.reached.len() == sm.beats.len() || sm.pictured || (sm.leg && !sm.reached.is_empty());
     let json = serde_json::json!({
         "passed": passed,
         "picture_run": sm.pictured,

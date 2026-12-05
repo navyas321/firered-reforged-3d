@@ -158,6 +158,21 @@ mod tests {
         }
         assert!(route(&w, &at(Cell(17, 16)), "rocket_hideout_b4f", Some(Cell(16, 15))).is_some(), "the lift's side reaches the grunt");
     }
+    /// The Rocket Hideout's lift (0.17.0): from B1F's stairs down to B2F (28,2) and from B3F's stairs, a way leads to the lift.
+    #[test]
+    fn the_way_to_the_hideout_s_lift() {
+        let w = world();
+        let mut report = String::new();
+        for (map, c) in [("rocket_hideout_b1f", Cell(17, 2)), ("rocket_hideout_b1f", Cell(17, 3)), ("rocket_hideout_b2f", Cell(28, 2)), ("rocket_hideout_b3f", Cell(18, 2)), ("rocket_hideout_b4f", Cell(11, 15))] {
+            let e = w.map(map).elevation(c);
+            let from = At { map: map.into(), cell: c, elevation: 3 };
+            for (d, name) in [(NORTH, "N"), (SOUTH, "S"), (WEST, "W"), (EAST, "E")] {
+                report.push_str(&format!("  {name}: collision {:?} step {:?}\n", collision(&w, map, c, 3, d), step(&w, &from, d).map(|a| (a.map, a.cell))));
+            }
+            report.push_str(&format!("{map} {c:?} cell elevation {e}: way to the lift {:?}\n", route(&w, &from, "rocket_hideout_elevator", None).map(|p| p.len())));
+        }
+        assert!(false, "{report}");
+    }
     /// The Rocket Hideout's spinner floor (B2F and B3F) is part of the way down to GIOVANNI (0.16.0 R-12): a way from B1F's entrance to
     /// B4F exists, every step of it is one the game takes (`step` slides the player on a spinner tile as `Game::spin_step` does), and
     /// it ends on B4F.
