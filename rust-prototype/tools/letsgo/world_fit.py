@@ -619,6 +619,14 @@ def picture_mean(path):
     return _mean_cache[path]
 
 
+def grass_face_factor(sampler):
+    """What a ground triangle adds to an area's grass colour, per channel: [1, 1, 1] (its picture at its own colour) for a triangle the
+    ground shader draws with its grass picture, None for any other. On a ground shader the vertex colour is a blend mask (red is the
+    soil's weight), not a tint, so it is never multiplied in, and a triangle that mixes soil in is not grass. The one rule both the
+    edge tints and the area's ground colour (ground_sums) measure by."""
+    return [1.0, 1.0, 1.0] if sampler == 'GrassTex01' else None
+
+
 def edge_tints(m, root, fm, maps, texdir, decode, choose, tex_name, is_ground, band=1.5):
     """For each FireRed connection of a map drawn by its own model: the tint of its ground along that edge (over the
     cells open in both maps, `band` tiles deep), against the kit grass. {direction: [r, g, b]}."""
@@ -665,12 +673,14 @@ def edge_tints(m, root, fm, maps, texdir, decode, choose, tex_name, is_ground, b
                             continue
                         tn = (nrm[a][1] + nrm[b][1] + nrm[cc][1]) / 3 if nrm else 1.0
                         sampler, _ = choose(mat['shader'], mat, m, tn, (colr[a] + colr[b] + colr[cc]) / 3)
+                        vc = grass_face_factor(sampler)
+                        if vc is None:
+                            continue
                         name = tex_name(m, mat, sampler) if sampler else None
                         path = os.path.join(texdir, name + '.png') if name else None
                         if not path or not os.path.exists(path):
                             continue
                         tex = picture_mean(path)
-                        vc = [sum((cols[7][v][k] / 255.0 if 7 in cols else 1.0) for v in (a, b, cc)) / 3 for k in range(3)]
                         for k in range(3):
                             acc[k] += area * tex[k] * vc[k]
                         total += area
