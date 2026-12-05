@@ -14618,7 +14618,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.393,
@@ -14643,7 +14643,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.393,
@@ -14668,7 +14668,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.393,
@@ -14775,7 +14775,7 @@
    "num": 306,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "b9477e4f17ea"
+   "signature": "302753e6ecf5"
   },
   "MOVE_CURSE": {
    "recipe": "cloud",
@@ -17558,7 +17558,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.453,
@@ -17586,7 +17586,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.453,
@@ -17614,7 +17614,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.453,
@@ -17727,7 +17727,7 @@
    "num": 3,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "390d10d0b864"
+   "signature": "69ede00cd7e4"
   },
   "MOVE_DOUBLE_TEAM": {
    "recipe": "aura",
@@ -21586,7 +21586,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.446,
@@ -21611,7 +21611,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.446,
@@ -21636,7 +21636,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.446,
@@ -21743,7 +21743,7 @@
    "num": 245,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "08c62ce8d794"
+   "signature": "dc41cccffbff"
   },
   "MOVE_FACADE": {
    "recipe": "strike",
@@ -21863,7 +21863,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.47,
@@ -21888,7 +21888,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.47,
@@ -21913,7 +21913,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.47,
@@ -22020,7 +22020,7 @@
    "num": 263,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "e6658acba932"
+   "signature": "f50a377d8b71"
   },
   "MOVE_FAINT_ATTACK": {
    "recipe": "strike",
@@ -25498,7 +25498,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.393,
@@ -25523,7 +25523,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.393,
@@ -25548,7 +25548,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.393,
@@ -25655,7 +25655,7 @@
    "num": 19,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "aa8ceffbdb03"
+   "signature": "9da406ab5d3f"
   },
   "MOVE_FOCUS_ENERGY": {
    "recipe": "aura",
@@ -26835,7 +26835,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.399,
@@ -26860,7 +26860,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.399,
@@ -26885,7 +26885,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.399,
@@ -26992,7 +26992,7 @@
    "num": 218,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "a0ecaa0f4efc"
+   "signature": "6867c6edf912"
   },
   "MOVE_FURY_ATTACK": {
    "recipe": "strike",
@@ -31869,7 +31869,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.422,
@@ -31894,7 +31894,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.422,
@@ -31919,7 +31919,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.422,
@@ -32026,7 +32026,7 @@
    "num": 32,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "ee7c7d19fbfe"
+   "signature": "2ea4701ee702"
   },
   "MOVE_HOWL": {
    "recipe": "sound",
@@ -48818,7 +48818,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.47,
@@ -48843,7 +48843,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.47,
@@ -48868,7 +48868,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.47,
@@ -48975,7 +48975,7 @@
    "num": 1,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "b8a5f0d54a15"
+   "signature": "30ae159dc3f6"
   },
   "MOVE_POWDER_SNOW": {
    "recipe": "wave",
@@ -50817,7 +50817,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.47,
@@ -50842,7 +50842,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.47,
@@ -50867,7 +50867,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.47,
@@ -50974,7 +50974,7 @@
    "num": 98,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "852617c650b3"
+   "signature": "3516de819a91"
   },
   "MOVE_RAGE": {
    "recipe": "strike",
@@ -55331,7 +55331,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.391,
@@ -55356,7 +55356,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.391,
@@ -55381,7 +55381,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.391,
@@ -55488,7 +55488,7 @@
    "num": 27,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "0edfd7650e83"
+   "signature": "148140cc3305"
   },
   "MOVE_ROLLOUT": {
    "recipe": "strike",
@@ -57749,7 +57749,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.45,
@@ -57774,7 +57774,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.45,
@@ -57799,7 +57799,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.45,
@@ -57906,7 +57906,7 @@
    "num": 69,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "587f04227ea4"
+   "signature": "f929c2ae174d"
   },
   "MOVE_SELF_DESTRUCT": {
    "recipe": "blast",
@@ -60379,7 +60379,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.366,
@@ -60404,7 +60404,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.366,
@@ -60429,7 +60429,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.366,
@@ -60536,7 +60536,7 @@
    "num": 130,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "c0f3d057321b"
+   "signature": "81397feed424"
   },
   "MOVE_SKY_ATTACK": {
    "recipe": "projectile",
@@ -67149,7 +67149,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.47,
@@ -67177,7 +67177,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.47,
@@ -67205,7 +67205,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.47,
@@ -67318,7 +67318,7 @@
    "num": 165,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "f05977c2060f"
+   "signature": "9bf4e7fa0900"
   },
   "MOVE_STUN_SPORE": {
    "recipe": "cloud",
@@ -70506,7 +70506,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.414,
@@ -70531,7 +70531,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.414,
@@ -70556,7 +70556,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.414,
@@ -70663,7 +70663,7 @@
    "num": 33,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "000ecc4160a0"
+   "signature": "b5d6641c2ed0"
   },
   "MOVE_TAIL_GLOW": {
    "recipe": "stat_up",
@@ -74357,7 +74357,7 @@
    "parts": [
     {
      "kind": "mesh",
-     "shape": "sphere",
+     "shape": "cone",
      "from": "start",
      "to": "end",
      "t0": 0.05,
@@ -74373,8 +74373,8 @@
       0
      ],
      "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
+     "path": "arc",
+     "bend": 0.3,
      "plane": "screen",
      "blend": "add",
      "min_screen": 0.015,
@@ -74384,7 +74384,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.437,
@@ -74412,7 +74412,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.437,
@@ -74440,7 +74440,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.437,
@@ -74553,7 +74553,7 @@
    "num": 167,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "bcb00ee60c23"
+   "signature": "ba11ffea2c6f"
   },
   "MOVE_TRI_ATTACK": {
    "recipe": "projectile",
@@ -75845,7 +75845,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.406,
@@ -75870,7 +75870,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.406,
@@ -75895,7 +75895,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.406,
@@ -76002,7 +76002,7 @@
    "num": 22,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "8e18f9a3f15d"
+   "signature": "c25026f74717"
   },
   "MOVE_VITAL_THROW": {
    "recipe": "kick",
@@ -88618,7 +88618,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "glow",
      "from": "end",
      "to": "end",
      "t0": 0.47,
@@ -88704,7 +88704,7 @@
    "num": 458,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "2904cbe748cf"
+   "signature": "0bbaa58d3d5f"
   },
   "MOVE_DRACO_METEOR": {
    "recipe": "beam",
@@ -89127,7 +89127,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.383,
@@ -89152,7 +89152,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.383,
@@ -89177,7 +89177,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.383,
@@ -89285,7 +89285,7 @@
    "num": 620,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "243b3cec651f"
+   "signature": "a26b4961a61c"
   },
   "MOVE_DRAGON_HAMMER": {
    "recipe": "strike",
@@ -90782,7 +90782,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.393,
@@ -90807,7 +90807,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.393,
@@ -90832,7 +90832,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.393,
@@ -90940,7 +90940,7 @@
    "num": 529,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "01fbe2e58a41"
+   "signature": "920187a20cc8"
   },
   "MOVE_DUAL_CHOP": {
    "recipe": "strike",
@@ -97890,7 +97890,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.363,
@@ -97918,7 +97918,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.363,
@@ -97946,7 +97946,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.363,
@@ -98060,7 +98060,7 @@
    "num": 359,
    "windup": 0.18,
    "aftermath": 0.27,
-   "signature": "98ab3e9acbeb"
+   "signature": "677f6f2d3a06"
   },
   "MOVE_HEAD_SMASH": {
    "recipe": "strike",
@@ -103269,7 +103269,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.36,
@@ -103294,7 +103294,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.36,
@@ -103319,7 +103319,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.36,
@@ -103427,7 +103427,7 @@
    "num": 710,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "a602db44ac9e"
+   "signature": "ff5bf9d07d69"
   },
   "MOVE_LOW_SWEEP": {
    "recipe": "kick",
@@ -103525,7 +103525,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.45,
@@ -103553,7 +103553,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.45,
@@ -103581,7 +103581,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.45,
@@ -103695,7 +103695,7 @@
    "num": 490,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "b44d1369158a"
+   "signature": "6b4a25f63c5f"
   },
   "MOVE_LUNGE": {
    "recipe": "strike",
@@ -107506,7 +107506,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.377,
@@ -107531,7 +107531,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.377,
@@ -107556,7 +107556,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.377,
@@ -107664,7 +107664,7 @@
    "num": 365,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "a8930b4fd802"
+   "signature": "312c56b90015"
   },
   "MOVE_POISON_JAB": {
    "recipe": "strike",
@@ -108779,7 +108779,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.425,
@@ -108804,7 +108804,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.425,
@@ -108829,7 +108829,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.425,
@@ -108937,7 +108937,7 @@
    "num": 612,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "e4b505e322d7"
+   "signature": "e880cf540b4e"
   },
   "MOVE_POWER_WHIP": {
    "recipe": "strike",
@@ -112772,7 +112772,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.37,
@@ -112797,7 +112797,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.37,
@@ -112822,7 +112822,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.37,
@@ -112930,7 +112930,7 @@
    "num": 421,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "7801b34a1a7a"
+   "signature": "8f67fc896721"
   },
   "MOVE_SHADOW_SNEAK": {
    "recipe": "strike",
@@ -113074,7 +113074,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.406,
@@ -113099,7 +113099,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.406,
@@ -113124,7 +113124,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.406,
@@ -113232,7 +113232,7 @@
    "num": 425,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "183a114aee53"
+   "signature": "07140f322d04"
   },
   "MOVE_SHELL_SMASH": {
    "recipe": "stat_up",
@@ -116248,7 +116248,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.391,
@@ -116273,7 +116273,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.391,
@@ -116298,7 +116298,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.391,
@@ -116406,7 +116406,7 @@
    "num": 389,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "312393eaa2e6"
+   "signature": "bf5e8771734a"
   },
   "MOVE_SWITCHEROO": {
    "recipe": "cloud",
@@ -117003,7 +117003,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.354,
@@ -117028,7 +117028,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.354,
@@ -117053,7 +117053,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.354,
@@ -117161,7 +117161,7 @@
    "num": 675,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "ba7ccc132d26"
+   "signature": "04ced8e03535"
   },
   "MOVE_THUNDER_FANG": {
    "recipe": "bite",
@@ -118099,7 +118099,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.393,
@@ -118124,7 +118124,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.393,
@@ -118149,7 +118149,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.393,
@@ -118257,7 +118257,7 @@
    "num": 369,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "9c18e6603c24"
+   "signature": "f6de7ee75723"
   },
   "MOVE_VACUUM_WAVE": {
    "recipe": "projectile",
@@ -119891,7 +119891,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.33,
@@ -119916,7 +119916,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.33,
@@ -119941,7 +119941,7 @@
     },
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
      "t0": 0.33,
@@ -120049,7 +120049,7 @@
    "num": 452,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "17ed2b882d92"
+   "signature": "61e1cfd84d25"
   },
   "MOVE_WORK_UP": {
    "recipe": "stat_up",

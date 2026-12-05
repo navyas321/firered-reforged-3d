@@ -789,8 +789,9 @@ pub(super) fn drive(
                     // Both models in frame: the pictures are all taken from the main view.
                     // `--battle-looks-own-view`: the stills keep the camera the director gives the look (the attacker's side), not the wide shot.
                     force_main = !std::env::args().any(|a| a == "--battle-looks-own-view");
-                    let u = (l.t / l.length).clamp(0., 1.);
-                    let hit = l.hit_secs / l.length;
+                    // The moments are the ROW's (the look draws by t over the row's length, which a longer FireRed script does not change).
+                    let u = (l.t / l.row_length.max(0.01)).clamp(0., 1.);
+                    let hit = l.hit_secs / l.row_length.max(0.01);
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
                     while sm.times_done < sm.times.len() && sm.since >= sm.times[sm.times_done] {
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.times_done + 1);

@@ -446,7 +446,7 @@ def change(row, axis, i, script_frames):
                 continue          # a step's shock ring stays a ring
             key = p['shape'] if p['kind'] == 'mesh' else p['picture']
             new = table.get(key, key)
-            if row.get('recipe') in CONTACT and p['kind'] == 'mesh' and p['from'] == 'end' and p['to'] == 'end' and new not in ('slash', 'ring', 'glow'):
+            if row.get('recipe') in CONTACT and p['kind'] == 'mesh' and p['from'] == 'end' and p['to'] == 'end' and new not in ('slash', 'glow'):
                 continue          # a hit of the body is never a dome or a cone (THE CONTACT RULE)
             if p['kind'] == 'mesh':
                 p['shape'] = new if new in ('sphere', 'cone', 'ring', 'streak', 'cylinder', 'slash', 'glow') else p['shape']
