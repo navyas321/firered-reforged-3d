@@ -111,12 +111,17 @@ class Shipped(unittest.TestCase):
         modern = json.loads((HERE.parent / 'data/modern.json').read_text(encoding='utf-8'))
         rows = g.im.rows((HERE.parent / 'reference/pokemon-showdown/data/moves.ts').read_text(encoding='utf-8'))
         tasks = json.loads((HERE.parent / 'data/move-screen-tasks.json').read_text(encoding='utf-8'))
-        doc = g.build(modern, rows, tasks)
+        import gen_move_o1
+        doc = g.build(modern, rows, tasks, gen_move_o1.load_files(HERE.parent))
         want = set(modern['moves']) | set(modern['added_moves'])
         self.assertEqual(set(doc['moves']), want)
         self.assertEqual(len(want), 536)
         checked = json.loads((HERE.parent / 'move-looks.json').read_text(encoding='utf-8'))
         self.assertEqual(checked, doc, 'move-looks.json is not what tools/gen_move_looks.py writes: run it again')
+        o1 = json.loads((HERE.parent / 'move-o1.json').read_text(encoding='utf-8'))
+        self.assertEqual(o1, json.loads(json.dumps(gen_move_o1.table_doc(gen_move_o1.LAST_TABLE))), 'move-o1.json is not what the generator writes')
+        big = json.loads((HERE.parent / 'move-big.json').read_text(encoding='utf-8'))
+        self.assertEqual(big, json.loads(json.dumps(gen_move_o1.LAST_BIG)), 'move-big.json is not what the generator writes')
 
 
 

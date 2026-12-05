@@ -97,6 +97,8 @@ pub enum Request {
     ReturnToListMenu,
     /// `special CreatePCMenu`: the PC's list, whose rows the flags decide (pc_menu.rs); the field makes it.
     PcMenu,
+    /// `special ShowDaycareLevelMenu`: the two Pokemon of Four Island's Day Care and their levels, and EXIT (daycare.c 1531); the field makes it.
+    DaycareMenu,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,6 +256,7 @@ impl ChoiceList {
             }
             Request::ReturnToListMenu => Err("ReturnToListMenu has no list of its own".into()),
             Request::PcMenu => Err("the PC's list is made by the field (pc_menu.rs)".into()),
+            Request::DaycareMenu => Err("the Day Care's level list is made by the field (breeding.rs)".into()),
         }
     }
 
@@ -513,8 +516,12 @@ mod tests {
     #[test]
     fn every_set_and_list_is_in_the_data_with_its_rows_split() {
         let lists = lists();
-        assert_eq!(lists.multichoice.len(), 65);
-        assert_eq!(lists.multichoice.iter().map(|s| s.rows.len()).sum::<usize>(), 210);
+        // 65 are FireRed's; the 66th is the game's own (PX-4, added_items::add_prize_list: set 14 with PINSIR, one row more).
+        assert_eq!(lists.multichoice.len(), 66);
+        assert_eq!(lists.multichoice.iter().map(|s| s.rows.len()).sum::<usize>(), 217);
+        let both = lists.set(crate::added_items::PRIZES_BOTH_SET).unwrap();
+        let names: Vec<&str> = both.rows.iter().map(|r| r.left.as_str()).collect();
+        assert_eq!(&names[..6], ["ABRA", "CLEFAIRY", "DRATINI", "PINSIR", "SCYTHER", "PORYGON"]);
         assert_eq!(lists.list_menu.len(), 7);
         for (i, set) in lists.multichoice.iter().enumerate() {
             assert_eq!(usize::from(set.id), i);

@@ -53,7 +53,9 @@ pub struct Shops {
 impl Shops {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         let text = crate::made(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?);
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+        let mut shops: Self = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        crate::own_scenes::merge_marts(&mut shops);
+        Ok(shops)
     }
     /// A word of strings.c by its label; the label itself when the import does not hold it (the tests check that every
     /// one the shop says is there).
@@ -560,7 +562,7 @@ mod tests {
             assert!(shops.marts.contains_key(label), "{label}");
         }
         let provenance: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/shops-provenance.json").unwrap()).unwrap();
-        assert_eq!(provenance["marts"].as_u64(), Some(shops.marts.len() as u64));
+        assert_eq!(provenance["marts"].as_u64(), Some(shops.marts.keys().filter(|l| !l.starts_with("OwnScene_")).count() as u64), "the import's marts: the game's own are added after");
         let (mut absent, mut run) = (Vec::new(), 0);
         for (label, mart) in &shops.marts {
             assert!(!mart.items.is_empty(), "{label} has no list");

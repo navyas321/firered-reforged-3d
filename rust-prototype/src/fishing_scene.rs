@@ -245,12 +245,14 @@ pub(super) fn drive(
     // The line is dismissed: the battle from the map's fishing table (FishingWildEncounter).
     let key = fishing::table_key(&s.world, &s.game.map);
     let slot = session.state.party.iter().position(|m| m.hp > 0);
+    // SV-11: Modern, once Hoenn is linked, the rod's visitors take their share of the draws (visitors.rs).
+    let visitors = firered_native_prototype::visitors::of(&session.state, &key, firered_native_prototype::visitors::Way::Rod(rod.rank()));
     let picked = field
         .encounter_data
         .encounters
         .get(&key)
         .and_then(|e| e.fishing.as_ref())
-        .and_then(|t| fishing::catch_of(t, rod, &mut || session.state.rng.next16()));
+        .and_then(|t| fishing::catch_with(t, rod, visitors, session.state.rules().beyond_kanto(), &mut || session.state.rng.next16()));
     match (picked, slot) {
         (Some((species, level)), Some(slot)) => {
             field.wild_on_water = true;
