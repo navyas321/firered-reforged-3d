@@ -7,7 +7,7 @@ ob0201 MASTER, ob0202 ULTRA, ob0203 GREAT, ob0212 PREMIER. Each becomes assets/m
 the original skeleton (char2glb) and the ball's clips, named for what the battle shows (BALL_CLIPS below, every name
 a clip of the POKE BALL's pack). All five balls share one skeleton (Waist, LowerParts, UpperParts), so every ball
 plays the POKE BALL's clips on its own model. A ball with no pack of its own (SAFARI, NET, DIVE, NEST, REPEAT, TIMER,
-LUXURY) is drawn with the POKE BALL's model: the game does that by key (src/battle_stage.rs ball_key). Each model is an
+LUXURY) is drawn with the model nearest its colours: the game does that by key (src/battle_stage.rs ball_key). Each model is an
 entry of assets/models/slice-models.json (moves "static", like every thing).
 
 Let's Go's files are read in place and only the models and clips made here are written; nothing of the game is copied

@@ -323,7 +323,19 @@ impl Catalog {
     /// ride-walk clip at native size, riding.json's line), the factor the mount is drawn at, how high the rider's origin goes and the
     /// ride-walk speed in metres a second at that size.
     pub(super) fn land_mount(&self, dex: u16) -> Option<LandMount> {
-        land_mount_in(&self.0, dex)
+        mount_in(&self.0, dex, false)
+    }
+    /// RD-8: the same for the water: the kind whose made files make it a water rider (the importer's `ride_medium`), as he rides it
+    /// when he surfs. The one lookup of land_mount, asked for the other medium.
+    pub(super) fn water_mount(&self, dex: u16) -> Option<LandMount> {
+        mount_in(&self.0, dex, true)
+    }
+    /// The Pokemon he is on now and how it is drawn: the surfer under him on the water (RD-8), else the one he rides on land.
+    pub(super) fn carrier(&self, game: &firered_native_prototype::Game) -> Option<(u16, LandMount)> {
+        match game.surf {
+            Some(s) => self.water_mount(s.species).map(|r| (s.species, r)),
+            None => game.mount.and_then(|m| self.land_mount(m.species).map(|r| (m.species, r))),
+        }
     }
     /// The lengths in seconds of the kind's RideIdle and RideWalk clips (0 where it has none).
     pub(super) fn ride_seconds(&self, key: &str) -> [f32; 2] {
@@ -1334,15 +1346,19 @@ pub(super) struct LandMount {
     pub lift: f32,
     pub top: f32,
 }
-/// land_mount over the catalog's models.
+/// The land mount of a Pokedex number over the catalog's models (the made files' land riders).
 pub(super) fn land_mount_in(models: &HashMap<String, Model>, dex: u16) -> Option<LandMount> {
+    mount_in(models, dex, false)
+}
+/// The mount of a Pokedex number for one medium (`water`: the files make it a water rider; else a land one) over the catalog's models.
+pub(super) fn mount_in(models: &HashMap<String, Model>, dex: u16, water: bool) -> Option<LandMount> {
     // Number 0 is the bicycle (RD-7): the model the importer made of Let's Go's own, when RED's riding motions on it exist too.
     let (key, m) = if dex == firered_native_prototype::riding::Mount::BICYCLE {
         models.iter().find(|(_, m)| m.bicycle)?
     } else {
         models.iter().filter(|(_, m)| m.dex == dex && !m.form).min_by_key(|(k, _)| k.as_str())?
     };
-    if !m.rideable || m.ride_water {
+    if !m.rideable || m.ride_water != water {
         return None;
     }
     let red = models.get("red")?;
@@ -1919,11 +1935,11 @@ pub(super) fn update(
         root.mover = mover;
         // Riding (R6): RED plays his rider motion for the mount, raised to sit on it (the mount follows him, ride_mount).
         if matches!(root.role, Role::Player) {
-            match s.game.mount.filter(|_| firered_native_prototype::riding::rider_shown(true, battle.active)).and_then(|m| catalog.land_mount(m.species).map(|r| (m, r))) {
-                Some((mount, r)) => {
+            match firered_native_prototype::riding::rider_shown(true, battle.active).then(|| catalog.carrier(&s.game)).flatten() {
+                Some((species, r)) => {
                     let (lift, native) = (r.lift, r.speed);
                     let walking = root.motion != 0;
-                    root.ride = Some((format!("Ride{:04}{}", mount.species, if walking { "Walk" } else { "Idle" }), None));
+                    root.ride = Some((format!("Ride{:04}{}", species, if walking { "Walk" } else { "Idle" }), None));
                     root.ride_rate = if walking { (pace.map_or(1., |v| v * game_speed) / native.max(0.1)).clamp(0.3, 4.) } else { 1. };
                     root.rider_lift = lift;
                     transform.translation.y += lift;
@@ -2092,7 +2108,7 @@ pub(super) fn ride_mount(
     battle: Res<battle_screen::Screen>,
     mut roots: Query<(Entity, &mut Character, &mut Transform, &mut Visibility)>,
 ) {
-    let wanted = s.game.mount.and_then(|m| catalog.land_mount(m.species));
+    let wanted = catalog.carrier(&s.game).map(|(_, r)| r);
     let mut player = None;
     for (_, root, transform, visibility) in &roots {
         if matches!(root.role, Role::Player) {

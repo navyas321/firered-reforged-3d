@@ -130,6 +130,9 @@ pub(super) struct Field {
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
+    /// SURF began (A at the water, or the party card's SURF): the Pokemon's scene is playing; once it is released he jumps onto the
+    /// water on it (surf_field.rs).
+    pub(super) surf_use: Option<firered_native_prototype::surf::Surfer>,
     /// AnimateFlash's circle growing (flash.rs), while the script waits for it. darkness.rs draws it.
     pub(super) flash_open: Option<firered_native_prototype::flash::Opening>,
     /// What the running script's lock / lockall / release did to the people (actors::Hold).
@@ -336,6 +339,7 @@ impl Field {
             town_map: 0,
             town_map_fly: None,
             flash_use: false,
+            surf_use: None,
             flash_open: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
@@ -799,7 +803,20 @@ pub(super) fn trainer_foes(
     data: &firered_native_prototype::core::Data,
     trainer: u16,
 ) -> Result<(firered_native_prototype::core::Trainer, std::collections::VecDeque<firered_native_prototype::battle::Mon>), String> {
-    let t = data.trainer(trainer).cloned().ok_or_else(|| format!("Trainer {trainer} is not in the game data"))?;
+    trainer_foes_with(battle_data, data, trainer, None)
+}
+/// `trainer_foes` with the trainer's Mega Evolution (0.17.0, mega_teams): the team holds its stone, a Pokemon of the kind put in
+/// the place of the closest one where the team has none (D-521, D-533), the team no larger.
+pub(super) fn trainer_foes_with(
+    battle_data: &firered_native_prototype::battle::Data,
+    data: &firered_native_prototype::core::Data,
+    trainer: u16,
+    mega: Option<&firered_native_prototype::mega_teams::Row>,
+) -> Result<(firered_native_prototype::core::Trainer, std::collections::VecDeque<firered_native_prototype::battle::Mon>), String> {
+    let mut t = data.trainer(trainer).cloned().ok_or_else(|| format!("Trainer {trainer} is not in the game data"))?;
+    if let Some(row) = mega {
+        firered_native_prototype::mega_teams::apply(data, &mut t, row)?;
+    }
     let kind_key = |id: u16| super::models::species_key(data, id);
     // The personality's name hash is of the kind's id name, as before: a key, not a shown name.
     let names = |id: u16| data.species_id_name(id);
@@ -905,7 +922,10 @@ fn start_trainer_battle(
     trainer: u16,
 ) -> Result<(), String> {
     battle.follow_rules(session.state.rules().split);
-    let (t, mut foes) = trainer_foes(&battle.data, &session.data, trainer)?;
+    // 0.17.0: a trainer of mega_teams' table holds its stone under MODERN, once the player has the KEY STONE (the Hideout's GIOVANNI before).
+    let key_stone = session.state.bag.has(&session.data, firered_native_prototype::mega::KEY_STONE_ITEM, 1);
+    let mega = firered_native_prototype::mega_teams::row_for(trainer, session.state.rules().mega_evolution() && battle.modern, key_stone);
+    let (t, mut foes) = trainer_foes_with(&battle.data, &session.data, trainer, mega)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
     let (party_slot, player_mon) = first_usable(&battle.data, &session.data, &session.state.party)?;
     session.state.pokedex.set_seen(t.party[0].0, first.personality)?;
@@ -918,6 +938,9 @@ fn start_trainer_battle(
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
     set_mega(&mut battle.battle, &session.data, &session.state, battle.modern);
+    if mega.is_some() {
+        battle.battle.set_mega_opponent(&t.name);
+    }
     battle.battle.set_badges(badge_bits(&session.state));
     battle.battle.set_owner(session.state.trainer_id, session.state.player_name());
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
@@ -1964,6 +1987,9 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     }
 }
 
+/// A map cell's encounter type for water (TILE_ENCOUNTER_WATER): the player surfing on it meets the map's water table.
+const WATER_TERRAIN: u8 = 2;
+
 /// What a throw at this wild kind needs of the game (CT-1, CT-6d, CT-6i): its types, whether it was caught before, and
 /// the kinds caught, from the POKeDEX.
 fn wild_catch_context(
@@ -2608,6 +2634,10 @@ pub(super) fn update(
         field.before = Some(session.state.clone());
         field.before_game = Some(simulation.game.clone());
         field.before_actors = Some(field.actors.clone());
+        // FH-6 (Modern): STRENGTH is on by itself: the flag FireRed's boulder script reads (and says "STRENGTH made it possible ..." for) is set.
+        if script == "EventScript_StrengthBoulder" && firered_native_prototype::field_move::is_on(&session.data, &session.state, firered_native_prototype::field_move::STRENGTH) {
+            session.state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
+        }
         // FH-5 (Modern): A at a small tree with CUT on cuts it at once, no question: FireRed's own effect script, as the card's CUT runs it.
         let script = match (script.as_str(), firered_native_prototype::field_move::tree_visit(&session.data, &session.state)) {
             ("EventScript_CutTree", Some((effect, who))) => {
@@ -3006,7 +3036,7 @@ pub(super) fn update(
                 };
                 // Where wild Pokémon roam the grass, a battle starts only by touching one (BL-2866):
                 // Repel counting and poison above still run on every step, the hidden roll does not.
-                if roamers.applies {
+                if roamers.applies && terrain != WATER_TERRAIN {
                     return Ok(());
                 }
                 // DoWildEncounterRateTest: 80 percent of the rate while on the bike (here: ridden).
@@ -3016,7 +3046,7 @@ pub(super) fn update(
                 };
                 let step = firered_native_prototype::encounter::LandStep {
                     behavior,
-                    eligible_terrain: terrain == 1,
+                    eligible_terrain: terrain == 1 || terrain == WATER_TERRAIN,
                     repel_steps: session.state.events.var_get(0x4020)?,
                     repel_lead_level: Some(session.state.party[party_slot].level),
                     modifiers,
@@ -3027,9 +3057,13 @@ pub(super) fn update(
                     encounters,
                     ..
                 } = &mut *field;
-                let selected = encounter_data.land_step(&cur_cell.0, encounters, step, || {
-                    u32::from(session.state.rng.next16())
-                });
+                // StandardWildEncounter: a water tile (the encounter type of the player's own tile) draws from the map's water table.
+                let draw = || u32::from(session.state.rng.next16());
+                let selected = if terrain == WATER_TERRAIN {
+                    encounter_data.water_step(&cur_cell.0, encounters, step, draw)
+                } else {
+                    encounter_data.land_step(&cur_cell.0, encounters, step, draw)
+                };
                 let Some((species_name, level)) = selected else {
                     return Ok(());
                 };
@@ -3040,6 +3074,8 @@ pub(super) fn update(
                 // StartWildBattle (battle_setup.c 222-248): in the Pokemon Tower without the SILPH SCOPE the wild Pokemon is a
                 // GHOST; with it, it is an ordinary one.
                 let ghost = if tower && !has_silph_scope(&session) { Ghost::Unknown } else { Ghost::None };
+                // CT-6i: a Pokemon met on the water is "on the water" for the DIVE BALL.
+                field.wild_on_water = terrain == WATER_TERRAIN;
                 begin_wild_battle_as(&species_name, level, party_slot, ghost, None, &mut field, &mut simulation, &mut session, &mut battle)?;
                 Ok(())
             })();
@@ -5709,6 +5745,53 @@ mod trainer_battle_tests {
         assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_pic.as_deref()), (None, Some("TRAINER_PIC_RIVAL_EARLY")));
     }
 
+    /// 0.17.0 (D-521, D-533, MG-13b, MG-13f) through the real path of a trainer's battle: ERIKA's fight under MODERN with the KEY STONE
+    /// in the bag has VILEPLUME (the last of her two Pokemon that share both of VENUSAUR's types) replaced by a level 29 VENUSAUR
+    /// holding VENUSAURITE, the other side with a Key Stone, her team still three; with no KEY STONE, or under FireRed's own rules, her
+    /// team is FireRed's (VICTREEBEL 29, TANGELA 24, VILEPLUME 29) and the other side has no Key Stone. GIOVANNI in the Hideout needs no
+    /// Key Stone (MG-13a: the first Mega the player sees).
+    #[test]
+    fn a_leader_s_team_holds_its_stone_only_under_modern_and_with_the_key_stone() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let team = |screen: &super::super::battle_screen::Screen, field: &Field| -> Vec<(String, u16, Option<String>)> {
+            std::iter::once(&screen.battle.mons[1]).chain(field.trainer_bench.iter()).map(|m| (m.kind_key(), m.level, m.held_item.clone())).collect()
+        };
+        let kinds = |t: &[(String, u16, Option<String>)]| t.iter().map(|m| (m.0.clone(), m.1)).collect::<Vec<_>>();
+        for (trainer, modern, key, mega) in [(417u16, true, true, true), (417, true, false, false), (417, false, true, false), (348, true, false, true), (348, false, false, false)] {
+            let mut game = firered_native_prototype::Game::new(&world, "route1");
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            session.state.rules = Some(if modern { firered_native_prototype::core::Rules::modern() } else { firered_native_prototype::core::Rules::firered() });
+            let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+            session.state.party.push(mon);
+            if key {
+                let item = firered_native_prototype::mega::KEY_STONE_ITEM;
+                let firered_native_prototype::core::State { bag, events, .. } = &mut session.state;
+                assert!(bag.add(&session.data, events, item, 1));
+            }
+            let mut field = Field::new(0);
+            let mut screen = super::super::battle_screen::Screen::new(false);
+            start_trainer_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
+            let made = team(&screen, &field);
+            let own = session.data.trainer(trainer).unwrap();
+            assert_eq!(made.len(), own.party.len(), "trainer {trainer}: the team is never larger");
+            assert_eq!(screen.battle.mega_opponent_has_key_stone(), mega, "trainer {trainer} modern {modern} key {key}");
+            let stones: Vec<_> = made.iter().filter(|m| m.2.as_deref().is_some_and(firered_native_prototype::mega::is_stone)).collect();
+            if mega && trainer == 417 {
+                assert_eq!(kinds(&made), [("victreebel".to_string(), 29), ("tangela".to_string(), 24), ("venusaur".to_string(), 29)]);
+                assert_eq!(stones, [&("venusaur".to_string(), 29, Some("ITEM_VENUSAURITE".to_string()))]);
+            } else if trainer == 417 {
+                assert_eq!(kinds(&made), [("victreebel".to_string(), 29), ("tangela".to_string(), 24), ("vileplume".to_string(), 29)]);
+                assert!(stones.is_empty(), "FireRed's own team holds no stone");
+            } else if mega {
+                assert_eq!(kinds(&made), [("onix".to_string(), 25), ("rhyhorn".to_string(), 24), ("kangaskhan".to_string(), 29)]);
+                assert_eq!(stones.len(), 1);
+                assert_eq!(made[2].2.as_deref(), Some("ITEM_KANGASKHANITE"), "GIOVANNI's own KANGASKHAN holds it, with no Key Stone in the player's bag");
+            } else {
+                assert!(stones.is_empty());
+            }
+        }
+    }
+
     /// The battle's end in FireRed's words (say_battle_end): a trainer beaten says "Player defeated\n{class} {name}!" and
     /// the prize line, once; in the first battle OAK's lesson follows; a loss says the player is out of usable POKéMON
     /// and whom they lost against; an early rival's loss in the first battle has OAK pay.
@@ -5755,6 +5838,53 @@ mod trainer_battle_tests {
         say_battle_end(&mut field, &mut screen, &session);
         assert!(said(&screen, "However, since you had no warning\nthis time, I'll pay for you."), "{:?}", screen.battle.log);
         assert!(!said(&screen, "RED is out of\nusable POKéMON!"));
+    }
+
+    /// The victory scene from the player's win (#408's rest): the won trainer battle's own end lines (say_battle_end), turned into
+    /// beats and played with presses: the camera cuts to the beaten trainer at "Player defeated ...", and the prize counts up from
+    /// 0 to FireRed's prize (Trainer::prize) on the way, a press during the count not passing it.
+    #[test]
+    fn a_won_trainer_battle_shows_the_beaten_trainer_and_counts_the_prize_up() {
+        use super::super::battle_director::{Beat, Player, View, turn_beats};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        field.waiting = Some(Host::TrainerBattle { mode: 0, trainer: 102, flags: 0 });
+        field.trainer_bench.clear();
+        screen.battle.events.clear();
+        screen.battle.winner = Some(0);
+        say_battle_end(&mut field, &mut screen, &session);
+        let prize = session.data.trainer(102).unwrap().prize();
+        let mut beats = vec![Beat::View(View::Versus)];
+        beats.extend(turn_beats(&screen.battle.events, true, "", false));
+        let mut p = Player::default();
+        p.begin(beats);
+        let dt = 1. / 60.;
+        let (mut viewed, mut counted) = (false, Vec::<String>::new());
+        for frame in 0..4000 {
+            // A press every half second, one frame long.
+            p.step(dt, frame % 30 == 29, false);
+            viewed |= p.view == Some(View::Beaten);
+            // What the message box shows (a picture of the run found it still on "Player defeated ...").
+            let boxed = p.box_line();
+            if let Some(l) = Some(boxed.as_str()).filter(|l| l.contains("for winning!")) {
+                if counted.last().map(String::as_str) != Some(l) {
+                    counted.push(l.to_string());
+                }
+            } else if !counted.is_empty() {
+                break;
+            }
+        }
+        assert!(viewed, "the camera cut to the beaten trainer");
+        let money = firered_native_prototype::money;
+        assert!(counted.first() != counted.last() && counted[0].len() <= counted[1].len(), "it starts below the prize: {counted:?}");
+        assert_eq!(counted.last(), Some(&format!("RED got {}\nfor winning!", money(prize))), "{counted:?}");
+        assert!(counted.len() > 3, "it counts, not jumps: {counted:?}");
     }
 
     /// E-1d part 1: the Oak-lab rival battle (trainers 326-328) starts as FireRed's first battle and plays on the
