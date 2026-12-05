@@ -120,7 +120,7 @@ pub(super) const MAP_SONGS: [(u16, &str); 35] = [
     (295, "song-295"), (345, "song-345"),
     // MUS_CREDITS: the credits' scene at the Indigo Plateau's door.
     (290, "song-290"),
-    // 0.24.0 (recipe 12): MUS_VS_MEWTWO, the song of the battle with MEWTWO in Cerulean Cave.
+    // 0.24.0 (recipe 13): MUS_VS_MEWTWO, the song of the battle with MEWTWO in Cerulean Cave.
     (340, "song-340"),
 ];
 
@@ -258,7 +258,7 @@ pub(super) fn update(
     if theme == "caught" && !music.base.join("music").join("caught.wav").exists() {
         theme = "victory_wild";
     }
-    // An install whose music group has not rendered MEWTWO's song yet (recipe 12): the legendary battles' song.
+    // An install whose music group has not rendered MEWTWO's song yet (recipe 13): the legendary battles' song.
     if theme == MEWTWO_SONG && !music.base.join("music").join(format!("{MEWTWO_SONG}.wav")).exists() {
         theme = LEGEND_SONG;
     }
@@ -541,7 +541,7 @@ mod tests {
         b.winner = Some(0);
         assert_eq!(theme(291, true, &b, false, true, false), "victory_wild");
         b.winner = None;
-        // MEWTWO's own song (MUS_VS_MEWTWO, 340), recorded by StartLegendaryBattle; the import renders it (recipe 12).
+        // MEWTWO's own song (MUS_VS_MEWTWO, 340), recorded by StartLegendaryBattle; the import renders it (recipe 13).
         b.legendary_song = 340;
         assert_eq!(theme(291, true, &b, false, true, false), MEWTWO_SONG);
         assert!(include_str!("../tools/import_music.py").contains("MAP_SONGS+=[340]"));

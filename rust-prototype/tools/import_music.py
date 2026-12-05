@@ -87,7 +87,7 @@ MAP_SONGS+=[341]
 # the songs of stretch 8's maps (music.rs MAP_SONGS names them).
 # MUS_CREDITS (290) is the song of the credits' scene at the Indigo Plateau's door (IndigoPlateau_Exterior's OnTransition and DoCredits).
 MAP_SONGS+=[295,345,290]
-# Recipe 12: MUS_VS_MEWTWO (340), the song StartLegendaryBattle plays for MEWTWO in Cerulean Cave (music.rs MEWTWO_SONG); the cave's own song,
+# Recipe 13: MUS_VS_MEWTWO (340), the song StartLegendaryBattle plays for MEWTWO in Cerulean Cave (music.rs MEWTWO_SONG); the cave's own song,
 # MUS_ROCKET_HIDEOUT (274), is rendered already.
 MAP_SONGS+=[340]
 # Recipe 8's scene songs include jingles shorter than a map's loop (MUS_JIGGLYPUFF is a few seconds): any length over a
