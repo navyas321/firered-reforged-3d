@@ -370,10 +370,23 @@ mod tests {
         }
         assert!(asked && effect == Some((9, 0)) && vm.strings[0] == "SKY", "{asked} {effect:?}");
         assert!(lines.iter().any(|l| l.contains("Would you like to SURF?")) && lines.iter().any(|l| l.contains("used SURF!")), "{lines:?}");
-        // Nobody knows it: FireRed's script ends at once, no question.
+        // Nobody knows it: FireRed's script ends with no question and no effect (it may still release the player first).
         let mut state = knowing(original, true, false);
         let mut vm = Vm::start(&scripts, USE_SURF_SCRIPT).unwrap();
-        assert!(matches!(vm.run(&scripts, &d, &mut state, 10_000).unwrap(), Step::End));
+        let mut ended = false;
+        for _ in 0..50 {
+            match vm.run(&scripts, &d, &mut state, 10_000).unwrap() {
+                Step::End => {
+                    ended = true;
+                    break;
+                }
+                Step::Budget => panic!("the script never ended"),
+                Step::Host(Host::Choice(_)) => panic!("asked with nobody who knows SURF"),
+                Step::Host(Host::DoFieldEffect(n)) => panic!("effect {n} with nobody who knows SURF"),
+                Step::Host(_) => {}
+            }
+        }
+        assert!(ended, "the script ends");
     }
 
 }
