@@ -1739,6 +1739,12 @@ pub(super) fn update(
                     transform.scale = Vec3::new(base * (1. - 0.4 * split), base * (1. - 0.6 * split), base * (1. - 0.4 * split));
                     shown &= f < firered_native_prototype::actors::CUT_TREE_ANIMATION || f % 2 == 0;
                 }
+                // A boulder sinking into a hole (HandleBoulderFallThroughHole, which FireRed does as a plain removal): it shrinks into the
+                // hole over the fall's frames, narrowing a little faster than it sinks.
+                if let Some(p) = field.actors.fall_progress(id) {
+                    let base = catalog.0.get(&root.key).map_or(1., |m| m.scale);
+                    transform.scale = Vec3::new(base * (1. - 0.9 * p), base * (1. - 0.7 * p), base * (1. - 0.9 * p));
+                }
                 shown
             }
             Role::Wild(id) => {

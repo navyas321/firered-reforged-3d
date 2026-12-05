@@ -438,6 +438,8 @@ pub struct Actor {
     /// its Bow clip once for each, for anyone whose movement FireRed's scripts end in that action.
     pub bows: u32,
     task: Option<Task>,
+    /// A boulder that came to rest on a hole is sinking into it: the frames played (None when it is not), `BOULDER_FALL_FRAMES` in all.
+    fall: Option<u16>,
     /// Where the movement type's range is counted from (the object's initialCoords).
     pub home: Cell,
     pub walk: Walk,
@@ -445,7 +447,7 @@ pub struct Actor {
 impl Actor {
     fn new(object: Object, present: bool, visible: bool) -> Self {
         let face = facing(object.movement);
-        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, emote: 0, bows: 0, walk: Walk::default() }
+        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, fall: None, emote: 0, bows: 0, walk: Walk::default() }
     }
     /// Back on its own cell, facing its own way, its movement type started over.
     pub fn reset(&mut self) {
@@ -859,14 +861,33 @@ impl Actors {
         let Some(m) = world.maps.iter().find(|m| m.id == self.map) else { return Vec::new() };
         let mut reveal = Vec::new();
         for a in &mut self.actors {
-            if a.present && a.task.is_none() && a.walk.step.is_none() && a.object.script == "EventScript_StrengthBoulder" && m.behavior(a.at) == crate::MB_FALL_WARP {
-                a.present = false;
+            if a.present && a.fall.is_none() && a.task.is_none() && a.walk.step.is_none() && a.object.script == "EventScript_StrengthBoulder" && m.behavior(a.at) == crate::MB_FALL_WARP {
+                a.fall = Some(0);
                 if a.object.trainer_type != 0 {
                     reveal.push(u16::from(a.object.trainer_type));
                 }
             }
         }
         reveal
+    }
+    /// A frame of the boulders sinking into their holes (the game's own: FireRed's boulder only vanishes, HandleBoulderFallThroughHole);
+    /// one that has sunk for `BOULDER_FALL_FRAMES` is gone from the room.
+    pub fn advance_falls(&mut self) {
+        for a in &mut self.actors {
+            if let Some(f) = a.fall {
+                if f + 1 >= BOULDER_FALL_FRAMES {
+                    a.present = false;
+                    a.fall = None;
+                } else {
+                    a.fall = Some(f + 1);
+                }
+            }
+        }
+    }
+    /// How far the boulder is into its fall, 0 to 1 (None when it is not sinking).
+    pub fn fall_progress(&self, id: u16) -> Option<f32> {
+        let a = self.actors.iter().find(|a| a.object.local_id == id && a.present)?;
+        a.fall.map(|f| f32::from(f) / f32::from(BOULDER_FALL_FRAMES))
     }
     /// How many frames of its cut (MOVEMENT_ACTION_CUT_TREE) the object has played, None when it is not being cut.
     pub fn cut_frames(&self, id: u16) -> Option<u16> {
@@ -1129,6 +1150,8 @@ fn step(
 /// The tree's cut: the animation (4 frames of 6) and the 32 frames of blinking after it.
 pub const CUT_TREE_ANIMATION: u16 = 24;
 pub const CUT_TREE_FRAMES: u16 = CUT_TREE_ANIMATION + 32;
+/// Frames a boulder takes to sink into a hole (about half a second at FireRed's 60 a second).
+pub const BOULDER_FALL_FRAMES: u16 = 30;
 
 /// Bounded native startup integration, not original-C parity verification.
 pub fn check(world: &World) -> Result<(), String> {
@@ -1306,8 +1329,15 @@ mod tests {
         assert!(actors.boulders_through_holes(&world).is_empty(), "on its own cell it is not on a hole");
         actors.actors[0].at = Cell(21, 8);
         assert_eq!(actors.boulders_through_holes(&world), vec![u16::from(object.trainer_type)]);
-        assert!(!actors.actors[0].present, "it is gone from the room");
+        let id = object.local_id;
+        assert_eq!(actors.fall_progress(id), Some(0.), "it sinks first");
         assert!(actors.boulders_through_holes(&world).is_empty(), "and falls once");
+        for _ in 0..BOULDER_FALL_FRAMES - 1 {
+            actors.advance_falls();
+        }
+        assert!(actors.fall_progress(id).is_some_and(|p| p > 0.9), "nearly down");
+        actors.advance_falls();
+        assert!(!actors.actors[0].present, "it is gone from the room"); 
     }
 
     /// C-3 test 2: spoken to, a person finishes the step it is taking, turns to the player and stays turned

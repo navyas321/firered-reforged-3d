@@ -46,6 +46,7 @@ pub(super) fn drive(
         }
     }
     // A boulder that has come to rest on a hole falls through (HandleBoulderFallThroughHole): the room below shows its own.
+    field.actors.advance_falls();
     for flag in field.actors.boulders_through_holes(&s.world) {
         session.state.events.flag_clear(flag);
         sound.sounds.effect("SE_FALL");
