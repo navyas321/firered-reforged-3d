@@ -3438,6 +3438,8 @@ pub(super) fn update(
                     disabled: step.disabled || encounter_data.locked(&key, |flag| session.state.events.flag_get(flag)),
                     // SV-11: Modern, once Hoenn is linked, a map on the design's list gains its Hoenn visitors (visitors.rs).
                     visitors: firered_native_prototype::visitors::of(&session.state, &key, if terrain == WATER_TERRAIN { firered_native_prototype::visitors::Way::Water } else { firered_native_prototype::visitors::Way::Land }),
+                    // PX-9: the ALTERING CAVE holds the table the boat trips have stepped to (Modern, after the National Pokedex).
+                    variant: firered_native_prototype::encounter::altering_variant(&session.state),
                     ..step
                 };
                 let draw = || u32::from(session.state.rng.next16());

@@ -73,7 +73,18 @@ pub const VARIABLES: std::ops::RangeInclusive<u16> = 0x40BD..=0x40C6;
 /// 0.23.0: VAR_GAME_MODERN_WORLD, 1 where the preset has what FireRed does not (`Rules::beyond_kanto`), written by the runner at every run so that an own
 /// script can tell the two worlds apart; VAR_GAME_CELIO_MARK, how many kinds the player owned when CELIO gave the last starter (the next comes 20 more later);
 /// VAR_GAME_CELIO_GIFTS, how many of his three starters he has given, 0 to 3.
-pub const TAKEN_VARIABLES: [(&str, u16); 5] = [("VAR_GAME_MEGA_GIFT_STEP", 0x40BD), ("VAR_GAME_LANCE_LAST_MEGA", 0x40BE), ("VAR_GAME_MODERN_WORLD", VAR_GAME_MODERN_WORLD), ("VAR_GAME_CELIO_MARK", 0x40C4), ("VAR_GAME_CELIO_GIFTS", 0x40C5)];
+/// 0.17.x (PX-9): VAR_GAME_ALTERING_CAVE, which of the ALTERING CAVE's nine tables it holds, 0 to 8: each boat arrival at Six Island after the National
+/// Pokedex under Modern steps it (the arrival script in own-scenes.json); read by `encounter::altering_variant`.
+pub const TAKEN_VARIABLES: [(&str, u16); 6] = [
+    ("VAR_GAME_MEGA_GIFT_STEP", 0x40BD),
+    ("VAR_GAME_LANCE_LAST_MEGA", 0x40BE),
+    ("VAR_GAME_MODERN_WORLD", VAR_GAME_MODERN_WORLD),
+    ("VAR_GAME_CELIO_MARK", 0x40C4),
+    ("VAR_GAME_CELIO_GIFTS", 0x40C5),
+    ("VAR_GAME_ALTERING_CAVE", VAR_GAME_ALTERING_CAVE),
+];
+/// VAR_GAME_ALTERING_CAVE's number.
+pub const VAR_GAME_ALTERING_CAVE: u16 = 0x40BF;
 /// VAR_GAME_MODERN_WORLD's number (the runner writes it: field.rs `Vm::run`).
 pub const VAR_GAME_MODERN_WORLD: u16 = 0x40C3;
 /// The numbers of FLAGS no row of game-flags.json has.
@@ -1912,5 +1923,58 @@ mod tests {
         assert!(bag.add(&core, events, fossil, 1));
         run_script(&field, &core, &mut state, LAB_SCIENTIST, &[true, true]);
         assert!(has(&core, &state, "ITEM_ROOT_FOSSIL") && state.events.var_get(LAB_STATE).unwrap() == 0, "the lab offers nothing of it");
+    }
+
+    /// PX-9 through the real path (design: "after the National POKeDEX the cave holds one of its nine tables, the next one each time you arrive at
+    /// Six Island by boat; a girl outside says what was heard inside today"). It starts at the landing (the script the Seagallop's arrival at Six Island
+    /// runs), goes on to the wild draw in the cave (FireRed's nine headers, each of one kind, in the order of wild_encounters.json) and ends at the girl
+    /// beside the door, whose one line names the kind. Before the National POKeDEX, and under FireRed original, the cave stays FireRed's (ZUBAT) and no
+    /// girl stands there.
+    #[test]
+    fn the_altering_cave_steps_to_its_next_table_at_each_arrival_at_six_island() {
+        use crate::encounter::{altering_variant, Data as Wild, EncounterState, LandStep};
+        let (field, core, actor_data, wild) = (Scripts::source(), CoreData::source(), crate::actors::Data::source(), Wild::source());
+        let mut world = world();
+        let girl = person("OUTCAST_ISLAND_ALTERING_GIRL");
+        let national = term("FLAG_SYS_NATIONAL_DEX").unwrap().0 as u16;
+        let arrive = |state: &mut State| {
+            let mut vm = Vm::start(&field, crate::seagallop::arrival_script(crate::seagallop::SIX_ISLAND).unwrap()).unwrap();
+            assert!(matches!(vm.run(&field, &core, state, 64).unwrap(), Step::Host(Host::Warp { .. })), "the boat sets the player down");
+        };
+        let draw = |state: &State| -> String {
+            let step = LandStep { eligible_terrain: true, variant: altering_variant(state), ..Default::default() };
+            for seed in 0..64u32 {
+                let mut rng = crate::core::Rng { state: seed.wrapping_mul(2654435761).wrapping_add(7), calls: 0 };
+                let mut encounters = EncounterState::seeded(seed as u16);
+                encounters.steps_since_encounter = 255;
+                for _ in 0..400 {
+                    if let Some((name, _)) = wild.land_step("six_island_altering_cave", &mut encounters, step, || u32::from(rng.next16())) {
+                        return name;
+                    }
+                }
+            }
+            panic!("no encounter in the cave");
+        };
+        let kinds = ["Zubat", "Mareep", "Pineco", "Houndour", "Teddiursa", "Aipom", "Shuckle", "Stantler", "Smeargle"];
+        // Before the National POKeDEX (Modern) and under FireRed original with it: FireRed's table, nobody at the door.
+        let mut early = game(&core, Rules::modern(), &[], 0, 1);
+        let mut original = game(&core, Rules::firered(), &[], 0, 1);
+        original.events.flag_set(national);
+        for state in [&mut early, &mut original] {
+            for _ in 0..3 {
+                arrive(state);
+            }
+            assert_eq!((draw(state), state.events.var_get(VAR_GAME_ALTERING_CAVE).unwrap()), ("Zubat".to_string(), 0));
+            assert!(talk(&field, &core, &actor_data, &mut world, state, &girl.map, &girl.script).is_none(), "no girl at the door");
+        }
+        // After it: each arrival steps once; the ninth brings the first table back; the girl names what the cave draws.
+        early.events.flag_set(national);
+        for arrival in 1..=10usize {
+            arrive(&mut early);
+            let now = kinds[arrival % 9];
+            assert_eq!(draw(&early), now, "arrival {arrival}");
+            let shown = talk(&field, &core, &actor_data, &mut world, &mut early, &girl.map, &girl.script).expect("the girl is at the door");
+            assert_eq!(shown, vec![field.labels[&format!("OwnScene_Text_AlteringGirl{}", arrival % 9)]], "arrival {arrival}");
+        }
     }
 }

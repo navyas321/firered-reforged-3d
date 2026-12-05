@@ -320,7 +320,8 @@ pub(super) fn draw(
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let map = s.game.map.clone();
     let place = super::start_menu::place(&s);
-    let land = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, &map)).and_then(|m| m.land.as_ref());
+    let variant = firered_native_prototype::encounter::altering_variant(&session.state);
+    let land = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, &map)).map(|m| m.chosen(variant)).and_then(|m| m.land.as_ref());
     // PX-14: a visitor is listed only once its gate is open (Modern, Hoenn linked): no early hint.
     let visitors = firered_native_prototype::visitors::listed(&session.state, &firered_native_prototype::fishing::table_key(&s.world, &map));
     let mut shown = shown(dex, &session, pad.shows_pad(), &pad, (&place, &map, land, &visitors));

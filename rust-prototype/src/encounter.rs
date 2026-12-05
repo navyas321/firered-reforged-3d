@@ -42,16 +42,41 @@ pub struct MapEncounters {
     pub rock_smash: Option<WildGroup>,
     pub fishing: Option<FishingGroup>,
     /// The ALTERING CAVE's nine headers, one picked by the variable (wild_encounter.c 184-190); the map's own tables above
-    /// are the first. Read by nobody yet (BL-3254).
+    /// are the first. `chosen` reads them (PX-9, Modern after the National Pokedex).
     pub variants: Option<Variants>,
     /// The flag that gives the map a header at all (the TANOBY chambers, UnlockedTanobyOrAreNotInTanoby): read by `Data::locked`.
     pub gated_by: Option<String>,
+}
+
+impl MapEncounters {
+    /// The tables of the map for a variable's value (wild_encounter.c 189-196: a map with several headers, the ALTERING CAVE, takes the one
+    /// the variable names, and the first when it is out of range). A map with one header is its own answer, whatever the value.
+    pub fn chosen(&self, variant: u16) -> &MapEncounters {
+        match &self.variants {
+            Some(v) => v.tables.get(usize::from(variant)).unwrap_or(self),
+            None => self,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Variants {
     pub picked_by: String,
     pub tables: Vec<MapEncounters>,
+}
+
+/// FLAG_SYS_NATIONAL_DEX (flags.h SYS_FLAGS + 0x40).
+pub const FLAG_SYS_NATIONAL_DEX: u16 = 0x840;
+
+/// PX-9 (POKEDEX-every-kind-in-one-game.md): which of the ALTERING CAVE's nine tables it holds now. FireRed's cave keeps its first (the variable is
+/// never set outside a Japanese event); under Modern, once the National Pokedex is on, it holds the one the boat trips have stepped to
+/// (VAR_GAME_ALTERING_CAVE, 0 to 8, stepped by the arrival at Six Island in own-scenes.json). The value is only ever read for that one map.
+pub fn altering_variant(state: &crate::core::State) -> u16 {
+    if state.rules().beyond_kanto() && state.events.flag_get(FLAG_SYS_NATIONAL_DEX) {
+        state.events.var_get(crate::own_scenes::VAR_GAME_ALTERING_CAVE).unwrap_or(0)
+    } else {
+        0
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -197,6 +222,8 @@ pub struct LandStep {
     /// The map's Hoenn visitors for this way of meeting (visitors.rs, SV-11), `None` where the gate is shut: Modern only, once Hoenn is
     /// linked. With none, the draw is FireRed's exactly (no extra draw is made).
     pub visitors: Option<&'static [crate::visitors::Kind]>,
+    /// PX-9: which of the map's headers it has now (`altering_variant`; only the ALTERING CAVE has more than one). 0 is FireRed's own.
+    pub variant: u16,
 }
 
 /// FLAG_SYS_UNLOCKED_TANOBY_RUINS (include/constants/flags.h: SYS_FLAGS 0x800 + 0x49).
@@ -421,7 +448,7 @@ impl Data {
         let previous = state.previous_behavior;
         state.previous_behavior = step.behavior;
         state.roamer_hit = false;
-        let land = self.encounters.get(map).and_then(|m| match table {
+        let land = self.encounters.get(map).map(|m| m.chosen(step.variant)).and_then(|m| match table {
             Table::Land => m.land.as_ref(),
             Table::Water => m.water.as_ref(),
         });
