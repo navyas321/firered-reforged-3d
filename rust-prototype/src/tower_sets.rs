@@ -81,6 +81,35 @@ pub struct Picks {
     pub knockout: Vec<Vec<u8>>,
 }
 
+/// A single-trainer map sprite: its picture name (`OBJ_EVENT_GFX_...`) and gender (0 male, 1 female: the speech's text colour).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SingleLook {
+    pub obj_gfx: String,
+    pub gender: u8,
+}
+
+/// A pair of trainers' map sprites (doubles floors: one facility class draws both).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DoubleLook {
+    pub obj_gfx: [String; 2],
+    pub gender: [u8; 2],
+}
+
+/// How a facility class looks (TT-4): `gFacilityClassToTrainerClass`, `gFacilityClassToPicIndex`, the map sprites and genders of
+/// `sSingleBattleTrainerInfo` / `sDoubleBattleTrainerInfo`, and the encounter music FireRed picks for it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Look {
+    pub trainer_class: String,
+    /// FireRed's picture for the class (`TRAINER_PIC_...`), which a Ruby/Sapphire-only class has no model for.
+    pub pic: String,
+    /// The picture whose model draws the class: `pic`, or for an `RS_*` class the FireRed class's own (Q-10); None when it has none.
+    pub model_pic: Option<String>,
+    pub single: Option<SingleLook>,
+    pub double: Option<DoubleLook>,
+    /// The encounter song (`MUS_ENCOUNTER_BOY`, `_GIRL`, `_ROCKET`).
+    pub music: String,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Sets {
     pub num_floors: u8,
@@ -94,9 +123,26 @@ pub struct Sets {
     /// The floors of each mode (0 SINGLE, 1 DOUBLE, 2 KNOCKOUT, 3 MIXED), floor 1 first, by name.
     pub sets: Vec<Vec<String>>,
     pub floors: BTreeMap<String, Floor>,
+    /// Every facility class's looks, by `FACILITY_CLASS_...` name.
+    pub looks: BTreeMap<String, Look>,
 }
 
+/// The map sprite FireRed gives a floor's trainer when its class has none in the table (`SetTrainerTowerNPCGraphics`).
+pub const FALLBACK_OBJ_GFX: &str = "OBJ_EVENT_GFX_YOUNGSTER";
+
 impl Sets {
+    /// The map sprite of trainer slot `slot` (0 to 2) of a floor (SetTrainerTowerNPCGraphics): a double floor draws trainer 0's class as
+    /// a pair (slot 0 and 1 are its two people), any other floor draws each slot's own class as a single trainer; a class FireRed has
+    /// no sprite for gets the youngster's.
+    pub fn sprite(&self, floor: &Floor, slot: usize) -> &str {
+        let class = |i: usize| floor.trainers.get(i).and_then(Option::as_ref).and_then(|t| self.looks.get(&t.facility_class));
+        if floor.challenge_type == 1 {
+            class(0).and_then(|l| l.double.as_ref()).and_then(|d| d.obj_gfx.get(slot)).map_or(FALLBACK_OBJ_GFX, String::as_str)
+        } else {
+            class(slot).and_then(|l| l.single.as_ref()).map_or(FALLBACK_OBJ_GFX, |l| l.obj_gfx.as_str())
+        }
+    }
+
     /// The sets as the importer made them (data/trainer_tower.json).
     pub fn source() -> Self {
         serde_json::from_str(&crate::made(include_str!("../data/trainer_tower.json"))).expect("Original Trainer Tower sets")
@@ -104,6 +150,16 @@ impl Sets {
     /// Floor `floor` (0 for the first floor, 0 to 7) of mode `mode` (0 to 3).
     pub fn floor(&self, mode: u8, floor: u8) -> Option<&Floor> {
         self.floors.get(self.sets.get(usize::from(mode))?.get(usize::from(floor))?)
+    }
+    /// The text colour of a trainer's speech, which is its gender (0 male, 1 female; `TrainerTowerGetOpponentTextColor`): a double floor
+    /// asks trainer 0's class for the person at `slot`, any other floor each slot's own class; a class with no entry is male.
+    pub fn gender(&self, floor: &Floor, slot: usize) -> u8 {
+        let class = |i: usize| floor.trainers.get(i).and_then(Option::as_ref).and_then(|t| self.looks.get(&t.facility_class));
+        if floor.challenge_type == 1 {
+            class(0).and_then(|l| l.double.as_ref()).and_then(|d| d.gender.get(slot).copied()).unwrap_or(0)
+        } else {
+            class(slot).and_then(|l| l.single.as_ref()).map_or(0, |l| l.gender)
+        }
     }
     /// The item the mode's prize is (the first floor decides it, GiveChallengePrize: sPrizeList[floors->prize]).
     pub fn prize_item(&self, mode: u8) -> Option<&str> {
@@ -171,5 +227,26 @@ mod tests {
             assert_eq!(rows.len(), 8);
             assert!(rows.iter().all(|r| r.len() == width && r.iter().all(|i| *i < 6)));
         }
+    }
+
+    /// Every floor of the four sets draws a sprite its class has (not the youngster's fallback), a gender, and a class with a model;
+    /// a double floor draws one class as two people (TT-4).
+    #[test]
+    fn every_floor_draws_its_trainers() {
+        let sets = Sets::source();
+        for (name, floor) in sets.floors.iter().filter(|(n, _)| !n.contains("_Unused")) {
+            let named = floor.trainers.iter().flatten().count();
+            let slots = if floor.challenge_type == 1 { 2 } else { named };
+            for slot in 0..slots {
+                assert_ne!(sets.sprite(floor, slot), FALLBACK_OBJ_GFX, "{name} slot {slot}");
+                assert!(sets.gender(floor, slot) <= 1);
+            }
+            for t in floor.trainers.iter().flatten() {
+                let look = &sets.looks[&t.facility_class];
+                assert_eq!(look.model_pic.as_deref(), Some(look.pic.as_str()), "{}", t.facility_class);
+            }
+        }
+        let aroma = &sets.looks["FACILITY_CLASS_RS_AROMA_LADY"];
+        assert_eq!(aroma.model_pic.as_deref(), Some("TRAINER_PIC_AROMA_LADY"));
     }
 }

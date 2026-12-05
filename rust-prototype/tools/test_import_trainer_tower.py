@@ -109,6 +109,36 @@ class Sets(unittest.TestCase):
                     for k in ('speech_before', 'speech_win', 'speech_lose', 'speech_after'):
                         self.assertEqual(len(t[k]), 6, t['name'])
 
+    def test_every_trainer_has_a_sprite_a_gender_and_a_model(self):
+        looks = self.d['looks']
+        pics = json.loads((ROOT / 'people-models.json').read_text(encoding='utf-8'))['pics']
+        self.assertEqual(len(looks), 150)
+        for name, f in self.d['floors'].items():
+            if '_Unused' in name:
+                continue
+            named = [t for t in f['trainers'] if t]
+            for t in named:
+                look = looks[t['facility_class']]
+                self.assertIn(look['model_pic'], pics, t['facility_class'])
+                self.assertEqual(look['model_pic'], look['pic'])
+            first = looks[named[0]['facility_class']]
+            if f['challenge_type'] == 1:
+                self.assertIsNotNone(first['double'], name)
+            else:
+                for t in named:
+                    self.assertIsNotNone(looks[t['facility_class']]['single'], (name, t['facility_class']))
+
+    def test_a_ruby_sapphire_class_takes_its_firered_class_s_model(self):
+        looks = self.d['looks']
+        rs = looks['FACILITY_CLASS_RS_AROMA_LADY']
+        self.assertEqual((rs['pic'], rs['model_pic'], rs['trainer_class']), ('TRAINER_PIC_RS_AROMA_LADY', 'TRAINER_PIC_AROMA_LADY', 'TRAINER_CLASS_RS_AROMA_LADY'))
+        self.assertEqual(looks['FACILITY_CLASS_HIKER']['single'], dict(obj_gfx='OBJ_EVENT_GFX_HIKER', gender=0))
+        self.assertEqual(looks['FACILITY_CLASS_COOL_COUPLE']['double'], dict(obj_gfx=['OBJ_EVENT_GFX_COOLTRAINER_M', 'OBJ_EVENT_GFX_COOLTRAINER_F'], gender=[0, 1]))
+
+    def test_encounter_music_is_one_of_the_three_songs(self):
+        songs = {look['music'] for look in self.d['looks'].values()}
+        self.assertEqual(songs, {'MUS_ENCOUNTER_BOY', 'MUS_ENCOUNTER_GIRL', 'MUS_ENCOUNTER_ROCKET'})
+
 
 if __name__ == '__main__':
     unittest.main()

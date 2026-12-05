@@ -1,7 +1,8 @@
 """Import the Trainer Tower's four shipped sets and its rule tables from the pinned source (0.22.0 TT-2, TT-5), into
 data/trainer_tower.json: `src/trainer_tower_sets.c` (the 32 floors, their trainers and the trainers' six Pokemon each, and
 the table `gTrainerTowerFloors` that says which floor of which mode is which), and from `src/trainer_tower.c` the prize list,
-the three tables that say which of a trainer's six Pokemon fight on which floor, and the Tower's own limits
+the three tables that say which of a trainer's six Pokemon fight on which floor, the facility-class tables (TT-4) that say how
+each trainer looks and which music plays, and the Tower's own limits
 (include/constants/trainer_tower.h). Nothing is typed in by hand. The e-Reader path is not imported (F-64): the game has no
 e-Reader, only the four shipped sets apply.
 
@@ -102,12 +103,61 @@ def table_of(name, width):
 picks = dict(single=table_of('sSingleBattleChallengeMonIdxs', 2), double=table_of('sDoubleBattleChallengeMonIdxs', 2),
              knockout=table_of('sKnockoutChallengeMonIdxs', 3))
 
+# Trainer looks (TT-4): FireRed's facility-class tables. gFacilityClassToTrainerClass and gFacilityClassToPicIndex say a class's
+# trainer class and battle picture; sSingleBattleTrainerInfo / sDoubleBattleTrainerInfo its map sprite(s) and gender (the text
+# colour); sTrainerEncounterMusicLUT its encounter music. The LUT's field is called facilityClass but PlayTrainerTowerEncounterMusic
+# compares it with the TRAINER class number (gFacilityClassToTrainerClass[..]); that is kept, the numbers are compared as FireRed does.
+trainers_h = read('include/constants/trainers.h')
+lookups_c = read('src/data/pokemon/trainer_class_lookups.h')
+num = {n: int(v) for n, v in re.findall(r'#define\s+((?:FACILITY|TRAINER)_CLASS_\w+)\s+(\d+)\b', trainers_h)}
+to_class = dict(re.findall(r'\[(FACILITY_CLASS_\w+)\]\s*=\s*(TRAINER_CLASS_\w+)', lookups_c))
+to_pic = dict(re.findall(r'\[(FACILITY_CLASS_\w+)\]\s*=\s*(TRAINER_PIC_\w+)', lookups_c))
+assert len(to_class) == len(to_pic) == 150 and set(to_class) == set(to_pic)
+gender_of = {'MALE': 0, 'FEMALE': 1}
+single = {}
+for gfx, cls, g in re.findall(r'\{(OBJ_EVENT_GFX_\w+),\s*(FACILITY_CLASS_\w+),\s*(MALE|FEMALE)\}', re.search(r'sSingleBattleTrainerInfo\[\] = \{(.*?)\n\};', tower_c, re.S).group(1)):
+    single.setdefault(cls, dict(obj_gfx=gfx, gender=gender_of[g]))  # the first match wins, as the game's search does
+double = {}
+for g1o, g2o, cls, g1, g2 in re.findall(r'\{(OBJ_EVENT_GFX_\w+),\s*(OBJ_EVENT_GFX_\w+),\s*(FACILITY_CLASS_\w+),\s*(MALE|FEMALE),\s*(MALE|FEMALE)\}',
+                                        re.search(r'sDoubleBattleTrainerInfo\[\] = \{(.*?)\n\};', tower_c, re.S).group(1)):
+    double.setdefault(cls, dict(obj_gfx=[g1o, g2o], gender=[gender_of[g1], gender_of[g2]]))
+assert len(single) > 40 and len(double) >= 8, (len(single), len(double))
+music_of_kind = dict(re.findall(r'\[(TRAINER_ENCOUNTER_MUSIC_\w+)\]\s*=\s*(MUS_\w+)', re.search(r'sTrainerTowerEncounterMusic\[\] = \{(.*?)\};', tower_c, re.S).group(1)))
+kind_index = {n: int(v) for n, v in re.findall(r'#define\s+(TRAINER_ENCOUNTER_MUSIC_\w+)\s+(\d+)', trainers_h)}
+lut = re.findall(r'\{(FACILITY_CLASS_\w+),\s*(TRAINER_ENCOUNTER_MUSIC_\w+)\}', re.search(r'sTrainerEncounterMusicLUT\[105\] = \{(.*?)\n\};', tower_c, re.S).group(1))
+assert len(lut) == 105 and all(k in music_of_kind for _, k in lut)
+default_music = [m for k, m in sorted(music_of_kind.items(), key=lambda kv: kind_index[kv[0]])][0]
+
+
+def encounter_music(facility):
+    for lut_class, kind in lut:
+        if num[lut_class] == num[to_class[facility]]:
+            return music_of_kind[kind]
+    return default_music
+
+
+def model_pic(facility):
+    """The picture whose model draws the class: its own; a Ruby/Sapphire-only class (pic TRAINER_PIC_RS_*) takes its FireRed class's."""
+    pic = to_pic[facility]
+    if not pic.startswith('TRAINER_PIC_RS_'):
+        return pic
+    plain = 'FACILITY_CLASS_' + facility[len('FACILITY_CLASS_RS_'):] if facility.startswith('FACILITY_CLASS_RS_') else None
+    return to_pic.get(plain)
+
+
+looks = {f: dict(trainer_class=to_class[f], pic=to_pic[f], model_pic=model_pic(f), single=single.get(f), double=double.get(f),
+                 music=encounter_music(f)) for f in sorted(to_class)}
+for f in floors.values():
+    for t in f['trainers']:
+        if t:
+            assert t['facility_class'] in looks, t['facility_class']
+
 named = [t for f in floors.values() for t in f['trainers'] if t]
 used = {n for s in sets for n in s}
 out = dict(revision=REV, num_floors=max_floors, set_id=int(header.group(2)), trainers_per_floor=per_floor, max_time=max_time,
-           modes=modes, prizes=dict(names=prize_names, items=prize_items), picks=picks, sets=sets, floors=floors)
+           modes=modes, prizes=dict(names=prize_names, items=prize_items), picks=picks, sets=sets, floors=floors, looks=looks)
 (ROOT / 'data/trainer_tower.json').write_text(json.dumps(out, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
 (ROOT / 'data/trainer_tower-provenance.json').write_text(
-    json.dumps(dict(revision=REV, sources=sources, floors=len(floors), floors_in_sets=len(used), trainers=len(named),
+    json.dumps(dict(revision=REV, sources=sources, floors=len(floors), floors_in_sets=len(used), trainers=len(named), facility_classes=len(looks),
                     pokemon=sum(len(t['mons']) for t in named)), indent=2) + '\n', encoding='utf-8')
 print(f"Trainer Tower: {len(floors)} floors ({len(used)} in the four sets), {len(named)} trainers, {sum(len(t['mons']) for t in named)} Pokemon")
