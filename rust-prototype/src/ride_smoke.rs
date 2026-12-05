@@ -162,6 +162,9 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("seeker") {
             return Self { result: enabled.then_some(result), script: seeker_script(), min_checks: 5, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tower0172") {
+            return Self { result: enabled.then_some(result), script: tower0172_script(), min_checks: 8, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look45") {
             return Self { result: enabled.then_some(result), script: look45_script(), min_checks: 8, ..default() };
         }
@@ -293,6 +296,34 @@ fn fame_script() -> Vec<Step> {
     v.extend([Step::UseFame, Step::Wait(60), Step::Check("USE on the FAME CHECKER opens the list"), Step::Shot("ride-fame-02-list")]);
     v.extend([Step::Press(KeyCode::Space), Step::Wait(40), Step::Check("A on OAK shows his first fact"), Step::Shot("ride-fame-03-facts")]);
     v.extend([Step::Press(KeyCode::ShiftLeft), Step::Wait(30), Step::Check("B goes back to the list"), Step::Press(KeyCode::ShiftLeft), Step::Wait(40), Step::Check("B closes it and the BAG is back"), Step::Shot("ride-fame-04-bag-back"), Step::Wait(10)]);
+    v
+}
+
+/// 0.17.2 (`FR3D_RIDE_SMOKE=tower0172`): the Pokemon Tower's seven floors, the Rocket Hideout's four and Route 17 as the room builder and
+/// the field importer made them, one picture each (ride-tower0172-*.png).
+fn tower0172_script() -> Vec<Step> {
+    const PLACES: [(&str, i32, i32, &str); 14] = [
+        ("pokemon_tower_1f", 12, 10, "ride-tower0172-01-tower-1f"),
+        ("pokemon_tower_2f", 12, 10, "ride-tower0172-02-tower-2f"),
+        ("pokemon_tower_3f", 11, 11, "ride-tower0172-03-tower-3f"),
+        ("pokemon_tower_4f", 11, 10, "ride-tower0172-04-tower-4f"),
+        ("pokemon_tower_5f", 12, 10, "ride-tower0172-05-tower-5f"),
+        ("pokemon_tower_6f", 12, 9, "ride-tower0172-06-tower-6f"),
+        ("pokemon_tower_7f", 11, 9, "ride-tower0172-07-tower-7f"),
+        ("rocket_hideout_b1f", 14, 17, "ride-tower0172-08-hideout-b1f"),
+        ("rocket_hideout_b2f", 13, 10, "ride-tower0172-09-hideout-b2f"),
+        ("rocket_hideout_b3f", 8, 11, "ride-tower0172-10-hideout-b3f"),
+        ("rocket_hideout_b4f", 11, 14, "ride-tower0172-11-hideout-b4f"),
+        ("route17", 12, 30, "ride-tower0172-12-route-17-north"),
+        ("route17", 12, 80, "ride-tower0172-13-route-17-middle"),
+        ("route17", 12, 130, "ride-tower0172-14-route-17-south"),
+    ];
+    // (the first room read is a long wait: the first picture of 0.17.2's first try was taken before the room was drawn)
+    let mut v = vec![Step::Wait(240)];
+    for (map, x, y, name) in PLACES {
+        v.push(Step::Place(map, x, y, Cell(0, -1)));
+        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+    }
     v
 }
 

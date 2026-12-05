@@ -8355,6 +8355,8 @@ mod no_save_tests {
         Delay,
         /// Daisy's chooser: the team screen opened by the script, the script waiting on it.
         Chooser,
+        /// No script at all: the player stands free in the field (the menu may open).
+        Free,
     }
 
     struct Rig {
@@ -8413,7 +8415,9 @@ mod no_save_tests {
             Case::Chooser => ("PalletTown_RivalsHouse_EventScript_GroomMon", "DAISY"),
             _ => ("PalletTown_EventScript_SignLadyShowSign", ""),
         };
-        game.pending_script = Some((label.0.into(), label.1.into()));
+        if !matches!(case, Case::Free) {
+            game.pending_script = Some((label.0.into(), label.1.into()));
+        }
         let mut prefs = Preferences::load(Default::default());
         prefs.field_scripts = true;
         prefs.actor_scenes = false;
@@ -8469,7 +8473,7 @@ mod no_save_tests {
         .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
         .add_message::<AppExit>()
         .add_message::<bevy::input::keyboard::KeyboardInput>()
-        .add_systems(Update, (super::super::team_screen::controls, super::super::start_menu::controls, update, super::super::input, super::super::persistence::update).chain())
+        .add_systems(Update, (super::super::team_screen::controls, super::super::launcher::controls, super::super::start_menu::controls, update, super::super::input, super::super::persistence::update).chain())
         .add_systems(Last, super::super::persistence::on_exit);
         app.world_mut().spawn((Window::default(), bevy::window::CursorOptions::default(), bevy::window::PrimaryWindow));
         // The script is started and runs to its wait.
@@ -8478,6 +8482,7 @@ mod no_save_tests {
             let waiting = match case {
                 Case::Message => app.world().resource::<Simulation>().game.dialogue.is_some() && app.world().resource::<Field>().active(),
                 Case::Delay => matches!(app.world().resource::<Field>().waiting, Some(Host::Delay(_))),
+                Case::Free => n >= 4,
                 Case::Chooser => {
                     if app.world().resource::<Field>().wants_choice() {
                         app.world_mut().resource_mut::<Field>().answer_choice(1, true);
@@ -8495,6 +8500,162 @@ mod no_save_tests {
         assert!(still, "{case:?}: the script never reached its wait");
         let recovery = file.with_extension("recovery.json");
         Rig { app, file, recovery, before, hp }
+    }
+
+    /// What the player does on a screen: A, B, right, down, or the menu button.
+    #[derive(Clone, Copy)]
+    enum Act {
+        A,
+        B,
+        Right,
+        Down,
+        Menu,
+    }
+
+    /// One act as the player makes it: on the keyboard, or on a controller (its button goes through the gamepad's own
+    /// context and mapping, the keys it stands for on the screen that is up, gamepad.rs).
+    fn act(app: &mut App, pad: bool, a: Act) {
+        use bevy::input::gamepad::GamepadButton as B;
+        if !pad {
+            let key = match a {
+                Act::A => KeyCode::Space,
+                Act::B => KeyCode::Escape,
+                Act::Right => KeyCode::ArrowRight,
+                Act::Down => KeyCode::ArrowDown,
+                Act::Menu => KeyCode::Enter,
+            };
+            return press(app, key);
+        }
+        let button = match a {
+            Act::A => B::South,
+            Act::B => B::East,
+            Act::Right => B::DPadRight,
+            Act::Down => B::DPadDown,
+            Act::Menu => B::Start,
+        };
+        let ctx = {
+            let w = app.world();
+            super::super::gamepad::context(
+                w.resource::<Preferences>(),
+                w.resource::<Simulation>(),
+                w.resource::<super::super::battle_screen::Screen>(),
+                w.resource::<Field>(),
+                w.resource::<Session>(),
+                w.resource::<super::super::start_menu::StartMenu>(),
+                w.resource::<super::super::launcher::Launcher>(),
+                w.resource::<super::super::boxes_screen::BoxesScreen>(),
+                false,
+            )
+        };
+        for key in super::super::gamepad::button_keys(ctx, button) {
+            press(app, key);
+        }
+    }
+
+    /// The owner's report (0.17.0): EXIT, TO THE TITLE SCREEN, then NO on the save question did nothing, and EXIT again
+    /// closed the game. From the player's own input, on the keyboard and on a controller: the menu button, EXIT, TO THE TITLE
+    /// SCREEN, and each answer. NO (A on it), YES and B (which is NO) reach the title screen, NO and B without a save; a
+    /// second try after CANCEL does too; nothing closes the game, B in the field with nothing open included; QUIT THE GAME,
+    /// its own entry, still closes it.
+    #[test]
+    fn exit_to_the_title_screen_works_for_every_answer_and_never_closes_the_game() {
+        use super::super::{launcher::Launcher, start_menu::{Entry, StartMenu}};
+        fn to_exit(app: &mut App, pad: bool) {
+            let at = {
+                let state = &app.world().resource::<Session>().state;
+                super::super::start_menu::menu_list(state).iter().position(|e| *e == Entry::Exit).expect("EXIT is in the menu")
+            };
+            // The menu opens where it was left (on EXIT after a first try): walk down until EXIT is highlighted.
+            for _ in 0..30 {
+                if app.world().resource::<StartMenu>().highlighted() == at {
+                    break;
+                }
+                act(app, pad, Act::Down);
+            }
+            act(app, pad, Act::A);
+            assert!(app.world().resource::<StartMenu>().leaving.is_some(), "{}: EXIT asks its question", if pad { "controller" } else { "keyboard" });
+        }
+        // The menu opened, EXIT chosen, TO THE TITLE SCREEN taken: the save question is up.
+        fn to_the_question(app: &mut App, pad: bool) {
+            act(app, pad, Act::Menu);
+            assert!(app.world().resource::<StartMenu>().open, "the menu button opens the menu");
+            to_exit(app, pad);
+            act(app, pad, Act::A);
+            assert!(app.world().resource::<Launcher>().asking(), "TO THE TITLE SCREEN asks the save question");
+        }
+        let exits = |app: &App| app.world().resource::<bevy::ecs::message::Messages<AppExit>>().len();
+        for pad in [false, true] {
+            let how = if pad { "controller" } else { "keyboard" };
+            // YES (A, as it stands), NO (right, A) and B: each reaches the title; only YES writes the save.
+            for (answer, saves) in [("YES", true), ("NO", false), ("B", false)] {
+                let mut rig = waiting(Case::Free);
+                to_the_question(&mut rig.app, pad);
+                match answer {
+                    "NO" => {
+                        act(&mut rig.app, pad, Act::Right);
+                        act(&mut rig.app, pad, Act::A);
+                    }
+                    "B" => act(&mut rig.app, pad, Act::B),
+                    _ => act(&mut rig.app, pad, Act::A),
+                }
+                for _ in 0..3 {
+                    rig.app.update();
+                }
+                let title = rig.app.world().resource::<Launcher>();
+                assert!(title.open && !title.asking(), "{how} {answer}: the title screen is up");
+                assert!(!rig.app.world().resource::<StartMenu>().open, "{how} {answer}: the menu is not left open behind it");
+                assert_eq!(exits(&rig.app), 0, "{how} {answer}: the game was not closed");
+                let written = std::fs::read(&rig.file).unwrap() != rig.before;
+                assert_eq!(written, saves, "{how} {answer}: saved or not saved wrongly");
+                let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
+            }
+            // The owner's second attempt: the first one is left through CANCEL, the menu opens again, and NO reaches the title.
+            let mut rig = waiting(Case::Free);
+            act(&mut rig.app, pad, Act::Menu);
+            to_exit(&mut rig.app, pad);
+            act(&mut rig.app, pad, Act::Down);
+            act(&mut rig.app, pad, Act::Down);
+            act(&mut rig.app, pad, Act::A);
+            let title = rig.app.world().resource::<Launcher>();
+            assert!(!title.open && !title.asking(), "{how} CANCEL: back in the game");
+            assert_eq!(exits(&rig.app), 0, "{how} CANCEL: the game was not closed");
+            assert!(rig.app.world().resource::<StartMenu>().open, "{how} CANCEL: back at the menu");
+            act(&mut rig.app, pad, Act::B);
+            assert!(!rig.app.world().resource::<StartMenu>().open, "{how}: B closes the menu");
+            to_the_question(&mut rig.app, pad);
+            act(&mut rig.app, pad, Act::Right);
+            act(&mut rig.app, pad, Act::A);
+            for _ in 0..3 {
+                rig.app.update();
+            }
+            assert!(rig.app.world().resource::<Launcher>().open, "{how} second try: NO reaches the title screen");
+            assert_eq!(exits(&rig.app), 0, "{how} second try: the game was not closed");
+            let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
+            // B in the field with nothing open never closes the game.
+            let mut rig = waiting(Case::Free);
+            act(&mut rig.app, pad, Act::B);
+            rig.app.update();
+            assert_eq!(exits(&rig.app), 0, "{how}: B with nothing open closed the game");
+            let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
+            // QUIT THE GAME is its own entry and closes the game when chosen (and B on its question stays in the game).
+            let mut rig = waiting(Case::Free);
+            act(&mut rig.app, pad, Act::Menu);
+            to_exit(&mut rig.app, pad);
+            act(&mut rig.app, pad, Act::Down);
+            act(&mut rig.app, pad, Act::A);
+            if rig.app.world().resource::<Launcher>().asking() {
+                act(&mut rig.app, pad, Act::B);
+                assert_eq!(exits(&rig.app), 0, "{how}: B on QUIT THE GAME's question closed the game");
+                act(&mut rig.app, pad, Act::Menu);
+                to_exit(&mut rig.app, pad);
+                act(&mut rig.app, pad, Act::Down);
+                act(&mut rig.app, pad, Act::A);
+                act(&mut rig.app, pad, Act::Right);
+                act(&mut rig.app, pad, Act::A);
+            }
+            assert!(exits(&rig.app) > 0, "{how}: QUIT THE GAME closes the game");
+            let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
+        }
     }
 
     /// Nothing the game writes is written while a script waits (field_control_avatar.c: input is not processed while a script's context
