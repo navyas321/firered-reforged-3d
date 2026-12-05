@@ -59,6 +59,7 @@ mod files;
 mod imports;
 mod launcher;
 mod launcher_smoke;
+mod battle_blur;
 mod story_smoke;
 mod story_smoke_cascade;
 mod story_smoke_flute;
@@ -1319,6 +1320,7 @@ fn main() {
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
         .add_systems(Update, battle_stage::track_safe_bottom)
         .add_systems(Update, fade::update.after(advance))
+        .add_systems(Update, battle_blur::update)
         .add_systems(Update, script_music::draw.after(field_screen::update))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
@@ -1436,6 +1438,8 @@ fn main() {
         .init_resource::<menu_repeat::MenuRepeat>()
         .init_resource::<dex_model::DexModel>()
         .init_resource::<fade::Fade>()
+        .init_resource::<battle_blur::Blur>()
+
         .init_resource::<after_catch::DexPage>()
         .init_resource::<script_music::ScriptMusic>()
         .init_resource::<models::KindGraphs>()

@@ -4082,7 +4082,7 @@ pub(super) fn update(
                         // StartLegendaryBattle (battle_setup.c 349-378): the Pokemon `setwildbattle` made (ARTICUNO, ZAPDOS and MOLTRES at level 50;
                         // the script has set FLAG_SYS_SPECIAL_WILD_BATTLE, so the map's OnResume removes it when it is caught) is fought with the first
                         // able Pokemon of the team, the script's `waitstate` holds until the battle is over, and its outcome is kept for
-                        // `GetBattleOutcome`. (BATTLE_TYPE_LEGENDARY's blur transition and MUS_VS_LEGEND are not built: the wild battle's own.)
+                        // `GetBattleOutcome`. The battle is BATTLE_TYPE_LEGENDARY: the blur transition (battle_blur.rs) and MUS_VS_LEGEND.
                         "StartLegendaryBattle" => {
                             let (species, level, item) = field.vm.as_ref().and_then(|vm| vm.wild).ok_or("StartLegendaryBattle with no setwildbattle before it")?;
                             let slot = session.state.party.iter().position(|p| p.hp > 0).ok_or("No able Pokemon for the battle")?;
@@ -4095,6 +4095,8 @@ pub(super) fn update(
                                 made.held_item = item;
                             }
                             begin_wild_battle_as(&name, level, slot, Ghost::None, Some(made), &mut field, &mut simulation, &mut session, &mut battle)?;
+                            // BATTLE_TYPE_LEGENDARY with B_TRANSITION_BLUR and MUS_VS_LEGEND (battle_blur.rs, music.rs LEGEND_SONG).
+                            battle.battle.legendary = true;
                             return Ok(());
                         }
                         // ForcePlayerToStartSurfing (field_specials.c 1513): the avatar is SURFING (SetPlayerAvatarTransitionFlags) with FH-17's
