@@ -26,6 +26,10 @@ enum Step {
     Press(KeyCode),
     Shot(&'static str),
     Place(&'static str, i32, i32, Cell),
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=look45`): he stands on this map at this cell (the place was built and entered).
+    Stands(&'static str, i32, i32),
+    /// FLASH used (FLAG_SYS_FLASH_ACTIVE): Rock Tunnel is lit, so its walls can be seen.
+    FlashOn,
     Check(&'static str),
     /// The card's menu to the Pokemon in this slot: ENTER, POKéMON, down, A (the cards), A (its list).
     OpenCard(usize),
@@ -157,6 +161,9 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("seeker") {
             return Self { result: enabled.then_some(result), script: seeker_script(), min_checks: 5, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look45") {
+            return Self { result: enabled.then_some(result), script: look45_script(), min_checks: 8, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("fame") {
             return Self { result: enabled.then_some(result), script: fame_script(), min_checks: 4, ..default() };
         }
@@ -276,6 +283,35 @@ fn fame_script() -> Vec<Step> {
     v.extend([Step::UseFame, Step::Wait(60), Step::Check("USE on the FAME CHECKER opens the list"), Step::Shot("ride-fame-02-list")]);
     v.extend([Step::Press(KeyCode::Space), Step::Wait(40), Step::Check("A on OAK shows his first fact"), Step::Shot("ride-fame-03-facts")]);
     v.extend([Step::Press(KeyCode::ShiftLeft), Step::Wait(30), Step::Check("B goes back to the list"), Step::Press(KeyCode::ShiftLeft), Step::Wait(40), Step::Check("B closes it and the BAG is back"), Step::Shot("ride-fame-04-bag-back"), Step::Wait(10)]);
+    v
+}
+
+/// 0.18.0, the look of stretches 4 and 5: the player placed in the middle of each changed place, once its scenery is fitted, and a picture
+/// (ride-look45-*.png): Celadon, Lavender, Rock Tunnel, the Pokemon Tower, the Hideout, Fuchsia, the Cycling Road and the Safari Zone.
+fn look45_script() -> Vec<Step> {
+    const PLACES: [(&str, i32, i32, &str); 12] = [
+        ("celadon", 29, 20, "ride-look45-01-celadon"),
+        ("lavender", 13, 10, "ride-look45-02-lavender"),
+        ("rock_tunnel_1f", 24, 20, "ride-look45-03-rock-tunnel-1f"),
+        ("rock_tunnel_b1f", 24, 20, "ride-look45-04-rock-tunnel-b1f"),
+        ("pokemon_tower_1f", 12, 10, "ride-look45-05-pokemon-tower"),
+        ("rocket_hideout_b1f", 14, 17, "ride-look45-06-hideout"),
+        ("fuchsia", 24, 20, "ride-look45-07-fuchsia"),
+        ("route16", 12, 13, "ride-look45-08-cycling-road-16"),
+        ("route17", 12, 80, "ride-look45-09-cycling-road-17"),
+        ("route18", 30, 10, "ride-look45-10-cycling-road-18"),
+        ("route8", 36, 10, "ride-look45-11-route-8"),
+        ("safari_zone_center", 24, 10, "ride-look45-12-safari-zone"),
+    ];
+    let mut v = vec![Step::Wait(40)];
+    for (map, x, y, name) in PLACES {
+        v.push(Step::Place(map, x, y, Cell(0, -1)));
+        // A warp to a dark cave clears FLASH (a place is a warp): it is used there, as the game's own FLASH does, to light the cave for the picture.
+        if map.starts_with("rock_tunnel") {
+            v.push(Step::FlashOn);
+        }
+        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+    }
     v
 }
 
@@ -725,6 +761,14 @@ pub(super) fn drive(
         }
         Step::Place(map, x, y, facing) => {
             s.place(map, Cell(x, y), Some(facing));
+            sm.next();
+        }
+        Step::FlashOn => {
+            session.state.events.flag_set(firered_native_prototype::flash::FLAG_SYS_FLASH_ACTIVE);
+            sm.next();
+        }
+        Step::Stands(map, x, y) => {
+            sm.check(&format!("in {map}"), s.game.map == map && s.game.position == Cell(x, y), format!("{} at {:?}", s.game.map, s.game.position));
             sm.next();
         }
         Step::Press(k) => {

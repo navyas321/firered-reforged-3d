@@ -731,14 +731,27 @@ impl Scenery {
 #[derive(Resource, Default)]
 pub(super) struct RoomArt {
     pub rooms: HashMap<String, RoomLook>,
+    /// A room drawn as one whole Let's Go scene (the S.S. Anne's deck), by the map's source name, with where the scene's origin
+    /// stands in cells from the map's own origin and its turn about that origin in degrees. It takes the place of the room builder and the stand-in's blocks.
+    pub scenes: HashMap<String, (Handle<Scene>, Vec3, f32)>,
 }
 pub(super) struct RoomLook {
     /// A material and how many cells one repeat of its picture covers.
     pub floor: (Handle<StandardMaterial>, f32),
     pub wall: (Handle<StandardMaterial>, f32),
+    /// The wall's second picture (a cabin's wood frame), when the room import found one.
+    pub trim: Option<RoomTrim>,
     pub pieces: HashMap<String, RoomPiece>,
     /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
     pub panels: HashMap<String, Handle<StandardMaterial>>,
+}
+/// The wall's second picture: laid over the wall's sides in the `band` (cells above the wall's foot), as a strip `post` cells
+/// wide at each end of a side and, when the band does not reach the wall's height, along the whole side.
+pub(super) struct RoomTrim {
+    pub material: Handle<StandardMaterial>,
+    pub cells: f32,
+    pub band: (f32, f32),
+    pub post: f32,
 }
 pub(super) struct RoomPiece {
     /// None for a kind drawn as one piece with another (RC-13: the desk under the PC).
@@ -785,6 +798,10 @@ impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
     /// its floor, its wall and a piece for every kind its plan holds; otherwise None, and the room keeps today's
     /// look (RC-9).
+    /// The whole scene that draws this map, when the room import wrote one for it.
+    pub fn scene(&self, map: &firered_native_prototype::Map) -> Option<&(Handle<Scene>, Vec3, f32)> {
+        self.scenes.get(&map.source).filter(|_| map.indoor)
+    }
     pub fn look(&self, map: &firered_native_prototype::Map) -> Option<(&RoomLook, firered_native_prototype::rooms::Plan)> {
         use firered_native_prototype::rooms;
         let look = self.rooms.get(&map.source)?;
@@ -819,6 +836,12 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
     };
     let mut out = RoomArt::default();
     for (map, r) in v["rooms"].as_object().into_iter().flatten() {
+        // A whole scene: one model for the room, no floor, wall or pieces.
+        if let (Some(f), Some(at)) = (r["scene"]["path"].as_str(), r["scene"]["at"].as_array().filter(|a| a.len() == 3)) {
+            let at = Vec3::new(at[0].as_f64().unwrap_or(0.) as f32, at[1].as_f64().unwrap_or(0.) as f32, at[2].as_f64().unwrap_or(0.) as f32);
+            out.scenes.insert(map.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), at, r["scene"]["turn"].as_f64().unwrap_or(0.) as f32));
+            continue;
+        }
         let mut surface = |key: &str| {
             let t = r[key]["texture"].as_str()?;
             let cells = r[key]["cells"].as_f64().filter(|c| *c > 0.05).unwrap_or(1.) as f32;
@@ -875,7 +898,22 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                 Some((kind.clone(), materials.add(StandardMaterial { base_color_texture: Some(server.load(t)), perceptual_roughness: 1., reflectance: 0., ..default() })))
             })
             .collect();
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, pieces, panels });
+        let trim = r["wall"]["trim"]["texture"].as_str().map(|t| {
+            let f = |k: &str, d: f64| r["wall"]["trim"][k].as_f64().unwrap_or(d) as f32;
+            let band = &r["wall"]["trim"]["band"];
+            RoomTrim {
+                material: materials.add(StandardMaterial {
+                    base_color_texture: Some(server.load_with_settings(t.to_owned(), repeat)),
+                    perceptual_roughness: 1.,
+                    reflectance: 0.,
+                    ..default()
+                }),
+                cells: f("cells", 1.).max(0.05),
+                band: (band[0].as_f64().unwrap_or(0.) as f32, band[1].as_f64().unwrap_or(0.) as f32),
+                post: f("post", 0.25),
+            }
+        });
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, trim, pieces, panels });
     }
     out
 }
