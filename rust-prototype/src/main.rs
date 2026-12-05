@@ -66,6 +66,7 @@ mod story_smoke_cascade;
 mod story_smoke_flute;
 mod story_smoke_marsh;
 mod story_smoke_thunder;
+mod story_smoke_league;
 mod story_smoke_volcano;
 mod menu_repeat;
 mod prompt_keys;

@@ -4,7 +4,7 @@
 //! and so are the holes and the water for the player (a step on a hole is a fall, a step into the water needs SURF's jump).
 //! The plan is asked for again on every frame, from the room as it stands, so a push that is still under way or a boulder that is
 //! sinking changes nothing.
-use firered_native_prototype::{Cell, EAST, MB_FALL_WARP, Map, NORTH, SOUTH, WEST, World, surfable_behavior};
+use firered_native_prototype::{Cell, EAST, MB_FALL_WARP, MB_STRENGTH_BUTTON, Map, NORTH, SOUTH, WEST, World, surfable_behavior};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// MB_CAVE_DOOR: a boulder is not pushed onto it (strength.rs).
@@ -15,7 +15,7 @@ const DIRECTIONS: [Cell; 4] = [NORTH, SOUTH, WEST, EAST];
 /// when no boulder is left that can be.
 pub(super) fn plan(world: &World, map: &str, player: Cell) -> Option<Vec<Cell>> {
     let m = world.map(map);
-    let boulders: Vec<Cell> = m.npcs.iter().filter(|n| n.pushable() && !n.invisible && n.leaving.is_none() && m.behavior(n.at) != MB_FALL_WARP).map(|n| n.at).collect();
+    let boulders: Vec<Cell> = m.npcs.iter().filter(|n| n.pushable() && !n.invisible && n.leaving.is_none() && !is_goal(m, n.at)).map(|n| n.at).collect();
     let mut best: Option<Vec<Cell>> = None;
     for b in boulders {
         if let Some(p) = push_one(m, player, b) {
@@ -25,6 +25,11 @@ pub(super) fn plan(world: &World, map: &str, player: Cell) -> Option<Vec<Cell>> 
         }
     }
     best
+}
+
+/// Where a boulder is meant to go: a hole (the Seafoam Islands) or a floor switch (Victory Road, 0.21.0).
+fn is_goal(m: &Map, c: Cell) -> bool {
+    matches!(m.behavior(c), MB_FALL_WARP | MB_STRENGTH_BUTTON)
 }
 
 /// Whether the player may stand on the cell with the boulder at `b` (a wall for him) and the room's other objects where they are.
@@ -78,7 +83,7 @@ fn push_one(m: &Map, player: Cell, start: Cell) -> Option<Vec<Cell>> {
                 }
                 walk.reverse();
                 walk.push(d);
-                if m.behavior(t) == MB_FALL_WARP {
+                if is_goal(m, t) {
                     // Done: the whole way from the start.
                     let mut presses = walk;
                     let mut node = (b, p);
