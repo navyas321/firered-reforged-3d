@@ -1464,6 +1464,7 @@ fn main() {
         .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
         .add_systems(Update, presentation::keep_instances.after(presentation::rebuild))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
+        .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
         .add_systems(Last, fade::drawn)
         .add_systems(Update, stutter_smoke::mark_rebuild_start.before(presentation::rebuild))
         .add_systems(Update, stutter_smoke::mark_rebuild_end.after(presentation::rebuild).before(presentation::keep_instances))

@@ -112,6 +112,44 @@ thread_local! {
     static ORIGIN: std::cell::Cell<Vec3> = const { std::cell::Cell::new(Vec3::ZERO) };
     /// The map whose pieces are being made (`map_tag`), 0 between maps.
     static TAG: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// A border's crossing frame is making the pieces (`spawn_scene`): their scenes are made over the next frames.
+    static DEFER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Adds the time of an expression to a span (milliseconds), and gives the expression's value.
+macro_rules! timed {
+    ($acc:expr, $e:expr) => {{
+        let started = std::time::Instant::now();
+        let value = $e;
+        $acc += started.elapsed().as_secs_f32() * 1000.;
+        value
+    }};
+}
+/// A kit piece waiting for its scene (area-change stutter): the scene spawner makes every entity of a scene in the frame its root
+/// is added, so the pieces a border brings into view are spawned without it and `release_pieces` adds the roots a few frames at a
+/// time, nearest the player first. Only a border's crossing defers (`DEFER`); a door, a setting or a new game adds them at once.
+#[derive(Component)]
+pub(super) struct Deferred(Handle<Scene>);
+/// How many deferred pieces get their scene in one frame during a crossing (each one is a whole glTF scene).
+pub(super) const PIECES_PER_FRAME: usize = 24;
+/// Spawns a piece of the map being made: with its scene now, or (in a border's crossing) with the scene to be added later.
+fn spawn_scene(c: &mut Commands, scene: &Handle<Scene>, rest: impl Bundle) {
+    if DEFER.with(|d| d.get()) {
+        c.spawn((Deferred(scene.clone()), rest));
+    } else {
+        c.spawn((SceneRoot(scene.clone()), rest));
+    }
+}
+/// Gives the deferred pieces their scenes: all at once unless the last rebuild was a border's (`BorderTrees::all_at_once`).
+pub(super) fn release_pieces(mut c: Commands, s: Res<Simulation>, trees: Res<BorderTrees>, waiting: Query<(Entity, &Deferred, &Transform)>) {
+    if waiting.is_empty() {
+        return;
+    }
+    let budget = if trees.all_at_once { usize::MAX } else { PIECES_PER_FRAME };
+    let mut list: Vec<(f32, Entity, Handle<Scene>)> = waiting.iter().map(|(e, d, t)| (t.translation.distance_squared(s.displayed), e, d.0.clone())).collect();
+    list.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, e, scene) in list.into_iter().take(budget) {
+        c.entity(e).remove::<Deferred>().insert(SceneRoot(scene));
+    }
 }
 fn origin() -> Vec3 {
     ORIGIN.with(|o| o.get())
@@ -1522,12 +1560,12 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
             Filler::Fence { along_x } => {
                 if let Some((fence, len)) = &a.kit_fence {
                     let turn = if along_x { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
-                    c.spawn((geo(), SceneRoot(fence.clone()), Transform::from_translation(at + origin()).with_rotation(turn).with_scale(Vec3::new(1. / len.max(0.1), 1., 1.))));
+                    spawn_scene(c, fence, (geo(), Transform::from_translation(at + origin()).with_rotation(turn).with_scale(Vec3::new(1. / len.max(0.1), 1., 1.))));
                 }
             }
             Filler::Sign => {
                 if let Some(sign) = &a.kit_signpost {
-                    c.spawn((geo(), SceneRoot(sign.clone()), Transform::from_translation(at + origin())));
+                    spawn_scene(c, sign, (geo(), Transform::from_translation(at + origin())));
                 }
             }
         }
@@ -1999,11 +2037,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 let mid = s + each / 2.;
                 let (x, z) = if run.along_x { (mid, run.line as f32) } else { (run.line as f32, mid) };
                 let turn = if run.along_x { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
-                c.spawn((
-                    geo(),
-                    SceneRoot(fence.clone()),
-                    Transform::from_translation(Vec3::new(x, lift(x, z), z) + origin()).with_rotation(turn).with_scale(Vec3::new(factor, 1., 1.)),
-                ));
+                spawn_scene(c, fence, (geo(), Transform::from_translation(Vec3::new(x, lift(x, z), z) + origin()).with_rotation(turn).with_scale(Vec3::new(factor, 1., 1.))));
             }
         }
     }
@@ -2037,7 +2071,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             "sign" if kit && a.kit_signpost.is_some() => {
                 let at = cell_position(p.at);
                 let at = Vec3::new(at.x, lift(at.x, at.z), at.z);
-                c.spawn((geo(), SceneRoot(a.kit_signpost.clone().unwrap()), Transform::from_translation(at + origin())));
+                if let Some(sign) = &a.kit_signpost {
+                    spawn_scene(c, sign, (geo(), Transform::from_translation(at + origin())));
+                }
             }
             "sign" => {
                 let p = cell_position(p.at);
@@ -2444,7 +2480,8 @@ fn wall_piece_lift(plan: &firered_native_prototype::rooms::Plan, look: &models::
 /// The height of a stairs' first step, in cells (Let's Go's stairs rise about this much a step).
 const STEP_RISE: f32 = 0.18;
 fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) {
-    c.spawn((geo(), piece_parts(scene, at + origin(), seed, size, sway)));
+    let (_, sway, transform) = piece_parts(scene, at + origin(), seed, size, sway);
+    spawn_scene(c, scene, (geo(), sway, transform));
 }
 /// What a kit piece is made of: its scene, its sway and its place, with the small deterministic yaw and scale jitter that
 /// makes repeated pieces read as natural. The one rule for a piece, whoever keeps it (`piece`, the border fill's trees).
@@ -2953,6 +2990,10 @@ pub(super) fn rebuild(
         }
     }
     let started = std::time::Instant::now();
+    // The spans of this rebuild, by source (stutter_smoke::RebuildSpans); the pieces of a border's crossing are given their scenes
+    // over the next frames (`release_pieces`).
+    let mut sp = super::stutter_smoke::RebuildSpans { map: m.id.clone(), crossing, ..default() };
+    DEFER.with(|d| d.set(crossing));
     let (mut t_scene, mut t_geo, mut made_scenes) = (0f32, 0f32, 0usize);
     for (id, o) in &maps {
         let t0 = std::time::Instant::now();
@@ -2970,6 +3011,7 @@ pub(super) fn rebuild(
             }
         }
         t_scene += t0.elapsed().as_secs_f32() * 1000.;
+        sp.scene_queue += t0.elapsed().as_secs_f32() * 1000.;
         let t1 = std::time::Instant::now();
         let overlay = scenery.overlay.contains(id.as_str());
         if !drawn.contains(&map_tag(id)) {
@@ -2982,21 +3024,21 @@ pub(super) fn rebuild(
             let tint = ground_tint(&s.world, &scenery, id);
             if !lg || overlay {
                 if let (true, Some(g)) = (own, ground) {
-                    spawn_own_ground(&mut c, &a, &mut meshes, map, g, &tint);
+                    timed!(sp.terrain, spawn_own_ground(&mut c, &a, &mut meshes, map, g, &tint));
                 }
                 // A room built to FireRed's plan in Let's Go's things (0.9.0 C-1); any other keeps today's look.
                 let built = rooms.look(map).filter(|_| preferences.letsgo_scenery && map.indoor);
                 // A built room with the gym's panels draws the spin and stop tiles with them (spawn_room); every other map gets our marks.
                 let panelled = built.as_ref().is_some_and(|(look, _)| !look.panels.is_empty());
-                match built {
+                timed!(sp.terrain, match built {
                     Some((look, plan)) => spawn_room(&mut c, &a, &mut meshes, map, look, &plan),
                     None => spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground, own),
-                }
+                });
                 if !panelled {
-                    spawn_spin_marks(&mut c, &a, &mut meshes, map);
+                    timed!(sp.terrain, spawn_spin_marks(&mut c, &a, &mut meshes, map));
                 }
             }
-            spawn_slot_machines(&mut c, &a, map);
+            timed!(sp.scenery, spawn_slot_machines(&mut c, &a, map));
             let kit_on = kit.ready && preferences.letsgo_scenery && !map.indoor;
             // W2, a map dressed with the kit alone: what blocked cells nothing shows (the same rule as below), and
             // a lip along the top of each south ledge's block (BL-3101, BL-3102).
@@ -3004,12 +3046,12 @@ pub(super) fn rebuild(
             let bodies = if kit_on && (!lg || overlay) { door_bodies(map, &s.world, scenery_doors) } else { Vec::new() };
             if kit_on && !lg {
                 use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
-                spawn_fillers(&mut c, &a, map, None, true, &bodies, &[]);
-                spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.);
+                timed!(sp.scenery, spawn_fillers(&mut c, &a, map, None, true, &bodies, &[]));
+                timed!(sp.terrain, spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.));
             }
             // The kit's door table, on every map dressed with kit pieces (BL-3104).
             if kit_on && (!lg || overlay) {
-                spawn_kit_doors(&mut c, &a, map, &s.world, ground, scenery_doors);
+                timed!(sp.scenery, spawn_kit_doors(&mut c, &a, map, &s.world, ground, scenery_doors));
             }
             // A map drawn from a Let's Go area (its own model, or kit pieces on its ground): the ground its model
             // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).
@@ -3021,28 +3063,28 @@ pub(super) fn rebuild(
                         .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
                 };
                 if let Some(g) = ground {
-                    spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice()));
-                    spawn_ponds(&mut c, &a, &mut meshes, g);
+                    timed!(sp.terrain, spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
+                    timed!(sp.terrain, spawn_ponds(&mut c, &a, &mut meshes, g));
                 }
                 if let (false, Some(g)) = (overlay, ground) {
-                    spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
+                    timed!(sp.terrain, spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond));
                 }
-                spawn_fillers(&mut c, &a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice()));
+                timed!(sp.scenery, spawn_fillers(&mut c, &a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
                 if let (false, Some(cells)) = (overlay, ground.and_then(|g| g.grass_missing.as_ref())) {
                     // SF-8: a map drawn by its own model gets the kit's grass on the tall-grass cells it has none on.
-                    for &(x, z) in cells {
+                    timed!(sp.scenery, for &(x, z) in cells {
                         let p = Vec3::new(x as f32, ground.map_or(0., |g| g.at(x as f32, z as f32)), z as f32);
                         piece(&mut c, &a.kit_grass_piece, p, (x * 7 + z * 13) as usize, 1., 0.07);
-                    }
+                    });
                 }
                 // (a map made before the new importer keeps its old rule: lips only on its own ground)
                 if let Some(g) = ground.filter(|g| own || g.walked_ground) {
-                    spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0., LIP_MIN_DROP);
+                    timed!(sp.terrain, spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0., LIP_MIN_DROP));
                 }
             }
             // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).
             if let Some(beams) = firered_native_prototype::gym_beams::Beams::of(map) {
-                spawn_gym_beams(&mut c, &a, &beams);
+                timed!(sp.scenery, spawn_gym_beams(&mut c, &a, &beams));
             }
             ORIGIN.with(|v| v.set(Vec3::ZERO));
             TAG.with(|t| t.set(0));
@@ -3058,7 +3100,11 @@ pub(super) fn rebuild(
     trees.dirty = true;
     trees.all_at_once = !crossing;
     let t_border = t2.elapsed().as_secs_f32() * 1000.;
-    match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
+    sp.border_fill = t_border;
+    sp.scenery += t_border;
+    sp.scenes_queued = made_scenes;
+    sp.scenery += sp.scene_queue;
+    timed!(sp.terrain, match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
         // A built room draws one mat per doorway itself (RC-16); the other ways through (stairs) keep theirs.
         Some((_, plan)) => {
             // RC-15: a stairs' own first step (the cell that warps beside the stairwell) is drawn as stairs, not as a mat.
@@ -3075,7 +3121,7 @@ pub(super) fn rebuild(
             }
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
-    }
+    });
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
     clear.0 = super::letsgo_material::outside(m.indoor, false);
@@ -3092,6 +3138,7 @@ pub(super) fn rebuild(
     // RC-10 (BL-3140): the people of every drawn neighbouring map stand at their places (world_fill::people_in_view);
     // they move once the player is in their map. Drawn with no id, so nothing moves them.
     // By the hide flag as it stands with MAP SCENES on; everyone of the exploration fixture with it off.
+    let people_from = std::time::Instant::now();
     let flag = |f: u16| session.state.events.flag_get(f);
     let scenes = preferences.actor_scenes && preferences.field_scripts;
     let seen = |map: &str, n: &firered_native_prototype::Npc| field.actor_data.seen_from_outside(map, n, scenes.then_some(&flag as &dyn Fn(u16) -> bool));
@@ -3103,8 +3150,9 @@ pub(super) fn rebuild(
             thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None);
             continue;
         }
+        sp.people_made += 1;
         let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
-            let entity = models::spawn(&mut c, &catalog, key, models::Role::Npc(0), at + Vec3::Y * (0.025 + lift));
+            let entity = timed!(sp.models, models::spawn(&mut c, &catalog, key, models::Role::Npc(0), at + Vec3::Y * (0.025 + lift)));
             c.entity(entity).insert(Geometry);
             entity
         });
@@ -3127,14 +3175,20 @@ pub(super) fn rebuild(
             thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p));
             continue;
         }
+        sp.people_made += 1;
         let model = models::npc_key(&n.graphics).filter(|key| catalog.has(key)).map(|key| {
-            let entity = models::spawn(&mut c, &catalog, key, models::Role::Npc(n.local_id), cell_position(n.at) + Vec3::Y * (0.025 + scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32)));
+            let entity = timed!(sp.models, models::spawn(&mut c, &catalog, key, models::Role::Npc(n.local_id), cell_position(n.at) + Vec3::Y * (0.025 + scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32))));
             c.entity(entity).insert(Geometry);
             entity
         });
         character(&mut c, &a, cell_position(n.at), false, n.local_id, model);
     }
     character(&mut c, &a, s.displayed, true, 0, None);
+    DEFER.with(|d| d.set(false));
+    sp.people = (people_from.elapsed().as_secs_f32() * 1000. - sp.models).max(0.);
+    sp.total = started.elapsed().as_secs_f32() * 1000.;
+    eprintln!("[SPANS] {}{}: total {:.1} ms = terrain {:.1} + scenery {:.1} (scene-queue {:.1}, border-fill {:.1}) + people {:.1} + models {:.1} (queue time; the scenes they name are made later)", m.id, if crossing { " (crossing)" } else { "" }, sp.total, sp.terrain, sp.scenery, sp.scene_queue, sp.border_fill, sp.people, sp.models);
+    super::stutter_smoke::record_spans(sp);
 }
 /// The stand-in block of a person or a placed Pokemon is drawn when there is no model for it, when its models are off, or when its
 /// load FAILED; never while the model is loading (nobody is seen as a block that turns into a person) and not once it is drawn.

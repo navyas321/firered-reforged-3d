@@ -11,7 +11,8 @@
 //! still told. The scene roots made in each frame, by what made them, are in the frame log and in each crossing's slowest frame.
 //! The run passes when the whole route was walked and every crossing meets the rule. Run it only through `tools/run-smoke.ps1`
 //! (hidden, no vsync, 240 frames a second at most): the frame times then show the game's own work and not the screen's.
-//! Result `stutter-smoke-result.json`, frames `stutter-frames.csv`, pictures `stutter-*.png`; exit 1 on failure.
+//! Result `stutter-smoke-result.json`, frames `stutter-frames.csv` (with the entities each source made and the scene time shared by them), what each
+//! rebuild spent queueing, by source, `stutter-spans.csv`, pictures `stutter-*.png`; exit 1 on failure.
 use super::{Preferences, Simulation, persistence};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -73,6 +74,60 @@ pub(super) struct Roots {
     loose: u16,
     people: u16,
     other: u16,
+    /// The entities each source's scenes made (the scene roots and everything under them), in the same order: the scene
+    /// spawner's cost follows entities, not roots, so `attributed` shares a frame's scene time by them.
+    ents: [u32; 6],
+}
+
+/// The scene spawner's time of a frame shared by the entities each source made: [terrain (Let's Go area scenes), scenery (border
+/// trees, a map's kit pieces, loose pieces), models (people and Pokemon models), other] in milliseconds. An estimate by
+/// proportion: the spawner is one system, so its time cannot be read per source.
+fn attributed(scene_ms: f32, r: &Roots) -> [f32; 4] {
+    let e = r.ents;
+    let total: u32 = e.iter().sum();
+    if total == 0 {
+        return [0.; 4];
+    }
+    let share = |n: u32| scene_ms * n as f32 / total as f32;
+    [share(e[0]), share(e[1] + e[2] + e[3]), share(e[4]), share(e[5])]
+}
+
+/// What one `presentation::rebuild` spent queueing its commands, by source, in milliseconds (the commands are applied later; the
+/// frame log's `rebuild_ms` has that). terrain: the ground, blocks, floors, ponds, ledge lips, mats, markers. scenery: the Let's Go
+/// area scenes queued, kit fillers, doors, grass and the border fill (also in `border_fill`). people: everyone drawn except their
+/// models. models: the `models::spawn` calls (people's and Pokemon models; their scenes are made by the scene spawner later).
+#[derive(Clone, Debug, Default)]
+pub(super) struct RebuildSpans {
+    pub map: String,
+    pub crossing: bool,
+    pub terrain: f32,
+    pub scenery: f32,
+    pub scene_queue: f32,
+    pub border_fill: f32,
+    pub people: f32,
+    pub models: f32,
+    pub total: f32,
+    pub scenes_queued: usize,
+    pub people_made: usize,
+}
+static SPANS: std::sync::Mutex<Vec<RebuildSpans>> = std::sync::Mutex::new(Vec::new());
+/// Keeps one rebuild's spans for the log (`stutter-spans.csv`, written when the smoke finishes).
+pub(super) fn record_spans(s: RebuildSpans) {
+    if let Ok(mut v) = SPANS.lock() {
+        if v.len() < 4000 {
+            v.push(s);
+        }
+    }
+}
+fn spans_csv() -> String {
+    let mut out = String::from("n,map,crossing,total_ms,terrain_ms,scenery_ms,scene_queue_ms,border_fill_ms,people_ms,models_ms,scenes_queued,people_made\n");
+    if let Ok(v) = SPANS.lock() {
+        for (n, r) in v.iter().enumerate() {
+            out.push_str(&format!("{n},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{},{}\n", r.map, u8::from(r.crossing), r.total, r.terrain, r.scenery,
+                r.scene_queue, r.border_fill, r.people, r.models, r.scenes_queued, r.people_made));
+        }
+    }
+    out
 }
 
 struct Crossing {
@@ -200,11 +255,19 @@ fn summarize(sm: &StutterSmoke) -> Summary {
         let over = window.iter().filter(|f| f.ms > limit).count();
         let met = max_ms <= limit;
         all_met &= met;
+        let mut by = [0f32; 4];
+        for f in &window {
+            for (a, b) in by.iter_mut().zip(attributed(f.scene_ms, &f.roots)) {
+                *a += b;
+            }
+        }
+        let by_source = format!("terrain {:.1}, scenery {:.1}, models {:.1}, other {:.1}", by[0], by[1], by[2], by[3]);
         crossings.push(serde_json::json!({ "label": c.label, "from": c.from, "to": c.to, "t_s": c.t, "frames": window.len(),
             "slowest_ms": max_ms, "slowest_update_ms": worst.map_or(0., |f| f.update_ms), "slowest_post_ms": worst.map_or(0., |f| f.post_ms),
             "slowest_rebuild_ms": worst.map_or(0., |f| f.rebuild_ms), "slowest_scene_ms": worst.map_or(0., |f| f.scene_ms),
             "slowest_hidden_ms": hidden, "slowest_roots": worst.map_or(String::new(), |f| format!("{:?}", f.roots)),
             "roots_in_window": window.iter().map(|f| u32::from(f.roots.scenes + f.roots.trees + f.roots.pieces + f.roots.loose + f.roots.people + f.roots.other)).sum::<u32>(),
+            "window_scene_ms_by_source": by_source,
             "slowest_at_ms_from_crossing": at_ms, "frames_over_limit": over, "within_rule": met, "frame": c.row }));
     }
     let mut spikes: Vec<serde_json::Value> = counted.iter().filter(|f| f.ms > limit).map(|f| {
@@ -278,13 +341,15 @@ pub(super) fn drive(
             "p99_ms": sum.p99_ms, "slowest_ms": sum.slowest_ms, "frames_counted": sum.counted, "frames_all": sm.frames.len(),
             "crossings": sum.crossings, "spikes_over_average_plus_allowed": sum.spikes, "checks": sm.checks, "pictures": sm.shots,
             "error": (!session.error.is_empty()).then(|| session.error.clone()) });
-        let mut csv = String::from("t_s,ms,update_ms,post_ms,rebuild_ms,scene_ms,map,counted,dark,scenes,trees,pieces,loose,people,other\n");
+        let mut csv = String::from("t_s,ms,update_ms,post_ms,rebuild_ms,scene_ms,map,counted,dark,scenes,trees,pieces,loose,people,other,e_scenes,e_trees,e_pieces,e_loose,e_people,e_other,scene_ms_terrain,scene_ms_scenery,scene_ms_models,scene_ms_other\n");
         for f in &sm.frames {
             let r = f.roots;
-            csv.push_str(&format!("{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{},{},{},{},{},{}\n", f.t, f.ms, f.update_ms, f.post_ms, f.rebuild_ms, f.scene_ms, sm.maps[f.map as usize], u8::from(f.counted),
-                u8::from(f.dark), r.scenes, r.trees, r.pieces, r.loose, r.people, r.other));
+            let (e, at) = (r.ents, attributed(f.scene_ms, &r));
+            csv.push_str(&format!("{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3}\n", f.t, f.ms, f.update_ms, f.post_ms, f.rebuild_ms, f.scene_ms, sm.maps[f.map as usize], u8::from(f.counted),
+                u8::from(f.dark), r.scenes, r.trees, r.pieces, r.loose, r.people, r.other, e[0], e[1], e[2], e[3], e[4], e[5], at[0], at[1], at[2], at[3]));
         }
         let _ = std::fs::write(path.with_file_name("stutter-frames.csv"), csv);
+        let _ = std::fs::write(path.with_file_name("stutter-spans.csv"), spans_csv());
         let _ = crate::smoke_report::write(path.clone(), serde_json::to_string_pretty(&json).unwrap_or_default());
         println!("stutter smoke: {} (average {:.2} ms, slowest {:.2} ms, {} crossings)", if passed { "PASS" } else { "FAIL" }, sum.average_ms, sum.slowest_ms, sm.crossings.len());
         sm.done = true;
@@ -374,19 +439,30 @@ pub(super) fn mark_last(mut sm: ResMut<StutterSmoke>, fade: Res<super::fade::Fad
 /// entities in the SpawnScene schedule that has just run), counted by what made them.
 pub(super) fn count_roots(
     mut sm: ResMut<StutterSmoke>,
-    made: Query<(Option<&super::presentation::MapPiece>, Option<&super::presentation::BorderTree>, Option<&super::presentation::LetsGoScene>, Option<&super::models::Character>), Added<SceneRoot>>,
+    made: Query<(Entity, Option<&super::presentation::MapPiece>, Option<&super::presentation::BorderTree>, Option<&super::presentation::LetsGoScene>, Option<&super::models::Character>), Added<SceneRoot>>,
+    children: Query<&Children>,
 ) {
     if sm.result.is_none() {
         return;
     }
     let mut r = Roots::default();
-    for (piece, tree, scene, person) in &made {
-        match (scene.is_some(), tree.is_some(), person.is_some(), piece.map(|p| p.0)) {
-            (true, ..) => r.scenes += 1,
-            (_, true, ..) => r.trees += 1,
-            (_, _, true, _) => r.people += 1,
-            (_, _, _, Some(0)) => r.loose += 1,
-            (_, _, _, Some(_)) => r.pieces += 1,
+    for (e, piece, tree, scene, person) in &made {
+        let made_here = 1 + children.iter_descendants(e).count() as u32;
+        let slot = match (scene.is_some(), tree.is_some(), person.is_some(), piece.map(|p| p.0)) {
+            (true, ..) => 0,
+            (_, true, ..) => 1,
+            (_, _, true, _) => 4,
+            (_, _, _, Some(0)) => 3,
+            (_, _, _, Some(_)) => 2,
+            _ => 5,
+        };
+        r.ents[slot] += made_here;
+        match slot {
+            0 => r.scenes += 1,
+            1 => r.trees += 1,
+            4 => r.people += 1,
+            3 => r.loose += 1,
+            2 => r.pieces += 1,
             _ => r.other += 1,
         }
     }
@@ -413,5 +489,21 @@ pub(super) fn mark_scene_start(mut sm: ResMut<StutterSmoke>) {
 pub(super) fn mark_scene_end(mut sm: ResMut<StutterSmoke>) {
     if sm.result.is_some() {
         sm.scene_to = Some(Instant::now());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scene_time_is_shared_by_the_entities_each_source_made() {
+        let none = Roots::default();
+        assert_eq!(attributed(10., &none), [0.; 4]);
+        // 600 entities of area scenes, 300 of trees and pieces, 100 of people models: 60 / 30 / 10 of 10 ms.
+        let r = Roots { ents: [600, 200, 50, 50, 100, 0], ..Roots::default() };
+        let a = attributed(10., &r);
+        assert!((a[0] - 6.).abs() < 1e-4 && (a[1] - 3.).abs() < 1e-4 && (a[2] - 1.).abs() < 1e-4 && a[3] == 0.);
+        assert!((a.iter().sum::<f32>() - 10.).abs() < 1e-4, "every millisecond is somebody's");
     }
 }

@@ -81,3 +81,47 @@ What changed:
 Not done: people's models (tag 0, made again at every border) and the kit pieces of a map newly in view are still made in the
 crossing frame; they are the next sources to keep or pre-make, by the counts above. First visits (Viridian 228 ms) are not explained yet: the hidden run's per-source counts will say whether they are the new map's pieces or loads.
 of the ring's scenes, not spawner work.
+
+## Fourth try (code only, no run): spans by source, and the crossing's pieces spread over frames
+
+Written 2026-12-05 on `work/area-change-stutter` (it already holds the third try). Nothing was compiled or run for this piece: the PC was
+shared. The numbers below come from the earlier hidden runs; the new log is for the next PC run to read.
+
+What the earlier runs say (per border: scene spawner 21-30 ms, doors 72-345 ms, Viridian's first visit 228 ms): the scene spawner makes every
+entity of a glTF scene in the frame its root is added. Map geometry is about 1 ms; the ring's Let's Go scenes are already made ahead (SW-3);
+the border fill's trees are kept and made 12 a frame (third try). What was still made in the crossing frame: the kit pieces of the maps newly
+in view (grass, bushes, fences, signs: `piece`, `Filler::Fence`, `Filler::Sign`, a map's fence runs, kit signposts) and the people's models.
+
+### The spans (timing, by source)
+
+- `presentation::rebuild` times what it queues, by source, with `timed!` spans: terrain (ground, blocks, floors, ponds, ledge lips, mats,
+  markers), scenery (area scenes queued, kit fillers, kit doors, grass, slot machines, gym beams, the border fill), people (everyone drawn
+  except their models), models (the `models::spawn` calls). One line per rebuild on stderr, `[SPANS] <map> (crossing): total .. = terrain .. + scenery ..`,
+  and one row per rebuild in `stutter-spans.csv` next to the result (`terrain_ms, scenery_ms, scene_queue_ms, border_fill_ms, people_ms, models_ms,
+  scenes_queued, people_made`). These are QUEUE times: the commands are applied after, and the scene spawner makes the entities after that.
+- The scene spawner's own time is one system, so it cannot be timed per source. `stutter-frames.csv` now has, per frame, the entities each source made
+  (scene roots and everything under them: `e_scenes, e_trees, e_pieces, e_loose, e_people, e_other`) and the frame's `scene_ms` shared by them
+  (`scene_ms_terrain` = Let's Go area scenes, `scene_ms_scenery` = border trees + kit pieces, `scene_ms_models` = people and Pokemon models,
+  `scene_ms_other`). It is an estimate by proportion; each crossing in the result JSON has `window_scene_ms_by_source`.
+- What to read after the run: for each crossing, `window_scene_ms_by_source` (which source the spawner's time goes to), the `[SPANS]` line of the
+  crossing (what queueing costs), and `slowest_roots` / `e_*` in the frame log (how many entities came in which frame). First visits (Viridian
+  228 ms): compare the `[SPANS]` line of the first and the second visit; if `scenes_queued` is the difference, it is the area scenes; if not, loads.
+
+### The fix: spread the pieces
+
+A border's crossing no longer gives its kit pieces their scenes in the crossing frame. While `rebuild` makes a crossing (`DEFER`), `spawn_scene` spawns
+each piece without its `SceneRoot`, with a `Deferred(handle)` instead; `release_pieces` (Update, after `rebuild`) adds the roots `PIECES_PER_FRAME` (24)
+a frame, nearest the player first, and all at once when the last rebuild was not a border (a door, a setting, a new game: `BorderTrees::all_at_once`).
+Pieces kept across the border keep their scenes and are moved, as before. Doors' pieces, rooms' furniture and the people are untouched.
+
+Together with the kept area scenes (SW-3) and the kept border trees: the crossing frame makes no area scene, no tree and no kit piece; they arrive over
+the next frames, nearest the player first. Expected: the scene spawner's 21-30 ms at a border falls to the people's models and whatever the
+span log names; the 4 ms rule is NOT claimed met until the hidden run says so.
+
+### Not done, next (by the span log)
+
+- People's models are still made in the crossing frame: neighbours' people (`people_in_view`) are decoration that could be made over frames the
+  same way, and the new map's own people could reuse the neighbour's entities (key map + local id, retag `NpcPart::id`).
+- Pre-building a ring map's kit pieces before the border (hidden, like `keep_instances`) needs the pieces under a hidden root, which changes how
+  `rebuild` moves them; left until the span log shows the spread above is not enough.
+- Doors (72-345 ms): inside the fade (V-12), so not seen; the span log names what the place costs.
