@@ -213,11 +213,15 @@ pub(super) fn species_form_key(data: &firered_native_prototype::core::Data, spec
     let key = species_key(data, species);
     if form == firered_native_prototype::forms::ALOLAN { format!("{key}_alola") } else { key }
 }
+/// The model key of a Pokemon: its kind's, its regional form's, FireRed's own forms (an UNOWN's letter, DEOXYS's ATTACK Forme: `fr_forms`).
+pub(super) fn pokemon_key(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
+    firered_native_prototype::fr_forms::pokemon_key(data, m, species_form_key(data, m.species, m.form))
+}
 impl Catalog {
-    /// A model's entry: the key's own, else (a form whose model is not imported yet: `rattata_alola`) its kind's, so the form is
-    /// drawn as the kind until its own model is there.
+    /// A model's entry: the key's own, else (a form whose model is not imported yet: `rattata_alola`, `unown_b`, `castform_rainy`,
+    /// `deoxys_attack`) its kind's, so the form is drawn as the kind until its own model is there.
     fn entry(&self, key: &str) -> Option<&Model> {
-        self.0.get(key).or_else(|| key.strip_suffix("_alola").and_then(|kind| self.0.get(kind)))
+        self.0.get(key).or_else(|| key.strip_suffix("_alola").or_else(|| firered_native_prototype::fr_forms::base_key(key)).and_then(|kind| self.0.get(kind)))
     }
     /// Every imported Pokémon, in Pokédex order (the look report's list).
     pub(super) fn pokemon_keys(&self) -> Vec<String> {

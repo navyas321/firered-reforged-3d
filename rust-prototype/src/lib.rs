@@ -30,6 +30,7 @@ pub mod strength;
 pub mod surf;
 pub mod waterfall;
 pub mod forms;
+pub mod fr_forms;
 pub mod free;
 pub mod gait;
 pub mod fame_checker;
