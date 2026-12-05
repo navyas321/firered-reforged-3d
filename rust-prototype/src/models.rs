@@ -1707,8 +1707,14 @@ pub(super) fn update(
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
+                        // Last frame's lean of a wave is taken off before the turn is blended, so it does not pile up.
+                        let leaned = Quat::from_rotation_z(-field.actors.wave_pose(id, now - time.delta_secs()).roll);
                         transform.rotation = if root.previous.is_none() { goal }
-                            else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
+                            else { (transform.rotation * leaned).slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
+                        // A person who wants a rematch waves (the VS SEEKER's, vs_seeker.rs pose): lifted and leaning as his kind of wave goes.
+                        let wave = field.actors.wave_pose(id, now);
+                        transform.translation.y += wave.lift;
+                        transform.rotation *= Quat::from_rotation_z(wave.roll);
                     } else {
                         *visibility = Visibility::Hidden;
                         root.previous = None;
