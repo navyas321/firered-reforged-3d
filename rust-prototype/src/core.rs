@@ -585,6 +585,14 @@ pub struct Pokemon {
     /// non-zero byte means it has had POKeRUS (pokerus.rs). Absent in a save made before 0.18.0: 0, as FireRed's own Pokemon have it.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub pokerus: u8,
+    /// FOLLOWING POKEMON (follower.rs, FP-2): this is the Pokemon the player chose to walk with him. The save keeps it by the Pokemon
+    /// itself, never by its place in the team, so reordering the team changes nothing. At most one has it; a Pokemon that goes to a box
+    /// no longer has it. Absent in a save made before it: nobody follows.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub follows: bool,
+}
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 fn is_kanto(form: &u8) -> bool {
     *form == 0
@@ -783,6 +791,7 @@ impl Pokemon {
             met_place: region_section(),
             size: crate::size::AVERAGE,
             pokerus: 0,
+            follows: false,
         };
         // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order (the rules' list: level_up_moves).
         for &[learn_level, move_id] in data.level_up_moves_of(species, form) {
@@ -974,6 +983,7 @@ impl BoxPokemon {
             met_place: self.met_place,
             size: self.size,
             pokerus: self.pokerus,
+            follows: false,
         };
         mon.recalculate(data)?;
         if let Some((hp, status)) = self.kept {
@@ -1705,6 +1715,11 @@ impl Rules {
     /// never shown and POKeRUS never appears (FireRed's own infection is an empty stub, pokemon.c 5606-5688). Custom has them with
     /// Modern, as NO HMs does. It has no row of its own: it follows the preset.
     pub fn modern_extras(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
+    /// FOLLOWING POKEMON (design FP, POKEMON-follower-summary-and-moves.md section 4): under Modern (and Custom, as NO HMs) the Pokemon the
+    /// player chose walks behind him; under FireRed original nobody follows, as in FireRed. It has no row of its own: it follows the preset.
+    pub fn following_pokemon(self) -> bool {
         self.preset() != Preset::FireRed
     }
     /// AUTOSAVE's value (on until a save says otherwise).

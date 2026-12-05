@@ -54,6 +54,7 @@ pub mod move_looks;
 pub mod move_sounds;
 pub mod move_tasks;
 pub mod roam;
+pub mod follower;
 pub mod shops;
 pub mod size_record;
 pub mod slot_art;
@@ -566,6 +567,11 @@ impl Map {
             return !self.indoor;
         }
         matches!(self.map_type.as_str(), "MAP_TYPE_ROUTE" | "MAP_TYPE_TOWN" | "MAP_TYPE_UNDERWATER" | "MAP_TYPE_CITY" | "MAP_TYPE_OCEAN_ROUTE")
+    }
+    /// Inside a building: a room a doorway leads into (an indoor map, a secret base). A cave and the open air are not (FP-6: only a
+    /// doorway keeps a tall Pokemon out).
+    pub fn inside_building(&self) -> bool {
+        !self.outdoors() && self.map_type != "MAP_TYPE_UNDERGROUND"
     }
     /// Water the cell holds that a rod may be cast on (FireRed: the metatile's terrain is water, MetatileAtCoordsIsWaterTile,
     /// and it is not the waterfall). An import with no terrains reads the surfable behaviours. SURF reads the same.

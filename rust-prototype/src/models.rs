@@ -34,6 +34,8 @@ pub(super) enum Role {
     /// The Pokemon the player rides (R6): follows the player's model (ride_mount), drawn at the native size its rider motions
     /// were made for.
     Mount,
+    /// The Pokemon the player chose to walk behind him (follower.rs, follow_field.rs): put where the trail of his way has it.
+    Follower,
 }
 /// Size factor for a battle model (D-31): one that was not ready when the stage appeared grows in over
 /// 0.3 s instead of popping in; one that was ready at once is full size. (The W2 battle director will
@@ -233,6 +235,10 @@ impl Catalog {
         let mut keys: Vec<(u16, String)> = self.0.iter().filter(|(_, m)| m.dex > 0).map(|(k, m)| (m.dex, k.clone())).collect();
         keys.sort();
         keys.into_iter().map(|(_, k)| k).collect()
+    }
+    /// The model's Idle, Walk and Run stride speeds (0 = none), for the follower's mount rule.
+    pub(super) fn stride(&self, key: &str) -> [f32; 3] {
+        self.entry(key).map_or([0.; 3], |m| m.stride)
     }
     /// Drawn height in metres (1 when unknown).
     pub(super) fn height(&self, key: &str) -> f32 {
@@ -1561,7 +1567,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
     if matches!(role, Role::Trainer(_)) {
         2
     } else {
-        u8::from(matches!(role, Role::Wild(_) | Role::SheetField) && catalog.0.get(key).is_some_and(|m| m.field_idle))
+        u8::from(matches!(role, Role::Wild(_) | Role::SheetField | Role::Follower) && catalog.0.get(key).is_some_and(|m| m.field_idle))
     }
 }
 
@@ -1671,7 +1677,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>),
+    (roamers, mut director, team, close, replay, lift, follow): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -1815,6 +1821,29 @@ pub(super) fn update(
                 // SZ-3: larger or smaller by its height scalar (average: exactly X57's size).
                 transform.scale = Vec3::splat(r.scale().max(0.001) * firered_native_prototype::size::factor(roamers.size_of(id)));
                 p.pokemon_models && !battle.active
+            }
+            Role::Follower => {
+                // Where the trail of the player's way has it, turned the way it walks; a kind that hops (no walking clip) lifts at the
+                // middle of each tile, as the wandering ones do. Not drawn while put away (the table in follower.rs), in a battle or
+                // when the Pokemon models are off.
+                let drawn = follow.drawn.filter(|_| follow.key.as_deref() == Some(root.key.as_str()));
+                let Some(d) = drawn else {
+                    *visibility = Visibility::Hidden;
+                    root.previous = None;
+                    root.motion = 0;
+                    root.mover = Default::default();
+                    continue;
+                };
+                let hop = match catalog.movement(&root.key) {
+                    Some(firered_native_prototype::roam::Movement::Walk(_)) => 0.,
+                    _ if d.moving => (d.gone.fract() * std::f32::consts::PI).sin() * firered_native_prototype::follower::HOP,
+                    _ => 0.,
+                };
+                transform.translation = Vec3::new(d.at[0], 0.025 + hop + d.lift + scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]), d.at[1]);
+                let goal = Quat::from_rotation_y(d.face[0].atan2(d.face[1]));
+                transform.rotation = if root.previous.is_none() { goal } else { transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp()) };
+                transform.scale = Vec3::splat(catalog.0.get(&root.key).map_or(1., |m| m.scale));
+                true
             }
             Role::Battle(i) => {
                 // The Pokemon the director shows on this side (a switch changes it where the ball opens, not before), by
@@ -1965,6 +1994,11 @@ pub(super) fn update(
                     _ => (false, None),
                 },
                 _ => (false, None),
+            },
+            // Its walking clip plays while the trail moves, at the player's own pace; a kind with no walking clip hops on its idle.
+            Role::Follower => match catalog.movement(&root.key) {
+                Some(firered_native_prototype::roam::Movement::Walk(_)) | None => (follow.drawn.is_some_and(|d| d.moving), follow.pace),
+                Some(_) => (false, None),
             },
             Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
         };
@@ -2180,6 +2214,31 @@ pub(super) fn ride_mount(
     if let (false, Some(r), Some((at, _, _, _, lift))) = (found, wanted, player) {
         let e = spawn(&mut c, &catalog, &r.key, Role::Mount, at.translation - Vec3::Y * lift);
         c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
+    }
+}
+/// The follower's model (follower.rs): spawned for the Pokemon the player chose when its model is installed, and gone when another
+/// one is chosen or none. Where it stands and whether it is drawn is `update`'s (the `Role::Follower` arm).
+pub(super) fn follower_model(
+    mut c: Commands,
+    follow: Res<super::follow_field::Follow>,
+    catalog: Res<Catalog>,
+    roots: Query<(Entity, &Character)>,
+) {
+    let mut found = false;
+    for (entity, root) in &roots {
+        if !matches!(root.role, Role::Follower) {
+            continue;
+        }
+        if follow.key.as_deref() == Some(root.key.as_str()) && !found {
+            found = true;
+        } else {
+            c.entity(entity).despawn();
+        }
+    }
+    if let (false, Some(key)) = (found, follow.key.as_ref()) {
+        if catalog.has(key) {
+            spawn(&mut c, &catalog, key, Role::Follower, Vec3::ZERO);
+        }
     }
 }
 impl Character {
