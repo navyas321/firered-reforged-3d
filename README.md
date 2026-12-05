@@ -118,8 +118,6 @@ Setup only reads these files.
 
 Without any of them you can still play: the towns and routes show with simpler 3D characters and textures, without battle sprites, music or sounds.
 
-Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It is planned as the source of Pokémon beyond the first 151.
-
 ## Controls
 
 | Action | Keyboard and mouse | Controller |
