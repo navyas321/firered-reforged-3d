@@ -124,7 +124,6 @@ NOOP_ON_PURPOSE = {
     'QuestLog_StartRecordingInputsAfterDeferredEvent': 'no quest log',
     'SetUsedPkmnCenterQuestLogEvent': 'no quest log',
     'GetQuestLogState': 'no quest log: 0, as FireRed answers while nothing plays back',
-    'SetFlavorTextFlagFromSpecialVars': "the Fame Checker's flags: there is no Fame Checker",
     'SetHelpContextForMap': 'no help system',
     'Script_SetHelpContext': 'no help system',
     'BackupHelpContext': 'no help system',
