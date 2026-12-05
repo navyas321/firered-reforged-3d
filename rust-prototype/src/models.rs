@@ -441,7 +441,7 @@ pub(super) fn cache(
     if cache.map != s.game.map {
         cache.map = s.game.map.clone();
         cache.wild.clear();
-        if let Some(land) = field.encounter_data.encounters.get(&s.game.map).and_then(|m| m.land.as_ref()) {
+        if let Some(land) = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, &s.game.map)).and_then(|m| m.land.as_ref()) {
             for slot in &land.slots {
                 let key = firered_native_prototype::battle::kind_key_of(&slot.species);
                 if !cache.queue.contains(&key) {

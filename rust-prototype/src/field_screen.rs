@@ -3140,11 +3140,18 @@ pub(super) fn update(
                     ..
                 } = &mut *field;
                 // StandardWildEncounter: a water tile (the encounter type of the player's own tile) draws from the map's water table.
+                // The map's tables are found by its FireRed name (fishing::table_key), as every wild lookup does; the Tanoby chambers
+                // give no header until FLAG_SYS_UNLOCKED_TANOBY_RUINS (wild_encounter.c UnlockedTanobyOrAreNotInTanoby).
+                let key = firered_native_prototype::fishing::table_key(&simulation.world, &cur_cell.0);
+                let step = firered_native_prototype::encounter::LandStep {
+                    disabled: step.disabled || encounter_data.locked(&key, |flag| session.state.events.flag_get(flag)),
+                    ..step
+                };
                 let draw = || u32::from(session.state.rng.next16());
                 let selected = if terrain == WATER_TERRAIN {
-                    encounter_data.water_step(&cur_cell.0, encounters, step, draw)
+                    encounter_data.water_step(&key, encounters, step, draw)
                 } else {
-                    encounter_data.land_step(&cur_cell.0, encounters, step, draw)
+                    encounter_data.land_step(&key, encounters, step, draw)
                 };
                 let Some((species_name, level)) = selected else {
                     return Ok(());

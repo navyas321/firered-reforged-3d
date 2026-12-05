@@ -44,7 +44,7 @@ pub struct MapEncounters {
     /// The ALTERING CAVE's nine headers, one picked by the variable (wild_encounter.c 184-190); the map's own tables above
     /// are the first. Read by nobody yet (BL-3254).
     pub variants: Option<Variants>,
-    /// The flag that gives the map a header at all (the TANOBY chambers, UnlockedTanobyOrAreNotInTanoby). Read by nobody yet.
+    /// The flag that gives the map a header at all (the TANOBY chambers, UnlockedTanobyOrAreNotInTanoby): read by `Data::locked`.
     pub gated_by: Option<String>,
 }
 
@@ -183,6 +183,9 @@ pub struct LandStep {
     pub repel_lead_level: Option<u8>,
     pub modifiers: RateModifiers,
 }
+
+/// FLAG_SYS_UNLOCKED_TANOBY_RUINS (include/constants/flags.h: SYS_FLAGS 0x800 + 0x49).
+pub const FLAG_SYS_UNLOCKED_TANOBY_RUINS: u16 = 0x849;
 
 /// Which of a map's tables a step draws from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -351,6 +354,12 @@ impl Data {
     /// Roamers, Unown generation and map-header overrides remain unsupported.
     pub fn land_step<F: FnMut() -> u32>(&self, map: &str, state: &mut EncounterState, step: LandStep, random: F) -> Option<(String, u8)> {
         self.table_step(map, Table::Land, state, step, random)
+    }
+
+    /// Whether the map's header is withheld (the Tanoby chambers: no header until FLAG_SYS_UNLOCKED_TANOBY_RUINS, wild_encounter.c
+    /// UnlockedTanobyOrAreNotInTanoby), by the table key, given how the player's flags read.
+    pub fn locked(&self, key: &str, flag_get: impl Fn(u16) -> bool) -> bool {
+        self.encounters.get(key).and_then(|m| m.gated_by.as_deref()).is_some_and(|f| f == "FLAG_SYS_UNLOCKED_TANOBY_RUINS" && !flag_get(FLAG_SYS_UNLOCKED_TANOBY_RUINS))
     }
 
     /// The water branch of the same (StandardWildEncounter: the tile's encounter type is water; the player is surfing): the water table's
@@ -705,6 +714,46 @@ mod tests {
             assert!(["Pidgey", "Rattata"].contains(&slot.species.as_str()));
             assert!(slot.min_level >= 2 && slot.max_level <= 5);
         }
+    }
+
+    /// 0.23.0: the wild tables of the Sevii Islands (One to Seven Island's 58 maps with tables) are found by the maps' FireRed names
+    /// (fishing::table_key, the one rule every wild lookup uses), the ALTERING CAVE keeps FireRed's first header (ZUBAT, the variable at
+    /// 0), the Tanoby chambers stay locked until their flag, and every kind in them is in the game's own Pokemon data (the first kinds
+    /// past number 151 in the wild: 28 of them, none has a Let's Go model or battle picture yet; nothing here invents one).
+    #[test]
+    fn the_sevii_tables_are_found_by_name_and_their_kinds_are_in_the_game() {
+        let (data, core) = (Data::source(), crate::core::Data::source());
+        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let sevii = |k: &str| ["one_island", "two_island", "three_island", "four_island", "five_island", "six_island", "seven_island", "mt_ember"].iter().any(|p| k.starts_with(p));
+        let keys: Vec<&String> = data.encounters.keys().filter(|k| sevii(k.as_str())).collect();
+        assert_eq!(keys.len(), 58);
+        let mut past_151 = std::collections::BTreeSet::new();
+        for key in keys {
+            assert!(world.maps.iter().any(|m| &crate::fishing::table_key(&world, &m.id) == key), "{key} has no map in the world");
+            let e = &data.encounters[key];
+            let mut slots: Vec<&WildSlot> = Vec::new();
+            for table in std::iter::once(e).chain(e.variants.iter().flat_map(|v| v.tables.iter())) {
+                for group in [table.land.as_ref(), table.water.as_ref(), table.rock_smash.as_ref()].into_iter().flatten() {
+                    slots.extend(&group.slots);
+                }
+                if let Some(f) = &table.fishing {
+                    slots.extend(&f.slots);
+                }
+            }
+            for slot in slots {
+                let id = core.ids.get(&format!("SPECIES_{}", slot.species.to_uppercase())).unwrap_or_else(|| panic!("{key}: {} is not in the game's data", slot.species));
+                assert!(core.species.contains_key(id), "{key}: {} has no data", slot.species);
+                if *id > 151 {
+                    past_151.insert(slot.species.clone());
+                }
+            }
+        }
+        assert_eq!(past_151.len(), 28, "{past_151:?}");
+        let altering = &data.encounters["six_island_altering_cave"];
+        assert!(altering.land.as_ref().unwrap().slots.iter().all(|s| s.species == "Zubat"));
+        assert_eq!(altering.variants.as_ref().unwrap().tables.len(), 9);
+        let chamber = "seven_island_tanoby_ruins_dilford_chamber";
+        assert!(data.locked(chamber, |_| false) && !data.locked(chamber, |f| f == FLAG_SYS_UNLOCKED_TANOBY_RUINS) && !data.locked("route1", |_| false));
     }
 
     #[test]

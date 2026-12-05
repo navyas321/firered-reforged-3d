@@ -73,13 +73,14 @@ pub fn can_fish_now(world: &World, game: &Game) -> bool {
 }
 
 /// The key of a map in the wild tables (encounters.json): the map's FireRed name in snake case (ViridianCity ->
-/// viridian_city), which is not always the world's own id ("viridian").
+/// viridian_city; FourIsland_IcefallCave_1F -> four_island_icefall_cave_1f, as the constant MAP_FOUR_ISLAND_ICEFALL_CAVE_1F reads: a
+/// capital after a digit is not a new word), which is not always the world's own id ("viridian"). The one rule every wild lookup uses.
 pub fn table_key(world: &World, map: &str) -> String {
     let source = &world.map(map).source;
     let mut out = String::new();
     let mut last: Option<char> = None;
     for c in source.chars() {
-        if c.is_uppercase() && last.is_some_and(|l| l.is_lowercase() || l.is_ascii_digit()) {
+        if c.is_uppercase() && last.is_some_and(|l| l.is_lowercase()) {
             out.push('_');
         }
         out.extend(c.to_lowercase());
