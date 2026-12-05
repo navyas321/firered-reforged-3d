@@ -38,11 +38,11 @@ pub fn fill(line: &str, button: &dyn Fn(&str) -> Option<String>) -> Result<Strin
 
 /// What a place that is reachable in the built world but not built yet says (owner's decision 2026-12-04, review row 9): a
 /// script that meets one of these original commands or specials ends with this one plain line, as the slot machines said
-/// "out of order" until they came. FireRed has no closed line of its own for any of them (its link rooms, its Day Care and
-/// its ferry just work), so the one shared line serves. tools/test_script_coverage.py checks that every name of its
+/// "out of order" until they came. FireRed has no closed line of its own for any of them (its link rooms and its ferry just
+/// work), so the one shared line serves. tools/test_script_coverage.py checks that every name of its
 /// NOT_YET list (but the pieces other open work builds now) is on this list.
 pub const CLOSED_FOR_NOW_LINE: &str = "Sorry, this is closed for now.";
-pub const CLOSED_FOR_NOW: [&str; 38] = [
+pub const CLOSED_FOR_NOW: [&str; 27] = [
     "messageautoscroll",
     "CloseLink",
     "DoCableClubWarp",
@@ -65,17 +65,6 @@ pub const CLOSED_FOR_NOW: [&str; 38] = [
     "trywondercardscript",
     "ShowEasyChatScreen",
     "ShowEasyChatMessage",
-    "GetNumLevelsGainedForRoute5DaycareMon",
-    "GetCostToWithdrawRoute5DaycareMon",
-    "IsEnoughForCostInVar0x8005",
-    "SubtractMoneyFromVar0x8005",
-    "TakePokemonFromRoute5Daycare",
-    "IsThereMonInRoute5Daycare",
-    "CountPartyNonEggMons",
-    "ChooseSendDaycareMon",
-    "CountPartyAliveNonEggMons_IgnoreVar0x8004Slot",
-    "GetSelectedMonNicknameAndSpecies",
-    "PutMonInRoute5Daycare",
     "IsPlayerLeftOfVermilionSailor",
     "GetSeagallopNumber",
     "DoSeagallopFerryScene",

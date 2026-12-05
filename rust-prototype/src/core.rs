@@ -1494,6 +1494,18 @@ pub struct State {
     /// before the FAME CHECKER was built: `fame_checker::catch_up_save` gives it what the save's story flags say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fame_checker: Option<crate::fame_checker::FameChecker>,
+    /// gSaveBlock1Ptr->route5DayCareMon (daycare.c; day_care.rs): the Pokemon left at the Route 5 Day Care, with the steps
+    /// the player has walked since. Absent in a save made before it: nothing is left there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route5_day_care: Option<DayCareMon>,
+}
+/// struct DaycareMon (global.h) of the Route 5 Day Care, without the mail slot (no Pokemon holds mail in this game): the
+/// Pokemon as it went in (a box Pokemon: its level and stats are worked out when it comes out) and `steps`, one for every
+/// step the player has walked since, each of them one point of experience when it is taken back.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DayCareMon {
+    pub mon: BoxPokemon,
+    pub steps: u32,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -2137,6 +2149,7 @@ impl State {
             registered_item: 0,
             coins: 0,
             berry_powder: 0,
+            route5_day_care: None,
             safari_balls: 0,
             safari_steps: 0,
             vs_seeker: Default::default(),
