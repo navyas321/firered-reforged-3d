@@ -964,17 +964,32 @@ pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native
 
 /// 0.17.1: a map FireRed marks indoor that the import drew outdoor scenery on stops being treated as a room (every gate that hides outdoor
 /// scenery on an indoor map reads this one flag): the manifest's own entry decides (`Scenery::draws_outdoors`), never a map's name.
-pub(super) fn draw_outdoors_where_scenery(world: &mut firered_native_prototype::World, scenery: &Scenery) {
-    for m in world.maps.iter_mut().filter(|m| m.indoor && scenery.draws_outdoors(&m.id)) {
-        m.indoor = false;
+///
+/// Run every frame before the field (a New Game, a Continue or a reset puts back a world made earlier): the flag is FireRed's (the map type
+/// INDOOR) unless the game draws Let's Go's scenery and the manifest drew this map outdoors. Writes only on a difference.
+pub(super) fn follow_scenery_flag(mut s: ResMut<super::Simulation>, scenery: Res<Scenery>, preferences: Res<super::Preferences>) {
+    let wanted = indoor_flags_to_set(&s.world, &scenery, preferences.letsgo_scenery);
+    if wanted.is_empty() {
+        return;
     }
+    for (i, indoor) in wanted {
+        s.world.maps[i].indoor = indoor;
+    }
+    s.dirty = true;
+}
+/// The maps (by index) whose indoor flag differs from what it should be, with the flag it should have.
+pub(super) fn indoor_flags_to_set(world: &firered_native_prototype::World, scenery: &Scenery, scenery_on: bool) -> Vec<(usize, bool)> {
+    world.maps.iter().enumerate()
+        .filter(|(_, m)| m.map_type == "MAP_TYPE_INDOOR")
+        .map(|(i, m)| (i, !(scenery_on && scenery.draws_outdoors(&m.id))))
+        .filter(|(i, indoor)| world.maps[*i].indoor != *indoor)
+        .collect()
 }
 /// Fills the base heights once the world is there (S2a).
-pub(super) fn fill_bases(mut s: ResMut<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
+pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
     if scenery.bases_done {
         return;
     }
-    draw_outdoors_where_scenery(&mut s.world, &scenery);
     scenery.bases = spread_bases(&s.world, &scenery.heights);
     // FA-8: the pieces one stands on in the built rooms.
     let mut built = 0;
@@ -2511,10 +2526,18 @@ mod tests {
         sc.scenes.insert("ssanne_exterior".into(), vec!["letsgo/pier.glb".into()]);
         sc.scenes.insert("mt_moon_1f".into(), vec!["letsgo/mm.glb".into()]);
         sc.caves.insert("mt_moon_1f".into());
-        super::draw_outdoors_where_scenery(&mut world, &sc);
-        for (id, was) in before {
-            assert_eq!(world.map(&id).indoor, was && id != "ssanne_exterior", "{id}");
+        for (i, indoor) in super::indoor_flags_to_set(&world, &sc, true) {
+            world.maps[i].indoor = indoor;
         }
+        for (id, was) in &before {
+            assert_eq!(world.map(id).indoor, *was && id != "ssanne_exterior", "{id}");
+        }
+        // The LET'S GO SCENERY setting off: the dock is a room again; a world put back from an earlier clone is flipped again.
+        for (i, indoor) in super::indoor_flags_to_set(&world, &sc, false) {
+            world.maps[i].indoor = indoor;
+        }
+        assert!(world.map("ssanne_exterior").indoor);
+        assert!(super::indoor_flags_to_set(&world, &sc, false).is_empty(), "nothing left to set");
     }
     /// 0.17.1: through the loader the game uses, a map with a scene of its own is drawn outdoors; a cave, an empty entry and a map with no entry are not.
     #[test]

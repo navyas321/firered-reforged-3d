@@ -1391,6 +1391,10 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     if cave {
         let standable = |x: i32, z: i32| m.in_bounds(Cell(x, z)) && !matches!(m.tiles[z as usize].as_bytes()[x as usize], b'X' | b'W' | b'L');
         super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &standable);
+    } else {
+        // 0.17.1: a cell with no Let's Go ground under it gets FireRed's own ground, never over water (the sea round a dock stays open sea).
+        let dry = |x: i32, z: i32| !m.in_bounds(Cell(x, z)) || m.tiles[z as usize].as_bytes()[x as usize] != b'W';
+        super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &dry);
     }
     spawn_ground(c, a, meshes, m, g, Some(&fill), cave, 0.012, tint, beyond);
 }
@@ -1733,11 +1737,13 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
 /// dressed with the kit alone); `inset`: how far short of a run's ends the lip stops (where a ridge slopes down);
 /// `min_drop`: the lip is drawn only where the ground really falls at least this far across the ledge (a ledge
 /// FireRed has and the drawn ground has no face under stays without a lip).
-fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, front: f32, inset: f32, min_drop: f32) {
+fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, tint: &dyn Fn(f32, f32) -> [f32; 3], front: f32, inset: f32, min_drop: f32) {
     const R: f32 = 0.09;
     const RING: usize = 7;
     const STEP: f32 = 0.125;
     let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+    // The lip wears the ground's own tint (the grass beside it), vertex by vertex.
+    let mut colour = Vec::<[f32; 4]>::new();
     for run in super::world_fill::ledge_runs(m) {
         // In the run's own frame: u along it, v toward the drop. The lip sits on the high side, its outer face over
         // the drop; a mirrored frame (a north or an east drop) turns its triangles round.
@@ -1769,6 +1775,8 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 pos.push([q.x, y + sy * R * 0.8, q.z]);
                 nrm.push((Vec3::Y * sy + d * sv).normalize().to_array());
                 uv.push([q.x, q.z]);
+                let t = tint(q.x, q.z);
+                colour.push([t[0], t[1], t[2], 1.]);
             }
         }
         for k in 0..n as u32 {
@@ -1793,6 +1801,7 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colour)
         .with_inserted_indices(Indices::U32(idx));
     c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_lip.clone()), Transform::from_translation(origin())));
 }
@@ -3352,7 +3361,7 @@ pub(super) fn rebuild(
             if kit_on && !lg {
                 use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
                 timed!(sp.scenery, spawn_fillers(&mut c, &a, map, None, true, &bodies, &[]));
-                timed!(sp.terrain, spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.));
+                timed!(sp.terrain, spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, &|_, _| [1., 1., 1.], KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.));
             }
             // The kit's door table, on every map dressed with kit pieces (BL-3104).
             if kit_on && (!lg || overlay) {
@@ -3376,7 +3385,10 @@ pub(super) fn rebuild(
                 if let (false, Some(g)) = (overlay, ground) {
                     timed!(sp.terrain, spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond));
                 }
-                timed!(sp.scenery, spawn_fillers(&mut c, &a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
+                // A map with neither a height map nor FireRed's own ground (a dock the import drew whole) has nothing the fill stands on.
+                if ground.is_some() || overlay {
+                    timed!(sp.scenery, spawn_fillers(&mut c, &a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
+                }
                 if let (false, Some(cells)) = (overlay, ground.and_then(|g| g.grass_missing.as_ref())) {
                     // SF-8: a map drawn by its own model gets the kit's grass on the tall-grass cells it has none on.
                     timed!(sp.scenery, for &(x, z) in cells {
@@ -3386,7 +3398,7 @@ pub(super) fn rebuild(
                 }
                 // (a map made before the new importer keeps its old rule: lips only on its own ground)
                 if let Some(g) = ground.filter(|g| own || g.walked_ground) {
-                    timed!(sp.terrain, spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0., LIP_MIN_DROP));
+                    timed!(sp.terrain, spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), &tint, 0.5, 0., LIP_MIN_DROP));
                 }
             }
             // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).

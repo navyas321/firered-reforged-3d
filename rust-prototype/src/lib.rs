@@ -211,9 +211,10 @@ pub enum Marker {
 }
 
 /// The marker of every way through on an indoor map, one per warp; none outdoors (doors there are drawn
-/// on the buildings). A plain tile beside an exit mat (the second half of a wide mat) takes its side.
+/// on the buildings). A plain tile beside an exit mat (the second half of a wide mat) takes its side. A map FireRed marks indoor keeps its
+/// markers when the game draws it outdoors (the S.S. ANNE's dock: no building has a door there).
 pub fn markers(map: &Map) -> Vec<(Cell, Marker)> {
-    if !map.indoor {
+    if !map.indoor && map.map_type != "MAP_TYPE_INDOOR" {
         return Vec::new();
     }
     let behavior = |c: Cell| if map.in_bounds(c) { map.behaviors[c.1 as usize * map.width() + c.0 as usize] } else { 0 };

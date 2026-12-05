@@ -61,7 +61,7 @@ MAPS = {
     'vermilion': dict(north=True),
     'route6': dict(north=True),
     'route11': dict(north=True),
-    'ssanne_exterior': dict(harbour=True),   # 0.18.0: FireRed's S.S. ANNE dock is the harbour of Vermilion's south edge: its pier, sea and ship (HARBOURS)
+    'ssanne_exterior': dict(),   # 0.18.0: FireRed's S.S. ANNE dock is the harbour of Vermilion's south edge: its pier, sea and ship (HARBOURS)
     'route12': dict(north=True),      # 0.18.0: Route 12 (area08's three models, one root) takes the same rules, so its house, trees and ground are Let's Go's
     'viridian': dict(),
     'pewter': dict(),
@@ -108,7 +108,7 @@ def area_ground_sums(area, models):
                 if r['area'] != area or r['cave']:
                     continue
                 rec = models.get(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
-                a, t = world_fit.ground_sums(rec['m'], (r['root'][0], r['root'][1], SCALE), rec['texdir'], gf2glb.decode_vertices, gf2glb.choose, gf2glb.tex_name, terrain.is_ground)
+                a, t = world_fit.ground_sums(rec['m'], (r['root'][0], r['root'][1], SCALE), rec['texdir'], gf2glb.decode_vertices, gf2glb.choose, gf2glb.tex_name, scenery_kinds.is_grass)
                 acc = [x + y for x, y in zip(acc, a)]
                 total += t
         _AREA_GROUND[area] = (acc, total)
@@ -1758,8 +1758,9 @@ def make_ship(mid, rows, models, out, work):
 
 # 0.18.0: FireRed's SSAnne_Exterior is the same harbour as Vermilion's south edge seen from the pier: its three warps from Vermilion's
 # (22..24, 34) stand at its (31..33, 5), so one map's cells are the other's moved by (+9, -29). The scenes made for Vermilion (the pier, the
-# sea, the ship) are made again at the root moved by that offset: no ground or walls (an indoor map keeps FireRed's own floor, which the sea
-# and the pier's asphalt cover), and the ship's leaving picture stays the one Vermilion's scene names (ss_anne_screen.LETS_GO_SHIP).
+# sea, the ship) are made again at the root moved by that offset, and the ship's leaving picture stays the one Vermilion's scene names
+# (ss_anne_screen.LETS_GO_SHIP). The pier's ground is the height map (with its holes): where a cell has no Let's Go ground under it the game
+# draws FireRed's own ground, except over water; the sea edges are the dock's three open sides (its north side is Vermilion's streets).
 HARBOURS = {'ssanne_exterior': dict(like='vermilion', shift=(9.0, -29.0))}
 
 
@@ -1771,7 +1772,17 @@ def make_exterior(mid, models, out):
     extra, ship = make_ship(mid, [row], models, out, models.work)
     leaving = ship.pop('leaving')
     os.remove(os.path.join(out, os.path.basename(leaving['path'])))
-    return dict(scenes=extra + [ship], overlay=False, models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
+    maps = world()
+    fm = maps[mid]
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    root = (row['root'][0], row['root'][1], SCALE)
+    pier = models.get(SHIPS[mid]['pier'][0], SHIPS[mid]['pier'][1], root)
+    res, grid, holes = terrain.heightmap(pier['m'], root, w, h, holes=True)
+    heights = dict(res=res, width=w, height=h, grid=grid, trees=[], ponds=[], ramps=[], cover=[[1.0] * w for _ in range(h)],
+                   holes=[''.join('1' if v else '0' for v in r) for r in holes])
+    json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
+    return dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right'],
+                fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
 
 
 def write_walls(out, mids=None, log=print):
