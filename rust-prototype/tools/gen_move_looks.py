@@ -638,7 +638,7 @@ def own_motion_moves(screen_tasks):
     return out
 
 
-def build(modern, showdown_rows, screen_tasks=None):
+def build(modern, showdown_rows, screen_tasks=None, o1_files=None):
     moves = all_moves(modern, showdown_rows)
     if len(moves) != len({mid for mid, _ in moves}):
         sys.exit('a move is in the tables twice')
@@ -647,6 +647,11 @@ def build(modern, showdown_rows, screen_tasks=None):
         for mid in own_motion_moves(screen_tasks):
             if mid in rows and rows[mid]['body'] in ('lunge', 'step'):
                 rows[mid]['body'] = 'own'
+    if o1_files is not None:
+        # 0.26.0 O2: the 354 FireRed moves play their own script's parts, the type's language and the step of their strength.
+        import gen_move_o1
+        facts, parts_table, steps, languages = o1_files
+        gen_move_o1.apply(rows, modern, facts, parts_table, steps, languages)
     for mid, r in rows.items():
         if r['recipe'] not in RECIPES:
             sys.exit(f'{mid}: {r["recipe"]} is not a recipe')
@@ -692,7 +697,10 @@ def main(argv):
     showdown_rows = im.rows((src / 'data/moves.ts').read_text(encoding='utf-8'))
     tasks_path = modern_path.parent / 'move-screen-tasks.json'
     screen_tasks = json.loads(tasks_path.read_text(encoding='utf-8')) if tasks_path.exists() else None
-    doc = build(modern, showdown_rows, screen_tasks)
+    import gen_move_o1
+    root = Path(__file__).resolve().parents[1]
+    doc = build(modern, showdown_rows, screen_tasks, gen_move_o1.load_files(root))
+    (root / 'move-o1.json').write_text(json.dumps(gen_move_o1.table_doc(gen_move_o1.LAST_TABLE), indent=1) + '\n', encoding='utf-8', newline='\n')
     out.write_text(json.dumps(doc, indent=1, sort_keys=False) + '\n', encoding='utf-8', newline='\n')
     counts = {}
     for r in doc['moves'].values():
