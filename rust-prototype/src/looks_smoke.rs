@@ -138,6 +138,8 @@ pub(super) struct LooksSmoke {
     shiny: bool,
     shiny_notes: Vec<String>,
     shiny_stills: u32,
+    /// `--battle-looks-size` (SZ-8): the proof of 0.18.0 part B in a battle: a wild Pidgey made XL (scalar 250) comes out drawn larger; a still of it.
+    size_proof: bool,
     stars_max: usize,
     sparkle_frames: u32,
     done: bool,
@@ -186,6 +188,7 @@ impl LooksSmoke {
             when: after("--battle-looks-when").unwrap_or_default(),
             double: args.iter().any(|a| a == "--battle-looks-double"),
             shiny: args.iter().any(|a| a == "--battle-looks-shiny"),
+            size_proof: args.iter().any(|a| a == "--battle-looks-size"),
             late: args.iter().any(|a| a == "--battle-looks-late"),
             times: after("--battle-looks-times").map(|l| l.split(',').filter_map(|s| s.trim().parse().ok()).collect()).unwrap_or_default(),
             since: 0.,
@@ -251,10 +254,10 @@ pub(super) fn drive(
         if sm.shiny && (sm.sparkle_frames == 0 || sm.stars_max == 0) {
             failures.push(format!("the shiny foe's sparkle drew nothing (frames {}, most stars {})", sm.sparkle_frames, sm.stars_max));
         }
-        if !sm.pictures && !sm.shiny && sm.real_look.is_none() {
+        if !sm.pictures && !sm.shiny && !sm.size_proof && sm.real_look.is_none() {
             failures.push("the real turn (the key, the engine, the director) showed no look".into());
         }
-        if !sm.pictures && !sm.shiny && sm.at < sm.moves.len() {
+        if !sm.pictures && !sm.shiny && !sm.size_proof && sm.at < sm.moves.len() {
             failures.push(format!("stopped after {} of {} moves", sm.at, sm.moves.len()));
         }
         let passed = failures.is_empty();
@@ -289,6 +292,7 @@ pub(super) fn drive(
             "real_turn_look": sm.real_look,
             "models_checked_on_their_spots": sm.models_checked,
             "pictures": sm.shots,
+            "size_proof": if sm.size_proof { serde_json::json!({"notes": sm.shiny_notes}) } else { serde_json::Value::Null },
             "shiny_proof": if sm.shiny { serde_json::json!({"notes": sm.shiny_notes, "sparkle_frames": sm.sparkle_frames, "most_stars_at_once": sm.stars_max}) } else { serde_json::Value::Null },
             "failures": failures,
             "frames": sm.frames,
@@ -439,10 +443,24 @@ pub(super) fn drive(
                         return;
                     }
                 }
+            } else if sm.size_proof {
+                // SZ-8: the wild Pokemon the spawner makes (create_land_mon), with the scalar 250 (XL) the roll can give.
+                let persistence::Session { data, state, .. } = &mut *session;
+                match firered_native_prototype::encounter::create_land_mon(data, state, "PIDGEY", 3) {
+                    Ok(mut m) => {
+                        m.size = 250;
+                        Some(m)
+                    }
+                    Err(e) => {
+                        sm.failures.push(format!("no wild foe: {e}"));
+                        finish(sm, &session, &mut exit);
+                        return;
+                    }
+                }
             } else {
                 None
             };
-            let foe = if sm.shiny { "PIDGEY".to_string() } else { foe };
+            let foe = if sm.shiny || sm.size_proof { "PIDGEY".to_string() } else { foe };
             if let Err(e) = field_screen::begin_wild_battle_as(&foe, 3, 0, firered_native_prototype::battle::Ghost::None, made, &mut field, &mut s, &mut session, &mut battle) {
                 sm.failures.push(format!("the battle did not start: {e}"));
                 finish(sm, &session, &mut exit);
@@ -458,6 +476,27 @@ pub(super) fn drive(
             sm.phase_frames = 0;
         }
         Phase::Opening => {
+            if sm.size_proof {
+                // The foe is out and the buttons are up: one still, then the facts, then the proof is over.
+                if director.player.choosing() && battle.active {
+                    if sm.shiny_stills == 0 {
+                        let name = "size-battle.png".to_string();
+                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        sm.shots.push(name);
+                        sm.shiny_stills = 1;
+                        sm.phase_frames = 0;
+                    } else if sm.phase_frames > 60 {
+                        let foe = &battle.battle.mons[1];
+                        let factor = firered_native_prototype::size::factor(foe.size);
+                        sm.shiny_notes.push(format!("wild foe {} scalar {} class {:?} drawn {:.3} times", foe.species, foe.size, firered_native_prototype::size::Class::of(foe.size), factor));
+                        if foe.size != 250 || (factor - 1.19).abs() > 0.01 {
+                            sm.failures.push(format!("the foe is not the XL it was made (scalar {})", foe.size));
+                        }
+                        finish(sm, &session, &mut exit);
+                    }
+                }
+                return;
+            }
             if sm.shiny {
                 // The sparkle: stills while it plays, then the proof is over.
                 if let Some((_, frame)) = director.player.sparkle {

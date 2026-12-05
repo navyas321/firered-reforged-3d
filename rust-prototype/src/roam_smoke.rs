@@ -976,6 +976,7 @@ pub(super) fn check(
             c.ms.push(time.delta_secs() * 1000.);
             if !c.shot && secs >= COUNT_SETTLE_S + COUNT_S / 2. {
                 sm.count.shot = true;
+                sm.notes.push(format!("auras at the picture: {:?}", roamers.auras()));
                 if let Some(dir) = count_args().2.clone() {
                     let _ = std::fs::create_dir_all(&dir);
                     commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join("count.png")));

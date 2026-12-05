@@ -216,6 +216,14 @@ pub(super) fn update(
                     firered_native_prototype::encounter::create_land_mon(data, state, &species, level).ok()
                 };
                 let shiny = made.as_ref().is_some_and(|m| m.is_shiny());
+                // `--roam-force-size` (the hidden proof of SZ-4 only): every other Pokemon that appears is made XL, the rest XS, as the
+                // spawner's roll can make them, so a picture of the aura does not wait for a 1-in-120 roll. Nothing else is set by hand.
+                let made = made.map(|mut m| {
+                    if std::env::args().any(|a| a == "--roam-force-size") {
+                        m.size = if id % 2 == 1 { 250 } else { 3 };
+                    }
+                    m
+                });
                 if let Some(m) = made {
                     roamers.made.insert(id, m);
                 }
