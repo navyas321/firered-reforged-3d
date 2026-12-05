@@ -766,6 +766,8 @@
     },
     {"label": "OwnScene_Hideout_Giovanni_AfterBattle", "commands": ["msgbox RocketHideout_B4F_Text_GiovanniPostBattle", "call OwnScene_Hideout_Stones", "goto OwnScene_Hideout_Giovanni_Resume"]},
     {"label": "OwnScene_Hideout_Giovanni_Waits", "commands": ["lock", "faceplayer", "call OwnScene_Hideout_Stones", "release", "end"]},
+    {"label": "OwnScene_HallOfFame_Warp", "commands": ["warp 3, 9, 11, 6", "return"]},
+    {"label": "OwnScene_Credits_End", "commands": ["warp 3, 0, 6, 8", "return"]},
     {"label": "OwnScene_Hideout_Stones", "commands": ["goto_if_ge VAR_GAME_MEGA_GIFT_STEP, 5, OwnScene_Hideout_Stones_Done", "goto_if_ge VAR_GAME_MEGA_GIFT_STEP, 4, OwnScene_Hideout_Stone4", "goto_if_ge VAR_GAME_MEGA_GIFT_STEP, 3, OwnScene_Hideout_Stone3", "goto_if_ge VAR_GAME_MEGA_GIFT_STEP, 2, OwnScene_Hideout_Stone2", "goto_if_ge VAR_GAME_MEGA_GIFT_STEP, 1, OwnScene_Hideout_Stone1", "msgbox OwnScene_Text_GiovanniStones", "goto OwnScene_Hideout_Stone0"]},
     {"label": "OwnScene_Hideout_Stones_Done", "commands": ["return"]},
     {"label": "OwnScene_Hideout_Stones_NoRoom", "commands": ["msgbox OwnScene_Text_GiovanniStonesNoRoom", "return"]},

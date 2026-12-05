@@ -4320,6 +4320,44 @@ pub(super) fn update(
                                 session.state.events.var_set(firered_native_prototype::league::VAR_FAN_CLUB_TIMER, timer)?;
                             }
                         }
+                        // EnterHallOfFame (hall_of_fame.c): the game is cleared (FLAG_SYS_GAME_CLEAR), the team's six are shown in the HALL OF FAME, one
+                        // page each, and then SetWarpsToRollCredits: the Plateau's scene is 1 and the player is warped to its door (the own script
+                        // OwnScene_HallOfFame_Warp), where the credits' scene runs. The record in the PC and the screen's own picture are not in the game.
+                        "EnterHallOfFame" => {
+                            session.state.events.flag_set(0x82c);
+                            session.state.events.var_set(0x4085, 1)?;
+                            let mut pages = vec!["HALL OF FAME".to_string()];
+                            for m in session.state.party.iter().take(6) {
+                                pages.push(format!("{}  Lv. {}", mon_name(&session.data, m), m.level));
+                            }
+                            pages.push(format!("{} and the team have entered the HALL OF FAME!", session.state.player_name()));
+                            simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            field.message_ack = false;
+                            field.waiting = Some(Host::WaitButton);
+                            if let Field { vm: Some(vm), data, .. } = &mut *field {
+                                vm.call_label(data, "OwnScene_HallOfFame_Warp")?;
+                            }
+                            return Ok(());
+                        }
+                        // DoCredits (credits.c): the roll is the game's own words (not FireRed's staff list), one page each; the end is FireRed's
+                        // soft reset, which here is the player's own door in Pallet Town (the HEAL_LOCATION_PALLET_TOWN of the Hall of Fame's setrespawn).
+                        "DoCredits" => {
+                            let player = session.state.player_name().to_string();
+                            let pages = vec![
+                                "THE END".to_string(),
+                                format!("{player} is the POKéMON LEAGUE CHAMPION!"),
+                                "POKéMON FIRERED REFORGED 3D, a fan-made game with FireRed's own world, people and rules.".to_string(),
+                                "The world is read from the pret/pokefirered decompilation.".to_string(),
+                                format!("Thank you for playing, {player}!"),
+                            ];
+                            simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            field.message_ack = false;
+                            field.waiting = Some(Host::WaitButton);
+                            if let Field { vm: Some(vm), data, .. } = &mut *field {
+                                vm.call_label(data, "OwnScene_Credits_End")?;
+                            }
+                            return Ok(());
+                        }
                         "NullFieldSpecial"
                         | "SetUpTrainerMovement"
                         | "ShowTrainerIntroSpeech"

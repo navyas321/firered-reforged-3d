@@ -452,6 +452,12 @@ impl Vm {
     fn result(state: &mut State, value: u16) -> Result<(), String> {
         Self::write(state, 0x800d, value)
     }
+    /// Calls the archive's script `label` from the command after the one just run (`call`): a special that goes on with an own script,
+    /// whose `return` brings the script back to what follows the special.
+    pub fn call_label(&mut self, data: &Data, label: &str) -> Result<(), String> {
+        let address = data.label(label)?;
+        self.jump(data, address, true)
+    }
     fn jump(&mut self, data: &Data, address: u32, call: bool) -> Result<(), String> {
         if address as usize >= data.bytes.len() {
             return Err(format!(

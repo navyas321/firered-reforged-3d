@@ -370,6 +370,19 @@ impl Asm<'_> {
                 self.half(var);
                 self.half(value);
             }
+            // 0.21.0: warp group, number, x, y (asm/macros/event.inc warp: the map's group and number, the warp number 0xFF for none, then the cell).
+            // How a special sends the player on (SetWarpsToRollCredits, the credits' end): by the numbers of FireRed's map_groups.json.
+            "warp" => {
+                want(4)?;
+                self.op(cmd)?;
+                let (group, num) = (term16(args[0], &[Constant], "a map group")?, term16(args[1], &[Constant], "a map number")?);
+                self.bytes.push(group as u8);
+                self.bytes.push(num as u8);
+                self.bytes.push(0xFF);
+                let (x, y) = (term16(args[2], &[Constant], "a cell")?, term16(args[3], &[Constant], "a cell")?);
+                self.half(x);
+                self.half(y);
+            }
             "goto" | "call" => {
                 want(1)?;
                 self.op(cmd)?;
@@ -1268,5 +1281,23 @@ mod tests {
         let (shown, _) = play(&field, &core, &mut state, "CinnabarIsland_EventScript_AgreeSailToOneIsland", 1);
         assert_eq!(shown.first(), Some(&field.labels["OwnScene_Text_BillNoFerry"]));
         assert!(shown.contains(&field.labels["CinnabarIsland_Text_IllBeWaitingInPokeCenter"]), "{shown:?}");
+    }
+
+    /// 0.21.0: the two scripts a special calls into after its pages are read: the Hall of Fame's warp to the Plateau's door (SetWarpsToRollCredits:
+    /// group 3, number 9, cell 11, 6) and the credits' end at Pallet Town (group 3, number 0, cell 6, 8: HEAL_LOCATION_PALLET_TOWN); each is the
+    /// `warp` command, a 0xFF warp number and the cell, then `return`, and a special's call into them comes back to the script's next command.
+    #[test]
+    fn the_hall_of_fame_and_the_credits_warp_on_to_the_plateau_and_to_pallet() {
+        let scripts = Scripts::source();
+        let warp = scripts.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some("warp")).expect("FireRed has warp") as u8;
+        let ret = scripts.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some("return")).expect("FireRed has return") as u8;
+        for (label, group, num, x, y) in [("OwnScene_HallOfFame_Warp", 3u8, 9u8, 11u16, 6u16), ("OwnScene_Credits_End", 3, 0, 6, 8)] {
+            let at = scripts.label(label).unwrap() as usize;
+            let b = &scripts.bytes[at..at + 9];
+            assert_eq!(b[0], warp, "{label}");
+            assert_eq!((b[1], b[2], b[3]), (group, num, 0xFF), "{label}");
+            assert_eq!((u16::from_le_bytes([b[4], b[5]]), u16::from_le_bytes([b[6], b[7]])), (x, y), "{label}");
+            assert_eq!(b[8], ret, "{label}: it returns");
+        }
     }
 }
