@@ -283,15 +283,21 @@ pub(super) struct BallPart(pub usize);
 #[derive(Component)]
 pub(super) struct DrawnBall(pub usize);
 
-/// The model that draws a ball item (0.11.0 W-2): Let's Go's own model for the five balls that have a pack (MASTER,
-/// ULTRA, GREAT, POKE, PREMIER), the POKE BALL's for every other ball. FireRed's item numbers
-/// (include/constants/items.h).
+/// The model that draws a ball item (0.11.0 W-2): Let's Go's own model for the five balls that have a pack (MASTER, ULTRA, GREAT,
+/// POKE, PREMIER). The seven FireRed balls with no pack take the model nearest their own colours (include/constants/items.h
+/// numbers; the colours are the balls' icons): LUXURY (black and gold) and SAFARI (dark) the ULTRA BALL's, DIVE and NET (blue) the
+/// GREAT BALL's, TIMER and NEST (pale) the PREMIER BALL's, REPEAT (red) the POKE BALL's. One table: the battle, the heal machine
+/// and the evolution scene all read it. Brilliant Diamond's own models for them wait for its importer (0.20.0).
 pub(super) fn ball_key(ball: u16) -> &'static str {
     match ball {
         1 => "ball_master",
         2 => "ball_ultra",
         3 => "ball_great",
         12 => "ball_premier",
+        // The seven with no pack (see above), one arm each.
+        5 | 11 => "ball_ultra",
+        6 | 7 => "ball_great",
+        8 | 10 => "ball_premier",
         _ => "ball_poke",
     }
 }
@@ -1106,7 +1112,7 @@ pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3]
     let tallest = foes.iter().fold(0_f32, |a, (_, h)| a.max(*h));
     match view {
         // The foe's trainer alone, whole, at the left of the picture, seen from in front of him (two people: both, in the middle).
-        View::Pose => {
+        View::Pose | View::Beaten => {
             let h = tallest;
             let aim = middle + Vec3::Y * 0.5 * h;
             let (mut eye, mut look) = (middle + Vec3::new(0., 0.5 * h, 2.4 * h), aim);

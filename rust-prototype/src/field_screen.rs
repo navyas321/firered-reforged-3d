@@ -62,7 +62,7 @@ fn button_wait(waiting: Option<&Host>) -> bool {
 
 #[derive(Resource)]
 pub(super) struct Field {
-    data: Data,
+    pub(super) data: Data,
     vm: Option<Vm>,
     before: Option<State>,
     name: String,
@@ -170,6 +170,9 @@ pub(super) struct Field {
     pub last_step_cell: Option<(String, firered_native_prototype::Cell)>,
     /// FldEffPoison_Start was called this frame: the mosaic pulse begins (mosaic.rs takes it).
     pub(super) poison_fx: bool,
+    /// Who was waving for a rematch when an offer of the VS SEEKER ended on a step: EventScript_VsSeekerChargingDone turns each to a
+    /// random facing (VsSeekerResetObjectMovementAfterChargeComplete).
+    seeker_waved: Vec<u16>,
     encounters: firered_native_prototype::encounter::EncounterState,
     wild_mon: Option<firered_native_prototype::core::Pokemon>,
     wild_party_slot: usize,
@@ -337,6 +340,7 @@ impl Field {
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
             poison_fx: false,
+            seeker_waved: Vec::new(),
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
             wild_mon: None,
             wild_party_slot: 0,
@@ -795,7 +799,20 @@ pub(super) fn trainer_foes(
     data: &firered_native_prototype::core::Data,
     trainer: u16,
 ) -> Result<(firered_native_prototype::core::Trainer, std::collections::VecDeque<firered_native_prototype::battle::Mon>), String> {
-    let t = data.trainer(trainer).cloned().ok_or_else(|| format!("Trainer {trainer} is not in the game data"))?;
+    trainer_foes_with(battle_data, data, trainer, None)
+}
+/// `trainer_foes` with the trainer's Mega Evolution (0.17.0, mega_teams): the team holds its stone, a Pokemon of the kind put in
+/// the place of the closest one where the team has none (D-521, D-533), the team no larger.
+pub(super) fn trainer_foes_with(
+    battle_data: &firered_native_prototype::battle::Data,
+    data: &firered_native_prototype::core::Data,
+    trainer: u16,
+    mega: Option<&firered_native_prototype::mega_teams::Row>,
+) -> Result<(firered_native_prototype::core::Trainer, std::collections::VecDeque<firered_native_prototype::battle::Mon>), String> {
+    let mut t = data.trainer(trainer).cloned().ok_or_else(|| format!("Trainer {trainer} is not in the game data"))?;
+    if let Some(row) = mega {
+        firered_native_prototype::mega_teams::apply(data, &mut t, row)?;
+    }
     let kind_key = |id: u16| super::models::species_key(data, id);
     // The personality's name hash is of the kind's id name, as before: a key, not a shown name.
     let names = |id: u16| data.species_id_name(id);
@@ -901,7 +918,10 @@ fn start_trainer_battle(
     trainer: u16,
 ) -> Result<(), String> {
     battle.follow_rules(session.state.rules().split);
-    let (t, mut foes) = trainer_foes(&battle.data, &session.data, trainer)?;
+    // 0.17.0: a trainer of mega_teams' table holds its stone under MODERN, once the player has the KEY STONE (the Hideout's GIOVANNI before).
+    let key_stone = session.state.bag.has(&session.data, firered_native_prototype::mega::KEY_STONE_ITEM, 1);
+    let mega = firered_native_prototype::mega_teams::row_for(trainer, session.state.rules().mega_evolution() && battle.modern, key_stone);
+    let (t, mut foes) = trainer_foes_with(&battle.data, &session.data, trainer, mega)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
     let (party_slot, player_mon) = first_usable(&battle.data, &session.data, &session.state.party)?;
     session.state.pokedex.set_seen(t.party[0].0, first.personality)?;
@@ -914,6 +934,9 @@ fn start_trainer_battle(
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
     set_mega(&mut battle.battle, &session.data, &session.state, battle.modern);
+    if mega.is_some() {
+        battle.battle.set_mega_opponent(&t.name);
+    }
     battle.battle.set_badges(badge_bits(&session.state));
     battle.battle.set_owner(session.state.trainer_id, session.state.player_name());
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
@@ -2548,6 +2571,8 @@ pub(super) fn update(
     if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) {
         return;
     }
+    // Who waves for a rematch is who the save has a mark for (the people's own movement reads it).
+    field.actors.set_waving(&session.state.vs_seeker.ready);
     // battle_setup.c resets immunity when entering any battle.
     if battle.active && !replay.active {
         // A battle's start ends the field poison's pulse (BL-3217): one that was asked for never begins (mosaic.rs ends
@@ -2917,6 +2942,18 @@ pub(super) fn update(
                     return;
                 }
             }
+            // The VS SEEKER's steps (UpdateVsSeekerStepCounter, field_control_avatar.c 649-668): before the poison count, never on a
+            // forced-move tile. The end of an offer runs FireRed's own script and counts no poison for the step.
+            if !firered_native_prototype::encounter::forced_movement(behavior) {
+                let has_item = session.data.ids.get("ITEM_VS_SEEKER").is_some_and(|&item| session.state.bag.has(&session.data, item, 1));
+                let waving: Vec<u16> = session.state.vs_seeker.ready.iter().map(|(id, _)| *id).collect();
+                if firered_native_prototype::vs_seeker::count_step(&mut session.state, has_item) {
+                    field.seeker_waved = waving;
+                    simulation.game.pending_script = Some(("EventScript_VsSeekerChargingDone".into(), String::new()));
+                    simulation.game.script_locked = true;
+                    return;
+                }
+            }
             // POISON IN THE FIELD (BL-3217): off, walking never hurts and nothing is shown or played.
             let forced = firered_native_prototype::encounter::forced_movement(behavior);
             let mut poison_script = false;
@@ -3117,6 +3154,17 @@ pub(super) fn update(
                     }
                     if let Some(winner) = battle.battle.winner {
                         session.state.rng.state = battle.battle.rng.state;
+                        // ClearRematchStateByTrainerId (battle_main.c 3848): the end of any trainer battle clears the marks of the
+                        // opponent's row, his pair's too; a rematch won also clears the mark of the object talked to
+                        // (ClearRematchStateOfLastTalked, battle_setup.c 954-979; its flag is the rematch trainer's own, set below).
+                        {
+                            let near: Vec<(u16, u16)> = firered_native_prototype::vs_seeker::gather(&field.actors, &field.data).iter().map(|s| (s.local_id, s.trainer)).collect();
+                            let Session { data, state, .. } = &mut *session;
+                            firered_native_prototype::vs_seeker::clear_after_battle(&data.rematches, state, trainer, &near);
+                            if winner == 0 && matches!(mode, 5 | 7) {
+                                state.vs_seeker.clear(field.selected);
+                            }
+                        }
                         // E-1b (#97's read): a HEAL BELL on the battle's last turn still reaches the team.
                         party_heal_back(&mut field, &mut battle.battle, &mut session.state);
                         session.state.rng.calls = session
@@ -3676,8 +3724,8 @@ pub(super) fn update(
                         trainer,
                         flags,
                     } => {
-                        // Mode 4 is a double battle (trainerbattle_double, R-2 C-6): two places a side.
-                        if mode == 4 {
+                        // Mode 4 is a double battle (trainerbattle_double, R-2 C-6): two places a side; mode 7 is the rematch's double.
+                        if mode == 4 || mode == 7 {
                             start_double_battle(&mut field, &mut battle, &mut session, trainer)?;
                         } else {
                             start_trainer_battle(&mut field, &mut battle, &mut session, trainer)?;
@@ -4178,6 +4226,19 @@ pub(super) fn update(
                             if !session.state.party.is_empty() {
                                 team.open_for_tutor(tutor);
                                 return Ok(());
+                            }
+                        }
+                        // The end of an offer on a step (data/event_scripts.s 1228-1233): everyone is held already (a script runs); then each
+                        // trainer who was waving turns to a random facing (vs_seeker.c 598-662: GetRandomFaceDirectionMovementType).
+                        "VsSeekerFreezeObjectsAfterChargeComplete" => {}
+                        "VsSeekerResetObjectMovementAfterChargeComplete" => {
+                            use firered_native_prototype::{EAST, NORTH, SOUTH, WEST};
+                            for id in std::mem::take(&mut field.seeker_waved) {
+                                let face = [NORTH, SOUTH, WEST, EAST][usize::from(session.state.rng.next16() % 4)];
+                                if let Some(a) = field.actors.object(id) {
+                                    a.facing = face;
+                                    a.original = face;
+                                }
                             }
                         }
                         "PlayTrainerEncounterMusic" => {
@@ -5701,6 +5762,53 @@ mod trainer_battle_tests {
         assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_pic.as_deref()), (None, Some("TRAINER_PIC_RIVAL_EARLY")));
     }
 
+    /// 0.17.0 (D-521, D-533, MG-13b, MG-13f) through the real path of a trainer's battle: ERIKA's fight under MODERN with the KEY STONE
+    /// in the bag has VILEPLUME (the last of her two Pokemon that share both of VENUSAUR's types) replaced by a level 29 VENUSAUR
+    /// holding VENUSAURITE, the other side with a Key Stone, her team still three; with no KEY STONE, or under FireRed's own rules, her
+    /// team is FireRed's (VICTREEBEL 29, TANGELA 24, VILEPLUME 29) and the other side has no Key Stone. GIOVANNI in the Hideout needs no
+    /// Key Stone (MG-13a: the first Mega the player sees).
+    #[test]
+    fn a_leader_s_team_holds_its_stone_only_under_modern_and_with_the_key_stone() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let team = |screen: &super::super::battle_screen::Screen, field: &Field| -> Vec<(String, u16, Option<String>)> {
+            std::iter::once(&screen.battle.mons[1]).chain(field.trainer_bench.iter()).map(|m| (m.kind_key(), m.level, m.held_item.clone())).collect()
+        };
+        let kinds = |t: &[(String, u16, Option<String>)]| t.iter().map(|m| (m.0.clone(), m.1)).collect::<Vec<_>>();
+        for (trainer, modern, key, mega) in [(417u16, true, true, true), (417, true, false, false), (417, false, true, false), (348, true, false, true), (348, false, false, false)] {
+            let mut game = firered_native_prototype::Game::new(&world, "route1");
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            session.state.rules = Some(if modern { firered_native_prototype::core::Rules::modern() } else { firered_native_prototype::core::Rules::firered() });
+            let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+            session.state.party.push(mon);
+            if key {
+                let item = firered_native_prototype::mega::KEY_STONE_ITEM;
+                let firered_native_prototype::core::State { bag, events, .. } = &mut session.state;
+                assert!(bag.add(&session.data, events, item, 1));
+            }
+            let mut field = Field::new(0);
+            let mut screen = super::super::battle_screen::Screen::new(false);
+            start_trainer_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
+            let made = team(&screen, &field);
+            let own = session.data.trainer(trainer).unwrap();
+            assert_eq!(made.len(), own.party.len(), "trainer {trainer}: the team is never larger");
+            assert_eq!(screen.battle.mega_opponent_has_key_stone(), mega, "trainer {trainer} modern {modern} key {key}");
+            let stones: Vec<_> = made.iter().filter(|m| m.2.as_deref().is_some_and(firered_native_prototype::mega::is_stone)).collect();
+            if mega && trainer == 417 {
+                assert_eq!(kinds(&made), [("victreebel".to_string(), 29), ("tangela".to_string(), 24), ("venusaur".to_string(), 29)]);
+                assert_eq!(stones, [&("venusaur".to_string(), 29, Some("ITEM_VENUSAURITE".to_string()))]);
+            } else if trainer == 417 {
+                assert_eq!(kinds(&made), [("victreebel".to_string(), 29), ("tangela".to_string(), 24), ("vileplume".to_string(), 29)]);
+                assert!(stones.is_empty(), "FireRed's own team holds no stone");
+            } else if mega {
+                assert_eq!(kinds(&made), [("onix".to_string(), 25), ("rhyhorn".to_string(), 24), ("kangaskhan".to_string(), 29)]);
+                assert_eq!(stones.len(), 1);
+                assert_eq!(made[2].2.as_deref(), Some("ITEM_KANGASKHANITE"), "GIOVANNI's own KANGASKHAN holds it, with no Key Stone in the player's bag");
+            } else {
+                assert!(stones.is_empty());
+            }
+        }
+    }
+
     /// The battle's end in FireRed's words (say_battle_end): a trainer beaten says "Player defeated\n{class} {name}!" and
     /// the prize line, once; in the first battle OAK's lesson follows; a loss says the player is out of usable POKéMON
     /// and whom they lost against; an early rival's loss in the first battle has OAK pay.
@@ -5747,6 +5855,53 @@ mod trainer_battle_tests {
         say_battle_end(&mut field, &mut screen, &session);
         assert!(said(&screen, "However, since you had no warning\nthis time, I'll pay for you."), "{:?}", screen.battle.log);
         assert!(!said(&screen, "RED is out of\nusable POKéMON!"));
+    }
+
+    /// The victory scene from the player's win (#408's rest): the won trainer battle's own end lines (say_battle_end), turned into
+    /// beats and played with presses: the camera cuts to the beaten trainer at "Player defeated ...", and the prize counts up from
+    /// 0 to FireRed's prize (Trainer::prize) on the way, a press during the count not passing it.
+    #[test]
+    fn a_won_trainer_battle_shows_the_beaten_trainer_and_counts_the_prize_up() {
+        use super::super::battle_director::{Beat, Player, View, turn_beats};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        field.waiting = Some(Host::TrainerBattle { mode: 0, trainer: 102, flags: 0 });
+        field.trainer_bench.clear();
+        screen.battle.events.clear();
+        screen.battle.winner = Some(0);
+        say_battle_end(&mut field, &mut screen, &session);
+        let prize = session.data.trainer(102).unwrap().prize();
+        let mut beats = vec![Beat::View(View::Versus)];
+        beats.extend(turn_beats(&screen.battle.events, true, "", false));
+        let mut p = Player::default();
+        p.begin(beats);
+        let dt = 1. / 60.;
+        let (mut viewed, mut counted) = (false, Vec::<String>::new());
+        for frame in 0..4000 {
+            // A press every half second, one frame long.
+            p.step(dt, frame % 30 == 29, false);
+            viewed |= p.view == Some(View::Beaten);
+            // What the message box shows (a picture of the run found it still on "Player defeated ...").
+            let boxed = p.box_line();
+            if let Some(l) = Some(boxed.as_str()).filter(|l| l.contains("for winning!")) {
+                if counted.last().map(String::as_str) != Some(l) {
+                    counted.push(l.to_string());
+                }
+            } else if !counted.is_empty() {
+                break;
+            }
+        }
+        assert!(viewed, "the camera cut to the beaten trainer");
+        let money = firered_native_prototype::money;
+        assert!(counted.first() != counted.last() && counted[0].len() <= counted[1].len(), "it starts below the prize: {counted:?}");
+        assert_eq!(counted.last(), Some(&format!("RED got {}\nfor winning!", money(prize))), "{counted:?}");
+        assert!(counted.len() > 3, "it counts, not jumps: {counted:?}");
     }
 
     /// E-1d part 1: the Oak-lab rival battle (trainers 326-328) starts as FireRed's first battle and plays on the
@@ -8701,5 +8856,129 @@ mod twins_battle_tests {
         assert!(!screen.battle.case6_due, "case 6 ran once the place was filled");
         assert!(screen.error.is_empty(), "{}", screen.error);
         assert!(screen.double_pick.is_some(), "the next turn's choices begin");
+    }
+}
+
+/// The VS SEEKER as the player meets it (design VS-SEEKER-and-rematches.md T-3, T-6, T-9). The proof starts at the use of the device
+/// (`vs_seeker_scene::use_it`, which the BAG's USE row and SELECT call), and ends at what the player sees: the marks, the battery, a
+/// rematch battle begun by a talk and its win.
+#[cfg(test)]
+mod seeker_tests {
+    use super::*;
+    use super::super::vs_seeker_scene::{self, VsSeekerScene};
+    use firered_native_prototype::Cell;
+
+    const FLAG_GOT_VS_SEEKER: u16 = 0x292;
+    /// BEN (trainer 89, Route3_EventScript_Ben), who has a stronger team 101 from the VS SEEKER's first slot.
+    const BEN: u16 = 89;
+    const BEN_LOCAL: u16 = 9;
+    const BEN_2: u16 = 101;
+
+    fn route3() -> App {
+        let mut app = super::chooser_tests::app_in("Route3", &[("CHARMANDER", 50)], &[FLAG_GOT_VS_SEEKER, 0x500 + BEN], &[]);
+        app.init_resource::<VsSeekerScene>().add_systems(Update, vs_seeker_scene::drive);
+        // RED stands beside BEN, with every other trainer of Route 3 who is in reach unfought.
+        app.world_mut().resource_mut::<Preferences>().actor_scenes = true;
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        sim.game.position = Cell(17, 5);
+        sim.game.facing = Cell(0, -1);
+        app
+    }
+    fn frame(app: &mut App, press: bool) {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset_all();
+        if press {
+            keys.press(KeyCode::Space);
+        }
+        drop(keys);
+        app.update();
+    }
+    fn use_device(app: &mut App) -> bool {
+        app.world_mut().resource_scope(|world, mut scene: Mut<VsSeekerScene>| {
+            let sim = world.resource::<Simulation>();
+            vs_seeker_scene::use_it(world.resource::<Session>(), sim, &mut scene)
+        })
+    }
+    fn run_use(app: &mut App) -> Vec<String> {
+        let mut said = Vec::new();
+        for _ in 0..1000 {
+            frame(app, false);
+            if let Some((_, pages, _)) = &app.world().resource::<Simulation>().game.dialogue {
+                let all = pages.join(" | ");
+                if said.last() != Some(&all) {
+                    said.push(all);
+                }
+            }
+            if !app.world().resource::<VsSeekerScene>().busy() {
+                break;
+            }
+        }
+        said
+    }
+
+    /// T-6: a battery of 99 says how many steps are missing and changes nothing; indoors the device is refused.
+    #[test]
+    fn a_battery_not_full_says_the_steps_still_needed() {
+        let mut app = route3();
+        app.world_mut().resource_mut::<Session>().state.vs_seeker.battery = 99;
+        assert!(use_device(&mut app), "on a route the use begins");
+        let said = run_use(&mut app);
+        assert!(said.iter().any(|l| l.contains("battery: 1")), "{said:?}");
+        let session = app.world().resource::<Session>();
+        assert_eq!(session.state.vs_seeker.battery, 99);
+        assert!(!app.world().resource::<Simulation>().game.script_locked);
+    }
+
+    /// T-3, T-6 and T-9: a full battery beside BEN (fought, the device in hand): the use empties the battery and BEN answers "X" or
+    /// "!!" (the draw), the rest in reach "!"; a trainer made ready then fights his stronger team when talked to, and a win sets that
+    /// team's flag and takes his readiness away.
+    #[test]
+    fn the_device_shows_the_marks_and_a_ready_trainer_is_rematched() {
+        let mut app = route3();
+        app.world_mut().resource_mut::<Session>().state.vs_seeker.battery = 100;
+        assert!(use_device(&mut app));
+        run_use(&mut app);
+        {
+            let state = &app.world().resource::<Session>().state;
+            assert_eq!(state.vs_seeker.battery, 0, "the use empties the battery whatever the answers");
+            assert!(!app.world().resource::<Simulation>().game.script_locked, "RED is free");
+            let kind = app.world().resource::<Field>().actors.actors.iter().find(|a| a.object.local_id == BEN_LOCAL).map(|a| a.emote_kind).unwrap();
+            assert_eq!(state.vs_seeker.is_ready(BEN_LOCAL), kind == firered_native_prototype::actors::EMOTE_DOUBLE_EXCLAMATION, "the mark and the state agree");
+            assert!(kind != 0, "BEN, fought, answers X or !!, never !");
+        }
+        // BEN is made ready (the 30 percent the draw gave him is not left to chance), and A on him begins the rematch.
+        app.world_mut().resource_mut::<Session>().state.vs_seeker.mark(BEN_LOCAL, 1);
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            sim.game.position = Cell(17, 5);
+            sim.game.facing = Cell(0, -1);
+            let world = sim.world.clone();
+            sim.game.interact(&world);
+            assert_eq!(sim.game.pending_script.as_ref().map(|s| s.0.as_str()), Some("Route3_EventScript_Ben"));
+        }
+        for n in 0..3000 {
+            frame(&mut app, n % 4 == 0);
+            if app.world().resource::<super::super::battle_screen::Screen>().active {
+                break;
+            }
+        }
+        assert!(app.world().resource::<super::super::battle_screen::Screen>().active, "the rematch began: {}", app.world().resource::<Field>().waiting_on());
+        assert!(app.world().resource::<Field>().waiting_on().contains(&format!("trainer: {BEN_2}")), "{}", app.world().resource::<Field>().waiting_on());
+        // The win: the end of the battle as the field reads it.
+        {
+            let mut screen = app.world_mut().resource_mut::<super::super::battle_screen::Screen>();
+            screen.battle.winner = Some(0);
+            screen.active = false;
+        }
+        for n in 0..1200 {
+            frame(&mut app, n % 4 == 0);
+            if app.world().resource::<Session>().state.events.flag_get(0x500 + BEN_2) {
+                break;
+            }
+        }
+        let state = &app.world().resource::<Session>().state;
+        assert!(state.events.flag_get(0x500 + BEN_2), "the stronger team is beaten: its flag is set");
+        assert!(!state.vs_seeker.is_ready(BEN_LOCAL), "a won rematch takes his readiness away");
     }
 }
