@@ -91,7 +91,15 @@
   {"map": "RocketHideout_B1F", "letsgo": "t007r08/t007r0801_00", "building": "other", "turned": true},
   {"map": "RocketHideout_B2F", "letsgo": "t007r08/t007r0802_00", "building": "other", "turned": true},
   {"map": "RocketHideout_B3F", "letsgo": "t007r08/t007r0803_00", "building": "other", "turned": true},
-  {"map": "RocketHideout_B4F", "letsgo": "t007r08/t007r0804_00", "building": "other", "turned": true}
+  {"map": "RocketHideout_B4F", "letsgo": "t007r08/t007r0804_00", "building": "other", "turned": true},
+  {"map": "IndigoPlateau_PokemonCenter_1F", "letsgo": "t010champ/t010champ01_00", "building": "center", "turned": true},
+  {"map": "IndigoPlateau_PokemonCenter_2F", "letsgo": "t010champ/t010champ01_00", "building": "center", "turned": true},
+  {"map": "PokemonLeague_LoreleisRoom", "letsgo": "t010champ/t010champ02_00", "building": "other", "turned": true},
+  {"map": "PokemonLeague_BrunosRoom", "letsgo": "t010champ/t010champ03_00", "building": "other", "turned": true},
+  {"map": "PokemonLeague_AgathasRoom", "letsgo": "t010champ/t010champ04_00", "building": "other", "turned": true},
+  {"map": "PokemonLeague_LancesRoom", "letsgo": "t010champ/t010champ05_00", "building": "other", "turned": true},
+  {"map": "PokemonLeague_ChampionsRoom", "letsgo": "t010champ/t010champ06_00", "building": "other", "turned": true},
+  {"map": "PokemonLeague_HallOfFame", "letsgo": "t010champ/t010champ07_00", "building": "other", "turned": true}
  ],
  "corrections": [
   {"map": "Route25_SeaCottage", "at": [3, 1], "piece": "r025r01/r025r0101_00:r025r0101_ma01", "half": "left", "door_part": "machine_door", "lamp_material": "machine01_r025r01_ball", "leave_materials": ["machine01_r025r01_ball"], "include_support": false, "why": "RC-27: both pods are one part (r025r0101_ma01: two mirror twins, 358..645 and 817..1083 across); one twin is the pod for each. Its own door (machine_door, both doors in one part) and its lamp (the machine01_r025r01_ball dome) are cut at the same x as their own parts: the door slides in the scene, the lamp takes the scene's colour"},
@@ -171,6 +179,15 @@
   {"map": "RocketHideout_B1F", "at": [7, 21], "piece": "t007r08/t007r0802_00:bm_extension01_01_02", "why": "0.17.2: Let's Go's Hideout floors hold no part named telephone; the phone of the second floor's extension (t007r0802_00:bm_extension01_01_02) is the piece for FireRed's telephone on each floor (the phone alone, no desk under it)"},
   {"map": "RocketHideout_B2F", "at": [20, 10], "piece": "t007r08/t007r0802_00:bm_extension01_01_02", "why": "0.17.2: Let's Go's Hideout floors hold no part named telephone; the phone of the second floor's extension (t007r0802_00:bm_extension01_01_02) is the piece for FireRed's telephone on each floor (the phone alone, no desk under it)"},
   {"map": "RocketHideout_B3F", "at": [1, 23], "piece": "t007r08/t007r0802_00:bm_extension01_01_02", "why": "0.17.2: Let's Go's Hideout floors hold no part named telephone; the phone of the second floor's extension (t007r0802_00:bm_extension01_01_02) is the piece for FireRed's telephone on each floor (the phone alone, no desk under it)"},
-  {"map": "RocketHideout_B4F", "at": [4, 1], "piece": "t007r08/t007r0802_00:bm_extension01_01_02", "why": "0.17.2: Let's Go's Hideout floors hold no part named telephone; the phone of the second floor's extension (t007r0802_00:bm_extension01_01_02) is the piece for FireRed's telephone on each floor (the phone alone, no desk under it)"}
+  {"map": "RocketHideout_B4F", "at": [4, 1], "piece": "t007r08/t007r0802_00:bm_extension01_01_02", "why": "0.17.2: Let's Go's Hideout floors hold no part named telephone; the phone of the second floor's extension (t007r0802_00:bm_extension01_01_02) is the piece for FireRed's telephone on each floor (the phone alone, no desk under it)"},
+  {"map": "IndigoPlateau_PokemonCenter_1F", "at": [2, 2], "kind": "statue", "why": "0.17.1: the screen under the statue is the statue's foot: one piece of two cells (else its sign takes a board that cannot be bound and the room is not built)"},
+  {"map": "IndigoPlateau_PokemonCenter_1F", "at": [6, 2], "kind": "statue", "why": "0.17.1: the same for the second statue"},
+  {"map": "PokemonLeague_BrunosRoom", "at": [2, 2], "piece": "t010champ/t010champ03_00:champ03_pole00", "why": "0.17.1: Let's Go's Bruno room has six poles where FireRed has six boulders; the search took a rock 13 cells under the floor"},
+  {"map": "PokemonLeague_LoreleisRoom", "at": [2, 2], "piece": "t010champ/t010champ02_00:champ02_pole00", "why": "0.17.1: the room's own pole stands for the ice blocks (the search took a small statue from another building)"},
+  {"map": "PokemonLeague_AgathasRoom", "at": [2, 2], "piece": "t010champ/t010champ04_00:champ04_pole00", "why": "0.17.1: the room's own pole stands for the urns"},
+  {"map": "PokemonLeague_LancesRoom", "at": [2, 5], "piece": "t010champ/t010champ05_00:champ05_pole00", "why": "0.17.1: the room's own pole stands for the dragon statues"},
+  {"map": "PokemonLeague_ChampionsRoom", "at": [4, 15], "piece": "t010champ/t010champ06_00:stage_pillar_00", "why": "0.17.1: the whole pillar part (the lump was flat)"},
+  {"map": "IndigoPlateau_PokemonCenter_1F", "at": [17, 9], "piece": "r025r01/r025r0101_00:pc01_1", "why": "0.17.1: the Center's PC is a real computer with its desk, as the Cerulean Center's"},
+  {"map": "IndigoPlateau_PokemonCenter_2F", "at": [12, 3], "piece": "t007r06/t007r0601_00:machine#0", "why": "0.17.1: the upper floor's records machine is what Viridian's upper floor has"}
 ]
 }

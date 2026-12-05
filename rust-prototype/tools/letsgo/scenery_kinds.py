@@ -117,6 +117,12 @@ def is_sign_node(path):
     return any(k in s for s in segs for k in table()['sign_nodes'])
 
 
+def is_statue_stone(path, material):
+    """0.17.1 (Route 23): Let's Go's stone paving and its stone statues are drawn with the same materials (stone01_area01). A part of such a
+    material under a node of a statue (road023_00_statue_group) is a statue, a prop standing on the ground: it is no ground, whatever its material."""
+    return (material or '').lower().startswith('stone') and 'statue' in (path or '').lower()
+
+
 def is_door_node(path):
     """A node path (names joined by '/') one of whose names marks a doorway, gate or cave mouth."""
     segs = [s.lower() for s in path.split('/')]

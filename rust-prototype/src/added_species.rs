@@ -4,7 +4,7 @@
 //! added_items.rs). A row is read from Modern's shipped table (data/modern.json `added_species`, made by tools/import_modern.py from
 //! the pinned Showdown data): the National number, base stats, type, the one ability, height, weight and Let's Go's level-up list.
 //!
-//! The ROM hacks' way (D-540): MELTAN is a one-time gift (the SILPH CO. PRESIDENT's, after the Hall of Fame: own-scenes.json), and
+//! The ROM hacks' way (D-540): MELTAN is a one-time gift (a POKe BALL in the POWER PLANT, after the Hall of Fame: own-scenes.json POWER_PLANT_MELTAN), and
 //! MELMETAL comes from USING a METAL COAT on it, as a stone is used (`EVO_ITEM`, item_use::stone_target), in place of the 400 candies of
 //! the games that have candies. Both are past the first 151, so the National POKeDEX gates the evolution as it gates every later kind's
 //! (item_use::evolution_gated).
