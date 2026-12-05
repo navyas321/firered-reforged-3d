@@ -1228,6 +1228,21 @@ mod tests {
         }
     }
 
+    /// 0.17.2: the Hideout's barrier is shut when the map loads: its own script sets four metatiles with collision (B1F at (20,19),
+    /// B4F at (17,12)), so the plan must hold them from the first frame, whatever the story has done.
+    #[test]
+    fn the_hideouts_shut_barrier_is_part_of_its_plan_from_the_first_frame() {
+        let w = world();
+        for (source, (x, z)) in [("RocketHideout_B1F", (20, 19)), ("RocketHideout_B4F", (17, 12))] {
+            let mut m = w.maps.iter().find(|m| m.source == source).unwrap().clone();
+            for (dx, dz, id) in [(0, 0, 0x2ce), (1, 0, 0x2cf), (0, 1, 0x2d6), (1, 1, 0x2d7)] {
+                m.set_metatile(Cell(x + dx, z + dz), id, true);
+            }
+            let p = plan(&m);
+            assert!(p.complete(), "{source}: missing {:?}, unclear {:?}", p.missing, p.unclear);
+        }
+    }
+
     /// RC-11: a piece that is not a rectangle is drawn as its rectangles.
     #[test]
     fn a_piece_that_is_not_a_rectangle_is_its_rectangles() {
