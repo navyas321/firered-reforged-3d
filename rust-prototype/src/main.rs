@@ -68,6 +68,7 @@ mod imports;
 mod launcher;
 mod launcher_smoke;
 mod party_balls;
+mod title_gate;
 mod battle_blur;
 mod story_smoke;
 mod story_smoke_boulders;
@@ -1290,6 +1291,8 @@ fn main() {
         .register_type::<bevy::gltf::GltfSceneExtras>()
         .add_systems(Startup, gpu_watch::watch)
         .add_plugins(gpu_watch::PipelineLog)
+        // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
+        .add_plugins(title_gate::TitleGatePlugin(!qa && !launcher_smoke && !args.iter().any(|a| a == "--launcher")))
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
