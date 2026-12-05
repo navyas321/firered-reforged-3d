@@ -511,15 +511,6 @@ pub fn hatch_line(data: &Data, cycles: u8) -> String {
     data.text.item_words.get(key).cloned().unwrap_or_default()
 }
 
-/// How lively the egg looks in the party menu (party_menu.c, the egg's icon bob): 2 with 5 cycles or fewer left, 1 with 10 or fewer, else 0.
-pub fn vigor(cycles: u8) -> u8 {
-    match cycles {
-        0..=5 => 2,
-        6..=10 => 1,
-        _ => 0,
-    }
-}
-
 /// Where the egg came from, as the summary says it (PrintEggMemo: gText_PokeSum_EggOrigin_DayCare for an egg from the Day Care).
 pub fn origin_line(data: &Data) -> String {
     data.text.item_words.get("gText_PokeSum_EggOrigin_DayCare").cloned().unwrap_or_default()
@@ -1130,7 +1121,7 @@ mod tests {
         assert_eq!(state.party[0].friendship, 3);
     }
 
-    /// BR-9: FireRed's four lines by cycles left, and the egg's vigor.
+    /// BR-9: FireRed's four lines by cycles left (the egg summary's whole text: the lines are the egg's vigor).
     #[test]
     fn the_egg_s_state_is_worded_by_its_cycles() {
         let data = Data::source();
@@ -1141,7 +1132,6 @@ mod tests {
         assert_eq!(line(41), line(255));
         let all = [line(5), line(10), line(40), line(41)];
         assert!(all.iter().all(|l| !l.is_empty()) && all.iter().collect::<std::collections::HashSet<_>>().len() == 4, "{all:?}");
-        assert_eq!([vigor(0), vigor(5), vigor(6), vigor(10), vigor(11), vigor(255)], [2, 2, 1, 1, 0, 0]);
         assert!(!origin_line(&data).is_empty());
     }
 
