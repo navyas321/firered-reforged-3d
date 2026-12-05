@@ -25,13 +25,20 @@ pub struct Lighting {
     pub champion: bool,
     /// Done (FLAG_TEMP_4 was set): the room stays on its last palette.
     pub ended: bool,
+    /// The room's battle is being fought (FLAG_TEMP_3 was set when it was made): FireRed makes the cancel task instead of the running one,
+    /// and the room stays on its first palette until the door opens.
+    pub cancel_only: bool,
 }
 
 impl Lighting {
     /// DoPokemonLeagueLightingEffect: the effect of a room, on its first palette.
     pub fn new(champion: bool) -> Self {
         let holds: &'static [u8] = if champion { &CHAMPION_FRAMES } else { &ELITE_FOUR_FRAMES };
-        Lighting { step: 0, timer: holds[0], holds, champion, ended: false }
+        Lighting { step: 0, timer: holds[0], holds, champion, ended: false, cancel_only: false }
+    }
+    /// DoPokemonLeagueLightingEffect with FLAG_TEMP_3 set: the effect that only waits for the open door.
+    pub fn cancel_task(champion: bool) -> Self {
+        Lighting { cancel_only: true, ..Self::new(champion) }
     }
     /// The number of palettes in the ring.
     pub fn palettes(&self) -> usize {
@@ -39,7 +46,7 @@ impl Lighting {
     }
     /// Task_RunPokemonLeagueLightingEffect: one frame. `walked_in` is FLAG_TEMP_2, `held` is FLAG_TEMP_5.
     pub fn tick(&mut self, walked_in: bool, held: bool) {
-        if self.ended || !walked_in || held {
+        if self.ended || self.cancel_only || !walked_in || held {
             return;
         }
         self.timer = self.timer.saturating_sub(1);
@@ -143,6 +150,17 @@ mod tests {
             champion.tick(true, false);
         }
         assert_eq!((champion.step, champion.timer), (0, 20));
+    }
+
+    #[test]
+    fn a_room_whose_battle_is_fought_only_waits_for_the_door() {
+        let mut room = Lighting::cancel_task(false);
+        for _ in 0..200 {
+            room.tick(true, false);
+        }
+        assert_eq!(room.step, 0, "it does not cycle");
+        room.end();
+        assert_eq!(room.step, 10);
     }
 
     #[test]

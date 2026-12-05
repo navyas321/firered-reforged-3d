@@ -152,6 +152,9 @@ pub(super) struct Field {
     /// The frames of the ride that have gone (the shake's count), and the floor the current-floor window names while it is up.
     pub(super) elevator_elapsed: u32,
     pub(super) lift_floor: Option<&'static str>,
+    /// The Pokemon League room's lighting (DoPokemonLeagueLightingEffect, league.rs): the palette it shows, ticked a game frame at a time.
+    /// None outside the League rooms. The renderer reads `step` for the room's tint.
+    pub(super) league_light: Option<firered_native_prototype::league::Lighting>,
     /// The coins box is up (showcoinsbox until hidecoinsbox): field_hud.rs draws it with the money box.
     pub(super) coins_box: bool,
     /// The berry powder vendor's POWDER window is up (field_hud.rs draws it with what the player holds).
@@ -322,6 +325,7 @@ impl Field {
             elevator_frames: 0,
             elevator_elapsed: 0,
             lift_floor: None,
+            league_light: None,
             coins_box: false,
             powder_box: false,
             slots: None,
@@ -2761,6 +2765,14 @@ pub(super) fn update(
                 lift_bell = true;
             }
             field.elevator_elapsed = if field.elevator_frames > 1 { field.elevator_elapsed + 1 } else { 0 };
+            // Task_RunPokemonLeagueLightingEffect: FLAG_TEMP_2 (walked in), FLAG_TEMP_5 (a speech or battle holds the room), FLAG_TEMP_4 (the door is open).
+            if let Some(light) = field.league_light.as_mut() {
+                let flag = |n: u16| session.state.events.flag_get(n);
+                light.tick(flag(0x2), flag(0x5));
+                if flag(0x4) {
+                    light.end();
+                }
+            }
             field.elevator_frames = field.elevator_frames.saturating_sub(1);
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
@@ -3707,6 +3719,7 @@ pub(super) fn update(
                         y,
                     } => {
                         let target_map = field.actor_data.map_id(number)?.to_string();
+                        field.league_light = None;
                         // The one move function (BL-2935): tile, facing, height and free movement together.
                         simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
                         simulation.went_through = true;
@@ -4265,6 +4278,48 @@ pub(super) fn update(
                         }
                         // The trainer's walk to the player (trainer_see.c): the one talked to stands beside him already,
                         // and one who saw him has walked up (field_screen's sighting).
+                        // GetStarterSpecies (field_specials.c 1525): the species of the player's own starter (VAR_STARTER_MON), which the
+                        // Champion's scene has OAK say.
+                        "GetStarterSpecies" => {
+                            let var = session.state.events.var_get(firered_native_prototype::starter::VAR_STARTER_MON)?;
+                            let species = session.data.id(&format!("SPECIES_{}", firered_native_prototype::league::starter_species_name(var)))?;
+                            session.state.events.var_set(destination.unwrap_or(0x800d), species)?;
+                        }
+                        // DoPokemonLeagueLightingEffect (field_specials.c 2133): the room's lighting begins (league.rs); with FLAG_TEMP_3 set (the room's
+                        // battle is being fought) it only waits for the door. The Champion's room has its own, shorter ring.
+                        "DoPokemonLeagueLightingEffect" => {
+                            let champion = simulation.game.map == "league_champion";
+                            field.league_light = Some(if session.state.events.flag_get(0x3) {
+                                firered_native_prototype::league::Lighting::cancel_task(champion)
+                            } else {
+                                firered_native_prototype::league::Lighting::new(champion)
+                            });
+                        }
+                        // Script_UpdateTrainerFanClubGameClear (trainer_fan_club.c 54-70): the first time the game is cleared the Fan Club has its first
+                        // fans: the four members' hiding flags clear and the Club's scene is 1. Where the player has been to the Club already (its scene
+                        // is not 0) it has them.
+                        "Script_UpdateTrainerFanClubGameClear" => {
+                            let scene = session.data.id("VAR_MAP_SCENE_SAFFRON_CITY_POKEMON_TRAINER_FAN_CLUB")?;
+                            if session.state.events.var_get(scene)? == 0 {
+                                for flag in ["FLAG_HIDE_SAFFRON_FAN_CLUB_BLACK_BELT", "FLAG_HIDE_SAFFRON_FAN_CLUB_ROCKER", "FLAG_HIDE_SAFFRON_FAN_CLUB_WOMAN", "FLAG_HIDE_SAFFRON_FAN_CLUB_BEAUTY"] {
+                                    let id = session.data.id(flag)?;
+                                    session.state.events.flag_clear(id);
+                                }
+                                session.state.events.var_set(scene, 1)?;
+                            }
+                        }
+                        // Script_TryGainNewFanFromCounter (trainer_fan_club.c 344): the counter VAR_0x8004 names adds to the Club's timer once the
+                        // Club is open (its scene is 2). The fans themselves are the Club's own (the Club's members are not in the game yet: no
+                        // fan is gained, the timer is kept as FireRed keeps it).
+                        "Script_TryGainNewFanFromCounter" => {
+                            let scene = session.data.id("VAR_MAP_SCENE_SAFFRON_CITY_POKEMON_TRAINER_FAN_CLUB")?;
+                            if session.state.events.var_get(scene)? == 2 {
+                                let which = session.state.events.var_get(0x8004)?;
+                                let timer = session.state.events.var_get(firered_native_prototype::league::VAR_FAN_CLUB_TIMER)?;
+                                let (timer, _gained) = firered_native_prototype::league::fan_timer(timer, which, 0);
+                                session.state.events.var_set(firered_native_prototype::league::VAR_FAN_CLUB_TIMER, timer)?;
+                            }
+                        }
                         "NullFieldSpecial"
                         | "SetUpTrainerMovement"
                         | "ShowTrainerIntroSpeech"
