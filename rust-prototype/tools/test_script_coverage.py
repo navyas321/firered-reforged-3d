@@ -57,7 +57,6 @@ NOT_YET_GROUPS = {
     },
     'Cable Club': {
         'messageautoscroll': "the Centers' Cable Club rooms (link play): VermilionCity_PokemonCenter_2F and the other Centers' 2F",
-        'setwarp': "the Centers' Cable Club rooms (link play)",
         'CloseLink': "the Centers' Cable Club rooms (link play)",
         'DoCableClubWarp': "the Centers' Cable Club rooms (link play)",
         'DoesPartyHaveEnigmaBerry': "the Centers' Cable Club rooms (link play)",

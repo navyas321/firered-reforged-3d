@@ -75,6 +75,17 @@ pub(super) fn entry(game: &Game, world: &World, data: &Data, land_speed: &dyn Fn
     if may_ride(game, world, data, land_speed, member, slot).is_some() { Entry::Ride } else { Entry::None }
 }
 
+/// `answer` with the Cycling Road's rule first (FieldUseFunc_Bike, item_use.c 254-266): while FLAG_SYS_ON_CYCLING_ROAD is set (`on_road`) a rider
+/// cannot get off, whatever asked (the BICYCLE, a card's GET OFF, the ride button): gText_CantDismountBike.
+pub(super) fn answer_on_road(game: &mut Game, world: &World, party: &[Pokemon], data: &Data, land_speed: &dyn Fn(u16) -> Option<f32>, asked: Ask, refusal: String, on_road: bool) {
+    let busy = game.script_locked || game.dialogue.is_some() || game.pending_script.is_some();
+    if riding::cant_dismount(on_road, game.mount.is_some(), busy) {
+        game.dialogue = Some((String::new(), vec![riding::CANT_DISMOUNT.to_string()], 0));
+        return;
+    }
+    answer(game, world, party, data, land_speed, asked, refusal);
+}
+
 /// The answer to an ask, the one rule for the BAG and the card: nothing while a script runs or a line is up; the same use that got
 /// him on gets him off (GetOnOffBike: the card's own Pokemon, or the BICYCLE); else he gets on the Pokemon the ask names (the first of
 /// the party that may carry him for the BICYCLE), and where none may FireRed's refusal line is said.
@@ -231,7 +242,8 @@ pub(super) fn handle(
     let Some(asked) = ask.0.take() else { return };
     menu.forget_back();
     let sim = &mut *sim;
-    answer(&mut sim.game, &sim.world, &session.state.party, &session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), asked, bag_screen::cant_use_line(session.state.player_name()));
+    let on_road = session.state.events.flag_get(riding::FLAG_SYS_ON_CYCLING_ROAD);
+    answer_on_road(&mut sim.game, &sim.world, &session.state.party, &session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), asked, bag_screen::cant_use_line(session.state.player_name()), on_road);
 }
 
 #[cfg(test)]
@@ -435,6 +447,33 @@ mod tests {
             let mut g = Game::new(&world, "viridian_center");
             answer(&mut g, &world, &party, &data, &land, ask_of(press), line.clone());
             assert!(g.mount.is_none() && g.dialogue.as_ref().map(|d| d.1[0].as_str()) == Some("OAK: RED! This isn't the time to use that!"));
+        }
+    }
+
+    /// The Cycling Road (FieldUseFunc_Bike, item_use.c 254-266): with FLAG_SYS_ON_CYCLING_ROAD set, the BICYCLE (the BAG's use, a card's GET
+    /// OFF, the ride button's tap or hold) does not get him off: gText_CantDismountBike, and he is still on it; off the road the same asks get him
+    /// off as they always do.
+    #[test]
+    fn on_the_cycling_road_the_rider_cannot_get_off() {
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let data = Data::source();
+        let line = bag_screen::cant_use_line("RED");
+        let mut made: HashMap<String, models::Model> = HashMap::new();
+        made.insert("red".into(), models::model_from_entry(&serde_json::json!({"key": "red", "file": "models/red/red.glb"})));
+        made.insert("thing_bicycle".into(), models::model_from_entry(&serde_json::json!(
+            {"key": "thing_bicycle", "file": "models/thing_bicycle/thing_bicycle.glb", "bicycle": true, "rideable": true, "ride_speed": 8.9, "ride_scale": 1.0})));
+        let land = |dex: u16| models::land_mount_in(&made, dex).map(|r| r.speed);
+        let party = vec![member(&data, "SPECIES_PIDGEY", 7, 20)];
+        let mut on_the_bike = Game::new(&world, "route17");
+        on_the_bike.mount = Some(Mount::bicycle());
+        for ask in [Ask::Bicycle, Ask::Ride, Ask::BicycleOnly] {
+            let mut g = on_the_bike.clone();
+            answer_on_road(&mut g, &world, &party, &data, &land, ask, line.clone(), true);
+            assert!(g.mount.is_some(), "{ask:?}: still on the bicycle");
+            assert_eq!(g.dialogue.as_ref().map(|d| d.1[0].as_str()), Some("You can't dismount your BIKE here."));
+            let mut off = on_the_bike.clone();
+            answer_on_road(&mut off, &world, &party, &data, &land, ask, line.clone(), false);
+            assert!(off.mount.is_none() && off.dialogue.is_none(), "{ask:?}: off the road he gets off");
         }
     }
 
