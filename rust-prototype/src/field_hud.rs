@@ -36,6 +36,8 @@ pub(super) struct Shown {
     pub coins: Option<u16>,
     /// The berry powder vendor's POWDER window, with the powder the player holds.
     pub powder: Option<u32>,
+    /// The sun or the moon beside the place name (TD-14), none under ALWAYS DAY.
+    pub mark: Option<Icon>,
 }
 
 #[derive(Resource, Default)]
@@ -64,13 +66,17 @@ pub(super) fn hint(s: &Simulation) -> Option<&'static str> {
 
 /// The prompt bar's items while walking. `ride`: None where riding is not allowed (no item), Some(false) on foot (the ride button: a
 /// tap rides, a hold takes the BICYCLE, D-261), Some(true) while he rides (the same button gets off).
-pub(super) fn prompts(pad_ui: bool, pad: &Pad, look: bool, ride: Option<bool>) -> Vec<(String, String)> {
+pub(super) fn prompts(pad_ui: bool, pad: &Pad, look: bool, ride: Option<bool>, shoes: bool) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let mut v = if pad_ui {
         vec![p("L-stick", "MOVE"), p(pad.name(Gb::East), "RUN"), p(pad.name(Gb::South), "TALK"), p(pad.name(Gb::Start), "MENU"), p(pad.name(Gb::West), "TEAM")]
     } else {
         vec![p("WASD", "MOVE"), p("Shift", "RUN"), p("Space", "TALK"), p("Enter", "MENU"), p("T", "TEAM")]
     };
+    // FireRed has no run prompt: the aide's words are its only hint, so the bar names RUN once the RUNNING SHOES are his.
+    if !shoes {
+        v.retain(|(_, a)| a != "RUN");
+    }
     if let Some(riding) = ride {
         let action = if riding { "GET OFF" } else { "RIDE, HOLD BICYCLE" };
         v.push(if pad_ui { p(pad.name(Gb::North), action) } else { p("X", action) });
@@ -105,6 +111,18 @@ pub(super) fn confirm_key(pad_ui: bool, pad: &Pad) -> String {
 pub(super) fn reading(line: &str, pad_ui: bool, pad: &Pad, choice: Option<&ChoiceList>) -> (String, Vec<(String, String)>) {
     let items = list_items(choice, pad_ui, pad).unwrap_or_else(|| vec![(confirm_key(pad_ui, pad), "CONTINUE".to_string())]);
     (line.trim_end().to_string(), items)
+}
+
+/// TD-14: the mark for the hour the game is kept by now (the game's clock or the PC's); none under ALWAYS DAY. The hidden `--hour` switch
+/// writes the game's clock, so a picture run shows the mark of the hour it holds.
+fn day_mark(session: &super::persistence::Session) -> Option<Icon> {
+    use firered_native_prototype::daynight::{self, DayNight, Mark};
+    let mode = session.state.rules().day_night();
+    let pc = if mode == DayNight::PcClock { super::persistence::pc_clock_secs() } else { 0 };
+    daynight::mark(mode, daynight::hour(mode, session.state.day_time, pc)).map(|m| match m {
+        Mark::Sun => Icon::Sun,
+        Mark::Moon => Icon::Moon,
+    })
 }
 
 /// Draws the chip, the bar and the hint over the field.
@@ -148,7 +166,16 @@ pub(super) fn draw(
         place: super::start_menu::place(&s),
         prompts: match speaking {
             Some(items) => items,
-            None if visible && free => prompts(pad_ui, &pad, p.third_person, s.game.can_ride_here(&s.world).then_some(s.game.mount.is_some())),
+            None if visible && free => {
+                let mut items = prompts(pad_ui, &pad, p.third_person, s.game.can_ride_here(&s.world).then_some(s.game.mount.is_some()), s.game.running_shoes);
+                // A flyer under him: the ride button rises and lands (flight.rs FL-6).
+                if let Some(word) = firered_native_prototype::flight::prompt(&s.game, &s.world) {
+                    if let Some(item) = items.iter_mut().find(|(_, action)| action == "GET OFF") {
+                        item.1 = word.to_string();
+                    }
+                }
+                items
+            }
             None => Vec::new(),
         },
         hint: hint(&s)
@@ -158,6 +185,7 @@ pub(super) fn draw(
         money: field.money_box.then_some(session.state.money).filter(|_| !screen_over),
         coins: field.coins_box.then_some(session.state.coins).filter(|_| !screen_over),
         powder: field.powder_box.then_some(session.state.berry_powder).filter(|_| !screen_over),
+        mark: day_mark(&session),
     };
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let state = format!("{shown:?}");
@@ -181,7 +209,7 @@ pub(super) fn draw(
         .with_children(|root| {
             if shown.visible && !shown.list {
                 root.spawn(Node { position_type: PositionType::Absolute, left: px(t::MARGIN), top: px(t::FIELD_CHIP_TOP), ..default() })
-                    .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &shown.place, None));
+                    .with_children(|x| parts::info_chip_marked(x, &kit, Icon::Place, &shown.place, None, shown.mark));
             }
             if let Some(floor) = &shown.floor {
                 root.spawn(Node { position_type: PositionType::Absolute, right: px(t::MARGIN), top: px(t::FIELD_CHIP_TOP), ..default() })
@@ -228,16 +256,16 @@ mod tests {
 
     #[test]
     fn the_bar_names_the_device_in_use() {
-        let keys = prompts(false, &Pad::default(), true, None);
+        let keys = prompts(false, &Pad::default(), true, None, true);
         assert_eq!(keys.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["MOVE", "RUN", "TALK", "MENU", "TEAM", "LOOK"]);
         assert_eq!(keys[2].0, "Space");
-        let buttons = prompts(true, &Pad::default(), false, None);
+        let buttons = prompts(true, &Pad::default(), false, None, true);
         assert_eq!(buttons.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["L-stick", "B", "A", "Menu", "X"]);
         for (g, _) in &buttons {
             assert!(super::super::gamepad::keyboard_keys_named(g).is_empty(), "{g}");
         }
         // The ride button where riding is allowed (D-261): X on the keyboard, Y on the controller; GET OFF while he rides.
-        let riding = |pad_ui: bool, on: bool| prompts(pad_ui, &Pad::default(), false, Some(on)).pop().unwrap();
+        let riding = |pad_ui: bool, on: bool| prompts(pad_ui, &Pad::default(), false, Some(on), true).pop().unwrap();
         assert_eq!(riding(false, false), ("X".to_string(), "RIDE, HOLD BICYCLE".to_string()));
         assert_eq!(riding(true, false), ("Y".to_string(), "RIDE, HOLD BICYCLE".to_string()));
         assert_eq!(riding(true, true).1, "GET OFF");

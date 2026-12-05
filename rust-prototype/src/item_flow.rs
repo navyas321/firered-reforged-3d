@@ -286,6 +286,10 @@ fn choose_mon(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnab
     if data.ids.get("ITEM_LINKING_CORD") == Some(&item) {
         return cord_begin(team, state, data, runnable, slot);
     }
+    // D-540: the METAL COAT is USED on MELTAN as a stone is (MELMETAL); on any other kind it would have no effect.
+    if iu::used_for_evolution(data, item) {
+        return use_for_evolution(team, state, data, runnable, item, slot);
+    }
     // A move tutor's lesson (TryTutorSelectedMon): the tutor's move, taught as a TM's is.
     if let Some(tutor) = team.tutor {
         tutor_begin(team, state, data, runnable, tutor, slot);
@@ -303,6 +307,23 @@ fn choose_mon(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnab
         return Then::Stay;
     }
     use_plain(team, state, data, runnable, item, slot, 0)
+}
+
+/// An item used for the evolution a kind has by it (`iu::stone_target`), refused before the National POKéDEX for a kind past the first 151, as a stone is
+/// (MonCanEvolve); the item is used up when the scene starts.
+fn use_for_evolution(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, item: u16, slot: usize) -> Then {
+    let Some(into) = state.party.get(slot).and_then(|m| iu::stone_target(data, m.species, item)) else {
+        say(team, vec![iu::wont_have_effect(data)]);
+        return Then::Stay;
+    };
+    if iu::evolution_gated(data, into, state.national_pokedex_enabled()) {
+        say(team, vec![iu::wont_have_effect(data)]);
+        return Then::Stay;
+    }
+    use_up(state, data, item);
+    team.evolve = Some((slot, into));
+    team.note = None;
+    finish_note(team, state, data, runnable)
 }
 
 /// A on a move for a PP item.
@@ -375,11 +396,25 @@ fn teach_begin(team: &mut Team, state: &mut State, data: &Data, runnable: &Runna
 /// TryTutorSelectedMon (party_menu.c 5391): not compatible (CanLearnTutorMove), knows it already, learns it at once into a free slot, or
 /// asks. The screen closes after the first two lines, as after a TM's.
 fn tutor_begin(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, tutor: usize, slot: usize) {
+    use firered_native_prototype::core::{cape_brink_flag, MOVETUTOR_FRENZY_PLANT, MOVETUTOR_HYDRO_CANNON};
+    let finals = state.rules().ultimate_finals();
+    let mut tutor = tutor;
+    // The Cape Brink tutor under Modern (SV-17): the player chose the Pokemon, so the move is its line's (FRENZY PLANT for a grass final ...);
+    // the script's number follows it (0x8005 and the copy 0x8009), for the flag HasLearnedAllMovesFromCapeBrinkTutor sets.
+    let brink = (MOVETUTOR_FRENZY_PLANT..=MOVETUTOR_HYDRO_CANNON).contains(&tutor);
+    if brink && finals {
+        if let Some(own) = data.cape_brink_tutor_of(state.party[slot].species, true) {
+            tutor = own;
+            team.tutor = Some(own);
+        }
+    }
     let Some(mv) = data.tutor_move(tutor) else { return };
     let mon = &state.party[slot];
     let name = name_of(data, mon);
     let move_name = super::pokemon_screen::move_name(data, mv);
-    if !data.can_learn_tutor(mon.species, tutor) {
+    // One lesson of each (FLAG_TUTOR_*), and only at friendship 255 (field_specials.c 2237): FireRed's script made sure for the lead, Modern's choice here.
+    let spent = brink && (state.events.flag_get(cape_brink_flag(tutor)) || mon.friendship != 255);
+    if !data.can_learn_tutor_as(mon.species, tutor, finals) || spent {
         say(team, words(data, "gText_PkmnCantLearnMove", &name, &move_name));
     } else if mon.moves.contains(&mv) {
         say(team, words(data, "gText_PkmnAlreadyKnows", &name, &move_name));
@@ -428,9 +463,15 @@ fn finish_teach(team: &mut Team, state: &mut State, data: &Data, replace: Option
     if item == super::team_screen::TUTOR_ITEM {
         // A tutor's lesson (Task_LearnNextMoveOrClosePartyMenu, LEARN_VIA_TUTOR): no friendship, no item, and the script's answer is TRUE.
         let _ = state.events.var_set(0x800d, 1);
+        // The Cape Brink tutor's number is the script's (0x8005, copied to 0x8009): the chosen kind's own under Modern.
+        if let Some(tutor) = team.tutor.filter(|t| (firered_native_prototype::core::MOVETUTOR_FRENZY_PLANT..=firered_native_prototype::core::MOVETUTOR_HYDRO_CANNON).contains(t)) {
+            let _ = state.events.var_set(0x8005, tutor as u16);
+            let _ = state.events.var_set(0x8009, tutor as u16);
+        }
     } else {
         mon.adjust_friendship(data, firered_native_prototype::core::FriendshipEvent::LearnTmhm);
-        if !tm_case::is_hm_item(data, item) {
+        // TMS KEPT (the Modern rows): a TM is not used up under today's rule.
+        if !tm_case::is_hm_item(data, item) && !state.rules().tms_kept() {
             state.bag.remove(data, item, 1);
         }
     }
@@ -672,6 +713,37 @@ mod tests {
         assert!(state.bag.has(&data, cord, 1));
     }
 
+    /// 0.25.0 (D-540) through the real path: a METAL COAT used on MELTAN makes MELMETAL as a stone does, once the National POKéDEX is on (before it
+    /// the evolution is refused and the COAT kept); used on any other kind it would have no effect, and is kept.
+    #[test]
+    fn a_metal_coat_used_on_meltan_makes_melmetal() {
+        let (data, mut state, run) = setup();
+        let coat = give(&mut state, &data, "ITEM_METAL_COAT", 2);
+        assert_eq!(iu::field_use(&data, coat), iu::FieldUse::Party);
+        let (meltan, melmetal) = (data.ids["SPECIES_MELTAN"], data.ids["SPECIES_MELMETAL"]);
+        state.party = vec![mon_of(&data, "SPECIES_ONIX", 30), mon_of(&data, "SPECIES_MELTAN", 50)];
+        let mut team = Team::default();
+        // ONIX: nothing happens, the COAT is kept.
+        begin(&mut team, &mut state, &data, coat);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
+        assert_eq!(lines(&team), vec![iu::wont_have_effect(&data)]);
+        assert!(state.bag.has(&data, coat, 2));
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Left);
+        // MELTAN before the National POKéDEX: refused, kept.
+        begin(&mut team, &mut state, &data, coat);
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
+        assert_eq!((lines(&team), state.party[1].species), (vec![iu::wont_have_effect(&data)], meltan));
+        assert!(state.bag.has(&data, coat, 2));
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Left);
+        // With it: the scene follows and one COAT is used up.
+        state.enable_national_pokedex().unwrap();
+        begin(&mut team, &mut state, &data, coat);
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Evolve(1, melmetal));
+        assert!(state.bag.has(&data, coat, 1) && !state.bag.has(&data, coat, 2));
+    }
+
     #[test]
     fn a_potion_asks_who_heals_uses_itself_up_and_says_firered_s_line() {
         let (data, mut state, run) = setup();
@@ -822,6 +894,7 @@ mod tests {
     #[test]
     fn a_tm_is_learned_into_a_free_slot_and_used_up() {
         let (data, mut state, run) = setup();
+        state.rules = Some(firered_native_prototype::core::Rules::firered());
         let tm = give(&mut state, &data, "ITEM_TM39", 2);
         let slot = geodude(&data, &mut state);
         let mut team = Team::default();
@@ -832,6 +905,29 @@ mod tests {
         assert!(state.bag.has(&data, tm, 1) && !state.bag.has(&data, tm, 2), "one TM39 left");
         dismiss(&mut team, &mut state, &data, &run);
         assert!(!team.open);
+    }
+
+    /// TMS NOT USED UP (the Modern rows): under Modern's rule the same lesson leaves both TM39 in the bag; the row OFF alone uses it up; an HM
+    /// is kept either way.
+    #[test]
+    fn a_tm_stays_in_the_bag_under_the_modern_rule() {
+        let (data, mut state, run) = setup();
+        let tm = give(&mut state, &data, "ITEM_TM39", 2);
+        assert!(state.rules().tms_kept());
+        let slot = geodude(&data, &mut state);
+        let mut team = Team::default();
+        teach(&mut team, &mut state, &data, &run, tm, slot);
+        assert_eq!(lines(&team), vec!["GEODUDE learned ROCK TOMB!".to_string()]);
+        assert!(state.bag.has(&data, tm, 2), "both TM39 kept");
+        // The row OFF on its own: used up.
+        state.rules = Some(firered_native_prototype::core::Rules { tms_kept: Some(false), ..firered_native_prototype::core::Rules::modern() });
+        let slot = {
+            state.party[slot].moves[1] = 0;
+            slot
+        };
+        dismiss(&mut team, &mut state, &data, &run);
+        teach(&mut team, &mut state, &data, &run, tm, slot);
+        assert!(state.bag.has(&data, tm, 1) && !state.bag.has(&data, tm, 2), "one used up with the row OFF");
     }
 
     /// Not compatible, and already known: FireRed's words, the TM kept.
@@ -857,6 +953,7 @@ mod tests {
     #[test]
     fn with_four_moves_it_asks_which_to_forget_and_an_hm_move_is_never_forgotten() {
         let (data, mut state, run) = setup();
+        state.rules = Some(firered_native_prototype::core::Rules::firered());
         let tm = give(&mut state, &data, "ITEM_TM39", 1);
         let slot = geodude(&data, &mut state);
         state.party[slot].moves = [data.ids["MOVE_TACKLE"], data.ids["MOVE_CUT"], data.ids["MOVE_DEFENSE_CURL"], data.ids["MOVE_ROCK_THROW"]];

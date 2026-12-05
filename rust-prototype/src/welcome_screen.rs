@@ -410,6 +410,9 @@ fn figure(root: &mut ChildSpawnerCommands, kit: &Kit, picture: &Portrait, st: &s
             ))
             .with_child(kit.text(t::Type { bold: true, size: height * 0.6 }, ch.to_string(), t::LETTER_INK));
         }
+        (Portrait::Icon(img), _) => {
+            root.spawn((super::ui_parts::mon_icon_image(img.clone(), t::UNTINTED), Node { position_type: PositionType::Absolute, left: px(st.foot_x - height / 2.), top: px(ground - height), width: px(height), height: px(height), ..default() }));
+        }
         (Portrait::Battle(img) | Portrait::Item(img) | Portrait::Model(img), _) => {
             root.spawn((ImageNode::new(img.clone()), Node { position_type: PositionType::Absolute, left: px(st.foot_x - height / 2.), top: px(ground - height), width: px(height), height: px(height), ..default() }));
         }

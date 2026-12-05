@@ -12,9 +12,13 @@ macro_rules! eprintln {
 mod bag_draw;
 mod boxes_screen;
 mod ride_field;
+mod follow_field;
+mod surf_field;
+mod flight_field;
 mod bag_screen;
 mod escape_scene;
 mod itemfinder_scene;
+mod vs_seeker_scene;
 mod fishing_scene;
 mod choice_screen;
 mod slot_screen;
@@ -23,6 +27,7 @@ mod choice_smoke;
 mod bill_smoke;
 mod pc_smoke;
 mod teleporter_screen;
+mod ferry_screen;
 mod ss_anne_screen;
 mod battle_director;
 mod battle_flow_smoke;
@@ -40,28 +45,38 @@ mod looks_smoke;
 mod display;
 mod letsgo_material;
 mod evolution_screen;
+mod hatch_screen;
 mod after_catch;
 mod scripted_battle;
 mod heal_screen;
 mod pc_screen;
 mod exhibit;
+mod daynight_scene;
 mod field_hud;
 mod field_screen;
+mod legend_look;
 mod gamepad;
 mod input_gate;
 mod menu_sounds;
 mod music;
 mod script_music;
 mod sound_device;
+mod billboard;
 mod models;
 mod files;
 mod imports;
 mod launcher;
 mod launcher_smoke;
+mod battle_blur;
 mod story_smoke;
+mod story_smoke_boulders;
 mod story_smoke_cascade;
 mod story_smoke_flute;
+mod story_smoke_soul;
+mod story_smoke_marsh;
 mod story_smoke_thunder;
+mod story_smoke_league;
+mod story_smoke_volcano;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -82,6 +97,8 @@ mod smoke;
 mod motion_probe;
 mod grass_smoke;
 mod roaming;
+mod shiny_sparkle;
+mod size_aura;
 mod roam_smoke;
 mod walk_stills;
 mod script_stills;
@@ -114,8 +131,11 @@ mod pokedex_screen;
 mod pokemon_screen;
 mod team_screen;
 mod level_up_panel;
+mod hall_of_fame_screen;
+mod league_light;
 mod town_map_screen;
 mod trainer_card;
+mod fame_screen;
 mod report;
 mod team_smoke;
 mod service_smoke;
@@ -123,6 +143,7 @@ mod shop_draw;
 mod shop_screen;
 mod shop_smoke;
 mod ride_smoke;
+mod stutter_smoke;
 mod own_smoke;
 mod exhibit_smoke;
 mod smoke_report;
@@ -242,6 +263,8 @@ fn gpu_preprocessing_for_run(p: &Preferences, args: &[String]) -> bool {
 /// part was drawn and only the blended ones (sorted, batched apart) were: 142 of 151 portraits empty, the 9 drawn
 /// exactly the kinds with fire or wings. With the setting off this says the card has no GPU preprocessing, after
 /// the render plugins have read it, so each view's phases are the CPU path's own. Holds whether the setting is off.
+/// What one frame may upload of meshes and textures to the GPU (the soft limit of `RenderAssetBytesPerFrame`: an asset is never cut).
+const RENDER_ASSET_BYTES_PER_FRAME: usize = 4 << 20;
 struct CpuPreprocessingEverywhere(bool);
 impl Plugin for CpuPreprocessingEverywhere {
     fn build(&self, _: &mut App) {}
@@ -488,11 +511,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 30] = [
+const TEST_FLAGS: [&str; 31] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", "--dense-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", "--dense-smoke", "--stutter-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -575,6 +598,14 @@ fn main() {
     } else {
         PathBuf::from("assets")
     };
+    // O4 (MO-37, MO-39): a player with Let's Go has its effects manifest Setup made on this PC (assets/letsgo_effects): the rows it dresses are
+    // installed before anything draws. With FireRed alone there is no manifest and every row plays as the file has it.
+    if let Some(fx) = firered_native_prototype::letsgo_dress::read(&asset_root) {
+        let rows = firered_native_prototype::letsgo_dress::dress_all(firered_native_prototype::move_looks::looks(), &fx);
+        let (pictures, _) = firered_native_prototype::letsgo_dress::needed(&rows);
+        move_kit::set_external(pictures.iter().map(|s| format!("{}{s}", firered_native_prototype::letsgo_dress::PICTURE_PREFIX)).collect());
+        firered_native_prototype::move_looks::install_dress(rows);
+    }
     if args.iter().any(|v| v == "--check") {
         persistence::check_world(&world, &base).expect("Native field startup/integration");
         field_screen::check_walking(&world).expect("Native walking encounters/Repel integration");
@@ -636,7 +667,8 @@ fn main() {
     // Every battle ending through the director, see battle_flow_smoke (W4).
     let battle_flow = args.iter().any(|a| a == "--battle-flow-smoke");
     // 0.11.0 L1: every move's look, played in a hidden battle, see looks_smoke.
-    let battle_looks = args.iter().any(|a| a == "--battle-looks-smoke");
+    // The picture runs (`--battle-looks-pictures`, `--battle-looks-sheet`) are this smoke playing for stills: they start it too.
+    let battle_looks = args.iter().any(|a| matches!(a.as_str(), "--battle-looks-smoke" | "--battle-looks-pictures" | "--battle-looks-sheet"));
     // The Team screen end to end, see team_smoke (T7).
     let team_smoke = args.iter().any(|a| a == "--team-smoke");
     // The nurse, Mom and shop clerks with story scripts off, see service_smoke (T6).
@@ -645,6 +677,8 @@ fn main() {
     let shop_smoke = args.iter().any(|a| a == "--shop-smoke");
     // Riding in the field, played with real key events (R6), see ride_smoke.
     let ride_smoke = args.iter().any(|a| a == "--ride-smoke");
+    // The frame time of every frame over borders and doors, as the player walks them, see stutter_smoke.
+    let stutter_smoke = args.iter().any(|a| a == "--stutter-smoke");
     // 0.12.0 (own scenes): a Story game's gift from the girl in Cerulean City, see own_smoke.
     let own_smoke = args.iter().any(|a| a == "--own-smoke");
     // 0.10.5: the Pewter Museum's fossil exhibits read as a player reads them, see exhibit_smoke.
@@ -697,6 +731,12 @@ fn main() {
             "pallet"
         },
     );
+    // QA: --cell <x> <y> starts on that cell of the map (a proof that starts at a person).
+    if let Some(i) = args.iter().position(|a| a == "--cell") {
+        if let (Some(x), Some(y)) = (args.get(i + 1).and_then(|v| v.parse().ok()), args.get(i + 2).and_then(|v| v.parse().ok())) {
+            game.position = Cell(x, y);
+        }
+    }
     if field_smoke || field_dialogue {
         let npc = world
             .map("route1")
@@ -891,6 +931,17 @@ fn main() {
         prefs.hud_hidden = false;
         // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
         prefs.third_person = bill_smoke || pc_smoke || ride_smoke || args.iter().any(|a| a == "--gym-beams");
+    }
+    if stutter_smoke {
+        // The player's own way of playing: free movement, the third-person camera, every setting as a player has it, nothing
+        // that starts a battle (the walk must not be stopped).
+        prefs.path = base.join("stutter-smoke-config.ini");
+        prefs.quick_start = true;
+        prefs.third_person = true;
+        prefs.free_move = true;
+        prefs.menu = false;
+        prefs.wild_encounters = false;
+        prefs.roaming = true;
     }
     if battle_flow || battle_looks {
         prefs.path = base.join("battle-flow-config.ini");
@@ -1141,6 +1192,11 @@ fn main() {
         ))
         .insert_resource(ClearColor(FIELD_SKY))
         .init_resource::<presentation::WorldShift>()
+        .init_resource::<presentation::RingScenes>()
+        .init_resource::<presentation::BorderTrees>()
+        .init_resource::<presentation::TerrainAhead>()
+        .init_resource::<presentation::SceneAhead>()
+        .init_resource::<presentation::Gust>()
         .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
             focused_mode: UpdateMode::Continuous,
@@ -1265,6 +1321,10 @@ fn main() {
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
+        .add_plugins(stutter_smoke::RenderMarks)
+        // A map's Let's Go scenes load a few at a time after a crossing, and their meshes and textures each cost the frame they are put on
+        // the GPU in whole (PrepareAssets: 100 ms and more in one frame): given at most this much a frame, they wait a few frames instead.
+        .insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(RENDER_ASSET_BYTES_PER_FRAME))
         // The particle library and the OPTION row's setting (after DefaultPlugins: it reads the render device in finish).
         .add_plugins(dense::DensePlugin)
         .add_systems(Update, dense::follow_option)
@@ -1273,6 +1333,7 @@ fn main() {
         .init_resource::<letsgo_material::LgImages>()
         .init_resource::<letsgo_material::GlbTextures>()
         .init_resource::<letsgo_material::FadeBuffer>()
+        .add_plugins(letsgo_material::FadeUpload)
         .insert_resource(letsgo_material::CharShading::from_args(&args))
         .init_resource::<letsgo_material::LookOnly>()
         .init_resource::<letsgo_material::LgOwners>()
@@ -1286,11 +1347,16 @@ fn main() {
         .init_resource::<bag_screen::BagScreen>()
         .init_resource::<escape_scene::EscapeScene>()
         .init_resource::<itemfinder_scene::ItemfinderScene>()
+        .init_resource::<vs_seeker_scene::VsSeekerScene>()
         .init_resource::<escape_scene::PlayerLift>()
         .init_resource::<fishing_scene::FishingScene>()
         .init_resource::<bag_draw::BagDraw>()
         .init_resource::<trainer_card::TrainerCard>()
+        .init_resource::<fame_screen::FameScreen>()
         .init_resource::<town_map_screen::TownMapScreen>()
+        .init_resource::<hall_of_fame_screen::HallOfFameScreen>()
+        .add_systems(Update, hall_of_fame_screen::draw)
+        .add_systems(Update, league_light::apply)
         .init_resource::<pokedex_screen::PokedexScreen>()
         .init_resource::<option_screen::OptionScreen>()
         .init_resource::<field_hud::FieldHud>()
@@ -1301,13 +1367,18 @@ fn main() {
         .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
+        .init_resource::<hatch_screen::HatchStage>()
+        .add_systems(Update, hatch_screen::update.after(evolution_screen::update))
+        .add_systems(Update, hatch_screen::stage.after(hatch_screen::update))
+        .add_systems(Update, hatch_screen::draw.after(evolution_screen::draw))
         .init_resource::<boxes_screen::BoxesScreen>()
         .init_resource::<ride_field::RideAsk>()
-        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, town_map_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, fame_screen::draw, town_map_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
         .add_systems(Update, battle_stage::track_safe_bottom)
         .add_systems(Update, fade::update.after(advance))
+        .add_systems(Update, battle_blur::update)
         .add_systems(Update, script_music::draw.after(field_screen::update))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
@@ -1354,6 +1425,22 @@ fn main() {
         .add_systems(PreUpdate, talk_stills::drive.after(gamepad::translate))
         .add_systems(Update, talk_stills::capture.after(models::update))
         .init_resource::<exhibit::View>()
+        // Day and night (0.20.0): the clock, the hour's light on the sun, the ambient light, the haze and the dome. After the field (it
+        // says whether the player can walk) and the exhibit (its dimming); before the sky, the haze's fog and the dome are written.
+        .init_resource::<daynight_scene::DayLook>()
+        .init_resource::<daynight_scene::Walking>()
+        .init_resource::<daynight_scene::Indoors>()
+        .init_resource::<daynight_scene::LightDim>()
+        .insert_resource(daynight_scene::HourPin::from_args(&args))
+        .add_systems(
+            Update,
+            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, letsgo_material::tint_skies)
+                .chain()
+                .after(field_screen::update)
+                .after(exhibit::drive)
+                .before(presentation::effects)
+                .before(letsgo_material::sky),
+        )
         .add_systems(Update, (exhibit::track, exhibit::drive, exhibit::see_through).chain().after(field_screen::update).before(presentation::animate))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
@@ -1361,8 +1448,12 @@ fn main() {
         .add_systems(Update, move_look::warm)
         .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
+        .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
+        .add_systems(Update, size_aura::field_auras.after(roaming::update))
         .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
+        .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
+        .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
@@ -1397,6 +1488,10 @@ fn main() {
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
+        .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
+        .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
+        .add_systems(PostUpdate, (stutter_smoke::count_roots, stutter_smoke::mark_post).chain().before(bevy::transform::TransformSystems::Propagate))
+        .add_systems(Last, stutter_smoke::mark_last)
         .insert_resource(shop_smoke::ShopSmoke::new(shop_smoke, base.join("shop-smoke-result.json")))
         .add_systems(PreUpdate, shop_smoke::drive.after(gamepad::translate))
         .insert_resource(own_smoke::OwnSmoke::new(own_smoke, base.join("own-smoke-result.json")))
@@ -1415,15 +1510,20 @@ fn main() {
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .init_resource::<ss_anne_screen::ShipDraw>()
         .add_systems(Update, ss_anne_screen::update.after(models::update))
+        .init_resource::<ferry_screen::FerryDraw>()
+        .add_systems(Update, ferry_screen::update.after(presentation::animate).after(battle_stage::camera))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
         // E-2: the base stats follow the rules before anything this frame reads a Pokemon's stats.
         .add_systems(PreUpdate, persistence::follow_rules)
+        .add_systems(PreUpdate, persistence::follow_shoes)
         .init_resource::<models::ModelCache>()
         .init_resource::<menu_repeat::MenuRepeat>()
         .init_resource::<dex_model::DexModel>()
         .init_resource::<fade::Fade>()
+        .init_resource::<battle_blur::Blur>()
+
         .init_resource::<after_catch::DexPage>()
         .init_resource::<script_music::ScriptMusic>()
         .init_resource::<models::KindGraphs>()
@@ -1433,7 +1533,13 @@ fn main() {
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, models::ride_mount.after(models::update))
+        .init_resource::<follow_field::Follow>()
+        .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
+        .add_systems(Update, follow_field::talk.after(input).before(advance))
+        .add_systems(Update, models::follower_model.after(follow_field::observe))
         .add_systems(Update, ride_field::keep.before(models::update))
+        .add_systems(Update, surf_field::drive.after(advance).before(models::update))
+        .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::widen.before(presentation::rebuild), flight_field::frame_log))
         .add_systems(Update, models::fill_bases)
         .insert_resource(report::game_log().clone())
         .add_systems(Update, (report::press, report::draw))
@@ -1442,17 +1548,29 @@ fn main() {
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
+        .add_systems(Update, presentation::keep_instances.after(presentation::rebuild))
+        .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
+        .add_systems(Update, presentation::build_ahead.after(presentation::rebuild))
+        .add_systems(Update, presentation::build_ahead_scenery.after(presentation::rebuild))
+        .add_systems(Update, presentation::hide_ahead_pieces.after(presentation::build_ahead_scenery))
+        .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
+        .add_systems(Last, fade::drawn)
+        .add_systems(Update, stutter_smoke::mark_rebuild_start.before(presentation::rebuild))
+        .add_systems(Update, stutter_smoke::mark_rebuild_end.after(presentation::rebuild).before(presentation::keep_instances))
+        .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_start.before(bevy::scene::scene_spawner_system))
+        .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_end.after(bevy::scene::scene_spawner_system))
+        .add_systems(Update, legend_look::update.after(presentation::animate))
         .add_systems(PreUpdate, letsgo_material::hold_textures.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .add_systems(PostUpdate, display::pointer)
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, letsgo_material::rebind).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
             Update,
             (
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, itemfinder_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, town_map_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), slot_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
@@ -1462,7 +1580,7 @@ fn main() {
                 presentation::rebuild,
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::backdrop, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::camera, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
+                (battle_stage::update, battle_stage::backdrop, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
                 presentation::sway,
                 models::update,
                 (music::update, sound_device::output).chain(),
@@ -1495,8 +1613,8 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
-    (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>),
-    (mut title_screen, mut welcome): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>),
+    (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
+    (mut title_screen, mut welcome, fame): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1574,7 +1692,7 @@ fn input(
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || report_screen.blocks_field() {
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;
@@ -1719,7 +1837,7 @@ fn input(
         // The RULES group (BL-2989 G1): the preset row sets every rule; a rule row on its own.
         if pick == Some(KeyCode::F13) {
             let r = session.state.rules();
-            session.state.rules = Some(r.step_preset(i32::from(pad.option_dir)));
+            session.switch_rules(&mut s.game, r.step_preset(i32::from(pad.option_dir)));
         }
         if pick == Some(KeyCode::F14) {
             let mut r = session.state.rules();
@@ -1779,16 +1897,93 @@ fn input(
             r.regional_forms = Some(!r.regional_forms());
             session.state.rules = Some(r);
         }
+        // WILD SIZE AND AURA (SZ-6): wild Pokemon in five sizes with an aura on the largest and smallest, or every one average.
+        if pick == Some(KeyCode::F10) {
+            let mut r = session.state.rules();
+            r.wild_size = Some(!r.wild_size());
+            session.state.rules = Some(r);
+        }
+        // DAY AND NIGHT (0.20.0, TD-1): GAME TIME, PC CLOCK, ALWAYS DAY; left goes back, right and A go on.
+        if pick == Some(KeyCode::F9) {
+            let mut r = session.state.rules();
+            r.day_night = Some(if pad.option_dir < 0 { r.day_night().previous() } else { r.day_night().next() });
+            session.state.rules = Some(r);
+        }
         // FREE PREMIER BALL (BL-3276): a PREMIER BALL thrown in for every ten POKé BALLS bought, or none.
         if pick == Some(KeyCode::F31) {
             let mut r = session.state.rules();
             r.premier_bonus = Some(!r.premier_ball_bonus());
             session.state.rules = Some(r);
         }
+        // The Modern rows: TMs not used up, no bag limit, a REPEL asked for again.
+        if pick == Some(KeyCode::F2) {
+            let mut r = session.state.rules();
+            r.tms_kept = Some(!r.tms_kept());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::F3) {
+            let mut r = session.state.rules();
+            r.bag_unlimited = Some(!r.bag_unlimited());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::F4) {
+            let mut r = session.state.rules();
+            r.repel_again = Some(!r.repel_again());
+            session.state.rules = Some(r);
+        }
+        // BADGE STAT BOOSTS: FireRed's tenth from the badges in battle, or none.
+        if pick == Some(KeyCode::F7) {
+            let mut r = session.state.rules();
+            r.badge_boost = Some(!r.badge_boost());
+            session.state.rules = Some(r);
+        }
+        // BATTLE SCENES (MO-26): FULL, PLAIN, OFF, FULL.
+        if pick == Some(KeyCode::Convert) {
+            let mut r = session.state.rules();
+            r.battle_scenes = Some(firered_native_prototype::big_moments::Scenes::from_index(r.battle_scenes()).next().index());
+            session.state.rules = Some(r);
+        }
         // MEGA EVOLUTION (MG-1): stones and the KEY STONE work in battle, or do nothing.
         if pick == Some(KeyCode::F33) {
             let mut r = session.state.rules();
             r.mega = Some(!r.mega_evolution());
+            session.state.rules = Some(r);
+        }
+        // BREEDING (BR-6, ST-13, HA-15): each of the later games' egg rules is its own row; ON is Modern's, OFF is FireRed's.
+        if pick == Some(KeyCode::F35) {
+            let mut r = session.state.rules();
+            r.egg_nature = Some(!r.egg_nature());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang1) {
+            let mut r = session.state.rules();
+            r.egg_ivs = Some(!r.egg_ivs());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang2) {
+            let mut r = session.state.rules();
+            r.egg_mother_moves = Some(!r.egg_mother_moves());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang3) {
+            let mut r = session.state.rules();
+            r.egg_ball = Some(!r.egg_ball());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang4) {
+            let mut r = session.state.rules();
+            r.egg_ability = Some(!r.egg_ability());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang5) {
+            let mut r = session.state.rules();
+            r.egg_cycles = Some(!r.egg_cycles());
+            session.state.rules = Some(r);
+        }
+        // MASTER TRAINERS (MT-1): Let's Go's Master Trainers after the Hall of Fame, or none. Its own key: F35 is EGG NATURE's.
+        if pick == Some(KeyCode::F6) {
+            let mut r = session.state.rules();
+            r.master_trainers = Some(!r.master_trainers());
             session.state.rules = Some(r);
         }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.

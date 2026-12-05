@@ -5,7 +5,8 @@
 //! - A recovery point (`native-state.recovery.json`) is written after each battle, each heal, each map
 //!   change and on a normal exit, never during a battle, a script or a dialogue (an exit then keeps the
 //!   last one). It is OPTION's AUTOSAVE (BL-2960): off, nothing is written.
-//! - `save_format`: missing means 1 (v0.2.0); this version writes 2 (nicknames, saved_at). Older
+//! - `save_format`: missing means 1 (v0.2.0); 2 added nicknames and saved_at; this version writes 3 (the game's time of
+//!   day, `State::day_time`, 0.20.0). Older
 //!   formats are upgraded on load. A file that cannot be read is kept untouched and reported.
 //! - One bag: the Route 1 Potion of the scripts-off game goes straight into the real bag.
 //! - The guard against a failed write (V3-5 of the launcher design, D-281): a save is written beside the old
@@ -25,7 +26,7 @@ use std::path::{Path, PathBuf};
 pub(super) const DAMAGED_LINE: &str = "This save was damaged. The last good one was loaded.";
 
 /// The save format this version writes.
-pub(super) const SAVE_FORMAT: u32 = 2;
+pub(super) const SAVE_FORMAT: u32 = 3;
 fn format_one() -> u32 {
     1
 }
@@ -42,9 +43,11 @@ struct Position {
 }
 impl Position {
     fn capture(game: &Game) -> Self {
+        // A save made in the sky is made where he rose from, on the flyer (FL-13: nothing strands him; he lands on loading).
+        let (map, cell) = game.sky.as_ref().map_or((game.map.clone(), game.position), |s| (s.home_map.clone(), s.home));
         Self {
-            map: game.map.clone(),
-            cell: game.position,
+            map,
+            cell,
             facing: game.facing,
             running_shoes: game.running_shoes,
             mount: game.mount,
@@ -159,6 +162,11 @@ pub fn local_stamp() -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}.{:02}.{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
+/// The PC's local time of day in seconds since midnight (PC CLOCK, TD-3).
+pub(super) fn pc_clock_secs() -> u32 {
+    (now_secs() as i64 + local_offset_secs()).rem_euclid(86_400) as u32
+}
+
 #[cfg(windows)]
 fn local_offset_secs() -> i64 {
     #[repr(C)]
@@ -249,12 +257,19 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
         return Err(format!("it was made by a newer version (format {})", saved.save_format));
     }
     // Upgrade: format 1 (v0.2.0) only lacks fields that have defaults (nicknames, saved_at).
+    // Format 3 (0.20.0) added the game's time of day (TD-4): a save from before it comes back at ten in the morning.
+    if saved.save_format < 3 {
+        saved.state.day_time = firered_native_prototype::daynight::NEW_GAME_AT;
+    }
     saved.save_format = SAVE_FORMAT;
+    saved.state.restore_duel_team();
     saved.state.validate(data)?;
     // A box never renamed is FireRed's BOX1 to BOX14 (a save from before holds the old "Box n").
     saved.state.storage.firered_box_names();
     // A save from before this version: its Pokemon are owed the moves they passed in 0.4.0 (once).
     firered_native_prototype::learn::catch_up(data, &mut saved.state);
+    // A save from before the FAME CHECKER: what its story flags say it holds (fame_checker.rs, once).
+    firered_native_prototype::fame_checker::catch_up_save(data, &mut saved.state);
     let actor_data = firered_native_prototype::actors::Data::source();
     // A save from before 0.7.4: the starter choice it never recorded is worked out, and its lab put right (BL-3113).
     // It can never refuse the save: on any failure the save loads as it was read, with one line in the log.
@@ -316,6 +331,34 @@ impl Session {
                 eprintln!("[rules] a team Pokemon's stats could not be worked out again: {e}");
             }
         }
+    }
+    /// The RUNNING SHOES, split by preset (the owner's choice, 2026-12-04). ONE rule, run every frame and when a save is loaded:
+    /// the shoes are the player's while FireRed's flag (FLAG_SYS_B_DASH) is set, and the flag is set while the rules are not FireRed
+    /// original's (`Rules::shoes_from_start`), with the aide's Pewter scene done without playing (`State::give_running_shoes`). So a new
+    /// game under Modern runs from the first step, FireRed original from the aide, Original to Modern gives them, and Modern to
+    /// Original keeps them: nothing here ever takes the shoes away. A save written before this change has `running_shoes` on
+    /// whatever its rules: it ran, and keeps running (the gate is only ever raised). True when the shoes were given just now.
+    pub fn follow_shoes(&mut self, game: &mut Game) -> bool {
+        let given = self.state.follow_running_shoes();
+        if self.state.has_running_shoes() {
+            game.running_shoes = true;
+        }
+        given
+    }
+    /// The player's own change of the rules (the PRESET row): Modern to FireRed original before the aide's scene point takes the shoes
+    /// back (State::take_back_rules_shoes), so FireRed's scene gives them; every other change keeps what he has. A load never comes here.
+    pub fn switch_rules(&mut self, game: &mut Game, rules: firered_native_prototype::core::Rules) {
+        use firered_native_prototype::core::Preset;
+        let before = self.state.rules().preset();
+        self.state.rules = Some(rules);
+        if before != Preset::FireRed && rules.preset() == Preset::FireRed && self.state.take_back_rules_shoes() {
+            game.running_shoes = false;
+        }
+    }
+    /// Whether `follow_shoes` would change anything (the frame's check, so a quiet frame touches nothing).
+    pub fn shoes_pending(&self, game: &Game) -> bool {
+        let has = self.state.has_running_shoes();
+        (self.state.rules().shoes_from_start() && !has) || (has && !game.running_shoes)
     }
     fn recovery_path(&self) -> PathBuf {
         recovery_path(&self.path)
@@ -450,6 +493,8 @@ impl Session {
     }
     fn apply(&mut self, saved: Save, game: &mut Game, world: &World) {
         // The avatar's state is in the save (0.13.0): he is on the Pokemon he rode while it is still in its slot and has not fainted\n        // (RD-8) and the map allows riding; else on foot. Whatever the running game was riding goes.\n        game.mount = None;
+        // A running sky is over: a load puts him on the ground where the save was made (flight.rs FL-13).
+        game.sky = None;
         game.map = saved.exploration_fixture.map;
         game.position = saved.exploration_fixture.cell;
         game.facing = saved.exploration_fixture.facing;
@@ -621,6 +666,8 @@ impl Session {
         use std::hash::{Hash, Hasher};
         let mut save = self.save_of(game, 0);
         save.state.play_seconds = 0;
+        // The game's clock counts up like the play time: it is not a change the player made.
+        save.state.day_time = 0;
         let bytes = serde_json::to_vec(&save).ok()?;
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         bytes.hash(&mut hasher);
@@ -886,6 +933,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// 0.20.0 (TD-4): the game's time of day is part of the save (format 3); a new game starts at ten in the morning, and a save from
+    /// before the cycle (format 2, no time in it) comes back at ten.
+    #[test]
+    fn the_games_time_of_day_is_saved_and_an_older_save_comes_back_at_ten() {
+        let world = world();
+        let save = std::env::temp_dir().join(format!("fr3d-daytime-{}.json", std::process::id()));
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(save.clone(), true, &mut game, &world, 5);
+        assert_eq!(session.state.day_time, 10 * 3600, "a new game starts at ten in the morning");
+        session.state.day_time = 21 * 3600 + 30;
+        session.save_now(&game).unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&save).unwrap()).unwrap();
+        assert_eq!(json["save_format"], 3);
+        assert_eq!(json["state"]["day_time"], 21 * 3600 + 30);
+        let mut running = Game::new(&world, "pallet");
+        let loaded = Session::open(save.clone(), true, &mut running, &world);
+        assert!(loaded.error.is_empty(), "{}", loaded.error);
+        assert_eq!(loaded.state.day_time, 21 * 3600 + 30, "the time is what was saved");
+        // The same save as format 2 made it: no time in it.
+        json["save_format"] = 2.into();
+        json["state"].as_object_mut().unwrap().remove("day_time");
+        std::fs::write(&save, serde_json::to_vec(&json).unwrap()).unwrap();
+        let mut running = Game::new(&world, "pallet");
+        let older = Session::open(save.clone(), true, &mut running, &world);
+        assert!(older.error.is_empty(), "{}", older.error);
+        assert_eq!(older.state.day_time, 10 * 3600, "an older save comes back at ten");
+        // The clock is no change the player made: the quit question does not ask for it.
+        let before = older.content_mark(&running);
+        let mut later = older;
+        later.state.day_time += 3600;
+        assert_eq!(before, later.content_mark(&running));
+        let _ = std::fs::remove_file(save);
+    }
     /// R6 (0.13.0, the owner's ruling): the avatar's state is in the save. A save taken while riding loads on the same Pokemon when it is
     /// still in its slot (its kind and personality) and has not fainted; a save in which it fainted or left the party loads on foot (RD-8),
     /// and so does a map that does not allow riding. The running game's own mount never carries over.
@@ -1296,10 +1376,131 @@ mod tests {
         assert_eq!(when_at(now - 12 * 3600 - 1800, now, 3600), "today at 00:30");
         assert_eq!(civil(0), (1970, 1, 1));
     }
+
+    /// RUNNING SHOES by preset (the owner's choice, 2026-12-04), from a new game through the player's own start: NEW GAME (Session::begin), the
+    /// frame's rule (Session::follow_shoes), then B held while he walks out (the grid step's gate, lib.rs). Under Modern he runs from the
+    /// first step (8 ticks a cell, FireRed's run) and FireRed's flag is his; under FireRed original he walks (16) until FireRed's own flag, which
+    /// the aide sets, and then runs.
+    #[test]
+    fn a_new_game_runs_at_once_under_modern_and_from_the_aide_under_firered_original() {
+        use firered_native_prototype::{core::Rules, EAST, Input};
+        let world = world();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let ticks = |game: &Game| {
+            let mut g = Game::new(&world, "pallet");
+            g.running_shoes = game.running_shoes;
+            g.facing = EAST;
+            g.tick(&world, Input { direction: Some(EAST), run: true, interact: false });
+            g.motion.unwrap().duration
+        };
+        for (rules, flag, want) in [(Rules::modern(), true, 8), (Rules::firered(), false, 16)] {
+            let mut game = Game::new(&world, "pallet");
+            let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
+            session.state.rules = Some(rules);
+            session.follow_shoes(&mut game);
+            assert_eq!((session.state.has_running_shoes(), ticks(&game)), (flag, want), "{rules:?}");
+            // The aide's scene sets FireRed's flag (PewterCity/scripts.inc 722): the frame's rule lets him run, under either preset.
+            session.state.events.flag_set(firered_native_prototype::core::FLAG_SYS_B_DASH);
+            session.follow_shoes(&mut game);
+            assert_eq!(ticks(&game), 8, "{rules:?}: with FireRed's flag he runs");
+        }
+    }
+
+    /// D-557: a new game, the switch to FireRed original at once (before the aide's scene point) takes the shoes back: B held does not run; once
+    /// BROCK is beaten the aide's trigger cell fires (FireRed's scene), its script sets FireRed's flag, and he runs. A switch after the scene
+    /// point keeps them.
+    #[test]
+    fn switching_to_firered_original_at_the_start_leaves_the_shoes_to_the_aide() {
+        use firered_native_prototype::{core::{Rules, FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY, FLAG_SYS_B_DASH, VAR_MAP_SCENE_PEWTER_CITY}, EAST, Input};
+        let world = world();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let ticks = |game: &Game| {
+            let mut g = Game::new(&world, "pallet");
+            g.running_shoes = game.running_shoes;
+            g.facing = EAST;
+            g.tick(&world, Input { direction: Some(EAST), run: true, interact: false });
+            g.motion.unwrap().duration
+        };
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
+        session.follow_shoes(&mut game);
+        assert_eq!(ticks(&game), 8, "Modern: he runs");
+        session.switch_rules(&mut game, Rules::firered());
+        session.follow_shoes(&mut game);
+        assert_eq!((ticks(&game), session.state.has_running_shoes()), (16, false), "switched at once: he walks");
+        // BROCK's win (PewterCity_Gym/scripts.inc 16, 18), then the aide's trigger cell fires FireRed's scene, which sets the flag.
+        session.state.events.var_set(VAR_MAP_SCENE_PEWTER_CITY, 1).unwrap();
+        session.state.events.flag_clear(FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY);
+        session.state.events.flag_set(0x820);
+        session.follow_shoes(&mut game);
+        let data = firered_native_prototype::actors::Data::source();
+        let fired = data.maps["pewter"].coord_at(firered_native_prototype::Cell(46, 22), 3, &session.state).unwrap().map(|c| c.script.clone());
+        assert_eq!(fired.as_deref(), Some("PewterCity_EventScript_RunningShoesAideTriggerMid"), "the aide's scene plays");
+        session.state.events.flag_set(FLAG_SYS_B_DASH);
+        session.follow_shoes(&mut game);
+        assert_eq!(ticks(&game), 8, "after the scene he runs");
+        // After the scene point the switch keeps them.
+        let mut kept = Game::new(&world, "pallet");
+        let mut later = Session::begin(Default::default(), &mut kept, &world, Play::Story, &intro);
+        later.follow_shoes(&mut kept);
+        later.state.events.flag_set(0x820);
+        later.switch_rules(&mut kept, Rules::firered());
+        later.follow_shoes(&mut kept);
+        assert_eq!((ticks(&kept), later.state.has_running_shoes()), (8, true), "switched after BROCK: kept");
+    }
+
+    /// The shoes are only ever given, never taken: Original to Modern gives them (and FireRed's flag, so the aide's scene never plays);
+    /// Modern to Original keeps them; a save made before the split (`running_shoes` on, no flag) under FireRed original keeps running. A new
+    /// FireRed original game's save (shoes off, no flag) loads still without them.
+    #[test]
+    fn the_shoes_are_given_by_the_switch_and_never_taken_with_it_or_from_an_old_save() {
+        use firered_native_prototype::core::Rules;
+        let world = world();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
+        session.state.rules = Some(Rules::firered());
+        session.follow_shoes(&mut game);
+        assert!(!game.running_shoes && !session.shoes_pending(&game), "FireRed original, new game: none, and nothing waits");
+        session.state.rules = Some(Rules::modern());
+        assert!(session.shoes_pending(&game), "the switch to Modern is noticed by the next frame");
+        session.follow_shoes(&mut game);
+        assert!(game.running_shoes && session.state.has_running_shoes(), "Original to Modern gives the shoes and the flag");
+        session.state.rules = Some(Rules::firered());
+        session.follow_shoes(&mut game);
+        assert!(game.running_shoes && session.state.has_running_shoes() && !session.shoes_pending(&game), "Modern to Original keeps them");
+        // An old save: it ran (`running_shoes` on in every save before the split) and has no flag.
+        let save = std::env::temp_dir().join(format!("fr3d-shoes-{}.json", std::process::id()));
+        for (shoes, kept) in [(true, true), (false, false)] {
+            let mut game = Game::new(&world, "pallet");
+            let mut old = Session::open_with_seed(save.clone(), true, &mut game, &world, 5);
+            old.state.rules = Some(Rules::firered());
+            game.running_shoes = shoes;
+            old.save_now(&game).unwrap();
+            let mut loaded_into = Game::new(&world, "pallet");
+            let mut loaded = Session::open(save.clone(), true, &mut loaded_into, &world);
+            loaded.follow_shoes(&mut loaded_into);
+            assert_eq!((loaded_into.running_shoes, loaded.state.has_running_shoes()), (kept, false), "FireRed original save with the shoes {shoes}");
+        }
+        let _ = std::fs::remove_file(&save);
+    }
+}
+
+/// Each frame: the RUNNING SHOES follow the rules and FireRed's flag (Session::follow_shoes); nothing is touched while they agree.
+pub(super) fn follow_shoes(mut session: ResMut<Session>, mut simulation: ResMut<Simulation>) {
+    if session.shoes_pending(&simulation.game) {
+        session.follow_shoes(&mut simulation.game);
+    }
 }
 
 /// Each frame: the session's base stats follow its rules (Session::follow_rules); nothing is touched while they agree.
 pub(super) fn follow_rules(mut session: ResMut<Session>) {
+    // NO BAG LIMIT: the bag takes the rule each frame (a plain flag; nothing is touched while they agree).
+    if session.state.bag.unlimited != session.state.rules().bag_unlimited() {
+        session.state.follow_bag_rule();
+    }
+    // SH-1: the shiny odds follow the rules (the one test, core::is_shiny, reads them).
+    firered_native_prototype::core::set_shiny_odds(session.state.rules().shiny_odds());
     let modern = session.state.rules().split;
     if modern != session.data.modern_numbers || modern != session.state.pp_modern {
         session.follow_rules();

@@ -2110,7 +2110,7 @@ mod tests {
         assert_eq!(row, 0);
     }
 
-    /// D-297 (BL-3114) with a controller alone: from OPTION's first row, RB to RULES, up wraps to its last row, EXP.
+    /// D-297 (BL-3114) with a controller alone: from OPTION's first row, RB to RULES, up wraps to its last row (EGG CYCLES), EXP.
     /// SHARE, and left, right and A each change it (F25); one change from a preset shows CUSTOM, a second puts it back.
     #[test]
     fn the_exp_share_row_with_a_controller_alone() {
@@ -2119,10 +2119,12 @@ mod tests {
         let mut row = 0;
         assert!(keys_for(Ctx::Menu, Source::Button(B::RightTrigger), true, &mut row).is_empty());
         assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
-        // BL-3218: the rows are sorted under BATTLES, CATCHING, TEAM, THE FIELD, SAVING; each row's three buttons give its key.
+        // BL-3218: the rows are sorted under BATTLES, CATCHING, TEAM, THE FIELD, SAVING, BREEDING; each row's three buttons give its key.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("POISON IN THE FIELD", KeyCode::F28), ("REGIONAL FORMS", KeyCode::F32), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("FREE PREMIER BALL", KeyCode::F31), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("MEGA EVOLUTION", KeyCode::F33), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
+        for (label, key) in [("EGG CYCLES", KeyCode::Lang5), ("EGG ABILITY", KeyCode::Lang4), ("EGG BALL", KeyCode::Lang3), ("EGG MOVES FROM THE MOTHER", KeyCode::Lang2), ("EGG IVS", KeyCode::Lang1), ("EGG NATURE", KeyCode::F35), ("AUTOSAVE", KeyCode::F17), ("MASTER TRAINERS", KeyCode::F6), ("DAY AND NIGHT", KeyCode::F9), ("WILD SIZE AND AURA", KeyCode::F10), ("POISON IN THE FIELD", KeyCode::F28), ("REGIONAL FORMS", KeyCode::F32), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("REPEL: USE ANOTHER", KeyCode::F4), ("NO BAG LIMIT", KeyCode::F3), ("TMS NOT USED UP", KeyCode::F2), ("FREE PREMIER BALL", KeyCode::F31), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("BATTLE SCENES", KeyCode::Convert), ("BADGE STAT BOOSTS", KeyCode::F7), ("MEGA EVOLUTION", KeyCode::F33), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
             assert_eq!(at(row).label, label);
+            let table: serde_json::Value = serde_json::from_str(include_str!("../option-keys.json")).unwrap();
+            assert_eq!(table["rows"][label].as_str(), Some(format!("{key:?}").as_str()), "{label}: option-keys.json");
             for button in [B::DPadRight, B::DPadLeft, B::South] {
                 let mut r = row;
                 assert_eq!(keys_for(Ctx::Menu, Source::Button(button), true, &mut r), [key], "{label} {button:?}");

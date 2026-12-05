@@ -1,0 +1,16 @@
+{
+  "revision": "037335f4c725d7c9aecdac87066f2002b4bd7e14",
+  "sources": {
+    "src/trainer_tower_sets.c": "967c0e51db5d41af4ab1a640fa6d9469a38c8e850c718a80d9b28e88c2492590",
+    "src/trainer_tower.c": "7ab95e0e8c5722a0d92fe02a9078463c7bae70b822b2983ea040d96b2876e7cb",
+    "include/constants/trainer_tower.h": "e18de9c79b5c4a384f546e29437fe46efaf711166a7345045530afffbfc68e05",
+    "include/constants/trainers.h": "5f6e6585ba511fcf11f970f60132f45db35caf6cec9f6ae56b6bc57b979366c9",
+    "src/data/pokemon/trainer_class_lookups.h": "c3b212c2d454f60cf196052159d6862303da16fc4e22c3d8cbf3fcb89e60e6a6",
+    "src/data/text/trainer_class_names.h": "726ed1aa994f23b46872e34ec3fd41810de57f0da2352fc7274068bdc80a4f41"
+  },
+  "floors": 32,
+  "floors_in_sets": 28,
+  "trainers": 60,
+  "facility_classes": 150,
+  "pokemon": 360
+}
