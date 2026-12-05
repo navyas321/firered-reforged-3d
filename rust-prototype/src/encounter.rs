@@ -184,6 +184,24 @@ pub struct LandStep {
     pub modifiers: RateModifiers,
 }
 
+/// Which of a map's tables a step draws from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Table {
+    Land,
+    Water,
+}
+
+impl Table {
+    /// The cumulative chances of the slots out of 100 (ChooseWildMonIndex_Land: 20 20 10 10 10 10 5 5 4 4 1 1; ChooseWildMonIndex_WaterRock:
+    /// 60 30 5 4 1).
+    fn boundaries(self) -> &'static [u32] {
+        match self {
+            Table::Land => &[20, 40, 50, 60, 70, 80, 85, 90, 94, 98, 99, 100],
+            Table::Water => &[60, 90, 95, 99, 100],
+        }
+    }
+}
+
 /// MetatileBehavior_IsForcedMovementTile excludes these steps from Repel use.
 pub fn forced_movement(behavior: u16) -> bool {
     matches!(behavior, 0x40..=0x48 | 0x50..=0x57 | 0x13 | 0x23)
@@ -331,23 +349,37 @@ impl Data {
     /// Regular land branch of TryStandardWildEncounter/StandardWildEncounter.
     /// Main Random() and the private encounter RNG are intentionally separate.
     /// Roamers, Unown generation and map-header overrides remain unsupported.
-    pub fn land_step<F: FnMut() -> u32>(
+    pub fn land_step<F: FnMut() -> u32>(&self, map: &str, state: &mut EncounterState, step: LandStep, random: F) -> Option<(String, u8)> {
+        self.table_step(map, Table::Land, state, step, random)
+    }
+
+    /// The water branch of the same (StandardWildEncounter: the tile's encounter type is water; the player is surfing): the water table's
+    /// five slots (ChooseWildMonIndex_WaterRock), everything else as the land's.
+    pub fn water_step<F: FnMut() -> u32>(&self, map: &str, state: &mut EncounterState, step: LandStep, random: F) -> Option<(String, u8)> {
+        self.table_step(map, Table::Water, state, step, random)
+    }
+
+    fn table_step<F: FnMut() -> u32>(
         &self,
         map: &str,
+        table: Table,
         state: &mut EncounterState,
         step: LandStep,
         mut random: F,
     ) -> Option<(String, u8)> {
         let previous = state.previous_behavior;
         state.previous_behavior = step.behavior;
-        let land = self.encounters.get(map).and_then(|m| m.land.as_ref());
+        let land = self.encounters.get(map).and_then(|m| match table {
+            Table::Land => m.land.as_ref(),
+            Table::Water => m.water.as_ref(),
+        });
         let base_rate = land.filter(|_| step.eligible_terrain).map(|g| g.rate);
         if !state.cooldown_allows(base_rate, step.modifiers, &mut random) || step.disabled {
             return None;
         }
         let land = land?;
-        // Original tables have exactly 12 slots; reject bad imports explicitly.
-        if land.slots.len() != 12 {
+        // Original tables have exactly 12 (land) or 5 (water) slots; reject bad imports explicitly.
+        if land.slots.len() != table.boundaries().len() {
             return None;
         }
         if previous != step.behavior && random() % 100 >= 60 {
@@ -362,8 +394,7 @@ impl Data {
             return None;
         }
         let roll = random() % 100;
-        let boundaries = [20, 40, 50, 60, 70, 80, 85, 90, 94, 98, 99, 100];
-        let index = boundaries.iter().position(|&end| roll < end).unwrap();
+        let index = table.boundaries().iter().position(|&end| roll < end).unwrap();
         let slot = &land.slots[index];
         let level = choose_level(slot, &mut random);
         if step.repel_steps != 0 && !step.repel_lead_level.is_some_and(|lead| level >= lead) {
@@ -505,6 +536,61 @@ mod tests {
         }
         assert!(message && ended);
         assert!(!state.events.update_repel_counter(false, false).unwrap());
+    }
+
+    /// REPEL: USE ANOTHER (the Modern rows), through the real script path: a REPEL wearing off with another of the kind in the bag runs the
+    /// own script, which asks; YES uses one more and sets the steps again, NO leaves it; off in FireRed original (and with none left) the
+    /// script is FireRed's own, which only says it wore off.
+    #[test]
+    fn repel_use_another_is_asked_under_modern_and_not_under_firered() {
+        use crate::field::{Host, Step, Vm};
+        use crate::choice_list::Request;
+        let core = crate::core::Data::source();
+        let data = crate::field::Data::source();
+        let run = |label: &str, state: &mut crate::core::State, answer: u16| {
+            let mut vm = Vm::start(&data, label).unwrap();
+            let (mut texts, mut asked) = (Vec::new(), false);
+            for _ in 0..64 {
+                match vm.run(&data, &core, state, 128).unwrap() {
+                    Step::End => break,
+                    Step::Host(Host::Message(a)) => texts.push(data.text(a).unwrap().to_string()),
+                    Step::Host(Host::Choice(Request::YesNo { .. })) => {
+                        asked = true;
+                        state.events.var_set(0x800D, answer).unwrap();
+                    }
+                    _ => {}
+                }
+            }
+            (texts, asked)
+        };
+        for (name, steps, label) in [("ITEM_REPEL", 100, "OwnScene_RepelAgain_Repel"), ("ITEM_SUPER_REPEL", 200, "OwnScene_RepelAgain_Super"), ("ITEM_MAX_REPEL", 250, "OwnScene_RepelAgain_Max")] {
+            let item = core.ids[name];
+            let mut state = crate::core::State::new(&core, 42, 1234);
+            let crate::core::State { bag, events, .. } = &mut state;
+            assert!(bag.add(&core, events, item, 3));
+            assert_eq!(crate::item_use::use_repel(&core, &mut state, item), Some(crate::item_use::RepelUse::Used { steps }));
+            state.events.var_set(0x4020, 1).unwrap();
+            assert!(state.events.update_repel_counter(false, false).unwrap());
+            assert_eq!(crate::item_use::repel_again_script(&core, &state), Some(label), "{name}: asked under Modern");
+            // YES: one more is used up and the steps are set again.
+            let (texts, asked) = run(label, &mut state, 1);
+            assert!(asked && texts[0].contains("REPEL") && texts[1].contains("Use another"), "{name}: {texts:?}");
+            assert_eq!((state.events.var_get(0x4020), state.bag.has(&core, item, 2), state.bag.has(&core, item, 1)), (Ok(steps), false, true), "{name}: 3 - 1 - 1 = 1 left");
+            // NO: nothing is used.
+            state.events.var_set(0x4020, 0).unwrap();
+            let (_, asked) = run(label, &mut state, 0);
+            assert!(asked);
+            assert_eq!((state.events.var_get(0x4020), state.bag.has(&core, item, 1)), (Ok(0), true), "{name}: NO uses nothing");
+            // None left: FireRed's own script. Rule off: the same.
+            assert!(state.bag.remove(&core, item, 1));
+            assert_eq!(crate::item_use::repel_again_script(&core, &state), None, "{name}: none left");
+            let crate::core::State { bag, events, .. } = &mut state;
+            assert!(bag.add(&core, events, item, 1));
+            state.rules = Some(crate::core::Rules { repel_again: Some(false), ..crate::core::Rules::modern() });
+            assert_eq!(crate::item_use::repel_again_script(&core, &state), None, "{name}: the row OFF");
+            state.rules = Some(crate::core::Rules::firered());
+            assert_eq!(crate::item_use::repel_again_script(&core, &state), None, "{name}: FireRed original");
+        }
     }
 
     #[test]

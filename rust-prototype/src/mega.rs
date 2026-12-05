@@ -243,6 +243,16 @@ impl Battle {
     pub fn set_key_stone(&mut self, side: usize, has: bool) {
         self.mega.key_stone[battle::side_of(side)] = has;
     }
+    /// 0.17.0 (MG-13): the other side is a trainer whose team holds a stone (mega_teams): it has a Key Stone, and its name is the one
+    /// the two lines say ("GIOVANNI's KANGASKHANITE is reacting to GIOVANNI's KEY STONE!").
+    pub fn set_mega_opponent(&mut self, name: &str) {
+        self.mega.key_stone[1] = true;
+        self.mega.trainer[1] = name.to_string();
+    }
+    /// Whether the other side has a Key Stone (a trainer of mega_teams).
+    pub fn mega_opponent_has_key_stone(&self) -> bool {
+        self.mega.key_stone[1]
+    }
     /// The Mega Evolution this side's Pokemon in battle can make now (MG-4): the rule is on, the side has a Key Stone and has
     /// not Mega Evolved in this battle (MG-5), the Pokemon stands, is not Mega already and holds the stone of its own kind
     /// (MG-9: that stone decides the form). Wild Pokemon never do (MG-13e). A double battle is not on the rule yet.

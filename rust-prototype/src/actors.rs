@@ -434,6 +434,10 @@ pub struct Actor {
     pub present: bool,
     pub original: Cell,
     pub emote: u16,
+    /// Which mark `emote` shows (EMOTE_EXCLAMATION, EMOTE_DOUBLE_EXCLAMATION, EMOTE_X): the VS SEEKER's answers (vs_seeker.rs).
+    pub emote_kind: u8,
+    /// How this person waves while he wants a rematch (vs_seeker.rs); None when he does not. Set from the save's marks every frame.
+    pub waving: Option<crate::vs_seeker::Wave>,
     /// How many times a script's movement has made this person bow (MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN, 0x5b): the model plays
     /// its Bow clip once for each, for anyone whose movement FireRed's scripts end in that action.
     pub bows: u32,
@@ -445,7 +449,7 @@ pub struct Actor {
 impl Actor {
     fn new(object: Object, present: bool, visible: bool) -> Self {
         let face = facing(object.movement);
-        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, emote: 0, bows: 0, walk: Walk::default() }
+        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, emote: 0, emote_kind: 0, waving: None, bows: 0, walk: Walk::default() }
     }
     /// Back on its own cell, facing its own way, its movement type started over.
     pub fn reset(&mut self) {
@@ -705,9 +709,27 @@ impl Actors {
     }
     /// The "!" over a person, for trainer_see.c's 60 frames (a trainer that has seen the player).
     pub fn exclaim(&mut self, id: u16) {
+        self.mark(id, EMOTE_EXCLAMATION);
+    }
+    /// A mark over a person for the same 60 frames: MOVEMENT_ACTION_EMOTE_EXCLAMATION_MARK, _DOUBLE_EXCL_MARK or _X (the VS SEEKER's
+    /// three answers, vs_seeker.c 572-586).
+    pub fn mark(&mut self, id: u16, kind: u8) {
         if let Some(a) = self.object(id) {
             a.emote = EMOTE_FRAMES;
+            a.emote_kind = kind;
         }
+    }
+    /// Who waves now: each person whose object has a mark in `ready` (the save's trainerRematches), in his own kind of wave; the rest
+    /// do not. (The answer turns him to face down: vs_seeker_scene.rs.)
+    pub fn set_waving(&mut self, ready: &[(u16, u8)]) {
+        for a in &mut self.actors {
+            let waves = ready.iter().any(|(id, _)| *id == a.object.local_id);
+            a.waving = waves.then(|| crate::vs_seeker::wave_of(&a.object.graphics));
+        }
+    }
+    /// How far a waving person is lifted and rolled `seconds` into the game's clock (none when he does not wave).
+    pub fn wave_pose(&self, id: u16, seconds: f32) -> crate::vs_seeker::Pose {
+        self.actors.iter().find(|a| a.object.local_id == id && a.present).and_then(|a| a.waving.map(|w| crate::vs_seeker::pose(w, seconds + f32::from(id) * 0.37))).unwrap_or_default()
     }
     /// Frames the person's "!" still shows (0 when none).
     pub fn emote_of(&self, id: u16) -> u16 {
@@ -838,6 +860,19 @@ impl Actors {
         }
         any
     }
+    /// STRENGTH (strength.rs): the boulder standing on `at` walks one cell the way `d` at the slower walk, 32 frames (TryPushBoulder,
+    /// StartStrengthAnim): it is on the new cell and still on the old one from the first frame, as every step is. False (nothing changes)
+    /// where no boulder stands still.
+    pub fn push_boulder(&mut self, at: Cell, d: Cell) -> bool {
+        let Some(a) = self.actors.iter_mut().find(|a| a.present && a.at == at && a.task.is_none() && a.walk.step.is_none() && a.object.script == "EventScript_StrengthBoulder") else {
+            return false;
+        };
+        let frames = u16::from(crate::strength::PUSH_FRAMES);
+        let to = at.offset(d);
+        a.at = to;
+        a.walk.step = Some(Stride { from: at, to, remaining: frames, duration: frames });
+        true
+    }
     /// How many frames of its cut (MOVEMENT_ACTION_CUT_TREE) the object has played, None when it is not being cut.
     pub fn cut_frames(&self, id: u16) -> Option<u16> {
         let a = self.actors.iter().find(|a| a.object.local_id == id && a.present)?;
@@ -913,6 +948,7 @@ impl Actors {
             if let Some(t) = &mut a.task {
                 if emote_starts(t, data)? {
                     a.emote = EMOTE_FRAMES;
+                    a.emote_kind = EMOTE_EXCLAMATION;
                     continue;
                 }
                 if t.remaining == 0 {
@@ -960,6 +996,10 @@ impl Actors {
         }
     }
 }
+/// The kinds of mark over a head: "!", "!!" and "X".
+pub const EMOTE_EXCLAMATION: u8 = 0;
+pub const EMOTE_DOUBLE_EXCLAMATION: u8 = 1;
+pub const EMOTE_X: u8 = 2;
 /// How long an emote shows: trainer_see.c's 4 + 4 + 52-frame animation.
 const EMOTE_FRAMES: u16 = 60;
 

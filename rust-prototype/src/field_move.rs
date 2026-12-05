@@ -40,6 +40,9 @@ const FLAG_BADGE01_GET: u16 = 0x820;
 pub const CANT_USE_UNTIL_NEW_BADGE: &str = "This can't be used until a new\nBADGE is obtained.";
 pub const NOTHING_TO_CUT: &str = "There's nothing to CUT.";
 pub const CANT_USE_HERE: &str = "Can't use that here.";
+/// FireRed's own words for STRENGTH once it is in use (Text_StrengthMadeMovingBouldersPossible): the card's STRENGTH says them under
+/// Modern, where it is always in use.
+pub const STRENGTH_IN_USE: &str = "STRENGTH made it possible to move\nboulders around.";
 /// The one honest line of ours for a field move whose effect is not built yet.
 pub const NOT_BUILT: &str = "That can't be used in this version yet.";
 
@@ -68,7 +71,7 @@ pub fn badge_missing(state: &State, k: usize) -> bool {
 /// A field technique (design FIELD-no-hms.md FH-15 to FH-18, the owner 2026-11-29 and 2026-12-04): the player's, not a Pokemon's.
 /// It is ON once the player holds its badge AND has been given its HM (the HM in the BAG; teaching it stays optional and does not
 /// use the HM up, FH-10); a Pokemon that knows the move is never needed. `wired` says whether the game's world uses the technique
-/// this way yet (CUT, FLASH and FLY now; the other four come with their story and stay as they are until then).
+/// this way yet (CUT, FLASH, FLY, STRENGTH and SURF now; ROCK SMASH and WATERFALL come with their own pieces and stay as they are until then).
 #[derive(Clone, Copy, Debug)]
 pub struct Technique {
     /// The field move's number (the index into FIELD_MOVES).
@@ -84,6 +87,9 @@ pub struct Technique {
 }
 
 pub const STRENGTH: usize = 3;
+/// FLAG_SYS_USE_STRENGTH (include/constants/flags.h: SYS_FLAGS 0x800 + 0x5): the flag FireRed's boulder script reads (and its push), which a
+/// technique that is on keeps set for good (FH-6).
+pub const FLAG_SYS_USE_STRENGTH: u16 = 0x805;
 pub const SURF: usize = 4;
 pub const ROCK_SMASH: usize = 5;
 pub const WATERFALL: usize = 6;
@@ -93,8 +99,8 @@ pub const TECHNIQUES: [Technique; 7] = [
     Technique { k: FLASH, hm: "ITEM_HM05", default: "SPECIES_STARYU", wired: true, on_card: false },
     Technique { k: CUT, hm: "ITEM_HM01", default: "SPECIES_FARFETCHD", wired: true, on_card: false },
     Technique { k: FLY, hm: "ITEM_HM02", default: "SPECIES_PIDGEOT", wired: true, on_card: true },
-    Technique { k: STRENGTH, hm: "ITEM_HM04", default: "SPECIES_MACHOP", wired: false, on_card: false },
-    Technique { k: SURF, hm: "ITEM_HM03", default: "SPECIES_LAPRAS", wired: false, on_card: false },
+    Technique { k: STRENGTH, hm: "ITEM_HM04", default: "SPECIES_MACHOP", wired: true, on_card: false },
+    Technique { k: SURF, hm: "ITEM_HM03", default: "SPECIES_LAPRAS", wired: true, on_card: false },
     Technique { k: ROCK_SMASH, hm: "ITEM_HM06", default: "SPECIES_RHYHORN", wired: false, on_card: false },
     Technique { k: WATERFALL, hm: "ITEM_HM07", default: "SPECIES_GYARADOS", wired: false, on_card: false },
 ];
@@ -119,6 +125,12 @@ pub fn is_on(data: &Data, state: &State, k: usize) -> bool {
     let Some(t) = technique(k).filter(|t| t.wired) else { return false };
     // FH-14: under FireRed original there are HMs, not techniques.
     state.rules().no_hms() && !badge_missing(state, k) && data.ids.get(t.hm).is_some_and(|hm| state.bag.has(data, *hm, 1))
+}
+
+/// PartyHasMonWithSurf and its like (field_specials / party_menu.c): some Pokemon of the party knows the field move (a fainted one too,
+/// FireRed only reads its moves). The HM game's test; the techniques of Modern never ask it.
+pub fn party_knows(data: &Data, state: &State, k: usize) -> bool {
+    state.party.iter().any(|m| listed_knows(data, m, k))
 }
 
 /// FH-5, FH-15 (Modern): A at a small tree with CUT on cuts it at once, no question (the question is FireRed's, and stays where the
@@ -177,7 +189,14 @@ pub fn doer(data: &Data, state: &State, k: usize, preferred: Option<usize>) -> O
     if !is_on(data, state, k) {
         return None;
     }
-    let on_list = |slot: usize| state.party.get(slot).is_some_and(|m| can_do(data, m, k));
+    pick(data, state, k, preferred, &|_| true)
+}
+
+/// FH-17's order itself, for a technique that is on or for an avatar already in the state it gave (a save made on the water): the
+/// preferred Pokemon, else the first team Pokemon on the list that has not fainted and that `fit` accepts (a rider whose model can carry
+/// him), else the technique's default. The one function every caller of FH-17 goes through.
+pub fn pick(data: &Data, state: &State, k: usize, preferred: Option<usize>, fit: &dyn Fn(&Pokemon) -> bool) -> Option<Doer> {
+    let on_list = |slot: usize| state.party.get(slot).is_some_and(|m| can_do(data, m, k) && fit(m));
     if let Some(slot) = preferred.filter(|s| on_list(*s)) {
         return Some(Doer::Team(slot));
     }
@@ -194,7 +213,8 @@ pub fn on_card(data: &Data, state: &State) -> Vec<usize> {
 
 /// Who does `k` when it is chosen on the card of the Pokemon in `card` (FireRed: that Pokemon, when it knows the move and has not fainted), else FH-17's.
 pub fn doer_from_card(data: &Data, state: &State, k: usize, card: usize) -> Option<Doer> {
-    if state.party.get(card).is_some_and(|m| m.hp > 0 && listed_knows(data, m, k)) {
+    // FireRed only reads the card's moves; the technique rules of Modern (FH-17) pass a fainted one over.
+    if state.party.get(card).is_some_and(|m| (m.hp > 0 || !state.rules().no_hms()) && listed_knows(data, m, k)) {
         return Some(Doer::Team(card));
     }
     doer(data, state, k, None)
@@ -311,7 +331,7 @@ mod tests {
     #[test]
     fn a_technique_is_on_only_with_its_badge_and_its_hm() {
         let d = Data::source();
-        for k in [CUT, FLASH, FLY] {
+        for k in [CUT, FLASH, FLY, STRENGTH, SURF] {
             let mut state = State::new(&d, 1, 2);
             assert!(!is_on(&d, &state, k), "{}: neither", FIELD_MOVES[k].1);
             state.events.flag_set(FLAG_BADGE01_GET + k as u16);
@@ -327,14 +347,14 @@ mod tests {
         let mut original = State::new(&d, 1, 2);
         original.rules = Some(crate::core::Rules::firered());
         assert!(!original.rules().no_hms() && State::new(&d, 1, 2).rules().no_hms());
-        for k in [CUT, FLASH, FLY] {
+        for k in [CUT, FLASH, FLY, STRENGTH, SURF] {
             original.events.flag_set(FLAG_BADGE01_GET + k as u16);
             original.bag.add(&d, &mut original.events, d.ids[TECHNIQUES[k].hm], 1);
             assert!(!is_on(&d, &original, k) && doer(&d, &original, k, None).is_none(), "{}: FireRed original", FIELD_MOVES[k].1);
         }
         assert!(tree_visit(&d, &original).is_none() && on_card(&d, &original).is_empty());
         let mut state = State::new(&d, 1, 2);
-        for k in [STRENGTH, SURF, ROCK_SMASH, WATERFALL] {
+        for k in [ROCK_SMASH, WATERFALL] {
             state.events.flag_set(FLAG_BADGE01_GET + k as u16);
             state.bag.add(&d, &mut state.events, d.ids[TECHNIQUES[k].hm], 1);
             assert!(!is_on(&d, &state, k), "{} is data-ready only", FIELD_MOVES[k].1);

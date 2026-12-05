@@ -11,6 +11,7 @@ pub mod fishing;
 pub mod added_items;
 pub mod added_moves;
 pub mod mega;
+pub mod mega_teams;
 pub mod battle;
 pub mod battle_data;
 pub mod choice_list;
@@ -21,10 +22,13 @@ pub mod engine_items;
 mod engine_sweep;
 pub mod controls_guide;
 pub mod core;
+pub mod day_care;
 pub mod encounter;
 pub mod field;
 pub mod field_move;
 pub mod flash;
+pub mod strength;
+pub mod surf;
 pub mod forms;
 pub mod free;
 pub mod gait;
@@ -51,6 +55,7 @@ pub mod slot_art;
 pub mod slots;
 pub mod talk;
 pub mod tm_case;
+pub mod vs_seeker;
 pub mod riding;
 pub mod route;
 pub mod show;
@@ -63,6 +68,7 @@ pub mod pc_menu;
 pub mod teleporter_scene;
 pub mod ss_anne_scene;
 pub mod rooms;
+pub mod safari;
 #[cfg(test)]
 mod water_rule;
 pub mod starter;
@@ -118,6 +124,10 @@ impl Npc {
     pub fn claims(&self, q: Cell) -> bool {
         self.at == q || self.leaving == Some(q)
     }
+    /// A boulder that STRENGTH pushes (OBJ_EVENT_GFX_PUSHABLE_BOULDER: every one of FireRed's carries EventScript_StrengthBoulder).
+    pub fn pushable(&self) -> bool {
+        self.script == "EventScript_StrengthBoulder"
+    }
     /// An object FireRed shows whatever the story's flags (no hiding flag).
     pub fn always_there(&self) -> bool {
         self.flag.is_empty() || self.flag == "0"
@@ -159,6 +169,15 @@ pub fn money(amount: u32) -> String {
 
 /// A counter tile (metatile_behaviors.h MB_COUNTER): the person behind it is talked to across it.
 pub const MB_COUNTER: u16 = 0x80;
+/// MB_CYCLING_ROAD_PULL_DOWN and MB_CYCLING_ROAD_PULL_DOWN_GRASS (metatile_behaviors.h 128-129): the Cycling Road's slope.
+pub const MB_CYCLING_ROAD_PULL_DOWN: u16 = 0xD0;
+pub const MB_CYCLING_ROAD_PULL_DOWN_GRASS: u16 = 0xD1;
+/// MOVE_SPEED_FASTER (event_object_movement.c 162, "going down cycling road on bicycle"): four ticks a tile.
+pub const SLOPE_TICKS: u8 = 4;
+/// MetatileBehavior_IsCyclingRoadPullDownTile.
+pub fn is_pull_down(behavior: u16) -> bool {
+    behavior == MB_CYCLING_ROAD_PULL_DOWN || behavior == MB_CYCLING_ROAD_PULL_DOWN_GRASS
+}
 /// A PC (metatile_behaviors.h MB_PC): A in front of it boots it up (BL-3011).
 pub const MB_PC: u16 = 0x83;
 /// A signpost (metatile_behaviors.h MB_SIGNPOST): a blocked cell that shows a sign (BL-3264, `world_fill::bare_signposts`).
@@ -902,6 +921,17 @@ pub struct Game {
     /// The Pokemon the player rides (FireRed's bike avatar state, riding.rs): set by the BICYCLE or RIDE, cleared by the same use
     /// again or by a warp into a map that does not allow cycling; it moves at the mount's speed.
     pub mount: Option<riding::Mount>,
+    /// The Pokemon that carries him on the water (surf.rs, RD-8): FireRed's SURFING avatar state. Set by the jump onto the water and by
+    /// `surf::keep` (a way in that ends on the water), cleared by the jump onto the land; he moves at the run's speed on it.
+    pub surf: Option<surf::Surfer>,
+    /// A at the water he faces: what FireRed's script would be asked (surf.rs); the field answers it by its rules.
+    pub pending_surf: Option<surf::Ask>,
+    /// FireRed's FLAG_SYS_USE_STRENGTH as the technique rules set it (field_move::is_on, mirrored every frame by `surf::keep`): boulders move.
+    pub strength: bool,
+    /// A boulder is being pushed (strength.rs): the cell it stands on and the way; the field takes it and moves the boulder.
+    pub pending_push: Option<(Cell, Cell)>,
+    /// Frames left of the player's walk in place while the boulder he pushes moves (PUSH_FRAMES at the start).
+    pub pushing: u8,
     /// Where the free-moving player's body is while that controller drives (None in grid movement: the cell's centre).
     pub body: Option<[f32; 2]>,
     /// FireRed's dynamic warp (gSaveBlock1Ptr->dynamicWarp): where the doors of a lift ([`Map::dynamic_warps`]) lead. Set by the
@@ -967,6 +997,11 @@ impl Game {
             ticks: 0,
             last_collision: Collision::None,
             mount: None,
+            surf: None,
+            pending_surf: None,
+            strength: false,
+            pending_push: None,
+            pushing: 0,
             turn_ticks: 0,
             continuous: false,
             pending_potion: false,
@@ -975,7 +1010,7 @@ impl Game {
         }
     }
     pub fn busy(&self) -> bool {
-        self.motion.is_some() || self.turn_ticks > 0 || self.script_locked
+        self.motion.is_some() || self.turn_ticks > 0 || self.pushing > 0 || self.script_locked
     }
     /// Where the player's body is, for the people who must not step into it: the free controller's position while it
     /// stands in `position`'s cell, else the cell's centre.
@@ -986,7 +1021,7 @@ impl Game {
     /// (FieldUseFunc_Bike: Overworld_IsBikingAllowed and IsBikingDisallowedByPlayer; MB_RUNNING_DISALLOWED).
     pub fn can_ride_here(&self, world: &World) -> bool {
         let m = world.map(&self.map);
-        m.allow_cycling && riding::bike_tile(m.behavior(self.position)) != riding::BikeTile::Forbidden
+        self.surf.is_none() && m.allow_cycling && riding::bike_tile(m.behavior(self.position)) != riding::BikeTile::Forbidden
     }
     /// GetOnOffBike, getting on: false (nothing changes) where riding is not allowed.
     pub fn get_on(&mut self, world: &World, mount: riding::Mount) -> bool {
@@ -1000,7 +1035,7 @@ impl Game {
         self.body = None;
         self.ticks += 1;
         // GetAdjustedInitialTransitionFlags: a map that does not allow cycling puts the player on foot, whatever brought him in.
-        if self.mount.is_some() && !world.map(&self.map).allow_cycling {
+        if self.mount.is_some() && (!world.map(&self.map).allow_cycling || self.surf.is_some()) {
             self.mount = None;
         }
         if let Some(m) = &mut self.motion {
@@ -1018,6 +1053,11 @@ impl Game {
             self.turn_ticks -= 1;
             return;
         }
+        // Task_BumpBoulder: he walks in place until the boulder has taken its step.
+        if self.pushing > 0 {
+            self.pushing -= 1;
+            return;
+        }
         // The spinner floor carries him on: no key is read while it does (TryUpdatePlayerSpinDirection comes before the keypad).
         if self.spin_step(world) {
             return;
@@ -1030,6 +1070,10 @@ impl Game {
             return;
         }
         if self.dialogue.is_some() {
+            return;
+        }
+        // The Cycling Road's slope pulls him down it (BikeInputHandler_Normal comes with the keypad, after A and before the walk).
+        if self.slope_step(world, &input) {
             return;
         }
         let Some(d) = input.direction else {
@@ -1050,6 +1094,17 @@ impl Game {
         }
         self.facing = d;
         self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        // CheckForObjectEventCollision: land ahead of a surfing player is a jump onto it (CanStopSurfing); an object ahead is pushed when
+        // it is a boulder and STRENGTH is on (TryPushBoulder). Both are for the four ways, as FireRed's.
+        let acted = !diagonal
+            && match self.last_collision {
+                Collision::Elevation => self.stop_surfing(world, d),
+                Collision::Npc => self.push_boulder(world, d),
+                _ => false,
+            };
+        if acted {
+            return;
+        }
         // GetBikeCollisionAt: the bike rides onto cracked ice whatever else the tile's collision says.
         if self.mount.is_some() {
             let ahead = world.destination(&self.map, self.position.offset(d));
@@ -1086,7 +1141,7 @@ impl Game {
             && world.map(&self.map).behavior(self.position) != 0x0a;
         // Riding moves at the mount's own speed (PlayerWalkFast at the bicycle's, the run's below the line), whatever the B button
         // says; a ledge is jumped as on foot.
-        let ridden = self.mount.map(riding::Mount::ticks_per_tile);
+        let ridden = self.surf.map(|_| surf::TICKS_PER_TILE).or_else(|| self.mount.map(riding::Mount::ticks_per_tile));
         self.motion = Some(Motion {
             from: self.position,
             to,
@@ -1189,8 +1244,13 @@ impl Game {
     /// (PLAYER_AVATAR_FLAG_FORCED and lastSpinTile are kept, TryUpdatePlayerSpinDirection takes it up again). Returns whether a
     /// step began.
     pub fn spin_step(&mut self, world: &World) -> bool {
-        let Some(d) = self.spin else {
-            return false;
+        // A surfer on a water current is carried the same way (ForcedMovement_PushedBy*Current: PlayerRideWaterCurrent, MOVE_SPEED_FAST_2).
+        let (d, frames, spinning) = match self.spin {
+            Some(d) => (d, 8, true),
+            None => match surf::current_direction(world.map(&self.map).behavior(self.position)).filter(|_| self.surf.is_some()) {
+                Some(d) => (d, surf::CURRENT_TICKS, false),
+                None => return false,
+            },
         };
         if self.motion.is_some() {
             return false;
@@ -1206,8 +1266,59 @@ impl Game {
         };
         self.facing = d;
         self.continuous = true;
-        self.spun = true;
-        self.motion = Some(Motion { from: self.position, to, target_map: target, ticks: 0, duration: 8, jump: false });
+        self.spun = spinning;
+        self.motion = Some(Motion { from: self.position, to, target_map: target, ticks: 0, duration: frames, jump: false });
+        true
+    }
+    /// The Cycling Road's slope (bike.c BikeInputHandler_Normal, _Slope, BikeTransition_Downhill and _Uphill): on a pull-down tile
+    /// (MB_CYCLING_ROAD_PULL_DOWN, and its grass) a rider is taken south with no key held, or with DOWN, at MOVE_SPEED_FASTER
+    /// (`SLOPE_TICKS` a tile; a ledge ahead is jumped, anything else in the way stops him). Any other direction, or any direction with B
+    /// held, is the way back up: a plain walk (PlayerWalkNormal, sixteen ticks a tile) where nothing is in the way. B held with no
+    /// direction leaves him where he is (the ordinary rules). Returns whether a step began or the keys were spent on the slope.
+    pub fn slope_step(&mut self, world: &World, input: &Input) -> bool {
+        // Only the bicycle is pulled (bike.c): a rider on a Pokemon (Let's Go's ride) is not on a bike and is not taken down the slope.
+        if !self.mount.is_some_and(|m| m.species == riding::Mount::BICYCLE) || self.motion.is_some() || self.script_locked || self.dialogue.is_some() {
+            return false;
+        }
+        if !is_pull_down(world.map(&self.map).behavior(self.position)) {
+            return false;
+        }
+        // (The bike takes no diagonal: FireRed's keypad gives it one of four.)
+        let (d, downhill) = match (input.direction, input.run) {
+            (None, false) | (Some(SOUTH), false) => (SOUTH, true),
+            (Some(d), _) if [NORTH, SOUTH, EAST, WEST].contains(&d) => (d, false),
+            _ => return false,
+        };
+        self.facing = d;
+        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        let ledge = downhill && self.last_collision == Collision::Ledge;
+        if self.last_collision != Collision::None && !ledge {
+            // Blocked (or, going up, a ledge): the step does not happen. With a key held it is his keys that were spent; on the way
+            // down with none held, the ordinary rules go on (he faces south and stays).
+            self.continuous = false;
+            return input.direction.is_some();
+        }
+        let distance = if ledge { 2 } else { 1 };
+        let Some((target, to)) = world.destination(&self.map, self.position.offset(Cell(d.0 * distance, d.1 * distance))) else {
+            return false;
+        };
+        if distance == 2 && !world.map(&target).walkable(to) {
+            return false;
+        }
+        // GetBikeCollisionAt: a tile that forbids biking is impassable for the bike.
+        if riding::bike_tile(world.map(&target).behavior(to)) == riding::BikeTile::Forbidden {
+            self.continuous = false;
+            return input.direction.is_some();
+        }
+        self.motion = Some(Motion {
+            from: self.position,
+            to,
+            target_map: target,
+            ticks: 0,
+            duration: if ledge { 32 } else if downhill { SLOPE_TICKS } else { 16 },
+            jump: ledge,
+        });
+        self.continuous = true;
         true
     }
     /// UpdateEscapeWarp (overworld.c 639-649, called at every map warp, field_control_avatar.c 980): from an outdoor map into
@@ -1248,6 +1359,10 @@ impl Game {
         // behind the counter is the one talked to (a nurse, a clerk).
         let q = if m.behavior(q) == MB_COUNTER && !m.npcs.iter().any(|n| n.at == q) { q.offset(self.facing) } else { q };
         self.interact_at(world, q);
+        // Nothing of the cell's own answered: the water in front of him (GetInteractedWaterScript comes last).
+        if !self.script_locked && self.dialogue.is_none() && self.pending_clerk.is_none() && !self.pending_pc && self.pending_hidden.is_none() {
+            self.interact_water(world);
+        }
     }
     pub fn interact_at(&mut self, world: &World, q: Cell) {
         if self.busy() || self.dialogue.is_some() {
