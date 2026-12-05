@@ -1065,7 +1065,7 @@ pub(super) fn pad_smoke(
     mut commands: Commands,
     mut w: Writers,
     (time, option, field_hud): (Res<Time>, Res<super::option_screen::OptionScreen>, Res<super::field_hud::FieldHud>),
-    (team, team_shown): (Res<super::team_screen::Team>, Res<super::pokemon_screen::PokemonScreen>),
+    (team, team_shown, boxes): (Res<super::team_screen::Team>, Res<super::pokemon_screen::PokemonScreen>, Res<super::boxes_screen::BoxesScreen>),
     shown_texts: Query<(&Text, &InheritedVisibility, &ComputedNode)>,
     cursor: Single<&bevy::window::CursorOptions, With<PrimaryWindow>>,
 ) {
@@ -1807,9 +1807,57 @@ pub(super) fn pad_smoke(
             out.push(b(B::South, 0.0));
             t.wait = 20;
         }
-        63 => {
-            t.check("A on POKéMON in the start menu opens the POKéMON screen", team.open && !menu.open, format!("team {}, start menu {}", team.open, menu.open));
-        }
+        63 => match t.mark.as_str() {
+            "" => {
+                t.check("A on POKéMON in the start menu opens the POKéMON screen", team.open && !menu.open, format!("team {}, start menu {}", team.open, menu.open));
+                // Y on the POKéMON screen, from the start menu, opens the BOXES (the hint reads "Y BOXES"; BL-3011). What the conditions of
+                // team_screen.rs's BOXES line are is logged with the check, so a failure says which one.
+                t.step = 63;
+                out.push(b(B::North, 1.0));
+                t.mark = "y".into();
+                t.wait = 3;
+            }
+            "y" => {
+                t.step = 63;
+                out.push(b(B::North, 0.0));
+                t.mark = "after".into();
+                t.wait = 12;
+            }
+            "after" => {
+                let rules = session.state.rules();
+                let bar: Vec<String> = team_shown.shown.prompts.iter().map(|(g, a)| format!("{g} {a}")).collect();
+                t.check(
+                    "Y on the POKéMON screen opens the BOXES",
+                    boxes.open,
+                    format!(
+                        "boxes open {}; team open {}, mode {:?}, picked {:?}, order {}, boxes_from_menu {}; pad.held {:?}; bar {bar:?}",
+                        boxes.open, team.open, team.mode, team.picked, team.order, rules.boxes_from_menu, pad.held
+                    ),
+                );
+                t.step = 63;
+                if boxes.open {
+                    // B leaves the BOXES: the POKéMON screen is back for the walk that follows.
+                    out.push(b(B::East, 1.0));
+                    t.mark = "back".into();
+                    t.wait = 3;
+                } else {
+                    t.mark = "done".into();
+                }
+            }
+            "back" => {
+                t.step = 63;
+                out.push(b(B::East, 0.0));
+                t.mark = "back2".into();
+                t.wait = 12;
+            }
+            "back2" => {
+                t.check("B closes the BOXES and the POKéMON screen is back", !boxes.open && team.open && team.mode == super::team_screen::Mode::List, format!("boxes {}, team {}, mode {:?}", boxes.open, team.open, team.mode));
+                t.mark.clear();
+            }
+            _ => {
+                t.mark.clear();
+            }
+        },
         // One button at a time: pressed, released a few frames later, then the screen's state checked (BL-3139: never two
         // changes of one button in a frame).
         64 if t.mark_n < SUMMARY_WALK.len() => {
