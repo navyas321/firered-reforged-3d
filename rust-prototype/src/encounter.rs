@@ -368,6 +368,32 @@ impl Data {
         self.table_step(map, Table::Water, state, step, random)
     }
 
+    /// RockSmashWildEncounter (wild_encounter.c 446-462): after a rock is smashed, the map's rock smash table (no table, no encounter) is
+    /// tried once: the rate test (DoWildEncounterRateTest with the ability ignored: the table's rate times 16 out of 1600, the buffer and
+    /// the flute and the CLEANSE TAG as ever), then one of the five water slots (ChooseWildMonIndex_WaterRock), a level of its range, and the
+    /// Repel's level check. No steps are counted, no cooldown is asked and nothing is reset or added to the buffer (those are the step's).
+    pub fn rock_smash_step<F: FnMut() -> u32>(&self, map: &str, state: &mut EncounterState, step: LandStep, mut random: F) -> Option<(String, u8)> {
+        if step.disabled {
+            return None;
+        }
+        let group = self.encounters.get(map)?.rock_smash.as_ref()?;
+        let boundaries = Table::Water.boundaries();
+        if group.slots.len() != boundaries.len() {
+            return None;
+        }
+        let modifiers = RateModifiers { rate_buff: state.rate_buff, ..step.modifiers };
+        if !state.rate_roll(modifiers.threshold(group.rate, true)) {
+            return None;
+        }
+        let roll = random() % 100;
+        let slot = &group.slots[boundaries.iter().position(|&end| roll < end).unwrap()];
+        let level = choose_level(slot, &mut random);
+        if step.repel_steps != 0 && !step.repel_lead_level.is_some_and(|lead| level >= lead) {
+            return None;
+        }
+        Some((slot.species.clone(), level))
+    }
+
     fn table_step<F: FnMut() -> u32>(
         &self,
         map: &str,
@@ -754,6 +780,40 @@ mod tests {
         assert_eq!(altering.variants.as_ref().unwrap().tables.len(), 9);
         let chamber = "seven_island_tanoby_ruins_dilford_chamber";
         assert!(data.locked(chamber, |_| false) && !data.locked(chamber, |f| f == FLAG_SYS_UNLOCKED_TANOBY_RUINS) && !data.locked("route1", |_| false));
+    }
+
+    /// RockSmashWildEncounter: a smashed rock tries the map's rock smash table once, at the table's own rate (a rate of 50 is 800 of
+    /// 1600), choosing one of its five slots (60 30 5 4 1) and a level of the slot's range; a map with no table gives nothing, and the
+    /// Repel keeps out a Pokemon below the lead's level.
+    #[test]
+    fn a_smashed_rock_rolls_the_maps_rock_smash_table_at_its_rate() {
+        let data = Data::source();
+        let table = data.encounters["cerulean_cave_1f"].rock_smash.as_ref().expect("Cerulean Cave has rocks to smash");
+        assert_eq!(table.rate, 50);
+        let mut state = EncounterState::seeded(1234);
+        let mut main = 7u32;
+        let mut draw = || {
+            main = main.wrapping_mul(1664525).wrapping_add(1013904223);
+            main >> 8
+        };
+        let step = LandStep::default();
+        assert!(data.rock_smash_step("route1", &mut state, step, &mut draw).is_none(), "no table, no encounter");
+        let (mut hits, mut counts) = (0u32, std::collections::BTreeMap::<String, u32>::new());
+        for _ in 0..4000 {
+            if let Some((species, level)) = data.rock_smash_step("cerulean_cave_1f", &mut state, step, &mut draw) {
+                let slot = table.slots.iter().find(|s| s.species == species && (s.min_level..=s.max_level).contains(&level));
+                assert!(slot.is_some(), "{species} at {level} is not in the table");
+                hits += 1;
+                *counts.entry(species).or_default() += 1;
+            }
+        }
+        assert!((1800..2200).contains(&hits), "about half of the smashes meet something: {hits}");
+        // The slots' odds: Geodude holds slots 0, 3 and 4 (60 + 4 + 1 percent), Graveler 1 and 2 (30 + 5).
+        let (geodude, graveler) = (counts["Geodude"], counts["Graveler"]);
+        assert!(geodude > graveler * 3 / 2 && graveler > 0, "{counts:?}");
+        // Repel with a lead above the table's levels: nothing meets him.
+        let repel = LandStep { repel_steps: 50, repel_lead_level: Some(100), ..step };
+        assert!((0..500).all(|_| data.rock_smash_step("cerulean_cave_1f", &mut state, repel, &mut draw).is_none()));
     }
 
     #[test]

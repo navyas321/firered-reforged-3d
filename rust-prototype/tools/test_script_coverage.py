@@ -96,10 +96,6 @@ NOT_YET_GROUPS = {
         'GetSelectedMonNicknameAndSpecies': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
         'PutMonInRoute5Daycare': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
     },
-    'ROCK SMASH (field moves)': {
-        'RockSmashWildEncounter': 'EventScript_FldEffRockSmash (data/scripts/field_moves.inc), started by the engine for a smashed rock: the wild encounter roll',
-        'movement:rock_smash_break': 'EventScript_FldEffRockSmash / EventScript_RockSmash: the rock breaking (MOVEMENT_ACTION_ROCK_SMASH_BREAK)',
-    },
     'the PCs (the engine script EventScript_PC)': {
     },
     'Seagallop (the Sevii ferry)': {
@@ -115,10 +111,9 @@ NOT_YET = {name: f'{group}: {why}' for group, names in NOT_YET_GROUPS.items() fo
 # Names the runner HAS but answers with a stand-in that is not FireRed's behaviour (facts 2.2). Each is a stub while its test
 # on the runner's source holds; the day a builder replaces it the test below fails until the name is taken off the list.
 STUB_GROUPS = {
-    'CUT, SURF, STRENGTH, ROCK SMASH, WATERFALL, DIVE (the field moves)': {
+    'SURF, STRENGTH, DIVE (the field moves)': {
         'dofieldeffect FLDEFF_USE_SURF': 'no surf scene (EventScript_UseSurf)',
         'dofieldeffect FLDEFF_USE_STRENGTH': 'no strength scene (EventScript_FldEffStrength)',
-        'dofieldeffect FLDEFF_USE_ROCK_SMASH': 'no rock smash scene (EventScript_FldEffRockSmash)',
         'dofieldeffect FLDEFF_USE_WATERFALL': 'no waterfall scene (EventScript_Waterfall)',
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
     },
@@ -501,7 +496,7 @@ class Coverage(unittest.TestCase):
         # CLOSED_FOR_NOW), but the pieces other open work builds now.
         words = (ROOT / 'src/own_words.rs').read_text(encoding='utf-8')
         listed = set(re.findall(r'"(\w+)",', words[words.index('pub const CLOSED_FOR_NOW:'):words.index('pub fn closed_line')]))
-        being_built = ('ROCK SMASH (field moves)', 'berry powder')
+        being_built = ('berry powder',)
         open_gap = sorted(k for k, why in NOT_YET.items() if k in self.gaps and not why.startswith(being_built) and k not in listed)
         self.assertEqual(open_gap, [], 'in NOT_YET and reachable, but no closed-for-now line answers it: add it to CLOSED_FOR_NOW in src/own_words.rs')
         gone = sorted(k for k in NOT_YET if k not in self.gaps)

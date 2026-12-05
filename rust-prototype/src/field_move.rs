@@ -101,7 +101,7 @@ pub const TECHNIQUES: [Technique; 7] = [
     Technique { k: FLY, hm: "ITEM_HM02", default: "SPECIES_PIDGEOT", wired: true, on_card: true },
     Technique { k: STRENGTH, hm: "ITEM_HM04", default: "SPECIES_MACHOP", wired: true, on_card: false },
     Technique { k: SURF, hm: "ITEM_HM03", default: "SPECIES_LAPRAS", wired: true, on_card: false },
-    Technique { k: ROCK_SMASH, hm: "ITEM_HM06", default: "SPECIES_RHYHORN", wired: false, on_card: false },
+    Technique { k: ROCK_SMASH, hm: "ITEM_HM06", default: "SPECIES_RHYHORN", wired: true, on_card: false },
     Technique { k: WATERFALL, hm: "ITEM_HM07", default: "SPECIES_GYARADOS", wired: true, on_card: false },
 ];
 
@@ -131,6 +131,12 @@ pub fn is_on(data: &Data, state: &State, k: usize) -> bool {
 /// HMs do): the script that runs the effect (FireRed's own EventScript_FldEffCut, as the card's CUT does) and who does it.
 pub fn tree_visit(data: &Data, state: &State) -> Option<(&'static str, Doer)> {
     doer(data, state, CUT, None).map(|d| ("EventScript_FldEffCut", d))
+}
+
+/// FH-5, FH-15 (Modern): A at a breakable rock with ROCK SMASH on smashes it at once, no question: FireRed's own effect script
+/// (EventScript_FldEffRockSmash, as the card's ROCK SMASH runs it) and who does it.
+pub fn rock_visit(data: &Data, state: &State) -> Option<(&'static str, Doer)> {
+    doer(data, state, ROCK_SMASH, None).map(|d| ("EventScript_FldEffRockSmash", d))
 }
 
 /// The techniques that are on, in FIELD_MOVES order.
@@ -320,11 +326,11 @@ mod tests {
     }
 
     /// FH-15: a technique is on only with the badge AND the HM (neither, one of the two, both), for every wired one; and a save that
-    /// already holds both has it with no further step. The four not wired yet stay off whatever is held.
+    /// already holds both has it with no further step. Every one of the seven is wired.
     #[test]
     fn a_technique_is_on_only_with_its_badge_and_its_hm() {
         let d = Data::source();
-        for k in [CUT, FLASH, FLY, STRENGTH, SURF, WATERFALL] {
+        for k in [CUT, FLASH, FLY, STRENGTH, SURF, ROCK_SMASH, WATERFALL] {
             let mut state = State::new(&d, 1, 2);
             assert!(!is_on(&d, &state, k), "{}: neither", FIELD_MOVES[k].1);
             state.events.flag_set(FLAG_BADGE01_GET + k as u16);
@@ -340,18 +346,18 @@ mod tests {
         let mut original = State::new(&d, 1, 2);
         original.rules = Some(crate::core::Rules::firered());
         assert!(!original.rules().no_hms() && State::new(&d, 1, 2).rules().no_hms());
-        for k in [CUT, FLASH, FLY, STRENGTH, SURF, WATERFALL] {
+        for k in [CUT, FLASH, FLY, STRENGTH, SURF, ROCK_SMASH, WATERFALL] {
             original.events.flag_set(FLAG_BADGE01_GET + k as u16);
             original.bag.add(&d, &mut original.events, d.ids[TECHNIQUES[k].hm], 1);
             assert!(!is_on(&d, &original, k) && doer(&d, &original, k, None).is_none(), "{}: FireRed original", FIELD_MOVES[k].1);
         }
-        assert!(tree_visit(&d, &original).is_none() && on_card(&d, &original).is_empty());
+        assert!(tree_visit(&d, &original).is_none() && rock_visit(&d, &original).is_none() && on_card(&d, &original).is_empty());
+        // ROCK SMASH is gated by BADGE06 (FireRed's EventScript_RockSmash reads FLAG_BADGE06_GET): the flag five after BADGE01.
         let mut state = State::new(&d, 1, 2);
-        for k in [ROCK_SMASH] {
-            state.events.flag_set(FLAG_BADGE01_GET + k as u16);
-            state.bag.add(&d, &mut state.events, d.ids[TECHNIQUES[k].hm], 1);
-            assert!(!is_on(&d, &state, k), "{} is data-ready only", FIELD_MOVES[k].1);
-        }
+        assert!(rock_visit(&d, &state).is_none());
+        state.events.flag_set(FLAG_BADGE01_GET + 5);
+        state.bag.add(&d, &mut state.events, d.ids["ITEM_HM06"], 1);
+        assert_eq!(rock_visit(&d, &state).map(|(script, who)| (script, who.species(&state.party))), Some(("EventScript_FldEffRockSmash", Some(d.ids["SPECIES_RHYHORN"]))));
     }
 
     /// FH-17's order over made-up teams: the preferred Pokemon when it is on the list; else the first on the list in team order; a

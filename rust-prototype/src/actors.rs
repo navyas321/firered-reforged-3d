@@ -1107,8 +1107,9 @@ fn step(
             (None, 1, false)
         }
         // MOVEMENT_ACTION_CUT_TREE (event_object_movement.c 7163-7189): ANIM_REMOVE_OBSTACLE's four frames of 6, then 32 frames in
-        // which the object blinks, and it is invisible.
-        0x69 => {
+        // which the object blinks, and it is invisible. MOVEMENT_ACTION_ROCK_SMASH_BREAK (7135-7160) is the same: four frames of the
+        // animation and 32 of blinking.
+        0x68 | 0x69 => {
             t.cut = true;
             (None, CUT_TREE_FRAMES, false)
         }
@@ -1127,7 +1128,7 @@ fn step(
             }
         }
     }
-    if action != 0x69 {
+    if !matches!(action, 0x68 | 0x69) {
         t.cut = false;
     }
     t.jump = (0x14..=0x17).contains(&action);
@@ -1999,6 +2000,141 @@ mod tests {
         let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
         assert!(v.asked && v.effect_slot == Some(0), "FireRed original, a Pokemon that knows CUT: the question");
         assert_eq!((v.strings[0].as_str(), v.strings[1].as_str()), ("SKY", "CUT"));
+    }
+
+    /// ROCK SMASH (0.23.0) through the player's own start: A on a breakable rock of Rock Tunnel's B1F from the cell below it. FireRed's
+    /// own script (data/scripts/field_moves.inc EventScript_RockSmash) gates it with BADGE06 and a party Pokemon that knows the move, asks,
+    /// runs the effect for that party slot, plays the break (movement 0x68), removes the rock and asks the field for the rock smash
+    /// encounter (`special RockSmashWildEncounter`). With no badge: the one refusal. Modern: the badge and HM06 are the technique, no
+    /// question, FH-17's Pokemon (nobody on the list: the default, lent) and the same effect script as the card's.
+    #[test]
+    fn rock_smash_runs_the_script_breaks_the_rock_and_asks_for_the_encounter_under_both_presets() {
+        use crate::field::{Host, Step};
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let data = Data::source();
+        let scripts = Scripts::source();
+        let core = crate::core::Data::source();
+        let map = "rock_tunnel_b1f";
+        let rock = data.maps[map].objects.iter().find(|o| o.script == "EventScript_RockSmash").expect("a rock on the map");
+        let rock_cell = rock.at;
+        struct Visit {
+            asked: bool,
+            effect_slot: Option<i16>,
+            break_frames: u16,
+            encounter_asked: bool,
+            strings: [String; 3],
+            lines: Vec<String>,
+        }
+        let visit = |state: &mut State, actors: &mut Actors, game: &mut Game| -> Visit {
+            actors.sync(&world, state);
+            game.interact_at(&world, rock_cell);
+            let (label, _) = game.pending_script.take().expect("A on the rock starts its script");
+            assert_eq!(label, "EventScript_RockSmash");
+            let lent = crate::field_move::rock_visit(&core, state);
+            let id = actors.actors.iter().find(|a| a.object.script == label && a.at == rock_cell && a.present).expect("the rock stands there").object.local_id;
+            let label = lent.map_or(label, |(effect, _)| effect.to_string());
+            state.events.var_set(0x800f, id).unwrap();
+            let mut vm = crate::field::Vm::start(&scripts, &label).unwrap();
+            if let Some((_, who)) = lent {
+                vm.field_effect_arguments[0] = who.slot() as i16;
+                vm.lent = match who {
+                    crate::field_move::Doer::Lent(species) => Some(species),
+                    crate::field_move::Doer::Team(_) => None,
+                };
+            }
+            let mut out = Visit { asked: false, effect_slot: None, break_frames: 0, encounter_asked: false, strings: Default::default(), lines: vec![] };
+            for _ in 0..200 {
+                match vm.run(&scripts, &core, state, 10_000).unwrap() {
+                    Step::End => break,
+                    Step::Budget => panic!("the script never ended"),
+                    Step::Host(Host::Message(address)) => out.lines.push(scripts.text(address).unwrap().to_string()),
+                    Step::Host(Host::Choice(_)) => {
+                        out.asked = true;
+                        state.events.var_set(0x800d, 1).unwrap();
+                    }
+                    Step::Host(Host::DoFieldEffect(37)) => out.effect_slot = Some(vm.field_effect_arguments[0]),
+                    Step::Host(Host::ApplyMovement { id, address, .. }) => actors.apply(id, address, game),
+                    Step::Host(Host::WaitMovement { .. }) => {
+                        let hold = Hold { all: true, released: false };
+                        for _ in 0..400 {
+                            out.break_frames = out.break_frames.max(actors.cut_frames(id).unwrap_or(0));
+                            if !actors.moving(id) {
+                                break;
+                            }
+                            actors.tick(&scripts, game, &hold.around(&world, true, id)).unwrap();
+                        }
+                    }
+                    Step::Host(Host::Object { command, id, .. }) if command == "removeobject" => actors.remove(id, state),
+                    Step::Host(Host::Special { name, .. }) if name == "RockSmashWildEncounter" => {
+                        out.encounter_asked = true;
+                        state.events.var_set(0x800d, 0).unwrap();
+                    }
+                    Step::Host(_) => {}
+                }
+            }
+            out.strings = vm.strings.clone();
+            out
+        };
+        let start = || {
+            let mut state = State::new(&core, 1, 2);
+            let mut mon = crate::core::Pokemon::create(&core, &mut state.rng, core.ids["SPECIES_MACHOP"], 20, 31, Some(0), crate::core::OtId::Player, state.trainer_id).unwrap();
+            mon.nickname = Some("SKY".into());
+            state.party = vec![mon];
+            let mut game = Game::new(&world, map);
+            game.position = Cell(rock_cell.0, rock_cell.1 + 1);
+            game.facing = NORTH;
+            game.field_scripts = true;
+            let mut actors = Actors::default();
+            actors.load(&data, map, &state, &[]).unwrap();
+            (state, actors, game)
+        };
+        let standing = |actors: &Actors| actors.actors.iter().any(|a| a.at == rock_cell && a.object.script == "EventScript_RockSmash" && a.present);
+        let badge06 = 0x820 + 5;
+        let original = |state: &mut State| state.rules = Some(crate::core::Rules::firered());
+        // FireRed original, the badge and a Pokemon that knows it: the question, the effect for slot 0, the break, the rock gone, the encounter asked.
+        let (mut state, mut actors, mut game) = start();
+        original(&mut state);
+        state.events.flag_set(badge06);
+        state.party[0].moves[1] = core.ids["MOVE_ROCK_SMASH"];
+        let v = visit(&mut state, &mut actors, &mut game);
+        assert!(v.asked && v.effect_slot == Some(0) && v.encounter_asked, "asked {}, effect {:?}, encounter {}", v.asked, v.effect_slot, v.encounter_asked);
+        assert_eq!((v.strings[0].as_str(), v.strings[1].as_str()), ("SKY", "ROCK SMASH"));
+        assert!(v.break_frames > 0 && v.break_frames < CUT_TREE_FRAMES && !standing(&actors), "the rock broke ({} frames seen) and is gone", v.break_frames);
+        // Without the badge (BADGE06 is the one FireRed reads), or with it and nobody who knows the move: the one refusal; the rock stays.
+        for (badge, knows) in [(false, true), (true, false)] {
+            let (mut state, mut actors, mut game) = start();
+            original(&mut state);
+            state.events.flag_set(0x824);
+            if badge {
+                state.events.flag_set(badge06);
+            }
+            if knows {
+                state.party[0].moves[1] = core.ids["MOVE_ROCK_SMASH"];
+            }
+            let v = visit(&mut state, &mut actors, &mut game);
+            assert!(!v.asked && v.effect_slot.is_none() && !v.encounter_asked && standing(&actors), "badge {badge}, knows {knows}: {:?}", v.lines);
+            assert!(v.lines.len() == 1 && v.lines[0].starts_with("It's a rugged rock"), "FireRed's one refusal: {:?}", v.lines);
+        }
+        // Modern, BADGE06 and HM06 in the bag: no question; a team Pokemon that can learn it (the Machop), else the lent default (RHYHORN).
+        let hm_given = |state: &mut State| assert!(state.bag.add(&core, &mut state.events, core.ids["ITEM_HM06"], 1));
+        let (mut state, mut actors, mut game) = start();
+        state.events.flag_set(badge06);
+        hm_given(&mut state);
+        let v = visit(&mut state, &mut actors, &mut game);
+        assert!(!v.asked && v.effect_slot == Some(0) && v.encounter_asked && !standing(&actors), "Modern, a team Pokemon: asked {}, effect {:?}", v.asked, v.effect_slot);
+        let cannot = *core.tmhm_learnsets.keys().filter(|s| !core.can_learn_tmhm(**s, 55)).min().expect("a kind that cannot learn ROCK SMASH");
+        let (mut state, mut actors, mut game) = start();
+        state.party[0].species = cannot;
+        state.events.flag_set(badge06);
+        hm_given(&mut state);
+        let v = visit(&mut state, &mut actors, &mut game);
+        assert!(!v.asked && v.effect_slot == Some(crate::field_move::LENT_SLOT as i16) && v.encounter_asked && !standing(&actors), "Modern, the lent default: {:?}", v.effect_slot);
+        assert_eq!(state.party.len(), 1, "a lent Pokemon never enters the team");
+        // Modern without the HM (or without the badge): the refusal, the rock stays.
+        let (mut state, mut actors, mut game) = start();
+        state.events.flag_set(badge06);
+        let v = visit(&mut state, &mut actors, &mut game);
+        assert!(!v.asked && v.effect_slot.is_none() && standing(&actors), "no HM: {:?}", v.lines);
     }
 
     /// RUNNING SHOES by preset (the owner's choice, 2026-12-04): the aide's scene in Pewter City is FireRed's own, and under Modern it never

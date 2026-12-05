@@ -2436,6 +2436,32 @@ fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
 }
 /// FLDEFF_USE_CUT_ON_TREE (include/constants/field_effects.h): the field-move scene's effect (field_move.rs).
 const FLDEFF_USE_CUT_ON_TREE: u16 = 2;
+/// FLDEFF_USE_ROCK_SMASH: the same scene, the rock's (fldeff_rocksmash.c).
+const FLDEFF_USE_ROCK_SMASH: u16 = 37;
+
+/// The field move's scene for the effect a script started (`dofieldeffect`): the Pokemon of the party slot `setfieldeffectargument`
+/// stored (or the technique's lent default, field_move.rs FH-18, for LENT_SLOT) comes out beside RED; the script's `waitstate` waits
+/// for its release.
+fn begin_field_move_scene(effect: u16, field: &mut Field, simulation: &mut Simulation, session: &Session) {
+    use firered_native_prototype::field_move as fm;
+    let slot = field.vm.as_ref().map_or(0, |v| usize::try_from(v.field_effect_arguments[0]).unwrap_or(0));
+    let species = session.state.party.get(slot).map(|m| m.species).or_else(|| field.vm.as_ref().and_then(|v| v.lent).filter(|_| slot == fm::LENT_SLOT));
+    let Some(species) = species else { return };
+    let technique = match effect {
+        FLDEFF_USE_ROCK_SMASH => fm::ROCK_SMASH,
+        _ => fm::CUT,
+    };
+    field.fx = Some(FieldMoveFx {
+        slot,
+        species,
+        move_id: fm::move_id(&session.data, technique),
+        target: simulation.game.position.offset(simulation.game.facing),
+        frames: 0,
+        released: false,
+        flying: false,
+        bird: None,
+    });
+}
 
 /// A field move's scene under way (0.12.0 T-3): the party slot and kind of the Pokemon that came out, the move, the cell it
 /// works on, and the frames played (sixtieths of a second, field_move.rs). models.rs draws it; the script waits for its release.
@@ -2695,12 +2721,18 @@ pub(super) fn update(
             session.state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
         }
         // FH-5 (Modern): A at a small tree with CUT on cuts it at once, no question: FireRed's own effect script, as the card's CUT runs it.
-        let script = match (script.as_str(), firered_native_prototype::field_move::tree_visit(&session.data, &session.state)) {
-            ("EventScript_CutTree", Some((effect, who))) => {
+        // The same for a breakable rock and ROCK SMASH (FH-5: EventScript_FldEffRockSmash, as the card's ROCK SMASH runs it).
+        let visit = match script.as_str() {
+            "EventScript_CutTree" => firered_native_prototype::field_move::tree_visit(&session.data, &session.state),
+            "EventScript_RockSmash" => firered_native_prototype::field_move::rock_visit(&session.data, &session.state),
+            _ => None,
+        };
+        let script = match visit {
+            Some((effect, who)) => {
                 let ahead = simulation.game.position.offset(simulation.game.facing);
-                match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.script == "EventScript_CutTree") {
-                    Some(tree) => {
-                        field.field_move = Some((tree.object.local_id, who.slot()));
+                match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.script == script) {
+                    Some(thing) => {
+                        field.field_move = Some((thing.object.local_id, who.slot()));
                         field.field_lent = match who {
                             firered_native_prototype::field_move::Doer::Lent(species) => Some(species),
                             firered_native_prototype::field_move::Doer::Team(_) => None,
@@ -2710,7 +2742,7 @@ pub(super) fn update(
                     None => script.clone(),
                 }
             }
-            _ => script.clone(),
+            None => script.clone(),
         };
         // The object a script is about: the one chosen (a field move in the party card), else the one of this script standing in
         // front of the player (two trees share a script), else the first.
@@ -2809,7 +2841,9 @@ pub(super) fn update(
                     // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on. (FLASH's own sound is below.)
                     fx.released = true;
                     if !flash_scene {
-                        sound.sounds.effect("SE_M_CUT");
+                        // FieldMoveCallback_CutTree: SE_M_CUT; the rock's (FieldCallback_UseRockSmash's effect, 134): SE_M_ROCK_THROW.
+                        let rock = fx.move_id == firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::ROCK_SMASH);
+                        sound.sounds.effect(if rock { "SE_M_ROCK_THROW" } else { "SE_M_CUT" });
                     }
                 }
                 if firered_native_prototype::field_move::over(fx.frames) {
@@ -3357,7 +3391,7 @@ pub(super) fn update(
                     simulation.game.dialogue = None;
                 }
                 // A field move's scene: the script (`waitstate`, `waitfieldeffect`) goes on when the effect is released.
-                Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
+                Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE | FLDEFF_USE_ROCK_SMASH) => {
                     if field.town_map != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                         return Ok(());
                     }
@@ -3599,26 +3633,11 @@ pub(super) fn update(
                     }
                     // The field move's scene (field_move.rs): the Pokemon of the party slot `setfieldeffectargument` stored comes out beside
                     // RED; the script's `waitstate` waits for its release.
-                    Host::DoFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
-                        let slot = field.vm.as_ref().map_or(0, |v| usize::try_from(v.field_effect_arguments[0]).unwrap_or(0));
-                        // The Pokemon of that party slot, or the technique's lent default (field_move.rs FH-18) for LENT_SLOT.
-                        let species = session.state.party.get(slot).map(|m| m.species).or_else(|| field.vm.as_ref().and_then(|v| v.lent).filter(|_| slot == firered_native_prototype::field_move::LENT_SLOT));
-                        if let Some(species) = species {
-                            field.fx = Some(FieldMoveFx {
-                                slot,
-                                species,
-                                move_id: firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::CUT),
-                                target: simulation.game.position.offset(simulation.game.facing),
-                                frames: 0,
-                                released: false,
-                                flying: false,
-                                bird: None,
-                            });
-                        }
-                    }
-                    Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
+                    Host::DoFieldEffect(FLDEFF_USE_CUT_ON_TREE) => begin_field_move_scene(FLDEFF_USE_CUT_ON_TREE, &mut field, &mut simulation, &session),
+                    Host::DoFieldEffect(FLDEFF_USE_ROCK_SMASH) => begin_field_move_scene(FLDEFF_USE_ROCK_SMASH, &mut field, &mut simulation, &session),
+                    Host::WaitFieldEffect(effect @ (FLDEFF_USE_CUT_ON_TREE | FLDEFF_USE_ROCK_SMASH)) => {
                         if field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
-                            field.waiting = Some(Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE));
+                            field.waiting = Some(Host::WaitFieldEffect(effect));
                             return Ok(());
                         }
                     }
@@ -3837,6 +3856,30 @@ pub(super) fn update(
                         simulation.game.dynamic_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
                     }
                     Host::Special { name, destination } => match name.as_str() {
+                        // RockSmashWildEncounter (wild_encounter.c 446-462): once the rock is gone, the map's rock smash table is tried once
+                        // (the rate test, a slot, a level, the Repel's check); VAR_RESULT says whether a battle began, and it does at once.
+                        "RockSmashWildEncounter" => {
+                            session.state.events.var_set(0x800d, 0)?;
+                            let Some(party_slot) = session.state.party.iter().position(|p| p.hp > 0) else { return Ok(()) };
+                            let key = firered_native_prototype::fishing::table_key(&simulation.world, &simulation.game.map);
+                            let step = firered_native_prototype::encounter::LandStep {
+                                disabled: field.encounter_data.locked(&key, |flag| session.state.events.flag_get(flag)),
+                                repel_steps: session.state.events.var_get(0x4020)?,
+                                repel_lead_level: Some(session.state.party[party_slot].level),
+                                modifiers: firered_native_prototype::encounter::RateModifiers {
+                                    cycling: simulation.game.mount.is_some(),
+                                    ..firered_native_prototype::encounter::RateModifiers::from_party(&session.data, &session.state)
+                                },
+                                ..Default::default()
+                            };
+                            let Field { encounter_data, encounters, .. } = &mut *field;
+                            let draw = || u32::from(session.state.rng.next16());
+                            if let Some((species_name, level)) = encounter_data.rock_smash_step(&key, encounters, step, draw) {
+                                session.state.events.var_set(0x800d, 1)?;
+                                begin_wild_battle_as(&species_name, level, party_slot, Ghost::None, None, &mut field, &mut simulation, &mut session, &mut battle)?;
+                                return Ok(());
+                            }
+                        }
                         // The PC (pc.inc, B-17): the list of PCs the flags give, the storage (the boxes, the script waits for them),
                         // and the screen coming on and going off.
                         "CreatePCMenu" => {

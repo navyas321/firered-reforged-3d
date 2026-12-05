@@ -774,6 +774,21 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
             }
             None => line(fm::NOTHING_TO_CUT),
         }
+    } else if k == fm::ROCK_SMASH {
+        // SetUpFieldMove_RockSmash (fldeff_rocksmash.c): in front of a breakable rock the card closes and the rock's own script runs from its
+        // field-effect entry (EventScript_FldEffRockSmash) with this Pokemon's slot, on either preset. Else FireRed's "Can't use that here."
+        let ahead = s.game.position.offset(s.game.facing);
+        match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_ROCK_SMASH_ROCK") {
+            Some(rock) => {
+                field.field_move = Some((rock.object.local_id, slot));
+                field.field_lent = lent;
+                s.game.pending_script = Some(("EventScript_FldEffRockSmash".into(), String::new()));
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
+            None => line(fm::CANT_USE_HERE),
+        }
     } else if k == fm::DIG {
         // SetUpFieldMove_Dig (fldeff_dig.c): where the map allows escaping and there is an escape warp to go to, the card closes and
         // the Pokemon's scene plays; its release starts the escape effect (escape_scene.rs). Else FireRed's "Can't use that here."
