@@ -398,9 +398,11 @@ pub(super) fn controls(
             l.question = Some((what.clone(), yes));
             let back = matches!(pr, Press::Back);
             match (what, answer) {
-                // FireRed's save question: YES saves, NO does not, B stays in the game.
-                // The B that closes it must not also reach the field (where Esc with nothing open quits).
-                (Ask::Title | Ask::Quit | Ask::TitleUnsaved, Some(_)) if back => {
+                // FireRed's save question: YES saves, NO does not, and B is NO (as on SAVE's own question): before the
+                // title it goes to the title without saving (CANCEL on EXIT's question is the way back to the game).
+                // Before QUIT THE GAME and the unsaved question, B stays in the game (closing the game on B would lose play).
+                // The B that closes a question must not also reach the field (where Esc with nothing open quits).
+                (Ask::Quit | Ask::TitleUnsaved, Some(_)) if back => {
                     l.question = None;
                     l.just_changed = true;
                 }

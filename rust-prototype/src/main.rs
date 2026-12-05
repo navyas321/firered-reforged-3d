@@ -1736,9 +1736,8 @@ fn input(
             p.menu = false;
         } else if p.third_person && p.captured {
             p.captured = false;
-        } else {
-            exit.write(AppExit::Success);
         }
+        // Nothing else: Esc (or a controller's B) with nothing open never closes the game; only EXIT's own question does.
     }
     if buttons.just_pressed(MouseButton::Left) && !p.menu {
         p.captured = true;
