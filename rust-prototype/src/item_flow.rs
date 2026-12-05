@@ -375,11 +375,25 @@ fn teach_begin(team: &mut Team, state: &mut State, data: &Data, runnable: &Runna
 /// TryTutorSelectedMon (party_menu.c 5391): not compatible (CanLearnTutorMove), knows it already, learns it at once into a free slot, or
 /// asks. The screen closes after the first two lines, as after a TM's.
 fn tutor_begin(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, tutor: usize, slot: usize) {
+    use firered_native_prototype::core::{cape_brink_flag, MOVETUTOR_FRENZY_PLANT, MOVETUTOR_HYDRO_CANNON};
+    let finals = state.rules().ultimate_finals();
+    let mut tutor = tutor;
+    // The Cape Brink tutor under Modern (SV-17): the player chose the Pokemon, so the move is its line's (FRENZY PLANT for a grass final ...);
+    // the script's number follows it (0x8005 and the copy 0x8009), for the flag HasLearnedAllMovesFromCapeBrinkTutor sets.
+    let brink = (MOVETUTOR_FRENZY_PLANT..=MOVETUTOR_HYDRO_CANNON).contains(&tutor);
+    if brink && finals {
+        if let Some(own) = data.cape_brink_tutor_of(state.party[slot].species, true) {
+            tutor = own;
+            team.tutor = Some(own);
+        }
+    }
     let Some(mv) = data.tutor_move(tutor) else { return };
     let mon = &state.party[slot];
     let name = name_of(data, mon);
     let move_name = super::pokemon_screen::move_name(data, mv);
-    if !data.can_learn_tutor(mon.species, tutor) {
+    // One lesson of each (FLAG_TUTOR_*), and only at friendship 255 (field_specials.c 2237): FireRed's script made sure for the lead, Modern's choice here.
+    let spent = brink && (state.events.flag_get(cape_brink_flag(tutor)) || mon.friendship != 255);
+    if !data.can_learn_tutor_as(mon.species, tutor, finals) || spent {
         say(team, words(data, "gText_PkmnCantLearnMove", &name, &move_name));
     } else if mon.moves.contains(&mv) {
         say(team, words(data, "gText_PkmnAlreadyKnows", &name, &move_name));
@@ -428,6 +442,11 @@ fn finish_teach(team: &mut Team, state: &mut State, data: &Data, replace: Option
     if item == super::team_screen::TUTOR_ITEM {
         // A tutor's lesson (Task_LearnNextMoveOrClosePartyMenu, LEARN_VIA_TUTOR): no friendship, no item, and the script's answer is TRUE.
         let _ = state.events.var_set(0x800d, 1);
+        // The Cape Brink tutor's number is the script's (0x8005, copied to 0x8009): the chosen kind's own under Modern.
+        if let Some(tutor) = team.tutor.filter(|t| (firered_native_prototype::core::MOVETUTOR_FRENZY_PLANT..=firered_native_prototype::core::MOVETUTOR_HYDRO_CANNON).contains(t)) {
+            let _ = state.events.var_set(0x8005, tutor as u16);
+            let _ = state.events.var_set(0x8009, tutor as u16);
+        }
     } else {
         mon.adjust_friendship(data, firered_native_prototype::core::FriendshipEvent::LearnTmhm);
         if !tm_case::is_hm_item(data, item) {

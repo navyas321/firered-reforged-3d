@@ -262,13 +262,33 @@ impl Data {
         let Some(words) = self.tmhm_learnsets.get(&species) else { return false };
         tm < 64 && words[tm / 32] & (1 << (tm % 32)) != 0
     }
-    /// CanLearnTutorMove (party_menu.c 1907): whether the kind can learn the move of tutor number `tutor` (0 is MEGA PUNCH, 9 SOFTBOILED).
+    /// CanLearnTutorMove (party_menu.c 1907): whether the kind can learn the move of tutor number `tutor` (0 is MEGA PUNCH, 9 SOFTBOILED;
+    /// 15 to 17 are Cape Brink's, FireRed's own three kinds: see `can_learn_tutor_as`).
     pub fn can_learn_tutor(&self, species: u16, tutor: usize) -> bool {
+        self.can_learn_tutor_as(species, tutor, false)
+    }
+    /// CanLearnTutorMove with the Cape Brink tutor's lines by preset (SV-16, SV-17): `ultimate_finals` is `Rules::ultimate_finals`; FireRed's
+    /// own is FRENZY PLANT for VENUSAUR, BLAST BURN for CHARIZARD, HYDRO CANNON for BLASTOISE (party_menu.c 1907-1930), Modern's all nine finals.
+    pub fn can_learn_tutor_as(&self, species: u16, tutor: usize, ultimate_finals: bool) -> bool {
+        if (MOVETUTOR_FRENZY_PLANT..=MOVETUTOR_HYDRO_CANNON).contains(&tutor) {
+            return self.cape_brink_tutor_of(species, ultimate_finals) == Some(tutor);
+        }
         self.tutor_learnsets.get(&species).is_some_and(|bits| tutor < 16 && bits & (1 << tutor) != 0)
     }
-    /// GetTutorMove (party_menu.c 1895): the move tutor number `tutor` teaches.
+    /// Which Cape Brink tutor number (15 FRENZY PLANT, 16 BLAST BURN, 17 HYDRO CANNON) teaches the kind: FireRed's three (the sCapeBrinkCompatibleSpecies of
+    /// field_specials.c 2213-2217), or under Modern the grass, fire and water starters' finals of all three regions (SV-17).
+    pub fn cape_brink_tutor_of(&self, species: u16, ultimate_finals: bool) -> Option<usize> {
+        let lines: &[&[&str]; 3] = if ultimate_finals { &BRINK_MODERN } else { &BRINK_FIRERED };
+        lines.iter().position(|kinds| kinds.iter().any(|k| self.ids.get(*k) == Some(&species))).map(|i| MOVETUTOR_FRENZY_PLANT + i)
+    }
+    /// GetTutorMove (party_menu.c 1895): the move tutor number `tutor` teaches (15 to 17: Cape Brink's three).
     pub fn tutor_move(&self, tutor: usize) -> Option<u16> {
-        self.tutor_moves.get(tutor).copied()
+        match tutor {
+            MOVETUTOR_FRENZY_PLANT => self.ids.get("MOVE_FRENZY_PLANT").copied(),
+            MOVETUTOR_BLAST_BURN => self.ids.get("MOVE_BLAST_BURN").copied(),
+            MOVETUTOR_HYDRO_CANNON => self.ids.get("MOVE_HYDRO_CANNON").copied(),
+            _ => self.tutor_moves.get(tutor).copied(),
+        }
     }
     /// ItemIdToBattleMoveId (party_menu.c 4717) for a TM or HM: its move; None for any other item.
     pub fn tm_hm_move(&self, item: u16) -> Option<u16> {
@@ -1556,6 +1576,31 @@ fn yes() -> bool {
     true
 }
 
+/// The Cape Brink tutor's numbers (include/constants/moves.h 380-382) and flags (flags.h 761-764): one lesson of each move, and the flag that ends him.
+pub const MOVETUTOR_FRENZY_PLANT: usize = 15;
+pub const MOVETUTOR_BLAST_BURN: usize = 16;
+pub const MOVETUTOR_HYDRO_CANNON: usize = 17;
+pub const FLAG_TUTOR_FRENZY_PLANT: u16 = 0x2DE;
+pub const FLAG_TUTOR_BLAST_BURN: u16 = 0x2DF;
+pub const FLAG_TUTOR_HYDRO_CANNON: u16 = 0x2E0;
+pub const FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK: u16 = 0x2E1;
+/// sCapeBrinkCompatibleSpecies (field_specials.c 2213-2217), in tutor order (15, 16, 17).
+const BRINK_FIRERED: [&[&str]; 3] = [&["SPECIES_VENUSAUR"], &["SPECIES_CHARIZARD"], &["SPECIES_BLASTOISE"]];
+/// Modern's (SV-17): the grass, fire and water starters' finals of Kanto, Johto and Hoenn.
+const BRINK_MODERN: [&[&str]; 3] = [
+    &["SPECIES_VENUSAUR", "SPECIES_MEGANIUM", "SPECIES_SCEPTILE"],
+    &["SPECIES_CHARIZARD", "SPECIES_TYPHLOSION", "SPECIES_BLAZIKEN"],
+    &["SPECIES_BLASTOISE", "SPECIES_FERALIGATR", "SPECIES_SWAMPERT"],
+];
+/// The flag of a Cape Brink tutor number (any but 15 and 16 is HYDRO CANNON's, as in HasLearnedAllMovesFromCapeBrinkTutor).
+pub fn cape_brink_flag(tutor: usize) -> u16 {
+    match tutor {
+        MOVETUTOR_FRENZY_PLANT => FLAG_TUTOR_FRENZY_PLANT,
+        MOVETUTOR_BLAST_BURN => FLAG_TUTOR_BLAST_BURN,
+        _ => FLAG_TUTOR_HYDRO_CANNON,
+    }
+}
+
 /// Which preset the rules match.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
@@ -1580,6 +1625,11 @@ impl Rules {
     /// first step and FireRed's RUNNING SHOES flag is the player's with it; under FireRed original running is FireRed's: from the aide in Pewter
     /// City. It has no row of its own: it follows the preset.
     pub fn shoes_from_start(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
+    /// The Cape Brink tutor (SV-16, SV-17): FireRed original keeps FireRed's rule (the LEAD must be VENUSAUR, CHARIZARD or BLASTOISE at friendship 255); under
+    /// Modern (and Custom) any of the nine starter finals qualifies and the player picks the Pokemon in the party menu. It follows the preset, as NO HMs does.
+    pub fn ultimate_finals(self) -> bool {
         self.preset() != Preset::FireRed
     }
     /// AUTOSAVE's value (on until a save says otherwise).
@@ -2107,6 +2157,25 @@ impl State {
     /// Y-8: how this game is played; a save with none (made before 0.10.0) is Free play.
     pub fn play(&self) -> Play {
         self.play.unwrap_or(Play::Free)
+    }
+    /// CapeBrinkGetMoveToTeachLeadPokemon (field_specials.c 2219-2268): (the tutor number, the party slot, how many moves it knows) of the Pokemon the
+    /// tutor offers his move to, or None. FireRed original looks at the lead only; Modern at the first Pokemon of the party that qualifies (the player
+    /// then picks in the party menu). Either way: a final of the move's line, friendship exactly 255, and the move's flag not yet set.
+    pub fn cape_brink_offer(&self, data: &Data) -> Option<(usize, usize, usize)> {
+        let finals = self.rules().ultimate_finals();
+        let candidates = if finals { self.party.len() } else { self.party.len().min(1) };
+        (0..candidates).find_map(|slot| {
+            let mon = &self.party[slot];
+            let tutor = data.cape_brink_tutor_of(mon.species, finals)?;
+            (mon.friendship == 255 && !self.events.flag_get(cape_brink_flag(tutor)))
+                .then(|| (tutor, slot, mon.moves.iter().filter(|m| **m != 0).count()))
+        })
+    }
+    /// HasLearnedAllMovesFromCapeBrinkTutor (field_specials.c 2269-2290): the move of tutor number `tutor` is taught, its flag is set, and the answer is
+    /// whether all three are.
+    pub fn cape_brink_taught(&mut self, tutor: usize) -> bool {
+        self.events.flag_set(cape_brink_flag(tutor));
+        [MOVETUTOR_FRENZY_PLANT, MOVETUTOR_BLAST_BURN, MOVETUTOR_HYDRO_CANNON].iter().all(|t| self.events.flag_get(cape_brink_flag(*t)))
     }
     /// The rules this game is played by (Modern when the save has none yet).
     pub fn rules(&self) -> Rules {

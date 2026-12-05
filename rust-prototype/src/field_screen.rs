@@ -4264,15 +4264,23 @@ pub(super) fn update(
                         }
                         // ChooseMonForMoveTutor (party_menu.c 5793): the team opens to teach the move of tutor number VAR_0x8005
                         // ("Teach which POKéMON?", item_flow.rs); VAR_RESULT is FALSE until a move is learned, and the script goes on
-                        // when the screen closes. The Sevii tutors (15 to 17) choose a slot of their own: not in this game's maps.
+                        // when the screen closes. The Cape Brink tutor (15 to 17, party_menu.c 5793-5815) names his Pokemon himself: under FireRed
+                        // original the lesson goes straight to the slot in VAR_0x8007 (the lead); under Modern the party menu asks, and the move
+                        // is the chosen kind's (item_flow.rs tutor_begin).
                         "ChooseMonForMoveTutor" => {
                             let tutor = usize::from(session.state.events.var_get(0x8005)?);
                             session.state.events.var_set(0x800d, 0)?;
-                            if tutor >= session.data.tutor_moves.len() {
+                            let brink = (firered_native_prototype::core::MOVETUTOR_FRENZY_PLANT..=firered_native_prototype::core::MOVETUTOR_HYDRO_CANNON).contains(&tutor);
+                            if tutor >= session.data.tutor_moves.len() && !brink {
                                 return Err(format!("Move tutor {tutor} is not in this game"));
                             }
                             if !session.state.party.is_empty() {
-                                team.open_for_tutor(tutor);
+                                if brink && !session.state.rules().ultimate_finals() {
+                                    let slot = usize::from(session.state.events.var_get(0x8007)?).min(session.state.party.len() - 1);
+                                    team.open_for_tutor_slot(tutor, slot);
+                                } else {
+                                    team.open_for_tutor(tutor);
+                                }
                                 return Ok(());
                             }
                         }

@@ -130,6 +130,9 @@ pub(super) struct Team {
     /// A move tutor's lesson (`special ChooseMonForMoveTutor`): the tutor number (0 MEGA PUNCH ... 14 SUBSTITUTE). The screen is then
     /// the item flow's with `TUTOR_ITEM` as its item: the same chooser, the same "Forget which move?", no item used up.
     pub tutor: Option<usize>,
+    /// FireRed's Cape Brink tutor (tutor numbers 15 to 17 under FireRed original, party_menu.c 5793-5815): no choice is made; the lesson goes straight
+    /// to the lead Pokemon the script named (`gPartyMenu.slotId = gSpecialVar_0x8007`, TryTutorSelectedMon). The screen presses A once for it.
+    pub auto_pick: bool,
     /// The lines after the one in `note`, said one by one with A.
     pub pages: std::collections::VecDeque<String>,
     /// Moves waiting on "Forget which move?": (party slot, move).
@@ -287,6 +290,12 @@ impl Team {
     pub fn open_for_tutor(&mut self, tutor: usize) {
         self.open_for_item(TUTOR_ITEM);
         self.tutor = Some(tutor);
+    }
+    /// The Cape Brink tutor under FireRed original: the lesson is taught to the party slot the script named, with no choice.
+    pub fn open_for_tutor_slot(&mut self, tutor: usize, slot: usize) {
+        self.open_for_tutor(tutor);
+        self.cursor = slot;
+        self.auto_pick = true;
     }
     /// Opens as the chooser for an item from the BAG ("Use on which POKéMON?").
     pub fn open_for_item(&mut self, item: u16) {
@@ -590,10 +599,12 @@ pub(super) fn controls(
     // An item from the BAG is being used (item_flow.rs): its keys, and the BAG comes back when it is done.
     if team.item.is_some() {
         let runnable = battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
+        let auto = std::mem::take(&mut team.auto_pick);
         for (key, press) in item_presses() {
-            if !keys.just_pressed(key) {
+            if !auto && !keys.just_pressed(key) {
                 continue;
             }
+            let press = if auto { Press::Confirm } else { press };
             let persistence::Session { data, state, .. } = &mut *session;
             match super::item_flow::press(&mut team, press, state, data, &runnable) {
                 super::item_flow::Then::Stay => {}
