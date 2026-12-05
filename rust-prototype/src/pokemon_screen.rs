@@ -23,8 +23,6 @@ pub(super) struct Shown {
     pub help: String,
     /// The prompt bar: glyph and action.
     pub prompts: Vec<(String, String)>,
-    /// "1 in the PC", from 1 up (D-40: a new player isn't told about a PC they don't have yet).
-    pub pc: Option<String>,
     /// SKILLS under the JUDGE (JE-1): each stat's label and the word its IV gets; empty while the numbers show.
     pub judge: Vec<(String, String)>,
     /// SKILLS' EV chart (JE-3, Modern only): each spoke's label, its EVs and whether it is at its limit; empty under FireRed original.
@@ -307,6 +305,12 @@ fn ev_chart(p: &mut ChildSpawnerCommands, kit: &Kit, evs: [u8; 6]) {
     });
 }
 
+/// The word a party card shows beside the name (GetMonAilment: FNT, a status, else PKRS): the badge the battle's boxes draw, by the
+/// one part (`ui_parts::status_badge`).
+fn card_status(p: &Pokemon) -> Option<&'static str> {
+    firered_native_prototype::pokerus::ailment(p.hp, p.status, p.pokerus)
+}
+
 /// The highlighted move on the MOVES page and its menus: the Summary's own cursor, or the one FORGET A MOVE is on.
 fn highlighted(team: &Team, known: usize) -> usize {
     match team.mode {
@@ -533,7 +537,6 @@ pub(super) fn draw(
         panel: panel_lines(&team, data, m, session.state.player_name()),
         help: team.note.clone().unwrap_or_else(|| help(&team, data, party)),
         prompts: prompts(&team, pad_ui, &pad, rules, judge_ready),
-        pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),
         judge: if on_skills && team.judge && judge_ready {
             firered_native_prototype::judge::STAT_LABELS.iter().zip(firered_native_prototype::judge::words(m.ivs)).map(|(label, word)| (label.to_string(), word.to_string())).collect()
         } else {
@@ -568,7 +571,7 @@ pub(super) fn draw(
                 max_hp: p.stats[0],
                 gender: start_menu::gender(data, p),
                 // GetMonAilment (party_menu.c 1755-1768): FNT, a status, else PKRS (JE-6).
-                status: firered_native_prototype::pokerus::ailment(p.hp, p.status, p.pokerus),
+                status: card_status(p),
                 portrait: Some(portraits.picture(i)),
                 // A move tutor's chooser marks each card ABLE or NOT ABLE (party_menu.c, CanLearnTutorMove), as FireRed's boxes do.
                 tag: match team.tutor {
@@ -610,8 +613,6 @@ pub(super) fn draw(
                 if let (Mode::Summary(page), false) = (&team.mode, m.is_egg) {
                     let (lb, rb) = if pad_ui { (pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { ("Q", "E") };
                     parts::tabs(r, &kit, accent, &PAGES, *page, lb, rb);
-                } else if let Some(pc) = &shown.pc {
-                    r.spawn(kit.text(t::CHIP, pc.clone(), kit_on_header(accent)));
                 }
             });
             root.spawn(Node {
@@ -887,6 +888,26 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The owner's 0.17.0 photo: a poisoned CHARMELEON's row showed no status. A poisoned party member's card, built as the screen builds
+    /// it (`card_status`), draws the PSN badge, and a healthy one draws none.
+    #[test]
+    fn a_poisoned_party_members_row_draws_the_psn_badge() {
+        let data = Data::source();
+        let mut rng = firered_native_prototype::core::Rng { state: 1, calls: 0 };
+        let mut mon = Pokemon::create(&data, &mut rng, data.ids["SPECIES_CHARMELEON"], 19, 31, Some(0), firered_native_prototype::core::OtId::Player, 1).unwrap();
+        let (fonts, icons) = (Fonts { bold: Handle::default(), medium: Handle::default() }, Icons::default());
+        let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
+        for (status, want) in [(1u32 << 3, true), (0, false)] {
+            mon.status = status;
+            let info = CardInfo { name: "CHARMELEON".into(), level: mon.level, hp: mon.hp, max_hp: mon.stats[0], gender: None, status: card_status(&mon), portrait: None, tag: None, held: firered_native_prototype::held_items::Mark::None };
+            let mut world = World::new();
+            world.commands().spawn(Node::default()).with_children(|b| parts::card(b, &kit, &info, CardState::Normal, Accent::Flame));
+            world.flush();
+            let words: Vec<String> = world.query::<&Text>().iter(&world).map(|t| t.0.clone()).collect();
+            assert_eq!(words.iter().any(|w| w == "PSN"), want, "status {status:#x}: {words:?}");
+        }
+    }
 
     /// E-2b point 2 (D-360): the Summary and the moves screen show the rules' own numbers: a kind's types, a move's
     /// type, power, accuracy and class, from the data the save's MODERN BATTLES row chose (core::Data::use_modern_numbers,

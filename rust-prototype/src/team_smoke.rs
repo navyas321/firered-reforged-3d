@@ -339,9 +339,9 @@ pub(super) fn drive(
         2 => {
             sm.check("opens with T", team.open, format!("open = {}", team.open));
             sm.check(
-                "one-Pokemon team: one card, no PC count while the PC is empty",
-                shown.cards.len() == 1 && shown.pc.is_none(),
-                format!("{:?}, pc {:?}", shown.cards, shown.pc),
+                "one-Pokemon team: one card",
+                shown.cards.len() == 1,
+                format!("{:?}", shown.cards),
             );
             shot(sm, &mut c, "team-one");
             sm.step = 3;
@@ -384,9 +384,9 @@ pub(super) fn drive(
             }
             sm.step_frames = 0;
             sm.check(
-                "six-Pokemon team: six cards, the nickname, the PC count",
-                team.open && shown.cards.len() == 6 && names.iter().any(|n| n == "SKY") && shown.pc.as_deref() == Some("1 in the PC"),
-                format!("{names:?}, pc {:?}", shown.pc),
+                "six-Pokemon team: six cards, the nickname",
+                team.open && shown.cards.len() == 6 && names.iter().any(|n| n == "SKY"),
+                format!("{names:?}"),
             );
             let wide = overflow(screen.root);
             sm.check("six-Pokemon team: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
