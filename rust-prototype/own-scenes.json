@@ -90,7 +90,12 @@
     {"name": "SPECIES_MUDKIP", "number": "283", "access": "constant"},
     {"name": "SPECIES_LILEEP", "number": "388", "access": "constant"},
     {"name": "SPECIES_ANORITH", "number": "390", "access": "constant"},
-    {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_WHICH_FOSSIL", "number": "0x4069", "access": "shared"}
+    {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_WHICH_FOSSIL", "number": "0x4069", "access": "shared"},
+    {"name": "FADE_FROM_BLACK", "number": "0", "access": "constant"},
+    {"name": "FADE_TO_BLACK", "number": "1", "access": "constant"},
+    {"name": "SPECIES_CHIKORITA", "number": "152", "access": "constant"},
+    {"name": "SPECIES_CYNDAQUIL", "number": "155", "access": "constant"},
+    {"name": "SPECIES_TOTODILE", "number": "158", "access": "constant"}
   ],
   "people": [
     {
@@ -807,7 +812,20 @@
     {"id": "SHOWME_151", "map": "pokemon_mansion_1f", "at": [16, 14], "facing": "south", "kind": "OBJ_EVENT_GFX_PSYCHIC", "local_id": 451, "when": [{"flag": "FLAG_SYS_GAME_CLEAR", "set": true}, {"rule": "master_trainers", "set": true}], "script": "OwnScene_ShowMe_151", "built": true, "why": "0.25.0 MT-5: the show-me trainer of kind 151 (Mansion): a Pokemon of the kind at level 70 or higher in the team gives the title."},
     {"id": "SHOWME_440", "map": "pokemon_mansion_2f", "at": [18, 22], "facing": "west", "kind": "OBJ_EVENT_GFX_SCIENTIST", "local_id": 740, "when": [{"flag": "FLAG_SYS_GAME_CLEAR", "set": true}, {"rule": "master_trainers", "set": true}], "script": "OwnScene_ShowMe_440", "built": true, "why": "0.25.0 MT-5: the show-me trainer of kind 440 (Mansion): a Pokemon of the kind at level 70 or higher in the team gives the title."},
     {"id": "SHOWME_441", "map": "pokemon_mansion_1f", "at": [12, 17], "facing": "south", "kind": "OBJ_EVENT_GFX_SCIENTIST", "local_id": 741, "when": [{"flag": "FLAG_SYS_GAME_CLEAR", "set": true}, {"rule": "master_trainers", "set": true}], "script": "OwnScene_ShowMe_441", "built": true, "why": "0.25.0 MT-5: the show-me trainer of kind 441 (Mansion): a Pokemon of the kind at level 70 or higher in the team gives the title."},
-    {"id": "MASTER_TITLE_WOMAN", "map": "celadon_condo_3f", "at": [6, 4], "facing": "west", "kind": "OBJ_EVENT_GFX_BEAUTY", "local_id": 299, "when": [{"rule": "master_trainers", "set": true}], "script": "OwnScene_Title_Woman", "built": true, "why": "0.25.0 MT-7: the woman who tells everyone which MASTER title the player likes best (the Trainer Card shows it)."}
+    {"id": "MASTER_TITLE_WOMAN", "map": "celadon_condo_3f", "at": [6, 4], "facing": "west", "kind": "OBJ_EVENT_GFX_BEAUTY", "local_id": 299, "when": [{"rule": "master_trainers", "set": true}], "script": "OwnScene_Title_Woman", "built": true, "why": "0.25.0 MT-7: the woman who tells everyone which MASTER title the player likes best (the Trainer Card shows it)."},
+    {
+      "id": "INDIGO_STONE_SELLER",
+      "map": "indigo_center",
+      "at": [19, 11],
+      "facing": "west",
+      "kind": "OBJ_EVENT_GFX_GENTLEMAN",
+      "local_id": 220,
+      "when": [{"flag": "FLAG_SYS_GAME_CLEAR", "set": true}, {"rule": "mega_evolution", "set": true}],
+      "script": "OwnScene_Indigo_StoneSeller",
+      "built": false,
+      "not_built": "The Indigo Plateau's POKeMON CENTER is not in the game yet (story stretch 8, world import B); the cell is a guess among the room's free ones and is checked by every_own_person_stands_where_it_blocks_nothing when the map arrives. The seller's script and stock are built and tested.",
+      "why": "MG-12: the stones that are not given elsewhere (BEEDRILL, PIDGEOT, ALAKAZAM, SLOWBRO, GENGAR, KANGASKHAN, PINSIR, GYARADOS, AERODACTYL) are sold at the Indigo Plateau once the League is won, as in Let's Go; under the Mega Evolution rule only. The first partners' stones (MG-12a) and the MEWTWO stones are not for sale."
+    }
   ],
   "scripts": [
     {"label": "OwnScene_Route5Gate_Closed", "commands": ["lockall", "textcolor NPC_TEXT_COLOR_MALE", "msgbox Route5_SouthEntrance_Text_ThirstyOnGuardDuty, MSGBOX_DEFAULT", "closemessage", "applymovement LOCALID_PLAYER, Route5_SouthEntrance_Movement_BlockPlayerEntry", "waitmovement 0", "releaseall", "end"]},
@@ -1429,7 +1447,248 @@
     {"label": "OwnScene_ShowMe_Already", "commands": ["msgbox OwnScene_Text_ShowMeAlready, MSGBOX_DEFAULT", "release", "end"]},
     {"label": "OwnScene_Title_Woman", "commands": ["lock", "faceplayer", "special MasterTitleCount", "goto_if_eq VAR_RESULT, 0, OwnScene_Title_None", "msgbox OwnScene_Text_TitleHello, MSGBOX_DEFAULT", "goto OwnScene_Title_Loop"]},
     {"label": "OwnScene_Title_Loop", "commands": ["special MasterNextTitle", "msgbox OwnScene_Text_TitleAsk, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, 0, OwnScene_Title_Loop", "msgbox OwnScene_Text_TitleDone, MSGBOX_DEFAULT", "release", "end"]},
-    {"label": "OwnScene_Title_None", "commands": ["msgbox OwnScene_Text_TitleNone, MSGBOX_DEFAULT", "release", "end"]}
+    {"label": "OwnScene_Title_None", "commands": ["msgbox OwnScene_Text_TitleNone, MSGBOX_DEFAULT", "release", "end"]},
+    {
+      "label": "OwnScene_PlayersHouse_Bed",
+      "commands": [
+        "lockall",
+        "specialvar VAR_RESULT, BedRestTarget",
+        "goto_if_eq VAR_RESULT, 1, OwnScene_PlayersHouse_Bed_ToNight",
+        "goto_if_eq VAR_RESULT, 2, OwnScene_PlayersHouse_Bed_ToMorning",
+        "msgbox OwnScene_Text_BedPlain, MSGBOX_DEFAULT",
+        "releaseall",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_PlayersHouse_Bed_ToNight",
+      "commands": [
+        "msgbox OwnScene_Text_BedUntilNight, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_PlayersHouse_Bed_Leave",
+        "fadescreen FADE_TO_BLACK",
+        "special RestAtBed",
+        "fadescreen FADE_FROM_BLACK",
+        "msgbox OwnScene_Text_NightFell, MSGBOX_DEFAULT",
+        "releaseall",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_PlayersHouse_Bed_ToMorning",
+      "commands": [
+        "msgbox OwnScene_Text_BedUntilMorning, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_PlayersHouse_Bed_Leave",
+        "fadescreen FADE_TO_BLACK",
+        "special RestAtBed",
+        "fadescreen FADE_FROM_BLACK",
+        "msgbox OwnScene_Text_MorningCame, MSGBOX_DEFAULT",
+        "releaseall",
+        "end"
+      ]
+    },
+    {"label": "OwnScene_PlayersHouse_Bed_Leave", "commands": ["releaseall", "end"]},
+    {
+      "label": "OwnScene_Indigo_StoneSeller",
+      "commands": [
+        "lock",
+        "faceplayer",
+        "msgbox OwnScene_Text_StoneSellerHello",
+        "pokemart OwnScene_Mart_IndigoStones",
+        "msgbox OwnScene_Text_StoneSellerBye",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto",
+      "commands": [
+        "msgbox PokedexRating_Text_HowIsPokedexComingAlong",
+        "specialvar VAR_RESULT, JohtoStarterOpen",
+        "goto_if_eq VAR_RESULT, 0, OwnScene_Oak_Johto_Back",
+        "goto OwnScene_Oak_Johto_Try1"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_Back",
+      "commands": [
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_Try1",
+      "commands": [
+        "goto_if_eq VAR_GAME_JOHTO_STARTER_CHIKORITA, 1, OwnScene_Oak_Johto_Try2",
+        "msgbox OwnScene_Text_OakJohtoChikorita, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_Try2",
+        "givemon SPECIES_CHIKORITA, 5",
+        "goto_if_eq VAR_RESULT, 0, OwnScene_Oak_Johto_ChikoritaParty",
+        "goto_if_eq VAR_RESULT, 1, OwnScene_Oak_Johto_ChikoritaPC",
+        "goto_if_eq VAR_RESULT, 2, EventScript_NoMoreRoomForPokemon",
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_ChikoritaParty",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_OakGaveChikorita",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_CHIKORITA",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_ChikoritaSet",
+        "call EventScript_GetGiftMonPartySlot",
+        "call EventScript_ChangePokemonNickname",
+        "goto OwnScene_Oak_Johto_ChikoritaSet"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_ChikoritaPC",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_OakGaveChikorita",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_CHIKORITA",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_ChikoritaToPC",
+        "call EventScript_NameReceivedBoxMon",
+        "goto OwnScene_Oak_Johto_ChikoritaToPC"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_ChikoritaToPC",
+      "commands": [
+        "call EventScript_TransferredToPC",
+        "goto OwnScene_Oak_Johto_ChikoritaSet"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_ChikoritaSet",
+      "commands": [
+        "setvar VAR_GAME_JOHTO_STARTER_CHIKORITA, 1",
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_Try2",
+      "commands": [
+        "goto_if_eq VAR_GAME_JOHTO_STARTER_CYNDAQUIL, 1, OwnScene_Oak_Johto_Try3",
+        "msgbox OwnScene_Text_OakJohtoCyndaquil, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_Try3",
+        "givemon SPECIES_CYNDAQUIL, 5",
+        "goto_if_eq VAR_RESULT, 0, OwnScene_Oak_Johto_CyndaquilParty",
+        "goto_if_eq VAR_RESULT, 1, OwnScene_Oak_Johto_CyndaquilPC",
+        "goto_if_eq VAR_RESULT, 2, EventScript_NoMoreRoomForPokemon",
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_CyndaquilParty",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_OakGaveCyndaquil",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_CYNDAQUIL",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_CyndaquilSet",
+        "call EventScript_GetGiftMonPartySlot",
+        "call EventScript_ChangePokemonNickname",
+        "goto OwnScene_Oak_Johto_CyndaquilSet"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_CyndaquilPC",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_OakGaveCyndaquil",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_CYNDAQUIL",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_CyndaquilToPC",
+        "call EventScript_NameReceivedBoxMon",
+        "goto OwnScene_Oak_Johto_CyndaquilToPC"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_CyndaquilToPC",
+      "commands": [
+        "call EventScript_TransferredToPC",
+        "goto OwnScene_Oak_Johto_CyndaquilSet"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_CyndaquilSet",
+      "commands": [
+        "setvar VAR_GAME_JOHTO_STARTER_CYNDAQUIL, 1",
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_Try3",
+      "commands": [
+        "goto_if_eq VAR_GAME_JOHTO_STARTER_TOTODILE, 1, OwnScene_Oak_Johto_Back",
+        "msgbox OwnScene_Text_OakJohtoTotodile, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_Declined",
+        "givemon SPECIES_TOTODILE, 5",
+        "goto_if_eq VAR_RESULT, 0, OwnScene_Oak_Johto_TotodileParty",
+        "goto_if_eq VAR_RESULT, 1, OwnScene_Oak_Johto_TotodilePC",
+        "goto_if_eq VAR_RESULT, 2, EventScript_NoMoreRoomForPokemon",
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_TotodileParty",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_OakGaveTotodile",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_TOTODILE",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_TotodileSet",
+        "call EventScript_GetGiftMonPartySlot",
+        "call EventScript_ChangePokemonNickname",
+        "goto OwnScene_Oak_Johto_TotodileSet"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_TotodilePC",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_OakGaveTotodile",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_TOTODILE",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Oak_Johto_TotodileToPC",
+        "call EventScript_NameReceivedBoxMon",
+        "goto OwnScene_Oak_Johto_TotodileToPC"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_TotodileToPC",
+      "commands": [
+        "call EventScript_TransferredToPC",
+        "goto OwnScene_Oak_Johto_TotodileSet"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_TotodileSet",
+      "commands": [
+        "setvar VAR_GAME_JOHTO_STARTER_TOTODILE, 1",
+        "return"
+      ]
+    },
+    {
+      "label": "OwnScene_Oak_Johto_Declined",
+      "commands": [
+        "msgbox OwnScene_Text_OakJohtoDeclined",
+        "return"
+      ]
+    }
   ],
   "texts": [
     {"label": "OwnScene_Text_CeruleanGirlOffer", "line": "You beat MISTY? Wow!\\pI have a BULBASAUR I can't keep.\\nWill you take it?"},
@@ -1524,7 +1783,21 @@
     {"label": "OwnScene_Text_MasterHello2", "line": "One {STR_VAR_1} is all I need.\\pBring yours, and we'll see\\nwhose is stronger!"},
     {"label": "OwnScene_Text_ShowMeHello0", "line": "I'm looking for a strong\\n{STR_VAR_1}.\\pLevel 70 or higher, that is."},
     {"label": "OwnScene_Text_ShowMeHello1", "line": "Is there a mighty {STR_VAR_1}\\nin your team?\\pOnly level 70 and up."},
-    {"label": "OwnScene_Text_ShowMeHello2", "line": "Show me a {STR_VAR_1}, level 70\\nor higher, for the title!"}
+    {"label": "OwnScene_Text_ShowMeHello2", "line": "Show me a {STR_VAR_1}, level 70\\nor higher, for the title!"},
+    {"label": "OwnScene_Text_BedUntilNight", "line": "A comfy bed.\\nRest until night?"},
+    {"label": "OwnScene_Text_BedUntilMorning", "line": "A comfy bed.\\nRest until morning?"},
+    {"label": "OwnScene_Text_BedPlain", "line": "A comfy bed.\\nNo need to sleep now."},
+    {"label": "OwnScene_Text_NightFell", "line": "Night has fallen."},
+    {"label": "OwnScene_Text_MorningCame", "line": "Good morning!"},
+    {"label": "OwnScene_Text_OakJohtoChikorita", "line": "OAK: Your POKéDEX has grown.\\pI have a CHIKORITA for you.\\nWill you take it?"},
+    {"label": "OwnScene_Text_OakGaveChikorita", "line": "{PLAYER} obtained a CHIKORITA!"},
+    {"label": "OwnScene_Text_OakJohtoCyndaquil", "line": "OAK: Your POKéDEX has grown.\\pI have a CYNDAQUIL for you.\\nWill you take it?"},
+    {"label": "OwnScene_Text_OakGaveCyndaquil", "line": "{PLAYER} obtained a CYNDAQUIL!"},
+    {"label": "OwnScene_Text_OakJohtoTotodile", "line": "OAK: Your POKéDEX has grown.\\pI have a TOTODILE for you.\\nWill you take it?"},
+    {"label": "OwnScene_Text_OakGaveTotodile", "line": "{PLAYER} obtained a TOTODILE!"},
+    {"label": "OwnScene_Text_StoneSellerHello", "line": "Welcome to the INDIGO PLATEAU.\\nYou beat the LEAGUE! Then you\\nshould see these stones."},
+    {"label": "OwnScene_Text_StoneSellerBye", "line": "A stone is nothing without its\\nKEY STONE. Good luck!"},
+    {"label": "OwnScene_Text_OakJohtoDeclined", "line": "OAK: I see. They will\\nwait for you."}
   ],
   "hooks": [
     {"label": "Route25_SeaCottage_EventScript_BillGoToSSAnne", "to": "OwnScene_Route25_Bill_AfterTicket"},
@@ -1535,6 +1808,7 @@
     {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist", "to": "OwnScene_Lab_Scientist", "skip": 7, "resume": "OwnScene_Lab_Resume"},
     {"label": "SilphCo_11F_EventScript_AlreadyGotMasterBall", "to": "OwnScene_Silph_President_Meltan"},
     {"label": "OneIsland_PokemonCenter_1F_EventScript_GiveCelioSapphire", "to": "OwnScene_Celio_AtLink", "at_text": "OneIsland_PokemonCenter_1F_Text_ManagedToLinkWithHoennThankYou", "resume": "OwnScene_Celio_AtLink_Resume"},
-    {"label": "OneIsland_PokemonCenter_1F_EventScript_CelioGiveBillFact", "to": "OwnScene_Celio_Talk", "at_text": "OneIsland_PokemonCenter_1F_Text_CelioHearingRumorsAboutYou", "resume": "OwnScene_Celio_Talk_Resume"}
+    {"label": "OneIsland_PokemonCenter_1F_EventScript_CelioGiveBillFact", "to": "OwnScene_Celio_Talk", "at_text": "OneIsland_PokemonCenter_1F_Text_CelioHearingRumorsAboutYou", "resume": "OwnScene_Celio_Talk_Resume"},
+    {"label": "PokedexRating_EventScript_NormalIntro", "to": "OwnScene_Oak_Johto"}
   ]
 }

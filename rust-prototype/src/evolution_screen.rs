@@ -407,6 +407,9 @@ pub(super) struct Evolution {
     pub incoming: Option<firered_native_prototype::core::Pokemon>,
     /// An egg hatching (hatch_screen.rs): its own scene, held here so the field and the music see one scene at a time.
     pub hatch: Option<super::hatch_screen::HatchRun>,
+
+    /// The team's levels and whether each stood when the battle began, and whether it was a duel (see `update`).
+    friend: Option<(Vec<(u8, bool)>, bool)>,
 }
 
 impl Evolution {
@@ -473,7 +476,7 @@ pub(super) fn next_run(queue: &mut VecDeque<usize>, session: &Session, runnable:
             continue;
         }
         // An EVERSTONE holder does not evolve (GetEvolutionTargetSpecies, D-275).
-        if let Some(into) = session.data.evolution_target(m).filter(|k| runnable(*k)) {
+        if let Some(into) = session.state.evolves_into(&session.data, m, super::persistence::pc_clock_secs()).filter(|k| runnable(*k)) {
             let name = m.nickname.clone().unwrap_or_else(|| super::team_screen::species_name(&session.data, m.species));
             return Some(Run { slot, name, into, phase: Phase::Hold(0.), trade: None });
         }
@@ -495,6 +498,23 @@ pub(super) fn update(
 ) {
     let evo = &mut *evo;
     evo.just_closed = false;
+    // The friendship a battle moves (evolution_rules::friendship_after_battle): the team as it stood when the battle began, set against the
+    // team when it is over. (The second field is for a Master Trainer's duel, 0.25.0: a copy of one Pokemon moves none; false until that branch
+    // meets this one and sets it from `battle.duel`.)
+    if battle.active && evo.friend.is_none() {
+        evo.friend = Some((session.state.party.iter().map(|p| (p.level, p.hp > 0)).collect(), false));
+    }
+    if !battle.active && !director.returning() {
+        if let Some((before, duel)) = evo.friend.take() {
+            if !duel {
+                let foe = battle.battle.mons[1].level as u8;
+                let Session { data, state, .. } = &mut *session;
+                if before.len() == state.party.len() {
+                    firered_native_prototype::evolution_rules::friendship_after_battle(data, &mut state.party, &before, foe);
+                }
+            }
+        }
+    }
     if battle.active || director.returning() {
         return;
     }
@@ -571,9 +591,17 @@ pub(super) fn update(
                 evo.cues.swapped = true;
                 let Session { data, state, .. } = &mut *session;
                 let into = run.into;
+                let before = state.party.get(run.slot).cloned();
                 if let Some(m) = state.party.get_mut(run.slot) {
                     let names = |k: u16| super::team_screen::species_name(data, k);
                     if let Err(e) = m.evolve(data, into, &mut state.pokedex, names) {
+                        session.error = e;
+                    }
+                }
+                // NINCADA's NINJASK brings a SHEDINJA with a spare slot and a POKe BALL (evolution_rules::spawn_shedinja).
+                if let Some(before) = before {
+                    let names = |k: u16| super::team_screen::species_name(data, k);
+                    if let Err(e) = firered_native_prototype::evolution_rules::spawn_shedinja(data, state, &before, into, names) {
                         session.error = e;
                     }
                 }

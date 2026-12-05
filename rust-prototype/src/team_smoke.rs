@@ -549,6 +549,7 @@ pub(super) fn drive(
                         Portrait::Battle(_) => "battle picture",
                         Portrait::Letter(_) => "letter",
                         Portrait::Item(_) => "item",
+                        Portrait::Icon(_) => "party icon",
                     };
                     format!("{k}: {got} (expected {})", sm.expected(k))
                 })

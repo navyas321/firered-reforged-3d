@@ -332,6 +332,13 @@ pub const TYPE_CHIP_H: f32 = 24.;
 pub const TYPE_CHIP_PAD: f32 = 14.;
 pub const MENU_ICON_ART: f32 = 26.;
 pub const ROW_ICON_ART: f32 = 24.;
+/// A Pokemon's party icon in a list row's disc: FireRed's own 32 by 32 frame, drawn at its size (0.21.0, ICON-1-386).
+pub const ROW_MON_ICON: f32 = 32.;
+/// One frame of a party icon file (`<kind>_icon.png`: two 32 by 32 frames, the first on top).
+pub const MON_ICON_FRAME: f32 = 32.;
+/// The icon in a party card's disc (twice its size) and in the big disc (four times).
+pub const CARD_MON_ICON: f32 = 64.;
+pub const BIG_MON_ICON: f32 = 128.;
 pub const HEADER_ICON_ART: f32 = 26.;
 pub const HEADER_GAP: f32 = 16.;
 pub const GLYPH_PAD: f32 = 9.;

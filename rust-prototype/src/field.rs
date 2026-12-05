@@ -66,7 +66,7 @@ pub fn has_all_kanto_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 64] = [
+pub const VM_SPECIALS: [&str; 67] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -132,6 +132,10 @@ pub const VM_SPECIALS: [&str; 64] = [
     "MasterGiveTitle",
     "MasterTitleCount",
     "MasterNextTitle",
+    // The bed's and OAK's (0.20.0): the own specials of the other line.
+    "BedRestTarget",
+    "RestAtBed",
+    "JohtoStarterOpen",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -337,6 +341,7 @@ pub fn mons_state_to_doubles(party: &[crate::core::Pokemon]) -> u16 {
         PLAYER_HAS_ONE_USABLE_MON
     }
 }
+
 
 pub struct Vm {
     pub pc: Option<u32>,
@@ -1143,6 +1148,36 @@ impl Vm {
                         let (text, complete) = rating_text(&data.rating, count, state.pokedex.caught_national(KANTO_DEX_COUNT));
                         state.events.var_set(0x800d, u16::from(complete))?;
                         return Ok(Some(Host::Message(data.label(text)?)));
+                    }
+                    // The bed (TD-5, own special): VAR_RESULT is 0 when there is nothing to rest through (PC CLOCK, ALWAYS DAY), 1 when the
+                    // bed offers a rest until night, 2 until morning.
+                    "BedRestTarget" => {
+                        let offer = crate::daynight::bed_offer(state.rules().day_night(), state.day_time);
+                        state.events.var_set(result, match offer {
+                            None => 0,
+                            Some(crate::daynight::Rest::UntilNight) => 1,
+                            Some(crate::daynight::Rest::UntilMorning) => 2,
+                        })?;
+                        return Ok(None);
+                    }
+                    // Script_UpdateTrainerFanClubGameClear: the Hall of Fame's own script calls it as the game is cleared (hall_of_fame.inc
+                    // EventScript_SetDefeatedEliteFourFlagsVars). The Fan Club is not in the game; the two tickets of the event islands
+                    // come here (AL-4a, AL-4b).
+                    "Script_UpdateTrainerFanClubGameClear" => {
+                        state.give_event_tickets(core);
+                        return Ok(None);
+                    }
+                    // PX-10: how many Johto starters OAK can give now (own_scenes::johto_starters_open).
+                    "JohtoStarterOpen" => {
+                        state.events.var_set(result, crate::own_scenes::johto_starters_open(state))?;
+                        return Ok(None);
+                    }
+                    // The rest itself: the game's time moves to the next 20:00 or 07:00. Nothing else changes (no healing).
+                    "RestAtBed" => {
+                        if let Some(rest) = crate::daynight::bed_offer(state.rules().day_night(), state.day_time) {
+                            state.day_time = crate::daynight::rest_until(rest);
+                        }
+                        return Ok(None);
                     }
                     // HasAllMons (pokedex.c 123-150).
                     "HasAllMons" => {
@@ -2693,6 +2728,96 @@ mod tests {
             }
         }
         panic!("Oak's script did not end");
+    }
+
+    /// Runs a script of FireRed's to its end the way the field answers the National POKéDEX's specials (field_screen.rs: GetPokedexCount,
+    /// IsNationalPokedexEnabled, EnableNationalPokedex), every other special giving 0: the texts shown and the places warped to.
+    fn run_dex_script(field: &Data, core: &crate::core::Data, state: &mut State, label: &str) -> (Vec<u32>, Vec<[u8; 2]>) {
+        let mut vm = Vm::start(field, label).unwrap();
+        let (mut shown, mut warps) = (Vec::new(), Vec::new());
+        for _ in 0..2048 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return (shown, warps),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Warp { map, .. }) => warps.push(map),
+                Step::Host(Host::Special { name, destination }) => {
+                    let dest = destination.unwrap_or(0x800d);
+                    match name.as_str() {
+                        "GetPokedexCount" => {
+                            let national = state.events.var_get(0x8004).unwrap() != 0;
+                            let (seen, caught) = (state.pokedex.count(false, national), state.pokedex.count(true, national));
+                            state.events.var_set(0x8005, seen).unwrap();
+                            state.events.var_set(0x8006, caught).unwrap();
+                            state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap();
+                        }
+                        "IsNationalPokedexEnabled" => state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap(),
+                        "EnableNationalPokedex" => state.enable_national_pokedex().unwrap(),
+                        _ => state.events.var_set(dest, 0).unwrap(),
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("{label} did not end");
+    }
+
+    /// The National POKéDEX at 60 kinds, FireRed's own gate (D-134 AL-2): after the Hall of Fame, OAK meets the player outside his house
+    /// (PalletTown_EventScript_OakRatingScene); with 59 kinds caught he only praises the effort and nothing opens; with 60 he leads the
+    /// way to his lab, where the scene upgrades the POKéDEX (EnableNationalPokedex). Only after that do the eleven evolutions open.
+    #[test]
+    fn oak_gives_the_national_pokedex_at_sixty_kinds_and_not_at_fifty_nine() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let (scene_var, lab_var, one_island) = (0x4050, 0x4055, 0x89B);
+        let text = |l: &str| field.labels[l];
+        for (kinds, gets) in [(59u16, false), (60, true)] {
+            let mut state = State::new(&core, 5, 9);
+            for species in 1..=kinds {
+                state.pokedex.set_caught(species, 1).unwrap();
+            }
+            state.events.flag_set(one_island);
+            // The Hall of Fame's own script readies the scene (VAR_MAP_SCENE_PALLET_TOWN_OAK 2) while the POKéDEX is still Kanto's.
+            run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
+            assert_eq!(state.events.var_get(scene_var).unwrap(), 2, "{kinds}: OAK waits outside");
+            let (shown, warps) = run_dex_script(&field, &core, &mut state, "PalletTown_EventScript_OakRatingScene");
+            assert_eq!(state.events.var_get(scene_var).unwrap(), 3, "{kinds}: the scene is over either way");
+            if !gets {
+                assert!(shown.contains(&text("PalletTown_Text_CaughtXPuttingInHonestEffort")) && warps.is_empty(), "{kinds}");
+                assert!(!state.national_pokedex_enabled() && state.events.var_get(lab_var).unwrap() != 7, "{kinds}: nothing opens");
+                continue;
+            }
+            assert!(shown.contains(&text("PalletTown_Text_CaughtXImpressiveFollowMe")), "{kinds}");
+            assert_eq!(warps.len(), 1, "into the lab");
+            assert_eq!(state.events.var_get(lab_var).unwrap(), 7);
+            assert!(!state.national_pokedex_enabled(), "not until the lab's scene");
+            run_dex_script(&field, &core, &mut state, "PalletTown_ProfessorOaksLab_EventScript_NationalDexScene");
+            assert!(state.national_pokedex_enabled(), "{kinds}: the POKéDEX is National");
+            assert_eq!(state.events.var_get(lab_var).unwrap(), 8);
+        }
+        // Once on, the Hall of Fame does not ready the scene again.
+        let mut state = State::new(&core, 5, 9);
+        state.enable_national_pokedex().unwrap();
+        run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
+        assert_eq!(state.events.var_get(scene_var).unwrap(), 0);
+    }
+
+    /// AL-4a, AL-4b through the Hall of Fame's own script (EventScript_SetDefeatedEliteFourFlagsVars): under FireRed original and under Modern
+    /// the MYSTICTICKET and the AURORATICKET are in the Bag afterwards, once (a second Hall of Fame gives no more), not before.
+    #[test]
+    fn the_two_tickets_come_into_the_bag_with_the_hall_of_fame() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let (mystic, aurora) = (core.ids["ITEM_MYSTIC_TICKET"], core.ids["ITEM_AURORA_TICKET"]);
+        for rules in [crate::core::Rules::firered(), crate::core::Rules::modern()] {
+            let mut state = State::new(&core, 5, 9);
+            state.rules = Some(rules);
+            assert!(!state.bag.has(&core, mystic, 1) && !state.bag.has(&core, aurora, 1), "not before");
+            run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
+            assert!(state.bag.has(&core, mystic, 1) && state.bag.has(&core, aurora, 1), "{rules:?}: both after");
+            run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
+            let count = |item| state.bag.pockets.iter().flatten().filter(|s| s.item == item).map(|s| s.quantity).sum::<u16>();
+            assert_eq!((count(mystic), count(aurora)), (1, 1), "{rules:?}: once");
+        }
     }
 
     /// The four specials of Oak's rating (the first part's script coverage): with only the starter caught he asks after the team

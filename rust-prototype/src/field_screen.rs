@@ -1050,6 +1050,13 @@ fn start_trainer_battle(
         session.state.duel_team = Some(real);
         battle.duel = true;
     }
+    // battle_main.c 712-713: a LEADER, ELITE FOUR or CHAMPION battle gives each Pokemon FRIENDSHIP_EVENT_LEAGUE_BATTLE as it begins.
+    if matches!(t.cls.as_str(), "LEADER" | "ELITE FOUR" | "CHAMPION") {
+        let Session { data, state, .. } = &mut *session;
+        for mon in &mut state.party {
+            mon.adjust_friendship(data, firered_native_prototype::core::FriendshipEvent::LeagueBattle);
+        }
+    }
     let (party_slot, player_mon) = first_usable(&battle.data, &session.data, &session.state.party)?;
     session.state.pokedex.set_seen(t.party[0].0, first.personality)?;
     battle.battle = firered_native_prototype::battle::Battle::from_matchup(
@@ -3301,6 +3308,12 @@ pub(super) fn update(
                         session.error = format!("Original step counter unavailable: {e}");
                         return;
                     }
+                }
+                // The happiness steps (UpdateHappinessStepCounter): every 128 steps, a chance of FRIENDSHIP_EVENT_WALKING for each Pokemon.
+                let Session { data, state, .. } = &mut *session;
+                if let Err(e) = state.happiness_step(data) {
+                    session.error = format!("Original step counter unavailable: {e}");
+                    return;
                 }
             }
             // The VS SEEKER's steps (UpdateVsSeekerStepCounter, field_control_avatar.c 649-668): before the poison count, never on a
