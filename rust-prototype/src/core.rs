@@ -576,6 +576,11 @@ pub struct Pokemon {
     /// made before it was kept: no place, so no extra.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met_place: Option<String>,
+    /// SZ-1: its height scalar, 0 to 255 (size.rs: XS, S, AV, L, XL). A wild Pokemon rolls it when it is made under the rules'
+    /// WILD POKeMON'S SIZE AND AURA; every other Pokemon is average. Optional in the save: absent for average, so every older save
+    /// loads unchanged and the save format number is unchanged.
+    #[serde(default = "crate::size::average", skip_serializing_if = "crate::size::is_average")]
+    pub size: u8,
 }
 fn is_kanto(form: &u8) -> bool {
     *form == 0
@@ -769,6 +774,7 @@ impl Pokemon {
             forgotten: Vec::new(),
             form,
             met_place: region_section(),
+            size: crate::size::AVERAGE,
         };
         // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order (the rules' list: level_up_moves).
         for &[learn_level, move_id] in data.level_up_moves_of(species, form) {
@@ -915,6 +921,9 @@ pub struct BoxPokemon {
     /// As on `Pokemon`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met_place: Option<String>,
+    /// As on `Pokemon`: its height scalar (SZ-1), kept in the PC.
+    #[serde(default = "crate::size::average", skip_serializing_if = "crate::size::is_average")]
+    pub size: u8,
     /// HP and status kept through a box when the boxes keep a Pokémon's condition (design N-4; FireRed's
     /// own PC keeps neither). Optional in the save: absent for FireRed's way and for older saves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -952,6 +961,7 @@ impl BoxPokemon {
             forgotten: self.forgotten,
             form: self.form,
             met_place: self.met_place,
+            size: self.size,
         };
         mon.recalculate(data)?;
         if let Some((hp, status)) = self.kept {
@@ -992,6 +1002,7 @@ impl From<Pokemon> for BoxPokemon {
             forgotten: mon.forgotten,
             form: mon.form,
             met_place: mon.met_place,
+            size: mon.size,
             kept: None,
         }
     }
@@ -1627,6 +1638,12 @@ pub struct Rules {
     /// original. Missing from a save made before it: it follows MODERN BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regional_forms: Option<bool>,
+    /// WILD POKeMON'S SIZE AND AURA (0.18.0 SZ-6): ON, a wild Pokemon is made XS, S, AV, L or XL as in Let's Go, drawn larger or smaller,
+    /// red- or blue-aura'd in the grass when XL or XS and worth more experience (SZ-1 to SZ-5); OFF, as in FireRed, every wild Pokemon
+    /// is average with no aura and no bonus. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN
+    /// BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wild_size: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -1646,10 +1663,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), regional_forms: Some(true), mega: Some(true), badge_boost: Some(false) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), regional_forms: Some(true), mega: Some(true), badge_boost: Some(false), wild_size: Some(true) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), regional_forms: Some(false), mega: Some(false), badge_boost: Some(true) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), regional_forms: Some(false), mega: Some(false), badge_boost: Some(true), wild_size: Some(false) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -1681,7 +1698,7 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), badge_boost: Some(self.badge_boost()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), badge_boost: Some(self.badge_boost()), wild_size: Some(self.wild_size()), ..self }
     }
     /// TMS KEPT's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn tms_kept(self) -> bool {
@@ -1706,6 +1723,10 @@ impl Rules {
     /// MEGA EVOLUTION's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn mega_evolution(self) -> bool {
         self.mega.unwrap_or(self.split)
+    }
+    /// WILD POKeMON'S SIZE AND AURA's value (SZ-6): the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn wild_size(self) -> bool {
+        self.wild_size.unwrap_or(self.split)
     }
     /// FREE PREMIER BALL's value: the row's own, else CATCH FORMULA's (a save from before the row).
     pub fn premier_ball_bonus(self) -> bool {
@@ -2774,6 +2795,34 @@ mod repel_tests {
         assert_eq!(absent.badge_boost, None, "a missing row is not written");
         let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { badge_boost: Some(true), ..Rules::modern() }).unwrap()).unwrap();
         assert_eq!(kept.badge_boost, Some(true));
+    }
+    #[test]
+    /// SZ-6: WILD SIZE AND AURA is ON in Modern and OFF in FireRed original; one change shows Custom; a save from before the row follows
+    /// MODERN BATTLES and writes nothing for it. SZ-1: a Pokemon's height scalar is kept through a save and through a box, and an average
+    /// one is not written, so a save from before it loads as average.
+    #[test]
+    fn the_wild_size_row_by_preset_and_the_scalar_in_the_save() {
+        use super::{Preset, Rng, Rules};
+        assert!(Rules::modern().wild_size() && !Rules::firered().wild_size());
+        assert_eq!(Rules { wild_size: Some(false), ..Rules::modern() }.preset(), Preset::Custom);
+        assert_eq!(Rules { wild_size: Some(true), ..Rules::firered() }.preset(), Preset::Custom);
+        let (old_modern, old_firered) = (Rules { wild_size: None, ..Rules::modern() }, Rules { wild_size: None, ..Rules::firered() });
+        assert!(old_modern.wild_size() && !old_firered.wild_size());
+        assert_eq!((old_modern.preset(), old_firered.preset()), (Preset::Modern, Preset::FireRed));
+        assert!(!serde_json::to_string(&old_modern).unwrap().contains("wild_size"), "a missing row is not written");
+        let data = Data::source();
+        let mut rng = Rng { state: 3, calls: 0 };
+        let mut mon = Pokemon::create(&data, &mut rng, data.ids["SPECIES_PIDGEY"], 10, 15, Some(1), OtId::Player, 1).unwrap();
+        assert_eq!(mon.size, crate::size::AVERAGE);
+        assert!(!serde_json::to_string(&mon).unwrap().contains("\"size\""), "average is not written");
+        mon.size = 250;
+        let saved: Pokemon = serde_json::from_str(&serde_json::to_string(&mon).unwrap()).unwrap();
+        assert_eq!(saved.size, 250);
+        let boxed: BoxPokemon = mon.clone().into();
+        assert_eq!(boxed.into_pokemon(&data).unwrap().size, 250, "kept through a box");
+        let mut plain = serde_json::to_value(&mon).unwrap();
+        plain.as_object_mut().unwrap().remove("size");
+        assert_eq!(serde_json::from_value::<Pokemon>(plain).unwrap().size, crate::size::AVERAGE, "a save from before the scalar");
     }
     /// MG-1: MEGA EVOLUTION is ON in Modern and OFF in FireRed original; one change shows Custom; a save from before the row
     /// follows MODERN BATTLES (nothing is written for it), and the row survives a save and a load.

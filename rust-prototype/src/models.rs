@@ -1770,7 +1770,8 @@ pub(super) fn update(
                 transform.translation = Vec3::new(at[0], 0.025 + hop + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]), at[1]);
                 let goal = Quat::from_rotation_y((r.facing.0 as f32).atan2(r.facing.1 as f32));
                 transform.rotation = transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp());
-                transform.scale = Vec3::splat(r.scale().max(0.001));
+                // SZ-3: larger or smaller by its height scalar (average: exactly X57's size).
+                transform.scale = Vec3::splat(r.scale().max(0.001) * firered_native_prototype::size::factor(roamers.size_of(id)));
                 p.pokemon_models && !battle.active
             }
             Role::Battle(i) => {
@@ -1829,7 +1830,9 @@ pub(super) fn update(
                     let gone: f32 = if directed && director.player.gone[i] { 0. } else { 1. };
                     // Pinched narrow while the SILPH SCOPE's transform runs (battle_director Beat::Unveil).
                     let width = if directed { (1. - director.player.squeezed[i]).max(0.02) } else { 1. };
-                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001)) * Vec3::new(width, 1., 1.) * Vec3::from(pose.scale);
+                    // SZ-3: its height scalar's factor (average: 1), the wild foe's as the spawner made it.
+                    let size = firered_native_prototype::size::factor(battle.battle.mons[i].size);
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001) * size) * Vec3::new(width, 1., 1.) * Vec3::from(pose.scale);
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };

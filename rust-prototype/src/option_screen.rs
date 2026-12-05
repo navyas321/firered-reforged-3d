@@ -42,7 +42,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         // MG-1: Mega Evolution in battle (the KEY STONE and a held MEGA STONE), or none.
         row(KeyCode::F33, "MEGA EVOLUTION", "ON: with the KEY STONE, a POKéMON holding its MEGA STONE can Mega Evolve once in a battle. OFF: as in FireRed, stones do nothing and nobody Mega Evolves."),
         // The Modern rows (RULES-modern-mechanics section 4): FireRed's badge boosts in battle, or none as in today's games.
-        row(KeyCode::Lang3, "BADGE STAT BOOSTS", "ON: as in FireRed, the badges raise your POKéMON's stats by a tenth in battle. OFF: as in today's games, a badge boosts nothing."),
+        row(KeyCode::F7, "BADGE STAT BOOSTS", "ON: as in FireRed, the badges raise your POKéMON's stats by a tenth in battle. OFF: as in today's games, a badge boosts nothing."),
         // CATCHING. D-253 (CT-6a): the newest generation's catch, or FireRed's own.
         row(KeyCode::F27, "CATCH FORMULA", "MODERN: a catch is worked out as in the newest games, with critical captures. FIRERED: FireRed's own formula."),
         // CT-3: FireRed's nickname question after every catch, or none.
@@ -50,9 +50,9 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         // BL-3276: today's games' free PREMIER BALL for every ten POKé BALLS bought, or FireRed's plain purchase.
         row(KeyCode::F31, "FREE PREMIER BALL", "ON: buying ten POKé BALLS at a time throws in a PREMIER BALL for every ten, as in today's games. OFF: as in FireRed, you get only what you buy."),
         // BAG. The Modern rows (RULES-modern-mechanics section 4): today's games' item rules, or FireRed's.
-        row(KeyCode::F35, "TMS NOT USED UP", "ON: a TM teaches its move and stays in your BAG, as in today's games. OFF: as in FireRed, a TM is used up."),
-        row(KeyCode::Lang1, "NO BAG LIMIT", "ON: a BAG pocket takes as many kinds of item as you find, as in today's games. OFF: as in FireRed, a pocket has a fixed number of places."),
-        row(KeyCode::Lang2, "REPEL: USE ANOTHER", "ON: when a REPEL wears off and you hold another, the game asks whether to use it, as in today's games. OFF: as in FireRed, it only says it wore off."),
+        row(KeyCode::F2, "TMS NOT USED UP", "ON: a TM teaches its move and stays in your BAG, as in today's games. OFF: as in FireRed, a TM is used up."),
+        row(KeyCode::F3, "NO BAG LIMIT", "ON: a BAG pocket takes as many kinds of item as you find, as in today's games. OFF: as in FireRed, a pocket has a fixed number of places."),
+        row(KeyCode::F4, "REPEL: USE ANOTHER", "ON: when a REPEL wears off and you hold another, the game asks whether to use it, as in today's games. OFF: as in FireRed, it only says it wore off."),
         // TEAM
         row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
         row(KeyCode::F15, "MOVE MEMORY", "ON: on a POKéMON's MOVES page, A can make it remember any move it has known or could know by its level, or forget one. OFF: neither."),
@@ -60,6 +60,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F32, "REGIONAL FORMS", "ON: as in the newest games, some POKéMON have an ALOLAN form, found with traders in the POKéMON CENTERs. OFF: as in FireRed, none; the ones you have keep working."),
         // THE FIELD. BL-3217: FireRed's poison on the field (every fifth step, with its sound and mosaic), or none.
         row(KeyCode::F28, "POISON IN THE FIELD", "ON: as in FireRed, a poisoned POKéMON loses 1 HP every few steps, with a sound and a screen flicker, and may faint. OFF: walking never hurts."),
+        // SZ-6 (0.18.0): wild Pokemon's size and aura, or every wild Pokemon average.
+        row(KeyCode::F10, "WILD SIZE AND AURA", "ON: as in Let's Go, wild POKéMON are XS to XL: the largest glow red, the smallest blue, and give 4 times the EXP (S and L 1.5). OFF: all average, as in FireRed."),
         // SAVING
         row(KeyCode::F17, "AUTOSAVE", "Keeps a second copy of your progress after each battle, heal and new area. SAVE is not affected."),
     ]),
@@ -129,7 +131,7 @@ pub(super) const SECTIONS: [(&str, &[&str]); 6] = [
     ("CATCHING", &["CATCH FORMULA", "NICKNAME AFTER A CATCH", "FREE PREMIER BALL"]),
     ("BAG", &["TMS NOT USED UP", "NO BAG LIMIT", "REPEL: USE ANOTHER"]),
     ("TEAM", &["BOXES FROM THE MENU", "MOVE MEMORY", "REGIONAL FORMS"]),
-    ("THE FIELD", &["POISON IN THE FIELD"]),
+    ("THE FIELD", &["POISON IN THE FIELD", "WILD SIZE AND AURA"]),
     ("SAVING", &["AUTOSAVE"]),
 ];
 fn section_of(label: &str) -> Option<&'static str> {
@@ -155,6 +157,7 @@ fn rule_value(label: &str, r: firered_native_prototype::core::Rules) -> Option<b
         "REGIONAL FORMS" => r.regional_forms(),
         "MEGA EVOLUTION" => r.mega_evolution(),
         "BADGE STAT BOOSTS" => r.badge_boost(),
+        "WILD SIZE AND AURA" => r.wild_size(),
         _ => return None,
     })
 }
@@ -379,6 +382,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "REGIONAL FORMS" => Some(on_off(rules.regional_forms())),
         "MEGA EVOLUTION" => Some(on_off(rules.mega_evolution())),
         "BADGE STAT BOOSTS" => Some(on_off(rules.badge_boost())),
+        "WILD SIZE AND AURA" => Some(on_off(rules.wild_size())),
         _ => None,
     }
 }
@@ -614,10 +618,10 @@ mod tests {
         assert_eq!(s.rows[1], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
         assert!(!s.rows.iter().any(|r| r.0 == "WILD ENCOUNTERS"));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 3 to 19, AUTOSAVE the last: BL-3218, NICKNAME AFTER A CATCH CT-3, REGIONAL FORMS FV-2, MEGA EVOLUTION MG-1): up from its first row wraps to its last; PRESET shows the
+        // RULES (rows 3 to 20, AUTOSAVE the last: BL-3218, NICKNAME AFTER A CATCH CT-3, REGIONAL FORMS FV-2, MEGA EVOLUTION MG-1, WILD SIZE AND AURA SZ-6): up from its first row wraps to its last; PRESET shows the
         // preset's name.
-        assert_eq!(step(3, -1), 19);
-        assert_eq!(step(19, 1), 3);
+        assert_eq!(step(3, -1), 20);
+        assert_eq!(step(20, 1), 3);
         assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("AUTOSAVE"));
         let find = |s: &Shown, l: &str| s.rows.iter().find(|r| r.0 == l).cloned().unwrap_or_default();
         // ABILITIES shows MODERN or FIRERED, not ON or OFF (AB-1).
@@ -628,10 +632,14 @@ mod tests {
         assert_eq!(GROUPS[1].1[GROUPS[1].1.iter().position(|r| r.label == "ABILITIES").unwrap() + 1].label, "MEGA EVOLUTION");
         // POISON IN THE FIELD shows ON or OFF: OFF in Modern, ON in FireRed original (BL-3217).
         assert_eq!(find(&modern(18), "POISON IN THE FIELD"), ("POISON IN THE FIELD".to_string(), "OFF".to_string(), true));
+        // WILD SIZE AND AURA (SZ-6) shows ON in Modern and OFF in FireRed original, under POISON IN THE FIELD.
+        assert_eq!(find(&modern(19), "WILD SIZE AND AURA"), ("WILD SIZE AND AURA".to_string(), "ON".to_string(), true));
+        assert_eq!(special_value("WILD SIZE AND AURA", false, 1, true, firered_native_prototype::core::Rules::firered()).as_deref(), Some("OFF"));
+        assert_eq!(GROUPS[1].1[GROUPS[1].1.iter().position(|r| r.label == "POISON IN THE FIELD").unwrap() + 1].label, "WILD SIZE AND AURA");
         let pfirst = shown(3, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(pfirst.rows[0], ("PRESET".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(pfirst.rows[1].1, "OFF");
-        let plast = shown(19, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        let plast = shown(20, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         let catching = shown(9, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(find(&catching, "CATCH FORMULA"), ("CATCH FORMULA".to_string(), "FIRERED".to_string(), true));
         assert_eq!(find(&shown(7, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default()), "MEGA EVOLUTION"), ("MEGA EVOLUTION".to_string(), "OFF".to_string(), true));

@@ -125,7 +125,8 @@ pub(super) fn field_stars(
             continue;
         };
         let key = models::worn_key(roaming::model_key(&r.species), true);
-        let height = if catalog.has(&key) { catalog.height(&key).max(0.2) } else { 0.5 };
+        // SZ-3: as tall as the Pokemon is drawn (its height scalar's factor; average: 1).
+        let height = (if catalog.has(&key) { catalog.height(&key).max(0.2) } else { 0.5 }) * firered_native_prototype::size::factor(roamers.size_of(star.0));
         let ground = scenery.ground(p.letsgo_scenery, &s.game.map, x, z);
         // It rises a little over the head as it twinkles, and grows and shrinks again (sin over the twinkle's length).
         let swell = (k * std::f32::consts::PI).sin().max(0.05);

@@ -132,10 +132,11 @@ fn nature(data: &Data, m: &Pokemon) -> String {
 }
 
 /// INFO's facts as label and value (BL-3025 point 1): kind with its number, ball, trainer, ID, nature and item (six, so the rows stay even).
-/// `player`: the save's name, the original trainer of the player's own Pokémon (all of them today).
-fn info_pairs(data: &Data, m: &Pokemon, player: &str) -> Vec<(String, String)> {
+/// `player`: the save's name, the original trainer of the player's own Pokémon (all of them today). `sized` (SZ-3, the rules' WILD SIZE AND AURA on):
+/// its height and weight too, scaled by its height scalar, with its class word (XS, S, L, XL; none for AV) beside the height (eight rows, still even).
+fn info_pairs(data: &Data, m: &Pokemon, player: &str, sized: bool) -> Vec<(String, String)> {
     let dex = data.kind_row(m.species, m.form).map_or(0, |s| s.dex);
-    vec![
+    let mut rows = vec![
         ("KIND".into(), format!("No.{dex:03} {}", firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form))),
         // The ball it was caught in (MON_DATA_POKEBALL, which the summary page shows as the ball's own picture; here as its name).
         ("BALL".into(), firered_native_prototype::held_items::item_name(data, m.poke_ball)),
@@ -143,7 +144,17 @@ fn info_pairs(data: &Data, m: &Pokemon, player: &str) -> Vec<(String, String)> {
         ("IDNo.".into(), format!("{:05}", m.ot_id & 0xFFFF)),
         ("NATURE".into(), nature(data, m).to_uppercase()),
         ("ITEM".into(), held_name(data, m)),
-    ]
+    ];
+    if sized {
+        let (height, weight) = super::pokedex_screen::height_weight_sized(data, m.species, m.form, m.size);
+        let height = match firered_native_prototype::size::Class::of(m.size).word() {
+            Some(word) => format!("{height} {word}"),
+            None => height,
+        };
+        rows.push(("HEIGHT".into(), height));
+        rows.push(("WEIGHT".into(), weight));
+    }
+    rows
 }
 
 /// The item the Pokémon holds, as FireRed's summary writes it: its name, or NONE (gText_None).
@@ -653,7 +664,7 @@ pub(super) fn draw(
                                 }
                                 // INFO (BL-3025 point 1): each fact as a label and its value, one per row.
                                 Mode::Summary(0) => {
-                                    for (label, value) in info_pairs(data, m, session.state.player_name()) {
+                                    for (label, value) in info_pairs(data, m, session.state.player_name(), rules.wild_size()) {
                                         info_row(low, &kit, label, value);
                                     }
                                 }

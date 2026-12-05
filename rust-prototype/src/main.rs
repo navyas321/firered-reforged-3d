@@ -86,6 +86,7 @@ mod motion_probe;
 mod grass_smoke;
 mod roaming;
 mod shiny_sparkle;
+mod size_aura;
 mod roam_smoke;
 mod walk_stills;
 mod script_stills;
@@ -1393,6 +1394,7 @@ fn main() {
         .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
+        .add_systems(Update, size_aura::field_auras.after(roaming::update))
         .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
         .init_resource::<pc_screen::PcDraw>()
@@ -1826,6 +1828,12 @@ fn input(
             r.regional_forms = Some(!r.regional_forms());
             session.state.rules = Some(r);
         }
+        // WILD SIZE AND AURA (SZ-6): wild Pokemon in five sizes with an aura on the largest and smallest, or every one average.
+        if pick == Some(KeyCode::F10) {
+            let mut r = session.state.rules();
+            r.wild_size = Some(!r.wild_size());
+            session.state.rules = Some(r);
+        }
         // FREE PREMIER BALL (BL-3276): a PREMIER BALL thrown in for every ten POKé BALLS bought, or none.
         if pick == Some(KeyCode::F31) {
             let mut r = session.state.rules();
@@ -1833,23 +1841,23 @@ fn input(
             session.state.rules = Some(r);
         }
         // The Modern rows: TMs not used up, no bag limit, a REPEL asked for again.
-        if pick == Some(KeyCode::F35) {
+        if pick == Some(KeyCode::F2) {
             let mut r = session.state.rules();
             r.tms_kept = Some(!r.tms_kept());
             session.state.rules = Some(r);
         }
-        if pick == Some(KeyCode::Lang1) {
+        if pick == Some(KeyCode::F3) {
             let mut r = session.state.rules();
             r.bag_unlimited = Some(!r.bag_unlimited());
             session.state.rules = Some(r);
         }
-        if pick == Some(KeyCode::Lang2) {
+        if pick == Some(KeyCode::F4) {
             let mut r = session.state.rules();
             r.repel_again = Some(!r.repel_again());
             session.state.rules = Some(r);
         }
         // BADGE STAT BOOSTS: FireRed's tenth from the badges in battle, or none.
-        if pick == Some(KeyCode::Lang3) {
+        if pick == Some(KeyCode::F7) {
             let mut r = session.state.rules();
             r.badge_boost = Some(!r.badge_boost());
             session.state.rules = Some(r);
