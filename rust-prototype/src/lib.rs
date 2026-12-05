@@ -11,6 +11,7 @@ pub mod fishing;
 pub mod added_items;
 pub mod added_moves;
 pub mod mega;
+pub mod mega_teams;
 pub mod battle;
 pub mod battle_data;
 pub mod choice_list;
