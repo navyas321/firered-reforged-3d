@@ -42,6 +42,8 @@ pub(super) struct NpcPart {
     pub(super) kind: u8,
     /// A mark of the VS SEEKER's (kind 1 and 2) is turned to the camera and tilted by this much (the bars of the "X").
     tilt: f32,
+    /// 0.25.0 MT-6: a Master Trainer's speech bubble over the head, seen within MARKER_RANGE tiles while the person is there.
+    marker: bool,
     model: Option<Entity>,
     /// A Pokemon placed as an object: its model follows the POKEMON models setting, not the people's (BL-3184).
     pokemon: bool,
@@ -1006,7 +1008,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     } else {
         block(c, a, base + offset, size, STONE)
     };
-    c.entity(part).insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., model, pokemon });
+    c.entity(part).insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., marker: false, model, pokemon });
 }
 fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model: Option<Entity>) {
     let parts = [
@@ -1065,6 +1067,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                 emote: false,
                 kind: 0,
                 tilt: 0.,
+                marker: false,
                 model,
                 pokemon: false,
             });
@@ -1092,6 +1095,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
             emote: false,
             kind: 0,
             tilt: 0.,
+            marker: false,
             model, // the imported model casts a real shadow; hide the block plate with it
             pokemon: false,
         });
@@ -1106,12 +1110,31 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                         emote: true,
                         kind,
                         tilt,
+                        marker: false,
                         model: None,
                         pokemon: false,
                     },
                     Visibility::Hidden,
                 ));
             });
+        }
+        // MT-6: the Master Trainers (local ids from 300) carry a speech bubble.
+        if npc >= MASTER_LOCAL_ID {
+            for (material, grow) in [(&a.mat_mark, 0.), (&a.mat_mark_edge, 0.07)] {
+                let part = c
+                    .spawn((
+                        geo(),
+                        Mesh3d(a.cube.clone()),
+                        MeshMaterial3d(material.clone()),
+                        Transform::from_translation(pos + MARKER_AT + origin()).with_scale(MARKER_SIZE + Vec3::splat(grow)),
+                        NotShadowCaster,
+                        NotShadowReceiver,
+                        NpcPart { id: npc, offset: MARKER_AT, emote: false, kind: 0, tilt: 0., marker: true, model: None, pokemon: false },
+                        Visibility::Hidden,
+                    ))
+                    .id();
+                let _ = part;
+            }
         }
     }
 }
@@ -1136,6 +1159,17 @@ fn emote_marks(c: &mut Commands, a: &Art, pos: Vec3, marks: &[(Vec3, Vec3, f32)]
         }
     }
 }
+/// MT-6: the first local id of the Master Trainers (own-scenes.json: 300 and the kind), the bubble over their heads and how far it is seen.
+const MASTER_LOCAL_ID: u16 = 300;
+const MARKER_AT: Vec3 = Vec3::new(0., 1.95, 0.);
+/// ICON HOOK (MT-6): the kind-icon picture goes on the bubble's front face when the icon import lands. The kind is the local id minus
+/// MASTER_LOCAL_ID (`marker_kind`); until then the bubble is plain.
+#[allow(dead_code)]
+fn marker_kind(local_id: u16) -> Option<u16> {
+    local_id.checked_sub(MASTER_LOCAL_ID).filter(|k| *k > 0)
+}
+const MARKER_SIZE: Vec3 = Vec3::new(0.34, 0.28, 0.08);
+const MARKER_RANGE: f32 = 10.;
 /// The "!" over a head: its bar and its dot (offset from the feet, size).
 const EMOTE_BANG: [(Vec3, Vec3, f32); 2] = [(Vec3::new(0., 1.7, 0.), Vec3::new(0.1, 0.3, 0.1), 0.), (Vec3::new(0., 1.46, 0.), Vec3::splat(0.1), 0.)];
 /// The "!!" over a head (MOVEMENT_ACTION_EMOTE_DOUBLE_EXCL_MARK): two of the "!" side by side, turned to the camera.
@@ -3073,7 +3107,10 @@ pub(super) fn animate(
             let load = part.model.map(|e| models.get(e).map_or(models::Load::Failed, |m| m.load()));
             *visible = if block_shown(models_on, load) { Visibility::Inherited } else { Visibility::Hidden };
         }
-        if part.emote {
+        if part.marker {
+            let near = field.actors.displayed(part.id).is_some_and(|(at, _)| (at[0] - s.displayed.x).hypot(at[1] - s.displayed.z) <= MARKER_RANGE);
+            *visible = if near && field.actors.actors.iter().any(|a| a.object.local_id == part.id && a.present) { Visibility::Inherited } else { Visibility::Hidden };
+        } else if part.emote {
             *visible = if field
                 .actors
                 .actors

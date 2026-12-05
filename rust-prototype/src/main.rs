@@ -1859,6 +1859,12 @@ fn input(
             r.egg_cycles = Some(!r.egg_cycles());
             session.state.rules = Some(r);
         }
+        // MASTER TRAINERS (MT-1): Let's Go's Master Trainers after the Hall of Fame, or none. Its own key: F35 is EGG NATURE's.
+        if pick == Some(KeyCode::F6) {
+            let mut r = session.state.rules();
+            r.master_trainers = Some(!r.master_trainers());
+            session.state.rules = Some(r);
+        }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
         session.autosave = session.state.rules().autosave();
         if pick == Some(KeyCode::KeyJ) {

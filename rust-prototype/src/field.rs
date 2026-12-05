@@ -66,7 +66,7 @@ pub fn has_all_kanto_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 59] = [
+pub const VM_SPECIALS: [&str; 64] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -126,6 +126,12 @@ pub const VM_SPECIALS: [&str; 59] = [
     "SetPostgameFlags",
     "CapeBrinkGetMoveToTeachLeadPokemon",
     "HasLearnedAllMovesFromCapeBrinkTutor",
+    // The own specials (own_scenes.rs OWN_SPECIALS, numbered from OWN_SPECIAL_BASE): answered below by name, the same as FireRed's.
+    "MasterDuelCheck",
+    "MasterShowMeCheck",
+    "MasterGiveTitle",
+    "MasterTitleCount",
+    "MasterNextTitle",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -1071,19 +1077,65 @@ impl Vm {
                     None
                 };
                 let index = self.half(data)?;
-                let table = data.label("gSpecials")? as usize + usize::from(index) * 4;
-                let address = data
-                    .bytes
-                    .get(table..table + 4)
-                    .ok_or("Invalid special index")?;
-                let address = u32::from_le_bytes(address.try_into().unwrap());
-                let name = data
-                    .imports
-                    .get(&address)
-                    .ok_or("Unresolved special")?
-                    .clone();
+                let name = if index >= crate::own_scenes::OWN_SPECIAL_BASE {
+                    // An own special (own_scenes.rs OWN_SPECIALS): past FireRed's table, answered below.
+                    crate::own_scenes::OWN_SPECIALS.get(usize::from(index - crate::own_scenes::OWN_SPECIAL_BASE)).ok_or("Invalid own special")?.to_string()
+                } else {
+                    let table = data.label("gSpecials")? as usize + usize::from(index) * 4;
+                    let address = data
+                        .bytes
+                        .get(table..table + 4)
+                        .ok_or("Invalid special index")?;
+                    let address = u32::from_le_bytes(address.try_into().unwrap());
+                    data.imports
+                        .get(&address)
+                        .ok_or("Unresolved special")?
+                        .clone()
+                };
                 let result = destination.unwrap_or(0x800d);
                 match name.as_str() {
+                    // The Master Trainers' own specials (0.25.0, master_trainers.rs): the kind is VAR_0x8004's.
+                    // MasterDuelCheck: the verdict's code (0 ready, 1 no Pokemon of the kind, 2 no Pokemon at all, 3 beaten today, 4 the rule is off).
+                    "MasterDuelCheck" => {
+                        let kind = state.events.var_get(0x8004)?;
+                        let verdict = crate::master_trainers::verdict(state, kind, crate::master_trainers::today());
+                        state.events.var_set(result, verdict.code())?;
+                        return Ok(None);
+                    }
+                    // MasterShowMeCheck (MT-5): 0 a Pokemon of the kind at level 70 or above is in the team, 1 none is, 2 the title is won already.
+                    "MasterShowMeCheck" => {
+                        let kind = state.events.var_get(0x8004)?;
+                        let code = if !state.rules().master_trainers() {
+                            1
+                        } else if state.masters.won.contains_key(&kind) {
+                            2
+                        } else if crate::master_trainers::show_me_bar(state, kind) {
+                            0
+                        } else {
+                            1
+                        };
+                        state.events.var_set(result, code)?;
+                        return Ok(None);
+                    }
+                    // MasterGiveTitle: the title of the kind is won (a show-me trainer's); TRUE when it makes the GRAND MASTER.
+                    "MasterGiveTitle" => {
+                        let kind = state.events.var_get(0x8004)?;
+                        let grand = crate::master_trainers::record_win(state, kind, crate::master_trainers::today());
+                        state.events.var_set(result, u16::from(grand))?;
+                        return Ok(None);
+                    }
+                    // MasterTitleCount: how many titles the player can show (the GRAND MASTER counts).
+                    "MasterTitleCount" => {
+                        state.events.var_set(result, state.masters.titles().len() as u16)?;
+                        return Ok(None);
+                    }
+                    // MasterNextTitle (MT-7): the title after the shown one is the shown one now; its kind's name is {STR_VAR_1} ("GRAND" for the GRAND MASTER).
+                    "MasterNextTitle" => {
+                        let next = state.masters.next_title(state.masters.shown);
+                        state.masters.shown = next;
+                        self.strings[0] = if next == crate::master_trainers::GRAND { "GRAND".to_string() } else { core.species_label(next) };
+                        return Ok(None);
+                    }
                     // GetProfOaksRatingMessage (prof_pc.c 106-109): ShowFieldMessage of the rating for VAR_0x8004's count,
                     // VAR_RESULT TRUE when complete; the script waits on it (waitmessage) as on any message.
                     "GetProfOaksRatingMessage" => {
@@ -1556,6 +1608,17 @@ impl Vm {
                         self.battle_flags = flags;
                         self.post_battle_pc = self.pc;
                         self.pc = Some(data.label(if mode == 5 { "EventScript_TryDoRematchBattle" } else { "EventScript_TryDoDoubleRematchBattle" })?);
+                    }
+                    // 0.25.0 MT-4: the duel with the Master Trainer of the kind in VAR_0x8004 (own_scenes.rs `masterbattle`): no intro, no text,
+                    // no trainer flag (the Book keeps the wins), the script goes on after the battle with VAR_RESULT 1 (won) or 0.
+                    crate::master_trainers::DUEL_MODE => {
+                        let kind = state.events.var_get(0x8004)?;
+                        self.battle_defeat_text = 0;
+                        self.battle_victory_text = 0;
+                        self.battle_trainer = crate::master_trainers::trainer_number(kind);
+                        self.battle_flags = 0;
+                        self.post_battle_pc = self.pc;
+                        self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
                     }
                     _ => return Err(format!("Unported trainer battle mode {mode}")),
                 }

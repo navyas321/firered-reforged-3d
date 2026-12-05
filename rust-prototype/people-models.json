@@ -105,6 +105,8 @@
     "LANCE": {"kind": "person", "pack": "tr0021_00_dragon"},
     "RED_NORMAL": {"kind": "person", "pack": "tr0022_00_red", "note": "RED's own picture used for a person", "id": 0},
     "YOUNGSTER": {"kind": "person", "was": "youngster", "pack": "tr0027_00_shortpants"},
+    "PSYCHIC": {"kind": "person", "pack": "tr0049_00_psychic", "note": "0.25.0 MT-6: the Master Trainers' class; the picture TRAINER_PIC_PSYCHIC_M draws the same pack"},
+    "BIRD_KEEPER": {"kind": "person", "pack": "tr0043_00_birdkeeper", "note": "0.25.0 MT-6: the Master Trainers' class; the picture TRAINER_PIC_BIRD_KEEPER draws the same pack"},
     "LASS": {"kind": "person", "was": "girl", "pack": "tr0028_00_miniskirt", "note": "was tr0084_00_juveniles; 28 is Let's Go's Lass"},
     "BUG_CATCHER": {"kind": "person", "pack": "tr0026_00_bugcatcher"},
     "CAMPER": {"kind": "person", "was": "camper", "pack": "tr0034_00_boyscout"},

@@ -8,6 +8,8 @@ use firered_native_prototype::battle::{Aim, Battle, Data, DoubleAction};
 pub(super) struct Screen {
     pub active: bool,
     pub integrated: bool,
+    /// 0.25.0 MT-4: a Master Trainer's duel, one Pokemon each: no BAG, nobody to switch to.
+    pub duel: bool,
     pub battle: Battle,
     pub data: Data,
     pub error: String,
@@ -258,6 +260,9 @@ pub(super) fn can_switch(integrated: bool, undecided: bool, someone: bool) -> bo
 }
 /// The team slots the player can switch to now: healthy and not the one in battle.
 pub(super) fn switch_targets(screen: &Screen, session: &super::persistence::Session) -> Vec<usize> {
+    if screen.duel {
+        return Vec::new();
+    }
     session
         .state
         .party
@@ -314,6 +319,7 @@ impl Screen {
         Self {
             active,
             integrated: false,
+            duel: false,
             battle,
             data,
             error: String::new(),
@@ -912,7 +918,7 @@ impl Screen {
                 }
             }
             Action::Bag => {
-                if self.integrated && self.battle.winner.is_none() && self.team.is_none() {
+                if self.integrated && !self.duel && self.battle.winner.is_none() && self.team.is_none() {
                     self.bag = Some(BagPick { note: None, ..self.bag_memory.clone() });
                 }
             }
@@ -2331,12 +2337,16 @@ pub(super) fn draw(
         let (key, words): (String, String) = match label.0 {
             Action::Team => {
                 // Greyed, not hidden, when there is nobody to switch to: the row does not jump.
-                if !can_switch {
+                if !can_switch || screen.duel {
                     c = grey;
                 }
                 if screen.integrated { ((if ui { n(Gb::RightTrigger2) } else { "6" }).to_string(), CHOICES[0].into()) } else { none() }
             }
             Action::Bag => {
+                // MT-4: greyed in a Master Trainer's duel, as the TEAM button is with nobody to switch to.
+                if screen.duel {
+                    c = grey;
+                }
                 if screen.integrated { ((if ui { n(Gb::LeftTrigger2) } else { "7" }).to_string(), "BAG".into()) } else { none() }
             }
             // MG-4: lit (the accent) once pressed, until a move confirms it.

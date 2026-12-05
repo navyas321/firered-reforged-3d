@@ -250,6 +250,7 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     }
     // Upgrade: format 1 (v0.2.0) only lacks fields that have defaults (nicknames, saved_at).
     saved.save_format = SAVE_FORMAT;
+    saved.state.restore_duel_team();
     saved.state.validate(data)?;
     // A box never renamed is FireRed's BOX1 to BOX14 (a save from before holds the old "Box n").
     saved.state.storage.firered_box_names();
