@@ -443,8 +443,9 @@ pub(super) fn setup(
             let file = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/tree3.glb");
             file.exists().then(|| scene("letsgo/kit/tree3.glb"))
         },
+        // 0.17.1: a ledge's lip is Let's Go's own: the ground's grass turned over the rock's edge (the pale cream rim was the game's).
         kit_lip: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.96, 0.9, 0.7),
+            base_color_texture: Some(server.load_with_settings("letsgo/kit/grass01_com.png".to_owned(), repeat)),
             double_sided: true,
             cull_mode: None,
             perceptual_roughness: 1.,
@@ -1268,10 +1269,13 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
             let normal = Vec3::new(-dx, 1., -dz).normalize();
             let part = &mut parts[k];
             let first = part.0.len() as u32;
+            // A face's picture hangs from the top of its terrace (cliff_v), so the moss band sits at the face's top and its foot at the bottom.
+            let uphill = Vec2::new(dx, dz).normalize_or_zero();
+            let top = if k == 2 { Some(g.at((x0 + x1) / 2. + uphill.x * CLIFF_BACK, (z0 + z1) / 2. + uphill.y * CLIFF_BACK)) } else { None };
             for p in corners {
                 part.0.push(p.to_array());
                 part.1.push(normal.to_array());
-                part.2.push(if k == 2 { [p.x + p.z, -p.y * 2.] } else { [p.x, p.z] });
+                part.2.push(match top { Some(top) => [p.x + p.z, cliff_v(top, p.y)], None => [p.x, p.z] });
                 let t = if k == 2 { [1., 1., 1.] } else { tint(p.x, p.z) };
                 part.4.push([t[0], t[1], t[2], 1.]);
             }
@@ -1447,6 +1451,16 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
         .with_inserted_indices(Indices::U32(idx));
     c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::from_translation(origin()), NotShadowCaster));
 }
+/// How far back up a face (tiles) the terrace's top is sampled, to hang the cliff picture from it.
+const CLIFF_BACK: f32 = 0.75;
+/// The cliff picture's v at height `y` on a face whose terrace top is `top`: one picture per ledge step (FireRed's drop, half a tile), the moss
+/// band at the top and the foot at the bottom, whatever height the map stands at (the picture was tiled by world height, so its band fell
+/// anywhere on a face). A taller face repeats the picture downward.
+pub(crate) fn cliff_v(top: f32, y: f32) -> f32 {
+    (top - y).max(0.) / CLIFF_STEP
+}
+/// FireRed's ledge: one step of half a tile.
+const CLIFF_STEP: f32 = 0.5;
 /// The least fall across a ledge, in tiles, for which a lip is drawn on the drawn ground.
 const LIP_MIN_DROP: f32 = 0.2;
 fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>, scenery_sea: &[String]) {
@@ -1668,7 +1682,7 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 let q = at(u, vc + sv * R);
                 pos.push([q.x, y + sy * R * 0.8, q.z]);
                 nrm.push((Vec3::Y * sy + d * sv).normalize().to_array());
-                uv.push([u, r as f32 / (RING - 1) as f32]);
+                uv.push([q.x, q.z]);
             }
         }
         for k in 0..n as u32 {
@@ -3243,6 +3257,18 @@ mod tests {
         assert_eq!(map_light(true, "MAP_TYPE_INDOOR"), closed);
         for kind in ["MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"] {
             assert_eq!(map_light(false, kind), open, "{kind}");
+        }
+    }
+
+    /// 0.17.1: a ledge face's cliff picture hangs from its terrace top: the same face at any height the map stands at wears the picture the same
+    /// way (top of the picture at the top edge, one whole picture over FireRed's half-tile drop).
+    #[test]
+    fn a_ledge_faces_picture_hangs_from_its_top_at_any_height() {
+        for top in [0.0f32, 1.5, 7.25] {
+            assert_eq!(cliff_v(top, top), 0.);
+            assert_eq!(cliff_v(top, top - 0.5), 1.);
+            assert_eq!(cliff_v(top, top - 0.25), 0.5);
+            assert_eq!(cliff_v(top, top + 0.1), 0., "never above the top");
         }
     }
 

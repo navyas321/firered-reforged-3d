@@ -643,6 +643,13 @@ pub(super) struct Scenery {
     /// its bow to the west, as long as FireRed's picture of it.
     pub leaving_ships: std::collections::HashSet<String>,
 }
+impl Scenery {
+    /// 0.17.1: a map the import drew outdoor scenery on (a Let's Go scene of its own that is not a cave's) is outdoors, whatever FireRed's map type
+    /// says: the S.S. ANNE's dock is `MAP_TYPE_INDOOR` in FireRed and is the pier, the sea and the ship. The manifest's own entry decides, never a name.
+    pub fn draws_outdoors(&self, id: &str) -> bool {
+        self.scenes.get(id).is_some_and(|s| !s.is_empty()) && !self.caves.contains(id)
+    }
+}
 /// Let's Go ground height (tiles) sampled on a FireRed tile grid, plus kept Let's Go tree trunks.
 pub(super) struct Heights {
     res: f32,
@@ -953,11 +960,19 @@ pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native
     out
 }
 
+/// 0.17.1: a map FireRed marks indoor that the import drew outdoor scenery on stops being treated as a room (every gate that hides outdoor
+/// scenery on an indoor map reads this one flag): the manifest's own entry decides (`Scenery::draws_outdoors`), never a map's name.
+pub(super) fn draw_outdoors_where_scenery(world: &mut firered_native_prototype::World, scenery: &Scenery) {
+    for m in world.maps.iter_mut().filter(|m| m.indoor && scenery.draws_outdoors(&m.id)) {
+        m.indoor = false;
+    }
+}
 /// Fills the base heights once the world is there (S2a).
-pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
+pub(super) fn fill_bases(mut s: ResMut<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
     if scenery.bases_done {
         return;
     }
+    draw_outdoors_where_scenery(&mut s.world, &scenery);
     scenery.bases = spread_bases(&s.world, &scenery.heights);
     // FA-8: the pieces one stands on in the built rooms.
     let mut built = 0;
@@ -2478,6 +2493,38 @@ mod tests {
         let sc = scenery_from(&dir.join("letsgo/scenery.json"));
         assert!(!sc.leaving_ships.contains(ship), "no ship in the manifest: the plain hull");
         assert!(super::Scenery::default().leaving_ships.is_empty(), "no manifest at all: the plain hull");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 0.17.1: FireRed's own data through the game's own path: the S.S. ANNE's dock (MAP_TYPE_INDOOR) with a scene in the manifest stops being a room;
+    /// a room and a cave with scenes, and every map with none, keep their flag.
+    #[test]
+    fn the_dock_with_a_scene_is_outdoors_in_the_world_and_nothing_else_changes() {
+        let mut world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let before: Vec<(String, bool)> = world.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
+        assert!(world.map("ssanne_exterior").indoor, "FireRed marks the dock indoor");
+        let mut sc = super::Scenery::default();
+        sc.scenes.insert("ssanne_exterior".into(), vec!["letsgo/pier.glb".into()]);
+        sc.scenes.insert("mt_moon_1f".into(), vec!["letsgo/mm.glb".into()]);
+        sc.caves.insert("mt_moon_1f".into());
+        super::draw_outdoors_where_scenery(&mut world, &sc);
+        for (id, was) in before {
+            assert_eq!(world.map(&id).indoor, was && id != "ssanne_exterior", "{id}");
+        }
+    }
+    /// 0.17.1: through the loader the game uses, a map with a scene of its own is drawn outdoors; a cave, an empty entry and a map with no entry are not.
+    #[test]
+    fn a_map_with_outdoor_scenery_in_the_manifest_is_drawn_outdoors() {
+        let dir = std::env::temp_dir().join(format!("fr3d-outdoors-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let manifest = serde_json::json!({
+            "dock": {"scenes": [{"path": "letsgo/d_pier.glb"}]},
+            "cave": {"scenes": [{"path": "letsgo/c_0.glb"}], "cave": true},
+            "empty": {"scenes": []}
+        });
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = super::scenery_from(&dir.join("letsgo/scenery.json"));
+        assert!(sc.draws_outdoors("dock") && !sc.draws_outdoors("cave") && !sc.draws_outdoors("empty") && !sc.draws_outdoors("none"));
         std::fs::remove_dir_all(&dir).ok();
     }
 
