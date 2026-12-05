@@ -3279,14 +3279,14 @@ fainted!".into(), id: None },
         Some(BoxMon { side, name: species.to_uppercase(), species: species.into(), level: 10, hp, max, status, form: None })
     }
 
-    /// #180's read (LG-50): every one of the 151 kinds of the battle data finds its cry number by its key, and a key
+    /// #180's read (LG-50): every one of the 386 kinds of the battle data finds its cry number by its key, and a key
     /// that finds none is an Err (the battle screen shows it), never silence.
     #[test]
     fn every_kind_s_key_finds_its_cry() {
         let data = firered_native_prototype::core::Data::source();
         let battle = firered_native_prototype::battle::Data::source();
-        // The 151 kinds, and the Alolan forms beside them (FV-1), which find their kind's cry.
-        assert_eq!((battle.species.iter().filter(|s| s.label.is_none()).count(), battle.species.len()), (151, 169));
+        // The 386 kinds, and the Alolan forms beside them (FV-1), which find their kind's cry.
+        assert_eq!((battle.species.iter().filter(|s| s.label.is_none()).count(), battle.species.len()), (386, 404));
         for kind in battle.species.iter().filter(|s| s.label.is_none()) {
             let id = cry_species(&data, &kind.name).unwrap_or_else(|e| panic!("{e}"));
             assert!(firered_native_prototype::sound::cry_id(id).is_some(), "{}: no cry number for {id}", kind.name);
