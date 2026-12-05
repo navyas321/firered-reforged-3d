@@ -9,6 +9,7 @@
 //! - indoors the BAG's USE on the BICYCLE says FireRed's line and nothing changes;
 //! - last, Route 3: ridden into a trainer's sight, the "!".
 //! Pictures ride-*.png next to the exe; the result to ride-smoke-result.json; exit 1 on failure.
+use firered_native_prototype::field_move;
 use super::{Preferences, Simulation, bag_screen, battle_screen, field_screen, persistence, ride_field, team_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -64,6 +65,14 @@ enum Step {
     Dismiss,
     /// The BAG, to the FAME CHECKER and USE (the start menu's own rows, then the pocket, A, A on USE).
     UseFame,
+    /// 0.17.0 (`FR3D_RIDE_SMOKE=surf`): a Story game with a LAPRAS in the team, the badges of SURF and STRENGTH and their two HMs in the bag.
+    SetupSurf,
+    /// Hold a direction until one cell is gone on the water, counting the game's ticks.
+    SurfStep(KeyCode),
+    /// Hold a direction until he is on foot again (the jump onto the land), with a frame budget.
+    HoldUntilLand(KeyCode),
+    /// Hold a direction at the boulder: until the boulder has taken its step (a frame budget); the picture is taken half way through the push.
+    PushBoulder(KeyCode, &'static str),
 }
 
 #[derive(Resource, Default)]
@@ -89,6 +98,11 @@ pub(super) struct RideSmoke {
     done: bool,
     /// Frames the field has been free in a row (Dismiss).
     free_for: u32,
+    /// The boulder's cell when the push began, and where it stands once it has moved.
+    boulder_from: Option<Cell>,
+    boulder_to: Option<Cell>,
+    /// The push began (the player walked in place for the game's frames).
+    push_seen: bool,
     /// Checks the script must have made to pass.
     min_checks: usize,
 }
@@ -100,6 +114,9 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("fame") {
             return Self { result: enabled.then_some(result), script: fame_script(), min_checks: 4, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("surf") {
+            return Self { result: enabled.then_some(result), script: surf_script(), min_checks: 5, ..default() };
         }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60),
             // The map the run starts on is built before the scenery is known to the field; a placement builds it again with it.
@@ -171,6 +188,21 @@ fn fame_script() -> Vec<Step> {
     v.extend([Step::UseFame, Step::Wait(60), Step::Check("USE on the FAME CHECKER opens the list"), Step::Shot("ride-fame-02-list")]);
     v.extend([Step::Press(KeyCode::Space), Step::Wait(40), Step::Check("A on OAK shows his first fact"), Step::Shot("ride-fame-03-facts")]);
     v.extend([Step::Press(KeyCode::ShiftLeft), Step::Wait(30), Step::Check("B goes back to the list"), Step::Press(KeyCode::ShiftLeft), Step::Wait(40), Step::Check("B closes it and the BAG is back"), Step::Shot("ride-fame-04-bag-back"), Step::Wait(10)]);
+    v
+}
+
+/// 0.17.0, FH-5 and FH-6 (SURF and STRENGTH without HMs), played with real key events from where the player starts: at Pallet's pond he
+/// faces the water and presses A (no menu, no question); he walks on the water and walks at the land; in the Warden's house he walks
+/// at a boulder. Pictures ride-surf-*.png and ride-strength-*.png.
+fn surf_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::SetupSurf, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
+    v.extend([Step::Check("on foot on the shore"), Step::Shot("ride-surf-01-shore"), Step::Press(KeyCode::Space), Step::Wait(40), Step::Shot("ride-surf-02-pokemon-out")]);
+    v.extend([Step::Wait(220), Step::Check("A at the water: on it, on the LAPRAS"), Step::Shot("ride-surf-03-on-the-water")]);
+    v.extend([Step::SurfStep(KeyCode::ArrowDown), Step::Check("the water's speed"), Step::Shot("ride-surf-04-out-on-the-pond")]);
+    v.extend([Step::HoldUntilLand(KeyCode::ArrowUp), Step::Wait(30), Step::Check("walking at the land takes him off"), Step::Shot("ride-surf-05-back-on-land")]);
+    // STRENGTH: the Warden's house, a boulder one cell west of him.
+    v.extend([Step::Place("safari_wardens_house", 12, 6, Cell(-1, 0)), Step::Scenery, Step::Wait(240), Step::Shot("ride-strength-01-before")]);
+    v.extend([Step::PushBoulder(KeyCode::ArrowLeft, "ride-strength-02-pushing"), Step::Wait(20), Step::Check("the boulder moved one cell"), Step::Wait(40), Step::Shot("ride-strength-03-after"), Step::Wait(20)]);
     v
 }
 
@@ -354,6 +386,72 @@ pub(super) fn drive(
                     sm.sub += 1;
                 }
                 _ => sm.next(),
+            }
+        }
+        Step::SetupSurf => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = false;
+            p.roaming = false;
+            member(&mut session, "SPECIES_LAPRAS");
+            let persistence::Session { data, state, .. } = &mut *session;
+            // The badges of SURF (4) and STRENGTH (3) and their HMs: the save of a player who has been given them (FH-15).
+            for k in [field_move::SURF, field_move::STRENGTH] {
+                state.events.flag_set(0x820 + k as u16);
+            }
+            for hm in ["ITEM_HM03", "ITEM_HM04"] {
+                let id = data.ids[hm];
+                let _ = state.bag.add(data, &mut state.events, id, 1);
+            }
+            s.place("pallet", Cell(8, 16), Some(Cell(0, 1)));
+            sm.next();
+        }
+        Step::SurfStep(k) => {
+            if sm.t == 1 {
+                sm.ticks_from = s.game.ticks;
+                sm.cell_from = Some(s.game.position);
+            }
+            let from = sm.cell_from.unwrap_or(s.game.position);
+            let gone = (s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs();
+            if gone >= 1 && s.game.motion.is_none() {
+                sm.walked = Some(s.game.ticks - sm.ticks_from);
+                sm.next();
+            } else if sm.t > 300 {
+                sm.walked = None;
+                sm.next();
+            } else {
+                keys.press(k);
+            }
+        }
+        Step::HoldUntilLand(k) => {
+            if s.game.surf.is_none() && s.game.motion.is_none() && sm.t > 5 {
+                sm.next();
+            } else if sm.t > 600 {
+                sm.next();
+            } else {
+                keys.press(k);
+            }
+        }
+        Step::PushBoulder(k, name) => {
+            let boulder = field.actors.actors.iter().find(|a| a.present && a.object.script == "EventScript_StrengthBoulder" && (a.at.1 == s.game.position.1)).map(|a| a.at);
+            if sm.t == 1 {
+                sm.boulder_from = boulder;
+                sm.push_seen = false;
+            }
+            if s.game.pushing > 0 {
+                sm.push_seen = true;
+                if s.game.pushing <= 22 && sm.sub == 0 {
+                    sm.sub = 1;
+                    shot(sm, &mut c, name);
+                }
+            }
+            if sm.push_seen && s.game.pushing == 0 {
+                sm.boulder_to = boulder;
+                sm.next();
+            } else if sm.t > 400 {
+                sm.boulder_to = boulder;
+                sm.next();
+            } else {
+                keys.press(k);
             }
         }
         Step::Place(map, x, y, facing) => {
@@ -589,6 +687,14 @@ pub(super) fn drive(
                 "the ONIX's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 2, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),
                 "the AERODACTYL's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 3, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),
                 "the RHYHORN's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 4, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),
+                "on foot on the shore" => (s.game.surf.is_none() && s.game.mount.is_none() && s.game.position == Cell(8, 16), format!("{:?} at {:?}", s.game.surf, s.game.position)),
+                "A at the water: on it, on the LAPRAS" => (s.game.surf.is_some_and(|f| f.species == species("SPECIES_LAPRAS")) && s.game.position == Cell(8, 17) && s.game.dialogue.is_none() && s.game.motion.is_none(), format!("{:?} at {:?} dialogue {:?}", s.game.surf, s.game.position, s.game.dialogue.is_some())),
+                "the water's speed" => (sm.walked.is_some_and(|t| (7..=10).contains(&t)) && s.game.position == Cell(8, 18) && s.game.surf.is_some(), format!("{:?} ticks a cell (the run's speed is 8), at {:?}", sm.walked, s.game.position)),
+                "walking at the land takes him off" => (s.game.surf.is_none() && s.game.mount.is_none() && s.game.position.1 <= 16, format!("{:?} at {:?}", s.game.surf, s.game.position)),
+                "the boulder moved one cell" => {
+                    let want = sm.boulder_from.map(|c| Cell(c.0 - 1, c.1));
+                    (sm.push_seen && want.is_some() && sm.boulder_to == want && s.game.position == Cell(12, 6), format!("pushed {} boulder {:?} -> {:?}, he stands at {:?}", sm.push_seen, sm.boulder_from, sm.boulder_to, s.game.position))
+                }
                 "off the ARCANINE" => (s.game.mount.is_none(), format!("{:?}", s.game.mount)),
                 "on the ONIX" => (s.game.mount.is_some_and(|m| m.slot == 2) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
                 "on the AERODACTYL" => (s.game.mount.is_some_and(|m| m.slot == 3) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),

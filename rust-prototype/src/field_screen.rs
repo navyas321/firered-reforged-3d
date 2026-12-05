@@ -130,6 +130,9 @@ pub(super) struct Field {
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
+    /// SURF began (A at the water, or the party card's SURF): the Pokemon's scene is playing; once it is released he jumps onto the
+    /// water on it (surf_field.rs).
+    pub(super) surf_use: Option<firered_native_prototype::surf::Surfer>,
     /// AnimateFlash's circle growing (flash.rs), while the script waits for it. darkness.rs draws it.
     pub(super) flash_open: Option<firered_native_prototype::flash::Opening>,
     /// What the running script's lock / lockall / release did to the people (actors::Hold).
@@ -333,6 +336,7 @@ impl Field {
             town_map: 0,
             town_map_fly: None,
             flash_use: false,
+            surf_use: None,
             flash_open: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
@@ -1960,6 +1964,9 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     }
 }
 
+/// A map cell's encounter type for water (TILE_ENCOUNTER_WATER): the player surfing on it meets the map's water table.
+const WATER_TERRAIN: u8 = 2;
+
 /// What a throw at this wild kind needs of the game (CT-1, CT-6d, CT-6i): its types, whether it was caught before, and
 /// the kinds caught, from the POKeDEX.
 fn wild_catch_context(
@@ -2603,6 +2610,10 @@ pub(super) fn update(
         field.before = Some(session.state.clone());
         field.before_game = Some(simulation.game.clone());
         field.before_actors = Some(field.actors.clone());
+        // FH-6 (Modern): STRENGTH is on by itself: the flag FireRed's boulder script reads (and says "STRENGTH made it possible ..." for) is set.
+        if script == "EventScript_StrengthBoulder" && firered_native_prototype::field_move::is_on(&session.data, &session.state, firered_native_prototype::field_move::STRENGTH) {
+            session.state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
+        }
         // FH-5 (Modern): A at a small tree with CUT on cuts it at once, no question: FireRed's own effect script, as the card's CUT runs it.
         let script = match (script.as_str(), firered_native_prototype::field_move::tree_visit(&session.data, &session.state)) {
             ("EventScript_CutTree", Some((effect, who))) => {
@@ -2989,7 +3000,7 @@ pub(super) fn update(
                 };
                 // Where wild Pokémon roam the grass, a battle starts only by touching one (BL-2866):
                 // Repel counting and poison above still run on every step, the hidden roll does not.
-                if roamers.applies {
+                if roamers.applies && terrain != WATER_TERRAIN {
                     return Ok(());
                 }
                 // DoWildEncounterRateTest: 80 percent of the rate while on the bike (here: ridden).
@@ -2999,7 +3010,7 @@ pub(super) fn update(
                 };
                 let step = firered_native_prototype::encounter::LandStep {
                     behavior,
-                    eligible_terrain: terrain == 1,
+                    eligible_terrain: terrain == 1 || terrain == WATER_TERRAIN,
                     repel_steps: session.state.events.var_get(0x4020)?,
                     repel_lead_level: Some(session.state.party[party_slot].level),
                     modifiers,
@@ -3010,9 +3021,13 @@ pub(super) fn update(
                     encounters,
                     ..
                 } = &mut *field;
-                let selected = encounter_data.land_step(&cur_cell.0, encounters, step, || {
-                    u32::from(session.state.rng.next16())
-                });
+                // StandardWildEncounter: a water tile (the encounter type of the player's own tile) draws from the map's water table.
+                let draw = || u32::from(session.state.rng.next16());
+                let selected = if terrain == WATER_TERRAIN {
+                    encounter_data.water_step(&cur_cell.0, encounters, step, draw)
+                } else {
+                    encounter_data.land_step(&cur_cell.0, encounters, step, draw)
+                };
                 let Some((species_name, level)) = selected else {
                     return Ok(());
                 };
@@ -3023,6 +3038,8 @@ pub(super) fn update(
                 // StartWildBattle (battle_setup.c 222-248): in the Pokemon Tower without the SILPH SCOPE the wild Pokemon is a
                 // GHOST; with it, it is an ordinary one.
                 let ghost = if tower && !has_silph_scope(&session) { Ghost::Unknown } else { Ghost::None };
+                // CT-6i: a Pokemon met on the water is "on the water" for the DIVE BALL.
+                field.wild_on_water = terrain == WATER_TERRAIN;
                 begin_wild_battle_as(&species_name, level, party_slot, ghost, None, &mut field, &mut simulation, &mut session, &mut battle)?;
                 Ok(())
             })();

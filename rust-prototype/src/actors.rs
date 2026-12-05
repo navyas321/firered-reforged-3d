@@ -838,6 +838,19 @@ impl Actors {
         }
         any
     }
+    /// STRENGTH (strength.rs): the boulder standing on `at` walks one cell the way `d` at the slower walk, 32 frames (TryPushBoulder,
+    /// StartStrengthAnim): it is on the new cell and still on the old one from the first frame, as every step is. False (nothing changes)
+    /// where no boulder stands still.
+    pub fn push_boulder(&mut self, at: Cell, d: Cell) -> bool {
+        let Some(a) = self.actors.iter_mut().find(|a| a.present && a.at == at && a.task.is_none() && a.walk.step.is_none() && a.object.script == "EventScript_StrengthBoulder") else {
+            return false;
+        };
+        let frames = u16::from(crate::strength::PUSH_FRAMES);
+        let to = at.offset(d);
+        a.at = to;
+        a.walk.step = Some(Stride { from: at, to, remaining: frames, duration: frames });
+        true
+    }
     /// How many frames of its cut (MOVEMENT_ACTION_CUT_TREE) the object has played, None when it is not being cut.
     pub fn cut_frames(&self, id: u16) -> Option<u16> {
         let a = self.actors.iter().find(|a| a.object.local_id == id && a.present)?;
