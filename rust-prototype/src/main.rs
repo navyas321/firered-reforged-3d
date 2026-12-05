@@ -1401,7 +1401,7 @@ fn main() {
         .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
-        .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
+        .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .init_resource::<pc_screen::PcDraw>()

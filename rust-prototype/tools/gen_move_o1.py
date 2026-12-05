@@ -184,6 +184,45 @@ def step_pieces(names, hit_f, typ, lang, windup_f, length):
     return out
 
 
+def wave_pieces(hit_f, typ, lang, k):
+    """THE WAVE RULE: every move that is a wave (the `wave` recipe: it hits every foe or the whole field; and every move whose script
+    sweeps a surf wave over the stage) draws a wave that CROSSES the stage from the user to the target: crests (the kit's crescent,
+    facing the camera) and rings on the ground, a few copies one after another, run from the user's feet to the target's over the run
+    and are still on their way, near the target, a fifth of the look after the hit, so a player sees the wave at the hit and after it."""
+    dark = lang['blend'] == 'dark'
+    blend = 'dark' if dark else 'add'
+    t1 = round(min(0.95, hit_f + 0.2), 3)
+    crest = g.mesh('slash', 'start', 'end', 0.04, t1, round(0.8 * k, 4), ref='user', grow=(0.8, 1.4), alpha=(0.95, 0.4), plane='screen',
+                   white=0.0 if dark else 0.15, count=3, lag=0.08, offy=0.3)
+    roll = g.mesh('ring', 'start', 'end', 0.04, t1, round(0.5 * k, 4), ref='user', grow=(0.8, 2.0), alpha=(0.9, 0.2), plane='ground',
+                  white=0.0 if dark else 0.1, count=3, lag=0.1)
+    out = []
+    for q in (crest, roll):
+        q['path'], q['bend'], q['blend'] = 'straight', 0.0, blend
+        q['min_screen'] = g.min_screen(q, 'strike')
+        out.append(q)
+    return out
+
+
+def lead_in(parts, hit_f):
+    """THE LEAD-IN RULE: what lands on the target is already THERE at the hit, never born at it: a particle fades in over the first
+    twelfth of its life, so a target emitter's first particle is born at least an eighth of its life before the hit (it is fully
+    visible at the hit); a part that rises from nothing (`pulse`) is a fifth through its life at the hit; any other part starts a
+    little before it. Only the start moves: where the piece ends is as it was."""
+    for p in parts:
+        if p['from'] != 'end' or p['to'] != 'end' or p['ref'] != 'target':
+            continue
+        if p['kind'] == 'emitter':
+            want = hit_f - 0.125 * p['life']
+        elif p.get('pulse'):
+            want = (hit_f - 0.2 * p['t1']) / 0.8
+        else:
+            want = hit_f - 0.03
+        if p['t0'] > want:
+            p['t0'] = round(max(0.0, min(want, p['t1'] - 0.04)), 3)
+    return parts
+
+
 def fillers(parts, floor, hit_f, typ, lang, k):
     """Parts a look is lifted to its floor with (a step 1 look has 4 parts at least, a step 2 and over 5): from the type's language and
     the look's own times, each of a kind the look has not got yet. Never past MO-32's 16."""
@@ -224,7 +263,7 @@ def fillers(parts, floor, hit_f, typ, lang, k):
     return parts
 
 
-def compose(mid, fact, row, step_row, typ, lang, form_row, forms):
+def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=None):
     """The parts, the hit and the length a FireRed move plays: its script's pictures as the table's parts, the type's signature, the
     step's own pieces; the wind-up and aftermath lengthen the look and never cut the script's own (MO-16)."""
     big = BIG.get(mid)
@@ -250,6 +289,8 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms):
         order = ['glow']
         seen['glow'] = ['', 0, 1]
     extras = step_pieces(step_row['pieces'], hit_f, typ, lang, windup_f, length)
+    if (own_recipe or row['recipe']) == 'wave' or 'AnimTask_CreateSurfWave' in fact['all_tasks']:
+        extras += wave_pieces(hit_f, typ, lang, k)
     sigs = [signature_piece(s, typ, lang, hit_f, length, k) for s in lang['signature']]
     room = MAX_PIECES - len(extras) - len(sigs)
     parts, first_mesh = [], True
@@ -460,7 +501,7 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         lang = languages['types'][typ]
         n = step_of(mid, m['power'], m['category'], steps)
         step_row = steps['steps'][n - 1]
-        made[mid] = (n, step_row) + compose(mid, fact, bases[like] if like else row, step_row, typ, lang, form_row, forms)
+        made[mid] = (n, step_row) + compose(mid, fact, bases[like] if like else row, step_row, typ, lang, form_row, forms, row['recipe'])
     # MO-5: moves of one family (a type's moves of one step) differ in at least two of shape, count, path, origin, length. Where the
     # script's own parts leave two moves alike, the one with the smaller script is changed in the two axes ITS script is busiest in.
     resolve(rows, bases, made, facts)
@@ -469,6 +510,7 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         like = fact.get('like')
         typ = m['type_name']
         n, step_row, parts, hit, length, used = made[mid]
+        lead_in(parts, hit / length)
         base = bases[mid]
         like = fact.get('like')
         row['parts'], row['hit'], row['length'] = parts, hit, length

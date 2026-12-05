@@ -3,16 +3,17 @@
 a build host, and the pictures and sheets stay on the dev PC (never committed, never in CI, MO-38).
 
     python tools/move_proof_sheets.py <new game exe> <out dir> [--before <old game exe>] [--foe CATERPIE]
-        [--only FIRE,WATER] [--moves EMBER,SURF,...] [--at route1:10:6] [--no-crop] [--no-own-view]
+        [--only FIRE,WATER] [--moves EMBER,SURF,...] [--at route1:10:6] [--no-crop] [--own-view]
 
 1. For each exe it runs  `<exe> --battle-looks-sheet`  once (with `--battle-looks-only` when --moves names some): the player's own
    Pokemon uses every move once and the game writes TWO stills of each, looks-<move>-<foe>-0-1-1.png at the hit and ...-1-2.png at 70
    percent of the look, each with a looks-....png.box beside it (the two Pokemon's box in the picture, as four fractions: left top
-   right bottom). They are moved into <out dir>/new and <out dir>/before. The new run keeps the director's own camera for the stills
-   (`--battle-looks-own-view`, as the player sees a move); `--no-own-view` takes the wide shot instead.
-2. Every still is CROPPED to the two Pokemon: their box, padded by a part of its size so the move's effect round them stays in, then
-   widened or heightened to the tile's 4:3 and kept inside the picture. A still with no box (the old exe writes none) is cropped by the
-   box of the same move's new still (the stage and the pair are the same), else shown whole. `--no-crop` shows them whole.
+   right bottom). They are moved into <out dir>/new and <out dir>/before. BOTH runs take the same view, the game's wide shot (the old
+   exe has no other); `--own-view` (the director's own camera, as a player sees a move) is for a run with no --before.
+2. THE VERDICT is judged on the WHOLE frames (the sheets with no suffix: the picture a player sees). Beside each, with the suffix
+   `-crop`, is the same sheet with every still CROPPED to the two Pokemon: their box, padded by a part of its size so the move's effect
+   round them stays in, then widened or heightened to the tile's 4:3 and kept inside the picture. A still with no box of its own (the
+   old exe writes none) shows whole. `--no-crop` writes the whole-frame sheets only.
 3. contact-<TYPE>.png, 18 of them: every move of that type (from move-o1.json), a row each: the hit and 70 percent, the move's name and
    step under them; with `--before`, today's (the old exe's) still sits to the left of the new one in each pair.
 4. weak-to-strong.png: for six types (FIRE WATER ELECTRIC GRASS PSYCHIC FIGHTING) a step 1, a step 3 and a step 5 move, side by side,
@@ -134,17 +135,16 @@ def sheet(Image, ImageDraw, cells, columns, out):
 
 
 def pair_cells(new, before, mid, foe, caption, crop):
-    """The cells of one move: for the hit and for 70 percent, today's (when there is one) then the new, each cropped by the new
-    still's own box (the old exe writes none)."""
+    """The cells of one move: for the hit and for 70 percent, today's (when there is one) then the new; with `crop`, each cropped by
+    its own still's box, and a still with none shows whole."""
     cells = []
     for n in STILLS:
         when = 'hit' if n == 1 else '70%'
         mine = still(new, mid, foe, n)
-        box = box_of(mine) if crop else None
         if before is not None:
             old = still(before, mid, foe, n)
-            cells.append((old, box_of(old) or box if crop else None, f'today, {when}: {caption}'))
-        cells.append((mine, box, f'{when}: {caption}'))
+            cells.append((old, box_of(old) if crop else None, f'today, {when}: {caption}'))
+        cells.append((mine, box_of(mine) if crop else None, f'{when}: {caption}'))
     return cells
 
 
@@ -158,43 +158,48 @@ def main(argv):
     ap.add_argument('--moves', default='')
     ap.add_argument('--at', default='')
     ap.add_argument('--no-crop', action='store_true')
-    ap.add_argument('--no-own-view', action='store_true')
+    ap.add_argument('--own-view', action='store_true')
     a = ap.parse_args(argv)
     from PIL import Image, ImageDraw
     out = Path(a.out)
     new, before = out / 'new', out / 'before'
-    crop = not a.no_crop
+    if a.own_view and a.before:
+        sys.exit('--own-view cannot be used with --before: the old exe has no such view, so the two would not show the same thing')
     moves = [full_id(m) for m in a.moves.split(',') if m.strip()]
-    run_sheet(a.exe, new, a.foe, moves, a.at, not a.no_own_view)
+    run_sheet(a.exe, new, a.foe, moves, a.at, a.own_view)
     if a.before:
         run_sheet(a.before, before, a.foe, moves, a.at, False)
     old = before if a.before else None
     rows = json.loads((ROOT / 'move-o1.json').read_text(encoding='utf-8'))['moves']
     columns = 4 if a.before else 2
+    variants = [('', False)] + ([] if a.no_crop else [('-crop', True)])
     if moves:
-        cells = []
-        for mid in moves:
-            r = rows.get(mid, {})
-            cells += pair_cells(new, old, mid, a.foe, f'{mid.removeprefix("MOVE_")}  step {r.get("step", "?")}', crop)
-        sheet(Image, ImageDraw, cells, columns, out / 'moves-look.png')
-        print('wrote moves-look.png for', len(moves), 'moves in', out)
+        for suffix, crop in variants:
+            cells = []
+            for mid in moves:
+                r = rows.get(mid, {})
+                cells += pair_cells(new, old, mid, a.foe, f'{mid.removeprefix("MOVE_")}  step {r.get("step", "?")}', crop)
+            sheet(Image, ImageDraw, cells, columns, out / f'moves-look{suffix}.png')
+        print('wrote moves-look.png (whole frames, the verdict) and moves-look-crop.png for', len(moves), 'moves in', out)
         return 0
     types = [t for t in sorted({r['type'] for r in rows.values()}) if not a.only or t in a.only.upper().split(',')]
     for t in types:
+        for suffix, crop in variants:
+            cells = []
+            for mid, r in sorted(rows.items(), key=lambda kv: (kv[1]['step'], kv[0])):
+                if r['type'] != t:
+                    continue
+                cells += pair_cells(new, old, mid, a.foe, f'{mid.removeprefix("MOVE_")}  step {r["step"]}', crop)
+            sheet(Image, ImageDraw, cells, columns, out / f'contact-{t}{suffix}.png')
+    for suffix, crop in variants:
         cells = []
-        for mid, r in sorted(rows.items(), key=lambda kv: (kv[1]['step'], kv[0])):
-            if r['type'] != t:
-                continue
-            cells += pair_cells(new, old, mid, a.foe, f'{mid.removeprefix("MOVE_")}  step {r["step"]}', crop)
-        sheet(Image, ImageDraw, cells, columns, out / f'contact-{t}.png')
-    cells = []
-    for t in WEAK_TO_STRONG:
-        for step in (1, 3, 5):
-            pick = sorted(m for m, r in rows.items() if r['type'] == t and r['step'] == step)
-            mid = pick[len(pick) // 2] if pick else None
-            mine = still(new, mid, a.foe, 1) if mid else None
-            cells.append((mine, box_of(mine) if crop else None, f'{t} step {step}: ' + (mid.removeprefix('MOVE_') if mid else 'none')))
-    sheet(Image, ImageDraw, cells, 3, out / 'weak-to-strong.png')
+        for t in WEAK_TO_STRONG:
+            for step in (1, 3, 5):
+                pick = sorted(m for m, r in rows.items() if r['type'] == t and r['step'] == step)
+                mid = pick[len(pick) // 2] if pick else None
+                mine = still(new, mid, a.foe, 1) if mid else None
+                cells.append((mine, box_of(mine) if crop else None, f'{t} step {step}: ' + (mid.removeprefix('MOVE_') if mid else 'none')))
+        sheet(Image, ImageDraw, cells, 3, out / f'weak-to-strong{suffix}.png')
     print('wrote', len(types), 'contact sheets and weak-to-strong.png in', out)
     return 0
 

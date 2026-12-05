@@ -11,7 +11,7 @@
 //! `--battle-looks-user 0|1` (which side uses the move), `--battle-looks-scenes full|plain|off` (BATTLE SCENES). Pictures: looks-<move>-<n>.png next to the exe.
 use super::{Simulation, battle_director, battle_screen, battle_stage, field_screen, models, move_look, move_screen, persistence};
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 use firered_native_prototype::move_looks;
 use firered_native_prototype::show::{AttackClass, ShowEvent};
 use firered_native_prototype::Cell;
@@ -706,9 +706,14 @@ pub(super) fn drive(
                             break;
                         }
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        let mut shot = c.spawn(Screenshot::primary_window());
+                        shot.observe(save_to_disk(path.with_file_name(&name)));
+                        // The box is written when the still is taken (a failed still leaves none).
                         if let Some(b) = pair {
-                            let _ = std::fs::write(path.with_file_name(format!("{name}.box")), format!("{:.4} {:.4} {:.4} {:.4}\n", b[0], b[1], b[2], b[3]));
+                            let boxed = path.with_file_name(format!("{name}.box"));
+                            shot.observe(move |_: On<ScreenshotCaptured>| {
+                                let _ = std::fs::write(&boxed, format!("{:.4} {:.4} {:.4} {:.4}\n", b[0], b[1], b[2], b[3]));
+                            });
                         }
                         sm.shots.push(name);
                         sm.stills += 1;
