@@ -146,7 +146,6 @@ NOOP_ON_PURPOSE = {
     'InitUnionRoom': "the Union Room's wireless task: no link play",
     'BufferUnionRoomPlayerName': 'no link play: no other player',
     'IsPlayerNotInTrainerTowerLobby': 'no Trainer Tower: TRUE, as FireRed answers anywhere else',
-    'ShouldTryRematchBattle': 'no VS SEEKER yet: FALSE, as FireRed answers for a player who never used it',
     'ValidateSavedWonderCard': 'no Mystery Gift: no card saved',
     'WonderNews_GetRewardInfo': 'no Mystery Gift: no news reward',
     'SetUnlockedPokedexFlags': 'sets the GameCube link unlock flags (save_location.c): no GameCube link',
