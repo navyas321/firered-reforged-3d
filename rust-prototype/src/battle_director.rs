@@ -65,6 +65,9 @@ pub(super) enum Beat {
     LineOut(String, usize),
     /// FireRed's pause, in seconds.
     Wait(f32),
+    /// The player's own Pokemon, already out beside him as the follower and first in the party, walks into its place with no ball
+    /// (Let's Go): its walking clip plays while it comes up from behind him, then it cries.
+    WalkIn(usize),
     /// The buttons: the queue waits here for the player's choice.
     Choose,
     /// A screen of the after-catch flow (after_catch.rs) is open: the queue waits here until the player has answered it.
@@ -684,6 +687,9 @@ const RECALL_ABSORB_SECS: f32 = 0.3;
 /// A send-out is the trainer's throw: the ball leaves the hand at the Throw clip's release time (`Player::release`),
 /// flies this long to the Pokemon's spot, and opens there (OPEN_SECS); the Pokemon stands when it has opened.
 const FLIGHT_SECS: f32 = 0.45;
+/// How long the follower takes to walk into its place at a battle's start, and how far behind its place it begins, metres.
+const WALK_IN_SECS: f32 = 0.9;
+const WALK_IN_M: f32 = 2.2;
 
 /// Which clip of the ball the stage plays, and (in `Player::ball_clip`) how far into it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -809,6 +815,11 @@ pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) 
 /// in its pose, the versus shot while "would like to battle!" is up, and the close and the mid shots of its throw; a wild
 /// battle (or a trainer's with none on the stage) fades the white off to the battle's main view.
 pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String], staged: bool) -> Vec<Beat> {
+    start_beats_entering(opening, own, after, staged, false)
+}
+
+/// The opening beats; `walks_in`: the player's Pokemon is the follower beside him and walks in with no ball and no "Go!" line.
+pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[String], staged: bool, walks_in: bool) -> Vec<Beat> {
     let mut beats = vec![Beat::Fx(Fx::Rings), Beat::Fx(Fx::Smear), Beat::Fx(Fx::White)];
     let trainer = trainer_opening(opening);
     if staged && trainer {
@@ -835,7 +846,9 @@ pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String]
     }
     beats.push(Beat::View(View::Main));
     // The Safari Zone game sends no Pokemon out (no "Go!" line): `own` is empty.
-    if !own.is_empty() {
+    if !own.is_empty() && walks_in {
+        beats.push(Beat::WalkIn(0));
+    } else if !own.is_empty() {
         beats.push(Beat::LineOut(format!("Go! {}!", if own.contains('\n') { own.to_string() } else { own.to_uppercase() }), 0));
     }
     beats.extend(after.iter().map(|l| Beat::Page(l.clone())));
@@ -1027,7 +1040,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
 fn waits_for_look(b: &Beat) -> bool {
     matches!(
         b,
-        Beat::Line(_) | Beat::Message(..) | Beat::Page(_) | Beat::Prize { .. } | Beat::LineOut(..) | Beat::Choose | Beat::Return | Beat::Click | Beat::Wait(_) | Beat::Fx(_)
+        Beat::Line(_) | Beat::Message(..) | Beat::Page(_) | Beat::Prize { .. } | Beat::LineOut(..) | Beat::Choose | Beat::Return | Beat::Click | Beat::Wait(_) | Beat::WalkIn(_) | Beat::Fx(_)
             | Beat::Throw(_) | Beat::Rock | Beat::BreakOut | Beat::Recall(..) | Beat::SendOut(..) | Beat::ExpFill { .. } | Beat::StatusLook { .. }
             | Beat::MoveLook { plays: true, .. }
     )
@@ -1219,6 +1232,8 @@ pub(super) struct Player {
     /// How far each side's Pokemon has stepped (negative: back) toward the other side, in metres: a GHOST dodging a ball.
     /// Apart from `body`, which a move's look owns.
     pub lunge: [f32; 4],
+    /// Each side's Pokemon is walking in (its walking clip plays): the player's own follower coming up to its place.
+    pub walking: [bool; 4],
     /// The SILPH SCOPE has unveiled the GHOST of this battle: its box and its picture are the Pokemon's own.
     pub unveiled: bool,
     /// What the foe's box shows once the GHOST is unveiled (kept from `snap` while the box shows the GHOST).
@@ -2129,6 +2144,25 @@ impl Player {
             }
             // A timed wait runs its own time: a beat that carries an animation or a pause is not passed by a press (D-462).
             Beat::Wait(secs) => self.t >= *secs,
+            Beat::WalkIn(side) => {
+                let k = (self.t / WALK_IN_SECS).min(1.);
+                for b in self.out_with(*side).to_vec() {
+                    self.inside[b] = 0.;
+                    self.lunge[b] = -(1. - k) * WALK_IN_M;
+                    self.walking[b] = k < 1.;
+                }
+                if *side == 0 && self.staged {
+                    self.view = Some(View::Main);
+                }
+                if k >= 1. {
+                    for b in self.out_with(*side).to_vec() {
+                        if let Some(m) = self.boxes[b].as_ref() {
+                            self.sounds.push(Ask::Cry { species: m.species.clone(), mode: send_out_cry(m.hp, m.max, m.status), pan: side_pan(b) });
+                        }
+                    }
+                }
+                k >= 1.
+            }
             Beat::Choose => false,
             // The after-catch screens answer for themselves (after_catch.rs sets `flow_done`).
             Beat::Flow(stage) => {
@@ -2577,6 +2611,7 @@ pub(super) fn run(
     mut session: ResMut<super::persistence::Session>,
     time: Res<Time>,
     (catalog, stages): (Res<super::models::Catalog>, Res<super::battle_stage::Stages>),
+    follow: Res<super::follow_field::Follow>,
     sound: Option<ResMut<super::sound_device::SoundPlayer>>,
     mut black: Query<&mut BackgroundColor, With<Black>>,
 ) {
@@ -2604,7 +2639,7 @@ pub(super) fn run(
         let lesson = screen.demo.as_ref();
         let man = lesson.and_then(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson.map(|_| man));
-        d.player.begin(if let Some(l) = lesson { super::scripted_battle::beats(l.row, &foe) } else { start_beats_staged(&opening, &own, &after, on[0] && on[1]) });
+        d.player.begin(if let Some(l) = lesson { super::scripted_battle::beats(l.row, &foe) } else { start_beats_entering(&opening, &own, &after, on[0] && on[1], follow.entrance == Some(firered_native_prototype::follower::Entrance::WalksIn) && on[0]) });
         d.player.double = screen.battle.double;
         d.player.second_person = screen.second_person() && on[2];
         d.player.release = release_times(&catalog, &screen, on, man);
@@ -4002,6 +4037,39 @@ fainted!".into(), id: None },
             secs += 1. / 60.;
         }
         assert!(secs > 2.0, "a button already down at the start hurries nothing: {secs:.2} s");
+    }
+
+    /// The follower beside the player that fights first walks into its place: no ball is ever drawn for it, no "Go!" line is said, its
+    /// walking clip plays and it ends standing in its place (lunge 0) before the buttons; the others' openings keep their ball.
+    #[test]
+    fn a_following_lead_walks_in_with_no_ball_and_the_others_are_thrown() {
+        let opening = opening_lines(None, "Pidgey");
+        let mut p = Player::default();
+        p.begin(start_beats_entering(&opening, "BULBASAUR", &[], false, true));
+        let (mut ball, mut walked, mut said_go) = (false, false, false);
+        for _ in 0..20_000 {
+            p.step(1. / 60., p.waiting_for_button(), false);
+            ball |= p.ball.is_some();
+            walked |= p.walking[0];
+            said_go |= p.shown.iter().any(|l| l.starts_with("Go!"));
+            if p.choosing() {
+                break;
+            }
+        }
+        assert!(p.choosing() && !ball && walked && !said_go, "ball {ball} walked {walked} go {said_go}");
+        assert!(p.lunge[0] == 0. && !p.walking[0] && p.inside[0] == 0., "it stands in its place");
+        // Not following: the usual throw.
+        let mut q = Player::default();
+        q.begin(start_beats_entering(&opening, "BULBASAUR", &[], false, false));
+        let mut ball = false;
+        for _ in 0..20_000 {
+            q.step(1. / 60., q.waiting_for_button(), false);
+            ball |= q.ball.is_some();
+            if q.choosing() {
+                break;
+            }
+        }
+        assert!(ball, "the lead is thrown from a ball as always");
     }
 
     #[test]

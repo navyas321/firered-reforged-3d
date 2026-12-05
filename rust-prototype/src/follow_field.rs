@@ -12,10 +12,9 @@ pub(super) struct Drawn {
     pub lift: f32,
     pub gone: f32,
     pub moving: bool,
+    /// How far out of its ball it is (0 in, 1 out): it grows out of its ball and shrinks back, never blinks.
+    pub scale: f32,
 }
-
-/// How long the Pokemon stays put away after a script last moved the player (seconds): a scene's steps with pauses between them are one scene.
-const SCENE_HOLD: f32 = 0.6;
 
 #[derive(Resource, Default)]
 pub(super) struct Follow {
@@ -32,6 +31,14 @@ pub(super) struct Follow {
     turned: bool,
     head: Option<[f32; 2]>,
     scene: f32,
+    was_locked: bool,
+    /// How far out of its ball it is, and where and how it was drawn last (kept while it goes back in).
+    out: f32,
+    last: Option<Drawn>,
+    /// The Pokemon stands beside the player now and fights first: a battle's start has it walk in with no ball.
+    pub entrance: Option<follower::Entrance>,
+    /// What was last logged as the reason it is put away.
+    logged: Option<Option<Hidden>>,
 }
 
 /// One look at the player, drawn at `head`: the trail takes it. Across a map's edge (a connection between the two maps) the trail is carried
@@ -53,6 +60,7 @@ pub(super) fn observe(
     session: Res<persistence::Session>,
     field: Res<field_screen::Field>,
     battle: Res<battle_screen::Screen>,
+    director: Res<battle_director::Director>,
     catalog: Option<Res<models::Catalog>>,
 ) {
     let follow = &mut *follow;
@@ -61,8 +69,9 @@ pub(super) fn observe(
     // A script moving the player (FP-8): it steps aside until he has control again.
     let moved = follow.head.is_some_and(|h| (h[0] - head[0]).hypot(h[1] - head[1]) > 1e-4);
     follow.head = Some(head);
-    follow.scene = if s.game.script_locked && moved { SCENE_HOLD } else { (follow.scene - time.delta_secs()).max(0.) };
-    let scripted = s.game.script_locked && follow.scene > 0.;
+    let (scripted, hold) = follower::scene_hold(s.game.script_locked, follow.was_locked, moved, follow.scene, time.delta_secs());
+    follow.scene = hold;
+    follow.was_locked = s.game.script_locked;
     // The pace of the player's step, the way the player's own clip is chosen (models.rs).
     let grid = s.game.motion.as_ref().filter(|m| m.from != m.to && m.target_map == s.game.map).map(|m| {
         firered_native_prototype::gait::step_pace(((m.to.0 - m.from.0) as f32).hypot((m.to.1 - m.from.1) as f32), u16::from(m.duration))
@@ -93,9 +102,23 @@ pub(super) fn observe(
         inside: s.world.map(&s.game.map).inside_building(),
         mount: s.game.mount.map(|m| (m.ticks_per_tile(), stride)),
         scripted,
-        battle: battle.active,
+        // A battle's swirl and white-out are drawn over the field: the lead stands there until the white, so it never blinks out at the start;
+        // any other goes back into its ball as the battle begins.
+        battle: follower::battle_hides(battle.active, battle.integrated, director.directing(), director.player.over_field, follow.entrance == Some(follower::Entrance::Recalled)),
     };
     follow.hidden = follower::hidden(&scene);
+    if follow.logged != Some(follow.hidden) {
+        follow.logged = Some(follow.hidden);
+        eprintln!("[follow] put away: {:?} (script locked {}, battle {})", follow.hidden, s.game.script_locked, battle.active);
+    }
+    // It comes out of its ball and goes back into it over BALL_SECS; its look is kept while it shrinks.
+    follow.out = follower::out_of_ball(follow.out, follow.hidden.is_none(), time.delta_secs());
+    // Who fights first: the lead Pokemon able to battle, which is what the battle's own first slot is.
+    let lead = party.iter().position(|m| m.species != 0 && m.hp > 0 && !m.is_egg);
+    let following = follower::who(party);
+    if !battle.active {
+        follow.entrance = lead.map(|l| follower::entrance(follow.drawn.is_some() && follow.out >= 1., following, l));
+    }
     if !s.game.dialogue.is_some() {
         follow.turned = false;
     }
@@ -110,8 +133,21 @@ pub(super) fn observe(
                 face = [d[0] / len, d[1] / len];
             }
         }
-        Drawn { at: trail.at(), face, lift: trail.lift(), gone: trail.gone(), moving: trail.moving() }
+        Drawn { at: trail.at(), face, lift: trail.lift(), gone: trail.gone(), moving: trail.moving(), scale: 1. }
     });
+    if follow.drawn.is_some() {
+        follow.last = follow.drawn;
+    } else if follow.out > 0. && follow.key.is_some() {
+        // Going back into its ball: it stays where it stood, shrinking.
+        follow.drawn = follow.last;
+    }
+    let out = follow.out;
+    if let Some(d) = follow.drawn.as_mut() {
+        d.scale = out;
+        if out < 1. {
+            d.moving = false;
+        }
+    }
 }
 
 /// A, facing the Pokemon (FP-9): it turns to the player, its cry sounds and one line says how close they are. Nothing else is asked: the

@@ -2026,7 +2026,9 @@ pub(super) fn update(
                 transform.translation = Vec3::new(d.at[0], 0.025 + hop + d.lift + scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]), d.at[1]);
                 let goal = Quat::from_rotation_y(d.face[0].atan2(d.face[1]));
                 transform.rotation = if root.previous.is_none() { goal } else { transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp()) };
-                transform.scale = Vec3::splat(catalog.0.get(&root.key).map_or(1., |m| m.scale));
+                // Out of its ball it grows from nothing, back in it shrinks to nothing (smoothed): it never blinks.
+                let out = d.scale * d.scale * (3. - 2. * d.scale);
+                transform.scale = Vec3::splat(catalog.0.get(&root.key).map_or(1., |m| m.scale) * out.max(0.001));
                 true
             }
             Role::Battle(i) => {
@@ -2070,6 +2072,10 @@ pub(super) fn update(
                 }
                 if directed && director.player.gone[i] && !root.acting {
                     root.action = None;
+                }
+                // The follower walking in to its place at a battle's start: its walking clip plays (no ball).
+                if directed && director.player.walking[i] && !root.acting {
+                    root.action = Some((1, now + 0.2));
                 }
                 // A new Pokemon on this side stands up again.
                 if !director.player.gone[i] && root.action.is_some_and(|(m, _)| m == 5) && !root.acting {
