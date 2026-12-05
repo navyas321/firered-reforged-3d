@@ -3445,6 +3445,54 @@ pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str
     }
     (now, ring)
 }
+/// Tiles from the edge of a map of size `size` (width, height) that a connection in `direction` leaves by, for a player at `at`.
+fn border_gap(direction: &str, at: (i32, i32), size: (i32, i32)) -> i32 {
+    match direction {
+        "up" => at.1,
+        "down" => size.1 - 1 - at.1,
+        "left" => at.0,
+        _ => size.0 - 1 - at.0,
+    }
+}
+/// The maps across the borders `at` is near, nearest border first: the connections of `map` that are within `PRELOAD_TILES` of the
+/// player, or within `PRELOAD_DROP_TILES` when `active` already holds them (the connections that were near a moment ago, so a
+/// player standing at the limit does not make the loads come and go). One rule for every edge. Indoors nothing is near.
+pub(super) fn preload_near(world: &firered_native_prototype::World, map: &str, at: (i32, i32), active: &[String]) -> Vec<String> {
+    let here = world.map(map);
+    if here.indoor {
+        return Vec::new();
+    }
+    let size = (here.width() as i32, here.height() as i32);
+    let mut near: Vec<(i32, String)> = here.connections.iter()
+        .map(|c| (border_gap(c.direction.as_str(), at, size), c))
+        .filter(|(gap, c)| {
+            let limit = if active.contains(&c.map) { models::PRELOAD_DROP_TILES } else { models::PRELOAD_TILES };
+            *gap <= limit && !world.map(&c.map).indoor
+        })
+        .map(|(gap, c)| (gap, c.map.clone()))
+        .collect();
+    near.sort_by_key(|(gap, _)| *gap);
+    near.dedup_by(|a, b| a.1 == b.1);
+    near.into_iter().map(|(_, m)| m).collect()
+}
+/// The maps whose Let's Go scenes the crossing of each map in `near` will newly ask for: the maps drawn and held after standing on it
+/// (`resident_maps`) that the maps held now do not hold, nearest crossing first. These are loaded ahead (`SceneResidency::preload`).
+pub(super) fn preload_maps(world: &firered_native_prototype::World, map: &str, near: &[String]) -> Vec<String> {
+    if near.is_empty() {
+        return Vec::new();
+    }
+    let (now, ring) = resident_maps(world, map);
+    let mut wanted: Vec<String> = Vec::new();
+    for across in near {
+        let (a_now, a_ring) = resident_maps(world, across);
+        for id in a_now.into_iter().chain(a_ring) {
+            if !now.contains(&id) && !ring.contains(&id) && !wanted.contains(&id) {
+                wanted.push(id);
+            }
+        }
+    }
+    wanted
+}
 /// Holds the Let's Go scenes of the maps near the player and lets go of the rest (BL-3287). Runs before `rebuild`, so
 /// every map it draws is held; the ring beyond loads nearest first, a few maps at a time (`models::RING_LOADS_IN_FLIGHT`). Inside a building the outdoor maps stay held: the
 /// door out opens onto them, and the maps its ways out lead to are queued.
@@ -3455,6 +3503,8 @@ pub(super) fn keep_scenes(
     preferences: Res<Preferences>,
     server: Res<AssetServer>,
     mut last: Local<Option<(String, bool)>>,
+    // The map, the connections near the player (`preload_near`) and the maps their crossing will newly ask for (`preload_maps`).
+    mut plan: Local<(String, Vec<String>, Vec<String>)>,
 ) {
     let _slow = Slow::new("keep_scenes");
     let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
@@ -3472,7 +3522,22 @@ pub(super) fn keep_scenes(
         }
         held.for_map = s.game.map.clone();
     }
-    held.step(models::RING_LOADS_IN_FLIGHT, &scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
+    let over = |h: &Handle<Scene>| models::load_over(&server, h);
+    held.step(models::RING_LOADS_IN_FLIGHT, &scenery.scenes, &load, &over);
+    // Ahead of a border: the files of the maps its crossing will newly ask for are loaded while the player walks to it, not in the
+    // frames after it (their meshes and textures go to the GPU 4 MiB a frame, `RENDER_ASSET_BYTES_PER_FRAME`). Nothing is spawned.
+    let near = if preferences.letsgo_scenery {
+        let active: &[String] = if plan.0 == s.game.map { &plan.1 } else { &[] };
+        preload_near(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), active)
+    } else {
+        Vec::new()
+    };
+    if plan.0 != s.game.map || plan.1 != near {
+        plan.2 = preload_maps(&s.world, &s.game.map, &near);
+        plan.0 = s.game.map.clone();
+        plan.1 = near;
+    }
+    held.preload(&plan.2, &scenery.scenes, &load, &over);
 }
 /// The maps of the ring around the player that are not in view, nearest first, with their offsets in the player's map's frame
 /// (set by `rebuild` at every border): the maps whose Let's Go scenes `keep_instances` makes ready before they are needed.
@@ -4312,6 +4377,58 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 10, "{checked} maps checked");
+    }
+
+    /// Loads ahead of a border, on the real world: at any border, with the player standing at it, the maps a crossing brings into the
+    /// held ring are all either held from the map he stands on or asked for ahead (so the crossing asks for none: this is FireRed's
+    /// world as the game holds it, not the rule's own output), the nearer border's maps come first, nothing is asked for far from every
+    /// border, and a border at the limit does not flicker.
+    #[test]
+    fn the_maps_a_crossing_brings_into_the_ring_are_all_asked_for_before_it() {
+        use models::{PRELOAD_DROP_TILES, PRELOAD_TILES};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let (mut checked, mut nonempty) = (0, 0);
+        for m in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
+            let size = (m.width() as i32, m.height() as i32);
+            for conn in m.connections.iter().filter(|c| !world.map(&c.map).indoor) {
+                let at = match conn.direction.as_str() {
+                    "up" => (size.0 / 2, 0),
+                    "down" => (size.0 / 2, size.1 - 1),
+                    "left" => (0, size.1 / 2),
+                    _ => (size.0 - 1, size.1 / 2),
+                };
+                let near = preload_near(&world, &m.id, at, &[]);
+                assert!(near.contains(&conn.map), "{}: standing at the border to {} it is not near", m.id, conn.map);
+                let wanted = preload_maps(&world, &m.id, &near);
+                let (now, ring) = resident_maps(&world, &m.id);
+                let (a_now, a_ring) = resident_maps(&world, &conn.map);
+                for id in a_now.iter().chain(&a_ring) {
+                    assert!(now.contains(id) || ring.contains(id) || wanted.contains(id), "{} -> {}: {id} is first asked for at the crossing", m.id, conn.map);
+                }
+                assert!(wanted.iter().all(|id| !now.contains(id) && !ring.contains(id)), "{}: a map already held is asked for ahead", m.id);
+                nonempty += usize::from(!wanted.is_empty());
+                checked += 1;
+            }
+            // far from every border nothing is near, and one near border holds from its start to its drop distance
+            let far = (size.0 / 2, size.1 / 2);
+            let gaps: Vec<i32> = m.connections.iter().map(|c| border_gap(c.direction.as_str(), far, size)).collect();
+            if gaps.iter().all(|g| *g > PRELOAD_DROP_TILES) {
+                assert!(preload_near(&world, &m.id, far, &[]).is_empty() && preload_near(&world, &m.id, far, &m.connections.iter().map(|c| c.map.clone()).collect::<Vec<_>>()).is_empty(), "{}: near a border from its middle", m.id);
+            }
+        }
+        assert!(checked > 10 && nonempty > 5, "{checked} borders checked, {nonempty} with maps to ask for");
+        // Pallet Town to Route 1, the owner's crossing: Route 1 is across the top edge; at 20 tiles it is near, at 21 not, unless it was near a moment ago
+        let pallet = world.map("pallet");
+        let (w, h) = (pallet.width() as i32, pallet.height() as i32);
+        let up = pallet.connections.iter().find(|c| c.direction == "up").expect("Pallet Town has a way north").map.clone();
+        assert_eq!(up, "route1");
+        let route1_near = |gap: i32, active: &[String]| preload_near(&world, "pallet", (w / 2, gap), active).contains(&"route1".to_string());
+        assert!(route1_near(2, &[]));
+        assert!(!preload_maps(&world, "pallet", &["route1".to_string()]).is_empty(), "walking north the crossing has something new to ask for");
+        if PRELOAD_TILES + 1 < h {
+            assert!(!route1_near(PRELOAD_TILES + 1, &[]));
+            assert!(route1_near(PRELOAD_TILES + 1, &["route1".to_string()]), "once near, it holds to the drop distance");
+        }
     }
 
     /// The scenery ahead (`SceneAhead`) on the real world's borders: walking from far to a border and back, `build_ahead_scenery`'s
