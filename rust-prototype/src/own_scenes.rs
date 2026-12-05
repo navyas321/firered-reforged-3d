@@ -1067,7 +1067,7 @@ mod tests {
                 match vm.run(&field, &core, state, 64).unwrap() {
                     Step::End => return (shown, fades),
                     Step::Host(Host::Message(a)) => shown.push(a),
-                    Step::Host(Host::Choice(crate::field::Request::YesNo { .. })) => state.events.var_set(0x800d, u16::from(answer)).unwrap(),
+                    Step::Host(Host::Choice(crate::field::Request::YesNo { .. })) => drop(state.events.var_set(0x800d, u16::from(answer)).unwrap()),
                     Step::Host(Host::FadeScreen { mode, .. }) => fades.push(mode),
                     _ => {}
                 }
@@ -1358,8 +1358,8 @@ mod tests {
                             state.events.var_set(0x8006, caught).unwrap();
                             state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap();
                         }
-                        "IsNationalPokedexEnabled" => state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap(),
-                        _ => state.events.var_set(dest, 0).unwrap(),
+                        "IsNationalPokedexEnabled" => drop(state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap()),
+                        _ => drop(state.events.var_set(dest, 0).unwrap()),
                     }
                 }
                 _ => {}

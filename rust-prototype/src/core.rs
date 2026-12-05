@@ -579,6 +579,14 @@ pub struct Pokemon {
     /// made before it was kept: no place, so no extra.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met_place: Option<String>,
+    /// The contest conditions COOL, BEAUTY, CUTE, SMART, TOUGH (MON_DATA_COOL..), in C's order. Nothing raises them (the game has no contests,
+    /// Pokeblocks or Poffins); an in-game trade's Pokemon brings its own row's, and the BEAUTY evolution reads `conditions[1]`
+    /// (evolution_rules::beauty). Optional in the save: absent when all 0, so the save format number is unchanged.
+    #[serde(default, skip_serializing_if = "no_conditions")]
+    pub conditions: [u8; 5],
+}
+fn no_conditions(c: &[u8; 5]) -> bool {
+    *c == [0; 5]
 }
 fn is_kanto(form: &u8) -> bool {
     *form == 0
@@ -771,6 +779,7 @@ impl Pokemon {
             forgotten: Vec::new(),
             form,
             met_place: region_section(),
+            conditions: [0; 5],
         };
         // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order (the rules' list: level_up_moves).
         for &[learn_level, move_id] in data.level_up_moves_of(species, form) {
@@ -913,6 +922,8 @@ pub struct BoxPokemon {
     /// As on `Pokemon`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met_place: Option<String>,
+    #[serde(default, skip_serializing_if = "no_conditions")]
+    pub conditions: [u8; 5],
     /// HP and status kept through a box when the boxes keep a Pokémon's condition (design N-4; FireRed's
     /// own PC keeps neither). Optional in the save: absent for FireRed's way and for older saves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -946,6 +957,7 @@ impl BoxPokemon {
             forgotten: self.forgotten,
             form: self.form,
             met_place: self.met_place,
+            conditions: self.conditions,
         };
         mon.recalculate(data)?;
         if let Some((hp, status)) = self.kept {
@@ -986,6 +998,7 @@ impl From<Pokemon> for BoxPokemon {
             forgotten: mon.forgotten,
             form: mon.form,
             met_place: mon.met_place,
+            conditions: mon.conditions,
             kept: None,
         }
     }
@@ -3002,7 +3015,7 @@ mod pc_line_tests {
 
 #[cfg(test)]
 mod evolution_tests {
-    use super::{Data, OtId, Pokemon, State};
+    use super::{Data, OtId, Pokemon, Rules, State};
 
     /// Part 5c (D-275): an EVERSTONE holder does not evolve (GetEvolutionTargetSpecies, pokemon.c 5044-5045).
     #[test]

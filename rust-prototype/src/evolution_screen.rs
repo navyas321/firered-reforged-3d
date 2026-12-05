@@ -583,20 +583,20 @@ pub(super) fn update(
             }
             if !evo.cues.swapped && t >= SWAP_AT {
                 evo.cues.swapped = true;
-                let Session { data, state, .. } = &mut *session;
+                let Session { data, state, error, .. } = &mut *session;
                 let into = run.into;
                 let before = state.party.get(run.slot).cloned();
                 if let Some(m) = state.party.get_mut(run.slot) {
                     let names = |k: u16| super::team_screen::species_name(data, k);
                     if let Err(e) = m.evolve(data, into, &mut state.pokedex, names) {
-                        session.error = e;
+                        *error = e;
                     }
                 }
                 // NINCADA's NINJASK brings a SHEDINJA with a spare slot and a POKe BALL (evolution_rules::spawn_shedinja).
                 if let Some(before) = before {
                     let names = |k: u16| super::team_screen::species_name(data, k);
                     if let Err(e) = firered_native_prototype::evolution_rules::spawn_shedinja(data, state, &before, into, names) {
-                        session.error = e;
+                        *error = e;
                     }
                 }
             }

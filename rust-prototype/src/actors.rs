@@ -1151,6 +1151,8 @@ fn step(
         0x29..=0x2c => (Some(action - 0x29), 8, false),
         0x2d..=0x30 => (Some(action - 0x2d), 4, false),
         0x35..=0x38 => (Some(action - 0x35), 4, true),
+        // MOVEMENT_ACTION_PLAYER_RUN_DOWN/UP/LEFT/RIGHT (StartRunningAnim: MOVE_SPEED_FAST_1, a tile in 8 frames).
+        0x3d..=0x40 => (Some(action - 0x3d), 8, true),
         0x4a | 0x4b => {
             let dx = player.0 - at.0;
             let dy = player.1 - at.1;
@@ -1164,6 +1166,9 @@ fn step(
             }
             (None, 1, false)
         }
+        // MOVEMENT_ACTION_LOCK_FACING_DIRECTION and _UNLOCK_ (event_object_movement.c): one frame that sets or clears the lock on his
+        // facing, which the walks here never turn.
+        0x4c | 0x4d => (None, 1, false),
         0x5a => {
             *face = original;
             (None, 1, false)
@@ -1408,6 +1413,9 @@ mod tests {
             let off = actors.actors[0].at;
             assert!(actors.boulder_buttons(&world, &m.coords, true).is_empty() || world.maps.iter().any(|w| w.id == map && w.behavior(off) == crate::MB_STRENGTH_BUTTON), "{map}: on its own cell it presses nothing");
             for coord in &found {
+                // Off every switch first: a boulder that goes from one switch straight onto the next has not left the first.
+                actors.actors[0].at = off;
+                actors.boulder_buttons(&world, &m.coords, true);
                 actors.actors[0].at = coord.at;
                 assert!(actors.boulder_buttons(&world, &m.coords, false).is_empty(), "{map}: not while a script holds the field");
                 assert_eq!(actors.boulder_buttons(&world, &m.coords, true), vec![coord.script.clone()], "{map}: it presses");

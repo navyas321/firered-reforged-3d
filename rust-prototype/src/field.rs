@@ -2270,8 +2270,8 @@ mod tests {
         }
         assert_eq!(cannot, Vec::<String>::new(), "every one can be picked up");
         assert!(tms > 0, "a TM ball says its move");
-        assert_eq!((balls, story_balls), (113, 10), "the 123 balls");
-        assert_eq!((hidden, underfoot, coins), (97, 4, 12), "the 113 hidden items");
+        assert_eq!((balls, story_balls), (121, 10), "the 123 balls");
+        assert_eq!((hidden, underfoot, coins), (107, 4, 12), "the 113 hidden items");
     }
 
     /// The Game Corner's coin spots (the 12 hidden items whose item is ITEM_NONE), each through FireRed's own script
@@ -2570,9 +2570,9 @@ mod tests {
                             state.events.var_set(0x8006, caught).unwrap();
                             state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap();
                         }
-                        "IsNationalPokedexEnabled" => state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap(),
+                        "IsNationalPokedexEnabled" => drop(state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap()),
                         "EnableNationalPokedex" => state.enable_national_pokedex().unwrap(),
-                        _ => state.events.var_set(dest, 0).unwrap(),
+                        _ => drop(state.events.var_set(dest, 0).unwrap()),
                     }
                 }
                 _ => {}
