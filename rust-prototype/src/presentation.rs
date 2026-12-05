@@ -3505,17 +3505,36 @@ pub(super) fn keep_scenes(
     mut last: Local<Option<(String, bool)>>,
     // The map, the connections near the player (`preload_near`) and the maps their crossing will newly ask for (`preload_maps`).
     mut plan: Local<(String, Vec<String>, Vec<String>)>,
+    time: Res<Time<Real>>,
 ) {
     let _slow = Slow::new("keep_scenes");
     let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
+    let indoor = s.world.map(&s.game.map).indoor;
+    // Ahead of a border: the files of the maps its crossing will newly ask for are loaded while the player walks to it, not in the
+    // frames after it (their meshes and textures go to the GPU 4 MiB a frame, `RENDER_ASSET_BYTES_PER_FRAME`). Nothing is spawned.
+    // Planned before `keep`, so a crossing keeps what the new map's borders want. Indoors nothing is planned or let go: the outdoor
+    // maps stay as they were, for the way out.
+    if !indoor {
+        let near = if preferences.letsgo_scenery {
+            let active: &[String] = if plan.0 == s.game.map { &plan.1 } else { &[] };
+            preload_near(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), active)
+        } else {
+            Vec::new()
+        };
+        if plan.0 != s.game.map || plan.1 != near {
+            plan.2 = preload_maps(&s.world, &s.game.map, &near);
+            plan.0 = s.game.map.clone();
+            plan.1 = near;
+        }
+    }
     let key = (s.game.map.clone(), preferences.letsgo_scenery);
     if last.as_ref() != Some(&key) {
         *last = Some(key);
         if !preferences.letsgo_scenery {
-            held.keep(&[], &[], &scenery.scenes, &load);
-        } else if !s.world.map(&s.game.map).indoor {
+            held.keep(&[], &[], &[], &scenery.scenes, &load);
+        } else if !indoor {
             let (now, ring) = resident_maps(&s.world, &s.game.map);
-            held.keep(&now, &ring, &scenery.scenes, &load);
+            held.keep(&now, &ring, &plan.2, &scenery.scenes, &load);
         } else {
             // Indoors the outdoor maps stay held; the maps this building's own ways out lead to are queued too.
             held.also(&warp_exits(&s.world, &s.game.map), &scenery.scenes);
@@ -3524,20 +3543,9 @@ pub(super) fn keep_scenes(
     }
     let over = |h: &Handle<Scene>| models::load_over(&server, h);
     held.step(models::RING_LOADS_IN_FLIGHT, &scenery.scenes, &load, &over);
-    // Ahead of a border: the files of the maps its crossing will newly ask for are loaded while the player walks to it, not in the
-    // frames after it (their meshes and textures go to the GPU 4 MiB a frame, `RENDER_ASSET_BYTES_PER_FRAME`). Nothing is spawned.
-    let near = if preferences.letsgo_scenery {
-        let active: &[String] = if plan.0 == s.game.map { &plan.1 } else { &[] };
-        preload_near(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), active)
-    } else {
-        Vec::new()
-    };
-    if plan.0 != s.game.map || plan.1 != near {
-        plan.2 = preload_maps(&s.world, &s.game.map, &near);
-        plan.0 = s.game.map.clone();
-        plan.1 = near;
+    if !indoor {
+        held.preload(&plan.2, &scenery.scenes, &load, &over, time.elapsed_secs_f64());
     }
-    held.preload(&plan.2, &scenery.scenes, &load, &over);
 }
 /// The maps of the ring around the player that are not in view, nearest first, with their offsets in the player's map's frame
 /// (set by `rebuild` at every border): the maps whose Let's Go scenes `keep_instances` makes ready before they are needed.
@@ -3557,9 +3565,12 @@ pub(super) fn keep_instances(
     server: Res<AssetServer>,
     existing: Query<&LetsGoScene>,
     (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
+    waiting: Query<(), (With<Deferred>, Without<AheadPiece>)>,
 ) {
     let _slow = Slow::new("keep_instances");
-    if !preferences.letsgo_scenery {
+    // None while the crossing's own pieces are still being given their scenes (`release_pieces`): a whole map's files made in those
+    // frames, on top of them, was a hitch of its own.
+    if !preferences.letsgo_scenery || !waiting.is_empty() {
         return;
     }
     for (id, o) in &ring.list {
@@ -3570,9 +3581,9 @@ pub(super) fn keep_instances(
         if missing.is_empty() || !missing.iter().all(|i| server.is_loaded_with_dependencies(&handles[*i])) {
             continue;
         }
-        for i in missing {
-            c.spawn((SceneRoot(handles[i].clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), Visibility::Hidden, LetsGoScene(id.clone(), i)));
-        }
+        // One file a frame (a scene's entities are all made in the frame its root is added).
+        let i = missing[0];
+        c.spawn((SceneRoot(handles[i].clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), Visibility::Hidden, LetsGoScene(id.clone(), i)));
         return;
     }
 }
