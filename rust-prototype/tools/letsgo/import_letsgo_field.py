@@ -1493,6 +1493,13 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                                      gf2glb.choose, gf2glb.tex_name, terrain.is_ground)
             tints.update({d: v for d, v in t.items() if reach[d] and d not in tints})
         heights['edge_tints'] = tints
+    if cave:
+        # D-505: the cave model's own floor colour against the kit's soil: the game's fill in a ladder's opening wears it.
+        for md in md_list:
+            ft = world_fit.floor_tint(md['rec']['m'], md['root'], md['rec']['texdir'], gf2glb.decode_vertices, gf2glb.choose, gf2glb.tex_name, terrain.is_ground)
+            if ft:
+                heights['floor_tint'] = ft
+                break
     if holes is not None:
         heights['holes'] = [''.join('1' if v else '0' for v in row) for row in holes]
         log(mid, 'ground missing from the model at', sum(r.count('1') for r in heights['holes']), 'samples (drawn by the game)')
