@@ -452,6 +452,11 @@ impl Vm {
     fn result(state: &mut State, value: u16) -> Result<(), String> {
         Self::write(state, 0x800d, value)
     }
+    /// Runs the script at `label` as a call, to return to the script that was running (a special's own scene).
+    pub fn call_label(&mut self, data: &Data, label: &str) -> Result<(), String> {
+        let address = data.label(label)?;
+        self.jump(data, address, true)
+    }
     fn jump(&mut self, data: &Data, address: u32, call: bool) -> Result<(), String> {
         if address as usize >= data.bytes.len() {
             return Err(format!(

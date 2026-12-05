@@ -329,6 +329,18 @@ impl Asm<'_> {
                 let id = term16(args[0], &[Constant], "an object's local id")?;
                 self.half(id);
             }
+            // asm/macros/event.inc: warp map group (a byte), map number (a byte), warp id (a byte), x and y (halfwords).
+            "warp" => {
+                want(4)?;
+                self.op(cmd)?;
+                let (group, num) = (term16(args[0], &[Constant], "a map group")?, term16(args[1], &[Constant], "a map number")?);
+                self.bytes.push(group as u8);
+                self.bytes.push(num as u8);
+                self.bytes.push(0xFF);
+                let (x, y) = (term16(args[2], &[Constant], "a cell")?, term16(args[3], &[Constant], "a cell")?);
+                self.half(x);
+                self.half(y);
+            }
             "playfanfare" | "delay" => {
                 want(1)?;
                 self.op(cmd)?;
@@ -1254,17 +1266,35 @@ mod tests {
         assert_eq!(shown, [field.labels["CinnabarIsland_PokemonLab_ExperimentRoom_Text_YouComeAgain"]]);
     }
 
-    /// BILL's trip after the seventh badge: the first Sevii visit is not in this game yet, so the YES at his offer outside and at the
-    /// Center ends at a plain line instead of a boat (the SEAGALLOP is not sailed), and the NO and the first words are FireRed's own.
+    /// BILL's trip after the seventh badge: his YES outside is FireRed's own script to the Seagallop (his words, the boat's
+    /// arrival, then `special DoSeagallopFerryScene` from CINNABAR to ONE ISLAND), and the NO is FireRed's own too.
     #[test]
-    fn bill_on_cinnabar_says_the_ferry_is_not_sailing_yet() {
+    fn bills_yes_on_cinnabar_sails_the_seagallop_to_one_island() {
         let (field, core) = (Scripts::source(), CoreData::source());
         let mut state = game(&core, Rules::modern(), &[], 0, 1);
-        let (shown, specials) = play(&field, &core, &mut state, "CinnabarIsland_PokemonCenter_1F_EventScript_Bill", 1);
-        assert_eq!(shown, [field.labels["OwnScene_Text_BillCenterNoFerry"]]);
-        assert!(specials.is_empty());
-        let (shown, _) = play(&field, &core, &mut state, "CinnabarIsland_EventScript_AgreeSailToOneIsland", 1);
-        assert_eq!(shown.first(), Some(&field.labels["OwnScene_Text_BillNoFerry"]));
-        assert!(shown.contains(&field.labels["CinnabarIsland_Text_IllBeWaitingInPokeCenter"]), "{shown:?}");
+        let (shown, specials) = play(&field, &core, &mut state, "CinnabarIsland_EventScript_AgreeSailToOneIsland", 0);
+        assert_eq!(shown.first(), Some(&field.labels["CinnabarIsland_Text_AllRightLetsGo"]));
+        assert!(shown.contains(&field.labels["CinnabarIsland_Text_MyPalsBoatArrived"]), "{shown:?}");
+        assert_eq!(specials.last().map(String::as_str), Some("DoSeagallopFerryScene"), "{specials:?}");
+        assert_eq!((state.events.var_get(0x8004).unwrap(), state.events.var_get(0x8006).unwrap()), (8, 1), "from CINNABAR to ONE ISLAND");
+        let (shown, specials) = play(&field, &core, &mut state, "CinnabarIsland_EventScript_DeclineSailToOneIsland", 0);
+        assert_eq!(shown, [field.labels["CinnabarIsland_Text_IllBeWaitingInPokeCenter"]]);
+        assert!(!specials.iter().any(|s| s == "DoSeagallopFerryScene"));
+    }
+
+    /// The ferry lands where it sailed: each arrival is a warp to the harbour of the place (the SEAGALLOP's own table).
+    #[test]
+    fn the_seagallop_lands_at_the_harbour_it_sailed_to() {
+        let field = Scripts::source();
+        let core = CoreData::source();
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        for (place, map, at) in [(0, [3, 5], (23, 32)), (1, [32, 4], (8, 5)), (2, [33, 4], (8, 5)), (3, [38, 0], (8, 5)), (8, [3, 8], (21, 7))] {
+            let label = crate::seagallop::arrival_script(place).unwrap();
+            let mut vm = Vm::start(&field, label).unwrap();
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::Host(Host::Warp { map: m, x, y, .. }) => assert_eq!((m, (x, y)), (map, at), "{label}"),
+                other => panic!("{label}: {other:?}"),
+            }
+        }
     }
 }

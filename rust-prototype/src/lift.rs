@@ -35,12 +35,6 @@ pub fn silph_floor(map: &str) -> Option<u16> {
     (1..=11).contains(&n).then_some(n)
 }
 
-/// The floor (1 to 11) of a Silph Co. map ("silph_co_7f" is 7), none for any other map.
-pub fn silph_floor(map: &str) -> Option<u16> {
-    let n: u16 = map.strip_prefix("silph_co_")?.strip_suffix('f')?.parse().ok()?;
-    (1..=11).contains(&n).then_some(n)
-}
-
 /// InitElevatorFloorSelectMenuPos's answer: the row of the floor list the cursor starts on (top row is the highest floor), by the
 /// map of the dynamic warp. 0 where FireRed's switch has no case.
 pub fn menu_row(map: Option<&str>) -> u16 {

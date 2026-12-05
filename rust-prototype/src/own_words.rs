@@ -79,7 +79,6 @@ pub const CLOSED_FOR_NOW: [&str; 39] = [
     "PutMonInRoute5Daycare",
     "IsPlayerLeftOfVermilionSailor",
     "GetSeagallopNumber",
-    "DoSeagallopFerryScene",
     "DrawSeagallopDestinationMenu",
     "GetSelectedSeagallopDestination",
 ];

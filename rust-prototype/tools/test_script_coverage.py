@@ -121,7 +121,6 @@ NOT_YET_GROUPS = {
     'Seagallop (the Sevii ferry)': {
         'IsPlayerLeftOfVermilionSailor': 'VermilionCity_EventScript_CheckSeagallopPresent (only once VAR_MAP_SCENE_VERMILION_CITY is 3 and the Sevii Islands are reached)',
         'GetSeagallopNumber': 'VermilionCity_EventScript_CheckSeagallopPresent',
-        'DoSeagallopFerryScene': 'the Seagallop scripts of Vermilion',
         'DrawSeagallopDestinationMenu': 'the Seagallop destination menu',
         'GetSelectedSeagallopDestination': 'the Seagallop destination menu',
     },

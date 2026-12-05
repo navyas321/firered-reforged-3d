@@ -149,6 +149,10 @@ pub(super) struct Field {
     pub(super) money_box: bool,
     /// The frames the lift's ride has left (special AnimateElevator, then waitstate): the script goes on when they are over.
     elevator_frames: u32,
+    /// The Seagallop's crossing (special DoSeagallopFerryScene, then waitstate): the frames it has left and the place it sails to
+    /// (VAR_0x8006); when they are over the script goes on at the place's arrival (seagallop.rs).
+    ferry_frames: u32,
+    ferry_to: u16,
     /// The frames of the ride that have gone (the shake's count), and the floor the current-floor window names while it is up.
     pub(super) elevator_elapsed: u32,
     pub(super) lift_floor: Option<&'static str>,
@@ -320,6 +324,8 @@ impl Field {
             text_song: None,
             money_box: false,
             elevator_frames: 0,
+            ferry_frames: 0,
+            ferry_to: 0,
             elevator_elapsed: 0,
             lift_floor: None,
             coins_box: false,
@@ -434,6 +440,7 @@ impl Field {
         self.flash_open = None;
         self.money_box = false;
         self.elevator_frames = 0;
+        self.ferry_frames = 0;
         self.elevator_elapsed = 0;
         self.lift_floor = None;
         self.coins_box = false;
@@ -2746,6 +2753,7 @@ pub(super) fn update(
             }
             field.elevator_elapsed = if field.elevator_frames > 1 { field.elevator_elapsed + 1 } else { 0 };
             field.elevator_frames = field.elevator_frames.saturating_sub(1);
+            field.ferry_frames = field.ferry_frames.saturating_sub(1);
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
             let (selected, hold) = (field.selected, field.hold);
@@ -3319,6 +3327,16 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
+                // The Seagallop is crossing (special DoSeagallopFerryScene, then waitstate): when it lands, the script goes on at the
+                // arrival of the place it sailed to (the warp there).
+                Host::Special { ref name, .. } if name == "DoSeagallopFerryScene" => {
+                    if field.ferry_frames > 0 {
+                        return Ok(());
+                    }
+                    let arrival = firered_native_prototype::seagallop::arrival_script(field.ferry_to).ok_or("The Seagallop sails to a place this game does not have")?;
+                    let Field { data, vm, .. } = &mut *field;
+                    vm.as_mut().ok_or("Missing script VM")?.call_label(data, arrival)?;
+                }
                 Host::Pokemart(_) => {
                     if shop.shop.open {
                         return Ok(());
@@ -3824,6 +3842,15 @@ pub(super) fn update(
                             field.elevator_frames = firered_native_prototype::lift::ride_frames(from, to);
                             field.elevator_elapsed = 0;
                             sound.sounds.effect("SE_ELEVATOR");
+                            field.waiting = Some(Host::Special { name, destination });
+                            return Ok(());
+                        }
+                        // The ferry (seagallop.c): the screen is black already (the script faded it); the boat runs its crossing and the
+                        // script goes on at the other shore.
+                        "DoSeagallopFerryScene" => {
+                            field.ferry_to = session.state.events.var_get(0x8006)?;
+                            field.ferry_frames = firered_native_prototype::seagallop::FERRY_FRAMES;
+                            sound.sounds.effect("SE_SHIP");
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }

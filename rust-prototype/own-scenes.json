@@ -794,8 +794,11 @@
     {"label": "OwnScene_MtMoon_Miguel_NoRoom", "commands": ["msgbox OwnScene_Text_MegaStoneNoRoom", "release", "end"]},
     {"label": "OwnScene_Lab_AllRevived", "commands": ["goto_if_eq VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE, 2, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_GiveRevivedMon", "goto_if_eq VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE, 1, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilStillReviving", "checkitem ITEM_HELIX_FOSSIL, 1", "goto_if_eq VAR_RESULT, TRUE, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_ShowHelixFossil", "checkitem ITEM_DOME_FOSSIL, 1", "goto_if_eq VAR_RESULT, TRUE, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_ShowDomeFossil", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_YouComeAgain", "release", "end"]},
     {"label": "OwnScene_Lab_SecondFossil", "commands": ["checkitem ITEM_HELIX_FOSSIL, 1", "goto_if_eq VAR_RESULT, TRUE, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_ShowHelixFossil", "checkitem ITEM_DOME_FOSSIL, 1", "goto_if_eq VAR_RESULT, TRUE, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_ShowDomeFossil", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "goto OwnScene_Lab_SecondFossil_Resume"]},
-    {"label": "OwnScene_Cinnabar_Bill_NoFerry", "commands": ["msgbox OwnScene_Text_BillNoFerry", "goto CinnabarIsland_EventScript_DeclineSailToOneIsland"]},
-    {"label": "OwnScene_Cinnabar_BillCenter_NoFerry", "commands": ["msgbox OwnScene_Text_BillCenterNoFerry", "release", "end"]}
+    {"label": "OwnScene_Seagallop_ToVermilion", "commands": ["warp 3, 5, 23, 32", "return"]},
+    {"label": "OwnScene_Seagallop_ToOneIsland", "commands": ["warp 32, 4, 8, 5", "return"]},
+    {"label": "OwnScene_Seagallop_ToTwoIsland", "commands": ["warp 33, 4, 8, 5", "return"]},
+    {"label": "OwnScene_Seagallop_ToThreeIsland", "commands": ["warp 38, 0, 8, 5", "return"]},
+    {"label": "OwnScene_Seagallop_ToCinnabar", "commands": ["warp 3, 8, 21, 7", "return"]}
   ],
   "texts": [
     {"label": "OwnScene_Text_CeruleanGirlOffer", "line": "You beat MISTY? Wow!\\pI have a BULBASAUR I can't keep.\\nWill you take it?"},
@@ -840,9 +843,7 @@
     {"label": "OwnScene_Text_MegaStoneNoRoom", "line": "Your BAG is full.\\nCome back when you have room."},
     {"label": "OwnScene_Text_MiguelSecondFossil", "line": "You are the CHAMPION now!\\pI have felt bad about the\\nfossil I took at MT. MOON.\\pYou keep the other one. The\\nlab in CINNABAR can revive it."},
     {"label": "OwnScene_Text_ObtainedDomeFossil", "line": "{PLAYER} obtained the\\nDOME FOSSIL!"},
-    {"label": "OwnScene_Text_ObtainedHelixFossil", "line": "{PLAYER} obtained the\\nHELIX FOSSIL!"},
-    {"label": "OwnScene_Text_BillNoFerry", "line": "Hmm? The SEAGALLOP is not\\nin sight.\\pIt is not sailing to the\\nSEVII ISLANDS yet."},
-    {"label": "OwnScene_Text_BillCenterNoFerry", "line": "BILL: The SEAGALLOP is not\\nsailing to the SEVII ISLANDS\\nyet.\\pI will tell you when it is."}
+    {"label": "OwnScene_Text_ObtainedHelixFossil", "line": "{PLAYER} obtained the\\nHELIX FOSSIL!"}
   ],
   "hooks": [
     {"label": "Route25_SeaCottage_EventScript_BillGoToSSAnne", "to": "OwnScene_Route25_Bill_AfterTicket"},
@@ -850,8 +851,6 @@
     {"label": "RocketHideout_B4F_EventScript_Giovanni", "to": "OwnScene_Hideout_Giovanni_AfterBattle", "at_text": "RocketHideout_B4F_Text_GiovanniPostBattle", "resume": "OwnScene_Hideout_Giovanni_Resume"},
     {"label": "MtMoon_B2F_EventScript_MiguelFossilPicked", "to": "OwnScene_MtMoon_Miguel_AfterFossil"},
     {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_RevivedAllFossils", "to": "OwnScene_Lab_AllRevived"},
-    {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist", "to": "OwnScene_Lab_SecondFossil", "at_text": "CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "resume": "OwnScene_Lab_SecondFossil_Resume"},
-    {"label": "CinnabarIsland_EventScript_AgreeSailToOneIsland", "to": "OwnScene_Cinnabar_Bill_NoFerry"},
-    {"label": "CinnabarIsland_PokemonCenter_1F_EventScript_Bill", "to": "OwnScene_Cinnabar_BillCenter_NoFerry", "at_text": "CinnabarIsland_PokemonCenter_1F_Text_ReadyToSailToOneIsland", "resume": "OwnScene_Cinnabar_BillCenter_Resume"}
+    {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist", "to": "OwnScene_Lab_SecondFossil", "at_text": "CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "resume": "OwnScene_Lab_SecondFossil_Resume"}
   ]
 }
