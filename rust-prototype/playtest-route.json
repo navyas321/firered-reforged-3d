@@ -14,13 +14,16 @@
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_SYS_POKEDEX_GET", "number": "0x829"}
+          {"name": "FLAG_SYS_POKEDEX_GET", "number": "0x829"},
+          {"name": "FLAG_HIDE_TOWN_MAP", "number": "0x039"}
         ],
         "vars": [
-          {"name": "VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB", "number": "0x4055", "value": 6}
+          {"name": "VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB", "number": "0x4055", "value": 6},
+          {"name": "VAR_MAP_SCENE_PALLET_TOWN_RIVALS_HOUSE", "number": "0x4058", "value": 2}
         ],
         "items": [
-          {"item": "ITEM_POKE_BALL", "quantity": 5}
+          {"item": "ITEM_POKE_BALL", "quantity": 5},
+          {"item": "ITEM_TOWN_MAP", "quantity": 1}
         ],
         "place": {"map": "lab"},
         "team": {"level": 5}
@@ -162,9 +165,14 @@
         {"kind": "map", "map": "celadon_center"}
       ],
       "makes": {
-        "flags": [],
+        "flags": [
+          {"name": "FLAG_GOT_BIKE_VOUCHER", "number": "0x241"},
+          {"name": "FLAG_GOT_BICYCLE", "number": "0x271"}
+        ],
         "vars": [],
-        "items": [],
+        "items": [
+          {"item": "ITEM_BICYCLE", "quantity": 1}
+        ],
         "place": {"map": "celadon_center"}
       }
     },
@@ -256,7 +264,6 @@
           {"name": "VAR_MAP_SCENE_CERULEAN_CITY_RIVAL", "number": "0x4052", "value": 1},
           {"name": "VAR_MAP_SCENE_ROUTE22", "number": "0x4054", "value": 2},
           {"name": "VAR_MAP_SCENE_VIRIDIAN_CITY_MART", "number": "0x4057", "value": 2},
-          {"name": "VAR_MAP_SCENE_PALLET_TOWN_RIVALS_HOUSE", "number": "0x4058", "value": 1},
           {"name": "VAR_MAP_SCENE_S_S_ANNE_2F_CORRIDOR", "number": "0x405B", "value": 1},
           {"name": "VAR_MAP_SCENE_ROUTE24", "number": "0x406B", "value": 1},
           {"name": "VAR_MAP_SCENE_PEWTER_CITY", "number": "0x406C", "value": 2},
