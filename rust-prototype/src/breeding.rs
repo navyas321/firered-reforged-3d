@@ -1144,4 +1144,78 @@ mod tests {
         assert_eq!([vigor(0), vigor(5), vigor(6), vigor(10), vigor(11), vigor(255)], [2, 2, 1, 1, 0, 0]);
         assert!(!origin_line(&data).is_empty());
     }
+
+    /// Runs one of FireRed's own scripts through the script runner, as the field does for what it answers itself: every question is
+    /// YES, `special EggHatch` makes the hatched Pokemon of the egg in VAR_0x8004's slot (hatch.rs, the scene aside), any other
+    /// special answers 0. Returns how many texts the script showed.
+    fn run_script(data: &Data, state: &mut State, label: &str) -> usize {
+        use crate::field::{Field, Host, Step, Vm};
+        let field = Field::source();
+        let mut vm = Vm::start(&field, label).unwrap_or_else(|e| panic!("{label}: {e}"));
+        let mut texts = 0;
+        for _ in 0..4096 {
+            match vm.run(&field, data, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                Step::End => return texts,
+                Step::Host(Host::Message(_)) => texts += 1,
+                Step::Host(Host::Choice(_)) => state.events.var_set(0x800D, 1).unwrap(),
+                Step::Host(Host::Special { name, destination }) if name == "EggHatch" => {
+                    let slot = usize::from(state.events.var_get(0x8004).unwrap());
+                    crate::hatch::hatch(data, state, slot).unwrap();
+                    let _ = destination;
+                }
+                Step::Host(Host::Special { destination, .. }) => state.events.var_set(destination.unwrap_or(0x800D), 0).unwrap(),
+                _ => {}
+            }
+        }
+        panic!("{label} did not end")
+    }
+
+    /// BR-10: the whole path, FireRed's own scripts and the steps walked. Two PIDGEY in, the steps walked until the egg is waiting, the
+    /// man's script hands it over (the party grows by an egg, the flag and the waiting number go), the steps walked until it hatches, the
+    /// hatch script makes the level 5 PIDGEY with its parents' IVs. Under each preset's rules.
+    #[test]
+    fn two_pokemon_in_an_egg_out_and_a_hatch_through_the_real_scripts() {
+        use crate::core::Rules;
+        let data = Data::source();
+        for rules in [Rules::firered(), Rules::modern()] {
+            let mut state = State::new(&data, 4242, 2);
+            state.rules = Some(rules);
+            kept(&data, &mut state, ("PIDGEY", FEMALE, 7), ("PIDGEY", MALE, 8));
+            for kept in state.day_care.mons.iter_mut().flatten() {
+                kept.mon.ivs = [31; 6];
+            }
+            let party = state.party.len();
+            // Walk until the roll makes an egg (a compatible pair of one kind: 50 in a hundred at every 256th step).
+            let mut steps = 0u32;
+            while state.day_care.offspring == 0 {
+                assert_eq!(walk_step(&data, &mut state), None);
+                steps += 1;
+                assert!(steps < 256 * 400, "no egg after {steps} steps");
+            }
+            assert!(state.events.flag_get(FLAG_PENDING_DAYCARE_EGG) && day_care_state(&state) == DAYCARE_EGG_WAITING);
+            // The man hands it over.
+            assert!(run_script(&data, &mut state, "FourIsland_EventScript_DaycareMan") > 0);
+            assert_eq!(state.party.len(), party + 1);
+            let egg = state.party.last().unwrap();
+            assert!(egg.is_egg && egg.hp == 0 && egg.level == 5 && egg.species == data.ids["SPECIES_PIDGEY"] && egg.friendship > 0);
+            assert_eq!((state.day_care.offspring, state.events.flag_get(FLAG_PENDING_DAYCARE_EGG)), (0, false));
+            // The player walks the egg's cycles (255 steps each); on the last the hatch script starts.
+            let slot = state.party.len() - 1;
+            let mut hatching = None;
+            for _ in 0..(255 * 260) {
+                if let Some(s) = walk_step(&data, &mut state) {
+                    hatching = Some(s);
+                    break;
+                }
+            }
+            assert_eq!(hatching, Some(slot), "the egg hatches");
+            state.events.var_set(0x8004, slot as u16).unwrap();
+            assert!(run_script(&data, &mut state, "EventScript_EggHatch") > 0);
+            let mon = &state.party[slot];
+            assert!(!mon.is_egg && mon.level == 5 && mon.friendship == 120 && mon.hp == mon.stats[0] && mon.hp > 0);
+            assert!(mon.ivs.iter().filter(|&&iv| iv == 31).count() >= 3, "three IVs come from the parents: {:?}", mon.ivs);
+            assert_eq!(state.hatched_eggs, 1);
+            assert!(state.pokedex.caught(data.ids["SPECIES_PIDGEY"]));
+        }
+    }
 }
