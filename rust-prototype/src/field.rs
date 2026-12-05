@@ -1011,6 +1011,13 @@ impl Vm {
                         })?;
                         return Ok(None);
                     }
+                    // Script_UpdateTrainerFanClubGameClear: the Hall of Fame's own script calls it as the game is cleared (hall_of_fame.inc
+                    // EventScript_SetDefeatedEliteFourFlagsVars). The Fan Club is not in the game; the two tickets of the event islands
+                    // come here (AL-4a, AL-4b).
+                    "Script_UpdateTrainerFanClubGameClear" => {
+                        state.give_event_tickets(core);
+                        return Ok(None);
+                    }
                     // PX-10: how many Johto starters OAK can give now (own_scenes::johto_starters_open).
                     "JohtoStarterOpen" => {
                         state.events.var_set(result, crate::own_scenes::johto_starters_open(state))?;
@@ -2464,6 +2471,25 @@ mod tests {
         state.enable_national_pokedex().unwrap();
         run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
         assert_eq!(state.events.var_get(scene_var).unwrap(), 0);
+    }
+
+    /// AL-4a, AL-4b through the Hall of Fame's own script (EventScript_SetDefeatedEliteFourFlagsVars): under FireRed original and under Modern
+    /// the MYSTICTICKET and the AURORATICKET are in the Bag afterwards, once (a second Hall of Fame gives no more), not before.
+    #[test]
+    fn the_two_tickets_come_into_the_bag_with_the_hall_of_fame() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let (mystic, aurora) = (core.ids["ITEM_MYSTIC_TICKET"], core.ids["ITEM_AURORA_TICKET"]);
+        for rules in [crate::core::Rules::firered(), crate::core::Rules::modern()] {
+            let mut state = State::new(&core, 5, 9);
+            state.rules = Some(rules);
+            assert!(!state.bag.has(&core, mystic, 1) && !state.bag.has(&core, aurora, 1), "not before");
+            run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
+            assert!(state.bag.has(&core, mystic, 1) && state.bag.has(&core, aurora, 1), "{rules:?}: both after");
+            run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
+            let count = |item| state.bag.pockets.iter().flatten().filter(|s| s.item == item).map(|s| s.quantity).sum::<u16>();
+            assert_eq!((count(mystic), count(aurora)), (1, 1), "{rules:?}: once");
+        }
     }
 
     /// The four specials of Oak's rating (the first part's script coverage): with only the starter caught he asks after the team

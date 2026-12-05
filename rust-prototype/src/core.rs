@@ -1913,6 +1913,19 @@ impl State {
     pub fn evolves_into(&self, data: &Data, mon: &Pokemon, pc: u32) -> Option<u16> {
         data.evolution_target_in(mon, self.evo_world(pc))
     }
+    /// AL-4a, AL-4b: the MYSTICTICKET and the AURORATICKET come into the Bag with the Hall of Fame, under both presets (FireRed gave them by
+    /// MYSTERY GIFT, which the game has not). Each only if the Bag has none; a full pocket gives nothing and it is tried again at the next
+    /// Hall of Fame. Returns how many were given.
+    pub fn give_event_tickets(&mut self, data: &Data) -> u16 {
+        let mut given = 0;
+        for name in ["ITEM_MYSTIC_TICKET", "ITEM_AURORA_TICKET"] {
+            let Some(item) = data.ids.get(name).copied() else { continue };
+            if !self.bag.has(data, item, 1) && self.bag.add(data, &mut self.events, item, 1) {
+                given += 1;
+            }
+        }
+        given
+    }
     pub fn national_pokedex_enabled(&self) -> bool {
         self.pokedex.national_enabled
             && self.events.var_get(0x404e) == Ok(0x6258)
