@@ -5,7 +5,7 @@
 //!
 //! The order each frame, chained: `gate` (may the clock run), `where_am_i` (a room or a cave ignores the hour, TD-10), `clock` (moves
 //! the game's time, works out the hour's `DayLook`), `shine` (sun and ambient), `haze` (the fog's colour).
-use super::{battle_director, battle_screen, boxes_screen, evolution_screen, field_screen, persistence, presentation, start_menu, team_screen, Preferences, Simulation};
+use super::{battle_director, battle_screen, evolution_screen, field_screen, persistence, presentation, screens_up, Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::daynight::{self, Look};
 
@@ -66,11 +66,8 @@ impl Default for LightDim {
 /// What holds the clock still (TD-2): a menu, a battle, a conversation, the start screen.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Hold {
-    pub settings: bool,
-    pub title: bool,
-    pub start_menu: bool,
-    pub team: bool,
-    pub boxes: bool,
+    /// A menu or screen is up (`screens_up`: the one answer).
+    pub screens: bool,
     pub battle: bool,
     pub returning: bool,
     pub evolving: bool,
@@ -81,29 +78,22 @@ pub(super) struct Hold {
 impl Hold {
     /// The clock runs when nothing holds it.
     pub(super) fn walking(self) -> bool {
-        !(self.settings || self.title || self.start_menu || self.team || self.boxes || self.battle || self.returning || self.evolving || self.field_taken)
+        !(self.screens || self.battle || self.returning || self.evolving || self.field_taken)
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn gate(
-    p: Res<Preferences>,
     s: Res<Simulation>,
     field: Res<field_screen::Field>,
     battle: Res<battle_screen::Screen>,
     director: Res<battle_director::Director>,
-    team: Res<team_screen::Team>,
-    boxes: Res<boxes_screen::BoxesScreen>,
-    menu: Res<start_menu::StartMenu>,
+    up: Res<screens_up::ScreensUp>,
     evolution: Res<evolution_screen::Evolution>,
     mut walking: ResMut<Walking>,
 ) {
     let hold = Hold {
-        settings: p.menu,
-        title: p.title,
-        start_menu: menu.holds_the_world(),
-        team: team.open,
-        boxes: boxes.open,
+        screens: up.0,
         battle: battle.active,
         returning: director.returning(),
         evolving: evolution.run.is_some(),
@@ -359,11 +349,7 @@ mod tests {
     fn only_a_free_field_lets_the_clock_run() {
         assert!(Hold::default().walking());
         for held in [
-            Hold { settings: true, ..default() },
-            Hold { title: true, ..default() },
-            Hold { start_menu: true, ..default() },
-            Hold { team: true, ..default() },
-            Hold { boxes: true, ..default() },
+            Hold { screens: true, ..default() },
             Hold { battle: true, ..default() },
             Hold { returning: true, ..default() },
             Hold { evolving: true, ..default() },

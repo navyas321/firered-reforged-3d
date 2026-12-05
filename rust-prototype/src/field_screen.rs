@@ -2829,7 +2829,7 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
-    scenery: Option<Res<super::models::Scenery>>,
+    (scenery, up): (Option<Res<super::models::Scenery>>, Res<super::screens_up::ScreensUp>),
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
@@ -3001,7 +3001,10 @@ pub(super) fn update(
     } else {
         time.delta_secs_f64().min(0.25) * f64::from(prefs.game_speed)
     };
-    field.actor_time += delta;
+    // C26: a menu or screen holds the people (no one walks under the BAG or the start menu); the script's own clocks go on.
+    if !up.0 {
+        field.actor_time += delta;
+    }
     // The frames that went by, for the music's fades and the screen's (a script waits for them as FireRed's does).
     let frames = (delta * firered_native_prototype::TICK_HZ) as f32;
     script_music.tick(frames, sound.sounds.fanfare_waiting());
