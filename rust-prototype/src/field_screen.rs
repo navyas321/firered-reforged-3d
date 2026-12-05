@@ -2568,7 +2568,7 @@ pub(super) fn update(
         simulation.game.player_name = session.state.player_name().into();
     }
     // The team screen as a chooser and a trade's scene hold the script (it waits as `waitstate` does); an evolution after a battle does not.
-    if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) {
+    if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
     // Who waves for a rematch is who the save has a mark for (the people's own movement reads it).
@@ -4100,6 +4100,12 @@ pub(super) fn update(
                                 trade: Some(super::evolution_screen::Trade { ot_name: row.ot_name.clone(), new_name: row.nickname.clone(), balls: [sent.poke_ball, ball_poke], into_form: mon.form }),
                             });
                             evolution.incoming = Some(mon);
+                            return Ok(());
+                        }
+                        // EggHatch (daycare.c): the egg in party slot VAR_0x8004 hatches (hatch_screen.rs); the script waits for the scene.
+                        "EggHatch" => {
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            super::hatch_screen::start(&mut evolution, &mut session, slot)?;
                             return Ok(());
                         }
                         // GetPartyMonSpecies (field_specials.c:524): the species of party slot 0x8004.

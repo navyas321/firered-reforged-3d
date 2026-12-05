@@ -565,6 +565,9 @@ pub struct Pokemon {
 fn is_kanto(form: &u8) -> bool {
     *form == 0
 }
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
+}
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -1501,6 +1504,9 @@ pub struct State {
     /// waiting (its personality, 0 for none) and the step counter of the egg cycles. Absent in a save made before it: empty.
     #[serde(default, skip_serializing_if = "DayCare::is_unused")]
     pub day_care: DayCare,
+    /// GAME_STAT_HATCHED_EGGS (daycare.c AddHatchedMonToParty's scene): the eggs hatched. Absent in a save made before it: none.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub hatched_eggs: u32,
 }
 /// struct DaycareMon (global.h) of the Route 5 Day Care, without the mail slot (no Pokemon holds mail in this game): the
 /// Pokemon as it went in (a box Pokemon: its level and stats are worked out when it comes out) and `steps`, one for every
@@ -2181,6 +2187,7 @@ impl State {
             vs_seeker: Default::default(),
             route5_day_care: None,
             day_care: DayCare::default(),
+            hatched_eggs: 0,
             // NewGameInitData: ResetFameChecker.
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
             pc_box_to_send_mon: 0,
