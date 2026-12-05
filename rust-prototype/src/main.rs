@@ -121,6 +121,7 @@ mod pokemon_screen;
 mod team_screen;
 mod level_up_panel;
 mod hall_of_fame_screen;
+mod league_light;
 mod town_map_screen;
 mod trainer_card;
 mod fame_screen;
@@ -1308,6 +1309,7 @@ fn main() {
         .init_resource::<town_map_screen::TownMapScreen>()
         .init_resource::<hall_of_fame_screen::HallOfFameScreen>()
         .add_systems(Update, hall_of_fame_screen::draw)
+        .add_systems(Update, league_light::apply)
         .init_resource::<pokedex_screen::PokedexScreen>()
         .init_resource::<option_screen::OptionScreen>()
         .init_resource::<field_hud::FieldHud>()

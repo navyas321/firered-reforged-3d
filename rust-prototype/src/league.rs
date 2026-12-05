@@ -8,6 +8,17 @@
 //! room's battle is being fought) the effect is not made at all, and with FLAG_TEMP_4 set (the door is open) it ends on the last palette.
 use crate::starter;
 
+/// The room's light the scene is given (`Lighting::light`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightTint {
+    /// The share of the room's light that is left, `DIM_LOW` to 1.
+    pub dim: f32,
+    /// The colour the ambient light takes (white is untinted).
+    pub rgb: [f32; 3],
+}
+/// The least light the swell leaves: a room dips to this share of its light and no further.
+pub const DIM_LOW: f32 = 0.72;
+
 /// How many palettes the Elite Four's rooms cycle through (sEliteFourLightingPalettes) and how long each is held (sEliteFourLightingTimers).
 pub const ELITE_FOUR_FRAMES: [u8; 11] = [40, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12];
 /// The Champion's room (sChampionRoomLightingPalettes, sChampionRoomLightingTimers).
@@ -39,6 +50,17 @@ impl Lighting {
     /// DoPokemonLeagueLightingEffect with FLAG_TEMP_3 set: the effect that only waits for the open door.
     pub fn cancel_task(champion: bool) -> Self {
         Lighting { cancel_only: true, ..Self::new(champion) }
+    }
+    /// The room's light now (the game has no palette to load, so the ring's palettes are one swell of the room's light and colour): how far
+    /// the scene's lights are dimmed (1 is the room as built) and the colour the ambient light is drawn toward. The swell is brightest on the
+    /// first palette (the long one) and dimmest half a ring on; the Elite Four's rooms lean to violet and the Champion's to gold, the colour
+    /// coming in as the light goes down.
+    pub fn light(&self) -> LightTint {
+        let phase = self.step as f32 / self.holds.len() as f32;
+        let swell = 0.5 + 0.5 * (std::f32::consts::TAU * phase).cos();
+        let towards: [f32; 3] = if self.champion { [1.0, 0.82, 0.45] } else { [0.62, 0.52, 1.0] };
+        let mix = 0.45 * (1. - swell);
+        LightTint { dim: DIM_LOW + (1. - DIM_LOW) * swell, rgb: towards.map(|c| 1. + (c - 1.) * mix) }
     }
     /// The number of palettes in the ring.
     pub fn palettes(&self) -> usize {
@@ -137,6 +159,24 @@ mod tests {
         assert_eq!(room.step, 0, "it does not cycle");
         room.end();
         assert_eq!(room.step, 10);
+    }
+
+    #[test]
+    fn the_rooms_light_swells_from_its_first_palette_and_never_goes_dark() {
+        for champion in [false, true] {
+            let mut room = Lighting::new(champion);
+            let first = room.light();
+            assert!((first.dim - 1.).abs() < 1e-5 && first.rgb == [1., 1., 1.], "the first palette is the room as built");
+            let mut dimmest = 1f32;
+            for _ in 0..1000 {
+                room.tick(true, false);
+                let l = room.light();
+                assert!(l.dim >= DIM_LOW - 1e-4 && l.dim <= 1. + 1e-4, "{}", l.dim);
+                assert!(l.rgb.iter().all(|c| (0.3..=1.0001).contains(c)), "{:?}", l.rgb);
+                dimmest = dimmest.min(l.dim);
+            }
+            assert!(dimmest < 0.8, "it does dim: {dimmest}");
+        }
     }
 
     #[test]
