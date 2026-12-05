@@ -50,7 +50,7 @@ mod tests {
         // Nothing added at all: no line.
         assert_eq!(still_missing(&dir), None);
         // Current imports: no line.
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":10}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":11}]"#).unwrap();
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":11}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         // People from recipe 7: recipe 8 gains RED riding Let's Go's own bicycle (0.13.0 R7).
@@ -114,23 +114,23 @@ mod tests {
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":3}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add music that repeats without a gap, FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding and the music of Silph Co. and Cinnabar Island from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add music that repeats without a gap, FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co. and Cinnabar Island and the music of the Sevii Islands from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding and the music of Silph Co. and Cinnabar Island from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co. and Cinnabar Island and the music of the Sevii Islands from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":4}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding and the music of Silph Co. and Cinnabar Island from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co. and Cinnabar Island and the music of the Sevii Islands from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Recipe 7 (BL-3250): the music of NEW GAME's opening.
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding and the music of Silph Co. and Cinnabar Island from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co. and Cinnabar Island and the music of the Sevii Islands from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Older Pokemon too: joined with "and".
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":1}]"#).unwrap();
@@ -140,7 +140,7 @@ mod tests {
         let line = still_missing(&dir).unwrap();
         assert!(line.contains("GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon") && !line.contains("Bulbasaur"), "{line}");
         // Pokemon from recipe 5 (0.7.6): its Setup left the fine-tune table out (BL-3135), so recipe 6 gains MEOWTH's eyes.
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":10}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":11}]"#).unwrap();
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
@@ -149,7 +149,7 @@ mod tests {
         // Let's Go scenery from recipe 2 (0.7.3): recipe 3 stands Pallet Town's buildings on their doors and joins it to
         // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Route 22 and Route 4, recipe 5 Viridian Forest and Route 3, recipe 6 Viridian City, recipe 7 Pewter City, recipe 8 Route 2, recipe 9 Route 2's gates and the Museum, recipe 10 Viridian City's lamp posts and level ground, recipe 11 signs standing on the ground, recipe 12 the ground's flowers in their own shapes, recipe 13 Mt. Moon's first two floors, recipe 14 Cerulean City, recipe 16 Route 24 and Route 25 (15 is Mt. Moon's B2F, in 0.13.0), recipe 17 Diglett's Cave, recipe 19 Mt. Moon's deepest floor (B2F), recipe 20 Vermilion City with Routes 5, 6 and 11, recipe 21 Diglett's Cave's south entrance, recipe 22 no invisible walls; from recipe 22, nothing.
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":11}]"#).unwrap();
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":10}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":11}]"#).unwrap();
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
@@ -249,7 +249,7 @@ mod tests {
         assert_eq!(still_missing(&dir), None);
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         // A newer version's import: no line for it.
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":10}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":11}]"#).unwrap();
         assert!(!still_missing(&dir).unwrap().contains("music"));
         let _ = std::fs::remove_dir_all(&dir);
     }
