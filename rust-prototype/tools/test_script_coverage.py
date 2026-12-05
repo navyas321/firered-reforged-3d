@@ -84,19 +84,6 @@ NOT_YET_GROUPS = {
     },
     'the S.S. ANNE (0.13.0 R3)': {
     },
-    'the Day Care (0.13.0)': {
-        'GetNumLevelsGainedForRoute5DaycareMon': 'Route5_PokemonDayCare_EventScript_CheckOnMon (data/scripts/day_care.inc)',
-        'GetCostToWithdrawRoute5DaycareMon': 'Route5_PokemonDayCare_EventScript_CheckOnMon',
-        'IsEnoughForCostInVar0x8005': 'Route5_PokemonDayCare_EventScript_CheckOnMon (RetrieveMon)',
-        'SubtractMoneyFromVar0x8005': 'Route5_PokemonDayCare_EventScript_RetrieveMon',
-        'TakePokemonFromRoute5Daycare': 'Route5_PokemonDayCare_EventScript_RetrieveMon',
-        'IsThereMonInRoute5Daycare': 'Route5_PokemonDayCare_EventScript_DaycareMan',
-        'CountPartyNonEggMons': "Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon); also Common_EventScript_UnionRoomAttendant of the Centers' 2F (so it also waits on the Cable Club)",
-        'ChooseSendDaycareMon': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon): the party chooser',
-        'CountPartyAliveNonEggMons_IgnoreVar0x8004Slot': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
-        'GetSelectedMonNicknameAndSpecies': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
-        'PutMonInRoute5Daycare': 'Route5_PokemonDayCare_EventScript_DaycareMan (TryGiveMon)',
-    },
     'ROCK SMASH (field moves)': {
         'RockSmashWildEncounter': 'EventScript_FldEffRockSmash (data/scripts/field_moves.inc), started by the engine for a smashed rock: the wild encounter roll',
         'movement:rock_smash_break': 'EventScript_FldEffRockSmash / EventScript_RockSmash: the rock breaking (MOVEMENT_ACTION_ROCK_SMASH_BREAK)',

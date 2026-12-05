@@ -149,6 +149,11 @@ pub(super) struct Team {
     pub give: bool,
     /// The GIVE began on this screen's ITEM menu (the item came from the BAG's pick): when it is done the party list is back, not the BAG.
     pub from_party: bool,
+    /// A script's `special SelectMoveDeleterMove` opened the screen on one Pokemon's moves (PSS_MODE_FORGET_MOVE): A on a move
+    /// answers with its slot and closes the screen, B closes it with "none". The Move Deleter's script asks the rest.
+    pub deleter: bool,
+    /// The slot the Move Deleter's chooser has answered this press (MAX_MON_MOVES for none), for `controls` to put in VAR_0x8005.
+    pub deleter_answer: Option<u16>,
 }
 
 /// One press on the open screen.
@@ -257,6 +262,14 @@ pub(super) fn answer_choice(state: &mut firered_native_prototype::core::State, e
     let _ = state.events.var_set(0x8004, slot);
 }
 
+/// The Move Deleter's chooser has answered (`special SelectMoveDeleterMove`): the slot chosen, or MAX_MON_MOVES for none, in
+/// VAR_0x8005 for the script that waits (party_menu_specials.c 44: the summary screen leaves it there).
+pub(super) fn answer_deleter(state: &mut firered_native_prototype::core::State, team: &mut Team) {
+    if let Some(slot) = team.deleter_answer.take() {
+        let _ = state.events.var_set(0x8005, slot);
+    }
+}
+
 impl Team {
     /// Opens on slot 1: from the start menu with the actions (`order` false), or into party order.
     pub fn open_at(&mut self, order: bool) {
@@ -268,6 +281,17 @@ impl Team {
         self.note = None;
         self.give = false;
         self.from_party = false;
+        self.deleter = false;
+        self.deleter_answer = None;
+    }
+    /// A script's Move Deleter (`special SelectMoveDeleterMove`, party_menu_specials.c 44): the moves of the Pokemon in `slot`, "Which
+    /// move should be forgotten?", the cursor on the first.
+    pub fn open_for_deleter(&mut self, slot: usize) {
+        self.open_at(false);
+        self.cursor = slot;
+        self.move_cursor = 0;
+        self.mode = Mode::Forget(0);
+        self.deleter = true;
     }
     /// A script's naming screen for the team's Pokemon in `slot` (field_specials.c ChangePokemonNickname: the naming
     /// screen opens empty, with the Pokemon's picture; naming_screen.h NAMING_SCREEN_NICKNAME, ten letters).
@@ -307,6 +331,7 @@ impl Team {
         self.open = false;
         self.picked = None;
         self.mode = Mode::List;
+        self.deleter = false;
     }
     /// Applies a press on a team of `len`; `name` is the highlighted Pokemon's shown name (for NICKNAME).
     pub fn press(&mut self, press: Press, len: usize, name: &str) -> Effect {
@@ -664,6 +689,7 @@ pub(super) fn controls(
                 let name = m.nickname.clone().unwrap_or_else(|| species_name(data, m.species));
                 menu_press(&mut team, press, m, &name, data);
             }
+            answer_deleter(&mut session.state, &mut team);
             break;
         }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
@@ -892,6 +918,15 @@ pub(super) fn menu_press(team: &mut Team, press: Press, m: &mut Pokemon, name: &
         }
         (Mode::Forget(c), Press::Up) => team.mode = Mode::Forget(step(c, slots.len(), true)),
         (Mode::Forget(c), Press::Down) => team.mode = Mode::Forget(step(c, slots.len(), false)),
+        // The Move Deleter's chooser answers at once (its script asks "…should be forgotten?" itself, FireRed's own question).
+        (Mode::Forget(c), Press::Confirm) if team.deleter && c < slots.len() => {
+            team.deleter_answer = Some(slots[c] as u16);
+            team.close();
+        }
+        (Mode::Forget(_), Press::Back) if team.deleter => {
+            team.deleter_answer = Some(firered_native_prototype::day_care::MAX_MON_MOVES);
+            team.close();
+        }
         (Mode::Forget(c), Press::Confirm) if c < slots.len() => team.mode = Mode::ForgetAsk(c, true),
         (Mode::Forget(_), Press::Back) => team.mode = Mode::MovesMenu(1),
         (Mode::ForgetAsk(c, yes), Press::Up | Press::Down | Press::Left | Press::Right) => team.mode = Mode::ForgetAsk(c, press.dir().map_or(yes, |d| answer(yes, d))),
