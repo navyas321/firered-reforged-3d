@@ -38,7 +38,13 @@
     {"name": "VAR_0x8007", "number": "0x8007", "access": "scratch"},
     {"name": "VAR_0x8008", "number": "0x8008", "access": "scratch"},
     {"name": "VAR_0x8009", "number": "0x8009", "access": "scratch"},
-    {"name": "PARTY_SIZE", "number": "6", "access": "constant"}
+    {"name": "PARTY_SIZE", "number": "6", "access": "constant"},
+    {"name": "FLAG_SYS_GAME_CLEAR", "number": "0x82C", "access": "read"},
+    {"name": "FLAG_GOT_DOME_FOSSIL", "number": "0x272", "access": "read"},
+    {"name": "FLAG_GOT_HELIX_FOSSIL", "number": "0x273", "access": "read"},
+    {"name": "ITEM_HELIX_FOSSIL", "number": "357", "access": "constant"},
+    {"name": "ITEM_DOME_FOSSIL", "number": "358", "access": "constant"},
+    {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE", "number": "0x406A", "access": "read"}
   ],
   "people": [
     {
@@ -780,7 +786,16 @@
     {"label": "OwnScene_MegaStone_Pinsir_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
     {"label": "OwnScene_MegaStone_Kangaskhan", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEGA_STONE_KANGASKHAN, OwnScene_MegaStone_Kangaskhan_Given", "checkitemspace ITEM_KANGASKHANITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MegaStoneKangaskhan", "giveitem_msg OwnScene_Text_MegaStoneReceivedKangaskhan, ITEM_KANGASKHANITE, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEGA_STONE_KANGASKHAN", "release", "end"]},
     {"label": "OwnScene_MegaStone_Kangaskhan_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
-    {"label": "OwnScene_MegaStone_NoRoom", "commands": ["msgbox OwnScene_Text_MegaStoneNoRoom", "release", "end"]}
+    {"label": "OwnScene_MegaStone_NoRoom", "commands": ["msgbox OwnScene_Text_MegaStoneNoRoom", "release", "end"]},
+    {"label": "OwnScene_MtMoon_Miguel_AfterFossil", "commands": ["goto_if_unset FLAG_SYS_GAME_CLEAR, OwnScene_MtMoon_Miguel_Regenerates", "goto_if_set FLAG_GAME_MIGUEL_SECOND_FOSSIL, OwnScene_MtMoon_Miguel_Regenerates", "goto_if_set FLAG_GOT_HELIX_FOSSIL, OwnScene_MtMoon_Miguel_GiveDome", "goto OwnScene_MtMoon_Miguel_GiveHelix"]},
+    {"label": "OwnScene_MtMoon_Miguel_Regenerates", "commands": ["msgbox MtMoon_B2F_Text_LabOnCinnabarRegeneratesFossils", "release", "end"]},
+    {"label": "OwnScene_MtMoon_Miguel_GiveDome", "commands": ["checkitemspace ITEM_DOME_FOSSIL, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MtMoon_Miguel_NoRoom", "msgbox OwnScene_Text_MiguelSecondFossil", "setflag FLAG_GAME_MIGUEL_SECOND_FOSSIL", "giveitem_msg OwnScene_Text_ObtainedDomeFossil, ITEM_DOME_FOSSIL, 1, MUS_OBTAIN_KEY_ITEM", "release", "end"]},
+    {"label": "OwnScene_MtMoon_Miguel_GiveHelix", "commands": ["checkitemspace ITEM_HELIX_FOSSIL, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MtMoon_Miguel_NoRoom", "msgbox OwnScene_Text_MiguelSecondFossil", "setflag FLAG_GAME_MIGUEL_SECOND_FOSSIL", "giveitem_msg OwnScene_Text_ObtainedHelixFossil, ITEM_HELIX_FOSSIL, 1, MUS_OBTAIN_KEY_ITEM", "release", "end"]},
+    {"label": "OwnScene_MtMoon_Miguel_NoRoom", "commands": ["msgbox OwnScene_Text_MegaStoneNoRoom", "release", "end"]},
+    {"label": "OwnScene_Lab_AllRevived", "commands": ["goto_if_eq VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE, 2, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_GiveRevivedMon", "goto_if_eq VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE, 1, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilStillReviving", "checkitem ITEM_HELIX_FOSSIL, 1", "goto_if_eq VAR_RESULT, TRUE, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_ShowHelixFossil", "checkitem ITEM_DOME_FOSSIL, 1", "goto_if_eq VAR_RESULT, TRUE, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_ShowDomeFossil", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_YouComeAgain", "release", "end"]},
+    {"label": "OwnScene_Lab_SecondFossil", "commands": ["checkitem ITEM_HELIX_FOSSIL, 1", "goto_if_eq VAR_RESULT, TRUE, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_ShowHelixFossil", "checkitem ITEM_DOME_FOSSIL, 1", "goto_if_eq VAR_RESULT, TRUE, CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_ShowDomeFossil", "msgbox CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "goto OwnScene_Lab_SecondFossil_Resume"]},
+    {"label": "OwnScene_Cinnabar_Bill_NoFerry", "commands": ["msgbox OwnScene_Text_BillNoFerry", "goto CinnabarIsland_EventScript_DeclineSailToOneIsland"]},
+    {"label": "OwnScene_Cinnabar_BillCenter_NoFerry", "commands": ["msgbox OwnScene_Text_BillCenterNoFerry", "release", "end"]}
   ],
   "texts": [
     {"label": "OwnScene_Text_CeruleanGirlOffer", "line": "You beat MISTY? Wow!\\pI have a BULBASAUR I can't keep.\\nWill you take it?"},
@@ -822,11 +837,21 @@
     {"label": "OwnScene_Text_MegaStoneKangaskhan", "line": "A KANGASKHAN carries its baby\\nthrough the whole SAFARI ZONE.\\pTake this KANGASKHANITE. A\\nKANGASKHAN that holds it can\\nMEGA EVOLVE."},
     {"label": "OwnScene_Text_MegaStoneReceivedKangaskhan", "line": "{PLAYER} received KANGASKHANITE."},
     {"label": "OwnScene_Text_MegaStoneGiven", "line": "Keep it with its holder.\\nMEGA EVOLUTION needs the\\nKEY STONE, too."},
-    {"label": "OwnScene_Text_MegaStoneNoRoom", "line": "Your BAG is full.\\nCome back when you have room."}
+    {"label": "OwnScene_Text_MegaStoneNoRoom", "line": "Your BAG is full.\\nCome back when you have room."},
+    {"label": "OwnScene_Text_MiguelSecondFossil", "line": "You are the CHAMPION now!\\pI have felt bad about the\\nfossil I took at MT. MOON.\\pYou keep the other one. The\\nlab in CINNABAR can revive it."},
+    {"label": "OwnScene_Text_ObtainedDomeFossil", "line": "{PLAYER} obtained the\\nDOME FOSSIL!"},
+    {"label": "OwnScene_Text_ObtainedHelixFossil", "line": "{PLAYER} obtained the\\nHELIX FOSSIL!"},
+    {"label": "OwnScene_Text_BillNoFerry", "line": "Hmm? The SEAGALLOP is not\\nin sight.\\pIt is not sailing to the\\nSEVII ISLANDS yet."},
+    {"label": "OwnScene_Text_BillCenterNoFerry", "line": "BILL: The SEAGALLOP is not\\nsailing to the SEVII ISLANDS\\nyet.\\pI will tell you when it is."}
   ],
   "hooks": [
     {"label": "Route25_SeaCottage_EventScript_BillGoToSSAnne", "to": "OwnScene_Route25_Bill_AfterTicket"},
     {"label": "Route25_SeaCottage_EventScript_BillGoLookAtPC", "to": "OwnScene_Route25_Bill_AtPC"},
-    {"label": "RocketHideout_B4F_EventScript_Giovanni", "to": "OwnScene_Hideout_Giovanni_AfterBattle", "at_text": "RocketHideout_B4F_Text_GiovanniPostBattle", "resume": "OwnScene_Hideout_Giovanni_Resume"}
+    {"label": "RocketHideout_B4F_EventScript_Giovanni", "to": "OwnScene_Hideout_Giovanni_AfterBattle", "at_text": "RocketHideout_B4F_Text_GiovanniPostBattle", "resume": "OwnScene_Hideout_Giovanni_Resume"},
+    {"label": "MtMoon_B2F_EventScript_MiguelFossilPicked", "to": "OwnScene_MtMoon_Miguel_AfterFossil"},
+    {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_RevivedAllFossils", "to": "OwnScene_Lab_AllRevived"},
+    {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist", "to": "OwnScene_Lab_SecondFossil", "at_text": "CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "resume": "OwnScene_Lab_SecondFossil_Resume"},
+    {"label": "CinnabarIsland_EventScript_AgreeSailToOneIsland", "to": "OwnScene_Cinnabar_Bill_NoFerry"},
+    {"label": "CinnabarIsland_PokemonCenter_1F_EventScript_Bill", "to": "OwnScene_Cinnabar_BillCenter_NoFerry", "at_text": "CinnabarIsland_PokemonCenter_1F_Text_ReadyToSailToOneIsland", "resume": "OwnScene_Cinnabar_BillCenter_Resume"}
   ]
 }

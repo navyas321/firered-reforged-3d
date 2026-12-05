@@ -47,7 +47,8 @@ pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// BILL); every flag of this list is added here with its row in game-flags.json.
 /// Taken since: 0x0B0 to 0x0B5 and 0x0B7 to 0x0BA (the ten Alolan traders; 0x0B6 is skipped, the scan finds a false hit on it).
 /// 0.17.0: 0x0BB to 0x0BE, 0x0C0 and 0x0C1 (0x0BF is a number FireRed's scripts happen to hold; the six Mega Stones given by people of the Fuchsia stretch, mega_stones in own-scenes.json).
-pub const EXTRA_FLAGS: [u16; 17] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1];
+/// 0.19.0: 0x0C4 (the second fossil, given by the man in Mt. Moon after the League; the scan finds nothing on it).
+pub const EXTRA_FLAGS: [u16; 18] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C4];
 /// Whether a number is one of the game's own flags' places (the range or the list beside it).
 pub fn is_reserved_flag(n: u16) -> bool {
     FLAGS.contains(&n) || EXTRA_FLAGS.contains(&n)
@@ -373,8 +374,8 @@ impl Asm<'_> {
                 let a = self.label(args[0])?;
                 self.word(a);
             }
-            // asm/macros/event.inc checkitemspace: itemId (a halfword), quantity (a halfword); the answer is VAR_RESULT.
-            "checkitemspace" => {
+            // asm/macros/event.inc checkitemspace and checkitem: itemId (a halfword), quantity (a halfword); the answer is VAR_RESULT.
+            "checkitemspace" | "checkitem" => {
                 want(2)?;
                 self.op(cmd)?;
                 let (item, amount) = (term16(args[0], &[Constant], "an item")?, term16(args[1], &[Constant], "a count")?);
@@ -1079,7 +1080,7 @@ mod tests {
             assert_eq!(u32::from(core.ids[&n.name]), term(&n.name).unwrap().0, "{}", n.name);
             seen += 1;
         }
-        assert_eq!(seen, 11, "the KEY STONE and ten stones");
+        assert_eq!(seen, 13, "the KEY STONE, ten stones and the two fossils");
     }
 
     fn has(core: &CoreData, state: &State, item: &str) -> bool {
