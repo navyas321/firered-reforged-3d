@@ -64,17 +64,25 @@ pub(super) fn drive(
             s.game.pushing = 0;
         }
     }
-    // A at the waterfall (GetInteractedWaterScript): the badge and the HM (FH-15) and a surfer moving north start the climb with FH-17's
-    // Pokemon, one press, no question (FH-5); anything else is FireRed's own wall of water (EventScript_CantUseWaterfall).
+    // A at the waterfall (GetInteractedWaterScript): Modern: the badge and the HM (FH-15) and a surfer moving north start the climb with
+    // FH-17's Pokemon, one press, no question (FH-5); anything else is FireRed's own wall of water (EventScript_CantUseWaterfall).
+    // FireRed original: FireRed's own scripts as GetInteractedWaterScript picks them: with FLAG_BADGE07_GET and a surfer moving north,
+    // EventScript_Waterfall (the party's own WATERFALL, the question, the effect), else the wall of water.
     if ask_waterfall(&s.game).is_some() {
         let ask = s.game.pending_surf.take();
-        if !battle.active && s.game.pending_script.is_none() && field.fx.is_none() && !field.active() && session.state.rules().no_hms() {
-            if ask == Some(surf::Ask::Waterfall) && field_move::is_on(&session.data, &session.state, WATERFALL) {
-                if let Some(who) = field_move::pick(&session.data, &session.state, WATERFALL, None, &|_| true) {
-                    begin_waterfall(&mut field, s, &session.data, &session.state.party, who);
+        if !battle.active && s.game.pending_script.is_none() && field.fx.is_none() && !field.active() {
+            if session.state.rules().no_hms() {
+                if ask == Some(surf::Ask::Waterfall) && field_move::is_on(&session.data, &session.state, WATERFALL) {
+                    if let Some(who) = field_move::pick(&session.data, &session.state, WATERFALL, None, &|_| true) {
+                        begin_waterfall(&mut field, s, &session.data, &session.state.party, who);
+                    }
+                } else {
+                    s.game.pending_script = Some((surf::CANT_USE_WATERFALL.into(), String::new()));
+                    s.game.script_locked = true;
                 }
             } else {
-                s.game.pending_script = Some((surf::CANT_USE_WATERFALL.into(), String::new()));
+                let script = if ask == Some(surf::Ask::Waterfall) && !field_move::badge_missing(&session.state, WATERFALL) { surf::WATERFALL_SCRIPT } else { surf::CANT_USE_WATERFALL };
+                s.game.pending_script = Some((script.into(), String::new()));
                 s.game.script_locked = true;
             }
         }
@@ -113,6 +121,9 @@ pub(super) fn drive(
             if s.game.start_waterfall(&s.world) && s.free_active {
                 s.free.begin_motion();
             }
+        } else {
+            // FireRed's script has ended with the effect begun (Task_UseWaterfall): he is held until the Pokemon has done its move.
+            s.game.script_locked = true;
         }
     }
     // The scene is released: the jump onto the water.

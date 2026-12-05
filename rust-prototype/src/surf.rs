@@ -48,6 +48,8 @@ pub const CURRENT_TICKS: u8 = 4;
 pub const LAND: u8 = 3;
 /// FireRed's own script for a waterfall that cannot be used (data/scripts/field_moves.inc).
 pub const CANT_USE_WATERFALL: &str = "EventScript_CantUseWaterfall";
+/// GetInteractedWaterScript's script for a waterfall, FLAG_BADGE07_GET held and the player surfing north (FireRed original).
+pub const WATERFALL_SCRIPT: &str = "EventScript_Waterfall";
 /// FireRed's own script for fast water (data/scripts/surf.inc).
 pub const CURRENT_TOO_FAST: &str = "EventScript_CurrentTooFast";
 

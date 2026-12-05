@@ -842,9 +842,10 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
             (Err(why), _) => line(why),
             _ => line(fm::CANT_USE_HERE),
         }
-    } else if k == fm::WATERFALL && fm::is_on(&session.data, &session.state, k) {
+    } else if k == fm::WATERFALL && (fm::is_on(&session.data, &session.state, k) || !session.state.rules().no_hms()) {
         // SetUpFieldMove_Waterfall (party_menu.c 4118): a waterfall ahead and he surfs north: the card closes and the Pokemon's scene plays;
-        // its release is the climb (surf_field.rs). Else FireRed's "Can't use that here."
+        // its release is the climb (surf_field.rs). Else FireRed's "Can't use that here." FireRed original: the card's own Pokemon does it.
+        let who = if session.state.rules().no_hms() { who } else { Some(fm::Doer::Team(team.cursor)) };
         match who {
             Some(who) if firered_native_prototype::waterfall::card(&s.world, &s.game) && super::surf_field::begin_waterfall(field, s, &session.data, &session.state.party, who) => {
                 team.close();

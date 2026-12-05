@@ -121,4 +121,43 @@ mod tests {
         assert_eq!(g.motion.as_ref().map(|m| (m.to, m.duration)), Some((Cell(12, 26), crate::surf::CURRENT_TICKS)));
         assert_eq!(g.facing, SOUTH);
     }
+    /// FireRed original: A at a waterfall runs FireRed's own script (EventScript_Waterfall) with the player's party: the Pokemon that knows
+    /// WATERFALL is asked about (its slot is the effect's argument, its nickname is in the question's line), and a yes starts
+    /// FLDEFF_USE_WATERFALL (43), the effect the climb follows; a party where nobody knows it gets the wall of water and no effect.
+    #[test]
+    fn firered_s_own_script_asks_the_party_s_waterfall_pokemon_and_starts_the_effect() {
+        use crate::field::{Data as Scripts, Host, Step, Vm};
+        let (scripts, core) = (Scripts::source(), crate::core::Data::source());
+        let run = |knows: bool| {
+            let mut state = crate::core::State::new(&core, 1, 2);
+            state.rules = Some(crate::core::Rules::firered());
+            let mut mon = crate::core::Pokemon::create(&core, &mut state.rng, core.ids["SPECIES_GYARADOS"], 30, 31, Some(0), crate::core::OtId::Player, state.trainer_id).unwrap();
+            mon.nickname = Some("SKY".into());
+            if knows {
+                mon.moves[0] = core.ids["MOVE_WATERFALL"];
+            }
+            state.party = vec![mon];
+            let mut vm = Vm::start(&scripts, crate::surf::WATERFALL_SCRIPT).unwrap();
+            let (mut asked, mut effect, mut lines) = (false, None, vec![]);
+            for _ in 0..50 {
+                match vm.run(&scripts, &core, &mut state, 10_000).unwrap() {
+                    Step::End => break,
+                    Step::Budget => panic!("the script never ended"),
+                    Step::Host(Host::Message(address)) => lines.push(scripts.text(address).unwrap().to_string()),
+                    Step::Host(Host::Choice(_)) => {
+                        asked = true;
+                        state.events.var_set(0x800d, 1).unwrap();
+                    }
+                    Step::Host(Host::DoFieldEffect(n)) => effect = Some((n, vm.field_effect_arguments[0])),
+                    Step::Host(_) => {}
+                }
+            }
+            (asked, effect, lines, vm.strings[0].clone())
+        };
+        let (asked, effect, lines, nickname) = run(true);
+        assert!(asked && effect == Some((43, 0)) && nickname == "SKY", "{asked} {effect:?} {nickname}");
+        assert!(lines.iter().any(|l| l.contains("Would you like to use WATERFALL?")), "{lines:?}");
+        let (asked, effect, lines, _) = run(false);
+        assert!(!asked && effect.is_none() && lines.iter().any(|l| l.contains("wall of water")), "{lines:?}");
+    }
 }

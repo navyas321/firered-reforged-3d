@@ -2438,10 +2438,12 @@ fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
 const FLDEFF_USE_CUT_ON_TREE: u16 = 2;
 /// FLDEFF_USE_ROCK_SMASH: the same scene, the rock's (fldeff_rocksmash.c).
 const FLDEFF_USE_ROCK_SMASH: u16 = 37;
+/// FLDEFF_USE_WATERFALL: FireRed's own script for the HM starts the climb with it (field_effect.c Task_UseWaterfall).
+const FLDEFF_USE_WATERFALL: u16 = 43;
 
 /// The field move's scene for the effect a script started (`dofieldeffect`): the Pokemon of the party slot `setfieldeffectargument`
 /// stored (or the technique's lent default, field_move.rs FH-18, for LENT_SLOT) comes out beside RED; the script's `waitstate` waits
-/// for its release.
+/// for its release. WATERFALL's script ends with it started (Task_UseWaterfall), so the player is held until the climb (surf_field.rs).
 fn begin_field_move_scene(effect: u16, field: &mut Field, simulation: &mut Simulation, session: &Session) {
     use firered_native_prototype::field_move as fm;
     let slot = field.vm.as_ref().map_or(0, |v| usize::try_from(v.field_effect_arguments[0]).unwrap_or(0));
@@ -2449,6 +2451,7 @@ fn begin_field_move_scene(effect: u16, field: &mut Field, simulation: &mut Simul
     let Some(species) = species else { return };
     let technique = match effect {
         FLDEFF_USE_ROCK_SMASH => fm::ROCK_SMASH,
+        FLDEFF_USE_WATERFALL => fm::WATERFALL,
         _ => fm::CUT,
     };
     field.fx = Some(FieldMoveFx {
@@ -2461,6 +2464,10 @@ fn begin_field_move_scene(effect: u16, field: &mut Field, simulation: &mut Simul
         flying: false,
         bird: None,
     });
+    if effect == FLDEFF_USE_WATERFALL {
+        field.waterfall_use = true;
+        simulation.game.script_locked = true;
+    }
 }
 
 /// A field move's scene under way (0.12.0 T-3): the party slot and kind of the Pokemon that came out, the move, the cell it
@@ -3635,6 +3642,7 @@ pub(super) fn update(
                     // RED; the script's `waitstate` waits for its release.
                     Host::DoFieldEffect(FLDEFF_USE_CUT_ON_TREE) => begin_field_move_scene(FLDEFF_USE_CUT_ON_TREE, &mut field, &mut simulation, &session),
                     Host::DoFieldEffect(FLDEFF_USE_ROCK_SMASH) => begin_field_move_scene(FLDEFF_USE_ROCK_SMASH, &mut field, &mut simulation, &session),
+                    Host::DoFieldEffect(FLDEFF_USE_WATERFALL) => begin_field_move_scene(FLDEFF_USE_WATERFALL, &mut field, &mut simulation, &session),
                     Host::WaitFieldEffect(effect @ (FLDEFF_USE_CUT_ON_TREE | FLDEFF_USE_ROCK_SMASH)) => {
                         if field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                             field.waiting = Some(Host::WaitFieldEffect(effect));

@@ -114,7 +114,6 @@ STUB_GROUPS = {
     'SURF, STRENGTH, DIVE (the field moves)': {
         'dofieldeffect FLDEFF_USE_SURF': 'no surf scene (EventScript_UseSurf)',
         'dofieldeffect FLDEFF_USE_STRENGTH': 'no strength scene (EventScript_FldEffStrength)',
-        'dofieldeffect FLDEFF_USE_WATERFALL': 'no waterfall scene (EventScript_Waterfall)',
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
     },
     'the PCs in the field': {
