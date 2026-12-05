@@ -2,15 +2,12 @@
 
 **Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
 
+It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story runs from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; past the SOULBADGE it has not been played through yet, so expect faults there. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
+
 <img src="docs/screenshots/reforged-hero.jpg" width="100%" alt="Wild Pidgey fly over the tall grass of Route 1 in front of the player">
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
-
-> [!IMPORTANT]
-> **This is a work in progress.** The game is built from Pallet Town to Vermilion City as the table below shows it, and the story is in the game from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; past the SOULBADGE it has not been played through yet: expect faults there, fixed in 0.17.x. Let's Go's scenery and rooms are being fitted area by area. See [how far you can go today](#how-far-you-can-go-today).
->
-> **No game files are included.** To get the battle sprites, the music, the sound effects and cries and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
 
 ## What makes it special
 
@@ -108,7 +105,7 @@ The areas that are not done can still be walked: every place in the table is rea
 
 ## Your game files
 
-Setup only reads these files.
+No game files are included. The battle sprites, the music, the sound effects and cries and the Let's Go look come from your own copies of the games, which setup only reads. Please don't ask for game files or share them.
 
 - **Pokémon FireRed** (.gba): a copy of your own FireRed cartridge, USA version (original or Rev 1). Adds the battle sprites, the music, and FireRed's sound effects, fanfares and Pokémon cries (the volume of music and sound is set under OPTION, SOUND).
 - **Pokémon: Let's Go game** (.nsp): your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch. Adds the 3D characters, scenery, rooms' furniture, battle arenas and the Poké Balls.
