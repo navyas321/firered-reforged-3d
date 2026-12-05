@@ -1,4 +1,4 @@
-"""Import the bounded opening-rival fixture and original AI script instructions.
+"""Import the battle data of all 386 kinds of FireRed (stats, yields, default moves), the opening rival and the AI scripts.
 
 No ROM/emulator is used at runtime. Unsupported AI instructions fail in the VM.
 """
@@ -155,7 +155,7 @@ data['experience']=[0,1]+[6*n**3//5-15*n*n+100*n-140 for n in range(2,101)]
     player_fixture='Level 5 Charmander, Hardy, all IVs 31, all EVs 0; explicit test fixture',
     rival_personality=personality, rival_nature=personality % 25,
     runtime='Native Rust; source AI scripts are data, not ARM code'), indent=2) + '\n')
-print('Imported original opening-rival species, four moves, trainer personality and AI scripts.')
+print(f'Imported {len(species)} kinds, the opening rival\'s personality and the AI scripts.')
 # Every move, effect, script, kind, ability and hold effect for the new battle engine (BL-3039 M1), made with
 # the rest of the battle data wherever this importer runs (CI included).
 import runpy

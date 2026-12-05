@@ -479,8 +479,8 @@ pub fn hidden_power(iv: [u16; 6]) -> (u16, u8) {
 }
 
 /// D-222: the abilities built whole, each with every place FireRed's battle code reads it (the decision
-/// scripts' reads come with "M3 AI"). A battle in which a Pokémon in battle has an ability not on this list is not
-/// the engine's (abilities_whole): today's rules play it, so the engine never plays a battle it would get wrong.
+/// scripts' reads come with "M3 AI"). A battle in which a Pokémon in battle has an ability not on this list still runs on
+/// the engine, with that ability doing nothing (abilities_whole says it; only the sweeps and roam::battle_ready read it).
 pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (0, "ABILITY_NONE"),
     (3, "SPEED BOOST: battle_util.c 1857 (end of the turn)"),
@@ -573,8 +573,8 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (185, "PARENTAL BOND: a damaging single-target move hits twice, the second at a quarter of the damage (data/abilities.ts 3171-3188; sim/battle-actions.ts 1796-1800 modifyDamage: the bond modifier 0.25 after the +2), on the scripts that end in BattleScript_EffectHit and its entries (BattleScript_ModernParentalBond)"),
 ];
 
-/// D-222, E-1d (D-370): an ability the engine has built whole (ABILITIES_WHOLE), or none (0). A kind battles only
-/// with its abilities whole (roam::battle_ready).
+/// D-222, E-1d (D-370): an ability the engine has built whole (ABILITIES_WHOLE), or none (0). A kind roams only
+/// with its abilities whole (roam::battle_ready); a battle with another runs, the ability doing nothing.
 pub fn ability_whole(ability: u8) -> bool {
     ability == 0 || ABILITIES_WHOLE.iter().any(|(a, _)| *a == ability)
 }
@@ -14242,6 +14242,13 @@ mod tests {
             "ABILITY_MARVEL_SCALE", "ABILITY_MINUS", "ABILITY_PLUS", "ABILITY_PURE_POWER", "ABILITY_ROUGH_SKIN", "ABILITY_SAND_STREAM",
             "ABILITY_SUCTION_CUPS", "ABILITY_TRUANT", "ABILITY_WHITE_SMOKE", "ABILITY_WONDER_GUARD",
         ];
+        assert!(NOT_YET_BUILT.iter().all(|a| !built(a)), "an ability on the list is built: take it off");
+        for s in d.species.iter().take(151) {
+            let key = format!("SPECIES_{}", s.name.to_uppercase().replace(['\'', '.'], "").replace([' ', '-'], "_"));
+            for a in all.species.get(&key).and_then(|s| s["abilities"].as_array()).into_iter().flatten().filter_map(|a| a.as_str()) {
+                assert!(!NOT_YET_BUILT.contains(&a), "{} (of the first 151) holds {a}, not built", s.name);
+            }
+        }
         let unlisted: Vec<_> = left.iter().filter(|(a, _)| released.contains(*a) && !NOT_YET_BUILT.contains(&a.as_str())).collect();
         assert!(unlisted.is_empty(), "an ability of a kind in the battle data that is neither built nor on the list: {unlisted:?}");
         for (a, n) in left.iter().take(30) {
