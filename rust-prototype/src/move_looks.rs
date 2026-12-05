@@ -296,6 +296,12 @@ pub struct Row {
     pub windup: f32,
     #[serde(default)]
     pub aftermath: f32,
+    /// MO-8: how the target answers the hit (`answers::Answer::named`): pushed, lifted, spun, pressed, shaken, stiff or pulled.
+    #[serde(default)]
+    pub reaction: String,
+    /// MO-6: for an added move, the FireRed move whose parts it started from (the sounds' own pairing).
+    #[serde(default)]
+    pub like: String,
 }
 
 /// The part of a row the charge turn replaces: a charge on the user, the user staying on its spot.
@@ -744,6 +750,28 @@ mod tests {
         for (id, row) in &looks().moves {
             assert_eq!(motion_clip(row, &|n| GENERIC_CLIPS.contains(&n)), None, "{id}");
         }
+    }
+
+    /// O3 (MO-6, MO-7, MO-8): every one of the 536 moves has a way its target answers (one of the seven), the added ones say which move they
+    /// started from, and the striking parts each have their clip names.
+    #[test]
+    fn every_move_has_an_answer_and_the_added_ones_a_pair() {
+        use crate::answers::Answer;
+        let looks = looks();
+        assert_eq!(looks.moves.len(), 536);
+        let mut seen = std::collections::HashSet::new();
+        for (id, row) in &looks.moves {
+            assert!(Answer::ALL.iter().any(|a| a.word() == row.reaction), "{id}: {:?} is not one of the seven answers", row.reaction);
+            seen.insert(row.reaction.as_str());
+            if !row.like.is_empty() {
+                assert!(looks.moves.get(&row.like).is_some_and(|l| l.like.is_empty()), "{id} is paired with {}, which is no FireRed move", row.like);
+            }
+        }
+        assert_eq!(seen.len(), 7, "all seven answers are used");
+        assert_eq!(looks.moves.values().filter(|r| !r.like.is_empty()).count(), 182);
+        assert_eq!(looks.row("MOVE_IRON_TAIL").unwrap().motion, "tail");
+        assert_eq!(looks.row("MOVE_WING_ATTACK").unwrap().motion, "wing");
+        assert_eq!(motion_clip(looks.row("MOVE_WING_ATTACK").unwrap(), &|n| n == "Attack_wing"), Some("Attack_wing"));
     }
 
     /// The first turn of a two-turn move is a charge on the user; the second turn, and every other move, plays its own row.

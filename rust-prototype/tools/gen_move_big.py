@@ -45,7 +45,7 @@ MARKS = {
 }
 # The legendary each signature move is its own (MO-28): its camera starts on that one's face. The move is the event whoever uses it (SMEARGLE
 # too), but only the legendary gets the extra shot. Matched on the species' name.
-LEGEND = {'MOVE_AEROBLAST': ['LUGIA'], 'MOVE_SACRED_FIRE': ['HO_OH', 'HOOH'], 'MOVE_DOOM_DESIRE': ['JIRACHI'], 'MOVE_PSYCHO_BOOST': ['DEOXYS'],
+LEGEND = {'MOVE_AEROBLAST': ['LUGIA'], 'MOVE_SACRED_FIRE': ['HO_OH', 'HO-OH', 'HOOH'], 'MOVE_DOOM_DESIRE': ['JIRACHI'], 'MOVE_PSYCHO_BOOST': ['DEOXYS'],
           'MOVE_LUSTER_PURGE': ['LATIAS', 'LATIOS'], 'MOVE_MIST_BALL': ['LATIAS', 'LATIOS']}
 FADE_SECS = 8.0
 MOST_MARKS = 6

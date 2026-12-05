@@ -92,7 +92,8 @@ pub(super) enum Beat {
     /// A move's look (ML-5): the attacker's clip plays and the move's parts are drawn for the length of the move's row
     /// (move_looks.rs); `plays` false (a move with no effect) shows nothing but its line. The target's hurt, the camera's
     /// shake and the bar stay the engine's own HitAnimation and HealthBarUpdate that follow it.
-    MoveLook { side: usize, target: usize, move_id: String, class: AttackClass, at_self: bool, plays: bool, charging: bool, turn: u8 },
+    /// `size`: how big the hit shows (MO-17: 0 under a quarter of the target's HP lost, 1 under a half, 2 more), from the bar's own numbers.
+    MoveLook { side: usize, target: usize, move_id: String, class: AttackClass, at_self: bool, plays: bool, charging: bool, turn: u8, size: u8 },
     /// A status condition's own animation (burn, poison, paralysis, sleep, freeze, confusion ...) at FireRed's status moment: the row
     /// of `key` (B_ANIM_STATUS_*) plays on the afflicted side for its length (ML-13).
     StatusLook { side: usize, key: &'static str },
@@ -300,7 +301,7 @@ fn stat_look_of(e: &ShowEvent) -> Option<Beat> {
         _ => return None,
     };
     let side = usize::from(side);
-    Some(Beat::MoveLook { side, target: side, move_id: id, class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0 })
+    Some(Beat::MoveLook { side, target: side, move_id: id, class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 })
 }
 
 /// The status condition's animation of a show event, as the look of its own row (ML-13): the bits are FireRed's own
@@ -433,6 +434,8 @@ pub(super) struct Shot {
     pub amount: f32,
     pub side: usize,
     pub target: usize,
+    /// The camera turns round what it looks at by this many radians (the Mega scene's quarter circle, MO-28); 0 for every other shot.
+    pub swing: f32,
 }
 
 /// What a hit asks the stage to leave on the ground (MO-21, BS-7): the marks (name, scale) at the Pokemon of `side`; `serial` counts up.
@@ -888,6 +891,19 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                 // The engine's hit starts at the look's hit frame (ML-12): when a HitAnimation follows this animation (before the next one),
                 // the beats wait for the look's hit frame instead of the animation's end.
                 let has_hit = *plays && events[i + 1..].iter().take_while(|x| !matches!(x, ShowEvent::AttackAnimation { .. })).any(|x| matches!(x, ShowEvent::HitAnimation { plays: true, .. }));
+                // MO-17: the hit's size from the engine's own bar update of this move's target (none: a middle hit).
+                let size = if *at_self {
+                    1
+                } else {
+                    events[i + 1..]
+                        .iter()
+                        .take_while(|x| !matches!(x, ShowEvent::AttackAnimation { .. }))
+                        .find_map(|x| match x {
+                            ShowEvent::HealthBarUpdate { side: s, from, to, max, plays: true } if s == target => Some(firered_native_prototype::answers::damage_size(u32::from(from.saturating_sub(*to)), u32::from(*max))),
+                            _ => None,
+                        })
+                        .unwrap_or(1)
+                };
                 beats.push(Beat::MoveLook {
                     side: usize::from(*side),
                     target: usize::from(*target),
@@ -897,6 +913,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                     plays: *plays,
                     charging: *charging,
                     turn: *turn,
+                    size,
                 });
                 if has_hit {
                     beats.push(Beat::UntilHit);
@@ -1214,6 +1231,11 @@ pub(super) struct Player {
     /// Where each side's Pokemon is away from its spot (ML-15: the user's lunge or step, the target's push), set by move_look.rs
     /// every frame and exactly zero outside a look; the models add it to the spot.
     pub body: [Vec3; 4],
+    /// The turn, press and lean of the target's answer to the hit (MO-8), set by move_look.rs every frame and exactly at rest outside a look; the
+    /// models add it to their pose (the offset is already in `body`).
+    pub answer: [firered_native_prototype::move_tasks::Pose; 4],
+    /// How big the playing look's hit shows (MO-17), None until a look has said (a middle hit).
+    pub size: Option<u8>,
     /// FireRed's screen tasks as our own (ML-7, L4): each Pokemon's pose (its own movement, shake, leaving), the window's tint, the
     /// camera's and the ground's shake and the backdrop, set by move_screen.rs every frame and exactly at rest outside a look.
     pub mon_pose: [firered_native_prototype::move_tasks::Pose; 4],
@@ -1567,8 +1589,18 @@ impl Player {
         if let (Some(b), Some(l)) = (self.big.as_ref(), self.look.as_ref()) {
             if let Some(mv) = b.mv.as_ref().filter(|_| b.serial == l.serial) {
                 let weights = big_moments::shot_weights(l.t, b.windup, l.hit_secs, l.length, ease);
-                let mods = big_moments::style_mods(&mv.style, b.turn, mv.face);
-                self.shot = Some(Shot { weights, mods, amount: 1., side: b.side, target: b.target });
+                // MO-28: the extra shot on the face is the legendary's own: anyone else using the move gets the move's staging without it.
+                let own = self.boxes[b.side].as_ref().is_some_and(|x| mv.is_own(&x.species));
+                let mods = big_moments::style_mods(&mv.style, b.turn, mv.face && own);
+                self.shot = Some(Shot { weights, mods, amount: 1., side: b.side, target: b.target, swing: 0. });
+                return;
+            }
+        }
+        // The Mega scene (MO-28): the side view, turning a slow quarter circle round the Pokemon through the scene.
+        if let Some(l) = self.look.as_ref().filter(|l| l.move_id.starts_with(firered_native_prototype::move_looks::MEGA_SCENE)) {
+            if let Some(m) = big_moments::moment("mega") {
+                let side = ShotMod { pick: Pick::Side, back: 0., up: 0., tilt: 0. };
+                self.shot = Some(Shot { weights: [0., 1., 0.], mods: [side; 3], amount: 1., side: l.side, target: l.side ^ 1, swing: m.orbit * (l.t / l.length.max(0.01)).clamp(0., 1.) });
                 return;
             }
         }
@@ -1584,14 +1616,15 @@ impl Player {
                 // Wide and a little low.
                 MomentKind::Faint => ([0., 1., 0.], [wide, ShotMod { pick: Pick::Wide, back: 0., up: -0.3, tilt: 0. }, wide], k),
             };
-            self.shot = Some(Shot { weights, mods, amount, side, target });
+            self.shot = Some(Shot { weights, mods, amount, side, target, swing: 0. });
         }
     }
     fn apply(&mut self, beat: Beat) {
         match beat {
             // ML-5: the look begins: the attacker's clip (what Act::Attack asks of the stage), the move's own sounds and the look's
             // own clock, which runs on whatever beat is playing (the engine's hit starts at its hit frame, not at the look's end).
-            Beat::MoveLook { side, target, move_id, class, at_self, plays: true, charging, turn } => {
+            Beat::MoveLook { side, target, move_id, class, at_self, plays: true, charging, turn, size } => {
+                self.size = Some(size);
                 // BATTLE SCENES OFF (MO-26): no move look at all, as FireRed's BATTLE SCENE OFF; the hit and the bar are the engine's own.
                 if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Off {
                     return;
@@ -1937,6 +1970,12 @@ impl Player {
                             self.view = Some(View::Side(*side));
                             self.look_serial = self.look_serial.wrapping_add(1);
                             self.look_cues = MEGA_SOUNDS.len() + 1;
+                            // MO-28: light on the ground and a ring of wind in the grass (FULL only).
+                            if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full {
+                                if let Some(m) = firered_native_prototype::big_moments::moment("mega") {
+                                    self.leave_marks(m.marks.iter().map(|n| (n.clone(), 1.0)).collect(), *side, String::new());
+                                }
+                            }
                         }
                         let (length, swap) = (row.length_secs(), row.hit_secs());
                         for (part, hook) in MEGA_SOUNDS {
@@ -1944,6 +1983,12 @@ impl Player {
                         }
                         if before < swap && self.t >= swap {
                             self.wear(*side, wears);
+                            // 0.3 s still as the sphere breaks (MO-22, MO-28).
+                            if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full {
+                                if let Some(m) = firered_native_prototype::big_moments::moment("mega") {
+                                    self.clock.arm(m.hold, 0.);
+                                }
+                            }
                             self.sounds.push(Ask::Hook("ball.open"));
                             if let Some(b) = self.boxes[*side].as_ref() {
                                 self.sounds.push(Ask::Cry { species: b.species.clone(), mode: CryMode::Normal, pan: side_pan(*side) });

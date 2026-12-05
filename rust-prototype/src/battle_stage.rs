@@ -1352,6 +1352,10 @@ pub(super) fn camera(
                 e_sum += e * w;
                 l_sum += l * w;
             }
+            // The Mega scene's quarter circle: the eye turns round what it looks at.
+            if shot.swing != 0. {
+                e_sum = l_sum + Quat::from_rotation_y(shot.swing) * (e_sum - l_sum);
+            }
             if e_sum.is_finite() && l_sum.is_finite() {
                 big.1 = e_sum;
                 big.2 = l_sum;

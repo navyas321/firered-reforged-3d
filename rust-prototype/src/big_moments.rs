@@ -67,6 +67,17 @@ pub struct BigMove {
     pub face: bool,
     #[serde(rename = "type")]
     pub kind: String,
+    /// A signature move's own legendaries (names that appear in the species key); the move is big for anyone, the face shot is theirs.
+    #[serde(default)]
+    pub legend: Vec<String>,
+}
+
+impl BigMove {
+    /// Whether `species` (any case, any prefix such as SPECIES_) is one this move belongs to; a move with no legend belongs to everyone.
+    pub fn is_own(&self, species: &str) -> bool {
+        let up = species.to_ascii_uppercase();
+        self.legend.is_empty() || self.legend.iter().any(|l| up.contains(l.as_str()))
+    }
 }
 
 /// A moment that is no move's: a critical hit, a faint, the hit that ends a battle.
@@ -83,6 +94,12 @@ pub struct Moment {
     pub slow_secs: f32,
     #[serde(default)]
     pub mark: String,
+    /// The Mega scene's camera: radians it turns round the Pokemon through the scene (MO-28).
+    #[serde(default)]
+    pub orbit: f32,
+    /// The Mega scene's marks on the ground: light and a ring of wind.
+    #[serde(default)]
+    pub marks: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -445,6 +462,21 @@ mod tests {
         }
         for name in mark_names() {
             assert!(mark_part(name, 2.2).is_some(), "{name}");
+        }
+    }
+
+    /// O3 (MO-28): a signature move is big for anyone, the extra shot on the face is its own legendary's; the Mega scene has its quarter circle,
+    /// its marks and its 0.3 s still.
+    #[test]
+    fn the_signature_face_is_the_legendary_s_and_the_mega_scene_is_staged() {
+        let aero = big("MOVE_AEROBLAST").unwrap();
+        assert!(aero.face && aero.is_own("SPECIES_LUGIA") && aero.is_own("lugia") && !aero.is_own("SMEARGLE"));
+        assert!(big("MOVE_THUNDER").unwrap().is_own("PIKACHU"), "a move with no legend belongs to everyone");
+        let mega = moment("mega").unwrap();
+        assert_eq!((mega.hold, mega.added), (18, 0.));
+        assert!(mega.orbit > 0. && mega.orbit <= std::f32::consts::FRAC_PI_2 + 1e-4);
+        for m in &mega.marks {
+            assert!(mark_names().contains(&m.as_str()), "{m}");
         }
     }
 }

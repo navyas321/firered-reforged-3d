@@ -230,20 +230,30 @@ pub(super) fn body(
         if director.player.body != [Vec3::ZERO; 4] {
             director.player.body = [Vec3::ZERO; 4];
         }
+        if director.player.answer != [firered_native_prototype::move_tasks::Pose::REST; 4] {
+            director.player.answer = [firered_native_prototype::move_tasks::Pose::REST; 4];
+        }
         return;
     };
     let layout = battle_stage::Layout::of(&screen);
     let heights = heights_now(&roots, &catalog, &mut last);
     let target_side = if look.at_self { look.side } else { look.target };
     let u = (look.t / look.row_length.max(0.01)).clamp(0., 1.);
-    let (mine, theirs) = body_offsets(&row, look.at_self, layout.battler(look.side), layout.battler(target_side), [heights[look.side], heights[target_side]], u);
+    let size = director.player.size.unwrap_or(1);
+    let (mine, theirs, pose) = body_offsets_sized(&row, look.at_self, layout.battler(look.side), layout.battler(target_side), [heights[look.side], heights[target_side]], u, size);
     let mut body = [Vec3::ZERO; 4];
+    let mut answer = [firered_native_prototype::move_tasks::Pose::REST; 4];
     body[look.side] += mine;
     if target_side != look.side {
         body[target_side] += theirs;
+        // The turn, the press and the lean of the answer (its offset is `theirs`, already in `body`).
+        answer[target_side] = firered_native_prototype::move_tasks::Pose { offset: [0.; 3], ..pose };
     }
     if director.player.body != body {
         director.player.body = body;
+    }
+    if director.player.answer != answer {
+        director.player.answer = answer;
     }
 }
 
@@ -265,20 +275,23 @@ fn lunge_k(u: f32, h: f32, fast: bool) -> f32 {
 fn step_k(u: f32, h: f32) -> f32 {
     if u < h { (u / h.max(0.01)).clamp(0., 1.).powi(2) } else { (1. - (u - h) / (1. - h).max(0.05)).clamp(0., 1.) }
 }
-/// The target's push: nothing before the hit, a quick shove at it, settling back.
-fn push_k(u: f32, h: f32) -> f32 {
-    let x = (u - h) / 0.25;
-    if (0. ..1.).contains(&x) { (1. - x).powi(2) * (x * 8.).min(1.) } else { 0. }
+/// Where each side's Pokemon is away from its spot at `u` (the user, then the target), by the row's body word and its answer (MO-8): a hit of the
+/// middle size (MO-17).
+pub(super) fn body_offsets(row: &move_looks::Row, at_self: bool, user: Vec3, target: Vec3, heights: [f32; 2], u: f32) -> (Vec3, Vec3) {
+    let (mine, theirs, _) = body_offsets_sized(row, at_self, user, target, heights, u, 1);
+    (mine, theirs)
 }
 
-/// Where each side's Pokemon is away from its spot at `u` (the user, then the target), by the row's body word.
-pub(super) fn body_offsets(row: &move_looks::Row, at_self: bool, user: Vec3, target: Vec3, heights: [f32; 2], u: f32) -> (Vec3, Vec3) {
+/// The same with the size of the hit (MO-17: 0 under a quarter of the target's HP lost, 1 under a half, 2 more) and the target's whole pose:
+/// its offset (the second value) and the turn, press and lean the answer adds.
+pub(super) fn body_offsets_sized(row: &move_looks::Row, at_self: bool, user: Vec3, target: Vec3, heights: [f32; 2], u: f32, size: u8) -> (Vec3, Vec3, firered_native_prototype::move_tasks::Pose) {
+    use firered_native_prototype::{answers, move_tasks::Pose};
     let way = Vec3::new(target.x - user.x, 0., target.z - user.z);
     let gap = way.length();
     let dir = if gap > 0.01 { way / gap } else { Vec3::ZERO };
     let h = row.hit as f32 / row.length as f32;
     if at_self {
-        return (Vec3::ZERO, Vec3::ZERO);
+        return (Vec3::ZERO, Vec3::ZERO, Pose::REST);
     }
     let mine = match row.body.as_str() {
         // Striking distance by both models' sizes, a hand's breadth between them.
@@ -286,9 +299,17 @@ pub(super) fn body_offsets(row: &move_looks::Row, at_self: bool, user: Vec3, tar
         "step" => dir * ((0.25 * heights[0]).clamp(0.1, 0.5) * step_k(u, h)),
         _ => Vec3::ZERO,
     };
-    // The push is a field of the row (a part of the target's height; none for a move that does no damage).
-    let theirs = if row.push > 0. { dir * ((row.push * heights[1]).clamp(0.08, 0.5) * push_k(u, h)) } else { Vec3::ZERO };
-    (mine, theirs)
+    // The answer is a field of the row (a move that does no damage has none: its push is 0).
+    if row.push <= 0. {
+        return (mine, Vec3::ZERO, Pose::REST);
+    }
+    let answer = answers::Answer::named(&row.reaction);
+    let reach = (row.push * heights[1]).clamp(0.08, 0.5);
+    let pose = match answers::progress(answer, u, h) {
+        Some(x) => answers::pose(answer, size, [dir.x, dir.y, dir.z], heights[1], reach, x),
+        None => Pose::REST,
+    };
+    (mine, Vec3::from(pose.offset), pose)
 }
 
 /// Makes every piece of a row as an entity (hidden, wearing the clear material, until it is drawn): a mesh part and its copies,
@@ -535,7 +556,9 @@ pub(super) fn draw(
                 if u < s || u > e || e - s < 0.02 {
                     None
                 } else {
-                    draw_mesh(part, lp, (u - s) / (e - s), &row, &at, (user.feet, height_of(part.on)), &floor, tint, facing, (&kit, &mut mats, &mut assets))
+                    // MO-17: what lands on the target at the hit is as big as the damage it did (the middle size is unchanged).
+                    let burst = if part.on == Side::Target && part.from == Place::End && part.to == Place::End { firered_native_prototype::answers::burst_k(director.player.size.unwrap_or(1)) } else { 1. };
+                    draw_mesh(part, lp, (u - s) / (e - s), &row, &at, (user.feet, height_of(part.on) * burst), &floor, tint, facing, (&kit, &mut mats, &mut assets))
                 }
             }
         };
@@ -906,7 +929,8 @@ mod spawn_tests {
         let mut mats = Materials::new(&mut assets);
         let mut signatures = std::collections::HashSet::new();
         let mut steps = [0usize; 6];
-        for id in table["moves"].as_object().unwrap().keys() {
+        // O3: all 536 moves, FireRed's 354 and the 182 added ones, are dressed and told apart.
+        for id in table["moves"].as_object().unwrap().keys().chain(table["added_moves"].as_object().unwrap().keys()) {
             let row = looks.row_for(id, false).unwrap();
             assert!((1..=5).contains(&row.step), "{id}: step {}", row.step);
             steps[usize::from(row.step)] += 1;
@@ -922,7 +946,7 @@ mod spawn_tests {
                 assert!(row.parts.iter().any(|p| matches!(p, Piece::Mesh(m) if m.shape == Shape::Ring && m.plane == Plane::Ground)), "{id}: step 5 has its own shock ring");
             }
         }
-        assert_eq!(signatures.len(), 354);
+        assert_eq!(signatures.len(), 536);
         assert!(steps[1..].iter().all(|n| *n > 0), "every step has moves: {steps:?}");
         // The real drawer: a GHOST move's first mesh part is an alpha-blend material, a NORMAL move's an additive one.
         let at = |p: Place| if p == Place::Start { Vec3::ZERO } else { Vec3::X };
