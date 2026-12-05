@@ -76,6 +76,9 @@ pub struct Status {
     /// Counts every sign that a helper is still working: a new line it printed, processor time it used, bytes it
     /// wrote. The no-progress watch (`watch`) counts it as progress, so a long step that keeps working is never ended.
     pub pulse: u64,
+    /// Counts only the new lines a helper printed. A helper that spins the processor or writes in a loop but prints
+    /// nothing for ever moves `pulse` and not this; `watch`'s second, longer limit reads it.
+    pub lines: u64,
 }
 
 pub type Shared = Arc<Mutex<Status>>;
@@ -204,9 +207,13 @@ impl Ctx<'_> {
         drop(s);
         (self.repaint)();
     }
-    fn pulse(&self) {
+    /// A sign that a helper is working; `printed`: it was a new line of output.
+    fn pulse(&self, printed: bool) {
         let mut s = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.pulse = s.pulse.wrapping_add(1);
+        if printed {
+            s.lines = s.lines.wrapping_add(1);
+        }
     }
     fn fraction(&self, f: f32) {
         self.st.lock().unwrap().fraction = Some(f.clamp(0., 1.));
@@ -289,7 +296,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
 
     let work = work_dir(plan);
     // The work folder goes however this run ends: done, a failed part, a cancel, or a panic.
-    let _work_guard = WorkGuard(work.clone());
+    let _work_guard = WorkGuard(work.clone(), work_note());
     // D-424: what each source has to make for the files it is handed. A group made by the current recipe from these
     // same files is left alone, so an import handed the files it already used makes nothing, and one raised recipe
     // makes its own group, not the whole source again. (BL-2928: a note says what an import made and from which
@@ -397,14 +404,23 @@ fn work_dir(plan: &Plan) -> PathBuf {
     }
 }
 
-/// Removes the work folder (and the note naming it) when dropped, which also happens while a panic unwinds.
-struct WorkGuard(PathBuf);
+/// Removes the work folder, and the note (the second path) naming it, when dropped, which also happens while a panic
+/// unwinds. A helper that was just ended may hold a file of the folder for a moment (Windows closes its handles as the
+/// process goes), so the removal is tried again for about two seconds before it is left to the next start's sweep.
+struct WorkGuard(PathBuf, PathBuf);
 
 impl Drop for WorkGuard {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        for attempt in 0..10 {
+            if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
+                break;
+            }
+            if attempt < 9 {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
         if !self.0.exists() {
-            let _ = std::fs::remove_file(work_note());
+            let _ = std::fs::remove_file(&self.1);
         }
     }
 }
@@ -564,8 +580,8 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
         // no-progress watch counts each of these as progress.
         let work = (out.lock().unwrap().lines, tree.as_ref().map_or((0, 0), system::ProcessTree::activity));
         if work != seen_work {
+            cx.pulse(work.0 != seen_work.0);
             seen_work = work;
-            cx.pulse();
         }
         if cx.cancelled() {
             match &tree {
@@ -592,8 +608,9 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
     if status.success() { Ok(lines) } else { Err(format!("helper exit code {}", status.code().unwrap_or(-1))) }
 }
 
-/// What a helper printed, already scrubbed: the last 400 lines (where failures are reported) and
-/// every "== <stage>" line import_all.py prints, for progress.
+/// What a helper printed, already scrubbed: the last 400 lines (where failures are reported), every "== <stage>"
+/// line import_all.py prints, and the last "field: <area> (n of N)" and "pokemon <n>/<total> <key>: ..." lines, for
+/// progress.
 #[derive(Default)]
 struct ToolOutput {
     tail: std::collections::VecDeque<String>,
@@ -602,6 +619,8 @@ struct ToolOutput {
     lines: u64,
     /// The last "field: <area> (n of N)" line the scenery importer printed.
     field: String,
+    /// The last "pokemon <n>/<total> <key>: ..." line the Pokémon importer printed.
+    pokemon: String,
 }
 
 impl ToolOutput {
@@ -613,6 +632,9 @@ impl ToolOutput {
         if line.starts_with("field: ") {
             self.field = line.clone();
         }
+        if line.starts_with("pokemon ") && line.contains('/') {
+            self.pokemon = line.clone();
+        }
         self.tail.push_back(line);
         if self.tail.len() > 400 {
             self.tail.pop_front();
@@ -623,6 +645,10 @@ impl ToolOutput {
         if !self.field.is_empty() {
             text += "\n";
             text += &self.field;
+        }
+        if !self.pokemon.is_empty() {
+            text += "\n";
+            text += &self.pokemon;
         }
         text
     }
@@ -637,22 +663,34 @@ fn field_progress(output: &str) -> Option<(String, usize, usize)> {
     (total > 0 && !area.is_empty()).then(|| (area.to_string(), n, total))
 }
 
-/// The no-progress watch of a window-less run. Returns None when the job finishes, and Some(what it was doing) when
-/// nothing has changed for `limit`: not the part texts, the activity, the fraction, nor the pulse (a new line a helper
-/// printed, processor time it used, bytes it wrote). A step that keeps working is never ended however long it takes.
-pub fn watch(st: &Shared, limit: Duration, poll: Duration) -> Option<String> {
+/// The no-progress watch of a window-less run. Returns None when the job finishes, and Some((what it was doing, how
+/// long nothing changed)) when either limit passes:
+/// - `limit`: nothing has changed, not the part texts, the activity, the fraction, nor the pulse (a new line a helper
+///   printed, processor time it used, bytes it wrote). A step that keeps working is not ended.
+/// - `hard`: no new output line and no change of the part texts, the activity or the fraction, however much the
+///   processor or the disk is used. A helper that spins or writes in a loop and says nothing is not working.
+pub fn watch(st: &Shared, limit: Duration, hard: Duration, poll: Duration) -> Option<(String, Duration)> {
     let (mut last, mut since) = (String::new(), std::time::Instant::now());
+    let (mut last_said, mut since_said) = (String::new(), std::time::Instant::now());
     loop {
         std::thread::sleep(poll);
         let s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if s.finished {
             return None;
         }
-        let now = format!("{:?} {:?} {} {:?}", s.activity, s.fraction, s.pulse, s.parts.iter().map(|p| (&p.state, &p.message)).collect::<Vec<_>>());
+        let parts = format!("{:?}", s.parts.iter().map(|p| (&p.state, &p.message)).collect::<Vec<_>>());
+        let said = format!("{:?} {:?} {} {parts}", s.activity, s.fraction, s.lines);
+        let now = format!("{said} {}", s.pulse);
+        let doing = || if s.activity.is_empty() { "working".to_string() } else { s.activity.to_lowercase() };
         if now != last {
             (last, since) = (now, std::time::Instant::now());
         } else if since.elapsed() > limit {
-            return Some(if s.activity.is_empty() { "working".to_string() } else { s.activity.to_lowercase() });
+            return Some((doing(), since.elapsed()));
+        }
+        if said != last_said {
+            (last_said, since_said) = (said, std::time::Instant::now());
+        } else if since_said.elapsed() > hard {
+            return Some((doing(), since_said.elapsed()));
         }
     }
 }
@@ -1181,7 +1219,7 @@ mod tests {
         let output = super::run_tool_with(&mut cmd, &mut cx, false, |_, seen| ticks_saw_count |= seen.contains("pokemon: ")).unwrap();
         assert_eq!(output.last().map(String::as_str), Some("pokemon: 130 of 151 Pokemon added (not added: mr_mime, ditto); 1.0 MB of models; 1 s"));
         assert_eq!(super::pokemon_count(&output), "130 of 151 Pokémon added. Not added: Mr Mime, Ditto.");
-        // The ticks only ever see stage lines: the count can't come from them.
+        // The ticks only ever see stage lines and the last field and pokemon progress lines: the count can't come from them.
         assert!(!ticks_saw_count);
         assert_eq!(super::pokemon_count(&["== x".to_string()]), "");
         // The importer prints its fine-tune rows after the count: the count is still the count (0.10.1 showed the
@@ -1340,7 +1378,7 @@ mod tests {
     fn a_step_that_keeps_printing_past_the_limit_is_never_ended() {
         let (st, _cancel, handle) = helper_job("1..12 | ForEach-Object { [Console]::Out.WriteLine('line'); Start-Sleep -Seconds 1 }");
         let began = std::time::Instant::now();
-        let stalled = watch(&st, Duration::from_secs(4), Duration::from_millis(100));
+        let stalled = watch(&st, Duration::from_secs(4), Duration::from_secs(12), Duration::from_millis(100));
         assert_eq!(stalled, None, "a step that is still printing was ended");
         assert!(began.elapsed() > Duration::from_secs(8), "the step ended too early to prove anything: {:?}", began.elapsed());
         handle.join().unwrap();
@@ -1352,7 +1390,7 @@ mod tests {
         let dir = crate::testdir::TestDir::new("watch-writes");
         let file = dir.path().join("out.bin").to_string_lossy().replace('\'', "''");
         let (st, _cancel, handle) = helper_job(&format!("1..12 | ForEach-Object {{ Add-Content -LiteralPath '{file}' -Value 'x'; Start-Sleep -Seconds 1 }}"));
-        assert_eq!(watch(&st, Duration::from_secs(4), Duration::from_millis(100)), None, "a step that is still writing was ended");
+        assert_eq!(watch(&st, Duration::from_secs(4), Duration::from_secs(600), Duration::from_millis(100)), None, "a step that is still writing was ended");
         handle.join().unwrap();
     }
 
@@ -1360,8 +1398,9 @@ mod tests {
     fn a_truly_silent_step_is_still_ended() {
         let (st, cancel, handle) = helper_job("Start-Sleep -Seconds 120");
         st.lock().unwrap().activity = "Building Let's Go models: scenery (1 of 7)".into();
-        let stalled = watch(&st, Duration::from_secs(4), Duration::from_millis(100));
-        assert_eq!(stalled.as_deref(), Some("building let's go models: scenery (1 of 7)"));
+        let (doing, silent) = watch(&st, Duration::from_secs(4), Duration::from_secs(600), Duration::from_millis(100)).expect("a silent step was not ended");
+        assert_eq!(doing, "building let's go models: scenery (1 of 7)");
+        assert!(silent >= Duration::from_secs(4));
         // As Setup does on a stall: cancel; the helper's tree is ended and the job finishes.
         cancel.store(true, Ordering::SeqCst);
         assert!(wait_finished(&st, Duration::from_secs(20)), "the cancelled job never finished");
@@ -1374,12 +1413,37 @@ mod tests {
         let work = dir.path().join("work");
         std::fs::create_dir_all(work.join("letsgo")).unwrap();
         std::fs::write(work.join("letsgo/file.bin"), b"x").unwrap();
+        // A note of the test's own: the real one in %TEMP% belongs to a Setup that may be running on this PC.
+        let note = dir.path().join("note.txt");
+        std::fs::write(&note, b"x").unwrap();
         let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = WorkGuard(work.clone());
+            let _guard = WorkGuard(work.clone(), note.clone());
             panic!("a run stops");
         }));
         assert!(unwound.is_err());
         assert!(!work.exists(), "the work folder was left behind");
+        assert!(!note.exists(), "its note was left behind");
+    }
+
+    /// A helper that spins the processor and prints nothing moves the pulse for ever: the second, longer limit ends it.
+    #[test]
+    fn a_helper_that_spins_and_says_nothing_is_ended_by_the_hard_limit() {
+        let (st, cancel, handle) = helper_job("while ($true) { }");
+        let began = std::time::Instant::now();
+        let (_, silent) = watch(&st, Duration::from_secs(600), Duration::from_secs(5), Duration::from_millis(100)).expect("a spinning step was never ended");
+        assert!(silent >= Duration::from_secs(5) && began.elapsed() < Duration::from_secs(60));
+        cancel.store(true, Ordering::SeqCst);
+        assert!(wait_finished(&st, Duration::from_secs(20)), "the cancelled job never finished");
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn the_pokemon_line_is_kept_for_the_part_text() {
+        let mut out = ToolOutput::default();
+        for l in ["== import_letsgo_pokemon.py", "pokemon 3/151 bulbasaur: imported (ok, 0.70 m)", "pokemon: fine-tune rows {}", "pokemon 4/151 ivysaur: failed (x)"] {
+            out.push(l.to_string());
+        }
+        assert_eq!(pokemon_progress(&out.progress_text()), Some((4, 151)));
     }
 
     #[test]
