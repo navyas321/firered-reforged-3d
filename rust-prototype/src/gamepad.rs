@@ -2123,6 +2123,8 @@ mod tests {
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
         for (label, key) in [("EGG CYCLES", KeyCode::Lang5), ("EGG ABILITY", KeyCode::Lang4), ("EGG BALL", KeyCode::Lang3), ("EGG MOVES FROM THE MOTHER", KeyCode::Lang2), ("EGG IVS", KeyCode::Lang1), ("EGG NATURE", KeyCode::F35), ("AUTOSAVE", KeyCode::F17), ("POISON IN THE FIELD", KeyCode::F28), ("REGIONAL FORMS", KeyCode::F32), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("FREE PREMIER BALL", KeyCode::F31), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("MEGA EVOLUTION", KeyCode::F33), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
             assert_eq!(at(row).label, label);
+            let table: serde_json::Value = serde_json::from_str(include_str!("../option-keys.json")).unwrap();
+            assert_eq!(table["rows"][label].as_str(), Some(format!("{key:?}").as_str()), "{label}: option-keys.json");
             for button in [B::DPadRight, B::DPadLeft, B::South] {
                 let mut r = row;
                 assert_eq!(keys_for(Ctx::Menu, Source::Button(button), true, &mut r), [key], "{label} {button:?}");
