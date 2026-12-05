@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 
 /// Frames with nothing changing after which a run is stuck (30 seconds at the runner's 240 frames a second).
 pub(super) const STUCK_FRAMES: u32 = 7200;
+/// Frames an act may go on without finishing, a battle or a timed scene, while the print still changes (a loop through maps or scripts).
+const CIRCLE_FRAMES: u32 = 36_000;
 /// A battle past this many turns never ends by itself.
 pub(super) const ENDLESS_TURNS: u32 = 150;
 /// A frame longer than this, outside `SPIKE_GRACE` after a map change, is a spike.
@@ -155,6 +157,9 @@ pub(super) struct StoryWatch {
     map_since: Instant,
     print: Option<Print>,
     print_frames: u32,
+    /// The act and beat the circling check last saw, and the frames since either changed or a battle or a timed scene was on.
+    circle_key: Option<(usize, usize)>,
+    circle_frames: u32,
     /// The worst frame per map: milliseconds and the frame it was.
     spikes: HashMap<String, (u128, u32, (i32, i32), Option<String>)>,
 }
@@ -175,7 +180,7 @@ impl StoryWatch {
                 Err(e) => eprintln!("[story-watch] the route does not fit the chain: {e}"),
             }
         }
-        Self { dir: enabled.then_some(dir), spans, last_progress: None, reached_seen: 0, last_frame: None, map: String::new(), map_since: Instant::now(), print: None, print_frames: 0, spikes: HashMap::new() }
+        Self { dir: enabled.then_some(dir), spans, last_progress: None, reached_seen: 0, last_frame: None, map: String::new(), map_since: Instant::now(), print: None, print_frames: 0, circle_key: None, circle_frames: 0, spikes: HashMap::new() }
     }
 
     fn leg_at(&self, chain_index: Option<usize>) -> Option<String> {
@@ -332,6 +337,30 @@ pub(super) fn watch(
         } else {
             w.print = Some(print);
             w.print_frames = 0;
+        }
+        // Going in circles: the print keeps changing (a script walks the player back, a map is left and entered again) but the act and the beat
+        // do not move on. Battles and timed scenes are the run's work and start the count again.
+        let key = (sm.act_index(), sm.reached_count());
+        if timed || battle.active || w.circle_key != Some(key) {
+            w.circle_key = Some(key);
+            w.circle_frames = 0;
+        } else {
+            w.circle_frames += 1;
+        }
+        if found.is_none() && w.circle_frames >= CIRCLE_FRAMES {
+            let act = sm.act_text();
+            found = Some((
+                "stuck",
+                format!("stuck|circling|{act}"),
+                format!(
+                    "going in circles: act {} of {} ({act}) has not finished in {CIRCLE_FRAMES} frames with no battle; now map {map} {cell:?}, script [{label}], last line {:?}",
+                    sm.act_index() + 1,
+                    sm.acts_in_beat(),
+                    sm.last_said()
+                ),
+                None,
+                None,
+            ));
         }
         if found.is_none() && w.print_frames >= STUCK_FRAMES {
             let (act, acts) = (sm.act_text(), sm.acts_in_beat());
