@@ -967,8 +967,6 @@ pub(super) const PRACTICE_NO_TEAM: &str = "There is no POKéMON on your team tha
 fn rule_ground(simulation: &Simulation) -> u8 {
     simulation.world.map(&simulation.game.map).battle_ground(simulation.game.position)
 }
-/// TRAINER_ELITE_FOUR_LANCE (opponents.h 413).
-const LANCE_TRAINER: u16 = 413;
 /// The Trainer Tower's battle waits as a trainer battle of this mode and this row of the trainers' table (made for each battle by
 /// `start_tower_battle`; no real trainer has either number). Its end is the trainer battle's, with no money, no pickup, no flag and no
 /// whiteout (a loss goes on to the script's WarpToLobbyLost).
@@ -1025,19 +1023,8 @@ fn start_trainer_battle(
     let key_stone = session.state.bag.has(&session.data, firered_native_prototype::mega::KEY_STONE_ITEM, 1);
     let rule_on = session.state.rules().mega_evolution() && battle.modern;
     // 0.21.0: LANCE (413) draws one of his three forms anew for each battle, never the one of his last (D-292, league::lance_draw), from the
-    // save's own random numbers.
-    let mega = if trainer == LANCE_TRAINER {
-        if rule_on && key_stone {
-            let last = session.state.events.var_get(firered_native_prototype::league::VAR_LANCE_LAST_MEGA)?;
-            let number = firered_native_prototype::league::lance_draw(session.state.rng.next32(), last);
-            session.state.events.var_set(firered_native_prototype::league::VAR_LANCE_LAST_MEGA, number)?;
-            firered_native_prototype::mega_teams::lance_row(number, rule_on, key_stone)
-        } else {
-            None
-        }
-    } else {
-        firered_native_prototype::mega_teams::row_for(trainer, rule_on, key_stone)
-    };
+    // save's own random numbers; so does his second team (738); every other trainer has its row (mega_teams::row_in_battle).
+    let mega = firered_native_prototype::mega_teams::row_in_battle(&mut session.state, trainer, rule_on, key_stone)?;
     let (t, mut foes) = trainer_foes_with(&battle.data, &session.data, trainer, mega)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
     // 0.25.0 MT-4: a Master Trainer's duel is one Pokemon each. The team is put aside and a healed copy of the first Pokemon of the kind
