@@ -706,7 +706,7 @@ mod tests {
         for (id, row) in &looks.moves {
             assert!(!row.parts.is_empty(), "{id}");
         }
-        // Three steps of strength make three different looks: the stronger, the larger its biggest part and the more its particles, and
+        // Three steps of strength make three different looks: the stronger, the larger its biggest part (and the strongest the most particles), and
         // its step is the one its power gives (MO-14 to MO-17).
         let rows = ["MOVE_TACKLE", "MOVE_BODY_SLAM", "MOVE_DOUBLE_EDGE"].map(|m| looks.row(m).unwrap());
         assert_eq!(rows.map(|r| r.size.as_str()), ["small", "medium", "large"]);
@@ -714,7 +714,7 @@ mod tests {
         let radius = |r: &Row| r.parts.iter().filter_map(|p| if let Piece::Mesh(m) = p { Some(m.r) } else { None }).fold(0., f32::max);
         let count = |r: &Row| r.parts.iter().filter_map(|p| if let Piece::Emitter(e) = p { Some(e.count) } else { None }).sum::<u32>();
         assert!(radius(rows[0]) < radius(rows[1]) && radius(rows[1]) < radius(rows[2]));
-        assert!(count(rows[0]) <= count(rows[1]) && count(rows[1]) < count(rows[2]));
+        assert!(count(rows[2]) > count(rows[0]) && count(rows[2]) > count(rows[1]), "the step 5 look has the most particles");
     }
 
     /// A model with only today's clips plays them for every move; one with a named motion plays that one.

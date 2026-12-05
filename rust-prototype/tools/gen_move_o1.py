@@ -182,6 +182,46 @@ def step_pieces(names, hit_f, typ, lang, windup_f, length):
     return out
 
 
+def fillers(parts, floor, hit_f, typ, lang, k):
+    """Parts a look is lifted to its floor with (a step 1 look has 4 parts at least, a step 2 and over 5): from the type's language and
+    the look's own times, each of a kind the look has not got yet. Never past MO-32's 16."""
+    dark = lang['blend'] == 'dark'
+    blend = 'dark' if dark else 'add'
+    have = {(p['kind'], p.get('shape', p.get('picture')), p['from'], p['to']) for p in parts}
+    def mk(name):
+        if name == 'muzzle':
+            q = g.mesh('glow', 'start', 'start', 0.0, round(max(0.12, hit_f * 0.5), 3), round(0.2 * k, 4), grow=(0.6, 1.3), alpha=(0.9, 0), white=0.0 if dark else 0.3)
+        elif name == 'ring':
+            q = g.mesh('ring', 'end', 'end', round(hit_f, 3), round(min(1.0, hit_f + 0.25), 3), round(0.3 * k, 4), ref='target', grow=(0.3, 1.5), alpha=(0.8, 0), white=0.0 if dark else 0.2)
+        elif name == 'flash':
+            q = g.mesh('glow', 'end', 'end', round(max(0.0, hit_f - 0.02), 3), round(min(1.0, hit_f + 0.12), 3), round(0.3 * k, 4), ref='target', grow=(0.4, 1.2), alpha=(1, 0), white=0.0 if dark else 0.4)
+        else:
+            q = None
+        if q is not None:
+            q['path'], q['bend'], q['blend'], q['plane'] = 'straight', 0.0, blend, 'screen'
+            q['min_screen'] = g.min_screen(q, 'strike')
+        return q
+    def emit(name):
+        if name == 'wake':
+            q = g.emitter('start', 'end', 0.05, round(max(hit_f, 0.15), 3), 10, 0.3, round(0.3 * lang['tempo'], 4), 30, [round(0.08 * k, 4), 0.02], ref='user', aim='path',
+                          gravity=lang['gravity'], picture=lang['picture'], frames=4 if lang['picture'] == 'puff' else 1, trail=True)
+        else:
+            q = g.emitter('end', 'end', round(min(0.9, hit_f + 0.05), 3), 0.97, 8, 0.5, round(0.4 * lang['tempo'], 4), 60, [round(0.1 * k, 4), 0.03], ref='target', aim=lang['aim'],
+                          gravity=lang['gravity'], picture=lang['picture'], frames=4 if lang['picture'] == 'puff' else 1)
+        return finish_emitter(q, typ, lang)
+    order = ['wake', 'muzzle', 'ring', 'linger', 'flash']
+    for name in order:
+        if len(parts) >= floor or len(parts) >= MAX_PIECES:
+            break
+        q = emit(name) if name in ('wake', 'linger') else mk(name)
+        key = (q['kind'], q.get('shape', q.get('picture')), q['from'], q['to'])
+        if key in have:
+            continue
+        have.add(key)
+        parts.append(q)
+    return parts
+
+
 def compose(mid, fact, row, step_row, typ, lang, form_row, forms):
     """The parts, the hit and the length a FireRed move plays: its script's pictures as the table's parts, the type's signature, the
     step's own pieces; the wind-up and aftermath lengthen the look and never cut the script's own (MO-16)."""
@@ -223,6 +263,7 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms):
             q.setdefault('spread', 0.0)
         parts.append(q)
     parts += sigs + extras
+    fillers(parts, 4 if step_row['step'] == 1 else 5, hit_f, typ, lang, k)
     for p in parts:
         top = 0.97 if p['kind'] == 'emitter' else 1.0     # an emitter's particles are all gone before the look ends
         p['t0'] = round(min(p['t0'], top - 0.04), 3)
@@ -242,6 +283,131 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms):
             if p['r'] * grow > cap * 1.6:
                 p['r'] = round(cap * 1.6 / grow, 4)
     return parts, hit, length, [form for form in order[:max(room, 1)]]
+
+
+AXES = ('shape', 'count', 'path', 'origin', 'length')
+JOINTS_BY = ['user.front', 'user.mouth', 'user.hand', 'user.center', 'user.shoot', 'user.head', 'user.feet']
+SWAP_A = {'glow': 'sphere', 'sphere': 'glow', 'streak': 'cylinder', 'cylinder': 'streak', 'ring': 'slash', 'slash': 'ring', 'cone': 'sphere',
+          'spark': 'shard', 'shard': 'spark', 'puff': 'soft', 'soft': 'puff', 'drop': 'spark', 'streak_p': 'spark', 'leaf': 'shard'}
+SWAP_B = {'glow': 'ring', 'sphere': 'cone', 'streak': 'slash', 'cylinder': 'cone', 'ring': 'glow', 'slash': 'streak', 'cone': 'cylinder',
+          'spark': 'drop', 'shard': 'leaf', 'puff': 'spark', 'soft': 'shard', 'drop': 'puff', 'leaf': 'soft'}
+PICTURES = ('soft', 'spark', 'ring', 'puff', 'streak', 'drop', 'shard', 'leaf')
+
+
+def axes_of(row):
+    """What a viewer tells two looks apart by (MO-5): the shapes drawn, how many things there are, the ways they go, where they start
+    from and how long the look is."""
+    parts = row['parts']
+    shape = sorted({p['shape'] if p['kind'] == 'mesh' else 'e:' + p['picture'] for p in parts})
+    count = sum(p['count'] for p in parts if p['kind'] == 'emitter') + sum(p.get('count', 1) for p in parts if p['kind'] == 'mesh')
+    path = sorted({(p['from'], p['to'], p.get('path', 'straight'), p.get('aim', ''), p.get('lift', 0)) for p in parts})
+    origin = [row['start'], sorted({p['from'] for p in parts})]
+    return {'shape': shape, 'count': count, 'path': path, 'origin': origin, 'length': row['length']}
+
+
+def axes_differing(a, b):
+    return sum(1 for k in AXES if a[k] != b[k])
+
+
+def change(row, axis, i, script_frames):
+    """One axis of a row changed, by the i-th value of its ladder (i from 1): a different shape, more things, another path, another
+    start joint, a longer look. Never shortens anything of the script (MO-16)."""
+    parts = row['parts']
+    if axis == 'shape':
+        table = SWAP_A if i % 2 else SWAP_B
+        for p in parts:
+            if p.get('plane') == 'ground':
+                continue          # a step's shock ring stays a ring
+            key = p['shape'] if p['kind'] == 'mesh' else p['picture']
+            new = table.get(key, key)
+            if p['kind'] == 'mesh':
+                p['shape'] = new if new in ('sphere', 'cone', 'ring', 'streak', 'cylinder', 'slash', 'glow') else p['shape']
+            elif new in PICTURES:
+                p['picture'] = new
+                p['frames'] = 4 if new == 'puff' else 1
+    elif axis == 'count':
+        for p in parts:
+            if p['kind'] == 'emitter':
+                p['count'] = max(1, min(g.MAX_PARTICLES, round(p['count'] * (1 + 0.25 * i))))
+            else:
+                p['count'] = max(p.get('count', 1), 1 + i)
+                p.setdefault('lag', 0.05)
+                p.setdefault('spread', 0.0)
+    elif axis == 'path':
+        movers = ['straight', 'arc', 'homing']
+        launched = [p for p in parts if p['from'] == 'start' and p['to'] == 'end']
+        for p in launched:
+            p['path'] = movers[(movers.index(p.get('path', 'straight')) + i) % 3]
+            p['bend'] = round(0.2 + 0.1 * i, 2)
+        if not launched:
+            for p in parts:
+                if p['kind'] == 'mesh' and p['from'] == 'end' and p['to'] == 'end':
+                    if i % 2:
+                        p['from'] = 'over'
+                    else:
+                        p['lift'] = round(0.3 * i, 2)
+                    break
+    elif axis == 'origin':
+        at = JOINTS_BY.index(row['start']) if row['start'] in JOINTS_BY else 0
+        row['start'] = JOINTS_BY[(at + i) % len(JOINTS_BY)]
+    elif axis == 'length':
+        old = row['length']
+        new = min(g.MAX_FRAMES, old + 6 * i + min(script_frames // 8, 12))
+        for p in parts:
+            top = 0.97 if p['kind'] == 'emitter' else 1.0
+            p['t0'] = round(p['t0'] * old / new, 3)
+            p['t1'] = round(min(top, max(p['t1'] * old / new, p['t0'] + 0.04)), 3)
+        row['length'] = new
+    return row
+
+
+def combos_for(fact):
+    """The pairs of axes a move may be changed in, the ones its script is busiest in first (its sprites for the count, its frames for the
+    length, its pictures for the path, its tasks for the origin, its pictures it may draw for the shape)."""
+    busy = {'count': len(fact['templates']), 'length': fact['frames'], 'path': len(set(t for t, _ in fact['templates'])),
+            'origin': len(fact['tasks']), 'shape': len(fact['all_templates'])}
+    rank = sorted(AXES, key=lambda a: (-busy[a], AXES.index(a)))
+    pairs = [(rank[i], rank[j]) for i in range(5) for j in range(i + 1, 5)]
+    pairs.sort(key=lambda pr: rank.index(pr[0]) + rank.index(pr[1]))
+    return pairs
+
+
+def resolve(rows, bases, made, facts):
+    """Make every pair of moves of one family (type and step) differ in two axes at least (MO-5), by changes that come from each
+    script; the size nudge (`vary`) is the last resort and is counted."""
+    order = sorted(made, key=lambda mid: (-len(facts[mid]['templates']), -facts[mid]['frames'], -len(facts[mid]['tasks']), mid))
+    done = {}
+    NUDGED.clear()
+    for mid in order:
+        n, step_row, parts, hit, length, used = made[mid]
+        fam = (rows[mid]['type'], n)
+        mates = [axes_of(done[o]) for o in done if (rows[o]['type'], made[o][0]) == fam]
+        def view(parts_, row_):
+            return {'parts': parts_, 'start': row_['start'], 'length': row_['length']}
+        best = None
+        for attempt in range(40):
+            row = {'parts': json.loads(json.dumps(parts)), 'start': bases[mid]['start'], 'length': length}
+            if attempt:
+                pair = combos_for(facts[mid])[(attempt - 1) % 10]
+                for axis in pair:
+                    change(row, axis, 1 + (attempt - 1) // 10, facts[mid]['frames'])
+            ax = axes_of(row)
+            if all(axes_differing(ax, m) >= 2 for m in mates):
+                best = row
+                break
+        if best is None:
+            # the last resort: the size nudge on the plainest look, then the same changes again
+            NUDGED.append(mid)
+            row = {'parts': vary(parts, 1 + len(NUDGED) % 8), 'start': bases[mid]['start'], 'length': length}
+            for axis in combos_for(facts[mid])[0]:
+                change(row, axis, 1 + len(NUDGED), facts[mid]['frames'])
+            best = row
+        made[mid] = (n, step_row, best['parts'], hit, best['length'], used)
+        rows[mid]['start'] = best['start']
+        done[mid] = {'parts': best['parts'], 'start': best['start'], 'length': best['length']}
+
+
+NUDGED = []   # the moves that needed the size nudge (a test says there are none)
 
 
 def vary(parts, i):
@@ -278,19 +444,9 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         step_row = steps['steps'][n - 1]
         bases[mid] = dict(row)
         made[mid] = (n, step_row) + compose(mid, fact, row, step_row, typ, lang, form_row, forms)
-    # MO-4: two moves whose scripts draw nothing different (no sprites at all, or the same pictures) would still be one look. They are
-    # told apart by a ladder of VISIBLE changes, in the order of how much of a script each has (the one with most keeps the plain look).
-    groups = {}
-    for mid, (n, step_row, parts, hit, length, used) in made.items():
-        b = bases[mid]
-        groups.setdefault(json.dumps([parts, hit, length, b['body'], b['view'], b['motion']], sort_keys=True), []).append(mid)
-    for members in groups.values():
-        if len(members) < 2:
-            continue
-        members.sort(key=lambda mid: (-len(facts[mid]['templates']), -facts[mid]['frames'], -len(facts[mid]['tasks']), mid))
-        for i, mid in enumerate(members[1:], 1):
-            n, step_row, parts, hit, length, used = made[mid]
-            made[mid] = (n, step_row, vary(parts, i), hit, length, used)
+    # MO-5: moves of one family (a type's moves of one step) differ in at least two of shape, count, path, origin, length. Where the
+    # script's own parts leave two moves alike, the one with the smaller script is changed in the two axes ITS script is busiest in.
+    resolve(rows, bases, made, facts)
     for mid, m in modern['moves'].items():
         row, fact = rows[mid], facts[mid]
         typ = m['type_name']
@@ -331,7 +487,7 @@ def apply(rows, modern, facts, parts_table, steps, languages):
 
 
 def table_doc(table):
-    return {'format': 2, 'ladder': LADDER,
+    return {'format': 2, 'ladder': LADDER, 'nudged': list(NUDGED),
             'about': "Made by tools/gen_move_looks.py (with tools/gen_move_o1.py); never edited by hand. One row for each of FireRed's 354 "
                      "moves (MO-4): its step of strength, the forms of the kit its script's pictures stand for, and the signature that no "
                      "other move has. settled_at is the rung of the ladder (1 to 7) where the move became unlike every other; 0 means it never did.",

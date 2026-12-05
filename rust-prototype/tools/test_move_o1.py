@@ -163,6 +163,31 @@ class NoTwins(unittest.TestCase):
         self.assertEqual(O1['MOVE_FISSURE']['step'], 5)
 
 
+class Variety(unittest.TestCase):
+    """MO-5 and the floors: moves of one family (a type's moves of one step) differ in at least two of shape, count, path, origin and
+    length; a step 1 look has 4 parts at least, a step 2 and over 5; none has more than 16 (MO-32)."""
+
+    def test_two_of_five_between_every_two_moves_of_a_family(self):
+        fam = {}
+        for mid in FACTS:
+            fam.setdefault((LOOKS[mid]['type'], LOOKS[mid]['step']), []).append(mid)
+        for key, moves in fam.items():
+            axes = {m: o1.axes_of(LOOKS[m]) for m in moves}
+            for i, a in enumerate(moves):
+                for b in moves[i + 1:]:
+                    self.assertGreaterEqual(o1.axes_differing(axes[a], axes[b]), 2, f'{a} and {b} ({key}) differ in fewer than two of shape, count, path, origin, length')
+
+    def test_the_floors(self):
+        for mid in FACTS:
+            r = LOOKS[mid]
+            self.assertGreaterEqual(len(r['parts']), 4 if r['step'] == 1 else 5, mid)
+            self.assertLessEqual(len(r['parts']), 16, mid)
+
+    def test_the_size_nudge_is_never_needed(self):
+        # the generator counts the moves it had to nudge in size (the last resort) and writes them down: none
+        self.assertEqual(load('move-o1.json')['nudged'], [])
+
+
 class Wiring(unittest.TestCase):
     """What the game plays (move-looks.json, compiled in) is O1's data: ceilings, dark blend, steps, the wind-up and the added moves."""
 
