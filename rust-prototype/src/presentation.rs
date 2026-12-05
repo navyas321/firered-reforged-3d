@@ -35,9 +35,13 @@ pub(super) struct PlayerEmote;
 
 #[derive(Component)]
 pub(super) struct NpcPart {
-    id: u16,
+    pub(super) id: u16,
     offset: Vec3,
-    emote: bool,
+    pub(super) emote: bool,
+    /// Which mark an emote part is (firered_native_prototype::actors::EMOTE_*): it shows while the person's mark is that kind. 0 for every other part.
+    pub(super) kind: u8,
+    /// A mark of the VS SEEKER's (kind 1 and 2) is turned to the camera and tilted by this much (the bars of the "X").
+    tilt: f32,
     model: Option<Entity>,
     /// A Pokemon placed as an object: its model follows the POKEMON models setting, not the people's (BL-3184).
     pokemon: bool,
@@ -998,7 +1002,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     } else {
         block(c, a, base + offset, size, STONE)
     };
-    c.entity(part).insert(NpcPart { id, offset, emote: false, model, pokemon });
+    c.entity(part).insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., model, pokemon });
 }
 fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model: Option<Entity>) {
     let parts = [
@@ -1055,6 +1059,8 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                 id: npc,
                 offset,
                 emote: false,
+                kind: 0,
+                tilt: 0.,
                 model,
                 pokemon: false,
             });
@@ -1072,7 +1078,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
         c.entity(shadow)
             .insert(PlayerPart(Vec3::new(0., 0.008, 0.)));
         // The same "!" the people have, over the player (shown while Actors::player_emote runs).
-        emote_marks(c, a, pos, |c, e, offset| {
+        emote_marks(c, a, pos, &EMOTE_BANG, |c, e, offset, _| {
             c.entity(e).insert((PlayerPart(offset), PlayerEmote, Visibility::Hidden));
         });
     } else {
@@ -1080,29 +1086,37 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
             id: npc,
             offset: Vec3::new(0., 0.008, 0.),
             emote: false,
+            kind: 0,
+            tilt: 0.,
             model, // the imported model casts a real shadow; hide the block plate with it
             pokemon: false,
         });
-        emote_marks(c, a, pos, |c, e, offset| {
-            c.entity(e).insert((
-                NpcPart {
-                    id: npc,
-                    offset,
-                    emote: true,
-                    model: None,
-                    pokemon: false,
-                },
-                Visibility::Hidden,
-            ));
-        });
+        // The three marks a person shows: "!" (a script, a trainer who saw the player, the VS SEEKER's "not fought yet"), and the
+        // VS SEEKER's "!!" and "X" (vs_seeker.c 572-586). Each is its own parts, shown while the person's mark is its kind.
+        for (kind, marks) in [(firered_native_prototype::actors::EMOTE_EXCLAMATION, &EMOTE_BANG[..]), (firered_native_prototype::actors::EMOTE_DOUBLE_EXCLAMATION, &EMOTE_BANGS[..]), (firered_native_prototype::actors::EMOTE_X, &EMOTE_CROSS[..])] {
+            emote_marks(c, a, pos, marks, |c, e, offset, tilt| {
+                c.entity(e).insert((
+                    NpcPart {
+                        id: npc,
+                        offset,
+                        emote: true,
+                        kind,
+                        tilt,
+                        model: None,
+                        pokemon: false,
+                    },
+                    Visibility::Hidden,
+                ));
+            });
+        }
     }
 }
 /// The parts of the "!" over a head (BL-3219), one rule for the player and for people: each of the bar and the
 /// dot is a red unlit block inside a white unlit outline (a block 0.035 larger on every side, its front faces
 /// culled so only its inside shows around the red one). Neither takes a shadow. `tag` gives each part its markers.
-fn emote_marks(c: &mut Commands, a: &Art, pos: Vec3, mut tag: impl FnMut(&mut Commands, Entity, Vec3)) {
+fn emote_marks(c: &mut Commands, a: &Art, pos: Vec3, marks: &[(Vec3, Vec3, f32)], mut tag: impl FnMut(&mut Commands, Entity, Vec3, f32)) {
     const EDGE: f32 = 0.035;
-    for (offset, size) in EMOTE_MARKS {
+    for &(offset, size, tilt) in marks {
         for (material, grow) in [(&a.mat_mark, 0.), (&a.mat_mark_edge, 2. * EDGE)] {
             let part = c
                 .spawn((
@@ -1114,12 +1128,24 @@ fn emote_marks(c: &mut Commands, a: &Art, pos: Vec3, mut tag: impl FnMut(&mut Co
                     NotShadowReceiver,
                 ))
                 .id();
-            tag(c, part, offset);
+            tag(c, part, offset, tilt);
         }
     }
 }
 /// The "!" over a head: its bar and its dot (offset from the feet, size).
-const EMOTE_MARKS: [(Vec3, Vec3); 2] = [(Vec3::new(0., 1.7, 0.), Vec3::new(0.1, 0.3, 0.1)), (Vec3::new(0., 1.46, 0.), Vec3::splat(0.1))];
+const EMOTE_BANG: [(Vec3, Vec3, f32); 2] = [(Vec3::new(0., 1.7, 0.), Vec3::new(0.1, 0.3, 0.1), 0.), (Vec3::new(0., 1.46, 0.), Vec3::splat(0.1), 0.)];
+/// The "!!" over a head (MOVEMENT_ACTION_EMOTE_DOUBLE_EXCL_MARK): two of the "!" side by side, turned to the camera.
+const EMOTE_BANGS: [(Vec3, Vec3, f32); 4] = [
+    (Vec3::new(-0.16, 1.7, 0.), Vec3::new(0.1, 0.3, 0.1), 0.),
+    (Vec3::new(-0.16, 1.46, 0.), Vec3::splat(0.1), 0.),
+    (Vec3::new(0.16, 1.7, 0.), Vec3::new(0.1, 0.3, 0.1), 0.),
+    (Vec3::new(0.16, 1.46, 0.), Vec3::splat(0.1), 0.),
+];
+/// The "X" over a head (MOVEMENT_ACTION_EMOTE_X): two bars crossing at 45 degrees, turned to the camera.
+const EMOTE_CROSS: [(Vec3, Vec3, f32); 2] = [
+    (Vec3::new(0., 1.62, 0.), Vec3::new(0.1, 0.46, 0.1), std::f32::consts::FRAC_PI_4),
+    (Vec3::new(0., 1.62, 0.), Vec3::new(0.1, 0.46, 0.1), -std::f32::consts::FRAC_PI_4),
+];
 /// Whether a point is inside the third-person camera's picture (its 60-degree view at the window's 16:9).
 pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
     let local = camera.compute_affine().inverse().transform_point3(point);
@@ -3030,7 +3056,7 @@ pub(super) fn animate(
     // Riding (R6): the look-at height and the longest boom come from the mount's measured top, by one function (riding::framing);
     // on foot they are the game's own.
     let (frame_height, frame_boom) = firered_native_prototype::riding::framing(
-        s.game.mount.and_then(|m| catalog.land_mount(m.species)).map_or(0., |r| r.top),
+        catalog.carrier(&s.game).map_or(0., |(_, r)| r.top),
     );
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
@@ -3050,7 +3076,7 @@ pub(super) fn animate(
                 .actors
                 .actors
                 .iter()
-                .any(|a| a.object.local_id == part.id && a.emote > 0)
+                .any(|a| a.object.local_id == part.id && a.emote > 0 && a.emote_kind == part.kind)
             {
                 Visibility::Inherited
             } else {
@@ -3058,9 +3084,23 @@ pub(super) fn animate(
             };
         }
         if let Some((at, facing)) = field.actors.displayed(part.id) {
-            let rotation = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
+            let mut rotation = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
+            // The VS SEEKER's marks face the camera (TS-3), and the "X" bars lean over (their tilt).
+            if part.emote && part.kind != firered_native_prototype::actors::EMOTE_EXCLAMATION {
+                let to = camera.0.translation - Vec3::new(at[0], 0., at[1]);
+                rotation = Quat::from_rotation_y(to.x.atan2(to.z));
+            }
             transform.translation = Vec3::new(at[0], 0., at[1]) + rotation * part.offset;
-            transform.rotation = rotation;
+            // A mark stands on the same ground its person's model does (models.rs Role::Npc adds scenery.ground): on a Let's Go
+            // scenery map with raised ground (Route 3) it would otherwise be drawn under the hill.
+            if part.emote {
+                transform.translation.y += scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+            }
+            transform.rotation = rotation * Quat::from_rotation_z(part.tilt);
+            // A person who wants a rematch waves (vs_seeker.rs wave_pose): the block stand-in lifts with him.
+            if !part.emote {
+                transform.translation.y += field.actors.wave_pose(part.id, time.elapsed_secs()).lift;
+            }
         }
     }
     let yaw = if s.free_active && !s.game.script_locked {
