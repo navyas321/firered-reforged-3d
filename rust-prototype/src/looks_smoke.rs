@@ -8,10 +8,10 @@
 //!
 //! `--battle-looks-pictures MOVE_A,MOVE_B` instead takes six stills of each move's look (400 px a tile once strung) at set
 //! moments of it, with the game's time slowed: `--battle-looks-foe ONIX` (the foe's kind, default CATERPIE) and
-//! `--battle-looks-user 0|1` (which side uses the move). Pictures: looks-<move>-<n>.png next to the exe.
+//! `--battle-looks-user 0|1` (which side uses the move), `--battle-looks-scenes full|plain|off` (BATTLE SCENES). Pictures: looks-<move>-<n>.png next to the exe.
 use super::{Simulation, battle_director, battle_screen, battle_stage, field_screen, models, move_look, move_screen, persistence};
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 use firered_native_prototype::move_looks;
 use firered_native_prototype::show::{AttackClass, ShowEvent};
 use firered_native_prototype::Cell;
@@ -33,6 +33,8 @@ const SLOW_FRAME_MS: f32 = 50.;
 enum Phase {
     #[default]
     Starter,
+    /// `--battle-looks-shiny`: the team screen with a shiny lead, a still of it.
+    Team,
     Begin,
     Opening,
     Real,
@@ -132,6 +134,14 @@ pub(super) struct LooksSmoke {
     /// Real milliseconds of every frame while a look played: the frame-time counts of a run (DENSE PARTICLES on or off).
     frame_ms: Vec<f32>,
     shots: Vec<String>,
+    /// `--battle-looks-shiny` (SH-7): the proof of 0.18.0 part A: the team screen's shiny lead and a shiny wild foe's sparkle.
+    shiny: bool,
+    shiny_notes: Vec<String>,
+    shiny_stills: u32,
+    /// `--battle-looks-size` (SZ-8): the proof of 0.18.0 part B in a battle: a wild Pidgey made XL (scalar 250) comes out drawn larger; a still of it.
+    size_proof: bool,
+    stars_max: usize,
+    sparkle_frames: u32,
     done: bool,
 }
 
@@ -177,6 +187,8 @@ impl LooksSmoke {
             user: after("--battle-looks-user").and_then(|s| s.parse().ok()),
             when: after("--battle-looks-when").unwrap_or_default(),
             double: args.iter().any(|a| a == "--battle-looks-double"),
+            shiny: args.iter().any(|a| a == "--battle-looks-shiny"),
+            size_proof: args.iter().any(|a| a == "--battle-looks-size"),
             late: args.iter().any(|a| a == "--battle-looks-late"),
             times: after("--battle-looks-times").map(|l| l.split(',').filter_map(|s| s.trim().parse().ok()).collect()).unwrap_or_default(),
             since: 0.,
@@ -184,6 +196,29 @@ impl LooksSmoke {
             ..default()
         }
     }
+}
+
+/// Where the two Pokemon of a sheet's still stand in the picture, as fractions of it (left, top, right, bottom): the box round both
+/// models, feet to head and a little to each side, as the scene camera sees them now. The sheet tool crops its still to this (a
+/// still written as `<name>.png` gets `<name>.png.box`). None when the camera or a model is not there.
+fn pair_box(view: &Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>, characters: &Query<(&models::Character, &Transform, &Visibility)>, catalog: Option<&models::Catalog>, sides: [usize; 2]) -> Option<[f32; 4]> {
+    let (camera, at) = view.single().ok()?;
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for (ch, tr, _) in characters {
+        if !ch.ready || !ch.battle_side().is_some_and(|s| sides.contains(&s)) {
+            continue;
+        }
+        let h = catalog.map_or(0.7, |c| c.height(&ch.key)).max(0.3);
+        let (feet, wide) = (tr.translation, Vec3::X * 0.4 * h);
+        for p in [feet - wide, feet + wide, feet + Vec3::Y * h - wide, feet + Vec3::Y * h + wide] {
+            if let Some(n) = camera.world_to_ndc(at, p) {
+                let uv = Vec2::new((n.x + 1.) * 0.5, (1. - n.y) * 0.5);
+                lo = lo.min(uv);
+                hi = hi.max(uv);
+            }
+        }
+    }
+    (lo.x < hi.x && lo.y < hi.y && lo.is_finite() && hi.is_finite()).then(|| [lo.x.clamp(0., 1.), lo.y.clamp(0., 1.), hi.x.clamp(0., 1.), hi.y.clamp(0., 1.)])
 }
 
 /// Every move the game ships (FireRed's and the added ones): the ids the rows must cover.
@@ -210,7 +245,7 @@ pub(super) fn drive(
     parts: Query<(), With<move_look::LookPart>>,
     characters: Query<(&models::Character, &Transform, &Visibility)>,
     tint: Query<&Visibility, With<move_screen::TintQuad>>,
-    (mats, draw): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>),
+    (mats, draw, stars, view, catalog): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>, Query<(), With<super::shiny_sparkle::BattleStar>>, Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>, Option<Res<models::Catalog>>),
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -239,10 +274,13 @@ pub(super) fn drive(
         if !sm.slow.is_empty() {
             failures.push(format!("{} frames over {SLOW_FRAME_MS} ms during a look, the first: {}", sm.slow.len(), sm.slow[0]));
         }
-        if !sm.pictures && sm.real_look.is_none() {
+        if sm.shiny && (sm.sparkle_frames == 0 || sm.stars_max == 0) {
+            failures.push(format!("the shiny foe's sparkle drew nothing (frames {}, most stars {})", sm.sparkle_frames, sm.stars_max));
+        }
+        if !sm.pictures && !sm.shiny && !sm.size_proof && sm.real_look.is_none() {
             failures.push("the real turn (the key, the engine, the director) showed no look".into());
         }
-        if !sm.pictures && sm.at < sm.moves.len() {
+        if !sm.pictures && !sm.shiny && !sm.size_proof && sm.at < sm.moves.len() {
             failures.push(format!("stopped after {} of {} moves", sm.at, sm.moves.len()));
         }
         let passed = failures.is_empty();
@@ -277,6 +315,8 @@ pub(super) fn drive(
             "real_turn_look": sm.real_look,
             "models_checked_on_their_spots": sm.models_checked,
             "pictures": sm.shots,
+            "size_proof": if sm.size_proof { serde_json::json!({"notes": sm.shiny_notes}) } else { serde_json::Value::Null },
+            "shiny_proof": if sm.shiny { serde_json::json!({"notes": sm.shiny_notes, "sparkle_frames": sm.sparkle_frames, "most_stars_at_once": sm.stars_max}) } else { serde_json::Value::Null },
             "failures": failures,
             "frames": sm.frames,
         });
@@ -309,16 +349,61 @@ pub(super) fn drive(
                 return;
             }
             {
-                session.state.rules = Some(firered_native_prototype::core::Rules::firered());
+                let mut rules = firered_native_prototype::core::Rules::firered();
+                // `--battle-looks-scenes full|plain|off`: the O2 strips (MO-26); without it the run is FireRed's own (PLAIN).
+                let args: Vec<String> = std::env::args().collect();
+                if let Some(v) = args.iter().position(|a| a == "--battle-looks-scenes").and_then(|i| args.get(i + 1)) {
+                    rules.battle_scenes = Some(match v.as_str() { "full" => 0, "off" => 2, _ => 1 });
+                }
+                session.state.rules = Some(rules);
                 session.follow_rules();
                 let persistence::Session { data, state, .. } = &mut *session;
                 if let Some(m) = state.party.first_mut() {
                     m.set_moves(data, data.initial_moves(m.species, m.level));
                 }
             }
-            s.place("route1", Cell(10, 6), None);
-            sm.phase = Phase::Begin;
+            // `--battle-looks-at MAP:X:Y`: where the battle is fought (a place with no clear strip of ground gets the far stage).
+            let args: Vec<String> = std::env::args().collect();
+            let (at_map, at_cell) = args
+                .iter()
+                .position(|a| a == "--battle-looks-at")
+                .and_then(|i| args.get(i + 1))
+                .and_then(|v| {
+                    let mut p = v.split(':');
+                    Some((p.next()?.to_string(), Cell(p.next()?.parse().ok()?, p.next()?.parse().ok()?)))
+                })
+                .unwrap_or(("route1".to_string(), Cell(10, 6)));
+            s.place(&at_map, at_cell, None);
+            if sm.shiny {
+                // The lead is a shiny one (its OT id equals its personality: the shiny value is 0).
+                let persistence::Session { data, state, .. } = &mut *session;
+                if let Some(m) = state.party.first_mut() {
+                    m.ot_id = m.personality;
+                    let key = models::mon_key(data, m);
+                    sm.shiny_notes.push(format!("lead {} shiny {} drawn as {key}", m.species, m.is_shiny()));
+                }
+                sm.phase = Phase::Team;
+            } else {
+                sm.phase = Phase::Begin;
+            }
             sm.phase_frames = 0;
+        }
+        Phase::Team => {
+            // The POKEMON screen with the shiny lead: opened with T, a still, closed with Esc.
+            match sm.phase_frames {
+                1 => keys.press(KeyCode::KeyT),
+                140 => {
+                    let name = "shiny-team.png".to_string();
+                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                    sm.shots.push(name);
+                }
+                200 => keys.press(KeyCode::Escape),
+                260 => {
+                    sm.phase = Phase::Begin;
+                    sm.phase_frames = 0;
+                }
+                _ => {}
+            }
         }
         Phase::Begin => {
             if battle.active || !director.player.idle_or_done() || sm.phase_frames < 20 {
@@ -385,7 +470,38 @@ pub(super) fn drive(
                 sm.phase_frames = 0;
                 return;
             }
-            if let Err(e) = field_screen::begin_wild_battle(&foe, 3, 0, &mut field, &mut s, &mut session, &mut battle) {
+            let made = if sm.shiny {
+                let persistence::Session { data, state, .. } = &mut *session;
+                match firered_native_prototype::encounter::create_land_mon(data, state, "PIDGEY", 3) {
+                    Ok(mut m) => {
+                        m.ot_id = m.personality;
+                        Some(m)
+                    }
+                    Err(e) => {
+                        sm.failures.push(format!("no shiny foe: {e}"));
+                        finish(sm, &session, &mut exit);
+                        return;
+                    }
+                }
+            } else if sm.size_proof {
+                // SZ-8: the wild Pokemon the spawner makes (create_land_mon), with the scalar 250 (XL) the roll can give.
+                let persistence::Session { data, state, .. } = &mut *session;
+                match firered_native_prototype::encounter::create_land_mon(data, state, "PIDGEY", 3) {
+                    Ok(mut m) => {
+                        m.size = 250;
+                        Some(m)
+                    }
+                    Err(e) => {
+                        sm.failures.push(format!("no wild foe: {e}"));
+                        finish(sm, &session, &mut exit);
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            let foe = if sm.shiny || sm.size_proof { "PIDGEY".to_string() } else { foe };
+            if let Err(e) = field_screen::begin_wild_battle_as(&foe, 3, 0, firered_native_prototype::battle::Ghost::None, made, &mut field, &mut s, &mut session, &mut battle) {
                 sm.failures.push(format!("the battle did not start: {e}"));
                 finish(sm, &session, &mut exit);
                 return;
@@ -400,6 +516,46 @@ pub(super) fn drive(
             sm.phase_frames = 0;
         }
         Phase::Opening => {
+            if sm.size_proof {
+                // The foe is out and the buttons are up: one still, then the facts, then the proof is over.
+                if director.player.choosing() && battle.active {
+                    if sm.shiny_stills == 0 {
+                        let name = "size-battle.png".to_string();
+                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        sm.shots.push(name);
+                        sm.shiny_stills = 1;
+                        sm.phase_frames = 0;
+                    } else if sm.phase_frames > 60 {
+                        let foe = &battle.battle.mons[1];
+                        let factor = firered_native_prototype::size::factor(foe.size);
+                        sm.shiny_notes.push(format!("wild foe {} scalar {} class {:?} drawn {:.3} times", foe.species, foe.size, firered_native_prototype::size::Class::of(foe.size), factor));
+                        if foe.size != 250 || (factor - 1.19).abs() > 0.01 {
+                            sm.failures.push(format!("the foe is not the XL it was made (scalar {})", foe.size));
+                        }
+                        finish(sm, &session, &mut exit);
+                    }
+                }
+                return;
+            }
+            if sm.shiny {
+                // The sparkle: stills while it plays, then the proof is over.
+                if let Some((_, frame)) = director.player.sparkle {
+                    sm.sparkle_frames += 1;
+                    sm.stars_max = sm.stars_max.max(stars.iter().count());
+                    for (i, at) in [10.0f32, 22.0, 34.0].into_iter().enumerate() {
+                        if sm.shiny_stills as usize == i && frame >= at {
+                            let name = format!("shiny-sparkle-{}.png", i + 1);
+                            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                            sm.shots.push(name);
+                            sm.shiny_stills += 1;
+                        }
+                    }
+                } else if sm.sparkle_frames > 0 {
+                    sm.shiny_notes.push(format!("sparkle played {} frames, most stars {}", sm.sparkle_frames, sm.stars_max));
+                    finish(sm, &session, &mut exit);
+                }
+                return;
+            }
             // The opening plays at the game's own time; then the buttons.
             if director.player.choosing() && battle.active {
                 if sm.double {
@@ -442,7 +598,8 @@ pub(super) fn drive(
                 return;
             }
             let (id, class, at_self) = sm.moves[sm.at].clone();
-            let side = sm.user.unwrap_or(sm.at % 2);
+            // A sheet shoots the player's own Pokemon using the move (the near one); the checks alternate the side.
+            let side = sm.user.unwrap_or(if sm.sheet { 0 } else { sm.at % 2 });
             // A status condition's own look (`STATUS_BRN`, `_PSN`, `_PRZ`, `_SLP`, `_FRZ`, `_CNF`): the engine's event, played on the side.
             if let Some(key) = id.strip_prefix("STATUS_") {
                 if !sm.injected {
@@ -559,6 +716,13 @@ pub(super) fn drive(
                     Kind::Multi => (0..3).map(|n| event(false, true, n)).collect(),
                     Kind::TwoTurn => vec![event(true, true, 0), event(false, true, 1)],
                 };
+                // A picture run shows the move's own words in the box (FireRed's "<name> used <MOVE>!"), not the real turn's last line.
+                let mut events = events;
+                if sm.pictures && matches!(kind, Kind::Plain) && !move_looks::is_stat_look(&id) && scene.is_none() {
+                    let user = battle.battle.mons.get(side).map_or_else(String::new, |m| if side == 1 { format!("Wild {}", m.name) } else { m.name.clone() });
+                    let words = id.trim_start_matches("MOVE_").replace('_', " ");
+                    events.insert(0, ShowEvent::Line { text: format!("{user} used {words}!"), id: None });
+                }
                 if kind == Kind::Plain {
                     *sm.recipes.entry(row.recipe.clone()).or_default() += 1;
                 }
@@ -623,9 +787,11 @@ pub(super) fn drive(
                 sm.parts_max = sm.parts_max.max(parts.iter().count() + usize::from(director.player.screen_fx.stripe.as_ref().is_some_and(|s| s.alpha > 0.)));
                 if sm.pictures {
                     // Both models in frame: the pictures are all taken from the main view.
-                    force_main = true;
-                    let u = (l.t / l.length).clamp(0., 1.);
-                    let hit = l.hit_secs / l.length;
+                    // `--battle-looks-own-view`: the stills keep the camera the director gives the look (the attacker's side), not the wide shot.
+                    force_main = !std::env::args().any(|a| a == "--battle-looks-own-view");
+                    // The moments are the ROW's (the look draws by t over the row's length, which a longer FireRed script does not change).
+                    let u = (l.t / l.row_length.max(0.01)).clamp(0., 1.);
+                    let hit = l.hit_secs / l.row_length.max(0.01);
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
                     while sm.times_done < sm.times.len() && sm.since >= sm.times[sm.times_done] {
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.times_done + 1);
@@ -633,7 +799,7 @@ pub(super) fn drive(
                         sm.shots.push(name);
                         sm.times_done += 1;
                     }
-                    let plan: &[f32] = if !sm.times.is_empty() { &[] } else if scene.is_some() { &SCENE_STILLS } else if sm.late { &[-1.0] } else if sm.sheet || sm.when == "hit" { &[0.0] } else { &STILLS };
+                    let plan: &[f32] = if !sm.times.is_empty() { &[] } else if scene.is_some() { &SCENE_STILLS } else if sm.late { &[-1.0] } else if sm.sheet { &[0.0, 0.7] } else if sm.when == "hit" { &[0.0] } else { &STILLS };
                     // `--battle-looks-when`: the one still is taken when the asked screen task shows (or, if it never does, near the end).
                     let fx = &director.player.screen_fx;
                     let shaking = fx.camera != [0.; 3] || fx.ground != [0.; 3] || director.player.mon_pose.iter().any(|p| p.offset.iter().any(|v| v.abs() > 0.05));
@@ -650,12 +816,22 @@ pub(super) fn drive(
                         sm.shots.push(name);
                         sm.stills = 1;
                     }
+                    // A sheet's stills come with the screen box of the two Pokemon, for the tool to crop to.
+                    let pair = if sm.sheet { pair_box(&view, &characters, catalog.as_deref(), [side, side ^ 1]) } else { None };
                     while sm.when.is_empty() || sm.when == "hit" {
                         if !(sm.stills < plan.len() && u >= at(plan[sm.stills])) {
                             break;
                         }
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        let mut shot = c.spawn(Screenshot::primary_window());
+                        shot.observe(save_to_disk(path.with_file_name(&name)));
+                        // The box is written when the still is taken (a failed still leaves none).
+                        if let Some(b) = pair {
+                            let boxed = path.with_file_name(format!("{name}.box"));
+                            shot.observe(move |_: On<ScreenshotCaptured>| {
+                                let _ = std::fs::write(&boxed, format!("{:.4} {:.4} {:.4} {:.4}\n", b[0], b[1], b[2], b[3]));
+                            });
+                        }
                         sm.shots.push(name);
                         sm.stills += 1;
                     }

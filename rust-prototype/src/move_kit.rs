@@ -43,6 +43,8 @@ pub(super) struct Kit {
     pub slash: Handle<Mesh>,
     pub quad: Handle<Mesh>,
     pub pictures: HashMap<&'static str, Handle<Image>>,
+    /// Let's Go's pictures a player's Setup made (O4), by the name a row wears (`lg:<stem>`); empty without Let's Go.
+    pub external: HashMap<String, Handle<Image>>,
 }
 
 impl Kit {
@@ -55,10 +57,14 @@ impl Kit {
             slash: meshes.add(slash_mesh()),
             quad: meshes.add(Rectangle::new(1., 1.)),
             pictures: PICTURES.iter().map(|(name, frames)| (*name, images.add(picture(name, *frames)))).collect(),
+            external: HashMap::new(),
         }
     }
     /// A picture by name ("soft" when the kit has none of that name).
     pub fn picture(&self, name: &str) -> Handle<Image> {
+        if let Some(h) = self.external.get(name) {
+            return h.clone();
+        }
         self.pictures.get(name).or_else(|| self.pictures.get("soft")).cloned().unwrap_or_default()
     }
 }
@@ -91,7 +97,8 @@ impl Materials {
             return h.clone();
         }
         let (which, frame, add, a, c) = key;
-        let picture = PICTURES.get(usize::from(which)).map(|(n, _)| *n);
+        let external = external_names();
+        let picture = PICTURES.get(usize::from(which)).map(|(n, _)| *n).or_else(|| usize::from(which).checked_sub(PICTURES.len()).and_then(|i| external.get(i)).map(String::as_str));
         let frames = picture.and_then(|n| PICTURES.iter().find(|(p, _)| *p == n)).map_or(1, |(_, f)| *f).max(1);
         let frame = u32::from(frame);
         let handle = assets.add(StandardMaterial {
@@ -112,6 +119,19 @@ impl Materials {
     }
 }
 
+/// The names of Let's Go's pictures a player's rows wear (`lg:<stem>`, in order), set once at the game's start before anything is made: a
+/// picture's place in this list is its place in a material's key (after the kit's own).
+static EXTERNAL: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// Sets the list (once; a second call is ignored).
+pub fn set_external(names: Vec<String>) {
+    let _ = EXTERNAL.set(names);
+}
+
+fn external_names() -> &'static [String] {
+    EXTERNAL.get().map_or(&[][..], |v| v.as_slice())
+}
+
 /// A shared material's identity: picture (255 none), sheet frame, additive, opacity step, colour steps.
 pub(super) type Key = (u8, u8, bool, u8, [u8; 3]);
 /// Colour to 2 bits a channel (0 to 3 thirds) and opacity to sixths: a small closed set (all of it made at a battle's start).
@@ -125,7 +145,7 @@ pub(super) fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3]
         return None;
     }
     let q = |c: f32| (c.clamp(0., 1.) * COLOUR_STEPS).round() as u8;
-    let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n)).map_or(255, |i| i as u8);
+    let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n).or_else(|| external_names().iter().position(|e| e == n).map(|i| PICTURES.len() + i))).filter(|i| *i < 250).map_or(255, |i| i as u8);
     Some((which, frame.min(255) as u8, add, a, [q(rgb[0]), q(rgb[1]), q(rgb[2])]))
 }
 
@@ -264,6 +284,8 @@ pub(super) struct Scene<'a> {
     pub origin: &'a dyn Fn(f32) -> Vec3,
     pub way: Vec3,
     pub height: f32,
+    /// What the particles' SIZES are measured by (the stage unit may make it more than `height`; speeds, gravity and spread keep `height`).
+    pub size_height: f32,
     pub secs: f32,
     pub dir: f32,
     pub serial: u32,
@@ -331,7 +353,7 @@ pub(super) fn particle(e: &Emitter, k: u32, u: f32, s: &Scene) -> Option<Particl
     let step = age_step(age);
     Some(Particle {
         pos,
-        radius: ((e.size[0] + (e.size[1] - e.size[0]) * age) * s.height).max(0.012),
+        radius: ((e.size[0] + (e.size[1] - e.size[0]) * age) * s.size_height).max(0.012),
         alpha: emitter_alpha(e, step),
         age: step,
         frame: emitter_frame(e, step),
@@ -375,7 +397,7 @@ mod tests {
         }
     }
     fn scene<'a>(origin: &'a dyn Fn(f32) -> Vec3) -> Scene<'a> {
-        Scene { origin, way: Vec3::X, height: 1., secs: 1., dir: 1., serial: 7, piece: 0 }
+        Scene { origin, way: Vec3::X, height: 1., size_height: 1., secs: 1., dir: 1., serial: 7, piece: 0 }
     }
 
     /// A particle is alive only from its birth for its life, is the same every time it is asked, and is born where the emitter's
