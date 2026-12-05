@@ -1832,10 +1832,65 @@ def make_exterior(mid, models, out):
     root = (row['root'][0], row['root'][1], SCALE)
     pier = models.get(SHIPS[mid]['pier'][0], SHIPS[mid]['pier'][1], root)
     res, grid, holes = terrain.heightmap(pier['m'], root, w, h, holes=True)
+    heights_orig_holes = [list(r) for r in holes]
     # The sea's surface (the harbour sea's flat plane), so the game draws sea, not a hole, on a water cell the pier's ground leaves bare.
     sea_y = _sea_level(os.path.join(out, '%s_sea.glb' % mid), mid)
     heights = dict(res=res, width=w, height=h, grid=grid, water=sea_y, trees=[], ponds=[], ramps=[], cover=[[1.0] * w for _ in range(h)],
                    holes=[''.join('1' if v else '0' for v in r) for r in holes])
+    # The walkway rule: where this map's own model (the pier) leaves a dry cell without ground and the neighbour's model (here the town the
+    # harbour is the south edge of, at the same offset as the pier) covers it, the neighbour's model is drawn there, before any kit fall-back:
+    # its ground goes into the height map and its triangles over those cells into a scene of their own.
+    town_row = plan()[spec['like']][0]
+    town = models.get(town_row['area'], town_row['model'], root)
+    t_res, t_grid, t_holes = terrain.heightmap(town['m'], root, w, h, holes=True)
+    assert t_res == res, (t_res, res)
+    tiles = fm['tiles']
+
+    def dry_cell(x, z):
+        return 0 <= x < w and 0 <= z < h and tiles[z][x] != 'W'
+
+    def sample_of(x, z):
+        return int((z + 0.5) * res), int((x + 0.5) * res)
+
+    taken = 0
+    for j in range(len(grid)):
+        for i2 in range(len(grid[0])):
+            cx, cz = int(math.floor((i2 + 0.5) / res - 0.5 + 0.5)), int(math.floor((j + 0.5) / res - 0.5 + 0.5))
+            if holes[j][i2] and not t_holes[j][i2] and dry_cell(cx, cz):
+                grid[j][i2] = t_grid[j][i2]      # the walking height; the sample stays a hole (the game draws no kit ground on a neighbour's cells, and sea where the model has no piece)
+                taken += 1
+    heights['grid'] = grid
+    heights['holes'] = [''.join('1' if v else '0' for v in r) for r in holes]
+    s = SCALE
+
+    drawn_cells = set()
+
+    def town_drop(name, c):
+        if scenery_kinds.kind(name) == 'water':
+            return True
+        # A triangle stays only if its middle and its three corners (pulled a tenth in) lie over dry cells the pier leaves bare: its
+        # edge then ends on the cell's edge, never in a long wedge over the water.
+        points = [(c[0], c[1])] + [(k[0] + (c[0] - k[0]) * 0.1, k[1] + (c[1] - k[1]) * 0.1) for k in c[3]]
+        for n, (px, pz) in enumerate(points):
+            cx, cz = area_rules.cell_of(px * s + root[0], pz * s + root[1])
+            # Every point lies over a dry cell; its middle also over a cell the pier leaves bare, so a triangle across the pier's edge is kept
+            # (dropping it left a black cell where neither the town's piece nor the pier's reached).
+            if not dry_cell(cx, cz) or (n == 0 and not heights_holes_at(*sample_of(cx, cz))):
+                return True
+        for px, pz in points:
+            drawn_cells.add(area_rules.cell_of(px * s + root[0], pz * s + root[1]))
+        return False
+
+    pier_holes = [[bool(v) for v in r] for r in heights_orig_holes]
+
+    def heights_holes_at(j, i2):
+        return pier_holes[j][i2] if 0 <= j < len(pier_holes) and 0 <= i2 < len(pier_holes[0]) else False
+    town_dst = os.path.join(out, '%s_town.glb' % mid)
+    gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop)
+    extra.append(dict(path='letsgo/%s' % os.path.basename(town_dst), source='bin/archive/field/%s/%s.gfpak (the town the harbour is the south edge of, only where the pier has no ground)' % (town_row['area'], town_row['model']),
+                      sha256=hashlib.sha256(open(town_dst, 'rb').read()).hexdigest()))
+    # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
+    heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     return dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right'],
                 fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])

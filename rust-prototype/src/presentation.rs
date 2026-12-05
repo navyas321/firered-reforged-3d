@@ -1439,7 +1439,7 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
         super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &standable);
     } else {
         // 0.17.1: a cell with no Let's Go ground under it gets FireRed's own ground, never over water (the sea round a dock stays open sea).
-        let dry = |x: i32, z: i32| !m.in_bounds(Cell(x, z)) || m.tiles[z as usize].as_bytes()[x as usize] != b'W';
+        let dry = |x: i32, z: i32| !g.neighbour.contains(&(x, z)) && (!m.in_bounds(Cell(x, z)) || m.tiles[z as usize].as_bytes()[x as usize] != b'W');
         let all = fill.clone();
         super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &dry);
         // A water cell the model's ground leaves bare is sea at the harbour's own level, never a hole one sees black through.
