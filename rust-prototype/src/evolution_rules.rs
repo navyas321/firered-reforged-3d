@@ -12,8 +12,9 @@
 //! - BEAUTY. FireRed reads the Pokemon's contest BEAUTY (condition 1); this game has no contests, Pokeblocks or Poffins, so the field never
 //!   rises from 0. The rule picked (`beauty`): the field as it is, and a Pokemon at the top friendship (255), the care Pokeblocks stand for,
 //!   counts as BEAUTY 170 (MILOTIC's bar). One function; a later piece with a real source replaces the second term.
-//! - SHEDINJA. FireRed's CreateShedinja (evolution_scene.c 550-590) asks for a spare team slot only; the rule here, as the design says,
-//!   asks for the slot and one POKe BALL in the bag, which the new Pokemon takes (`spawn_shedinja`).
+//! - SHEDINJA. FireRed's CreateShedinja (evolution_scene.c 550-590) asks for a spare team slot only, and so it does under FireRed original's
+//!   rules. Under MODERN BATTLES it is the later games' rule: the slot and one POKe BALL in the bag, which the new Pokemon takes
+//!   (`spawn_shedinja`).
 //!
 //! Every evolution into a kind past the first 151 waits for the National POKeDEX (`item_use::evolution_gated`, asked by the caller).
 use crate::core::{Data, FriendshipEvent, Pokemon, State};
@@ -78,9 +79,9 @@ pub fn target(data: &Data, mon: &Pokemon, hour: Option<f32>) -> Option<u16> {
     found
 }
 
-/// CreateShedinja (evolution_scene.c 550-590) with the ball: when `before` (a Nincada, as it was) has just evolved into NINJASK, a spare team
-/// slot and a POKe BALL in the bag make a SHEDINJA of the same Pokemon (its personality, level and experience; no item, no status), the ball
-/// is used up, and the POKeDEX sees and catches it. Returns whether one was made.
+/// CreateShedinja (evolution_scene.c 550-590), with the later games' ball under MODERN BATTLES: when `before` (a Nincada, as it was) has just evolved into NINJASK, a spare team
+/// slot (FireRed original) and, under MODERN BATTLES, a POKe BALL in the bag as well make a SHEDINJA of the same Pokemon (its personality, level
+/// and experience; no item, no status), the ball is used up (Modern only), and the POKeDEX sees and catches it. Returns whether one was made.
 pub fn spawn_shedinja(data: &Data, state: &mut State, before: &Pokemon, evolved_into: u16, kind_name: impl Fn(u16) -> String) -> Result<bool, String> {
     let rows = &data.species.get(&before.species).ok_or("no such kind")?.evolutions;
     let (Some(ninjask), Some(shedinja)) = (
@@ -90,10 +91,13 @@ pub fn spawn_shedinja(data: &Data, state: &mut State, before: &Pokemon, evolved_
         return Ok(false);
     };
     let ball = data.id("ITEM_POKE_BALL")?;
-    if evolved_into != ninjask || state.party.len() >= 6 || !state.bag.has(data, ball, 1) {
+    let ball_rule = state.rules().split;
+    if evolved_into != ninjask || state.party.len() >= 6 || (ball_rule && !state.bag.has(data, ball, 1)) {
         return Ok(false);
     }
-    state.bag.remove(data, ball, 1);
+    if ball_rule {
+        state.bag.remove(data, ball, 1);
+    }
     let mut made = before.clone();
     made.held_item = 0;
     made.status = 0;
@@ -205,7 +209,7 @@ mod tests {
         assert_eq!(target(&data, &w, None), None);
     }
 
-    /// NINCADA at level 20 is NINJASK; SHEDINJA comes with it only with a spare slot and a POKe BALL, which it takes.
+    /// NINCADA at level 20 is NINJASK; SHEDINJA comes with it with a spare slot, and under Modern a POKe BALL, which it takes.
     #[test]
     fn nincada_makes_shedinja_with_a_slot_and_a_ball() {
         let data = Data::source();
@@ -217,6 +221,17 @@ mod tests {
         assert_eq!(target(&data, &n, None), Some(ninjask), "SHEDINJA is never the target");
         let name = |k: u16| format!("K{k}");
         let mut state = State::new(&data, 1, 1);
+        // FireRed original: the spare slot alone, and no ball is taken.
+        let mut original = State::new(&data, 1, 1);
+        original.rules = Some(crate::core::Rules::firered());
+        original.party.push(n.clone());
+        assert!(spawn_shedinja(&data, &mut original, &n, ninjask, name).unwrap(), "no ball asked for");
+        assert_eq!((original.party.len(), original.party[1].species), (2, shedinja));
+        while original.party.len() < 6 {
+            original.party.push(n.clone());
+        }
+        assert!(!spawn_shedinja(&data, &mut original, &n, ninjask, name).unwrap(), "no spare slot");
+        // Modern: the slot and a ball.
         state.party.push(n.clone());
         // No ball: no SHEDINJA.
         assert!(!spawn_shedinja(&data, &mut state, &n, ninjask, name).unwrap());
