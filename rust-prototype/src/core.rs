@@ -1510,6 +1510,10 @@ pub struct State {
     /// before the FAME CHECKER was built: `fame_checker::catch_up_save` gives it what the save's story flags say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fame_checker: Option<crate::fame_checker::FameChecker>,
+    /// gSaveBlock1Ptr->towerChallengeId and trainerTower[4] (trainer_tower.rs; 0.22.0 TT-5, TT-6): the Trainer Tower's mode in play and
+    /// each mode's record. Absent in a save made before it, and left out of one that has not entered the Tower.
+    #[serde(default, skip_serializing_if = "crate::trainer_tower::Tower::is_new")]
+    pub tower: crate::trainer_tower::Tower,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -2127,6 +2131,7 @@ impl State {
             vs_seeker: Default::default(),
             // NewGameInitData: ResetFameChecker.
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
+            tower: crate::trainer_tower::Tower::default(),
             pc_box_to_send_mon: 0,
             roamers: Default::default(),
             lati: Default::default(),

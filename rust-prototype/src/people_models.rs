@@ -221,6 +221,10 @@ impl Table {
     pub fn picture(&self, id: u16) -> Option<String> {
         self.kinds.iter().find(|(_, r)| r.id == Some(id)).map(|(k, _)| format!("{PREFIX}{k}"))
     }
+    /// FireRed's number of the picture `graphics` names (what a script's VAR_OBJ_GFX_ID_n holds), if the table has it.
+    pub fn number(&self, graphics: &str) -> Option<u16> {
+        self.row(graphics).and_then(|r| r.id)
+    }
     /// The picture to draw at play time (PM-8): a variable picture becomes the one its variable holds; any
     /// other comes back as it is. A value the table has no row for stays the variable picture (the stand-in).
     pub fn resolve(&self, graphics: &str, var: impl Fn(u16) -> Option<u16>) -> String {

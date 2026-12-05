@@ -8,6 +8,9 @@ pub mod town_map;
 pub mod legend;
 pub mod lift;
 pub mod seagallop;
+pub mod easy_chat;
+pub mod tower_sets;
+pub mod trainer_tower;
 pub mod spin_marks;
 pub mod fishing;
 pub mod added_items;
@@ -438,6 +441,12 @@ pub struct Map {
     /// The layouts this map's own scripts switch to (see [`AltLayout`]); none for most maps and for an import from before them.
     #[serde(default)]
     pub alt_layouts: Vec<AltLayout>,
+    /// The name of the second layout showing now (`set_layout_named`); None while the first one shows.
+    #[serde(skip)]
+    pub on_layout: Option<String>,
+    /// The first layout, kept while a second one shows so it can come back (the Trainer Tower's floors change with each run).
+    #[serde(skip)]
+    pub first_layout: Option<Box<AltLayout>>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct World {
@@ -730,6 +739,41 @@ impl Map {
         self.tiles = alt.tiles;
         true
     }
+    /// SetCurrentMapLayout by the layout's name (`Some("doubles")`) or back to the map's first layout (`None`): the Trainer Tower's floors
+    /// take the layout of the run's mode each time the script runs (trainer_tower.c sFloorLayouts), so a floor shown as a double floor
+    /// must come back as a single one. False, and nothing changes, when the map has no second layout of that name.
+    pub fn set_layout_named(&mut self, name: Option<&str>) -> bool {
+        if self.on_layout.as_deref() == name {
+            return true;
+        }
+        if let Some(name) = name {
+            if !self.alt_layouts.iter().any(|a| a.name == name) {
+                return false;
+            }
+        }
+        if let Some(first) = self.first_layout.take() {
+            let first = *first;
+            self.cells = first.cells;
+            self.behaviors = first.behaviors;
+            self.terrains = first.terrains;
+            self.encounter_types = first.encounter_types;
+            self.tiles = first.tiles;
+            self.on_layout = None;
+        }
+        let Some(name) = name else { return true };
+        let Some(alt) = self.alt_layouts.iter().find(|a| a.name == name).cloned() else { return false };
+        self.first_layout = Some(Box::new(AltLayout {
+            name: String::new(),
+            id: 0,
+            tiles: std::mem::replace(&mut self.tiles, alt.tiles),
+            cells: std::mem::replace(&mut self.cells, alt.cells),
+            behaviors: std::mem::replace(&mut self.behaviors, alt.behaviors),
+            terrains: std::mem::replace(&mut self.terrains, alt.terrains),
+            encounter_types: std::mem::replace(&mut self.encounter_types, alt.encounter_types),
+        }));
+        self.on_layout = Some(name.to_string());
+        true
+    }
     pub fn terrain_walkable(&self, p: Cell) -> bool {
         self.in_bounds(p) && ((self.cell(p) >> 10) & 3) == 0
     }
@@ -773,6 +817,8 @@ impl Map {
             tilesets: vec![],
             tree_metatiles: None,
             alt_layouts: vec![],
+            on_layout: None,
+            first_layout: None,
             dynamic_warps: Vec::new(),
         }
     }

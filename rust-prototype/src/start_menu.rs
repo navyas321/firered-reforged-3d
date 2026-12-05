@@ -434,6 +434,8 @@ pub(super) fn controls(
             session.state.play_seconds = session.state.play_seconds.saturating_add(whole as u64);
             menu.play_fraction -= whole;
         }
+        // The Trainer Tower's timer counts the real seconds while a run is on (HOOK(timer): trainer_tower.rs `Tower::tick`).
+        session.state.tower.tick(f64::from(time.delta_secs()));
     }
     // Back from a screen the menu opened.
     match menu.back_to {

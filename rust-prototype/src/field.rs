@@ -325,6 +325,8 @@ pub struct Vm {
     /// A text the script shows in place of an original one (its address), as raw script text: Oak's aide's last line
     /// under the EXP. SHARE row ON (D-297, A-149). None otherwise.
     pub text_override: Option<(u32, String)>,
+    /// gStringVar4: the text a special wrote for `msgbox gStringVar4` to show (the Trainer Tower's speeches), in the field text's form.
+    pub string4: Option<String>,
     /// gFieldEffectArguments (field_effect.c): what `setfieldeffectargument` stored for the field effect that follows
     /// (a field move's party slot is argument 0).
     pub field_effect_arguments: [i16; 8],
@@ -419,6 +421,7 @@ impl Vm {
             battle_not_enough_text: 0,
             intro_stage: 0,
             text_override: None,
+            string4: None,
             field_effect_arguments: [0; 8],
             lent: None,
             wild: None,

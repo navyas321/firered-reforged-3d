@@ -727,6 +727,10 @@ impl Field {
             let _ = at;
             return decode_pages(raw, &vm.strings, &self.names);
         }
+        // `msgbox gStringVar4`: the text a special wrote (the Trainer Tower's speeches).
+        if let Some(raw) = vm.string4.as_ref().filter(|_| self.data.imports.get(&address).is_some_and(|name| name == "gStringVar4")) {
+            return decode_pages(&(raw.clone() + "$"), &vm.strings, &self.names);
+        }
         // The game's own line in place of FireRed's, with the device's real button names filled in (OW-1, OW-3).
         if let Some(line) = self.data.own_line(address) {
             let line = firered_native_prototype::own_words::fill(line, &|name| self.buttons.get(name).cloned())?;
@@ -4249,9 +4253,74 @@ pub(super) fn update(
                             let species = session.state.events.var_get(0x8004)?;
                             session.state.pokedex.set_seen(species, 0)?;
                         }
+                        // IsPlayerNotInTrainerTowerLobby (field_specials.c): FALSE in the Tower's lobby, TRUE anywhere else.
                         "IsPlayerNotInTrainerTowerLobby" => {
                             let dest = destination.unwrap_or(0x800d);
-                            session.state.events.var_set(dest, 1)?;
+                            let not_lobby = simulation.game.map != "trainer_tower_lobby";
+                            session.state.events.var_set(dest, u16::from(not_lobby))?;
+                        }
+                        // CallTrainerTowerFunc (trainer_tower.c, 0.22.0 TT-1): VAR_0x8004 the function, VAR_0x8005 and VAR_0x8006 its
+                        // arguments, VAR_TEMP_1 and VAR_TEMP_3 the trainer in front and the person speaking; trainer_tower.rs answers, and the
+                        // field sets what it gives back (VAR_RESULT, the strings, gStringVar4 and VAR_TEXT_COLOR, the people's pictures, the
+                        // floor's layout, the encounter song). A battle it starts is not hooked yet (HOOK(battle start)) and says so.
+                        "CallTrainerTowerFunc" => {
+                            use firered_native_prototype::trainer_tower as tower;
+                            let map = simulation.game.map.clone();
+                            let layout_offset = tower::layout_offset(&map).ok_or_else(|| format!("CallTrainerTowerFunc on {map}, which is not one of the Trainer Tower's maps"))?;
+                            let call = {
+                                let events = &session.state.events;
+                                tower::Call {
+                                    func: events.var_get(0x8004)?,
+                                    arg5: events.var_get(0x8005)?,
+                                    arg6: events.var_get(0x8006)?,
+                                    temp1: events.var_get(0x4001)?,
+                                    temp3: events.var_get(0x4003)?,
+                                    layout_offset,
+                                }
+                            };
+                            let out = {
+                                let Session { data, state, .. } = &mut *session;
+                                tower::call(&tower::Env { data: &*data, sets: tower::sets(), ec: tower::easy_chat() }, state, call)?
+                            };
+                            if let Some(result) = out.result {
+                                session.state.events.var_set(0x800d, result)?;
+                            }
+                            if let Some(vm) = field.vm.as_mut() {
+                                for (slot, text) in out.strings.iter().enumerate() {
+                                    if let Some(text) = text {
+                                        vm.strings[slot] = text.clone();
+                                    }
+                                }
+                                if let Some(text) = &out.text {
+                                    vm.string4 = Some(text.clone());
+                                }
+                            }
+                            if let Some(color) = out.text_color {
+                                session.state.events.var_set(0x8012, u16::from(color))?;
+                            }
+                            for (var, picture) in &out.gfx {
+                                let table = firered_native_prototype::people_models::table();
+                                let number = table
+                                    .number(picture)
+                                    .or_else(|| table.number(firered_native_prototype::tower_sets::FALLBACK_OBJ_GFX))
+                                    .ok_or_else(|| format!("The Tower's picture {picture} has no number"))?;
+                                let index = var.strip_prefix("VAR_OBJ_GFX_ID_").and_then(|n| u16::from_str_radix(n, 16).ok()).ok_or_else(|| format!("The Tower sets {var}, which is no picture variable"))?;
+                                session.state.events.var_set(0x4010 + index, number)?;
+                            }
+                            if let Some(layout) = &out.layout {
+                                if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == map) {
+                                    if m.set_layout_named(tower::alt_layout_name(layout)) {
+                                        simulation.dirty = true;
+                                    }
+                                }
+                            }
+                            if let Some(song) = out.song.as_deref().and_then(firered_native_prototype::sound::song_number) {
+                                let default = simulation.world.map(&simulation.game.map).music;
+                                script_music.command(firered_native_prototype::field::MusicCmd::Play { song, save: false }, default);
+                            }
+                            if out.battle.is_some() {
+                                return Err("The Trainer Tower's battle is not hooked up yet (HOOK(battle start) in trainer_tower.rs)".into());
+                            }
                         }
                         "BufferUnionRoomPlayerName" => {
                             let dest = destination.unwrap_or(0x800d);
