@@ -131,7 +131,7 @@ def area_ground_sums(area, models):
                 if r['area'] != area or r['cave']:
                     continue
                 rec = models.get(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
-                a, t = world_fit.ground_sums(rec['m'], (r['root'][0], r['root'][1], SCALE), rec['texdir'], gf2glb.decode_vertices, gf2glb.choose, gf2glb.tex_name, scenery_kinds.is_grass)
+                a, t = world_fit.ground_sums(rec['m'], (r['root'][0], r['root'][1], SCALE), rec['texdir'], gf2glb.decode_vertices, gf2glb.choose, gf2glb.tex_name, scenery_kinds.is_grass, grass_only=True)
                 acc = [x + y for x, y in zip(acc, a)]
                 total += t
         _AREA_GROUND[area] = (acc, total)

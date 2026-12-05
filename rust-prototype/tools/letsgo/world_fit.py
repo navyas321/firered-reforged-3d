@@ -681,9 +681,11 @@ def edge_tints(m, root, fm, maps, texdir, decode, choose, tex_name, is_ground, b
 SOIL = 'soil01_com'
 
 
-def ground_sums(m, root, texdir, decode, choose, tex_name, is_ground):
+def ground_sums(m, root, texdir, decode, choose, tex_name, is_ground, grass_only=False):
     """The model's ground faces as (sum of area * picture colour * vertex colour per channel, total area): what floor_tint and
-    area_ground_tint average (the sums of several models add)."""
+    area_ground_tint average (the sums of several models add). `grass_only`: only the triangles the ground shader draws with its grass
+    picture, at the picture's own colour: on a ground shader the vertex colour is a blend mask (red is the soil's weight), not a tint, so
+    multiplying by it turned an area's lawn pink."""
     import os
     tx, tz, s = root
     total, acc = 0.0, [0.0, 0.0, 0.0]
@@ -705,12 +707,14 @@ def ground_sums(m, root, texdir, decode, choose, tex_name, is_ground):
                     continue
                 tn = (nrm[a][1] + nrm[b][1] + nrm[cc][1]) / 3 if nrm else 1.0
                 sampler, _ = choose(mat['shader'], mat, m, tn, (colr[a] + colr[b] + colr[cc]) / 3)
+                if grass_only and sampler != 'GrassTex01':
+                    continue
                 name = tex_name(m, mat, sampler) if sampler else None
                 path = os.path.join(texdir, name + '.png') if name else None
                 if not path or not os.path.exists(path):
                     continue
                 tex = picture_mean(path)
-                vc = [sum((cols[7][v][k] / 255.0 if 7 in cols else 1.0) for v in (a, b, cc)) / 3 for k in range(3)]
+                vc = [1.0] * 3 if grass_only else [sum((cols[7][v][k] / 255.0 if 7 in cols else 1.0) for v in (a, b, cc)) / 3 for k in range(3)]
                 for k in range(3):
                     acc[k] += area * tex[k] * vc[k]
                 total += area
