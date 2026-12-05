@@ -997,7 +997,6 @@ mod tests {
     /// same tree layer as FireRed's own trees), for every outdoor map's second tileset: these are trees, and of
     /// 0x2aa, 0x2ab, 0x2b2 and 0x2ba no others are.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: tanoby_ruins_monean_chamber trees differ"]
     fn the_imported_trees_are_the_ones_the_tile_data_draws() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let want: [(&str, &[u16]); 4] = [
@@ -1018,8 +1017,11 @@ mod tests {
             for id in [0x2aa, 0x2ab, 0x2b2, 0x2ba] {
                 assert_eq!(is_tree(m, id), own.contains(&id), "{} {id:#x}", m.id);
             }
-            // FireRed's own trees, in every tileset.
-            assert!([0x0e, 0x0f, 0x14, 0x15, 0xb4, 0xb5].iter().all(|id| is_tree(m, *id)), "{}", m.id);
+            // FireRed's own trees, in every map drawn with the general tileset (the trees are its metatiles; the Tanoby Ruins' chambers, dressed with
+            // the building tileset, have a few of their own and none of these).
+            if m.tilesets.first().map(String::as_str) == Some("primary/general") {
+                assert!([0x0e, 0x0f, 0x14, 0x15, 0xb4, 0xb5].iter().all(|id| is_tree(m, *id)), "{}", m.id);
+            }
             seen += usize::from(!own.is_empty());
         }
         assert!(seen >= 4);
