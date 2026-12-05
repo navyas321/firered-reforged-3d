@@ -1244,6 +1244,7 @@ pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
 /// resolution, which follows FireRed's ledge rows; Let's Go's soil on FireRed's path cells, its grass on the
 /// rest, and its cliff on every steep face (the terrace faces at the ledges, and their sides by a ramp).
 fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, tint: &dyn Fn(f32, f32) -> [f32; 3]) {
+    let _slow = Slow::new("own_ground");
     spawn_ground(c, a, meshes, m, g, None, false, 0., tint, &|_, _| None);
 }
 /// WR-8: how the kit grass is tinted at a point of map `id` so the same ground looks the same across a seam. A map
@@ -1481,6 +1482,7 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
     if m.map_type == "MAP_TYPE_UNDERGROUND" {
         return;
     }
+    let _slow = Slow::new("outer_ground");
     let (w, h) = (m.width() as f32, m.height() as f32);
     let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
     let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
@@ -1558,6 +1560,7 @@ const FLOOR_WIDER_OWN: i32 = 12;
 fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, first_row: i32, until: Option<std::time::Instant>) -> i32 {
     const UNDER: f32 = 0.35;
     const WIDER_OWN: i32 = FLOOR_WIDER_OWN;
+    let _slow = Slow::new("floor_rows");
     let (w, h) = (m.width() as i32, m.height() as i32);
     let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
     let at = |x: f32, z: f32| {
@@ -1565,17 +1568,30 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let outside = x < -0.5 || x > w as f32 - 0.5 || z < -0.5 || z > h as f32 - 0.5;
         if outside { floor_height(own_h, beyond(x, z)) } else { own_h }
     };
-    let corner = |x: i32, z: i32| {
-        let (cx, cz) = (x as f32 - 0.5, z as f32 - 0.5);
-        let mut low = f32::MAX;
-        for k in 0..=4 {
-            for l in 0..=4 {
-                low = low.min(at(cx - 1. + k as f32 * 0.5, cz - 1. + l as f32 * 0.5));
-            }
+    // A corner is the lowest of the 5 x 5 points half a tile apart round it, and a point is shared by about six corners: each
+    // point of the half-tile lattice (u, v) = (2x - 3 + k, 2z - 3 + l) is read once, a row of them at a time, instead of once for
+    // every corner that takes it (the same heights, the same lowest, a sixth of the reads).
+    let u0 = -2 * WIDER_OWN - 3;
+    let across = (2 * (w + 2 * WIDER_OWN) + 5) as usize;
+    let lattice = std::cell::RefCell::new(std::collections::HashMap::<i32, Vec<f32>>::new());
+    let line = |z: i32| {
+        let mut rows = lattice.borrow_mut();
+        for l in 0..=4 {
+            rows.entry(2 * z - 3 + l).or_insert_with(|| (0..across).map(|i| at((u0 + i as i32) as f32 * 0.5, (2 * z - 3 + l) as f32 * 0.5)).collect());
         }
-        low - UNDER
+        (-WIDER_OWN..=w + WIDER_OWN)
+            .map(|x| {
+                let mut low = f32::MAX;
+                for l in 0..=4 {
+                    let row = &rows[&(2 * z - 3 + l)];
+                    for k in 0..=4 {
+                        low = low.min(row[(2 * x - 3 + k - u0) as usize]);
+                    }
+                }
+                low - UNDER
+            })
+            .collect::<Vec<f32>>()
     };
-    let line = |z: i32| (-WIDER_OWN..=w + WIDER_OWN).map(|x| corner(x, z)).collect::<Vec<f32>>();
     let mut next = h + WIDER_OWN;
     let mut upper = line(first_row);
     for z in first_row..h + WIDER_OWN {

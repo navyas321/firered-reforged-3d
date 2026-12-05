@@ -356,12 +356,17 @@ pub(super) fn hold_textures(
     let _slow = Timed::new("hold_textures");
     let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
     let wanted: Vec<String> = residency.handles.values().flatten().filter_map(file_of).chain(new_roots.iter().filter_map(|r| file_of(&r.0))).collect();
+    let t_count = std::time::Instant::now();
+    let mut counted = 0usize;
     for f in wanted {
-        held.files.entry(f).or_insert_with_key(|f| HeldFile {
-            tex: vec![None; glb_texture_count(&super::models::asset_root().join(f.replace('\\', "/")))],
-            ..default()
+        held.files.entry(f).or_insert_with_key(|f| {
+            counted += 1;
+            HeldFile { tex: vec![None; glb_texture_count(&super::models::asset_root().join(f.replace('\\', "/")))], ..default() }
         });
     }
+    let count_ms = t_count.elapsed().as_secs_f32() * 1000.;
+    let t_take = std::time::Instant::now();
+    let (mut asked, mut files) = (0usize, 0usize);
     *tick += 1;
     if *tick % 120 == 0 {
         let live: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(all_roots.iter().filter_map(|r| file_of(&r.0))).collect();
@@ -372,7 +377,9 @@ pub(super) fn hold_textures(
             file.again = None;
             continue;
         }
+        files += 1;
         for (i, slot) in file.tex.iter_mut().enumerate().filter(|(_, s)| s.is_none()) {
+            asked += 1;
             *slot = take_texture(&server, f, i);
         }
         if file.tex.iter().all(Option::is_some) {
@@ -390,6 +397,10 @@ pub(super) fn hold_textures(
             file.tries += 1;
             file.again = Some(crate::models::load_glb(&server, f.clone().into()));
         }
+    }
+    let total = t_count.elapsed().as_secs_f32() * 1000.;
+    if total > 3. {
+        eprintln!("[SLOW] t={:.3} hold_textures parts: counting {counted} new files {count_ms:.1} ms, taking {asked} textures of {files} files {:.1} ms", super::stutter_smoke::seconds(), t_take.elapsed().as_secs_f32() * 1000.);
     }
 }
 
