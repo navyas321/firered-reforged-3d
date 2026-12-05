@@ -72,6 +72,8 @@ pub(super) enum Act {
     TownMap,
     /// The lift's floor panel (0.17.0, the Rocket Hideout): walk up to it, press A, and choose the floor whose row reads so.
     Floor(&'static str),
+    /// Out of a lift by its door (a warp to the dynamic warp the floor chosen set): walks to the door cell, which takes the player there.
+    LiftDoor,
     /// Walk toward the map (to the cell) with B held, as a player runs (0.17.0, RUNNING SHOES by preset): the smoke only presses the keys,
     /// and writes down how many ticks each step took (16 on foot, 8 running) until SPRINT_STEPS steps are taken.
     Sprint(&'static str, Option<(i32, i32)>),
@@ -1103,7 +1105,19 @@ pub(super) fn drive(
         }
         Act::Floor(label) => {
             sm.pick = Some(label);
-            talk_who(sm, &s, &at, "rocket_hideout_elevator", Who::Sign("_FloorSelect"), &mut keys, &p);
+            if talk_who(sm, &s, &at, "rocket_hideout_elevator", Who::Sign("_FloorSelect"), &mut keys, &p) {
+                // The sign is read: the script runs on its own (the list is answered at the row picked), and the beat goes on to the door.
+                next(sm);
+                sm.pick = Some(label);
+            }
+        }
+        Act::LiftDoor => {
+            let doors = s.world.map(&at.map).dynamic_warps.clone();
+            if doors.is_empty() {
+                next(sm);
+            } else if let Some(way) = doors.iter().filter_map(|d| route(&s.world, &at, &at.map, Some(*d))).min_by_key(|w| w.len()) {
+                keys.press(arrow(way.first().copied().unwrap_or(firered_native_prototype::SOUTH), &p));
+            }
         }
         Act::TownMap => {
             if town_map(sm, &session, &menu, &bag, &bag_shown, &town, &mut keys) {

@@ -97,7 +97,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "Down in the lift to the barrier",
         reached: |w| w.s.game.map == "rocket_hideout_b4f" && w.s.game.position.0 >= 16,
-        acts: &[Act::Go("rocket_hideout_elevator", None), Act::Floor("B4F")],
+        acts: &[Act::Go("rocket_hideout_elevator", None), Act::Floor("B4F"), Act::LiftDoor],
     },
     Beat { name: "The two Rockets at the barrier", reached: |w| all_beaten(w, "rocket_hideout_b4f"), acts: &[Act::Spar] },
     Beat {
