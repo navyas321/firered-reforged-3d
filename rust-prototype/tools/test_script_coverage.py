@@ -131,9 +131,7 @@ NOT_YET = {name: f'{group}: {why}' for group, names in NOT_YET_GROUPS.items() fo
 # Names the runner HAS but answers with a stand-in that is not FireRed's behaviour (facts 2.2). Each is a stub while its test
 # on the runner's source holds; the day a builder replaces it the test below fails until the name is taken off the list.
 STUB_GROUPS = {
-    'SURF, STRENGTH, DIVE (the field moves)': {
-        'dofieldeffect FLDEFF_USE_SURF': 'no surf scene (EventScript_UseSurf)',
-        'dofieldeffect FLDEFF_USE_STRENGTH': 'no strength scene (EventScript_FldEffStrength)',
+    'DIVE (the field moves)': {
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
     },
     'the PCs in the field': {

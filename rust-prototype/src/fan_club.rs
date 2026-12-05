@@ -52,7 +52,7 @@ fn lose_random_fan(state: &mut State) -> Result<(), String> {
 
 fn set_flags(state: &mut State, now: u8) -> Result<(), String> {
     let low = state.events.var_get(VAR_FAN_COUNTER)? & 0xFF;
-    state.events.var_set(VAR_FAN_COUNTER, low | u16::from(now) << 8)
+    state.events.var_set(VAR_FAN_COUNTER, low | u16::from(now) << 8).map(|_| ())
 }
 
 /// TryLoseFansFromPlayTime (trainer_fan_club.c 189-218): with fewer than five fans the timer is only settled to the hour; otherwise a fan
@@ -64,7 +64,7 @@ fn try_lose_fans(state: &mut State) -> Result<(), String> {
     }
     for lost in 0..=MEMBERS {
         if fans(flags(state)?) < 5 {
-            return state.events.var_set(VAR_LOSE_FAN_TIMER, hours);
+            return state.events.var_set(VAR_LOSE_FAN_TIMER, hours).map(|_| ());
         }
         if lost == MEMBERS {
             break;
@@ -142,11 +142,11 @@ pub fn special(name: &str, destination: Option<u16>, strings: &mut [String; 3], 
         "Script_IsFanClubMemberFanOfPlayer" => Some((|| {
             let member = state.events.var_get(VAR_0X8004)?;
             let is = member < u16::from(MEMBERS) && flags(state)? >> member & 1 == 1;
-            state.events.var_set(result, u16::from(is))
+            state.events.var_set(result, u16::from(is)).map(|_| ())
         })()),
         "Script_GetNumFansOfPlayerInTrainerFanClub" => Some((|| {
             let n = fans(flags(state)?);
-            state.events.var_set(result, n)
+            state.events.var_set(result, n).map(|_| ())
         })()),
         "Script_TryLoseFansFromPlayTime" => Some(try_lose_fans(state)),
         "Script_BufferFanClubTrainerName" => Some((|| {

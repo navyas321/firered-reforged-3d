@@ -789,7 +789,20 @@ pub fn use_repel(data: &Data, state: &mut crate::core::State, item: u16) -> Opti
         return None;
     }
     state.events.var_set(VAR_REPEL_STEP_COUNT, steps).ok()?;
+    state.last_repel = item;
     Some(RepelUse::Used { steps })
+}
+
+/// REPEL AGAIN (the Modern rows): the own script that asks "use another?" when a REPEL wears off, for the kind used last, when the
+/// rule is on and the bag holds one more of it. None: FireRed's script (it only says the effect wore off).
+pub fn repel_again_script(data: &Data, state: &crate::core::State) -> Option<&'static str> {
+    if !state.rules().repel_again() || state.last_repel == 0 || !state.bag.has(data, state.last_repel, 1) {
+        return None;
+    }
+    [("ITEM_REPEL", "OwnScene_RepelAgain_Repel"), ("ITEM_SUPER_REPEL", "OwnScene_RepelAgain_Super"), ("ITEM_MAX_REPEL", "OwnScene_RepelAgain_Max")]
+        .into_iter()
+        .find(|(name, _)| data.ids.get(*name) == Some(&state.last_repel))
+        .map(|(_, label)| label)
 }
 
 /// A count of what the table holds, by what each row does (for the tests): item id -> kind.

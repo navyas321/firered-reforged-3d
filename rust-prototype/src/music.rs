@@ -455,7 +455,7 @@ pub(super) fn update(
 
 #[cfg(test)]
 mod tests {
-    use super::{NO_SONG, SoundGate, read_song, theme};
+    use super::{LEGEND_SONG, NO_SONG, SoundGate, read_song, theme};
 
     /// A two-channel, 16-bit file of `frames` frames at 32768 a second, as Setup records them.
     fn wav(frames: usize) -> Vec<u8> {

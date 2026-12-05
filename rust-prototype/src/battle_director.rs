@@ -801,7 +801,8 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                 // The victory music at FireRed's place: a wild battle's first experience line, a trainer's defeat line.
                 match id.as_deref() {
                     Some("STRINGID_PKMNGAINEDEXP") if !caught_turn => beats.push(Beat::WinMusic { wild: true }),
-                    Some("STRINGID_PLAYERDEFEATEDTRAINER1") => beats.extend([Beat::WinMusic { wild: false }, Beat::View(View::Beaten)]),
+                    // The victory music at the defeat line; the camera cuts to the trainer after the line is printed (see below).
+                    Some("STRINGID_PLAYERDEFEATEDTRAINER1") => beats.push(Beat::WinMusic { wild: false }),
                     _ => {}
                 }
                 // A line whose FireRed string waits for a button waits for it here (from the string's own text).
@@ -811,6 +812,11 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                     _ if waits => Beat::Page(text.clone()),
                     _ => Beat::Line(text.clone()),
                 });
+                // BattleScript_LocalTrainerBattleWon: printstring STRINGID_PLAYERDEFEATEDTRAINER1, THEN trainerslidein: the line is printed
+                // before the cut to the trainer.
+                if id.as_deref() == Some("STRINGID_PLAYERDEFEATEDTRAINER1") {
+                    beats.push(Beat::View(View::Beaten));
+                }
                 // The ball clicked shut: after FireRed's "Gotcha!" the game says where the Pokemon went.
                 if let (true, Some(to_team)) = (std::mem::take(&mut clicked), to_team) {
                     let name = foe.to_uppercase();
@@ -855,7 +861,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                     Some(Beat::Line(l)) => beats.push(Beat::Message(l, secs)),
                     Some(Beat::Message(l, s)) => beats.push(Beat::Message(l, s.max(secs))),
                     // After a page that waited for its button the wait is over: no pause is added.
-                    Some(page @ Beat::Page(_)) => beats.push(page),
+                    Some(page @ (Beat::Page(_) | Beat::Prize { waits: true, .. })) => beats.push(page),
                     Some(other) => {
                         beats.push(other);
                         beats.push(Beat::Wait(secs));
@@ -3726,6 +3732,33 @@ fainted!".into(), id: None },
         }
         assert!((60..=63).contains(&frames), "{frames} frames");
         assert_eq!(p.box_of(1).unwrap().hp, 40);
+    }
+
+    /// BattleScript_LocalTrainerBattleWon: the "defeated" line is printed, then the trainer slides in (the camera cuts to the beaten trainer).
+    #[test]
+    fn the_defeated_line_comes_before_the_cut_to_the_trainer() {
+        let events = vec![
+            ShowEvent::Line { text: "Player defeated\nBUG CATCHER RICK!".into(), id: Some("STRINGID_PLAYERDEFEATEDTRAINER1".into()) },
+        ];
+        let beats = beats_of(&events, true, "", Some(true));
+        let at = |f: &dyn Fn(&Beat) -> bool| beats.iter().position(|b| f(b)).unwrap_or_else(|| panic!("missing beat in {beats:?}"));
+        let line = at(&|b| matches!(b, Beat::Line(l) | Beat::Page(l) if l.starts_with("Player defeated")));
+        let cut = at(&|b| *b == Beat::View(View::Beaten));
+        assert!(line < cut, "the line is printed, then the camera cuts: {beats:?}");
+    }
+
+    /// The prize page FireRed's string waits on adds no pause after it (its waitmessage), as any page that waited for its button.
+    #[test]
+    fn the_prize_page_that_waits_adds_no_pause() {
+        let events = vec![
+            ShowEvent::Line { text: format!("RED got {POKE_DOLLAR}72\nfor winning!"), id: Some("STRINGID_PLAYERGOTMONEY".into()) },
+            ShowEvent::WaitMessage { frames: 64 },
+        ];
+        let beats = beats_of(&events, true, "", Some(true));
+        let at = |f: &dyn Fn(&Beat) -> bool| beats.iter().position(|b| f(b)).unwrap_or_else(|| panic!("missing beat in {beats:?}"));
+        let prize = at(&|b| matches!(b, Beat::Prize { .. }));
+        assert!(matches!(beats[prize], Beat::Prize { waits: true, .. }), "FireRed's prize string waits for a press: {beats:?}");
+        assert!(!beats[prize..].iter().any(|b| matches!(b, Beat::Wait(_) | Beat::Message(..))), "no pause after the page that waited: {beats:?}");
     }
 
     /// A line stays as long as FireRed's waitmessage asks when that is longer than its own time.

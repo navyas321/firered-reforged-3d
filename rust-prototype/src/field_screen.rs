@@ -2122,6 +2122,10 @@ pub(super) const FREE_BALLS: u16 = 10;
 /// The player's badges as the battle reads them (S-8): bit n set when FLAG_BADGE0{n+1}_GET is set (the flags the
 /// TRAINER CARD reads, from trainer_card::FIRST_BADGE_FLAG).
 pub(super) fn badge_bits(state: &firered_native_prototype::core::State) -> u8 {
+    // BADGE STAT BOOSTS off (today's games, MODERN's default): the badges boost nothing, so the battle is told of none.
+    if !state.rules().badge_boost() {
+        return 0;
+    }
     (0..8u16).filter(|n| state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).fold(0, |bits, n| bits | (1 << n))
 }
 
@@ -2582,6 +2586,10 @@ fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
 }
 /// FLDEFF_USE_CUT_ON_TREE (include/constants/field_effects.h): the field-move scene's effect (field_move.rs).
 const FLDEFF_USE_CUT_ON_TREE: u16 = 2;
+/// FLDEFF_USE_SURF: EventScript_UseSurf's effect (field_effect.c UseSurfEffect_1 to _5): the scene, then the jump (surf_field.rs).
+const FLDEFF_USE_SURF: u16 = 9;
+/// FLDEFF_USE_STRENGTH: EventScript_StrengthBoulder's effect (fldeff_strength.c): the scene, then the script's `waitstate` goes on.
+const FLDEFF_USE_STRENGTH: u16 = 40;
 /// FLDEFF_USE_ROCK_SMASH: the same scene, the rock's (fldeff_rocksmash.c).
 const FLDEFF_USE_ROCK_SMASH: u16 = 37;
 /// FLDEFF_USE_WATERFALL: FireRed's own script for the HM starts the climb with it (field_effect.c Task_UseWaterfall).
@@ -3407,8 +3415,8 @@ pub(super) fn update(
                 if !firered_native_prototype::encounter::forced_movement(behavior)
                     && session.state.events.update_repel_counter(false, false)?
                 {
-                    simulation.game.pending_script =
-                        Some(("EventScript_RepelWoreOff".into(), "Repel".into()));
+                    let script = firered_native_prototype::item_use::repel_again_script(&session.data, &session.state).unwrap_or("EventScript_RepelWoreOff");
+                    simulation.game.pending_script = Some((script.into(), "Repel".into()));
                     simulation.game.script_locked = true;
                     return Ok(());
                 }
@@ -3964,6 +3972,26 @@ pub(super) fn update(
                     Host::DoFieldEffect(FLDEFF_USE_CUT_ON_TREE) => begin_field_move_scene(FLDEFF_USE_CUT_ON_TREE, &mut field, &mut simulation, &session),
                     Host::DoFieldEffect(FLDEFF_USE_ROCK_SMASH) => begin_field_move_scene(FLDEFF_USE_ROCK_SMASH, &mut field, &mut simulation, &session),
                     Host::DoFieldEffect(FLDEFF_USE_WATERFALL) => begin_field_move_scene(FLDEFF_USE_WATERFALL, &mut field, &mut simulation, &session),
+                    // FireRed original's STRENGTH: the Pokemon of the party slot the script stored comes out; the script's `waitstate` waits for its
+                    // release and its next lines set FLAG_SYS_USE_STRENGTH.
+                    Host::DoFieldEffect(FLDEFF_USE_STRENGTH) => {
+                        let slot = field.vm.as_ref().map_or(0, |v| usize::try_from(v.field_effect_arguments[0]).unwrap_or(0));
+                        if let Some(species) = session.state.party.get(slot).map(|m| m.species) {
+                            let target = simulation.game.position.offset(simulation.game.facing);
+                            field.fx = Some(FieldMoveFx::new(slot, species, firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::STRENGTH), target));
+                        }
+                    }
+                    // FireRed original's SURF: the Pokemon of the party slot the script stored comes out; its release is the jump onto the water.
+                    Host::DoFieldEffect(FLDEFF_USE_SURF) => {
+                        let slot = field.vm.as_ref().map_or(0, |v| usize::try_from(v.field_effect_arguments[0]).unwrap_or(0));
+                        let who = firered_native_prototype::field_move::Doer::Team(slot);
+                        if let (Some(species), Some(surfer)) = (session.state.party.get(slot).map(|m| m.species), firered_native_prototype::surf::Surfer::of(who, &session.state.party)) {
+                            let target = simulation.game.position.offset(simulation.game.facing);
+                            field.fx = Some(FieldMoveFx::new(slot, species, firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::SURF), target));
+                            field.surf_use = Some(surfer);
+                            simulation.game.script_locked = true;
+                        }
+                    }
                     Host::WaitFieldEffect(effect @ (FLDEFF_USE_CUT_ON_TREE | FLDEFF_USE_ROCK_SMASH)) => {
                         if field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                             field.waiting = Some(Host::WaitFieldEffect(effect));
@@ -9914,5 +9942,24 @@ mod seeker_tests {
         let state = &app.world().resource::<Session>().state;
         assert!(state.events.flag_get(0x500 + BEN_2), "the stronger team is beaten: its flag is set");
         assert!(!state.vs_seeker.is_ready(BEN_LOCAL), "a won rematch takes his readiness away");
+    }
+}
+
+/// The BADGE STAT BOOSTS row reaches the battle: with a badge held, a Modern game tells the battle of none and FireRed original of it
+/// (the flags the TRAINER CARD reads); the row turned ON in Modern gives them.
+#[cfg(test)]
+mod badge_row_tests {
+    use super::*;
+    #[test]
+    fn the_badge_row_decides_what_the_battle_is_told_of_the_badges() {
+        let data = firered_native_prototype::core::Data::source();
+        let mut state = firered_native_prototype::core::State::new(&data, 42, 1234);
+        state.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
+        state.rules = Some(firered_native_prototype::core::Rules::modern());
+        assert_eq!(badge_bits(&state), 0, "Modern: today's games boost nothing");
+        state.rules = Some(firered_native_prototype::core::Rules::firered());
+        assert_eq!(badge_bits(&state), 1, "FireRed original: BOULDERBADGE counts");
+        state.rules = Some(firered_native_prototype::core::Rules { badge_boost: Some(true), ..firered_native_prototype::core::Rules::modern() });
+        assert_eq!(badge_bits(&state), 1, "the row ON in Modern gives it");
     }
 }

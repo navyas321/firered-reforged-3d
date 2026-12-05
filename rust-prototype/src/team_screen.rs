@@ -873,9 +873,11 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
             (Err(refusal), _) => line(refusal.line()),
             (Ok(()), None) => line(fm::CANT_USE_HERE),
         }
-    } else if k == fm::SURF && fm::is_on(&session.data, &session.state, k) {
+    } else if k == fm::SURF && (fm::is_on(&session.data, &session.state, k) || !session.state.rules().no_hms()) {
         // SetUpFieldMove_Surf (party_menu.c 4061) and DisplayCantUseSurfMessage: where he faces water to surf on, the card closes and the
-        // Pokemon's scene plays; its release is the jump onto the water (surf_field.rs). Else FireRed's line for why not.
+        // Pokemon's scene plays; its release is the jump onto the water (surf_field.rs). Else FireRed's line for why not. FireRed original:
+        // the card's own Pokemon (it knows SURF, or the card would not list it).
+        let who = if session.state.rules().no_hms() { who } else { Some(fm::Doer::Team(team.cursor)) };
         match (firered_native_prototype::surf::card(&s.world, &s.game), who) {
             (Ok(()), Some(who)) if super::surf_field::begin(field, s, &session.data, &session.state.party, who) => {
                 team.close();
@@ -890,6 +892,21 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         let who = if session.state.rules().no_hms() { who } else { Some(fm::Doer::Team(team.cursor)) };
         match who {
             Some(who) if firered_native_prototype::waterfall::card(&s.world, &s.game) && super::surf_field::begin_waterfall(field, s, &session.data, &session.state.party, who) => {
+                team.close();
+                None
+            }
+            _ => line(fm::CANT_USE_HERE),
+        }
+    } else if k == fm::STRENGTH && !session.state.rules().no_hms() {
+        // SetUpFieldMove_Strength (fldeff_strength.c), FireRed original: in front of a boulder and not surfing the card closes and the boulder's
+        // field-effect script runs (EventScript_FldEffStrength) with this Pokemon's slot; it sets FLAG_SYS_USE_STRENGTH. Else "Can't use that here."
+        let ahead = s.game.position.offset(s.game.facing);
+        match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_PUSHABLE_BOULDER") {
+            Some(boulder) if s.game.surf.is_none() => {
+                field.field_move = Some((boulder.object.local_id, slot));
+                field.field_lent = None;
+                s.game.pending_script = Some(("EventScript_FldEffStrength".into(), String::new()));
+                s.game.script_locked = true;
                 team.close();
                 None
             }
