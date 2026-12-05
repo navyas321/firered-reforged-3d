@@ -42,7 +42,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         // MG-1: Mega Evolution in battle (the KEY STONE and a held MEGA STONE), or none.
         row(KeyCode::F33, "MEGA EVOLUTION", "ON: with the KEY STONE, a POKéMON holding its MEGA STONE can Mega Evolve once in a battle. OFF: as in FireRed, stones do nothing and nobody Mega Evolves."),
         // The Modern rows (RULES-modern-mechanics section 4): FireRed's badge boosts in battle, or none as in today's games.
-        row(KeyCode::Lang3, "BADGE STAT BOOSTS", "ON: as in FireRed, the badges raise your POKéMON's stats by a tenth in battle. OFF: as in today's games, a badge boosts nothing."),
+        row(KeyCode::F7, "BADGE STAT BOOSTS", "ON: as in FireRed, the badges raise your POKéMON's stats by a tenth in battle. OFF: as in today's games, a badge boosts nothing."),
         // CATCHING. D-253 (CT-6a): the newest generation's catch, or FireRed's own.
         row(KeyCode::F27, "CATCH FORMULA", "MODERN: a catch is worked out as in the newest games, with critical captures. FIRERED: FireRed's own formula."),
         // CT-3: FireRed's nickname question after every catch, or none.
@@ -50,9 +50,9 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         // BL-3276: today's games' free PREMIER BALL for every ten POKé BALLS bought, or FireRed's plain purchase.
         row(KeyCode::F31, "FREE PREMIER BALL", "ON: buying ten POKé BALLS at a time throws in a PREMIER BALL for every ten, as in today's games. OFF: as in FireRed, you get only what you buy."),
         // BAG. The Modern rows (RULES-modern-mechanics section 4): today's games' item rules, or FireRed's.
-        row(KeyCode::F35, "TMS NOT USED UP", "ON: a TM teaches its move and stays in your BAG, as in today's games. OFF: as in FireRed, a TM is used up."),
-        row(KeyCode::Lang1, "NO BAG LIMIT", "ON: a BAG pocket takes as many kinds of item as you find, as in today's games. OFF: as in FireRed, a pocket has a fixed number of places."),
-        row(KeyCode::Lang2, "REPEL: USE ANOTHER", "ON: when a REPEL wears off and you hold another, the game asks whether to use it, as in today's games. OFF: as in FireRed, it only says it wore off."),
+        row(KeyCode::F2, "TMS NOT USED UP", "ON: a TM teaches its move and stays in your BAG, as in today's games. OFF: as in FireRed, a TM is used up."),
+        row(KeyCode::F3, "NO BAG LIMIT", "ON: a BAG pocket takes as many kinds of item as you find, as in today's games. OFF: as in FireRed, a pocket has a fixed number of places."),
+        row(KeyCode::F4, "REPEL: USE ANOTHER", "ON: when a REPEL wears off and you hold another, the game asks whether to use it, as in today's games. OFF: as in FireRed, it only says it wore off."),
         // TEAM
         row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
         row(KeyCode::F15, "MOVE MEMORY", "ON: on a POKéMON's MOVES page, A can make it remember any move it has known or could know by its level, or forget one. OFF: neither."),
