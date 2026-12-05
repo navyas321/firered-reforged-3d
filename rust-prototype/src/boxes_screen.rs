@@ -463,7 +463,7 @@ mod tests {
         // MOVE, then A on the very same place (same box): it stays.
         pick_up(&mut s, &mut st, Place::Box(3));
         a(&mut s, &mut st);
-        assert!(s.held.is_none() && st.storage.boxes[0][3].is_some(), "put back on its own place");
+        assert!(s.held.is_none() && st.storage.boxes[0][3].is_some(), "the same place keeps it");
         // Same for a party place.
         let first = st.party[0].personality;
         pick_up(&mut s, &mut st, Place::Party(0));
