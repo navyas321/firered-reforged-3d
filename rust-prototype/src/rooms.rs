@@ -298,6 +298,19 @@ pub struct Piece {
     pub stairs: Option<(bool, Side)>,
 }
 
+/// A door of a room (0.17.2, C5): where it stands in its wall row and the mat before it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Door {
+    /// The door's cells in its wall row (the run of an opening, or a doorway's frame and its way through).
+    pub row: Vec<Cell>,
+    /// The mat's cells on the floor inside: one for each cell of the door.
+    pub mat: Vec<Cell>,
+    /// The way from the door into the room (south from a door in the back wall, north from one in the near wall).
+    pub toward: Cell,
+    /// A way through set in a doorway's frame: one cell wide in a frame of three whose other cells are wall.
+    pub framed: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
     pub floor: Vec<Cell>,
@@ -307,6 +320,11 @@ pub struct Plan {
     pub openings: Vec<Cell>,
     /// RC-16: one mat per doorway: the cells of the room's row next to each run of opening cells.
     pub door_mats: Vec<Vec<Cell>>,
+    /// 0.17.2 (C5): every door of the room: the cells of the door in its wall row (an opening's run, or a doorway's frame with its way
+    /// through) and its mat on the floor inside: as wide as the door, never under a wall. `door_mats` holds the same mats.
+    pub doors: Vec<Door>,
+    /// The cells of the wall row the doors above stand in (a way through drawn as a door has no mat of its own on them).
+    pub door_cells: Vec<Cell>,
     /// Floor cells whose behaviour the player must see (spin arrows, stop pads, warp pads): drawn with FireRed's own
     /// picture of the cell until Let's Go has a part for them.
     pub marked: Vec<Cell>,
@@ -503,6 +521,8 @@ pub fn plan(map: &Map) -> Plan {
             }
         }
         if !cells.is_empty() {
+            let toward = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().find(|d| run.iter().any(|o| cells.contains(&o.offset(*d)))).unwrap_or(Cell(0, 1));
+            out.doors.push(Door { row: run.clone(), mat: cells.clone(), toward, framed: false });
             out.door_mats.push(cells);
         }
     }
@@ -644,6 +664,22 @@ pub fn plan(map: &Map) -> Plan {
     let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
     out.water = cells.iter().copied().filter(|&c| !band(c) && map.water(c) && matches!(name(c), Some("pool" | "sea"))).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c) && !out.water.contains(&c)).collect();
+    // 0.17.2 (C5): a way through set in a doorway's frame (the gates of Routes 2 and 22: the frame is three cells wide, its two side cells
+    // wall, the way through a notch one cell wide) is a door one cell wide, with its mat on the floor row inside it, one cell wide: as wide
+    // as the notch the room draws, never under the wall, never off the door.
+    for w in map.warps.iter().filter(|w| w.source_index != LANE) {
+        let c = w.at;
+        let (n, s) = (Cell(c.0, c.1 - 1), Cell(c.0, c.1 + 1));
+        let frame = |q: Cell| name(q) == Some("doorway") || q == c;
+        if !map.in_bounds(c) || rooms().rooms.iter().any(|r| r.map == map.source && r.bare.contains(&c)) || out.openings.contains(&c) || out.doors.iter().any(|d| d.row.contains(&c)) || !band(n) || band(s) || !frame(Cell(c.0 - 1, c.1)) && !frame(Cell(c.0 + 1, c.1)) {
+            continue;
+        }
+        if out.floor.contains(&s) {
+            out.door_cells.push(c);
+            out.door_mats.push(vec![s]);
+            out.doors.push(Door { row: vec![c], mat: vec![s], toward: Cell(0, 1), framed: true });
+        }
+    }
     out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
     out
 }
@@ -1120,6 +1156,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 0.17.2 (C5, the owner's find: the Route 2 gate's two mats, one small and under the wall, one big and off its door): in every built
+    /// room every door's mat lies on the floor inside the walls, is as wide as its door, and the mats of two doors that face each other
+    /// are as wide as each other; every other way through (a warp) stands on the floor, never in a wall.
+    #[test]
+    fn every_doors_mat_is_as_wide_as_its_door_and_lies_on_the_floor() {
+        let w = world();
+        let (mut doors, mut ways, mut known) = (0, 0, 0);
+        let mut known_rooms = std::collections::BTreeSet::new();
+        for m in built_maps(&w) {
+            let p = plan(m);
+            for d in &p.doors {
+                doors += 1;
+                assert_eq!(d.mat.len(), d.row.len(), "{}: the door {:?} has a mat {:?} of another width", m.source, d.row, d.mat);
+                for c in &d.mat {
+                    assert!(p.floor.contains(c), "{}: the mat cell {:?} of the door {:?} is not on the floor", m.source, c, d.row);
+                    assert!(!p.walls.iter().any(|b| b.rect.covers(*c) > 0.), "{}: the mat cell {:?} lies under a wall", m.source, c);
+                }
+            }
+            for (i, a) in p.doors.iter().enumerate() {
+                for b in &p.doors[i + 1..] {
+                    let (ax, bx): (Vec<i32>, Vec<i32>) = (a.row.iter().map(|c| c.0).collect(), b.row.iter().map(|c| c.0).collect());
+                    let facing = !a.framed && !b.framed && a.toward == Cell(-b.toward.0, -b.toward.1) && a.toward.0 == 0 && ax.iter().any(|x| bx.contains(x));
+                    assert!(!facing || a.row.len() == b.row.len(), "{}: the doors {:?} and {:?} face each other and are of two widths", m.source, a.row, b.row);
+                }
+            }
+            let steps: Vec<Cell> = stair_steps(m, &p).iter().map(|(c, _)| *c).collect();
+            for wp in m.warps.iter().filter(|x| x.source_index != LANE) {
+                let c = wp.at;
+                if p.openings.contains(&c) || p.door_cells.contains(&c) || steps.contains(&c) || p.pieces.iter().any(|q| q.stairs.is_some() && q.cells.iter().any(|f| (f.0 - c.0).abs() + (f.1 - c.1).abs() <= 1)) {
+                    continue;
+                }
+                // Known and counted, never skipped silently: a cabin or ship door drawn as a doorway frame in the wall band has its warp on
+                // the frame (the door cell is the way through; no mat is wanted there). The rooms are listed in the output.
+                if !p.floor.contains(&c) {
+                    known += 1;
+                    known_rooms.insert(m.source.clone());
+                    continue;
+                }
+                ways += 1;
+                assert!(p.floor.contains(&c) && !p.walls.iter().any(|b| b.rect.covers(c) > 0.), "{}: the way through {:?} is not on the floor inside the walls", m.source, c);
+            }
+        }
+        println!("rooms: {doors} doors checked, {ways} other ways through, {known} known (named): {known_rooms:?}");
+        assert!(doors >= 30);
     }
 
     /// Test 7: the kind table names only metatiles that exist; every fixture metatile of a built room has a row

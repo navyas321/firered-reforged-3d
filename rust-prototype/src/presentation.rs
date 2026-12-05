@@ -2503,6 +2503,20 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     for b in &plan.walls {
         walls.block(b.rect, b.height, look.wall.1);
     }
+    // 0.17.2: a cell that blocks the player is never drawn as open floor. A blocking cell its piece leaves open (a counter shorter than
+    // its group, a desk of legs) carries a block of the room's own wall as high as the piece's own surface.
+    for (cell, h, tint) in &look.fill {
+        let r = Rect::of_cell(*cell);
+        let inner = Rect { lo: [r.lo[0] + 0.02, r.lo[1] + 0.02], hi: [r.hi[0] - 0.02, r.hi[1] - 0.02] };
+        match tint {
+            Some(material) => {
+                let mut own = Quads::default();
+                own.block(inner, *h, 1.);
+                own.spawn(c, meshes, material.clone());
+            }
+            None => walls.block(inner, *h, look.wall.1),
+        }
+    }
     walls.spawn(c, meshes, look.wall.0.clone());
     // The wall's second picture (a cabin's wood frame), over the sides of the wall blocks that reach the band.
     if let Some(trim) = &look.trim {
@@ -4002,7 +4016,7 @@ pub(super) fn rebuild(
         Some((_, plan)) => {
             // RC-15: a stairs' own first step (the cell that warps beside the stairwell) is drawn as stairs, not as a mat.
             let steps = firered_native_prototype::rooms::stair_steps(m, &plan);
-            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).copied().chain(steps.iter().map(|(c, _)| *c)).collect();
+            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).chain(plan.door_cells.iter()).copied().chain(steps.iter().map(|(c, _)| *c)).collect();
             // RC-15a: a way that leads to a place the game does not have gets no mat.
             let leads = |x: &firered_native_prototype::Mat| x.cells.iter().all(|c| m.warps.iter().filter(|w| w.at == *c).all(|w| s.world.maps.iter().any(|n| n.id == w.map)));
             let rest: Vec<firered_native_prototype::Mat> = firered_native_prototype::mats(m).into_iter().filter(|x| !x.cells.iter().any(|c| door.contains(c)) && leads(x) && !firered_native_prototype::rooms::room(m).is_some_and(|r| x.cells.iter().any(|c| r.bare.contains(c)))).collect();

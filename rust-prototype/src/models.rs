@@ -798,6 +798,9 @@ pub(super) struct RoomLook {
     pub pieces: HashMap<String, RoomPiece>,
     /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
     pub panels: HashMap<String, Handle<StandardMaterial>>,
+    /// 0.17.2: blocking cells whose piece leaves them open (the room import's measure, tools/letsgo/room_cover.py), each with the
+    /// height of the block the game stands on it (in the colour of the piece's own top where the import found one, else the room's own wall): a cell that blocks the player is never drawn as open floor.
+    pub fill: Vec<(firered_native_prototype::Cell, f32, Option<Handle<StandardMaterial>>)>,
 }
 /// The wall's second picture: laid over the wall's sides in the `band` (cells above the wall's foot), as a strip `post` cells
 /// wide at each end of a side and, when the band does not reach the wall's height, along the whole side.
@@ -967,7 +970,17 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                 post: f("post", 0.25),
             }
         });
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, trim, pieces, panels });
+        let fill = r["fill"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| {
+                let c = &f["color"];
+                let tint = (c.is_array()).then(|| materials.add(StandardMaterial { base_color: Color::srgb(c[0].as_f64().unwrap_or(0.5) as f32, c[1].as_f64().unwrap_or(0.5) as f32, c[2].as_f64().unwrap_or(0.5) as f32), perceptual_roughness: 1., reflectance: 0., ..default() }));
+                Some((firered_native_prototype::Cell(f["at"][0].as_i64()? as i32, f["at"][1].as_i64()? as i32), f["h"].as_f64()? as f32, tint))
+            })
+            .collect();
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, trim, pieces, panels, fill });
     }
     out
 }

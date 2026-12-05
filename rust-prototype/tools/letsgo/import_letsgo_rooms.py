@@ -36,12 +36,13 @@ import bntx  # noqa: E402
 import gf2glb  # noqa: E402
 import gfbmdl  # noqa: E402
 import piece_tops  # noqa: E402
+import room_cover  # noqa: E402
 import gfpak  # noqa: E402
 from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 14
+RECIPE = 15
 # FR3D_ONLY_ROOMS=Room_A,Room_B: the import makes only these rooms (to try a correction row; the manifest then holds only them).
 ONLY = {n for n in os.environ.get("FR3D_ONLY_ROOMS", "").split(",") if n}
 UNIT = 100.0          # Let's Go units to a cell
@@ -52,6 +53,9 @@ MANY_LUMPS = 50
 HASH = re.compile(r"^[0-9a-f]{16,32}$")
 SURFACE = {"floor", "wall", "carpet", "light", "comlight", "base", "mat", "rug", "shadow", "ceiling", "combg", "room", "grp", "com", "obj", "trans"}
 STAIR_WORDS = ["stairs", "stair", "kaidan", "steps", "escalator"]
+# 0.17.2: a way up (stairs; an escalator rises to a lower landing) reaches the height it leads to when it stands at least this share
+# of the room's wall (Red's 1F stairs: 2.546 of 2.8). A pinned way up that does not (the Museum's pole of rails, 2.06) is let go.
+STAIRS_REACH = 0.9 * 2.8 * UNIT
 STAIRS_BOUND = 0.45  # a staircase kept at its full height is squeezed along its run no further than this (RC-19 ii)
 FLOAT_TOLERANCE = 3.0   # a floor piece's lowest point this far above the floor (Let's Go units) is floating (RC-16)
 ON_WALL = 150.0       # a part whose lowest point is this high hangs on a wall
@@ -1063,6 +1067,24 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     return (tidy(mdl.triangles(bones, gone)) if TIDY[0] else mdl.triangles(bones, gone)), e, q, drop
 
 
+def way_up_whole(mdl, bone, kind, sq, side, group):
+    """0.17.2: a way up (stairs, not an escalator, not a way down) is a way up when it reaches the height it leads to (STAIRS_REACH) and
+    its own treads and body stand over at least half of the cells it is laid on: a part that is only a rail or a pole (the Museum's
+    landing pole) is neither. (RC-19 ii keeps the full height; this only asks for what is drawn to be stairs.)"""
+    tris, e, q, _ = made(mdl, [bone], True)
+    if e is None or e[1][1] - e[1][0] < STAIRS_REACH or not group:
+        return False
+    centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
+    tris = turned(tris, q, centre)
+    pts = [t[2][0][v] for t in tris for v in t[1]]
+    raster_cover.centre = ((min(p[0] for p in pts) + max(p[0] for p in pts)) / 2, (min(p[2] for p in pts) + max(p[2] for p in pts)) / 2)
+    bx, bz = (sq[0], sq[1]) if side in ("south", "north") else (sq[1], sq[0])
+    cx = (min(c[0] for c in group) + max(c[0] for c in group)) / 2
+    cz = (min(c[1] for c in group) + max(c[1] for c in group)) / 2
+    cov = raster_cover(tris, cx, cz, bx, bz, sorted(group))
+    return sum(cov.values()) / len(cov) >= 0.5
+
+
 def stairs_entry(model, tris, e):
     """Quarter turns so the side one steps on from faces south: for stairs going up the lowest edge, for stairs
     going down (below the floor) the highest."""
@@ -1745,7 +1767,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 # again by today's rules (the next candidate that fits within the bound), so no released room keeps a squeezed piece.
                 # (A way up is the one exception: it keeps its full height and its squeeze is listed, RC-19 ii; and a pin that holds a
                 # whole-group size says so with "whole".)
-                if info["class"] == "piece" and not stairs and "whole" not in pin:
+                if stairs and kind != "escalator up" and kind != "escalator down" and not kind.endswith("down"):
+                    if not way_up_whole(mdl, bone, kind, squeeze(*made(mdl, [bone], stairs, False)[1:3], want), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len)):
+                        log(f"rooms: {name}: {kind}: the pinned part {pin['source']} does not reach the height a way up leads to or leaves its cells open (0.17.2): chosen again by today's rules")
+                        found = None
+                        pin = None
+                        thawed.add((name, kind))
+                if pin and info["class"] == "piece" and not stairs and "whole" not in pin:
                     _, e_pin, q_pin, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                     if e_pin is not None:
                         worst_pin = min(min(squeeze(e_pin, q_pin, w_)[:2]) for w_ in (wants_of.get(kind) or [want]))
@@ -1835,6 +1863,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                                 break
                         if found:
                             break
+                fallback = None   # 0.17.2: a way up that is no whole way up, kept only when no place has one
                 for place, keys in zip(("own room", "same kind of building", "anywhere"), places):
                     if found:
                         break
@@ -1882,6 +1911,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             _, ext_m, q, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                             if ext_m is None:
                                 continue
+                            way_ok = True
+                            if stairs and not kind.endswith("down") and not kind.startswith("escalator"):
+                                way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
                             if info["class"] == "wall":
                                 # RC-11b: a thing hung on a wall keeps one scale within a quarter of its own size: a window
                                 # much wider than its cells (the Route 22 gate's, 6.3 wide for two cells) is passed over.
@@ -1908,10 +1940,15 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             # A small piece may be scaled up by a quarter at most, never more (RC-11i); RC-11j: or
                             # its depth alone or its width alone squeezed to a half, height kept.
                             if (flat or sq[2]) and (best is None or cost < best[0]):
-                                best = item
+                                if way_ok:
+                                    best = item
+                                elif fallback is None or cost < fallback[0]:
+                                    fallback = item
                     if best:
                         found = best[1:] + (place,)
                         break
+                if not found and fallback is not None:
+                    found = fallback[1:] + ("anywhere: no way up of its kind reaches the height a way up leads to and stands whole on its cells; the nearest in size",)
                 if not found and nearest and info.get("near") and nearest[0][6] < 0.5:
                     # A kind with no Let's Go piece of its own is never squeezed past a half: the room is left.
                     left_why = f"{kind}: no Let's Go part of a near kind fits ({nearest[0][1].key}:{nearest[0][1].name(nearest[0][2])} would be squeezed to {nearest[0][6]:.2f})"
@@ -1946,6 +1983,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             # to the floor. A piece with a base is cut with it, so its lowest point is the base's.
             lowest = e_c[1][0] if e_c else e[1][0]   # of the piece as cut (tidied), not of the part with its floating bits
             lowered = lowest if info["class"] in ("piece", "cushion", "cover") and not stairs and FLOAT_TOLERANCE < lowest < ON_WALL else 0.0
+            if stairs and e_c and not kind.endswith("down") and abs(lowest) > FLOAT_TOLERANCE:
+                # 0.17.2: a way up stands on the floor by its lowest step: a staircase cut from a house between two floors has its
+                # bottom step below the model's origin (the t009r02 flight: -2.13 to 1.12) and would show only the part above it.
+                lowered = lowest
             chosen[kind] = dict(hand=hand[0] if hand else None, mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
                                 part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=lowered, want=want)
         for kind, want in sorted(made_here.items()):
@@ -2002,6 +2043,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                         shutil.copy2(os.path.join(texdir, f), ptex)
             floor = ch["floor"]
             piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
+            if stairs:
+                room_cover.lift_vertex_colours(os.path.join(dest, file))   # 0.17.2: a way up reads as stairs from any side (no baked-black casing)
             pts = [(p[0], p[1] - floor, p[2]) for t in tris for v in t[1] for p in (t[2][0][v],)]
             xs, ys, zs = [p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts]
             item = {"path": "letsgo/rooms/" + file, "source": mdl.key + ":" + "+".join(mdl.name(b) for b in bones), "found": place,
@@ -2086,6 +2129,18 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             log(f"rooms: {name}: left, not made: {left_why}")
             left.append((name, left_why))
             continue
+        # 0.17.2: a cell that blocks the player is never drawn as open floor. Where a piece's own geometry leaves a blocking cell of
+        # its cells open (a counter shorter than its group, a sparse desk), the game covers that cell with a block of the room's own
+        # wall (the colour of the piece's own top where it has one), as high as the piece's own surface (at most 0.9); a way up that still leaves one is a fault, said here.
+        bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest)
+        bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
+        colours = {}
+        for k in {k for c, (k, share) in bare.items()}:
+            path = entry["pieces"].get(k, {}).get("path")
+            colours[k] = room_cover.top_colour(os.path.join(dest, os.path.basename(path))) if path else None
+        entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3), **({"color": colours[k]} if colours.get(k) else {})} for c, (k, share) in sorted(bare.items())]
+        if bare:
+            log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's wall: {sorted(bare)}")
         manifest["rooms"][name] = entry
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
