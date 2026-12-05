@@ -927,6 +927,13 @@ fn start_trainer_battle(
     let mega = firered_native_prototype::mega_teams::row_for(trainer, session.state.rules().mega_evolution() && battle.modern, key_stone);
     let (t, mut foes) = trainer_foes_with(&battle.data, &session.data, trainer, mega)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
+    // battle_main.c 712-713: a LEADER, ELITE FOUR or CHAMPION battle gives each Pokemon FRIENDSHIP_EVENT_LEAGUE_BATTLE as it begins.
+    if matches!(t.cls.as_str(), "LEADER" | "ELITE FOUR" | "CHAMPION") {
+        let Session { data, state, .. } = &mut *session;
+        for mon in &mut state.party {
+            mon.adjust_friendship(data, firered_native_prototype::core::FriendshipEvent::LeagueBattle);
+        }
+    }
     let (party_slot, player_mon) = first_usable(&battle.data, &session.data, &session.state.party)?;
     session.state.pokedex.set_seen(t.party[0].0, first.personality)?;
     battle.battle = firered_native_prototype::battle::Battle::from_matchup(
@@ -3025,6 +3032,12 @@ pub(super) fn update(
             let secret_base = map.source.contains("SecretBase_");
             if prefs.field_scripts {
                 if let Err(e) = session.state.massage_step() {
+                    session.error = format!("Original step counter unavailable: {e}");
+                    return;
+                }
+                // The happiness steps (UpdateHappinessStepCounter): every 128 steps, a chance of FRIENDSHIP_EVENT_WALKING for each Pokemon.
+                let Session { data, state, .. } = &mut *session;
+                if let Err(e) = state.happiness_step(data) {
                     session.error = format!("Original step counter unavailable: {e}");
                     return;
                 }

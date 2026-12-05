@@ -424,36 +424,20 @@ impl Data {
             == Some("HOLD_EFFECT_PREVENT_EVOLVE");
         if everstone { None } else { self.level_evolution(mon.species, mon.level) }
     }
-    /// GetEvolutionTargetSpecies(mon, EVO_MODE_NORMAL) as the game plays it now (pokemon.c 5028-5107): the level methods and the two the
-    /// original has commented out, EVO_FRIENDSHIP_DAY and EVO_FRIENDSHIP_NIGHT (5061-5077; FireRed has no clock to ask). Those two read
-    /// `world.hour`: day is the sun being up (`daynight::is_day`), night the rest; both need a friendship of 220 (as EVO_FRIENDSHIP does).
-    /// As in FireRed the last method that fits wins, an EVERSTONE holder never evolves, and a kind past the first 151 waits for the National
-    /// POKéDEX (pokemon.c 5128; D-149), so Eevee does not become Espeon or Umbreon before it.
+    /// GetEvolutionTargetSpecies(mon, EVO_MODE_NORMAL) as the game plays it now (pokemon.c 5028-5107), with the clock of `world`: the level
+    /// methods, the friendship, stats, personality and BEAUTY ones, and the two the original has commented out, EVO_FRIENDSHIP_DAY and
+    /// EVO_FRIENDSHIP_NIGHT (5061-5077; FireRed has no clock to ask). Those two read `world.hour`: day is the sun being up (`daynight::is_day`),
+    /// night the rest; all need a friendship of 220. As in FireRed the last method that fits wins (evolution_rules.rs), an EVERSTONE holder
+    /// never evolves, and a kind past the first 151 waits for the National POKeDEX (pokemon.c 5128; D-149), so Eevee does not become Espeon or
+    /// Umbreon before it.
     pub fn evolution_target_in(&self, mon: &Pokemon, world: EvoWorld) -> Option<u16> {
-        let holds_stone = self
-            .items
-            .get(&mon.held_item)
-            .and_then(|i| i.fields.get("holdEffect"))
-            .and_then(serde_json::Value::as_str)
-            == Some("HOLD_EFFECT_PREVENT_EVOLVE");
-        if holds_stone {
-            return None;
-        }
-        let (timed, day) = (world.hour.is_some(), world.hour.is_some_and(crate::daynight::is_day));
-        let mut found = None;
-        for (method, at, into) in &self.species.get(&mon.species)?.evolutions {
-            let fits = match method.as_str() {
-                "EVO_LEVEL" => u16::from(mon.level) >= *at,
-                "EVO_FRIENDSHIP" => mon.friendship >= FRIENDSHIP_EVOLVES,
-                "EVO_FRIENDSHIP_DAY" => timed && mon.friendship >= FRIENDSHIP_EVOLVES && day,
-                "EVO_FRIENDSHIP_NIGHT" => timed && mon.friendship >= FRIENDSHIP_EVOLVES && !day,
-                _ => false,
-            };
-            if fits {
-                found = Some(*into);
-            }
-        }
-        found.filter(|into| !crate::item_use::evolution_gated(self, *into, world.national))
+        crate::evolution_rules::target(self, mon, world.hour).filter(|into| !crate::item_use::evolution_gated(self, *into, world.national))
+    }
+    /// The kind a level-up (and friendship, stats, personality and BEAUTY with it) evolves `mon` into now, all the methods of
+    /// GetEvolutionTargetSpecies EVO_MODE_NORMAL (evolution_rules.rs), with no National POKeDEX gate (the caller asks `item_use::evolution_gated`).
+    /// `hour` is the game clock's hour; None leaves out the day-and-night ones.
+    pub fn evolution_target_at(&self, mon: &Pokemon, hour: Option<f32>) -> Option<u16> {
+        crate::evolution_rules::target(self, mon, hour)
     }
     pub fn trainer(&self, number: u16) -> Option<&Trainer> {
         self.trainers.get(&number.to_string())
@@ -2091,6 +2075,21 @@ impl State {
         let count = self.events.var_get(0x4025)?;
         if count < 500 {
             self.events.var_set(0x4025, count + 1)?;
+        }
+        Ok(())
+    }
+    /// field_control_avatar.c UpdateHappinessStepCounter (676-701), run on every step: VAR_HAPPINESS_STEP_COUNTER (0x4021) counts to 128; on
+    /// the 128th step each Pokemon of the team has an even chance (`Random() & 1` clear) of FRIENDSHIP_EVENT_WALKING.
+    pub fn happiness_step(&mut self, data: &Data) -> Result<(), String> {
+        let counter = (self.events.var_get(0x4021)? + 1) % 128;
+        self.events.var_set(0x4021, counter)?;
+        if counter != 0 {
+            return Ok(());
+        }
+        for i in 0..self.party.len() {
+            if self.rng.next16() & 1 == 0 {
+                self.party[i].adjust_friendship(data, FriendshipEvent::Walking);
+            }
         }
         Ok(())
     }
