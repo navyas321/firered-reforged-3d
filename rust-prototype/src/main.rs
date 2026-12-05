@@ -1803,6 +1803,37 @@ fn input(
             r.mega = Some(!r.mega_evolution());
             session.state.rules = Some(r);
         }
+        // BREEDING (BR-6, ST-13, HA-15): each of the later games' egg rules is its own row; ON is Modern's, OFF is FireRed's.
+        if pick == Some(KeyCode::F35) {
+            let mut r = session.state.rules();
+            r.egg_nature = Some(!r.egg_nature());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang1) {
+            let mut r = session.state.rules();
+            r.egg_ivs = Some(!r.egg_ivs());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang2) {
+            let mut r = session.state.rules();
+            r.egg_mother_moves = Some(!r.egg_mother_moves());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang3) {
+            let mut r = session.state.rules();
+            r.egg_ball = Some(!r.egg_ball());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang4) {
+            let mut r = session.state.rules();
+            r.egg_ability = Some(!r.egg_ability());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::Lang5) {
+            let mut r = session.state.rules();
+            r.egg_cycles = Some(!r.egg_cycles());
+            session.state.rules = Some(r);
+        }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
         session.autosave = session.state.rules().autosave();
         if pick == Some(KeyCode::KeyJ) {

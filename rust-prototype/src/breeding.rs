@@ -138,9 +138,27 @@ fn trigger_pending_egg(state: &mut State) {
     state.events.flag_set(FLAG_PENDING_DAYCARE_EGG);
 }
 
-/// How many egg cycle ticks one step makes: one (a later commit's Modern row makes it two with a FLAME BODY or MAGMA ARMOR in the team).
-fn cycle_ticks(_data: &Data, _state: &State) -> u8 {
-    1
+/// constants/abilities.h: the two abilities that halve the steps an egg needs under EGG CYCLES (BR-6, F-44).
+const ABILITY_MAGMA_ARMOR: u8 = 40;
+const ABILITY_FLAME_BODY: u8 = 49;
+/// constants/items.h ITEM_MASTER_BALL: an egg is never in one (the mother's ball is a POKe BALL instead).
+const ITEM_MASTER_BALL: u16 = 1;
+/// MON_DATA_ABILITY_NUM 2: the hidden ability (HA-15), which no Pokemon of the data has yet.
+const HIDDEN_ABILITY: u8 = 2;
+
+/// The ability a team Pokemon has, by FireRed's number: its kind's first or second; 0 for a hidden one (it is none of those).
+fn ability_of(data: &Data, mon: &Pokemon) -> u8 {
+    match data.kind_row(mon.species, mon.form) {
+        Some(row) if mon.ability_num < HIDDEN_ABILITY => row.abilities[usize::from(mon.ability_num)],
+        _ => 0,
+    }
+}
+
+/// How many egg cycle ticks one step makes: one, FireRed's; two under EGG CYCLES (BR-6) with a team Pokemon that is no egg and has
+/// FLAME BODY or MAGMA ARMOR, as the later games halve the steps.
+fn cycle_ticks(data: &Data, state: &State) -> u8 {
+    let fast = state.party.iter().any(|m| !m.is_egg && matches!(ability_of(data, m), ABILITY_MAGMA_ARMOR | ABILITY_FLAME_BODY));
+    if state.rules().egg_cycles() && fast { 2 } else { 1 }
 }
 
 /// ShouldEggHatch's Day Care part (daycare.c 1185-1190 and TryProduceOrHatchEgg 1138-1183), run for every step the player walks where
@@ -312,6 +330,30 @@ fn inherit_ivs(state: &mut State, egg: &mut Pokemon) {
     }
 }
 
+/// The personality's high half moved so that its nature (the personality modulo 25) is `nature`, the low half (gender, the ability's bit, the
+/// NIDORAN bit) kept: 65536 is 11 modulo 25, and 16 is 11's inverse, so the high half's remainder is set to `(nature - low) * 16`.
+fn force_nature(egg: &mut Pokemon, nature: u32) {
+    let (high, low) = (egg.personality >> 16, egg.personality & 0xFFFF);
+    let wanted = (nature + 25 - low % 25) % 25 * 16 % 25;
+    let mut moved = high - high % 25 + wanted;
+    if moved > 0xFFFF {
+        moved -= 25;
+    }
+    egg.personality = moved << 16 | low;
+}
+
+/// EGG IVS (BR-6): five distinct stats, each taking the IV of a parent by a coin, as the later games' DESTINY KNOT does.
+fn inherit_five_ivs(state: &mut State, egg: &mut Pokemon) {
+    let mut left = vec![0usize, 1, 2, 3, 4, 5];
+    for _ in 0..5 {
+        let stat = left.remove(usize::from(state.rng.next16()) % left.len());
+        let parent = usize::from(state.rng.next16() % 2);
+        if let Some(parent) = &state.day_care.mons[parent] {
+            egg.ivs[stat] = parent.mon.ivs[stat];
+        }
+    }
+}
+
 /// GiveMoveToMon, then DeleteFirstMoveAndGiveMoveToMon when the four places are taken; a move it knows is not given again.
 fn give_egg_move(data: &Data, egg: &mut Pokemon, move_id: u16) -> Result<(), String> {
     if egg.moves.contains(&move_id) {
@@ -324,15 +366,23 @@ fn give_egg_move(data: &Data, egg: &mut Pokemon, move_id: u16) -> Result<(), Str
 }
 
 /// BuildEggMoveset (daycare.c 912), in FireRed's order after the level-5 moves it was made with: (1) each move the father knows that is
-/// one of the egg moves of the kind, in the father's order; (2) each move of his that a TM or HM it can learn teaches; (3) each move the
+/// one of the egg moves of the kind, in the father's order (and, under EGG MOVES FROM THE MOTHER, the mother's after them); (2) each move of his that a TM or HM it can learn teaches; (3) each move the
 /// father and the mother both know that is on the kind's level-up list, in the father's order. A fifth move pushes the first out.
-pub fn build_egg_moveset(data: &Data, egg: &mut Pokemon, father: &BoxPokemon, mother: &BoxPokemon) -> Result<(), String> {
+pub fn build_egg_moveset(data: &Data, egg: &mut Pokemon, father: &BoxPokemon, mother: &BoxPokemon, mother_moves: bool) -> Result<(), String> {
     let egg_moves: &[u16] = data.breeding.egg_moves.get(&egg.species).map(Vec::as_slice).unwrap_or(&[]);
     let level_up: Vec<u16> = data.level_up_moves_of(egg.species, egg.form).iter().map(|&[_, m]| m).filter(|&m| m != 0).collect();
     let father_moves: Vec<u16> = father.moves.iter().copied().take_while(|&m| m != 0).collect();
     for &m in &father_moves {
         if egg_moves.contains(&m) {
             give_egg_move(data, egg, m)?;
+        }
+    }
+    // EGG MOVES FROM THE MOTHER (BR-6): the mother's egg moves pass too, after the father's.
+    if mother_moves {
+        for &m in mother.moves.iter().take_while(|&&m| m != 0) {
+            if egg_moves.contains(&m) {
+                give_egg_move(data, egg, m)?;
+            }
         }
     }
     for &m in &father_moves {
@@ -366,11 +416,42 @@ pub fn give_egg_from_day_care(data: &Data, state: &mut State) -> Result<(), Stri
     }
     let parents = determine_egg_species_and_parent_slots(data, &state.day_care)?;
     let species = alter_with_incense(data, parents.species, &state.day_care)?;
+    let rules = state.rules();
     let mut egg = set_initial_egg_data(data, state, species, parents.form)?;
-    inherit_ivs(state, &mut egg);
     let kept = |slot: usize| state.day_care.mons[slot].as_ref().map(|m| m.mon.clone()).ok_or("The Day Care lost a Pokemon");
     let (father, mother) = (kept(parents.slots[1])?, kept(parents.slots[0])?);
-    build_egg_moveset(data, &mut egg, &father, &mother)?;
+    // EGG NATURE (BR-6): an EVERSTONE held by a parent passes its nature; two holders, a coin.
+    if rules.egg_nature() {
+        let everstone = kind(data, "ITEM_EVERSTONE")?;
+        let holders: Vec<u32> = state.day_care.mons.iter().flatten().filter(|m| m.mon.held_item == everstone).map(|m| m.mon.personality % 25).collect();
+        let nature = match holders.len() {
+            0 => None,
+            1 => Some(holders[0]),
+            _ => Some(holders[usize::from(state.rng.next16() % 2)]),
+        };
+        if let Some(nature) = nature {
+            force_nature(&mut egg, nature);
+        }
+    }
+    // EGG IVS (BR-6): a DESTINY KNOT held by a parent passes five IVs instead of FireRed's three.
+    let knot = data.ids.get("ITEM_DESTINY_KNOT").copied();
+    if rules.egg_ivs() && knot.is_some_and(|k| state.day_care.mons.iter().flatten().any(|m| m.mon.held_item == k)) {
+        inherit_five_ivs(state, &mut egg);
+    } else {
+        inherit_ivs(state, &mut egg);
+    }
+    build_egg_moveset(data, &mut egg, &father, &mother, rules.egg_mother_moves())?;
+    // The parent a DITTO leaves out: with a DITTO as the "mother" the other parent stands for her in the rules below.
+    let ditto = kind(data, "SPECIES_DITTO")?;
+    let giver = if mother.species == ditto { &father } else { &mother };
+    // EGG BALL (BR-6): the mother's ball; a MASTER BALL is a POKe BALL for an egg.
+    if rules.egg_ball() && giver.poke_ball != ITEM_MASTER_BALL {
+        egg.poke_ball = giver.poke_ball;
+    }
+    // EGG ABILITY (BR-6, HA-15): a hidden ability passes 60 times in 100 from her.
+    if rules.egg_ability() && giver.ability_num == HIDDEN_ABILITY && state.rng.next16() % 100 < 60 {
+        egg.ability_num = HIDDEN_ABILITY;
+    }
     state.party.push(egg);
     remove_egg_from_day_care(state);
     Ok(())
@@ -801,7 +882,7 @@ mod tests {
         mother.moves = moves(["LEECH_SEED", "VINE_WHIP", "SKULL_BASH", ""]);
         let mut egg = Pokemon::create(&data, &mut state.rng, bulbasaur, EGG_HATCH_LEVEL, 32, None, OtId::Player, state.trainer_id).unwrap();
         assert_eq!(egg.moves, moves(["TACKLE", "GROWL", "", ""]));
-        build_egg_moveset(&data, &mut egg, &father, &mother).unwrap();
+        build_egg_moveset(&data, &mut egg, &father, &mother, false).unwrap();
         // CHARM (egg move), TOXIC (TM06), then LEECH_SEED and VINE_WHIP (both know them, on the list), each of those pushing one out.
         assert_eq!(egg.moves, moves(["CHARM", "TOXIC", "LEECH_SEED", "VINE_WHIP"]));
         assert!(egg.pp.iter().all(|&pp| pp > 0));
@@ -809,8 +890,12 @@ mod tests {
         let mut egg = Pokemon::create(&data, &mut state.rng, bulbasaur, EGG_HATCH_LEVEL, 32, None, OtId::Player, state.trainer_id).unwrap();
         father.moves = moves(["SCRATCH", "", "", ""]);
         mother.moves = moves(["SKULL_BASH", "CHARM", "", ""]);
-        build_egg_moveset(&data, &mut egg, &father, &mother).unwrap();
+        build_egg_moveset(&data, &mut egg, &father, &mother, false).unwrap();
         assert_eq!(egg.moves, moves(["TACKLE", "GROWL", "", ""]));
+        // Under EGG MOVES FROM THE MOTHER (BR-6) her egg move passes: SKULL_BASH and CHARM, in her order.
+        let mut egg = Pokemon::create(&data, &mut state.rng, bulbasaur, EGG_HATCH_LEVEL, 32, None, OtId::Player, state.trainer_id).unwrap();
+        build_egg_moveset(&data, &mut egg, &father, &mother, true).unwrap();
+        assert_eq!(egg.moves, moves(["TACKLE", "GROWL", "SKULL_BASH", "CHARM"]));
     }
 
     /// BR-1: Four Island's Day Care keeps two: the first empty slot takes the Pokemon (PP restored, steps 0); taking the first back moves the
@@ -877,5 +962,146 @@ mod tests {
         assert_eq!(line(&state), data.text.item_words["gDaycareText_DontLikeOther"]);
         kept(&data, &mut state, ("PIDGEY", FEMALE, 7), ("RATTATA", MALE, 7));
         assert_eq!(line(&state), data.text.item_words["gDaycareText_PlayOther"]);
+    }
+
+    /// Eggs of a PIDGEY pair made under `rules`, `count` times over spread seeds, after `setup` has changed the Day Care.
+    fn eggs(data: &Data, rules: crate::core::Rules, count: u32, setup: impl Fn(&mut State)) -> Vec<(Pokemon, State)> {
+        (0..count)
+            .map(|seed| {
+                let mut state = State::new(data, seed.wrapping_mul(2_654_435_761).wrapping_add(17), 2);
+                state.rules = Some(rules);
+                kept(data, &mut state, ("PIDGEY", FEMALE, 7), ("PIDGEY", MALE, 8));
+                state.day_care.offspring = 0x0777;
+                setup(&mut state);
+                give_egg_from_day_care(data, &mut state).unwrap();
+                let egg = state.party.last().unwrap().clone();
+                (egg, state)
+            })
+            .collect()
+    }
+
+    /// BR-6: forcing a nature sets the personality modulo 25 and keeps the low half (gender, the ability's bit, the NIDORAN bit).
+    #[test]
+    fn a_forced_nature_keeps_the_personalitys_low_half() {
+        let data = Data::source();
+        let mut state = State::new(&data, 3, 2);
+        let mut egg: Pokemon = mon(&data, &mut state, "PIDGEY", FEMALE, 7).into_pokemon(&data).unwrap();
+        for high in [0u32, 1, 24, 25, 12_345, 54_321, 65_510, 65_535] {
+            for low in [0u32, 1, 0x00FF, 0x1234, 0xFFFF] {
+                for nature in 0..25 {
+                    egg.personality = high << 16 | low;
+                    force_nature(&mut egg, nature);
+                    assert_eq!((egg.personality % 25, egg.personality & 0xFFFF), (nature, low), "high {high}, low {low:#x}, nature {nature}");
+                }
+            }
+        }
+    }
+
+    /// BR-5, BR-6: an EVERSTONE passes its holder's nature under EGG NATURE (one holder always, two a coin), and is only an item under
+    /// FireRed's rules, where the nature is random.
+    #[test]
+    fn an_everstone_passes_its_nature_only_under_the_egg_nature_row() {
+        use crate::core::Rules;
+        let data = Data::source();
+        let everstone = data.ids["ITEM_EVERSTONE"];
+        let father_nature = (0x1234_0000u32 | MALE) % 25;
+        let mother_nature = (0x1234_0000u32 | FEMALE) % 25;
+        assert_ne!(father_nature, mother_nature, "the test's two parents have different natures");
+        let father_holds = |s: &mut State| s.day_care.mons[1].as_mut().unwrap().mon.held_item = everstone;
+        let natures = |rules: Rules, setup: &dyn Fn(&mut State)| eggs(&data, rules, 60, setup).iter().map(|(e, _)| e.personality % 25).collect::<Vec<_>>();
+        assert!(natures(Rules::modern(), &father_holds).iter().all(|&n| n == father_nature), "one holder: always his nature");
+        let both = natures(Rules::modern(), &|s| {
+            father_holds(s);
+            s.day_care.mons[0].as_mut().unwrap().mon.held_item = everstone;
+        });
+        assert!(both.iter().all(|&n| n == father_nature || n == mother_nature) && both.contains(&father_nature) && both.contains(&mother_nature), "two holders: a coin");
+        let firered = natures(Rules::firered(), &father_holds);
+        assert!(firered.iter().any(|&n| n != father_nature), "FireRed's rules: the egg's nature is random");
+        let none = natures(Rules::modern(), &|_| {});
+        assert!(none.iter().any(|&n| n != father_nature && n != mother_nature), "no holder: random");
+        // The egg is still the waiting personality's low half, whatever the nature.
+        assert!(eggs(&data, Rules::modern(), 20, father_holds).iter().all(|(e, _)| e.personality & 0xFFFF == 0x0777));
+    }
+
+    /// BR-6: a DESTINY KNOT passes five IVs under EGG IVS; FireRed's rules pass three whoever holds it.
+    #[test]
+    fn a_destiny_knot_passes_five_ivs_only_under_the_egg_ivs_row() {
+        use crate::core::Rules;
+        let mut data = Data::source();
+        let knot = 60_000;
+        data.ids.insert("ITEM_DESTINY_KNOT".into(), knot);
+        let setup = |s: &mut State| {
+            s.day_care.mons[0].as_mut().unwrap().mon.ivs = [31; 6];
+            s.day_care.mons[1].as_mut().unwrap().mon.ivs = [0; 6];
+            s.day_care.mons[0].as_mut().unwrap().mon.held_item = knot;
+        };
+        let parental = |rules: Rules| eggs(&data, rules, 80, setup).iter().map(|(e, _)| e.ivs.iter().filter(|&&iv| iv == 0 || iv == 31).count()).collect::<Vec<_>>();
+        assert!(parental(Rules::modern()).iter().all(|&n| n >= 5), "five of the six come from a parent");
+        assert!(parental(Rules::firered()).iter().any(|&n| n < 5), "FireRed's rules: three at most");
+        assert!(eggs(&data, Rules::firered(), 80, setup).iter().all(|(e, _)| e.ivs.iter().filter(|&&iv| iv == 0 || iv == 31).count() >= 1));
+    }
+
+    /// BR-6: the mother's ball under EGG BALL (the other parent's when she is a DITTO; a MASTER BALL is a POKe BALL); always a POKe BALL under
+    /// FireRed's rules.
+    #[test]
+    fn the_egg_is_in_the_mothers_ball_only_under_the_egg_ball_row() {
+        use crate::core::Rules;
+        let data = Data::source();
+        let (poke, great, master) = (data.ids["ITEM_POKE_BALL"], data.ids["ITEM_GREAT_BALL"], data.ids["ITEM_MASTER_BALL"]);
+        let balls = |rules: Rules, mother: u16, father: u16| {
+            eggs(&data, rules, 1, |s| {
+                s.day_care.mons[0].as_mut().unwrap().mon.poke_ball = mother;
+                s.day_care.mons[1].as_mut().unwrap().mon.poke_ball = father;
+            })[0]
+                .0
+                .poke_ball
+        };
+        assert_eq!(balls(Rules::modern(), great, poke), great);
+        assert_eq!(balls(Rules::modern(), master, great), poke, "a MASTER BALL becomes a POKe BALL");
+        assert_eq!(balls(Rules::firered(), great, great), poke, "FireRed: always a POKe BALL");
+        // With a DITTO as the mother the other parent's ball is the egg's.
+        let mut state = State::new(&data, 5, 2);
+        state.rules = Some(Rules::modern());
+        kept(&data, &mut state, ("DITTO", MALE, 7), ("PIDGEY", MALE, 8));
+        state.day_care.offspring = 0x0777;
+        state.day_care.mons[0].as_mut().unwrap().mon.poke_ball = great;
+        state.day_care.mons[1].as_mut().unwrap().mon.poke_ball = data.ids["ITEM_ULTRA_BALL"];
+        give_egg_from_day_care(&data, &mut state).unwrap();
+        assert_eq!(state.party.last().unwrap().poke_ball, data.ids["ITEM_ULTRA_BALL"]);
+    }
+
+    /// BR-6: a FLAME BODY or MAGMA ARMOR in the team halves the steps an egg needs under EGG CYCLES (the counter ticks twice a step); an
+    /// egg in the team with it does not count; FireRed's rules give no such help.
+    #[test]
+    fn a_flame_body_halves_the_egg_cycle_only_under_the_egg_cycles_row() {
+        use crate::core::Rules;
+        let data = Data::source();
+        let run = |rules: Rules, steps: usize| {
+            let mut state = State::new(&data, 7, 2);
+            state.rules = Some(rules);
+            let magmar = mon(&data, &mut state, "MAGMAR", FEMALE, 7).into_pokemon(&data).unwrap();
+            state.party.push(magmar);
+            let mut egg: Pokemon = mon(&data, &mut state, "PIDGEY", FEMALE, 7).into_pokemon(&data).unwrap();
+            egg.is_egg = true;
+            egg.friendship = 3;
+            state.party.push(egg);
+            for _ in 0..steps {
+                walk_step(&data, &mut state);
+            }
+            state.party[1].friendship
+        };
+        assert_eq!((run(Rules::modern(), 127), run(Rules::modern(), 128), run(Rules::modern(), 255)), (3, 2, 2));
+        assert_eq!((run(Rules::firered(), 128), run(Rules::firered(), 255)), (3, 2), "FireRed: 255 steps");
+        // An egg that has the ability does not count, and no ability at all is a plain cycle.
+        let mut state = State::new(&data, 7, 2);
+        state.rules = Some(Rules::modern());
+        let mut magmar_egg: Pokemon = mon(&data, &mut state, "MAGMAR", FEMALE, 7).into_pokemon(&data).unwrap();
+        magmar_egg.is_egg = true;
+        magmar_egg.friendship = 3;
+        state.party.push(magmar_egg);
+        for _ in 0..128 {
+            walk_step(&data, &mut state);
+        }
+        assert_eq!(state.party[0].friendship, 3);
     }
 }

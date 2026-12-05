@@ -1599,6 +1599,24 @@ pub struct Rules {
     /// original. Missing from a save made before it: it follows MODERN BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regional_forms: Option<bool>,
+    /// EGG NATURE (BR-6, ST-13): ON, an EVERSTONE held by a parent hands its nature to the egg (today's games); OFF, the egg's nature is random, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_nature: Option<bool>,
+    /// EGG IVS (BR-6, ST-13): ON, a DESTINY KNOT held by a parent hands five of its IVs to the egg; OFF, FireRed's three, always. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_ivs: Option<bool>,
+    /// EGG MOVES FROM THE MOTHER (BR-6): ON, the egg's moves are chosen from the mother's egg moves too; OFF, the father's alone, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_mother_moves: Option<bool>,
+    /// EGG BALL (BR-6): ON, the egg is in the mother's ball (the non-DITTO parent's with a DITTO; a MASTER BALL becomes a POKE BALL); OFF, always a POKE BALL, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_ball: Option<bool>,
+    /// EGG ABILITY (BR-6, HA-15): ON, a hidden ability passes to the egg, 60 in 100 from the mother (or the non-DITTO parent with a DITTO); OFF, none, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_ability: Option<bool>,
+    /// EGG CYCLES (BR-6): ON, a FLAME BODY or MAGMA ARMOR in the team halves the steps an egg needs; OFF, no ability does, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egg_cycles: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -1615,10 +1633,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true), egg_nature: Some(true), egg_ivs: Some(true), egg_mother_moves: Some(true), egg_ball: Some(true), egg_ability: Some(true), egg_cycles: Some(true) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false), egg_nature: Some(false), egg_ivs: Some(false), egg_mother_moves: Some(false), egg_ball: Some(false), egg_ability: Some(false), egg_cycles: Some(false) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -1645,7 +1663,7 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), egg_nature: Some(self.egg_nature()), egg_ivs: Some(self.egg_ivs()), egg_mother_moves: Some(self.egg_mother_moves()), egg_ball: Some(self.egg_ball()), egg_ability: Some(self.egg_ability()), egg_cycles: Some(self.egg_cycles()), ..self }
     }
     /// REGIONAL FORMS' value (FV-2): the row's own, else what MODERN BATTLES says (a save from before the row).
     pub fn regional_forms(self) -> bool {
@@ -1654,6 +1672,30 @@ impl Rules {
     /// MEGA EVOLUTION's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn mega_evolution(self) -> bool {
         self.mega.unwrap_or(self.split)
+    }
+    /// EGG NATURE's value (BR-6): the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn egg_nature(self) -> bool {
+        self.egg_nature.unwrap_or(self.split)
+    }
+    /// EGG IVS' value (BR-6): the row's own, else MODERN BATTLES'.
+    pub fn egg_ivs(self) -> bool {
+        self.egg_ivs.unwrap_or(self.split)
+    }
+    /// EGG MOVES FROM THE MOTHER's value (BR-6): the row's own, else MODERN BATTLES'.
+    pub fn egg_mother_moves(self) -> bool {
+        self.egg_mother_moves.unwrap_or(self.split)
+    }
+    /// EGG BALL's value (BR-6): the row's own, else MODERN BATTLES'.
+    pub fn egg_ball(self) -> bool {
+        self.egg_ball.unwrap_or(self.split)
+    }
+    /// EGG ABILITY's value (BR-6, HA-15): the row's own, else MODERN BATTLES'.
+    pub fn egg_ability(self) -> bool {
+        self.egg_ability.unwrap_or(self.split)
+    }
+    /// EGG CYCLES' value (BR-6): the row's own, else MODERN BATTLES'.
+    pub fn egg_cycles(self) -> bool {
+        self.egg_cycles.unwrap_or(self.split)
     }
     /// FREE PREMIER BALL's value: the row's own, else CATCH FORMULA's (a save from before the row).
     pub fn premier_ball_bonus(self) -> bool {
@@ -2679,6 +2721,45 @@ mod repel_tests {
         assert_eq!(absent.mega, None, "a missing row is not written");
         let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { mega: Some(false), ..Rules::modern() }).unwrap()).unwrap();
         assert_eq!(kept.mega, Some(false));
+    }
+    /// BR-5, BR-6: the six egg rows (EGG NATURE, EGG IVS, EGG MOVES FROM THE MOTHER, EGG BALL, EGG ABILITY, EGG CYCLES) are ON in Modern and OFF
+    /// in FireRed original, each its own row (one change shows Custom); a save from before them follows MODERN BATTLES and writes nothing for them.
+    #[test]
+    fn the_egg_rows_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        type Row = (fn(Rules) -> bool, fn(&mut Rules, bool));
+        let rows: [Row; 6] = [
+            (Rules::egg_nature, |r, v| r.egg_nature = Some(v)),
+            (Rules::egg_ivs, |r, v| r.egg_ivs = Some(v)),
+            (Rules::egg_mother_moves, |r, v| r.egg_mother_moves = Some(v)),
+            (Rules::egg_ball, |r, v| r.egg_ball = Some(v)),
+            (Rules::egg_ability, |r, v| r.egg_ability = Some(v)),
+            (Rules::egg_cycles, |r, v| r.egg_cycles = Some(v)),
+        ];
+        for (get, set) in rows {
+            assert!(get(Rules::modern()) && !get(Rules::firered()));
+            let (mut off, mut on) = (Rules::modern(), Rules::firered());
+            set(&mut off, false);
+            set(&mut on, true);
+            assert_eq!((off.preset(), on.preset()), (Preset::Custom, Preset::Custom));
+            set(&mut off, true);
+            assert_eq!(off.preset(), Preset::Modern);
+        }
+        // A save from before the rows: the rows follow MODERN BATTLES, so Modern's rows are Modern's all through.
+        let mut old = Rules::modern();
+        (old.egg_nature, old.egg_ivs, old.egg_mother_moves, old.egg_ball, old.egg_ability, old.egg_cycles) = (None, None, None, None, None, None);
+        assert_eq!(old.preset(), Preset::Modern);
+        assert!(rows.iter().all(|(get, _)| get(old)));
+        let old_firered = Rules { egg_nature: None, egg_ivs: None, egg_mother_moves: None, egg_ball: None, egg_ability: None, egg_cycles: None, ..Rules::firered() };
+        assert_eq!(old_firered.preset(), Preset::FireRed);
+        let text = r#"{"boxes_from_menu":true,"remember_moves":true,"split":true,"autosave":true,"exp_share":true}"#;
+        let loaded: Rules = serde_json::from_str(text).unwrap();
+        assert_eq!((loaded.egg_nature, loaded.egg_cycles), (None, None));
+        assert!(loaded.egg_ivs());
+        let absent = serde_json::to_string(&old).unwrap();
+        assert!(!absent.contains("egg_"), "a missing row is not written");
+        let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { egg_ball: Some(false), ..Rules::modern() }).unwrap()).unwrap();
+        assert_eq!(kept.egg_ball, Some(false));
     }
     /// CT-6a, CH-9: the CATCH FORMULA row is MODERN in Modern and FIRERED in FireRed original; a save from before it gets
     /// MODERN only when its other rows are exactly Modern's (and says so once), else FIRERED; a row missing is not written.
