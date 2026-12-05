@@ -31,6 +31,8 @@ struct Set {
 /// The sets of both colours, made the first time one is wanted.
 #[derive(Default)]
 pub(super) struct Looks {
+    /// The rim picture: clear in the middle, bright at the edge (made once).
+    rim: Option<Handle<Image>>,
     red: Option<Set>,
     blue: Option<Set>,
 }
@@ -52,12 +54,39 @@ fn glow(rgb: [f32; 3], opacity: f32, picture: Option<Handle<Image>>, both_sides:
     material
 }
 
+/// The rim picture (a fresnel-style edge glow, drawn as a picture facing the camera): nothing in the middle, so the Pokemon inside reads
+/// fully, rising smoothly to its brightest near the edge and falling to nothing at it.
+fn rim_picture() -> Image {
+    const N: usize = 128;
+    let smooth = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    };
+    let mut px = Vec::with_capacity(N * N * 4);
+    for y in 0..N {
+        for x in 0..N {
+            let (u, v) = ((x as f32 + 0.5) / N as f32 * 2. - 1., (y as f32 + 0.5) / N as f32 * 2. - 1.);
+            let d = (u * u + v * v).sqrt();
+            let a = smooth(0.5, 0.9, d) * (1. - smooth(0.9, 1., d));
+            px.extend_from_slice(&[255, 255, 255, (a * 255.) as u8]);
+        }
+    }
+    Image::new(
+        bevy::render::render_resource::Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: 1 },
+        bevy::render::render_resource::TextureDimension::D2,
+        px,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::default(),
+    )
+}
+
 impl Looks {
-    fn of(&mut self, aura: size::Aura, materials: &mut Assets<StandardMaterial>, kit: &move_kit::Kit) -> Set {
+    fn of(&mut self, aura: size::Aura, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>, kit: &move_kit::Kit) -> Set {
+        let rim = self.rim.get_or_insert_with(|| images.add(rim_picture())).clone();
         let slot = if aura == size::Aura::Red { &mut self.red } else { &mut self.blue };
         slot.get_or_insert_with(|| Set {
-            shell: materials.add(glow(aura.rgb(), 0.3, None, false)),
-            glow: materials.add(glow(aura.rgb(), 1., Some(kit.picture("soft")), true)),
+            shell: materials.add(glow(aura.rgb(), 1., Some(rim.clone()), true)),
+            glow: materials.add(glow(aura.rgb(), 0.9, Some(rim), true)),
             spark: materials.add(glow(aura.spark_rgb(), 1., Some(kit.picture("spark")), true)),
         })
         .clone()
@@ -78,6 +107,7 @@ pub(super) fn field_auras(
     battle: Res<battle_screen::Screen>,
     kit: Res<move_kit::Kit>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     mut looks: Local<Looks>,
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     mut parts: Query<(Entity, &AuraPart, &mut Transform, &mut Visibility)>,
@@ -85,13 +115,13 @@ pub(super) fn field_auras(
     let auras = roamers.auras();
     let have: HashSet<(u32, u8)> = parts.iter().map(|(_, a, ..)| (a.id, a.part)).collect();
     for (id, aura) in &auras {
-        let set = looks.of(*aura, &mut materials, &kit);
+        let set = looks.of(*aura, &mut materials, &mut images, &kit);
         for part in 0..FIRST_SPARK + size::SPARKS as u8 {
             if have.contains(&(*id, part)) {
                 continue;
             }
             let (mesh, material) = match part {
-                SHELL => (kit.sphere.clone(), set.shell.clone()),
+                SHELL => (kit.quad.clone(), set.shell.clone()),
                 GLOW => (kit.quad.clone(), set.glow.clone()),
                 _ => (kit.quad.clone(), set.spark.clone()),
             };
@@ -121,10 +151,11 @@ pub(super) fn field_auras(
         let grow = r.scale().clamp(0., 1.);
         let breathe = size::breathe(t, part.id);
         *at = match part.part {
-            SHELL => Transform::from_translation(Vec3::new(x, ground + h * 0.5, z)).with_scale(Vec3::new(h.max(0.6) * 0.75, h.max(0.6) * 0.78, h.max(0.6) * 0.75) * (breathe * grow).max(0.001)),
+            // The rim glow: a ring picture facing the camera round the Pokemon's middle, clear inside so the model reads fully.
+            SHELL => Transform::from_translation(Vec3::new(x, ground + h * 0.5, z)).with_rotation(rotation).with_scale(Vec3::splat((h.max(0.6) * 2.0 * breathe * grow).max(0.001))),
             GLOW => Transform::from_translation(Vec3::new(x, ground + 0.55, z))
                 .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
-                .with_scale(Vec3::splat((h.max(0.6) * 2.6 * breathe * grow).max(0.001))),
+                .with_scale(Vec3::splat((h.max(0.6) * 2.8 * breathe * grow).max(0.001))),
             k => {
                 let spark = size::sparks(t, part.id)[usize::from(k - FIRST_SPARK)];
                 let place = Vec3::new(x, ground, z) + Vec3::new(spark.offset[0], spark.offset[1], spark.offset[2]) * h;
