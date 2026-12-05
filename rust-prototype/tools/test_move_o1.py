@@ -337,6 +337,26 @@ class Bodies(unittest.TestCase):
         for m in added:
             self.assertTrue(LOOKS[m]['step'] >= 4, m)
 
+    def test_what_lands_on_the_target_is_there_at_the_hit_and_every_wave_crosses_the_stage(self):
+        """THE LEAD-IN RULE (a target emitter's first particle is born an eighth of its life before the hit, so it is fully seen at the
+        hit) and THE WAVE RULE (a wave move draws crests that run from the user to the target), for every row that has them."""
+        late, waves = [], 0
+        for mid, row in LOOKS.items():
+            hit_f = row['hit'] / row['length']
+            for p in row['parts']:
+                if p['kind'] == 'emitter' and p['from'] == 'end' and p['to'] == 'end' and p['ref'] == 'target' and p['t0'] > 0.0:
+                    if p['t0'] > hit_f - 0.125 * p['life'] + 0.002:
+                        late.append(mid)
+            if row['recipe'] == 'wave':
+                waves += 1
+                crest = [p for p in row['parts'] if p['kind'] == 'mesh' and p.get('count') == 3 and p['from'] == 'start' and p['to'] == 'end']
+                self.assertTrue(crest, mid)
+                self.assertGreater(crest[0]['t1'], hit_f, mid)
+        self.assertEqual(late, [])
+        self.assertGreater(waves, 20)
+        # SURF itself is a wave that crosses the stage.
+        self.assertTrue(any(p['kind'] == 'mesh' and p['from'] == 'start' and p['to'] == 'end' and p.get('count') == 3 for p in LOOKS['MOVE_SURF']['parts']))
+
 
 if __name__ == '__main__':
     unittest.main()
