@@ -1810,23 +1810,23 @@ fn input(
             session.state.rules = Some(r);
         }
         // The Modern rows: TMs not used up, no bag limit, a REPEL asked for again.
-        if pick == Some(KeyCode::F35) {
+        if pick == Some(KeyCode::F2) {
             let mut r = session.state.rules();
             r.tms_kept = Some(!r.tms_kept());
             session.state.rules = Some(r);
         }
-        if pick == Some(KeyCode::Lang1) {
+        if pick == Some(KeyCode::F3) {
             let mut r = session.state.rules();
             r.bag_unlimited = Some(!r.bag_unlimited());
             session.state.rules = Some(r);
         }
-        if pick == Some(KeyCode::Lang2) {
+        if pick == Some(KeyCode::F4) {
             let mut r = session.state.rules();
             r.repel_again = Some(!r.repel_again());
             session.state.rules = Some(r);
         }
         // BADGE STAT BOOSTS: FireRed's tenth from the badges in battle, or none.
-        if pick == Some(KeyCode::Lang3) {
+        if pick == Some(KeyCode::F7) {
             let mut r = session.state.rules();
             r.badge_boost = Some(!r.badge_boost());
             session.state.rules = Some(r);
