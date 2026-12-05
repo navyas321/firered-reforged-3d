@@ -17,6 +17,29 @@ pub const LINKING_CORD_ID: u16 = 375;
 pub const DESTINY_KNOT: &str = "ITEM_DESTINY_KNOT";
 pub const DESTINY_KNOT_ID: u16 = 376;
 
+/// The PRISM SCALE (PX-3): the later games' item that makes FEEBAS MILOTIC where FireRed's way (beauty, the contests) has no road here. It is used on
+/// the Pokemon as a stone is (the evolution table's EVO_ITEM row for FEEBAS is added with it) and is used up. Celio hands one over at the Hoenn link.
+pub const PRISM_SCALE: &str = "ITEM_PRISM_SCALE";
+pub const PRISM_SCALE_ID: u16 = 377;
+
+/// PX-4: the number of the Game Corner's Pokemon prize list that holds both versions' prizes (script_menu.c sMultichoiceList_GameCornerPokemonPrizes
+/// has FireRed's five and LeafGreen's five): it follows FireRed's set (14) with PINSIR, LeafGreen's, between DRATINI and SCYTHER, and is asked by
+/// the clerk's own script (own-scenes.json OwnScene_Prize_Choose) under Modern and Custom; FireRed original asks set 14 as ever.
+pub const PRIZES_BOTH_SET: u8 = 65;
+
+/// Adds that set to the game's multichoice lists (called by `Data::source`).
+pub fn add_prize_list(data: &mut Data) -> Result<(), String> {
+    let firered = data.choice_lists.set(14).ok_or("no multichoice set 14")?.clone();
+    if usize::from(PRIZES_BOTH_SET) != data.choice_lists.multichoice.len() || firered.rows.len() != 6 {
+        return Err(format!("the prize list: {} sets, set 14 has {} rows", data.choice_lists.multichoice.len(), firered.rows.len()));
+    }
+    let mut rows = firered.rows;
+    // LeafGreen's price (gText_Pinsir_2500Coins) beside FireRed's own rows: DRATINI 2,800, SCYTHER 5,500.
+    rows.insert(3, crate::choice_list::Row { left: "PINSIR".into(), right: "2,500 COINS".into() });
+    data.choice_lists.multichoice.push(crate::choice_list::Set { id: PRIZES_BOTH_SET, name: "GameCornerPokemonPrizesBoth".into(), rows });
+    Ok(())
+}
+
 /// One added item's row of the table, in the shape of FireRed's own rows (the fields `Data::items` readers look at).
 fn key_item(name: &str, id: &str, description: &str) -> Item {
     let mut fields: HashMap<String, serde_json::Value> = HashMap::new();
@@ -64,6 +87,20 @@ the foe. Passes five IVs to a baby.",
         "battleUseFunc": "NULL", "secondaryId": 0,
     });
     data.items.insert(DESTINY_KNOT_ID, serde_json::from_value(row).map_err(|e| format!("{DESTINY_KNOT}: {e}"))?);
+    if data.items.contains_key(&PRISM_SCALE_ID) || data.ids.insert(PRISM_SCALE.into(), PRISM_SCALE_ID).is_some() {
+        return Err(format!("{PRISM_SCALE}: already in the tables"));
+    }
+    // An item of the ITEMS pocket the BAG's USE takes to the Pokemon chooser, as a stone (FieldUseFunc_EvoItem); it is used up by the evolution.
+    let scale = serde_json::json!({
+        "pocket": "POCKET_ITEMS", "english": "PRISM SCALE", "itemId": PRISM_SCALE, "price": 0, "holdEffect": "HOLD_EFFECT_NONE", "holdEffectParam": 0,
+        "description_english": "A mysterious scale that makes a\nFEEBAS evolve into MILOTIC\nwhen it is used on it.",
+        "importance": 0, "registrability": 0, "type": "ITEM_TYPE_BAG_MENU", "fieldUseFunc": "FieldUseFunc_EvoItem", "battleUsage": 0,
+        "battleUseFunc": "NULL", "secondaryId": 0,
+    });
+    data.items.insert(PRISM_SCALE_ID, serde_json::from_value(scale).map_err(|e| format!("{PRISM_SCALE}: {e}"))?);
+    // FireRed's FEEBAS evolves by beauty (EVO_BEAUTY, the contests' condition), which nothing here raises: the scale is its way.
+    let (feebas, milotic) = (data.ids["SPECIES_FEEBAS"], data.ids["SPECIES_MILOTIC"]);
+    data.species.get_mut(&feebas).ok_or("FEEBAS has no row")?.evolutions.push(("EVO_ITEM".to_string(), PRISM_SCALE_ID, milotic));
     // AL-4a, AL-4b: the two tickets of FireRed's table come with the Hall of Fame (`State::give_event_tickets`). FireRed gave them by MYSTERY
     // GIFT, which this game does not have; their lines (FireRed's three-line form) say so honestly.
     for (name, line) in [
@@ -108,7 +145,7 @@ mod tests {
         assert_eq!(firered_ids, 1, "no other item has the number");
         // FireRed's items end below it (ITEMS_COUNT is its number); the items this game adds come after it (the DESTINY KNOT, 376), and the KEY STONE
         // and the Mega Stones (mega.rs) are numbered from 400.
-        assert!(data.items.keys().filter(|k| **k != id && **k != DESTINY_KNOT_ID && **k < crate::mega::KEY_STONE_ITEM).all(|k| *k < id), "above every item FireRed has");
+        assert!(data.items.keys().filter(|k| **k != id && **k != DESTINY_KNOT_ID && **k != PRISM_SCALE_ID && **k < crate::mega::KEY_STONE_ITEM).all(|k| *k < id), "above every item FireRed has");
     }
 
     /// BR-6: the DESTINY KNOT is an item of the game's data, in the ITEMS pocket, under a number of its own, held by nobody and sold nowhere.

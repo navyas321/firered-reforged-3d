@@ -1,16 +1,21 @@
-//! The Hoenn visitors (0.23.0 SV-11; POKEDEX-every-kind-in-one-game.md PX-5, PX-6, PX-14 and section 4's Hoenn table). Modern only:
-//! FireRed has no Hoenn kind in any wild table, so under FireRed original nothing here exists (`Rules::beyond_kanto`).
+//! The Hoenn and Johto visitors (0.23.0 SV-11; POKEDEX-every-kind-in-one-game.md PX-5, PX-6, PX-14 and section 4's two tables). Modern only:
+//! FireRed has no Hoenn kind in any wild table, so under FireRed original nothing here exists (`Rules::beyond_kanto`). Two gates, FireRed's own:
+//! the Johto table (`JOHTO`) opens with the National POKeDEX (PX-5: every kind beyond Kanto waits for it), the Hoenn table (`HOENN`) once Celio's machine
+//! is linked to Hoenn. A map that both tables give a row for the same way of meeting holds the visitors of every table that is open (`of`).
 //!
 //! The mechanism, HeartGold's: once Celio's machine is linked to Hoenn (FLAG_SYS_CAN_LINK_WITH_RS, FireRed's own gate for Hoenn), a map on
 //! the list below gains its visitors. Together they take ONE FIFTH of that map's chances, shared between them, taken evenly from every slot
 //! (each slot gives one fifth of its own chance), at the map's own levels (the slot's, so the level range never leaves the map's own).
-//! FireRed's own kinds keep four fifths and their order. At most four visitors stand on a map for one way of meeting (a test holds it).
+//! FireRed's own kinds keep four fifths and their order. At most four visitors stand on a map for one way of meeting (PX-6; a test holds it, with the one
+//! exception the design's own table makes: the Berry Forest's four Hoenn kinds and SUDOWOODO).
 //! A rare visitor (Feebas, Absol, Bagon) has a weight of 1 where the others have 4.
 //!
 //! The way of meeting: land (the grass), water (surfing) and the three rods. The maps are FireRed's own wild tables' keys
 //! (`fishing::table_key`): a place of the design's table without a wild table in FireRed's data (the Dotted Hole) has no row here, and
 //! the design's CASTFORM and BELDUM, which it places on Five Isle Meadow and in the Dotted Hole, are the first on the meadow and
-//! the second not placed (no table to give a share of).
+//! the second with Mt. Moon's meteor rooms (the Dotted Hole has no table to give a share of; a table of its own would be a wild table under
+//! FireRed original too). The kinds the design's table leaves out and LeafGreen's own wild tables hold (PX-1: SNEASEL, MISDREAVUS, MANTINE, MARILL,
+//! REMORAID) are the shared table's, not a visitor's.
 use crate::core::State;
 
 /// One visitor: its kind (a name as the wild tables write it, upper case) and its weight among the map's visitors.
@@ -44,8 +49,10 @@ pub struct Place {
 
 /// The share of a map's chances the visitors take: one in this many draws.
 pub const SHARE: u32 = 5;
-/// The most visitors on a map for one way of meeting.
+/// The most visitors on a map for one way of meeting (PX-6). The design's own two tables put SUDOWOODO beside the Berry Forest's four Hoenn
+/// kinds: that one map holds five once both gates are open (`BERRY_FOREST_FIVE`), together still one fifth.
 pub const MOST: usize = 4;
+pub const BERRY_FOREST_FIVE: &str = "three_island_berry_forest";
 
 /// The Hoenn kinds of the design's section 4 (gate: Hoenn linked).
 pub const HOENN: &[Place] = &[
@@ -87,11 +94,33 @@ pub const HOENN: &[Place] = &[
     Place { maps: &["six_island_ruin_valley"], way: Way::Land, kinds: &[k("BALTOY"), k("TRAPINCH"), k("CACNEA")] },
     Place { maps: &["seven_island_sevault_canyon_entrance", "seven_island_sevault_canyon"], way: Way::Land, kinds: &[rare("ABSOL"), rare("BAGON"), k("KECLEON")] },
     Place { maps: &["seven_island_tanoby_ruins", "seven_island_trainer_tower"], way: Way::Rod(2), kinds: &[k("CLAMPERL"), k("RELICANTH")] },
-    Place { maps: &["mt_moon_b1f", "mt_moon_b2f"], way: Way::Land, kinds: &[k("LUNATONE"), k("SOLROCK")] },
+    // BELDUM, rarely, stands with the meteor rooms' two: the design's Dotted Hole has no wild table in FireRed's data to take a share of.
+    Place { maps: &["mt_moon_b1f", "mt_moon_b2f"], way: Way::Land, kinds: &[k("LUNATONE"), k("SOLROCK"), rare("BELDUM")] },
     Place { maps: &["rock_tunnel_1f", "rock_tunnel_b1f"], way: Way::Land, kinds: &[k("WHISMUR"), k("NOSEPASS")] },
     Place { maps: &["victory_road_1f", "victory_road_2f", "victory_road_3f"], way: Way::Land, kinds: &[k("MAKUHITA"), k("MEDITITE")] },
     Place { maps: &["cerulean_cave_1f", "cerulean_cave_2f", "cerulean_cave_b1f"], way: Way::Land, kinds: &[k("SABLEYE"), k("MAWILE")] },
 ];
+
+/// The Johto kinds of the design's section 4 (gate: the National POKeDEX, PX-5). The Safari Zone's five kinds are shared out by area (the design says
+/// "by area" and names no split: two to an area, every kind in at least one). Where a Hoenn row stands on the same map for the same way (the Berry
+/// Forest's grass, Sevault Canyon, Resort Gorgeous's rods, the Water Labyrinth's rods) a map holds both once both gates are open. The Altering
+/// Cave's eight are `encounter::altering_variant`'s.
+pub const JOHTO: &[Place] = &[
+    Place { maps: &["safari_zone_center"], way: Way::Land, kinds: &[k("SUNKERN"), k("HOOTHOOT")] },
+    Place { maps: &["safari_zone_east"], way: Way::Land, kinds: &[k("GIRAFARIG"), k("SNUBBULL")] },
+    Place { maps: &["safari_zone_north"], way: Way::Land, kinds: &[k("MILTANK"), k("GIRAFARIG")] },
+    Place { maps: &["safari_zone_west"], way: Way::Land, kinds: &[k("SNUBBULL"), k("MILTANK")] },
+    Place { maps: &["three_island_berry_forest"], way: Way::Land, kinds: &[k("SUDOWOODO")] },
+    Place { maps: &["seven_island_sevault_canyon_entrance", "seven_island_sevault_canyon"], way: Way::Land, kinds: &[k("GLIGAR")] },
+    Place { maps: &["six_island_outcast_island", "five_island_water_labyrinth"], way: Way::Rod(2), kinds: &[k("CHINCHOU")] },
+    Place { maps: &["one_island_treasure_beach", "five_island_resort_gorgeous"], way: Way::Rod(0), kinds: &[k("CORSOLA")] },
+];
+
+/// Whether the Johto visitors are about: the preset has what FireRed does not and the National POKeDEX is on (FireRed's gate for everything beyond
+/// Kanto, PX-5).
+pub fn johto_open(state: &State) -> bool {
+    state.rules().beyond_kanto() && state.national_pokedex_enabled()
+}
 
 /// Whether the Hoenn visitors are about: the preset has what FireRed does not (`Rules::beyond_kanto`) and Celio's machine is linked to
 /// Hoenn (FLAG_SYS_CAN_LINK_WITH_RS). Before either, no map has a visitor and no list names one (PX-5, PX-14).
@@ -99,16 +128,36 @@ pub fn open(state: &State) -> bool {
     state.rules().beyond_kanto() && state.events.flag_get(crate::vs_seeker::FLAG_SYS_CAN_LINK_WITH_RS)
 }
 
-/// The visitors of a map (its wild table's key) met in a way, `None` while the gate is shut or when the map has none for it.
+/// The visitors of a map (its wild table's key) met in a way: those of the rows of every table whose gate is open, a kind once. `None` while the
+/// gates are shut or when the map has none for it.
 pub fn of(state: &State, key: &str, way: Way) -> Option<&'static [Kind]> {
-    if !open(state) {
-        return None;
-    }
     let rod = |w: Way| if let Way::Rod(r) = w { Some(r) } else { None };
-    HOENN
-        .iter()
-        .find(|p| p.maps.contains(&key) && (p.way == way || matches!((rod(p.way), rod(way)), (Some(from), Some(r)) if r >= from)))
-        .map(|p| p.kinds)
+    let mut found: Vec<Kind> = Vec::new();
+    for (table, on) in [(HOENN, open(state)), (JOHTO, johto_open(state))] {
+        if !on {
+            continue;
+        }
+        for p in table.iter().filter(|p| p.maps.contains(&key) && (p.way == way || matches!((rod(p.way), rod(way)), (Some(from), Some(r)) if r >= from))) {
+            for kind in p.kinds {
+                if !found.iter().any(|f| f.species == kind.species) {
+                    found.push(*kind);
+                }
+            }
+        }
+    }
+    (!found.is_empty()).then(|| interned(found))
+}
+
+/// A list of visitors as one slice for good (a few dozen exist in all, each made once): the step carries it by reference.
+fn interned(found: Vec<Kind>) -> &'static [Kind] {
+    static SETS: std::sync::OnceLock<std::sync::Mutex<Vec<&'static [Kind]>>> = std::sync::OnceLock::new();
+    let mut sets = SETS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(same) = sets.iter().find(|s| **s == found.as_slice()) {
+        return same;
+    }
+    let made: &'static [Kind] = Box::leak(found.into_boxed_slice());
+    sets.push(made);
+    made
 }
 
 /// How often a draw is a visit: one in `SHARE`, and one in twenty where every visitor of the place is rare (FEEBAS, "rarely, on the SUPER ROD").
@@ -153,13 +202,19 @@ mod tests {
         state
     }
 
+    fn with_national(core: &CoreData, rules: Rules, linked: bool) -> State {
+        let mut state = game(core, rules, linked);
+        state.enable_national_pokedex().unwrap();
+        state
+    }
+
     /// The table is whole: every kind is in the game's data, every map has the way's table in FireRed's data, never more than four visitors,
     /// no kind twice in one place, and every weight is 1 or 4.
     #[test]
     fn the_hoenn_table_is_whole() {
         let (core, wild) = (CoreData::source(), Wild::source());
-        for p in HOENN {
-            assert!(!p.kinds.is_empty() && p.kinds.len() <= MOST, "{:?}: at most four", p.maps);
+        for p in HOENN.iter().chain(JOHTO) {
+            assert!(!p.kinds.is_empty() && p.kinds.len() <= MOST, "{:?}: at most {MOST}", p.maps);
             for kind in p.kinds {
                 assert!(core.ids.contains_key(&format!("SPECIES_{}", kind.species)), "{} is not in the game's data", kind.species);
                 assert!(kind.weight == 1 || kind.weight == 4);
@@ -175,10 +230,30 @@ mod tests {
                 assert!(there, "{map}: no {:?} table to take a share of", p.way);
             }
         }
-        // A map has one row for a way of meeting.
-        for (i, a) in HOENN.iter().enumerate() {
-            for b in &HOENN[i + 1..] {
-                assert!(a.way != b.way || !a.maps.iter().any(|m| b.maps.contains(m)), "{:?}: a way twice", a.maps);
+        // A table has one row for a way of meeting on a map.
+        for table in [HOENN, JOHTO] {
+            let all: Vec<&Place> = table.iter().collect();
+            for (i, a) in all.iter().enumerate() {
+                for b in &all[i + 1..] {
+                    assert!(a.way != b.way || !a.maps.iter().any(|m| b.maps.contains(m)), "{:?}: a way twice", a.maps);
+                }
+            }
+        }
+        // PX-6: with every gate open, at most four visitors on a map for a way of meeting, but the Berry Forest's grass (the design's own five).
+        let state = with_national(&core, Rules::modern(), true);
+        for p in HOENN.iter().chain(JOHTO) {
+            for map in p.maps {
+                for way in [Way::Land, Way::Water, Way::Rod(0), Way::Rod(1), Way::Rod(2)] {
+                    let n = of(&state, map, way).map_or(0, <[Kind]>::len);
+                    let allowed = if *map == BERRY_FOREST_FIVE && way == Way::Land { MOST + 1 } else { MOST };
+                    assert!(n <= allowed, "{map} {way:?}: {n} visitors");
+                }
+            }
+        }
+        // No kind of the design's Johto table stands on a Hoenn row of another map by a slip: every kind of either table is a kind of beyond Kanto.
+        for p in HOENN.iter().chain(JOHTO) {
+            for kind in p.kinds {
+                assert!(core.ids[&format!("SPECIES_{}", kind.species)] > 151, "{} is a Kanto kind", kind.species);
             }
         }
     }
@@ -199,6 +274,38 @@ mod tests {
         assert!(of(&state, "route1", Way::Land).is_none());
         assert!(of(&state, "three_island_berry_forest", Way::Rod(2)).is_some() && of(&state, "three_island_berry_forest", Way::Rod(1)).is_none());
         assert!(of(&state, "four_island", Way::Rod(0)).is_some() && of(&state, "four_island", Way::Rod(2)).is_some());
+    }
+
+    /// PX-5, PX-14 for the Johto table: the Safari Zone's visitors come with the National POKeDEX (no link needed), never before it and never under
+    /// FireRed original; the Hoenn table still waits for the link; and the lists the POKeDEX shows follow the gate.
+    #[test]
+    fn the_johto_table_opens_with_the_national_pokedex() {
+        let core = CoreData::source();
+        for (rules, national, linked, johto, hoenn) in [
+            (Rules::modern(), false, false, false, false),
+            (Rules::modern(), true, false, true, false),
+            (Rules::modern(), true, true, true, true),
+            (Rules::firered(), true, true, false, false),
+        ] {
+            let state = if national { with_national(&core, rules, linked) } else { game(&core, rules, linked) };
+            assert_eq!(of(&state, "safari_zone_center", Way::Land).is_some(), johto, "national {national}, linked {linked}");
+            assert_eq!(listed(&state, "safari_zone_east").len(), if johto { 2 } else { 0 });
+            assert_eq!(of(&state, "six_island_ruin_valley", Way::Land).is_some(), hoenn, "national {national}, linked {linked}");
+        }
+        // CHINCHOU waits for the Super Rod on Outcast Island and in the Water Labyrinth, CORSOLA takes any rod on Treasure Beach and at Resort Gorgeous.
+        let state = with_national(&core, Rules::modern(), false);
+        let has = |state: &State, map: &str, way: Way, kind: &str| of(state, map, way).is_some_and(|k| k.iter().any(|v| v.species == kind));
+        assert!(of(&state, "six_island_outcast_island", Way::Rod(2)).is_some() && of(&state, "six_island_outcast_island", Way::Rod(1)).is_none());
+        assert!(has(&state, "five_island_water_labyrinth", Way::Rod(2), "CHINCHOU") && !has(&state, "five_island_water_labyrinth", Way::Rod(1), "CHINCHOU"));
+        assert!(has(&state, "one_island_treasure_beach", Way::Rod(0), "CORSOLA") && has(&state, "five_island_resort_gorgeous", Way::Rod(0), "CORSOLA"));
+        // PX-5: SUDOWOODO and GLIGAR come with the National POKeDEX, alone while Hoenn is not linked, and with the Hoenn kinds once it is.
+        assert!(has(&state, "three_island_berry_forest", Way::Land, "SUDOWOODO") && !has(&state, "three_island_berry_forest", Way::Land, "SEEDOT"));
+        assert!(has(&state, "seven_island_sevault_canyon", Way::Land, "GLIGAR") && !has(&state, "seven_island_sevault_canyon", Way::Land, "KECLEON"));
+        let linked = with_national(&core, Rules::modern(), true);
+        assert!(has(&linked, "three_island_berry_forest", Way::Land, "SUDOWOODO") && has(&linked, "three_island_berry_forest", Way::Land, "SEEDOT"));
+        assert!(has(&linked, "seven_island_sevault_canyon", Way::Land, "GLIGAR") && has(&linked, "seven_island_sevault_canyon", Way::Land, "KECLEON"));
+        // The link alone (no National POKeDEX, which is not how a game goes) opens no Johto kind.
+        assert!(!has(&game(&core, Rules::modern(), true), "three_island_berry_forest", Way::Land, "SUDOWOODO"));
     }
 
     /// PX-6: through the real wild draw of Ruin Valley, the visitors take one fifth of the encounters (the draw is FireRed's, the share
