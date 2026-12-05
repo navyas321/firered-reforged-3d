@@ -1290,9 +1290,14 @@ impl Player {
     pub fn standing_at(&self) -> String {
         format!("{:?} with {} queued", self.current, self.queue.len())
     }
-    /// A page is up that waits for a button (the prompt shows).
+    /// A page is up that waits for a button (the prompt shows). The prize line is one once its count has run: it waits for a press as
+    /// FireRed's string does (a hidden run that found the battle's last page without its prompt, and so never pressed it).
     pub fn waiting_for_button(&self) -> bool {
-        matches!(self.current, Some(Beat::Page(_) | Beat::LevelUp { .. }))
+        match &self.current {
+            Some(Beat::Page(_) | Beat::LevelUp { .. }) => true,
+            Some(Beat::Prize { waits, .. }) => *waits && self.t >= PRIZE_COUNT_SECS,
+            _ => false,
+        }
     }
     /// The level-up window as it stands (Cmd_drawlvlupbox): its rows, a stat's name and its gain on the first page or its new value on the
     /// second; None when no window is up.
