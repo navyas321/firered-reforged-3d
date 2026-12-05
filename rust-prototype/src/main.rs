@@ -1292,6 +1292,7 @@ fn main() {
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
+        .add_plugins(stutter_smoke::RenderMarks)
         // The particle library and the OPTION row's setting (after DefaultPlugins: it reads the render device in finish).
         .add_plugins(dense::DensePlugin)
         .add_systems(Update, dense::follow_option)

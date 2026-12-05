@@ -113,6 +113,63 @@ pub(super) struct RebuildSpans {
     pub scenes_queued: usize,
     pub people_made: usize,
 }
+
+/// The render world's time per frame (`stutter-render.csv`): stamps in the Render schedule's sets, so a frame with little work on the
+/// main thread and a long frame time can be told to be the render side's (extract is the gap before the frame's first stamp).
+static RENDER_BASE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+const RENDER_SETS: [&str; 9] = ["extract_cmds", "assets", "meshes", "views", "queue", "sort", "prepare", "render", "cleanup"];
+static RENDER: std::sync::Mutex<(Vec<[f32; 10]>, [f32; 10])> = std::sync::Mutex::new((Vec::new(), [0.; 10]));
+static STARTED_MS: std::sync::Mutex<f32> = std::sync::Mutex::new(0.);
+fn clock_ms() -> f32 {
+    RENDER_BASE.get_or_init(Instant::now).elapsed().as_secs_f32() * 1000.
+}
+fn render_stamp(i: usize) {
+    if let Ok(mut r) = RENDER.lock() {
+        let now = clock_ms();
+        if i == 0 {
+            let done = r.1;
+            if done[9] > 0. && r.0.len() < 60000 {
+                r.0.push(done);
+            }
+            r.1 = [0.; 10];
+        }
+        r.1[i] = now;
+    }
+}
+pub(super) struct RenderMarks;
+impl Plugin for RenderMarks {
+    fn build(&self, _: &mut App) {}
+    fn finish(&self, app: &mut App) {
+        use bevy::render::{Render, RenderApp, RenderSystems as S};
+        let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
+        render.add_systems(Render, (|| render_stamp(0)).before(S::ExtractCommands));
+        render.add_systems(Render, (|| render_stamp(1)).after(S::ExtractCommands));
+        render.add_systems(Render, (|| render_stamp(2)).after(S::PrepareAssets));
+        render.add_systems(Render, (|| render_stamp(3)).after(S::PrepareMeshes));
+        render.add_systems(Render, (|| render_stamp(4)).after(S::ManageViews));
+        render.add_systems(Render, (|| render_stamp(5)).after(S::Queue));
+        render.add_systems(Render, (|| render_stamp(6)).after(S::PhaseSort));
+        render.add_systems(Render, (|| render_stamp(7)).after(S::Prepare));
+        render.add_systems(Render, (|| render_stamp(8)).after(S::Render));
+        render.add_systems(Render, (|| render_stamp(9)).after(S::Cleanup));
+    }
+}
+fn render_csv() -> String {
+    let started = STARTED_MS.lock().map_or(0., |v| *v);
+    let mut out = format!("t_s,gap_ms,{},total_ms{}", RENDER_SETS.join(","), "\n");
+    let (mut last_end, frames) = (0f32, RENDER.lock().map(|r| r.0.clone()).unwrap_or_default());
+    for f in frames {
+        let mut line = format!("{:.4},{:.3}", (f[0] - started) / 1000., if last_end > 0. { f[0] - last_end } else { 0. });
+        // set k's time: its stamp less the one before (the first from the frame's start)
+        for k in 0..9 {
+            line.push_str(&format!(",{:.3}", f[k + 1] - f[k]));
+        }
+        line.push_str(&format!(",{:.3}\n", f[9] - f[0]));
+        out.push_str(&line);
+        last_end = f[9];
+    }
+    out
+}
 static SPANS: std::sync::Mutex<Vec<RebuildSpans>> = std::sync::Mutex::new(Vec::new());
 /// Keeps one rebuild's spans for the log (`stutter-spans.csv`, written when the smoke finishes).
 pub(super) fn record_spans(s: RebuildSpans) {
@@ -303,7 +360,12 @@ pub(super) fn drive(
         return;
     }
     let now = Instant::now();
-    let started = *sm.started.get_or_insert(now);
+    let started = *sm.started.get_or_insert_with(|| {
+        if let Ok(mut v) = STARTED_MS.lock() {
+            *v = clock_ms();
+        }
+        now
+    });
     let t = (now - started).as_secs_f32();
     // The frame that has just ended: the time between two beginnings of the same stage.
     if let Some(last) = sm.last_frame.replace(now) {
@@ -366,6 +428,7 @@ pub(super) fn drive(
         }
         let _ = std::fs::write(path.with_file_name("stutter-frames.csv"), csv);
         let _ = std::fs::write(path.with_file_name("stutter-spans.csv"), spans_csv());
+        let _ = std::fs::write(path.with_file_name("stutter-render.csv"), render_csv());
         let _ = crate::smoke_report::write(path.clone(), serde_json::to_string_pretty(&json).unwrap_or_default());
         println!("stutter smoke: {} (average {:.2} ms, slowest {:.2} ms, {} crossings)", if passed { "PASS" } else { "FAIL" }, sum.average_ms, sum.slowest_ms, sm.crossings.len());
         sm.done = true;
