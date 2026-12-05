@@ -1,6 +1,6 @@
 //! Roaming wild Pokémon in the field (BL-2866): runs the rules in `firered_native_prototype::roam` on
-//! the game ticks, draws each one (its Let's Go model, or a shaking-grass marker for a kind without
-//! one) and starts the wild battle when one touches the player. Design: firered-build/design/
+//! the game ticks, draws each one (its Let's Go model; FireRed's own front picture turned to the camera for a kind without
+//! one, 0.21.0; a shaking-grass marker where that picture is not there either) and starts the wild battle when one touches the player. Design: firered-build/design/
 //! BL-2866-roaming-wild-pokemon.md (version 2).
 use super::*;
 use firered_native_prototype::encounter::RateModifiers;
@@ -97,9 +97,10 @@ pub(super) fn update(
     mut roamers: ResMut<Roamers>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     scenery: Res<models::Scenery>,
-    mut markers: Query<(Entity, &Marker, &mut Transform, &mut Visibility)>,
+    mut markers: Query<(Entity, &Marker, &mut Transform, &mut Visibility, Option<&billboard::BoardSize>)>,
     characters: Query<&models::Character>,
     team: Res<super::team_screen::Team>,
+    server: Res<AssetServer>,
 ) {
     let started = std::time::Instant::now();
     let roamers = &mut *roamers;
@@ -193,8 +194,15 @@ pub(super) fn update(
                 let Some(r) = roamers.state.get(id) else { continue };
                 let at = Vec3::new(r.pos()[0], 0., r.pos()[1]);
                 let key = model_key(&r.species);
-                let entity = if p.pokemon_models && catalog.has(&key) {
+                let has_model = catalog.has(&key);
+                // A kind with no model stands as FireRed's front picture turned to the camera (billboard.rs), in its height class.
+                let board = p.pokemon_models.then(|| billboard::field_file(has_model, billboard::exists, &key)).flatten();
+                let entity = if p.pokemon_models && has_model {
                     models::spawn(&mut c, &catalog, &key, models::Role::Wild(id), at)
+                } else if let Some(file) = board {
+                    let (mesh, material) = billboard::parts(&server, &mut meshes, &mut materials, &file);
+                    let size = billboard::field_frame_m(billboard::height_dm(&session.data, &key));
+                    c.spawn((Marker(id), billboard::Billboard, billboard::BoardSize(size), Mesh3d(mesh), MeshMaterial3d(material), Transform::from_translation(at).with_scale(Vec3::new(size, size, 1.)), Visibility::Hidden)).id()
                 } else {
                     let (mesh, material) = roamers
                         .marker
@@ -245,13 +253,21 @@ pub(super) fn update(
     roamers.cost_us = started.elapsed().as_secs_f32() * 1e6;
     // Markers follow their roaming Pokémon and shake.
     let t = time.elapsed_secs();
-    for (entity, Marker(id), mut transform, mut visibility) in &mut markers {
+    for (entity, Marker(id), mut transform, mut visibility, board) in &mut markers {
         let Some((pos, r)) = roamers.drawn(*id) else {
             c.entity(entity).despawn();
             continue;
         };
         let ground = scenery.ground(p.letsgo_scenery, &s.game.map, pos[0], pos[1]);
         transform.translation = Vec3::new(pos[0], ground, pos[1]);
+        if let Some(billboard::BoardSize(size)) = board {
+            // A picture board stands upright on the ground and is turned to the camera by `billboard::face`; it grows in and out with the Pokemon.
+            let grown = size * r.scale();
+            transform.translation = Vec3::new(pos[0], ground + grown * 0.5, pos[1]);
+            transform.scale = Vec3::new(grown, grown, 1.);
+            *visibility = if battle.active { Visibility::Hidden } else { Visibility::Inherited };
+            continue;
+        }
         let shake = if r.moving() { 0.25 } else { 0.08 + 0.06 * (t * 1.7 + *id as f32).sin().max(0.) };
         transform.rotation = Quat::from_rotation_z((t * 22. + *id as f32).sin() * shake);
         transform.scale = Vec3::splat(r.scale());
