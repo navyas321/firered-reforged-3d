@@ -123,6 +123,10 @@ static STARTED_MS: std::sync::Mutex<f32> = std::sync::Mutex::new(0.);
 fn clock_ms() -> f32 {
     RENDER_BASE.get_or_init(Instant::now).elapsed().as_secs_f32() * 1000.
 }
+/// Seconds since the smoke's start (as the frame log's `t_s`), for the log lines of other modules.
+pub(super) fn seconds() -> f32 {
+    (clock_ms() - STARTED_MS.lock().map_or(0., |v| *v)) / 1000.
+}
 fn render_stamp(i: usize) {
     if let Ok(mut r) = RENDER.lock() {
         let now = clock_ms();

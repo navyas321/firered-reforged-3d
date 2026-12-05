@@ -151,6 +151,7 @@ fn spawn_scene(c: &mut Commands, scene: &Handle<Scene>, rest: impl Bundle) {
 }
 /// Gives the deferred pieces their scenes: all at once unless the last rebuild was a border's (`BorderTrees::all_at_once`).
 pub(super) fn release_pieces(mut c: Commands, s: Res<Simulation>, trees: Res<BorderTrees>, waiting: Query<(Entity, &Deferred, &Transform), Without<AheadPiece>>) {
+    let _slow = Slow::new("release_pieces");
     if waiting.is_empty() {
         return;
     }
@@ -2580,6 +2581,21 @@ pub(super) struct TreeSpec {
 }
 /// How close to a border (tiles) the player has to come before the terrain of the maps beyond it is built ahead, and how far he has
 /// to be from it again before what was built is dropped.
+/// Logs the time of a system that took over 3 ms (`[SLOW]`), when it ends.
+struct Slow(&'static str, std::time::Instant);
+impl Slow {
+    fn new(name: &'static str) -> Self {
+        Slow(name, std::time::Instant::now())
+    }
+}
+impl Drop for Slow {
+    fn drop(&mut self) {
+        let ms = self.1.elapsed().as_secs_f32() * 1000.;
+        if ms > 3. {
+            eprintln!("[SLOW] t={:.3} {} {ms:.1} ms", super::stutter_smoke::seconds(), self.0);
+        }
+    }
+}
 const AHEAD_NEAR: i32 = 8;
 const AHEAD_DROP: i32 = 12;
 /// The most one frame spends making terrain ahead (milliseconds); a slice stops after the row in which it passes this, and a row
@@ -2690,6 +2706,7 @@ pub(super) fn build_ahead(
     pieces: Query<(Entity, &MapPiece), With<Geometry>>,
     fade: Option<Res<super::fade::Fade>>,
 ) {
+    let _slow = Slow::new("build_ahead");
     if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
@@ -2908,6 +2925,7 @@ pub(super) fn build_ahead_scenery(
     (pieces, waiting): (Query<(Entity, &MapPiece), With<Geometry>>, Query<(Entity, &Deferred, &Transform), With<AheadPiece>>),
     fade: Option<Res<super::fade::Fade>>,
 ) {
+    let _slow = Slow::new("build_ahead_scenery");
     if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
@@ -3128,6 +3146,7 @@ pub(super) fn tree_plan<K: Copy + Eq + std::hash::Hash>(held: &[K], want: &[(K, 
 /// Keeps the border fill's trees: those still wanted are moved to their place in the new frame, those no longer wanted go, and
 /// the missing ones are made within the frame budget (`BorderTrees::all_at_once` lifts it).
 pub(super) fn border_trees(mut c: Commands, mut trees: ResMut<BorderTrees>, s: Res<Simulation>, mut have: Query<(Entity, &BorderTree, &mut Transform)>) {
+    let _slow = Slow::new("border_trees");
     if !trees.dirty {
         return;
     }
@@ -3437,6 +3456,7 @@ pub(super) fn keep_scenes(
     server: Res<AssetServer>,
     mut last: Local<Option<(String, bool)>>,
 ) {
+    let _slow = Slow::new("keep_scenes");
     let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
     let key = (s.game.map.clone(), preferences.letsgo_scenery);
     if last.as_ref() != Some(&key) {
@@ -3473,6 +3493,7 @@ pub(super) fn keep_instances(
     existing: Query<&LetsGoScene>,
     (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
 ) {
+    let _slow = Slow::new("keep_instances");
     if !preferences.letsgo_scenery {
         return;
     }
@@ -3508,6 +3529,7 @@ pub(super) fn rebuild(
     (field, session, residency, mut ring): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, ResMut<RingScenes>),
     (mut trees, fade, mut ahead, mut scene_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>),
 ) {
+    let _slow = Slow::new("rebuild");
     if !s.dirty {
         return;
     }

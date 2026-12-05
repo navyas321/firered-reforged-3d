@@ -195,7 +195,7 @@ pub(super) fn load_glb<A: Asset>(server: &AssetServer, path: bevy::asset::AssetP
     use bevy::asset::LoadState;
     let reads = server.get_path_id(path.clone()).is_none_or(|id| matches!(server.get_load_state(id), None | Some(LoadState::NotLoaded | LoadState::Failed(_))));
     if reads {
-        eprintln!("[glb] read {path} for {}", std::panic::Location::caller());
+        eprintln!("[glb] t={:.3} read {path} for {}", super::stutter_smoke::seconds(), std::panic::Location::caller());
     }
     server.load(path)
 }
