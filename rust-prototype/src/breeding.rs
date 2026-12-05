@@ -5,7 +5,9 @@
 //!
 //! The Day Care keeps TWO Pokemon (`State::day_care`); Route 5's keeps one and never breeds (day_care.rs). An egg is a `Pokemon` with
 //! `is_egg`, its remaining egg cycles in `friendship` (BR-2).
-use crate::core::{BoxPokemon, Data, State};
+use crate::core::{BoxPokemon, Data, DayCareMon, OtId, Pokemon, State};
+use crate::day_care::{self, PARTY_SIZE};
+use crate::learn;
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -176,10 +178,341 @@ pub fn walk_step(data: &Data, state: &mut State) -> Option<usize> {
     None
 }
 
+/// EVOS_PER_MON (pokemon.h): GetEggSpecies works backwards at most this many times.
+const EVOS_PER_MON: usize = 5;
+/// MAX_MON_MOVES.
+const MAX_MON_MOVES: usize = 4;
+/// INHERITED_IV_COUNT (daycare.c): the IVs a FireRed egg takes from its parents.
+const INHERITED_IV_COUNT: usize = 3;
+
+fn kind(data: &Data, name: &str) -> Result<u16, String> {
+    data.ids.get(name).copied().ok_or_else(|| format!("{name} is not in the data"))
+}
+
+/// GetEggSpecies (daycare.c 647): the kind an egg of `species` is, found by working backwards through the evolution table up to five
+/// times, each time to the FIRST kind (in the table's order, the kind number's) that evolves into the one reached.
+pub fn egg_species(data: &Data, species: u16) -> u16 {
+    let mut kinds: Vec<u16> = data.species.keys().copied().collect();
+    kinds.sort_unstable();
+    let mut species = species;
+    for _ in 0..EVOS_PER_MON {
+        let Some(&from) = kinds.iter().find(|&&j| data.species[&j].evolutions.iter().any(|e| e.2 == species)) else { break };
+        species = from;
+    }
+    species
+}
+
+/// What DetermineEggSpeciesAndParentSlots (daycare.c 1023) works out: the egg's kind and form, and the Day Care slots of its mother
+/// (`slots[0]`, the DITTO if there is one and the other is male) and its father (`slots[1]`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parents {
+    pub species: u16,
+    pub form: u8,
+    pub slots: [usize; 2],
+}
+
+pub fn determine_egg_species_and_parent_slots(data: &Data, day_care: &crate::core::DayCare) -> Result<Parents, String> {
+    let [Some(first), Some(second)] = &day_care.mons else { return Err("The Day Care does not hold two Pokemon".into()) };
+    let mons = [&first.mon, &second.mon];
+    let ditto = kind(data, "SPECIES_DITTO")?;
+    // Both are looked at, the later one deciding, as the C loop does.
+    let mut slots = [0usize, 1];
+    for i in 0..2 {
+        if mons[i].species == ditto {
+            slots = [i ^ 1, i];
+        } else if gender_of(data, mons[i].species, mons[i].form, mons[i].personality) == Gender::Female {
+            slots = [i, i ^ 1];
+        }
+    }
+    let mut species = egg_species(data, mons[slots[0]].species);
+    let form = mons[slots[0]].form;
+    // A male egg of a female-only line: the waiting personality's 0x8000 bit (_TriggerPendingDaycareMaleEgg).
+    if day_care.offspring & EGG_GENDER_MALE != 0 {
+        if species == kind(data, "SPECIES_NIDORAN_F")? {
+            species = kind(data, "SPECIES_NIDORAN_M")?;
+        }
+        if species == kind(data, "SPECIES_ILLUMISE")? {
+            species = kind(data, "SPECIES_VOLBEAT")?;
+        }
+    }
+    // DITTO is the mother when the other one is not female.
+    if mons[slots[1]].species == ditto && gender_of(data, mons[slots[0]].species, mons[slots[0]].form, mons[slots[0]].personality) != Gender::Female {
+        slots.swap(0, 1);
+    }
+    let form = if form != 0 && data.forms.has(species, form) { form } else { 0 };
+    Ok(Parents { species, form, slots })
+}
+
+/// AlterEggSpeciesWithIncenseItem (daycare.c 989): a WYNAUT egg needs a LAX INCENSE and an AZURILL egg a SEA INCENSE held by one of the two
+/// (slot 0 and slot 1 as FireRed names them), else the kind they come from.
+fn alter_with_incense(data: &Data, species: u16, day_care: &crate::core::DayCare) -> Result<u16, String> {
+    let held = |i: usize| day_care.mons[i].as_ref().map_or(0, |m| m.mon.held_item);
+    let (mother, father) = (held(0), held(1));
+    if species == kind(data, "SPECIES_WYNAUT")? {
+        let lax = kind(data, "ITEM_LAX_INCENSE")?;
+        if mother != lax && father != lax {
+            return kind(data, "SPECIES_WOBBUFFET");
+        }
+    }
+    if species == kind(data, "SPECIES_AZURILL")? {
+        let sea = kind(data, "ITEM_SEA_INCENSE")?;
+        if mother != sea && father != sea {
+            return kind(data, "SPECIES_MARILL");
+        }
+    }
+    Ok(species)
+}
+
+/// SetInitialEggData (daycare.c 1112): the Pokemon at level 5 with the waiting personality (its low half; the high half drawn now),
+/// random IVs and the player as its trainer, the POKe BALL, the kind's egg cycles as its friendship, no place met, and no HP: an egg
+/// (BR-2) that cannot battle.
+fn set_initial_egg_data(data: &Data, state: &mut State, species: u16, form: u8) -> Result<Pokemon, String> {
+    let personality = u32::from(state.day_care.offspring) | (u32::from(state.rng.next16()) << 16);
+    let mut egg = Pokemon::create_form(data, &mut state.rng, species, form, EGG_HATCH_LEVEL, 32, Some(personality), OtId::Player, state.trainer_id)?;
+    egg.poke_ball = kind(data, "ITEM_POKE_BALL")?;
+    egg.friendship = field_number(data, species, form, "eggCycles").unwrap_or(20) as u8;
+    egg.met_place = None;
+    egg.is_egg = true;
+    egg.hp = 0;
+    Ok(egg)
+}
+
+/// RemoveIVIndexFromList (daycare.c 772), as the C code is written: the entry at the POSITION `selected` is marked and the rest are
+/// shifted left, though what is passed is the chosen index's VALUE; once an earlier pick has shifted the list the two differ, and the
+/// slots after the shifted ones keep their old values. FireRed's three inherited IVs are chosen this way.
+fn remove_iv_index(ivs: &mut [u8; 6], selected: u8) {
+    ivs[usize::from(selected)] = 0xFF;
+    let temp = *ivs;
+    let mut j = 0;
+    for &v in &temp {
+        if v != 0xFF {
+            ivs[j] = v;
+            j += 1;
+        }
+    }
+}
+
+/// InheritIVs (daycare.c 791): three stats picked as FireRed picks them, each taking the IV of a parent chosen by a coin (the Day
+/// Care's slot 0 or 1, not the mother or father).
+fn inherit_ivs(state: &mut State, egg: &mut Pokemon) {
+    let mut available = [0u8, 1, 2, 3, 4, 5];
+    let mut selected = [0u8; INHERITED_IV_COUNT];
+    for (i, pick) in selected.iter_mut().enumerate() {
+        *pick = available[usize::from(state.rng.next16()) % (6 - i)];
+        remove_iv_index(&mut available, *pick);
+    }
+    let mut which = [0usize; INHERITED_IV_COUNT];
+    for slot in &mut which {
+        *slot = usize::from(state.rng.next16() % 2);
+    }
+    for (&stat, &parent) in selected.iter().zip(&which) {
+        if let Some(parent) = &state.day_care.mons[parent] {
+            egg.ivs[usize::from(stat)] = parent.mon.ivs[usize::from(stat)];
+        }
+    }
+}
+
+/// GiveMoveToMon, then DeleteFirstMoveAndGiveMoveToMon when the four places are taken; a move it knows is not given again.
+fn give_egg_move(data: &Data, egg: &mut Pokemon, move_id: u16) -> Result<(), String> {
+    if egg.moves.contains(&move_id) {
+        return Ok(());
+    }
+    if learn::give_move(data, egg, move_id)?.is_none() {
+        learn::give_move_replacing_first(data, egg, move_id)?;
+    }
+    Ok(())
+}
+
+/// BuildEggMoveset (daycare.c 912), in FireRed's order after the level-5 moves it was made with: (1) each move the father knows that is
+/// one of the egg moves of the kind, in the father's order; (2) each move of his that a TM or HM it can learn teaches; (3) each move the
+/// father and the mother both know that is on the kind's level-up list, in the father's order. A fifth move pushes the first out.
+pub fn build_egg_moveset(data: &Data, egg: &mut Pokemon, father: &BoxPokemon, mother: &BoxPokemon) -> Result<(), String> {
+    let egg_moves: &[u16] = data.breeding.egg_moves.get(&egg.species).map(Vec::as_slice).unwrap_or(&[]);
+    let level_up: Vec<u16> = data.level_up_moves_of(egg.species, egg.form).iter().map(|&[_, m]| m).filter(|&m| m != 0).collect();
+    let father_moves: Vec<u16> = father.moves.iter().copied().take_while(|&m| m != 0).collect();
+    for &m in &father_moves {
+        if egg_moves.contains(&m) {
+            give_egg_move(data, egg, m)?;
+        }
+    }
+    for &m in &father_moves {
+        for (j, &tm_move) in data.tm_moves.iter().enumerate() {
+            if m == tm_move && data.can_learn_tmhm(egg.species, j) {
+                give_egg_move(data, egg, m)?;
+            }
+        }
+    }
+    let mut shared = Vec::with_capacity(MAX_MON_MOVES);
+    for &m in &father_moves {
+        for &mm in mother.moves.iter().filter(|&&x| x != 0) {
+            if m == mm {
+                shared.push(m);
+            }
+        }
+    }
+    for m in shared.into_iter().take(MAX_MON_MOVES) {
+        if level_up.contains(&m) {
+            give_egg_move(data, egg, m)?;
+        }
+    }
+    Ok(())
+}
+
+/// _GiveEggFromDaycare (daycare.c 1074): the egg made from the two kept Pokemon and the waiting personality joins the team, and the waiting
+/// egg and the step counter are cleared (RemoveEggFromDayCare). The caller has seen to the room in the team.
+pub fn give_egg_from_day_care(data: &Data, state: &mut State) -> Result<(), String> {
+    if state.party.len() >= PARTY_SIZE {
+        return Err("No room in the team for the egg".into());
+    }
+    let parents = determine_egg_species_and_parent_slots(data, &state.day_care)?;
+    let species = alter_with_incense(data, parents.species, &state.day_care)?;
+    let mut egg = set_initial_egg_data(data, state, species, parents.form)?;
+    inherit_ivs(state, &mut egg);
+    let kept = |slot: usize| state.day_care.mons[slot].as_ref().map(|m| m.mon.clone()).ok_or("The Day Care lost a Pokemon");
+    let (father, mother) = (kept(parents.slots[1])?, kept(parents.slots[0])?);
+    build_egg_moveset(data, &mut egg, &father, &mother)?;
+    state.party.push(egg);
+    remove_egg_from_day_care(state);
+    Ok(())
+}
+
+/// RemoveEggFromDayCare (daycare.c 976): no egg waits and the egg cycles begin again.
+pub fn remove_egg_from_day_care(state: &mut State) {
+    state.day_care.offspring = 0;
+    state.day_care.step_counter = 0;
+}
+
+/// StorePokemonInDaycare (daycare.c 425) for the first empty slot of Four Island's Day Care: the Pokemon of team slot `slot` goes in with
+/// its PP restored and its steps at 0.
+pub fn store(data: &Data, state: &mut State, slot: usize) -> Result<(), String> {
+    let at = state.day_care.mons.iter().position(Option::is_none).ok_or("The Day Care is full")?;
+    let mut mon = state.party.get(slot).cloned().ok_or_else(|| format!("No Pokemon in slot {slot} to leave"))?;
+    mon.restore_pp(data)?;
+    state.party.remove(slot);
+    state.day_care.mons[at] = Some(DayCareMon { mon: BoxPokemon::from(mon), steps: 0 });
+    Ok(())
+}
+
+/// TakePokemonFromDaycare (daycare.c 546): the Pokemon of Day Care slot `slot` comes back as day_care::take brings Route 5's, and the
+/// other one moves up into slot 0 when slot 0 is empty (ShiftDaycareSlots), its steps with it. Returns its kind.
+pub fn take(data: &Data, state: &mut State, slot: usize, runnable: &dyn Fn(u16) -> bool) -> Result<u16, String> {
+    if state.party.len() >= PARTY_SIZE {
+        return Err("No room in the team for the Day Care's Pokemon".into());
+    }
+    let kept = state.day_care.mons.get_mut(slot).and_then(Option::take).ok_or_else(|| format!("Nothing is left in Day Care slot {slot}"))?;
+    let species = day_care::bring_out(data, state, kept, runnable)?;
+    if state.day_care.mons[0].is_none() {
+        state.day_care.mons[0] = state.day_care.mons[1].take();
+    }
+    Ok(species)
+}
+
+/// The Day Care woman's words on how well the two get along (SetDaycareCompatibilityString, daycare.c 1338): the score's line, with the
+/// text FireRed's strings.c has.
+pub fn compatibility_line(data: &Data, state: &State) -> String {
+    let name = match day_care_score(data, state) {
+        PARENTS_MAX_COMPATIBILITY => "gDaycareText_GetAlongVeryWell",
+        PARENTS_MED_COMPATIBILITY => "gDaycareText_GetAlong",
+        PARENTS_LOW_COMPATIBILITY => "gDaycareText_DontLikeOther",
+        _ => "gDaycareText_PlayOther",
+    };
+    data.text.item_words.get(name).cloned().unwrap_or_default()
+}
+
+/// The level menu's window (sDaycareLevelMenuWindowTemplate: tile 12, 1) and what it answers for EXIT and for B (DAYCARE_EXITED_LEVEL_MENU).
+pub const LEVEL_MENU_AT: (u8, u8) = (12, 1);
+pub const DAYCARE_EXITED_LEVEL_MENU: u16 = 2;
+
+/// `special ShowDaycareLevelMenu` (daycare.c 1531): a row for each of the two Pokemon, its nickname with its gender sign on the left and
+/// "Lv" and the level its steps would make it on the right (GetLevelAfterDaycareSteps), then EXIT; a row answers its place.
+pub fn level_menu(data: &Data, state: &State) -> Result<crate::choice_list::ChoiceList, String> {
+    use crate::choice_list::{ChoiceList, Row};
+    let mut rows = Vec::with_capacity(3);
+    for kept in &state.day_care.mons {
+        rows.push(match kept {
+            Some(kept) => {
+                let b = &kept.mon;
+                let sign = match gender_of(data, b.species, b.form, b.personality) {
+                    Gender::Male => "\u{2642}",
+                    Gender::Female => "\u{2640}",
+                    Gender::Genderless => "",
+                };
+                let name = name_of(data, b);
+                let level = day_care::level_from_exp(data, b.species, b.form, b.experience.saturating_add(kept.steps))?;
+                // A name that already has the sign (NIDORAN) does not get a second.
+                let left = if name.contains(sign) { name } else { format!("{name}{sign}") };
+                Row { left, right: format!("Lv{level}") }
+            }
+            None => Row { left: String::new(), right: String::new() },
+        });
+    }
+    let exit = data.text.item_words.get("gOtherText_Exit").cloned().unwrap_or_else(|| "EXIT".into());
+    rows.push(Row { left: exit, right: String::new() });
+    Ok(ChoiceList::from_rows(rows, 0, Some(DAYCARE_EXITED_LEVEL_MENU), LEVEL_MENU_AT))
+}
+
+fn name_of(data: &Data, b: &BoxPokemon) -> String {
+    day_care::kept_name(data, b)
+}
+
+/// The specials the runner answers itself for Four Island's Day Care (field.rs `VM_SPECIALS`): what each puts in VAR_RESULT (None for a
+/// `special` that answers nothing) and in the script's string buffers (gStringVar1 to 3). The room in the team, the chooser and the
+/// level menu are the field's (field_screen.rs); the woman's compatibility line is the runner's (field.rs).
+pub fn special(name: &str, data: &Data, state: &mut State, strings: &mut [String; 3]) -> Result<Option<u16>, String> {
+    let slot = usize::from(state.events.var_get(0x8004)?);
+    match name {
+        // GetDaycareState (daycare.c 1226).
+        "GetDaycareState" => Ok(Some(day_care_state(state))),
+        // GetDaycarePokemonCount (daycare.c 1244).
+        "GetDaycarePokemonCount" => Ok(Some(count_in_day_care(state))),
+        // _GetDaycareMonNicknames (daycare.c 1200): the first one's nickname in gStringVar1 and its trainer's name in gStringVar3, the
+        // second one's nickname in gStringVar2; a slot with nobody in it leaves its buffer as it was.
+        "GetDaycareMonNicknames" => {
+            if let Some(kept) = &state.day_care.mons[0] {
+                strings[0] = name_of(data, &kept.mon);
+                strings[2] = kept.mon.ot_name.clone().unwrap_or_else(|| state.player_name().to_string());
+            }
+            if let Some(kept) = &state.day_care.mons[1] {
+                strings[1] = name_of(data, &kept.mon);
+            }
+            Ok(None)
+        }
+        // StoreSelectedPokemonInDaycare (daycare.c 455): the team slot the chooser left in VAR_0x8004.
+        "StoreSelectedPokemonInDaycare" => store(data, state, slot).map(|()| None),
+        // GetNumLevelsGainedFromDaycare (daycare.c 606): the levels of the Pokemon in slot VAR_0x8004, its nickname in gStringVar1 and the
+        // number in gStringVar2; 0 for an empty slot.
+        "GetNumLevelsGainedFromDaycare" => {
+            let Some(kept) = state.day_care.mons.get(slot).and_then(Option::as_ref) else { return Ok(Some(0)) };
+            let levels = day_care::levels_gained(data, kept)?;
+            strings[0] = name_of(data, &kept.mon);
+            strings[1] = levels.to_string();
+            Ok(Some(u16::from(levels)))
+        }
+        // GetDaycareCost (daycare.c 594): the cost for the Pokemon in slot VAR_0x8004 in VAR_0x8005 and gStringVar2, its nickname in gStringVar1.
+        "GetDaycareCost" => {
+            let kept = state.day_care.mons.get(slot).and_then(Option::as_ref).ok_or_else(|| format!("Nothing is left in Day Care slot {slot}"))?;
+            let price = day_care::cost(day_care::levels_gained(data, kept)?);
+            strings[0] = name_of(data, &kept.mon);
+            strings[1] = price.to_string();
+            state.events.var_set(0x8005, price as u16)?;
+            Ok(None)
+        }
+        // DaycareMonReceivedMail (daycare.c 1698): no Pokemon holds mail in this game.
+        "DaycareMonReceivedMail" => Ok(Some(0)),
+        // RejectEggFromDayCare (daycare.c 982).
+        "RejectEggFromDayCare" => {
+            remove_egg_from_day_care(state);
+            Ok(None)
+        }
+        // GiveEggFromDaycare (daycare.c 1140).
+        "GiveEggFromDaycare" => give_egg_from_day_care(data, state).map(|()| None),
+        _ => Err(format!("{name} is not a Four Island Day Care special")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::{DayCareMon, OtId, Pokemon};
 
     fn mon(data: &Data, state: &mut State, kind: &str, low_byte: u32, ot: u32) -> BoxPokemon {
         let species = data.ids[&format!("SPECIES_{kind}")];
@@ -320,5 +653,229 @@ mod tests {
         }
         assert_eq!(walk_step(&data, &mut state), Some(2), "255 on, the next cycle's end");
         assert_eq!(state.party[1].friendship, 1);
+    }
+
+    fn species(data: &Data, name: &str) -> u16 {
+        data.ids[&format!("SPECIES_{name}")]
+    }
+    fn mv(data: &Data, name: &str) -> u16 {
+        data.ids[&format!("MOVE_{name}")]
+    }
+
+    /// BR-4: GetEggSpecies works backwards through the evolutions, up to five times, to the first kind that evolves into the one reached.
+    #[test]
+    fn the_egg_is_the_first_stage_of_the_line() {
+        let data = Data::source();
+        for (from, egg) in [
+            ("RAICHU", "PICHU"),
+            ("PIKACHU", "PICHU"),
+            ("PIDGEOT", "PIDGEY"),
+            ("VAPOREON", "EEVEE"),
+            ("CROBAT", "ZUBAT"),
+            ("BLISSEY", "CHANSEY"),
+            ("TOGETIC", "TOGEPI"),
+            ("HITMONTOP", "TYROGUE"),
+            ("SNORLAX", "SNORLAX"),
+            ("WOBBUFFET", "WYNAUT"),
+            ("AZUMARILL", "AZURILL"),
+        ] {
+            assert_eq!(egg_species(&data, species(&data, from)), species(&data, egg), "{from}");
+        }
+    }
+
+    /// BR-4: the mother and the father (DITTO is the mother unless the other one is female, which keeps the female as the mother), the
+    /// NIDORAN and ILLUMISE lines' males by the waiting personality's 0x8000 bit, and the incense babies (WYNAUT and AZURILL only).
+    #[test]
+    fn the_parents_roles_the_male_lines_and_the_incense_babies_are_firereds() {
+        let data = Data::source();
+        let mut state = State::new(&data, 7, 2);
+        let roles = |state: &State| determine_egg_species_and_parent_slots(&data, &state.day_care).unwrap();
+        // A female in slot 1: she is the mother; in slot 0 likewise.
+        kept(&data, &mut state, ("PIDGEY", MALE, 7), ("PIDGEY", FEMALE, 8));
+        assert_eq!((roles(&state).slots, roles(&state).species), ([1, 0], species(&data, "PIDGEY")));
+        kept(&data, &mut state, ("PIDGEY", FEMALE, 7), ("PIDGEY", MALE, 8));
+        assert_eq!(roles(&state).slots, [0, 1]);
+        // DITTO with a male: DITTO is the mother, the egg is the male's kind. With a female: she is the mother.
+        kept(&data, &mut state, ("DITTO", MALE, 7), ("PIDGEY", MALE, 8));
+        assert_eq!((roles(&state).slots, roles(&state).species), ([0, 1], species(&data, "PIDGEY")));
+        kept(&data, &mut state, ("PIDGEY", MALE, 7), ("DITTO", MALE, 8));
+        assert_eq!((roles(&state).slots, roles(&state).species), ([1, 0], species(&data, "PIDGEY")));
+        kept(&data, &mut state, ("PIDGEY", FEMALE, 7), ("DITTO", MALE, 8));
+        assert_eq!((roles(&state).slots, roles(&state).species), ([0, 1], species(&data, "PIDGEY")));
+        // NIDORAN F's egg is a NIDORAN M with the male bit; ILLUMISE's a VOLBEAT.
+        kept(&data, &mut state, ("NIDORAN_F", FEMALE, 7), ("NIDORAN_M", MALE, 8));
+        state.day_care.offspring = 0x0123;
+        assert_eq!(roles(&state).species, species(&data, "NIDORAN_F"));
+        state.day_care.offspring = 0x8123;
+        assert_eq!(roles(&state).species, species(&data, "NIDORAN_M"));
+        kept(&data, &mut state, ("ILLUMISE", FEMALE, 7), ("VOLBEAT", MALE, 8));
+        state.day_care.offspring = 0x0123;
+        assert_eq!(roles(&state).species, species(&data, "ILLUMISE"));
+        state.day_care.offspring = 0x8123;
+        assert_eq!(roles(&state).species, species(&data, "VOLBEAT"));
+        // The bit changes nothing for any other line.
+        kept(&data, &mut state, ("PIDGEY", FEMALE, 7), ("PIDGEY", MALE, 8));
+        assert_eq!(roles(&state).species, species(&data, "PIDGEY"));
+        // MARILL's egg is an AZURILL only with a SEA INCENSE held by either; WOBBUFFET's a WYNAUT only with a LAX INCENSE.
+        let sea = data.ids["ITEM_SEA_INCENSE"];
+        let lax = data.ids["ITEM_LAX_INCENSE"];
+        kept(&data, &mut state, ("MARILL", FEMALE, 7), ("MARILL", MALE, 8));
+        let incense = |state: &State, item: u16| {
+            let mut s = state.clone();
+            s.day_care.mons[1].as_mut().unwrap().mon.held_item = item;
+            let parents = determine_egg_species_and_parent_slots(&data, &s.day_care).unwrap();
+            alter_with_incense(&data, parents.species, &s.day_care).unwrap()
+        };
+        assert_eq!(roles(&state).species, species(&data, "AZURILL"), "the line's first stage before the incense is asked");
+        assert_eq!(incense(&state, 0), species(&data, "MARILL"));
+        assert_eq!(incense(&state, lax), species(&data, "MARILL"), "the wrong incense");
+        assert_eq!(incense(&state, sea), species(&data, "AZURILL"));
+        kept(&data, &mut state, ("WOBBUFFET", FEMALE, 7), ("WOBBUFFET", MALE, 8));
+        assert_eq!(incense(&state, 0), species(&data, "WOBBUFFET"));
+        assert_eq!(incense(&state, lax), species(&data, "WYNAUT"));
+        // A kind that is not an incense baby is never changed by one.
+        kept(&data, &mut state, ("PIDGEY", FEMALE, 7), ("PIDGEY", MALE, 8));
+        assert_eq!(incense(&state, sea), species(&data, "PIDGEY"));
+    }
+
+    /// BR-4: FireRed's RemoveIVIndexFromList marks the POSITION it is given, though the value of the chosen index is what it gets: once
+    /// an earlier pick has shifted the list, a later pick can leave its own stat in the list (and so be picked again).
+    #[test]
+    fn the_inherited_iv_list_keeps_firereds_literal_quirk() {
+        let mut list = [0u8, 1, 2, 3, 4, 5];
+        remove_iv_index(&mut list, 2);
+        assert_eq!(list, [0, 1, 3, 4, 5, 5]);
+        remove_iv_index(&mut list, 3);
+        assert_eq!(list, [0, 1, 3, 5, 5, 5], "position 3 (the value 4) went, not the value 3");
+    }
+
+    /// BR-4: the egg is made as SetInitialEggData makes it, takes up to three of its parents' IVs, joins the team and clears the waiting egg.
+    #[test]
+    fn the_egg_is_made_at_level_5_with_the_waiting_personality_and_some_parent_ivs() {
+        let data = Data::source();
+        let pidgey = species(&data, "PIDGEY");
+        let mut most = 0;
+        for seed in 0..120u32 {
+            let mut state = State::new(&data, seed.wrapping_mul(7919) + 1, 2);
+            kept(&data, &mut state, ("PIDGEY", FEMALE, 7), ("PIDGEY", MALE, 8));
+            for kept in state.day_care.mons.iter_mut().flatten() {
+                kept.mon.ivs = [31; 6];
+            }
+            state.day_care.offspring = 0x1234;
+            state.day_care.step_counter = 9;
+            give_egg_from_day_care(&data, &mut state).unwrap();
+            let egg = state.party.last().unwrap();
+            assert_eq!((egg.species, egg.level, egg.is_egg, egg.hp), (pidgey, 5, true, 0));
+            assert_eq!(egg.personality & 0xFFFF, 0x1234, "the waiting number is its personality's low half");
+            assert_eq!((egg.ot_id, egg.poke_ball, egg.met_place.as_deref()), (state.trainer_id, data.ids["ITEM_POKE_BALL"], None));
+            assert_eq!(u32::from(egg.friendship), field_number(&data, pidgey, 0, "eggCycles").unwrap(), "the kind's egg cycles");
+            assert_eq!((state.day_care.offspring, state.day_care.step_counter), (0, 0), "no egg waits and the cycles begin again");
+            let inherited = egg.ivs.iter().filter(|&&iv| iv == 31).count();
+            assert!(inherited >= 1, "at least one stat is a parent's");
+            most = most.max(inherited);
+        }
+        assert!(most >= 3, "three stats come from the parents when the picks are distinct: {most}");
+        // No room in the team: refused, and the egg keeps waiting.
+        let mut state = State::new(&data, 5, 2);
+        kept(&data, &mut state, ("PIDGEY", FEMALE, 7), ("PIDGEY", MALE, 8));
+        state.day_care.offspring = 0x1234;
+        for _ in 0..6 {
+            let m = mon(&data, &mut state, "RATTATA", FEMALE, 7).into_pokemon(&data).unwrap();
+            state.party.push(m);
+        }
+        assert!(give_egg_from_day_care(&data, &mut state).is_err());
+        assert_eq!(state.day_care.offspring, 0x1234);
+    }
+
+    /// BR-4: the egg's moves after the ones it is made with: the father's egg moves, then his TM and HM moves it can learn, then the
+    /// moves both parents know that are on its level-up list; a fifth pushes the first out. The mother's own egg moves do not pass.
+    #[test]
+    fn the_egg_moveset_is_firereds_in_firereds_order() {
+        let data = Data::source();
+        let mut state = State::new(&data, 7, 2);
+        let bulbasaur = species(&data, "BULBASAUR");
+        let moves = |names: [&str; 4]| names.map(|n| if n.is_empty() { 0 } else { mv(&data, n) });
+        let mut father = mon(&data, &mut state, "BULBASAUR", MALE, 7);
+        let mut mother = mon(&data, &mut state, "BULBASAUR", FEMALE, 7);
+        father.moves = moves(["CHARM", "TOXIC", "LEECH_SEED", "VINE_WHIP"]);
+        mother.moves = moves(["LEECH_SEED", "VINE_WHIP", "SKULL_BASH", ""]);
+        let mut egg = Pokemon::create(&data, &mut state.rng, bulbasaur, EGG_HATCH_LEVEL, 32, None, OtId::Player, state.trainer_id).unwrap();
+        assert_eq!(egg.moves, moves(["TACKLE", "GROWL", "", ""]));
+        build_egg_moveset(&data, &mut egg, &father, &mother).unwrap();
+        // CHARM (egg move), TOXIC (TM06), then LEECH_SEED and VINE_WHIP (both know them, on the list), each of those pushing one out.
+        assert_eq!(egg.moves, moves(["CHARM", "TOXIC", "LEECH_SEED", "VINE_WHIP"]));
+        assert!(egg.pp.iter().all(|&pp| pp > 0));
+        // The mother's egg move alone does not pass, and what the father knows that is none of the three kinds does not either.
+        let mut egg = Pokemon::create(&data, &mut state.rng, bulbasaur, EGG_HATCH_LEVEL, 32, None, OtId::Player, state.trainer_id).unwrap();
+        father.moves = moves(["SCRATCH", "", "", ""]);
+        mother.moves = moves(["SKULL_BASH", "CHARM", "", ""]);
+        build_egg_moveset(&data, &mut egg, &father, &mother).unwrap();
+        assert_eq!(egg.moves, moves(["TACKLE", "GROWL", "", ""]));
+    }
+
+    /// BR-1: Four Island's Day Care keeps two: the first empty slot takes the Pokemon (PP restored, steps 0); taking the first back moves the
+    /// second up with its steps; the woman's and the man's specials answer from them.
+    #[test]
+    fn two_go_in_the_first_empty_slots_and_the_second_moves_up_when_the_first_is_taken() {
+        let data = Data::source();
+        let mut state = State::new(&data, 7, 2);
+        for kind in ["PIDGEY", "RATTATA", "SPEAROW"] {
+            let m = mon(&data, &mut state, kind, FEMALE, 7).into_pokemon(&data).unwrap();
+            state.party.push(m);
+        }
+        let mut strings: [String; 3] = Default::default();
+        assert_eq!(special("GetDaycareState", &data, &mut state, &mut strings).unwrap(), Some(DAYCARE_NO_MONS));
+        store(&data, &mut state, 0).unwrap();
+        assert_eq!(special("GetDaycareState", &data, &mut state, &mut strings).unwrap(), Some(DAYCARE_ONE_MON));
+        // The chooser leaves the team slot in VAR_0x8004.
+        state.events.var_set(0x8004, 1).unwrap();
+        special("StoreSelectedPokemonInDaycare", &data, &mut state, &mut strings).unwrap();
+        assert_eq!(special("GetDaycareState", &data, &mut state, &mut strings).unwrap(), Some(DAYCARE_TWO_MONS));
+        assert_eq!(state.party.len(), 1);
+        assert!(store(&data, &mut state, 0).is_err(), "the Day Care is full");
+        special("GetDaycareMonNicknames", &data, &mut state, &mut strings).unwrap();
+        assert_eq!((strings[0].as_str(), strings[1].as_str()), ("PIDGEY", "SPEAROW"));
+        assert_eq!(strings[2], state.player_name());
+        // Steps are walked, then the first is taken: it comes back grown, the second is in slot 0 with its steps.
+        for kept in state.day_care.mons.iter_mut().flatten() {
+            kept.steps = 100;
+        }
+        state.day_care.mons[1].as_mut().unwrap().steps = 250;
+        state.events.var_set(0x8004, 0).unwrap();
+        special("GetDaycareCost", &data, &mut state, &mut strings).unwrap();
+        let levels = day_care::levels_gained(&data, state.day_care.mons[0].as_ref().unwrap()).unwrap();
+        assert_eq!(state.events.var_get(0x8005).unwrap(), day_care::cost(levels) as u16);
+        let came = take(&data, &mut state, 0, &|_| true).unwrap();
+        assert_eq!(came, species(&data, "PIDGEY"));
+        assert_eq!(state.party.last().unwrap().species, came);
+        assert!(state.day_care.mons[1].is_none());
+        let moved = state.day_care.mons[0].as_ref().unwrap();
+        assert_eq!((moved.mon.species, moved.steps), (species(&data, "SPEAROW"), 250));
+        assert_eq!(special("GetDaycareState", &data, &mut state, &mut strings).unwrap(), Some(DAYCARE_ONE_MON));
+        // Slot 1 taken with slot 0 still held: nothing shifts.
+        store(&data, &mut state, 0).unwrap();
+        take(&data, &mut state, 1, &|_| true).unwrap();
+        assert!(state.day_care.mons[0].is_some() && state.day_care.mons[1].is_none());
+        // The level menu: both rows and EXIT, answering 2 for EXIT and B.
+        kept(&data, &mut state, ("PIDGEY", FEMALE, 7), ("SPEAROW", MALE, 8));
+        let menu = level_menu(&data, &state).unwrap();
+        assert_eq!(menu.rows.len(), 3);
+        assert!(menu.rows[0].left.starts_with("PIDGEY") && menu.rows[1].left.starts_with("SPEAROW") && menu.rows[0].right.starts_with("Lv"));
+    }
+
+    /// The woman's words on how well they get along: the line of the pair's score.
+    #[test]
+    fn the_womans_line_is_the_scores() {
+        let data = Data::source();
+        let mut state = State::new(&data, 7, 2);
+        let line = |state: &State| compatibility_line(&data, state);
+        kept(&data, &mut state, ("PIDGEY", FEMALE, 7), ("PIDGEY", MALE, 8));
+        assert_eq!(line(&state), data.text.item_words["gDaycareText_GetAlongVeryWell"]);
+        kept(&data, &mut state, ("PIDGEY", FEMALE, 7), ("PIDGEY", MALE, 7));
+        assert_eq!(line(&state), data.text.item_words["gDaycareText_GetAlong"]);
+        kept(&data, &mut state, ("PIDGEY", FEMALE, 7), ("SPEAROW", MALE, 7));
+        assert_eq!(line(&state), data.text.item_words["gDaycareText_DontLikeOther"]);
+        kept(&data, &mut state, ("PIDGEY", FEMALE, 7), ("RATTATA", MALE, 7));
+        assert_eq!(line(&state), data.text.item_words["gDaycareText_PlayOther"]);
     }
 }

@@ -3996,6 +3996,31 @@ pub(super) fn update(
                                 vm.strings[0] = name;
                             }
                         }
+                        // TakePokemonFromDaycare (daycare.c 546): the same for the Pokemon of Four Island's Day Care slot VAR_0x8004; the other
+                        // one moves up (breeding::take).
+                        "TakePokemonFromDaycare" => {
+                            let runnable = super::battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            let Session { data, state, .. } = &mut *session;
+                            let species = firered_native_prototype::breeding::take(data, state, slot, &|m| runnable.contains(&m))?;
+                            state.events.var_set(destination.unwrap_or(0x800d), species)?;
+                            let name = state.party.last().map(|m| mon_name(data, m)).unwrap_or_default();
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = name;
+                            }
+                        }
+                        // ShowDaycareLevelMenu (daycare.c 1531): the two Pokemon and the levels they would be, and EXIT; its answer is the row (0, 1) or
+                        // DAYCARE_EXITED_LEVEL_MENU (2, B too), in VAR_RESULT.
+                        "ShowDaycareLevelMenu" => {
+                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
+                            if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
+                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                            }
+                            field.choice = Some(firered_native_prototype::breeding::level_menu(&session.data, &session.state)?);
+                            field.choice_answer = None;
+                            field.waiting = Some(Host::Choice(Request::DaycareMenu));
+                            return Ok(());
+                        }
                         // SelectMoveDeleterMove (party_menu_specials.c 44): the Pokemon VAR_0x8004's moves open to choose the one to forget
                         // (PSS_MODE_FORGET_MOVE); VAR_0x8005 is the slot chosen, MAX_MON_MOVES when the player backs out. The script goes
                         // on when the screen closes.

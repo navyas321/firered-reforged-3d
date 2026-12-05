@@ -50,7 +50,7 @@ fn mon_name(data: &Data, m: &Pokemon) -> String {
     m.nickname.clone().unwrap_or_else(|| data.species_label(m.species))
 }
 
-fn kept_name(data: &Data, b: &BoxPokemon) -> String {
+pub(crate) fn kept_name(data: &Data, b: &BoxPokemon) -> String {
     b.nickname.clone().unwrap_or_else(|| data.species_label(b.species))
 }
 
@@ -124,6 +124,12 @@ pub fn take(data: &Data, state: &mut State, runnable: &dyn Fn(u16) -> bool) -> R
         return Err("No room in the team for the Day Care's Pokemon".into());
     }
     let kept = state.route5_day_care.take().ok_or("Nothing is left at the Day Care")?;
+    bring_out(data, state, kept, runnable)
+}
+
+/// The rest of TakeSelectedPokemonFromDaycare (daycare.c 508), for either Day Care: the kept Pokemon out as a Pokemon, grown by its steps
+/// and last in the team. Four Island's (breeding.rs) takes it from its own slot and shifts the other one up.
+pub(crate) fn bring_out(data: &Data, state: &mut State, kept: DayCareMon, runnable: &dyn Fn(u16) -> bool) -> Result<u16, String> {
     let species = kept.mon.species;
     let mut mon = kept.mon.into_pokemon(data)?;
     if mon.level != MAX_LEVEL {
