@@ -799,7 +799,20 @@ pub(super) fn trainer_foes(
     data: &firered_native_prototype::core::Data,
     trainer: u16,
 ) -> Result<(firered_native_prototype::core::Trainer, std::collections::VecDeque<firered_native_prototype::battle::Mon>), String> {
-    let t = data.trainer(trainer).cloned().ok_or_else(|| format!("Trainer {trainer} is not in the game data"))?;
+    trainer_foes_with(battle_data, data, trainer, None)
+}
+/// `trainer_foes` with the trainer's Mega Evolution (0.17.0, mega_teams): the team holds its stone, a Pokemon of the kind put in
+/// the place of the closest one where the team has none (D-521, D-533), the team no larger.
+pub(super) fn trainer_foes_with(
+    battle_data: &firered_native_prototype::battle::Data,
+    data: &firered_native_prototype::core::Data,
+    trainer: u16,
+    mega: Option<&firered_native_prototype::mega_teams::Row>,
+) -> Result<(firered_native_prototype::core::Trainer, std::collections::VecDeque<firered_native_prototype::battle::Mon>), String> {
+    let mut t = data.trainer(trainer).cloned().ok_or_else(|| format!("Trainer {trainer} is not in the game data"))?;
+    if let Some(row) = mega {
+        firered_native_prototype::mega_teams::apply(data, &mut t, row)?;
+    }
     let kind_key = |id: u16| super::models::species_key(data, id);
     // The personality's name hash is of the kind's id name, as before: a key, not a shown name.
     let names = |id: u16| data.species_id_name(id);
@@ -905,7 +918,10 @@ fn start_trainer_battle(
     trainer: u16,
 ) -> Result<(), String> {
     battle.follow_rules(session.state.rules().split);
-    let (t, mut foes) = trainer_foes(&battle.data, &session.data, trainer)?;
+    // 0.17.0: a trainer of mega_teams' table holds its stone under MODERN, once the player has the KEY STONE (the Hideout's GIOVANNI before).
+    let key_stone = session.state.bag.has(&session.data, firered_native_prototype::mega::KEY_STONE_ITEM, 1);
+    let mega = firered_native_prototype::mega_teams::row_for(trainer, session.state.rules().mega_evolution() && battle.modern, key_stone);
+    let (t, mut foes) = trainer_foes_with(&battle.data, &session.data, trainer, mega)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
     let (party_slot, player_mon) = first_usable(&battle.data, &session.data, &session.state.party)?;
     session.state.pokedex.set_seen(t.party[0].0, first.personality)?;
@@ -918,6 +934,9 @@ fn start_trainer_battle(
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
     set_mega(&mut battle.battle, &session.data, &session.state, battle.modern);
+    if mega.is_some() {
+        battle.battle.set_mega_opponent(&t.name);
+    }
     battle.battle.set_badges(badge_bits(&session.state));
     battle.battle.set_owner(session.state.trainer_id, session.state.player_name());
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
@@ -5707,6 +5726,53 @@ mod trainer_battle_tests {
         // The rival of OAK's lab starts from a coordinate trigger (no one selected): his own picture too.
         start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
         assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_pic.as_deref()), (None, Some("TRAINER_PIC_RIVAL_EARLY")));
+    }
+
+    /// 0.17.0 (D-521, D-533, MG-13b, MG-13f) through the real path of a trainer's battle: ERIKA's fight under MODERN with the KEY STONE
+    /// in the bag has VILEPLUME (the last of her two Pokemon that share both of VENUSAUR's types) replaced by a level 29 VENUSAUR
+    /// holding VENUSAURITE, the other side with a Key Stone, her team still three; with no KEY STONE, or under FireRed's own rules, her
+    /// team is FireRed's (VICTREEBEL 29, TANGELA 24, VILEPLUME 29) and the other side has no Key Stone. GIOVANNI in the Hideout needs no
+    /// Key Stone (MG-13a: the first Mega the player sees).
+    #[test]
+    fn a_leader_s_team_holds_its_stone_only_under_modern_and_with_the_key_stone() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let team = |screen: &super::super::battle_screen::Screen, field: &Field| -> Vec<(String, u16, Option<String>)> {
+            std::iter::once(&screen.battle.mons[1]).chain(field.trainer_bench.iter()).map(|m| (m.kind_key(), m.level, m.held_item.clone())).collect()
+        };
+        let kinds = |t: &[(String, u16, Option<String>)]| t.iter().map(|m| (m.0.clone(), m.1)).collect::<Vec<_>>();
+        for (trainer, modern, key, mega) in [(417u16, true, true, true), (417, true, false, false), (417, false, true, false), (348, true, false, true), (348, false, false, false)] {
+            let mut game = firered_native_prototype::Game::new(&world, "route1");
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            session.state.rules = Some(if modern { firered_native_prototype::core::Rules::modern() } else { firered_native_prototype::core::Rules::firered() });
+            let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+            session.state.party.push(mon);
+            if key {
+                let item = firered_native_prototype::mega::KEY_STONE_ITEM;
+                let firered_native_prototype::core::State { bag, events, .. } = &mut session.state;
+                assert!(bag.add(&session.data, events, item, 1));
+            }
+            let mut field = Field::new(0);
+            let mut screen = super::super::battle_screen::Screen::new(false);
+            start_trainer_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
+            let made = team(&screen, &field);
+            let own = session.data.trainer(trainer).unwrap();
+            assert_eq!(made.len(), own.party.len(), "trainer {trainer}: the team is never larger");
+            assert_eq!(screen.battle.mega_opponent_has_key_stone(), mega, "trainer {trainer} modern {modern} key {key}");
+            let stones: Vec<_> = made.iter().filter(|m| m.2.as_deref().is_some_and(firered_native_prototype::mega::is_stone)).collect();
+            if mega && trainer == 417 {
+                assert_eq!(kinds(&made), [("victreebel".to_string(), 29), ("tangela".to_string(), 24), ("venusaur".to_string(), 29)]);
+                assert_eq!(stones, [&("venusaur".to_string(), 29, Some("ITEM_VENUSAURITE".to_string()))]);
+            } else if trainer == 417 {
+                assert_eq!(kinds(&made), [("victreebel".to_string(), 29), ("tangela".to_string(), 24), ("vileplume".to_string(), 29)]);
+                assert!(stones.is_empty(), "FireRed's own team holds no stone");
+            } else if mega {
+                assert_eq!(kinds(&made), [("onix".to_string(), 25), ("rhyhorn".to_string(), 24), ("kangaskhan".to_string(), 29)]);
+                assert_eq!(stones.len(), 1);
+                assert_eq!(made[2].2.as_deref(), Some("ITEM_KANGASKHANITE"), "GIOVANNI's own KANGASKHAN holds it, with no Key Stone in the player's bag");
+            } else {
+                assert!(stones.is_empty());
+            }
+        }
     }
 
     /// The battle's end in FireRed's words (say_battle_end): a trainer beaten says "Player defeated\n{class} {name}!" and
