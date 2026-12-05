@@ -1,7 +1,7 @@
 //! Draws the POKéMON screen (menu look step L3, BL-2978; design BL-2961 section 5, mock-up 2). The logic is
 //! team_screen.rs. A light full screen with a flame header; the six cards on the left (selected, picked up,
 //! fainted); on the right a panel for the highlighted Pokémon: big disc, name, gender, level, types, HP,
-//! experience and what the next level needs, its four moves with PP, and SUMMARY, SWITCH, NICKNAME, CANCEL.
+//! experience and what the next level needs, its four moves with PP, and SUMMARY and ITEM (SWITCH and NICKNAME have their own buttons).
 //! Summary replaces the lower half of the panel with its three pages as tabs. NICKNAME shows the name entry.
 //! What was drawn is kept in `Shown`, so the Team smoke can check it without reading pixels.
 use super::team_screen::{self, Mode, PAGES, Team};
@@ -439,6 +439,10 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::List if team.picked.is_some() => vec![p(a, "MOVE HERE"), p(b, "PUT BACK")],
         Mode::List => {
             let mut bar = vec![p(a, "OK")];
+            // SELECT (LT on a pad, N on keys) starts a switch on the highlighted card (FireRed's party menu), as the game's SELECT does elsewhere.
+            if !team.order {
+                bar.push(p(if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" }, "SWITCH"));
+            }
             if rules.boxes_from_menu {
                 bar.push(p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"));
             }
@@ -657,13 +661,8 @@ pub(super) fn draw(
                 // A move tutor's chooser marks each card ABLE or NOT ABLE (party_menu.c, CanLearnTutorMove), as FireRed's boxes do.
                 tag: match team.tutor {
                     Some(tutor) => Some(if data.can_learn_tutor_as(p.species, tutor, rules.ultimate_finals()) { "ABLE" } else { "NOT ABLE" }),
-                    // FP-1: a small FOLLOWING chip on the card of the Pokemon that walks behind the player (with FIRST when it is both).
-                    None => match (lead == Some(i) && party.len() > 1, p.follows && rules.following_pokemon()) {
-                        (true, true) => Some("FIRST + FOLLOWING"),
-                        (true, false) => Some("FIRST"),
-                        (false, true) => Some("FOLLOWING"),
-                        (false, false) => None,
-                    },
+                    // FP-1: a small FOLLOWING chip on the card of the Pokemon that walks behind the player. The top card needs no FIRST tag.
+                    None => (p.follows && rules.following_pokemon()).then_some("FOLLOWING"),
                 },
                 held: firered_native_prototype::held_items::mark(data, p.held_item),
             };
@@ -989,6 +988,36 @@ mod tests {
         assert_eq!(nick(true, false), None, "an egg cannot be named");
     }
 
+    /// The list's prompt bar names SWITCH on SELECT (LT on a pad, N on keys) and, with every cue the list can show, fits the 1280-wide layout
+    /// (16:9 and 16:10 both lay out 1280 wide).
+    #[test]
+    fn the_lists_bar_names_switch_and_fits_the_screen() {
+        use bevy::input::gamepad::GamepadButton as Gb;
+        let faces: Vec<ttf_parser::Face> = [t::POPPINS_MEDIUM, t::POPPINS_BOLD].iter().map(|f| ttf_parser::Face::parse(f, 0).unwrap()).collect();
+        let width = |text: &str, size: f32| -> f32 {
+            faces.iter().map(|face| text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / f32::from(face.units_per_em()) * size).fold(0., f32::max)
+        };
+        let team = Team::default();
+        let pad = super::super::gamepad::Pad::default();
+        let rules = firered_native_prototype::core::Rules::modern();
+        for pad_ui in [true, false] {
+            let bar = prompts(&team, pad_ui, &pad, rules, false, true);
+            let switch = bar.iter().find(|(_, w)| w == "SWITCH").expect("the list names SWITCH");
+            assert_eq!(switch.0, if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" });
+            assert_eq!(super::super::team_screen::SELECT_KEY, KeyCode::KeyN);
+            let need: f32 = 2. * t::MARGIN
+                + bar.iter().map(|(g, a)| {
+                    let glyph = if g.chars().count() == 1 { t::GLYPH } else { t::GLYPH.max(width(g, t::GLYPH_WIDE_TEXT.size) + 2. * t::GLYPH_PAD) };
+                    glyph + t::PROMPT_INNER_GAP + width(a, t::PROMPT.size)
+                }).sum::<f32>()
+                + (bar.len() - 1) as f32 * t::PROMPT_GAP
+                + 260.; // the version mark's room at the left end
+            assert!(need <= 1280., "the list's bar needs {need} of 1280 (pad {pad_ui})");
+        }
+        let held = Team { picked: Some(0), ..Team::default() };
+        assert!(prompts(&held, true, &pad, rules, false, true).iter().all(|(_, w)| w != "SWITCH"), "a picked-up card shows MOVE HERE, not SWITCH");
+    }
+
     /// The owner's 0.17.0 photos (INFO's WEIGHT on the card's edge, MOVES' last row into the description): on each summary page the
     /// content (the panel's padding, the disc over its rows, the rows) is no taller than the card, at the window sizes the game lays out
     /// (the UI scale makes 1280x720 and 1920x1080 one layout, 1280x800 and 1920x1200 another), and INFO's widest value fits its half row.
@@ -1040,7 +1069,7 @@ mod tests {
         let level = width("Lv", t::LEVEL_LABEL.size) + t::LEVEL_GAP + width("100", t::LEVEL.size);
         let badge = t::CARD_BADGE_H * t::BADGE_ASPECT;
         const MIN_BAR: f32 = 80.;
-        for tag in ["ABLE", "NOT ABLE", "FIRST", "FOLLOWING", "FIRST + FOLLOWING"] {
+        for tag in ["ABLE", "NOT ABLE", "FOLLOWING"] {
             let chip = width(tag, t::SMALL_CHIP.size) + 2. * t::SMALL_CHIP_PAD;
             // The name row: the name, the sign, the status and the level. The HP row: the tag, the bar (at least this wide) and the numbers.
             let name_row = width(&longest, t::CARD_NAME.size) + 2. * t::CHIP_GAP + t::SMALL_CHIP_H + badge + t::CHIP_GAP + level;
