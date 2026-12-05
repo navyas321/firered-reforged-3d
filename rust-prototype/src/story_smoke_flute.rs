@@ -47,6 +47,9 @@ macro_rules! into {
 
 pub(super) const BEATS: &[Beat] = &[
     // ---- Lavender Town: Route 9 (its Cut tree), Route 10, the Rock Tunnel.
+    // A Cut tree is hidden by a temporary flag (FLAG_TEMP_12): it grows back at every map load, so the one before Vermilion's Gym is in the
+    // way again on the way out, and a player cuts it again (FireRed's own rule).
+    Beat { name: "Vermilion's Cut tree cut again", reached: |w| gone(w, "vermilion", "CutTree"), acts: &[Act::Talk("vermilion", "CutTree")] },
     Beat { name: "Route 9", reached: |w| w.s.game.map == "route9", acts: &[Act::Heal("vermilion_center"), Act::Go("route9", None)] },
     Beat { name: "Route 9's Cut tree cut", reached: |w| gone(w, "route9", "CutTree"), acts: &[Act::Talk("route9", "CutTree")] },
     Beat {
@@ -54,7 +57,8 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "rock_tunnel_1f",
         acts: &[Act::Heal("cerulean_center"), Act::Train("route9", Goal::Way("lavender"), "cerulean_center"), Act::Heal("cerulean_center"), Act::Go("rock_tunnel_1f", None)],
     },
-    into!("Lavender Town", "lavender"),
+    // A battle lost in the tunnel sends the player back to train on Route 9 (by battles, two levels past the lead's), then through again.
+    Beat { name: "Lavender Town", reached: |w| w.s.game.map == "lavender", acts: &[Act::Train("route9", Goal::Way("lavender"), "cerulean_center"), Act::Go("lavender", None)] },
     Beat { name: "Healed at Lavender's Center", reached: |w| w.s.game.map == "lavender_center" && healthy(w.session), acts: &[Act::Go("lavender_center", None), Act::Heal("lavender_center")] },
     // ---- Celadon City: Route 8 (its trainers, the TWINS), the Underground Path, Route 7.
     Beat {
@@ -87,6 +91,14 @@ pub(super) const BEATS: &[Beat] = &[
     into!("The Hideout's second floor", "rocket_hideout_b2f"),
     into!("The Hideout's third floor", "rocket_hideout_b3f"),
     into!("The Hideout's fourth floor", "rocket_hideout_b4f"),
+    // B4F's stairs side does not join the barrier side (FireRed's map): the grunt by the stairs drops the LIFT KEY, the lift from B1F goes
+    // down to the barrier's side, where the two Rockets stand.
+    Beat { name: "The LIFT KEY", reached: |w| has_item(w.session, "ITEM_LIFT_KEY"), acts: &[Act::Talk("rocket_hideout_b4f", "Grunt1"), Act::Take("LiftKey")] },
+    Beat {
+        name: "Down in the lift to the barrier",
+        reached: |w| w.s.game.map == "rocket_hideout_b4f" && w.s.game.position.0 >= 16,
+        acts: &[Act::Go("rocket_hideout_elevator", None), Act::Floor("B4F"), Act::LiftDoor],
+    },
     Beat { name: "The two Rockets at the barrier", reached: |w| all_beaten(w, "rocket_hideout_b4f"), acts: &[Act::Spar] },
     Beat {
         name: "GIOVANNI's SILPH SCOPE",
