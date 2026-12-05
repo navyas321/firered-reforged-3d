@@ -45,6 +45,7 @@ pub mod own_scenes;
 pub mod own_words;
 pub mod people_models;
 pub mod ma0;
+pub mod big_moments;
 pub mod move_looks;
 pub mod move_sounds;
 pub mod move_tasks;
