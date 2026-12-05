@@ -1052,6 +1052,14 @@ pub(super) fn drive(
                     sm.note(format!("on this map alone {} cells are reached, x {:?}..{:?}, y {:?}..{:?}", seen.len(), xs.iter().min(), xs.iter().max(), ys.iter().min(), ys.iter().max()));
                     sm.note(format!("no way from {} {:?} (elevation {}) to {map}; the steps from here: {}", at.map, at.cell, at.elevation, dirs.join(", ")));
                 }
+                // An item ball in a corridor shuts the way until it is taken: a player takes it (FireRed's Hideout B2F has them in its halls).
+                if let Some(ball) = firered_native_prototype::route::blocking_items(&s.world, &at).first() {
+                    let (here, script) = (at.map.clone(), ball.clone());
+                    if sm.act_t % 600 == 1 {
+                        sm.note(format!("an item ball shuts the way: taking {script} on {here}"));
+                    }
+                    talk(sm, &s, &at, &here, &script, &mut keys, &p);
+                }
                 // A Cut tree grows back at every map load (its hide flag is a temporary one): when it shuts the way, a player cuts it again.
                 if person_now(&field, &at.map, "CutTree", at.cell).is_some() {
                     let here = at.map.clone();

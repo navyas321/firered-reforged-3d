@@ -134,6 +134,35 @@ pub fn frontier_report(world: &World, from: &At, map: &str) -> Vec<String> {
     out
 }
 
+/// The item balls that shut the way: the scripts of the balls on `from`'s map that stand beside a cell the walk reaches there and leave
+/// something beyond them unreached, nearest first. A ball is taken by talking to it and is gone after, so a player whose way is shut
+/// by one takes it and walks on (FireRed's Hideout B2F has balls in its corridors).
+pub fn blocking_items(world: &World, from: &At) -> Vec<String> {
+    let mut seen: std::collections::HashSet<At> = std::collections::HashSet::from([from.clone()]);
+    let mut queue = VecDeque::from([from.clone()]);
+    let mut out: Vec<String> = Vec::new();
+    while let Some(at) = queue.pop_front() {
+        if seen.len() > LIMIT {
+            break;
+        }
+        for d in [NORTH, SOUTH, WEST, EAST] {
+            if at.map == from.map && collision(world, &at.map, at.cell, at.elevation, d) == Collision::Npc {
+                let q = at.cell.offset(d);
+                if let Some(n) = world.map(&at.map).npcs.iter().find(|n| n.claims(q) && n.graphics == "OBJ_EVENT_GFX_ITEM_BALL") {
+                    if !out.contains(&n.script) {
+                        out.push(n.script.clone());
+                    }
+                }
+            }
+            let Some(next) = step(world, &at, d) else { continue };
+            if seen.insert(next.clone()) {
+                queue.push_back(next);
+            }
+        }
+    }
+    out
+}
+
 /// The directions from `from` to `map` (to `cell` on it, or anywhere on it when None), shortest in steps; None
 /// when there is no way. An empty list: already there.
 pub fn route(world: &World, from: &At, map: &str, cell: Option<Cell>) -> Option<Vec<Cell>> {
@@ -211,21 +240,23 @@ mod tests {
         }
         assert!(route(&w, &at(Cell(17, 16)), "rocket_hideout_b4f", Some(Cell(16, 15))).is_some(), "the lift's side reaches the grunt");
     }
-    /// The Rocket Hideout's lift (0.17.0): from B1F's stairs down to B2F (28,2) and from B3F's stairs, a way leads to the lift.
+    /// The Rocket Hideout's lift (0.17.0): from B1F's stairs a way leads over B2F and B1F's lower half to the lift, with no person in
+    /// the halls; and an item ball that stands in B2F's corridor shuts it until it is taken (the finder names it, the smoke takes it).
     #[test]
     fn the_way_to_the_hideout_s_lift() {
-        let w = world();
-        let mut report = String::new();
-        for (map, c) in [("rocket_hideout_b1f", Cell(17, 2)), ("rocket_hideout_b1f", Cell(17, 3)), ("rocket_hideout_b2f", Cell(28, 2)), ("rocket_hideout_b3f", Cell(18, 2)), ("rocket_hideout_b4f", Cell(11, 15))] {
-            let e = w.map(map).elevation(c);
-            let from = At { map: map.into(), cell: c, elevation: 3 };
-            for (d, name) in [(NORTH, "N"), (SOUTH, "S"), (WEST, "W"), (EAST, "E")] {
-                report.push_str(&format!("  {name}: collision {:?} step {:?}\n", collision(&w, map, c, 3, d), step(&w, &from, d).map(|a| (a.map, a.cell))));
-            }
-            report.push_str(&format!("{map} {c:?} cell elevation {e}: way to the lift {:?}\n", route(&w, &from, "rocket_hideout_elevator", None).map(|p| p.len())));
-        }
-        report.push_str(&format!("reach from B1F 17,2: {:?}\n", reach_report(&w, &At { map: "rocket_hideout_b1f".into(), cell: Cell(17, 2), elevation: 3 })));
-        assert!(false, "{report}");
+        let mut w = world();
+        let from = At { map: "rocket_hideout_b1f".into(), cell: Cell(17, 2), elevation: 3 };
+        assert!(route(&w, &from, "rocket_hideout_elevator", None).is_some(), "a way from B1F's stairs to the lift");
+        assert!(blocking_items(&w, &from).is_empty());
+        let ball = |c: Cell| serde_json::from_value::<crate::Npc>(serde_json::json!({
+            "at": [c.0, c.1], "name": "ITEM BALL", "lines": [], "script": "RocketHideout_B2F_EventScript_ItemTest", "elevation": 3,
+            "movement": "MOVEMENT_TYPE_FACE_DOWN", "graphics": "OBJ_EVENT_GFX_ITEM_BALL"
+        })).unwrap();
+        let b2f = w.maps.iter_mut().find(|m| m.id == "rocket_hideout_b2f").unwrap();
+        b2f.npcs.push(ball(Cell(15, 3)));
+        let on_b2f = At { map: "rocket_hideout_b2f".into(), cell: Cell(14, 3), elevation: 3 };
+        let found = blocking_items(&w, &on_b2f);
+        assert_eq!(found, ["RocketHideout_B2F_EventScript_ItemTest"], "the ball in the corridor shuts the way");
     }
     /// The Rocket Hideout's spinner floor (B2F and B3F) is part of the way down to GIOVANNI (0.16.0 R-12): a way from B1F's entrance to
     /// B4F exists, every step of it is one the game takes (`step` slides the player on a spinner tile as `Game::spin_step` does), and
