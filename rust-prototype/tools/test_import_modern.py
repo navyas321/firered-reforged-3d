@@ -333,6 +333,7 @@ def test_meltan_and_melmetal_are_read_from_the_pinned_rows_with_their_moves_left
     assert meltan['letsgo_level_up'] == [[1, 'MOVE_HARDEN'], [27, 'MOVE_THUNDER_SHOCK'], [45, 'MOVE_FLASH_CANNON']], meltan['letsgo_level_up']
     assert melmetal['letsgo_level_up'] == [[1, 'MOVE_HARDEN'], [1, 'MOVE_THUNDER_PUNCH'], [1, 'MOVE_THUNDER_PUNCH']] or melmetal['letsgo_level_up'] == [[1, 'MOVE_HARDEN'], [1, 'MOVE_THUNDER_PUNCH']], melmetal['letsgo_level_up']
     assert left == [['melmetal', 'doubleironbash']], left
+    assert meltan['gender'] == melmetal['gender'] == 'N', 'genderless, as the source says'
     assert melmetal['abilities'] == ['Iron Fist'] and 'ironfist' in im.ADDED_ABILITIES
 
 

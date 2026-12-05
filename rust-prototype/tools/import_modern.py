@@ -386,7 +386,7 @@ def added_species(src, dex, fire_moves, added):
         out['SPECIES_' + kid.upper()] = {
             'showdown': kid, 'num': num, 'name': field(row, 'name').strip('"').upper(),
             'base_stats': [hp, atk, de, spe, spa, spd], 'types': (types * 2)[:2],
-            'abilities': regular,
+            'abilities': regular, 'gender': field(row, 'gender').strip('"'),
             'height_dm': round(float(field(row, 'heightm')) * 10), 'weight_hg': round(float(field(row, 'weightkg')) * 10),
             'letsgo_level_up': sorted(rows_, key=lambda r: (r[0], r[1])),
         }

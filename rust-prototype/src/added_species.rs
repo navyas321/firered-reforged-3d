@@ -9,9 +9,11 @@
 //! the games that have candies. Both are past the first 151, so the National POKeDEX gates the evolution as it gates every later kind's
 //! (item_use::evolution_gated).
 //!
-//! What the pinned source does not hold and the game states here, as a design call (D-540): each kind's catch rate, base experience,
-//! EV yield, growth curve and friendship, the Let's Go values (`YIELDS`); neither can be caught wild, so only the yields and the curve
-//! are ever read.
+//! What the pinned source does not hold (D-540, the coordinator's rule "never guess"): Showdown's pokedex has no catch rate, base experience,
+//! EV yield, growth curve or base friendship, and Let's Go's personal table (the romfs) is not read by the build. Those six are left as the
+//! decomp's own default, the all-zero row of SPECIES_NONE (species_info.h `{0}`): 0 each, growth curve 0 (MEDIUM FAST), friendship 0. The
+//! gender rate is the source's: its `gender: "N"` is MON_GENDERLESS (255). Neither kind is caught wild or fought as a foe, so the zeros are
+//! never read for a catch or an experience award; a later piece that has the personal table sets them in this one place (`UNSOURCED`).
 use crate::core::{Data, Species};
 use std::collections::HashMap;
 
@@ -19,15 +21,21 @@ use std::collections::HashMap;
 pub const MELTAN: u16 = 440;
 /// SPECIES_MELMETAL.
 pub const MELMETAL: u16 = 441;
-/// FireRed's growth curve numbers (constants/pokemon.h): GROWTH_SLOW.
-const GROWTH_SLOW: usize = 5;
+/// The values neither pinned source holds, as the decomp's default row (SPECIES_NONE = {0}) has them: growth curve, base friendship, catch
+/// rate, base experience and the six EV yields.
+const UNSOURCED: (usize, u8, u8, u16, [u8; 6]) = (0, 0, 0, 0, [0; 6]);
 
-/// The two kinds in number order: the constant, its number, its (base experience, EV yield in the table's order HP, ATTACK, DEFENSE,
-/// SPEED, SP. ATK, SP. DEF), its base friendship and its catch rate. Let's Go's own values.
-const YIELDS: [(&str, u16, u16, [u8; 6], u8, u8); 2] = [
-    ("SPECIES_MELTAN", MELTAN, 150, [0, 1, 0, 0, 0, 0], 70, 3),
-    ("SPECIES_MELMETAL", MELMETAL, 300, [0, 3, 0, 0, 0, 0], 70, 3),
-];
+/// FireRed's gender rate (MON_GENDERLESS 255, all male 0, all female 254) of the source's `gender` letter.
+fn gender_rate(letter: &str) -> Option<u8> {
+    match letter {
+        "N" => Some(255),
+        "M" => Some(0),
+        "F" => Some(254),
+        _ => None,
+    }
+}
+
+const KINDS: [(&str, u16); 2] = [("SPECIES_MELTAN", MELTAN), ("SPECIES_MELMETAL", MELMETAL)];
 
 /// Puts the two kinds into the tables (called by `Data::source`, after FireRed's own are read and the moves and items they name).
 pub fn add_to(data: &mut Data) -> Result<(), String> {
@@ -36,7 +44,8 @@ pub fn add_to(data: &mut Data) -> Result<(), String> {
     }
     let table = crate::battle::modern_table()["added_species"].as_object().ok_or("no added species in Modern's table")?;
     let metal_coat = data.id("ITEM_METAL_COAT")?;
-    for (constant, id, exp, ev, friendship, catch_rate) in YIELDS {
+    let (growth, friendship, catch_rate, exp, ev) = UNSOURCED;
+    for (constant, id) in KINDS {
         let row = table.get(constant).ok_or_else(|| format!("{constant}: not in Modern's table"))?;
         let stat = |i: usize| row["base_stats"][i].as_u64().map(|v| v as u16).ok_or_else(|| format!("{constant}: base stat {i}"));
         let base = [stat(0)?, stat(1)?, stat(2)?, stat(3)?, stat(4)?, stat(5)?];
@@ -61,15 +70,15 @@ pub fn add_to(data: &mut Data) -> Result<(), String> {
         fields.insert("expYield".into(), exp.to_string());
         fields.insert("catchRate".into(), catch_rate.to_string());
         fields.insert("friendship".into(), friendship.to_string());
-        fields.insert("growthRate".into(), GROWTH_SLOW.to_string());
-        // Genderless: FireRed's MON_GENDERLESS (pokemon.h).
-        fields.insert("genderRatio".into(), "255".into());
+        fields.insert("growthRate".into(), growth.to_string());
+        let letter = row["gender"].as_str().ok_or_else(|| format!("{constant}: no gender"))?;
+        fields.insert("genderRatio".into(), gender_rate(letter).ok_or_else(|| format!("{constant}: gender {letter}"))?.to_string());
         let evolutions = if id == MELTAN { vec![("EVO_ITEM".to_string(), metal_coat, MELMETAL)] } else { Vec::new() };
         data.species.insert(
             id,
             Species {
                 base,
-                growth: GROWTH_SLOW,
+                growth,
                 friendship,
                 abilities: [ability, 0],
                 learnset,
@@ -104,6 +113,12 @@ mod tests {
         assert_eq!((meltan.fields["types"].as_str(), melmetal.fields["types"].as_str()), ("{8, 8}", "{8, 8}"));
         // MAGNET PULL is FireRed's own (42); IRON FIST is an added ability, above FireRed's 77.
         assert_eq!(meltan.abilities[0], 42);
+        // Genderless by the source's own letter; the six values neither source holds are the decomp's zero row.
+        assert_eq!((meltan.fields["genderRatio"].as_str(), melmetal.fields["genderRatio"].as_str()), ("255", "255"));
+        for kind in [meltan, melmetal] {
+            assert_eq!((kind.growth, kind.friendship), (0, 0));
+            assert!(["catchRate", "expYield", "evYield_HP", "evYield_Attack", "evYield_Defense", "evYield_Speed", "evYield_SpAttack", "evYield_SpDefense"].iter().all(|k| kind.fields[*k] == "0"));
+        }
         assert!(melmetal.abilities[0] > 77, "{}", melmetal.abilities[0]);
         assert_eq!(d.text.ability_names[usize::from(melmetal.abilities[0])], "IRON FIST");
         assert_eq!((meltan.height_dm, meltan.weight_hg, melmetal.height_dm, melmetal.weight_hg), (2, 80, 25, 8000));
