@@ -61,7 +61,6 @@ MAPS = {
     'vermilion': dict(north=True),
     'route6': dict(north=True),
     'route11': dict(north=True),
-    'ssanne_exterior': dict(harbour=True),   # 0.18.0: FireRed's S.S. ANNE dock is the harbour of Vermilion's south edge: its pier, sea and ship (HARBOURS)
     'route12': dict(north=True),      # 0.18.0: Route 12 (area08's three models, one root) takes the same rules, so its house, trees and ground are Let's Go's
     'viridian': dict(),
     'pewter': dict(),
@@ -1729,24 +1728,6 @@ def make_ship(mid, rows, models, out, work):
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
 
-# 0.18.0: FireRed's SSAnne_Exterior is the same harbour as Vermilion's south edge seen from the pier: its three warps from Vermilion's
-# (22..24, 34) stand at its (31..33, 5), so one map's cells are the other's moved by (+9, -29). The scenes made for Vermilion (the pier, the
-# sea, the ship) are made again at the root moved by that offset: no ground or walls (an indoor map keeps FireRed's own floor, which the sea
-# and the pier's asphalt cover), and the ship's leaving picture stays the one Vermilion's scene names (ss_anne_screen.LETS_GO_SHIP).
-HARBOURS = {'ssanne_exterior': dict(like='vermilion', shift=(9.0, -29.0))}
-
-
-def make_exterior(mid, models, out):
-    spec = HARBOURS[mid]
-    base = plan()[spec['like']][0]['root']
-    row = dict(root=[base[0] + spec['shift'][0], base[1] + spec['shift'][1]])
-    SHIPS[mid] = dict(SHIPS[spec['like']], sea_edges=[])
-    extra, ship = make_ship(mid, [row], models, out, models.work)
-    leaving = ship.pop('leaving')
-    os.remove(os.path.join(out, os.path.basename(leaving['path'])))
-    return dict(scenes=extra + [ship], overlay=False, harbour=spec['like'], models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
-
-
 def write_walls(out, mids=None, log=print):
     """D-260: <map>_walls.json for every map of scenery.json (or `mids`), from the scenes as written: the blocked cells that still
     show nothing on a side one meets them from. The game stands its own filler on each (models.rs reads the file, world_fill.rs
@@ -1781,7 +1762,7 @@ def main(romfs, out, work, only=None, log=print):
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. A part made alone is what a whole run makes (a map is levelled to the maps made before it, read back from
         # `out`; one made later is not yet there either way), so the files are the same ones.
-        order = [m for m in plan() if m in only] + [m for m in HARBOURS if m in only]
+        order = [m for m in plan() if m in only]
         cut = order.index('route25') + 1 if 'route25' in order else len(order)
         for part in (order[:cut], order[cut:]):
             if part:
@@ -1822,11 +1803,6 @@ def main(romfs, out, work, only=None, log=print):
         gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
         log(f'{mid}: {time.time() - t0:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
-    for mid in HARBOURS:
-        if want is None or mid in want:
-            manifest[mid] = make_exterior(mid, models, out)
-            log(f'{mid}: the harbour of {HARBOURS[mid]["like"]} drawn at its own place: pier, sea and ship')
-            json.dump(manifest, open(path, 'w'), indent=1)
     if not os.environ.get('FR3D_LETSGO_NO_WALLS'):
         write_walls(out, [k for k in order if not want or k in want], log=log)
 
