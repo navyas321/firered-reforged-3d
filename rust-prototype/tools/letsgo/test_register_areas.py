@@ -34,10 +34,10 @@ def test_the_table_has_every_model_placed():
     assert t['scale'] == register_areas.SCALE
     for r in t['models']:
         assert len(r['root']) == 2 and r['how'] and len(r['band']) == 4, r
-        assert r['how'] in ('released', 'registration') or r['how'].startswith('chain from '), r
+        assert r['how'] in ('released', 'registration') or r['how'].startswith(('chain from ', 'registration, shared with ')), r
     # Ten areas: Pallet Town to Route 4, Mt. Moon's three floors each a map; Cerulean City (CE-1) the thirteenth map, Route 24 and Route 25 the fourteenth and fifteenth;
-    # Diglett's Cave's three floors (V-4 and its south entrance's piece) the sixteenth to eighteenth; Route 5, Vermilion City, Route 6 and Route 11 (V-1) the nineteenth to twenty-second.
-    assert len({r['map'] for r in t['models']}) == 22
+    # Diglett's Cave's three floors (V-4 and its south entrance's piece) the sixteenth to eighteenth; Route 5, Vermilion City, Route 6 and Route 11 (V-1) the nineteenth to twenty-second; Route 12 (0.18.0, three models of area08 on one root) the twenty-third.
+    assert len({r['map'] for r in t['models']}) == 23
 
 
 def test_compare_is_within_a_quarter_cell():

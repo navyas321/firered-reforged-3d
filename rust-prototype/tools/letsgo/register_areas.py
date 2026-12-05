@@ -381,8 +381,23 @@ def register(romfs, rows, log=print, released=None):
                 if fixed is not None:
                     root, how = tuple(float(v) for v in released[fixed['model']]), 'released'
                 elif any(carry(g, placed, maps) for g in group):
+                    # A model carried from another map keeps that root (the seam between the two maps). A model of the map that is NOT carried
+                    # (Route 24's own road024_00: Let's Go lays it 1.5 cells from where FireRed's offset puts it, 0.34 against 0.57) settles on
+                    # its own registration within SETTLE of the chain, as any chained model does: forced onto the carried root it culled
+                    # its trees and hedges off the wrong cells and left the field bare.
                     fixed = next(g for g in group if g.get('how', '').endswith('carried'))
                     root, how = fixed['root'], fixed['how']
+                    for g in group:
+                        if g is not fixed and not g.get('how', '').endswith('carried'):
+                            g['chain'] = start
+                            g['root'] = settle(g['_raster'], maps[g['map']], start, g['_cave'])
+                            g['how'] = 'chain from ' + frm + ', settled'
+                    for g in group:
+                        if g.get('how', '').endswith('carried'):
+                            g['chain'] = start
+                    placed[to['map']] = to
+                    queue.append(to['map'])
+                    continue
                 else:
                     to['root'] = settle(to['_raster'], maps[to['map']], start, to['_cave'])
                     root, how = to['root'], 'chain from ' + frm + ', settled'
@@ -391,6 +406,16 @@ def register(romfs, rows, log=print, released=None):
                     g['root'], g['how'] = root, (how if g is to or how == 'released' else how.replace(', settled', ', shared with ' + to['model']))
                 placed[to['map']] = to
                 queue.append(to['map'])
+    # CE-8: the models of one area folder share one frame, so a map drawn by several of them that no chain reached stands them all on ONE root:
+    # the sharpest registration's (each one's own registration is a noisy estimate of the same root; route 12's three models differed by 8 cells).
+    for mid in dict.fromkeys(mdl['map'] for mdl in models):
+        for area in dict.fromkeys(mdl['area'] for mdl in models if mdl['map'] == mid):
+            lone = [mdl for mdl in models if mdl['map'] == mid and mdl['area'] == area and mdl['how'] == 'registration']
+            if len(lone) > 1 and len(lone) == len([mdl for mdl in models if mdl['map'] == mid and mdl['area'] == area]):
+                top = max(lone, key=lambda mdl: (round(mdl['sharp'], 6), -lone.index(mdl)))
+                for mdl in lone:
+                    if mdl is not top:
+                        mdl['root'], mdl['how'] = top['root'], 'registration, shared with ' + top['model']
     for mid in dict.fromkeys(mdl['map'] for mdl in models):
         mine = [mdl for mdl in models if mdl['map'] == mid]
         for mdl, band in zip(mine, bands(maps[mid], mine)):

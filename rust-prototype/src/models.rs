@@ -642,6 +642,9 @@ pub(super) struct Scenery {
     /// V-1: the asset paths of the ship made for the leaving scene (ss_anne_screen.rs), by file: the ship's middle on its own origin,
     /// its bow to the west, as long as FireRed's picture of it.
     pub leaving_ships: std::collections::HashSet<String>,
+    /// 0.18.0: maps FireRed marks indoor that the import draws as an outdoor harbour (S.S. ANNE's dock: the pier, the sea and the ship, made at
+    /// Vermilion's harbour moved by the two maps' warps): `fill_bases` lets the world treat them as outdoors once the manifest is read.
+    pub harbours: std::collections::HashSet<String>,
 }
 /// Let's Go ground height (tiles) sampled on a FireRed tile grid, plus kept Let's Go tree trunks.
 pub(super) struct Heights {
@@ -954,9 +957,12 @@ pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native
 }
 
 /// Fills the base heights once the world is there (S2a).
-pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
+pub(super) fn fill_bases(mut s: ResMut<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
     if scenery.bases_done {
         return;
+    }
+    for m in s.world.maps.iter_mut().filter(|m| scenery.harbours.contains(&m.id)) {
+        m.indoor = false;
     }
     scenery.bases = spread_bases(&s.world, &scenery.heights);
     // FA-8: the pieces one stands on in the built rooms.
@@ -1087,6 +1093,9 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
         let sea: Vec<String> = entry["sea_edges"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect();
         if !sea.is_empty() {
             out.sea_edges.insert(map.clone(), sea);
+        }
+        if entry["harbour"].as_str().is_some() {
+            out.harbours.insert(map.clone());
         }
         if entry["overlay"].as_bool() == Some(true) {
             out.overlay.insert(map.clone());
@@ -2478,6 +2487,21 @@ mod tests {
         let sc = scenery_from(&dir.join("letsgo/scenery.json"));
         assert!(!sc.leaving_ships.contains(ship), "no ship in the manifest: the plain hull");
         assert!(super::Scenery::default().leaving_ships.is_empty(), "no manifest at all: the plain hull");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 0.18.0: an entry that names the harbour it is drawn like is read as an outdoor harbour (the world then stops treating the map as a room).
+    #[test]
+    fn a_manifest_entry_with_a_harbour_is_read_as_an_outdoor_harbour() {
+        let dir = std::env::temp_dir().join(format!("fr3d-harbour-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let manifest = serde_json::json!({
+            "dock": {"scenes": [{"path": "letsgo/d_pier.glb"}], "harbour": "vermilion"},
+            "room": {"scenes": [{"path": "letsgo/r_0.glb"}]}
+        });
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = super::scenery_from(&dir.join("letsgo/scenery.json"));
+        assert!(sc.harbours.contains("dock") && !sc.harbours.contains("room"));
         std::fs::remove_dir_all(&dir).ok();
     }
 
