@@ -1790,22 +1790,28 @@ def main(romfs, out, work, only=None, log=print):
         # they were; then the new maps are made here and added to the same scenery.json.
         import subprocess
         os.environ['FR3D_LETSGO_WORK'] = work        # one work folder: area02's pictures are exported once for both importers
+        # Setup shows a player the import moving and counts each "field: <area> (n of N)" line as progress (a long run
+        # is never taken for a stuck one): one line as each area begins, N the areas made here.
+        only = [m for m, v in MAPS.items() if not v.get('released')]
+        order = [m for m in plan() if m in only]
+        print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
         subprocess.run([sys.executable, '-I', released, romfs, out], check=True)
-        only = [m for m, v in MAPS.items() if not v.get('released')]
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. A part made alone is what a whole run makes (a map is levelled to the maps made before it, read back from
         # `out`; one made later is not yet there either way), so the files are the same ones.
-        order = [m for m in plan() if m in only]
         cut = order.index('route25') + 1 if 'route25' in order else len(order)
         # S45: the maps after V-1's in parts of four (a part's memory grows with each map it makes).
         rest = order[cut:]
         v1 = [m for m in rest if m in V1_MAPS]
         later = [m for m in rest if m not in V1_MAPS]
+        done = 0
         for part in [order[:cut], v1] + [later[i:i + 4] for i in range(0, len(later), 4)]:
             if part:
                 subprocess.run([sys.executable, '-I', os.path.abspath(__file__), romfs, out] + part, check=True,
-                               env=dict(os.environ, FR3D_LETSGO_NO_WALLS='1'))
+                               env=dict(os.environ, FR3D_LETSGO_NO_WALLS='1', FR3D_LETSGO_FIELD_BASE=str(done),
+                                        FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
+                done += len(part)
         write_walls(out, log=log)
         return
     maps = world()
@@ -1820,9 +1826,15 @@ def main(romfs, out, work, only=None, log=print):
             made[mid] = json.load(open(hp, encoding='utf-8'))
     want = None if only == ['--all'] else (only or list(MAPS))
     order = list(plan())
+    # One line per area, before the area is made (a part made alone numbers its areas from FR3D_LETSGO_FIELD_BASE of
+    # FR3D_LETSGO_FIELD_TOTAL, which the whole run above sets).
+    field_total = int(os.environ.get('FR3D_LETSGO_FIELD_TOTAL') or len([k for k in order if not want or k in want]))
+    field_done = int(os.environ.get('FR3D_LETSGO_FIELD_BASE') or 0)
     for mid, rows in plan().items():
         if want and mid not in want:
             continue
+        field_done += 1
+        print(f'field: {mid} ({field_done} of {field_total})', flush=True)
         # A map is levelled to the maps made BEFORE it in the table's order, as in a whole run: a run of some maps
         # takes no height from a map that comes after (a stale file of an earlier run).
         for k in [k for k in made if k in order and order.index(k) >= order.index(mid)]:
