@@ -2390,6 +2390,77 @@ mod tests {
         panic!("Oak's script did not end");
     }
 
+    /// Runs a script of FireRed's to its end the way the field answers the National POKéDEX's specials (field_screen.rs: GetPokedexCount,
+    /// IsNationalPokedexEnabled, EnableNationalPokedex), every other special giving 0: the texts shown and the places warped to.
+    fn run_dex_script(field: &Data, core: &crate::core::Data, state: &mut State, label: &str) -> (Vec<u32>, Vec<[u8; 2]>) {
+        let mut vm = Vm::start(field, label).unwrap();
+        let (mut shown, mut warps) = (Vec::new(), Vec::new());
+        for _ in 0..2048 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return (shown, warps),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Warp { map, .. }) => warps.push(map),
+                Step::Host(Host::Special { name, destination }) => {
+                    let dest = destination.unwrap_or(0x800d);
+                    match name.as_str() {
+                        "GetPokedexCount" => {
+                            let national = state.events.var_get(0x8004).unwrap() != 0;
+                            let (seen, caught) = (state.pokedex.count(false, national), state.pokedex.count(true, national));
+                            state.events.var_set(0x8005, seen).unwrap();
+                            state.events.var_set(0x8006, caught).unwrap();
+                            state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap();
+                        }
+                        "IsNationalPokedexEnabled" => state.events.var_set(dest, u16::from(state.national_pokedex_enabled())).unwrap(),
+                        "EnableNationalPokedex" => state.enable_national_pokedex().unwrap(),
+                        _ => state.events.var_set(dest, 0).unwrap(),
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("{label} did not end");
+    }
+
+    /// The National POKéDEX at 60 kinds, FireRed's own gate (D-134 AL-2): after the Hall of Fame, OAK meets the player outside his house
+    /// (PalletTown_EventScript_OakRatingScene); with 59 kinds caught he only praises the effort and nothing opens; with 60 he leads the
+    /// way to his lab, where the scene upgrades the POKéDEX (EnableNationalPokedex). Only after that do the eleven evolutions open.
+    #[test]
+    fn oak_gives_the_national_pokedex_at_sixty_kinds_and_not_at_fifty_nine() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let (scene_var, lab_var, one_island) = (0x4050, 0x4055, 0x89B);
+        let text = |l: &str| field.labels[l];
+        for (kinds, gets) in [(59u16, false), (60, true)] {
+            let mut state = State::new(&core, 5, 9);
+            for species in 1..=kinds {
+                state.pokedex.set_caught(species, 1).unwrap();
+            }
+            state.events.flag_set(one_island);
+            // The Hall of Fame's own script readies the scene (VAR_MAP_SCENE_PALLET_TOWN_OAK 2) while the POKéDEX is still Kanto's.
+            run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
+            assert_eq!(state.events.var_get(scene_var).unwrap(), 2, "{kinds}: OAK waits outside");
+            let (shown, warps) = run_dex_script(&field, &core, &mut state, "PalletTown_EventScript_OakRatingScene");
+            assert_eq!(state.events.var_get(scene_var).unwrap(), 3, "{kinds}: the scene is over either way");
+            if !gets {
+                assert!(shown.contains(&text("PalletTown_Text_CaughtXPuttingInHonestEffort")) && warps.is_empty(), "{kinds}");
+                assert!(!state.national_pokedex_enabled() && state.events.var_get(lab_var).unwrap() != 7, "{kinds}: nothing opens");
+                continue;
+            }
+            assert!(shown.contains(&text("PalletTown_Text_CaughtXImpressiveFollowMe")), "{kinds}");
+            assert_eq!(warps.len(), 1, "into the lab");
+            assert_eq!(state.events.var_get(lab_var).unwrap(), 7);
+            assert!(!state.national_pokedex_enabled(), "not until the lab's scene");
+            run_dex_script(&field, &core, &mut state, "PalletTown_ProfessorOaksLab_EventScript_NationalDexScene");
+            assert!(state.national_pokedex_enabled(), "{kinds}: the POKéDEX is National");
+            assert_eq!(state.events.var_get(lab_var).unwrap(), 8);
+        }
+        // Once on, the Hall of Fame does not ready the scene again.
+        let mut state = State::new(&core, 5, 9);
+        state.enable_national_pokedex().unwrap();
+        run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
+        assert_eq!(state.events.var_get(scene_var).unwrap(), 0);
+    }
+
     /// The four specials of Oak's rating (the first part's script coverage): with only the starter caught he asks after the team
     /// (no rating); with two kinds caught he rates the POKeDEX in FireRed's words; with only the starter, no POKe BALL
     /// and Route 22's rival met, he gives five POKe BALLS.
