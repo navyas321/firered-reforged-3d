@@ -2917,6 +2917,17 @@ pub(super) fn update(
         // Initial placement, map loads and scripted warps are not walking steps.
         // Map entry resets immunity but preserves the private RNG and previous behavior.
         let map_changed = previous.as_ref().is_none_or(|(map, _)| map != &cur_cell.0);
+        // RM-3 (F-73): the roamer moves when the player changes maps. A game placed or loaded on a map (no map before it) is not a change,
+        // so a loaded game does not reshuffle it (RM-4).
+        if previous.as_ref().is_some_and(|(map, _)| map != &cur_cell.0) {
+            let moved = {
+                let Session { data, state, .. } = &mut *session;
+                firered_native_prototype::roamer::map_changed(data, state, &cur_cell.0)
+            };
+            if let Err(e) = moved {
+                session.error = format!("The roamer's move was not kept: {e}");
+            }
+        }
         if map_changed {
             field.encounters.reset_modifiers();
             field.pc.clear();
@@ -4039,6 +4050,11 @@ pub(super) fn update(
                             });
                             evolution.incoming = Some(mon);
                             return Ok(());
+                        }
+                        // InitRoamer (roamer.c): FireRed's roamer by the player's starter (RM-1, roamer.rs), at the end of Celio's scene.
+                        "InitRoamer" => {
+                            let Session { data, state, .. } = &mut *session;
+                            firered_native_prototype::roamer::init(data, state)?;
                         }
                         // GetPartyMonSpecies (field_specials.c:524): the species of party slot 0x8004.
                         "GetPartyMonSpecies" => {
