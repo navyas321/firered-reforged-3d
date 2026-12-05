@@ -41,12 +41,18 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F26, "ABILITIES", "MODERN: abilities work as in today's games. FIRERED: as in FireRed."),
         // MG-1: Mega Evolution in battle (the KEY STONE and a held MEGA STONE), or none.
         row(KeyCode::F33, "MEGA EVOLUTION", "ON: with the KEY STONE, a POKéMON holding its MEGA STONE can Mega Evolve once in a battle. OFF: as in FireRed, stones do nothing and nobody Mega Evolves."),
+        // The Modern rows (RULES-modern-mechanics section 4): FireRed's badge boosts in battle, or none as in today's games.
+        row(KeyCode::Lang3, "BADGE STAT BOOSTS", "ON: as in FireRed, the badges raise your POKéMON's stats by a tenth in battle. OFF: as in today's games, a badge boosts nothing."),
         // CATCHING. D-253 (CT-6a): the newest generation's catch, or FireRed's own.
         row(KeyCode::F27, "CATCH FORMULA", "MODERN: a catch is worked out as in the newest games, with critical captures. FIRERED: FireRed's own formula."),
         // CT-3: FireRed's nickname question after every catch, or none.
         row(KeyCode::F30, "NICKNAME AFTER A CATCH", "ON: as in FireRed, after every catch the game asks whether to give the POKéMON a nickname. OFF: no question; a nickname can be given from the POKéMON screen."),
         // BL-3276: today's games' free PREMIER BALL for every ten POKé BALLS bought, or FireRed's plain purchase.
         row(KeyCode::F31, "FREE PREMIER BALL", "ON: buying ten POKé BALLS at a time throws in a PREMIER BALL for every ten, as in today's games. OFF: as in FireRed, you get only what you buy."),
+        // BAG. The Modern rows (RULES-modern-mechanics section 4): today's games' item rules, or FireRed's.
+        row(KeyCode::F35, "TMS NOT USED UP", "ON: a TM teaches its move and stays in your BAG, as in today's games. OFF: as in FireRed, a TM is used up."),
+        row(KeyCode::Lang1, "NO BAG LIMIT", "ON: a BAG pocket takes as many kinds of item as you find, as in today's games. OFF: as in FireRed, a pocket has a fixed number of places."),
+        row(KeyCode::Lang2, "REPEL: USE ANOTHER", "ON: when a REPEL wears off and you hold another, the game asks whether to use it, as in today's games. OFF: as in FireRed, it only says it wore off."),
         // TEAM
         row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
         row(KeyCode::F15, "MOVE MEMORY", "ON: on a POKéMON's MOVES page, A can make it remember any move it has known or could know by its level, or forget one. OFF: neither."),
@@ -118,9 +124,10 @@ const RULES_GROUP: &str = "RULES";
 /// can carry five headings, and the page's height holds the PRESET row, six rows, four headings and the scroll line.
 pub(super) const RULES_SHOWN: usize = 5;
 /// The headings of the RULES page and the rules under each, in the order the rows are in.
-pub(super) const SECTIONS: [(&str, &[&str]); 5] = [
-    ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES", "MEGA EVOLUTION"]),
+pub(super) const SECTIONS: [(&str, &[&str]); 6] = [
+    ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES", "MEGA EVOLUTION", "BADGE STAT BOOSTS"]),
     ("CATCHING", &["CATCH FORMULA", "NICKNAME AFTER A CATCH", "FREE PREMIER BALL"]),
+    ("BAG", &["TMS NOT USED UP", "NO BAG LIMIT", "REPEL: USE ANOTHER"]),
     ("TEAM", &["BOXES FROM THE MENU", "MOVE MEMORY", "REGIONAL FORMS"]),
     ("THE FIELD", &["POISON IN THE FIELD"]),
     ("SAVING", &["AUTOSAVE"]),
@@ -142,8 +149,12 @@ fn rule_value(label: &str, r: firered_native_prototype::core::Rules) -> Option<b
         "POISON IN THE FIELD" => r.poison_in_field(),
         "NICKNAME AFTER A CATCH" => r.nickname_after_catch(),
         "FREE PREMIER BALL" => r.premier_ball_bonus(),
+        "TMS NOT USED UP" => r.tms_kept(),
+        "NO BAG LIMIT" => r.bag_unlimited(),
+        "REPEL: USE ANOTHER" => r.repel_again(),
         "REGIONAL FORMS" => r.regional_forms(),
         "MEGA EVOLUTION" => r.mega_evolution(),
+        "BADGE STAT BOOSTS" => r.badge_boost(),
         _ => return None,
     })
 }
@@ -362,8 +373,12 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "POISON IN THE FIELD" => Some(on_off(rules.poison_in_field())),
         "NICKNAME AFTER A CATCH" => Some(on_off(rules.nickname_after_catch())),
         "FREE PREMIER BALL" => Some(on_off(rules.premier_ball_bonus())),
+        "TMS NOT USED UP" => Some(on_off(rules.tms_kept())),
+        "NO BAG LIMIT" => Some(on_off(rules.bag_unlimited())),
+        "REPEL: USE ANOTHER" => Some(on_off(rules.repel_again())),
         "REGIONAL FORMS" => Some(on_off(rules.regional_forms())),
         "MEGA EVOLUTION" => Some(on_off(rules.mega_evolution())),
+        "BADGE STAT BOOSTS" => Some(on_off(rules.badge_boost())),
         _ => None,
     }
 }
@@ -599,10 +614,10 @@ mod tests {
         assert_eq!(s.rows[1], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
         assert!(!s.rows.iter().any(|r| r.0 == "WILD ENCOUNTERS"));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 3 to 15, AUTOSAVE the last: BL-3218, NICKNAME AFTER A CATCH CT-3, REGIONAL FORMS FV-2, MEGA EVOLUTION MG-1): up from its first row wraps to its last; PRESET shows the
+        // RULES (rows 3 to 19, AUTOSAVE the last: BL-3218, NICKNAME AFTER A CATCH CT-3, REGIONAL FORMS FV-2, MEGA EVOLUTION MG-1): up from its first row wraps to its last; PRESET shows the
         // preset's name.
-        assert_eq!(step(3, -1), 15);
-        assert_eq!(step(15, 1), 3);
+        assert_eq!(step(3, -1), 19);
+        assert_eq!(step(19, 1), 3);
         assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("AUTOSAVE"));
         let find = |s: &Shown, l: &str| s.rows.iter().find(|r| r.0 == l).cloned().unwrap_or_default();
         // ABILITIES shows MODERN or FIRERED, not ON or OFF (AB-1).
@@ -612,12 +627,12 @@ mod tests {
         assert_eq!(find(&modern(7), "MEGA EVOLUTION"), ("MEGA EVOLUTION".to_string(), "ON".to_string(), true));
         assert_eq!(GROUPS[1].1[GROUPS[1].1.iter().position(|r| r.label == "ABILITIES").unwrap() + 1].label, "MEGA EVOLUTION");
         // POISON IN THE FIELD shows ON or OFF: OFF in Modern, ON in FireRed original (BL-3217).
-        assert_eq!(find(&modern(14), "POISON IN THE FIELD"), ("POISON IN THE FIELD".to_string(), "OFF".to_string(), true));
+        assert_eq!(find(&modern(18), "POISON IN THE FIELD"), ("POISON IN THE FIELD".to_string(), "OFF".to_string(), true));
         let pfirst = shown(3, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(pfirst.rows[0], ("PRESET".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(pfirst.rows[1].1, "OFF");
-        let plast = shown(15, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
-        let catching = shown(8, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        let plast = shown(19, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        let catching = shown(9, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(find(&catching, "CATCH FORMULA"), ("CATCH FORMULA".to_string(), "FIRERED".to_string(), true));
         assert_eq!(find(&shown(7, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default()), "MEGA EVOLUTION"), ("MEGA EVOLUTION".to_string(), "OFF".to_string(), true));
         assert_eq!(find(&plast, "AUTOSAVE"), ("AUTOSAVE".to_string(), "OFF".to_string(), true));
@@ -646,7 +661,7 @@ mod tests {
         assert_eq!(first.hidden_mark(), (advanced > ROWS_SHOWN).then_some("More below"));
         assert_eq!(shown(0, |_| true, |_| None, false, &Pad::default()).hidden_mark(), None);
         // RULES has 12 rules where 5 are shown under PRESET: its last row hides the first seven, its first row the last seven.
-        assert_eq!(find(&modern(13), "REGIONAL FORMS"), ("REGIONAL FORMS".to_string(), "ON".to_string(), true));
+        assert_eq!(find(&modern(17), "REGIONAL FORMS"), ("REGIONAL FORMS".to_string(), "ON".to_string(), true));
         assert_eq!(special_value("REGIONAL FORMS", false, 1, true, firered_native_prototype::core::Rules::firered()).as_deref(), Some("OFF"));
         assert!(plast.more_above && !plast.more_below && plast.hidden_mark() == Some("More above"));
         assert!(!pfirst.more_above && pfirst.more_below);
