@@ -2639,6 +2639,12 @@ pub(super) fn cell_anywhere<'a>(world: &'a firered_native_prototype::World, near
         m.in_bounds(cell).then_some((m, cell, *o))
     })
 }
+/// FL-18: how many connections further out the world is drawn while the player is high in the sky (the camera sees more land from
+/// there). 0 on the ground; set by flight_field::widen.
+pub(super) static SKY_EXTRA: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn sky_extra() -> usize {
+    SKY_EXTRA.load(std::sync::atomic::Ordering::Relaxed)
+}
 pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str, depth: usize) -> Vec<(String, Vec3)> {
     let mut out = vec![(start.to_string(), Vec3::ZERO)];
     let mut level = vec![0usize];
@@ -2676,7 +2682,7 @@ pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str
 pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (Vec<(String, Vec3)>, Vec<(String, Vec3)>) {
     use super::world_fill::FILL;
     let all = neighbourhood(world, start, usize::MAX);
-    let two: Vec<String> = neighbourhood(world, start, 2).into_iter().map(|(id, _)| id).collect();
+    let two: Vec<String> = neighbourhood(world, start, 2 + sky_extra()).into_iter().map(|(id, _)| id).collect();
     let rect = |(id, o): &(String, Vec3)| {
         let m = world.map(id);
         (o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
@@ -2719,7 +2725,7 @@ pub(super) fn warp_exits(world: &firered_native_prototype::World, map: &str) -> 
 /// the connection ring, then the maps a warp of a drawn map leads to.
 pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str) -> (Vec<String>, Vec<String>) {
     let now: Vec<String> = in_view(world, start).0.into_iter().map(|(id, _)| id).collect();
-    let mut ring: Vec<String> = neighbourhood(world, start, RESIDENT_RING).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
+    let mut ring: Vec<String> = neighbourhood(world, start, RESIDENT_RING + sky_extra()).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
     for id in &now {
         for exit in warp_exits(world, id) {
             if !now.contains(&exit) && !ring.contains(&exit) {
@@ -2738,10 +2744,10 @@ pub(super) fn keep_scenes(
     mut held: ResMut<models::SceneResidency>,
     preferences: Res<Preferences>,
     server: Res<AssetServer>,
-    mut last: Local<Option<(String, bool)>>,
+    mut last: Local<Option<(String, bool, usize)>>,
 ) {
     let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
-    let key = (s.game.map.clone(), preferences.letsgo_scenery);
+    let key = (s.game.map.clone(), preferences.letsgo_scenery, sky_extra());
     if last.as_ref() != Some(&key) {
         *last = Some(key);
         if !preferences.letsgo_scenery {
