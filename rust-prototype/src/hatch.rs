@@ -252,7 +252,7 @@ pub fn hatched_mon(data: &Data, egg: &Pokemon) -> Result<Pokemon, String> {
     mon.is_egg = false;
     mon.level = crate::breeding::EGG_HATCH_LEVEL;
     mon.experience = data.experience[info.growth][usize::from(mon.level)];
-    mon.friendship = 120;
+    mon.set_friendship(120);
     mon.nickname = None;
     mon.met_place = crate::core::region_section();
     mon.status = 0;
