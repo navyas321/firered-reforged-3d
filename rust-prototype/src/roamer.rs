@@ -78,6 +78,19 @@ pub enum Outcome {
     Left,
 }
 
+impl Outcome {
+    /// RM-7: the end of a battle by its `winner` (0 the player's, 1 the foe's, 2 the player ran, a ROAR or its own flight ended it) and
+    /// whether the player caught it. The decomp's own test (`gBattleOutcome & B_OUTCOME_WON`) also retired it on a ROAR (outcome 5): the
+    /// Switch release's fix, kept under both presets, is that only a win or a catch does.
+    pub fn of(winner: usize, caught: bool) -> Self {
+        match winner {
+            0 if caught => Self::Caught,
+            0 => Self::Won,
+            _ => Self::Left,
+        }
+    }
+}
+
 /// How a step of `Roamers::step` went, for the tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moved {
@@ -346,6 +359,21 @@ mod tests {
         let none: Roamers = serde_json::from_str("{}").unwrap();
         assert_eq!(none, Roamers::default());
         assert!(none.current.is_none() && none.area_of("RAIKOU").is_none());
+    }
+
+    /// RM-7: only a win or a catch ends the roamer; a ROAR or WHIRLWIND end (winner 2), a run, a white-out or its own flight keep it, with
+    /// the HP and status it ended with.
+    #[test]
+    fn only_a_win_or_a_catch_retires_it() {
+        assert_eq!((Outcome::of(0, true), Outcome::of(0, false)), (Outcome::Caught, Outcome::Won));
+        assert_eq!((Outcome::of(2, false), Outcome::of(1, false), Outcome::of(2, true)), (Outcome::Left, Outcome::Left, Outcome::Left));
+        let mut rng = Rng { state: 3, calls: 0 };
+        for (winner, caught, stays) in [(0, false, false), (0, true, false), (2, false, true), (1, false, true)] {
+            let mut roamers = roamer_at("route5");
+            roamers.after_battle(&mut rng, Outcome::of(winner, caught), 33, 0x8);
+            let r = roamers.current.as_ref().unwrap();
+            assert_eq!((r.active, r.hp, r.status), (stays, 33, 0x8), "winner {winner}, caught {caught}");
+        }
     }
 
     /// RM-8: the area shows only while it roams, and only for the kind that roams.

@@ -2840,11 +2840,7 @@ pub(super) fn update(
             if battle.battle.roamer {
                 if let Some(mut seen) = field.wild_mon.clone() {
                     battle.battle.mons[1].sync_to_pokemon(&mut seen);
-                    let outcome = match winner {
-                        0 if battle.battle.caught => firered_native_prototype::roamer::Outcome::Caught,
-                        0 => firered_native_prototype::roamer::Outcome::Won,
-                        _ => firered_native_prototype::roamer::Outcome::Left,
-                    };
+                    let outcome = firered_native_prototype::roamer::Outcome::of(winner, battle.battle.caught);
                     state.roamers.after_battle(&mut state.rng, outcome, seen.hp, seen.status);
                 }
             }
