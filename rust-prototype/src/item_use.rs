@@ -705,8 +705,16 @@ pub fn field_use(data: &Data, item: u16) -> FieldUse {
         Some("FieldUseFunc_BerryPouch") => FieldUse::Pouch(4),
         // A TM or HM (the TM CASE's pocket) is taught to a Pokemon (ItemUseCB_TMHM).
         _ if data.tm_hm_move(item).is_some() => FieldUse::Party,
+        // 0.25.0 (D-540): the METAL COAT is USED on MELTAN as a stone is.
+        _ if used_for_evolution(data, item) => FieldUse::Party,
         _ => FieldUse::Other,
     }
+}
+
+/// 0.25.0 (D-540): an item FireRed only has a Pokemon hold, which a kind of this game evolves by when it is USED, as a stone is: the METAL COAT,
+/// MELTAN's (`stone_target` names the kind; any other kind is told it would have no effect).
+pub fn used_for_evolution(data: &Data, item: u16) -> bool {
+    data.ids.get("ITEM_METAL_COAT") == Some(&item)
 }
 
 /// The item's battleUseFunc, as imported.

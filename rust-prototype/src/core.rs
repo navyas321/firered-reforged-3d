@@ -440,23 +440,8 @@ impl Data {
             .find(|(method, at, _)| method == "EVO_LEVEL" && u16::from(level) >= *at)
             .map(|(_, _, into)| *into)
     }
-    /// 0.25.0 (D-540): the kind a Pokémon of this kind evolves into when it levels up while holding `held`: the table's EVO_LEVEL_ITEM
-    /// rows, whose parameter is the item (the way EVO_TRADE_ITEM's is, FireRed's held-item evolution). MELTAN's METAL COAT is the
-    /// one row today. Asked after a level was gained, as `level_evolution` is.
-    pub fn held_item_evolution(&self, species: u16, held: u16) -> Option<u16> {
-        if held == 0 {
-            return None;
-        }
-        self.species
-            .get(&species)?
-            .evolutions
-            .iter()
-            .find(|(method, item, _)| method == "EVO_LEVEL_ITEM" && *item == held)
-            .map(|(_, _, into)| *into)
-    }
-    /// GetEvolutionTargetSpecies(mon, EVO_MODE_NORMAL) for the methods built (level, and level while holding an item): none while it
-    /// holds an item with HOLD_EFFECT_PREVENT_EVOLVE, the EVERSTONE (pokemon.c 5044-5045; D-275), else level_evolution, else
-    /// held_item_evolution.
+    /// GetEvolutionTargetSpecies(mon, EVO_MODE_NORMAL) for the methods built (level): none while it holds an item with
+    /// HOLD_EFFECT_PREVENT_EVOLVE, the EVERSTONE (pokemon.c 5044-5045; D-275), else level_evolution.
     pub fn evolution_target(&self, mon: &Pokemon) -> Option<u16> {
         let everstone = self
             .items
@@ -464,7 +449,7 @@ impl Data {
             .and_then(|i| i.fields.get("holdEffect"))
             .and_then(serde_json::Value::as_str)
             == Some("HOLD_EFFECT_PREVENT_EVOLVE");
-        if everstone { None } else { self.level_evolution(mon.species, mon.level).or_else(|| self.held_item_evolution(mon.species, mon.held_item)) }
+        if everstone { None } else { self.level_evolution(mon.species, mon.level) }
     }
     pub fn trainer(&self, number: u16) -> Option<&Trainer> {
         self.trainers.get(&number.to_string())
@@ -708,10 +693,6 @@ impl Pokemon {
     /// (recalculate, as FireRed's CalculateMonStats); a nickname is kept, and one that is only the old
     /// kind's name goes so the new kind's name shows (N-13); the Pokédex sees and catches the new kind.
     pub fn evolve(&mut self, data: &Data, into: u16, pokedex: &mut Pokedex, kind_name: impl Fn(u16) -> String) -> Result<(), String> {
-        // 0.25.0 (D-540): an evolution by a held item (EVO_LEVEL_ITEM) takes the item with it, as a trade's (EVO_TRADE_ITEM) does.
-        if data.held_item_evolution(self.species, self.held_item) == Some(into) {
-            self.held_item = 0;
-        }
         let old = kind_name(self.species);
         if self.nickname.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(&old)) {
             self.nickname = None;

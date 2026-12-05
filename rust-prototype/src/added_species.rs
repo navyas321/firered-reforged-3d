@@ -4,11 +4,10 @@
 //! added_items.rs). A row is read from Modern's shipped table (data/modern.json `added_species`, made by tools/import_modern.py from
 //! the pinned Showdown data): the National number, base stats, type, the one ability, height, weight and Let's Go's level-up list.
 //!
-//! The ROM hacks' way (D-540): MELTAN is a one-time gift after the Hall of Fame, a POKe BALL lying in the POWER PLANT (the metal and
-//! machine place of Kanto, where a thing that eats metal belongs: own-scenes.json POWER_PLANT_MELTAN), at level 50 as the official event
-//! gives it, and MELMETAL comes when MELTAN levels up while it holds a METAL COAT (`EVO_LEVEL_ITEM` in the evolution table beside
-//! every other kind's, core::Data::held_item_evolution; the one rule every level-up goes through), in place of the 400 candies of the
-//! games that have candies. Under FireRed original (the cartridge exactly) the ball is not there: the kinds past 386 are Modern's.
+//! The ROM hacks' way (D-540): MELTAN is a one-time gift (a POKe BALL in the POWER PLANT, after the Hall of Fame: own-scenes.json POWER_PLANT_MELTAN), and
+//! MELMETAL comes from USING a METAL COAT on it, as a stone is used (`EVO_ITEM`, item_use::stone_target), in place of the 400 candies of
+//! the games that have candies. Both are past the first 151, so the National POKeDEX gates the evolution as it gates every later kind's
+//! (item_use::evolution_gated).
 //!
 //! What the pinned source does not hold (D-540, the coordinator's rule "never guess"): Showdown's pokedex has no catch rate, base experience,
 //! EV yield, growth curve or base friendship, and Let's Go's personal table (the romfs) is not read by the build. Those six are left as the
@@ -74,7 +73,7 @@ pub fn add_to(data: &mut Data) -> Result<(), String> {
         fields.insert("growthRate".into(), growth.to_string());
         let letter = row["gender"].as_str().ok_or_else(|| format!("{constant}: no gender"))?;
         fields.insert("genderRatio".into(), gender_rate(letter).ok_or_else(|| format!("{constant}: gender {letter}"))?.to_string());
-        let evolutions = if id == MELTAN { vec![("EVO_LEVEL_ITEM".to_string(), metal_coat, MELMETAL)] } else { Vec::new() };
+        let evolutions = if id == MELTAN { vec![("EVO_ITEM".to_string(), metal_coat, MELMETAL)] } else { Vec::new() };
         data.species.insert(
             id,
             Species {
@@ -101,7 +100,7 @@ mod tests {
     use super::*;
 
     /// D-540: both kinds are in the game's tables with Let's Go's numbers from the pinned data, past FireRed's 439, with their National
-    /// numbers, a level-up list whose every move the game has, and MELTAN evolving into MELMETAL by a level-up holding the METAL COAT.
+    /// numbers, a level-up list whose every move the game has, and MELTAN evolving into MELMETAL by the METAL COAT.
     #[test]
     fn meltan_and_melmetal_are_kinds_of_the_game_with_letsgo_s_numbers() {
         let d = Data::source();
@@ -129,14 +128,14 @@ mod tests {
         }
         let has = |kind: &Species, name: &str| kind.learnset.iter().any(|[_, m]| *m == d.ids[name]);
         assert!(has(meltan, "MOVE_THUNDER_SHOCK") && has(meltan, "MOVE_FLASH_CANNON") && has(melmetal, "MOVE_HYPER_BEAM") && has(melmetal, "MOVE_SUPERPOWER"));
-        assert_eq!(meltan.evolutions, vec![("EVO_LEVEL_ITEM".to_string(), d.ids["ITEM_METAL_COAT"], MELMETAL)]);
+        assert_eq!(meltan.evolutions, vec![("EVO_ITEM".to_string(), d.ids["ITEM_METAL_COAT"], MELMETAL)]);
         assert!(melmetal.evolutions.is_empty());
-        // The METAL COAT held at a level-up is what makes MELMETAL: nothing else holds, no other kind evolves by it, and it is no stone.
-        let coat = d.ids["ITEM_METAL_COAT"];
-        assert_eq!(d.held_item_evolution(MELTAN, coat), Some(MELMETAL));
-        assert_eq!((d.held_item_evolution(MELTAN, d.ids["ITEM_FIRE_STONE"]), d.held_item_evolution(MELTAN, 0)), (None, None));
-        assert_eq!(d.held_item_evolution(d.ids["SPECIES_ONIX"], coat), None);
-        assert_eq!(crate::item_use::stone_target(&d, MELTAN, coat), None);
+        // The METAL COAT is what makes MELMETAL, as a stone: nothing else, and no other kind evolves by it.
+        assert_eq!(crate::item_use::stone_target(&d, MELTAN, d.ids["ITEM_METAL_COAT"]), Some(MELMETAL));
+        assert_eq!(crate::item_use::stone_target(&d, MELTAN, d.ids["ITEM_FIRE_STONE"]), None);
+        assert_eq!(crate::item_use::stone_target(&d, d.ids["SPECIES_ONIX"], d.ids["ITEM_METAL_COAT"]), None);
+        // Past the first 151: the National POKeDEX gates it (D-540 with PX-5a).
+        assert!(crate::item_use::evolution_gated(&d, MELMETAL, false) && !crate::item_use::evolution_gated(&d, MELMETAL, true));
     }
 
     /// A MELTAN a player is given is a real Pokemon: made at level 50 from these rows, genderless, with the moves of its list at that

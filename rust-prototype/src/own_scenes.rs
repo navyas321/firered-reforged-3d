@@ -1916,8 +1916,8 @@ mod tests {
 
     /// 0.25.0 (D-540) through the real path, from the player's own input: a save that has beaten the game (FLAG_SYS_GAME_CLEAR, set at
     /// the Hall of Fame) has a POKe BALL in the POWER PLANT's entrance hall; A on it puts a level 50 MELTAN in the team and the ball is
-    /// gone for good. Before the Hall of Fame, and under FireRed original, there is no ball. Then MELTAN, holding the METAL COAT, levels up
-    /// (a RARE CANDY, as the BAG uses it) and the game's one evolution rule says MELMETAL, which takes the COAT; with no COAT it says nothing.
+    /// gone for good. Before the Hall of Fame, and under FireRed original, there is no ball. MELMETAL is the METAL COAT used on it, as a stone is
+    /// (the item-evolution table; the BAG's own part is item_flow's test).
     /// The proof starts at the A press on the ball (`talk_with`: the player on the cell in front of it, facing it, `Game::interact`).
     #[test]
     fn meltan_is_the_power_plants_gift_after_the_hall_of_fame_and_a_metal_coat_makes_melmetal() {
@@ -1940,20 +1940,8 @@ mod tests {
         assert_eq!((state.party.len(), gift.species, gift.level), (2, meltan, 50));
         assert!(state.events.flag_get(taken) && state.pokedex.caught(meltan), "taken once, and in the POKeDEX");
         assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "the ball is gone");
-        // Level up without the COAT: nothing. With it held: MELMETAL (the one rule every evolution goes through).
-        let candy = core.ids["ITEM_RARE_CANDY"];
-        let before = state.party[1].clone();
-        crate::item_use::apply(&core, candy, &mut state.party[1], 0, None);
-        assert_eq!(state.party[1].level, 51);
-        assert_eq!(core.evolution_target(&state.party[1]), None, "no COAT held, no evolution");
-        state.party[1] = before;
-        state.party[1].held_item = core.ids["ITEM_METAL_COAT"];
-        crate::item_use::apply(&core, candy, &mut state.party[1], 0, None);
-        assert_eq!(state.party[1].level, 51);
-        assert_eq!(core.evolution_target(&state.party[1]), Some(melmetal));
-        let mon = &mut state.party[1];
-        mon.evolve(&core, melmetal, &mut state.pokedex, |k| core.species_label(k)).unwrap();
-        assert_eq!((mon.species, mon.held_item), (melmetal, 0), "MELMETAL, and the COAT went with it");
-        assert!(state.pokedex.caught(melmetal));
+        // MELMETAL: the METAL COAT used on it from the BAG (item_flow's own test walks the BAG), through the table every stone uses.
+        assert_eq!(crate::item_use::stone_target(&core, meltan, core.ids["ITEM_METAL_COAT"]), Some(melmetal));
+        assert_eq!(crate::item_use::stone_target(&core, meltan, core.ids["ITEM_FIRE_STONE"]), None);
     }
 }
