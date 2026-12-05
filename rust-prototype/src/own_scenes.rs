@@ -53,7 +53,7 @@ pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// Taken since: 0x0B0 to 0x0B5 and 0x0B7 to 0x0BA (the ten Alolan traders; 0x0B6 is skipped, the scan finds a false hit on it).
 /// 0.17.0: 0x0BB to 0x0BE, 0x0C0 and 0x0C1 (the JUDGE from OAK's aide on Route 11, 0.18.0 JE-2, is 0x0C2; 0x0BF is a number FireRed's scripts happen to hold; the six Mega Stones given by people of the Fuchsia stretch, mega_stones in own-scenes.json).
 /// 0.19.0: 0x0C4 (the second fossil, given by the man in Mt. Moon after the League; the scan finds nothing on it).
-/// 0.25.0: 0x0C5 (MELTAN, given by the SILPH CO. PRESIDENT after the Hall of Fame; the scan test must find nothing on it).
+/// 0.25.0: 0x0C5 (MELTAN, the POKe BALL in the POWER PLANT after the Hall of Fame; the scan test must find nothing on it).
 /// 0.24.0: 0x0D0 and 0x0D1 (MEWTWO's two stones, given by BLUE in Cerulean Cave); 0x0C6, 0x0C7 and 0x0C9 to 0x0CF (the nine legends of the later games, gone for good once caught or beaten; the scan of FireRed's scripts finds a false hit on
 /// 0x0C8, which is left).
 /// 0.23.0 (SV-12 to SV-14): 0x0E0 to 0x0E5, the three starters CELIO gave, the two fossils taken in Ruin Valley and the event tickets (0x0C2 to 0x0DF are left
@@ -2115,4 +2115,38 @@ mod tests {
         assert!(has(&core, &state, "ITEM_ROOT_FOSSIL") && state.events.var_get(LAB_STATE).unwrap() == 0, "the lab offers nothing of it");
     }
 
+    /// 0.25.0 (D-540) through the real path, from the player's own input: a save that has beaten the game (FLAG_SYS_GAME_CLEAR, set at
+    /// the Hall of Fame) has a POKe BALL in the POWER PLANT's entrance hall; A on it puts a level 50 MELTAN in the team and the ball is
+    /// gone for good. Before the Hall of Fame, and under FireRed original, there is no ball. MELMETAL is the METAL COAT used on it, as a stone is
+    /// (the item-evolution table; the BAG's own part is item_flow's test).
+    /// The proof starts at the A press on the ball (`talk_with`: the player on the cell in front of it, facing it, `Game::interact`).
+    #[test]
+    fn meltan_is_the_power_plants_gift_after_the_hall_of_fame_and_a_metal_coat_makes_melmetal() {
+        let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
+        let mut world = world();
+        let p = person("POWER_PLANT_MELTAN");
+        assert_eq!((p.map.as_str(), p.kind.as_str()), ("power_plant", "OBJ_EVENT_GFX_ITEM_BALL"));
+        let (clear, taken) = (term("FLAG_SYS_GAME_CLEAR").unwrap().0 as u16, term("FLAG_GAME_GIFT_MELTAN").unwrap().0 as u16);
+        let (meltan, melmetal) = (core.ids["SPECIES_MELTAN"], core.ids["SPECIES_MELMETAL"]);
+        // Under FireRed original the ball is never there, beaten or not; under Modern it waits for the Hall of Fame.
+        let mut original = game(&core, Rules::firered(), &[], 0, 1);
+        original.events.flag_set(clear);
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut original, &p.map, &p.script).is_none(), "no ball under FireRed original");
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "no ball before the Hall of Fame");
+        state.events.flag_set(clear);
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "no ball before the National POKeDEX");
+        state.enable_national_pokedex().unwrap();
+        // The script's first question is the nickname's, which the helper answers YES (the nickname path); the full-team refusal reads no shake line.
+        let shown = talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).expect("the ball, after the Hall of Fame");
+        assert!(shown.contains(&field.labels["OwnScene_Text_PowerPlantMeltanShakes"]), "the shake line, as it joins");
+        assert!(shown.contains(&field.labels["OwnScene_Text_ObtainedMeltan"]), "its receipt line");
+        let gift = &state.party[1];
+        assert_eq!((state.party.len(), gift.species, gift.level), (2, meltan, 50));
+        assert!(state.events.flag_get(taken) && state.pokedex.caught(meltan), "taken once, and in the POKeDEX");
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "the ball is gone");
+        // MELMETAL: the METAL COAT used on it from the BAG (item_flow's own test walks the BAG), through the table every stone uses.
+        assert_eq!(crate::item_use::stone_target(&core, meltan, core.ids["ITEM_METAL_COAT"]), Some(melmetal));
+        assert_eq!(crate::item_use::stone_target(&core, meltan, core.ids["ITEM_FIRE_STONE"]), None);
+    }
 }
