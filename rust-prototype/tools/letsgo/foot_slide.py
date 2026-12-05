@@ -63,6 +63,14 @@ def verdict(row, bound):
     return 'ok' if row['slide_game'] <= bound else 'over'
 
 
+def verdict_after(row, bound):
+    """The verdict with the warp: 'ok' or 'over' by `slide_after`; the others as they were."""
+    v = row.get('verdict')
+    if v not in ('ok', 'over') or row.get('slide_after') is None:
+        return v
+    return 'ok' if row['slide_after'] <= bound else 'over'
+
+
 def percentile(values, p):
     """The p-th percentile (0 to 100) of a list by nearest rank; None for an empty list."""
     v = sorted(values)
@@ -81,6 +89,9 @@ def summarise(rows, bound):
         unmeasured=sum(1 for r in rows if r.get('verdict') == 'unmeasured'),
         bound_cm=bound, median_cm=percentile(slides, 50), p90_cm=percentile(slides, 90), worst_cm=max(slides) if slides else None,
         worst=[(r['key'], r['clip'], r['slide_game']) for r in sorted(played, key=lambda r: -r['slide_game'])[:20]],
+        warped=sum(1 for r in played if r.get('warped')),
+        over_after=sum(1 for r in played if verdict_after(r, bound) == 'over'),
+        worst_after_cm=max((r['slide_after'] for r in played if r.get('slide_after') is not None), default=None),
     )
 
 
@@ -92,7 +103,7 @@ def pace_for(entry, clip, S):
     return S.WALK_CELLS_S if clip == 'Walk' else S.RUN_CELLS_S
 
 
-def rows_for(models_dir, entry, step, S):
+def rows_for(models_dir, entry, step, S, bound=DEFAULT_BOUND_CM):
     """The rows of one manifest entry (one per Walk or Run clip that exists)."""
     path = entry['file'] if os.path.isabs(entry['file']) else os.path.join(models_dir, entry['file'].replace('models/', '', 1))
     if not os.path.exists(path):
@@ -121,6 +132,12 @@ def rows_for(models_dir, entry, step, S):
         game_idx, game_rate, listed = S.gait_for(walk, run, pace)
         row.update(pace=round(pace, 3), stride=round(stride, 3), game_clip='Walk' if game_idx == 1 else 'Run', game_rate=round(game_rate, 3), listed=listed)
         row['slide_game'] = round(S.slide_cm(paths, dur, pace, game_rate), 2) if game_idx == idx else None
+        # The same clip played through its warp (stride_speed.choose_warp: only a clip that slides over the bound as it is has one).
+        warp = S.choose_warp(paths, dur, bound)
+        row['warped'] = bool(warp)
+        row['slide_after'] = row['slide_game']
+        if warp and game_idx == idx:
+            row['slide_after'] = round(S.slide_cm_warped(paths, dur, pace, game_rate, S.gains_of_knots(warp['knots'])), 2)
         ideal = pace / stride
         row['ideal_rate'] = round(ideal, 3)
         row['slide_ideal'] = round(S.slide_cm(paths, dur, pace, ideal), 2) if 0.1 <= ideal <= 10 else None
@@ -132,18 +149,21 @@ def rows_for(models_dir, entry, step, S):
 
 def markdown(rows, summary):
     lines = ['# Foot slide per model and clip', '',
-             'Bound %.1f cm over one tile step. %d rows, %d played by the game, %d over the bound; median %s cm, 90th percentile %s cm, worst %s cm.'
-             % (summary['bound_cm'], summary['rows'], summary['played'], summary['over'], summary['median_cm'], summary['p90_cm'], summary['worst_cm']), '',
-             '| model | clip | pace | recorded | stride | game clip, rate | slide (game) | ideal rate, slide | best rate, slide | verdict |',
-             '|---|---|---|---|---|---|---|---|---|---|']
+             'Bound %.1f cm over one tile step. %d rows, %d played by the game, %d over the bound; median %s cm, 90th percentile %s cm, worst %s cm. '
+             'Through the warp (%s clips warped): %s over the bound, worst %s cm.'
+             % (summary['bound_cm'], summary['rows'], summary['played'], summary['over'], summary['median_cm'], summary['p90_cm'], summary['worst_cm'],
+                summary.get('warped'), summary.get('over_after'), summary.get('worst_after_cm')), '',
+             '| model | clip | pace | recorded | stride | game clip, rate | slide (game) | ideal rate, slide | best rate, slide | verdict | warped, slide after |',
+             '|---|---|---|---|---|---|---|---|---|---|---|']
     order = {'over': 0, 'ok': 1, 'unused': 2, 'unmeasured': 3}
     for r in sorted(rows, key=lambda r: (order.get(r.get('verdict'), 4), -(r.get('slide_game') or 0), r['key'])):
         if 'pace' not in r:
             lines.append('| %s | %s | | | | | | | | %s (%s) |' % (r['key'], r['clip'], r.get('verdict'), r.get('note', '')))
             continue
-        lines.append('| %s | %s | %.2f | %s | %s | %s %.2f%s | %s | %s %s | %s %s | %s |' % (
+        lines.append('| %s | %s | %.2f | %s | %s | %s %.2f%s | %s | %s %s | %s %s | %s | %s %s %s |' % (
             r['key'], r['clip'], r['pace'], r['recorded'], r['stride'], r['game_clip'], r['game_rate'], ' (listed)' if r.get('listed') else '',
-            r['slide_game'], r['ideal_rate'], r['slide_ideal'], r['best_rate'], r['slide_best'], r['verdict']))
+            r['slide_game'], r['ideal_rate'], r['slide_ideal'], r['best_rate'], r['slide_best'], r['verdict'],
+            'warped' if r.get('warped') else 'as is', r.get('slide_after'), verdict_after(r, summary['bound_cm'])))
     return '\n'.join(lines) + '\n'
 
 
@@ -166,7 +186,7 @@ def main(argv=None):
     for e in entries:
         if keys and e['key'] not in keys:
             continue
-        for row in rows_for(models_dir, e, a.grid_step, S):
+        for row in rows_for(models_dir, e, a.grid_step, S, a.bound):
             row['verdict'] = verdict(row, a.bound) if 'verdict' not in row else row['verdict']
             rows.append(row)
         print('measured', e['key'], file=sys.stderr, flush=True)
