@@ -40,6 +40,15 @@ pub(super) struct Shown {
     /// FOUND HERE: the place, then each kind met there: name, levels, caught. `None`: no wild Pokémon here.
     pub place: String,
     pub here: Option<Vec<(String, String, bool)>>,
+    /// RM-8: where the player's roamer is now, when the kind highlighted is the roamer and it has been seen: FireRed's area page marks the
+    /// map section of its current place (wild_pokemon_area.c, GetRoamerLocationMapSectionId). The line, "AREA  ROUTE 5".
+    pub area: Option<String>,
+}
+
+/// RM-8: the area line for the roamer's map, by the map's name ("Route 21 North" is FireRed's map section ROUTE 21).
+pub(super) fn area_line(map_name: &str) -> String {
+    let name = map_name.to_uppercase();
+    format!("AREA  {}", name.trim_end_matches(" NORTH").trim_end_matches(" SOUTH"))
 }
 
 /// The tabs, in order.
@@ -89,6 +98,12 @@ pub(super) fn height_weight_of(data: &Data, species: u16, form: u8) -> (String, 
     height_weight_dm_hg(u32::from(s.height_dm), u32::from(s.weight_hg))
 }
 
+/// SZ-3: `height_weight_of` for one Pokemon, its height and weight scaled by its height scalar (size.rs `scaled`: 0.80 to 1.20 times).
+pub(super) fn height_weight_sized(data: &Data, species: u16, form: u8, size: u8) -> (String, String) {
+    let Some(s) = data.kind_row(species, form) else { return height_weight_of(data, species, form) };
+    height_weight_dm_hg(firered_native_prototype::size::scaled(u32::from(s.height_dm), size), firered_native_prototype::size::scaled(u32::from(s.weight_hg), size))
+}
+
 /// The look codes from here up are Mega Evolutions: `MEGA_LOOK` + the form's place in the table (MG-14); below it the regional forms (FV-8).
 pub(super) const MEGA_LOOK: u8 = 100;
 
@@ -109,7 +124,24 @@ fn height_weight_dm_hg(dm: u32, hg: u32) -> (String, String) {
 /// FOUND HERE's rows for a map's land table: the kinds met there, most common first, with their levels.
 /// `None` when the map has no wild Pokémon on land.
 pub(super) fn found_here(data: &Data, st: &State, map: &str, land: Option<&WildGroup>) -> Option<Vec<(String, String, bool)>> {
+    found_here_with(data, st, map, land, &[])
+}
+
+/// FOUND HERE with the map's Hoenn visitors (PX-14, SV-11): `visitors` are the names `visitors::listed` gives, which is none while the gate is
+/// shut (FireRed original, or Hoenn not linked), so no early hint; a visitor is listed once met here, like any kind, after the land table's kinds, at
+/// the levels of the whole table.
+pub(super) fn found_here_with(data: &Data, st: &State, map: &str, land: Option<&WildGroup>, visitors: &[&str]) -> Option<Vec<(String, String, bool)>> {
     let land = land?;
+    let (lo, hi) = land.slots.iter().fold((u8::MAX, 0u8), |(lo, hi), s| (lo.min(s.min_level.min(s.max_level)), hi.max(s.min_level.max(s.max_level))));
+    let levels_of = |lo: u8, hi: u8| if lo == hi { format!("Lv. {lo}") } else { format!("Lv. {lo}-{hi}") };
+    let extra: Vec<(String, String, bool)> = visitors
+        .iter()
+        .filter(|name| !land.slots.iter().any(|s| s.species.eq_ignore_ascii_case(name)))
+        .filter_map(|name| {
+            let id = data.id(&format!("SPECIES_{}", name.to_ascii_uppercase())).ok()?;
+            st.met_here(map, id).then(|| (super::team_screen::species_name(data, id), levels_of(lo, hi), st.pokedex.caught(id)))
+        })
+        .collect();
     let rows = whats_here(land)
         .into_iter()
         .filter_map(|h| {
@@ -119,6 +151,7 @@ pub(super) fn found_here(data: &Data, st: &State, map: &str, land: Option<&WildG
                 (super::team_screen::species_name(data, id), levels, st.pokedex.caught(id))
             })
         })
+        .chain(extra)
         .collect();
     Some(rows)
 }
@@ -196,7 +229,7 @@ pub(super) fn form_model_key(data: &Data, species: u16, form: u8) -> String {
 }
 
 /// What the screen shows now.
-pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui: bool, pad: &super::gamepad::Pad, (place, map, land): (&str, &str, Option<&WildGroup>)) -> Shown {
+pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui: bool, pad: &super::gamepad::Pad, (place, map, land, visitors): (&str, &str, Option<&WildGroup>, &[&str])) -> Shown {
     let data = &session.data;
     let st = &session.state;
     let national = st.national_pokedex_enabled();
@@ -225,6 +258,11 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
             Some(f) => {
                 let types: Vec<&str> = if f.types[0] == f.types[1] { vec![firered_native_prototype::move_looks::type_name_of(f.types[0])] } else { vec![firered_native_prototype::move_looks::type_name_of(f.types[0]), firered_native_prototype::move_looks::type_name_of(f.types[1])] };
                 (f.shown_name(&name(id)), format!("TYPE {}", types.join(" / ")))
+            }
+            // UNOWN's page shows the letter of the first one seen (the Pokedex keeps its personality, as FireRed does).
+            None if firered_native_prototype::fr_forms::unown::is_unown(data, id) => {
+                let letter = firered_native_prototype::fr_forms::unown::letter(st.pokedex.unown_personality);
+                (format!("{} {}", name(id), firered_native_prototype::fr_forms::unown::chip(letter)), format!("{category} POKéMON"))
             }
             None => (firered_native_prototype::forms::full_name(&name(id), form), format!("{category} POKéMON")),
         };
@@ -260,7 +298,8 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
         form,
         forms: known.len(),
         place: place.to_string(),
-        here: found_here(data, st, map, land),
+        here: found_here_with(data, st, map, land, visitors),
+        area: None,
     }
 }
 
@@ -287,10 +326,20 @@ pub(super) fn draw(
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let map = s.game.map.clone();
     let place = super::start_menu::place(&s);
-    let land = field.encounter_data.encounters.get(&map).and_then(|m| m.land.as_ref());
-    let shown = shown(dex, &session, pad.shows_pad(), &pad, (&place, &map, land));
+    let land = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, &map)).and_then(|m| m.land.as_ref());
+    // PX-14: a visitor is listed only once its gate is open (Modern, Hoenn linked): no early hint.
+    let visitors = firered_native_prototype::visitors::listed(&session.state, &firered_native_prototype::fishing::table_key(&s.world, &map));
+    let mut shown = shown(dex, &session, pad.shows_pad(), &pad, (&place, &map, land, &visitors));
     // The highlighted kind, when caught: its live model (BL-3025 point 5) once it is framed.
     let highlighted = dex_list(&session.data, session.state.national_pokedex_enabled()).iter().find(|(n, _)| *n == shown.cursor_number).map(|(_, id)| *id);
+    // RM-8: the roamer's area, for the kind that roams and has been seen.
+    shown.area = highlighted
+        .filter(|id| session.state.pokedex.seen(*id) || session.state.pokedex.caught(*id))
+        .and_then(|id| {
+            let name = session.data.species_id_name(id);
+            session.state.roamers.area_of(&name).or_else(|| session.state.lati.area_of(&name))
+        })
+        .map(|at| area_line(&s.world.maps.iter().find(|m| m.id == at).map_or_else(|| at.to_string(), |m| m.name.clone())));
     dex.model_key = highlighted.filter(|id| session.state.pokedex.caught(*id)).map(|id| form_model_key(&session.data, id, shown.form));
     let model = dex.model_key.as_deref().and_then(|k| live.picture(k));
     let state = format!("{shown:?} {} {}", portraits.done, model.is_some());
@@ -360,7 +409,13 @@ pub(super) fn draw(
                     for (n, name, caught, seen) in &shown.rows {
                         let icon = if *caught { Icon::Ball } else { Icon::Pokedex };
                         let mark = if *caught { "OWN" } else if *seen { "SEEN" } else { "" };
-                        parts::list_row(col, &kit, icon, &format!("{n:03}  {name}"), mark, *n == shown.cursor_number, accent, t::CARD_W);
+                        // 0.21.0 (ICON-1-386): a seen or owned kind shows its party icon when the file is there, else today's disc.
+                        let mon = (*caught || *seen)
+                            .then(|| list.iter().find(|(m, _)| m == n).map(|(_, id)| super::portraits::icon_path(&super::models::species_key(data, *id))))
+                            .flatten()
+                            .filter(|file| super::models::asset_root().join(file).is_file())
+                            .map(|file| server.load(file));
+                        parts::list_row_mon(col, &kit, icon, mon, &format!("{n:03}  {name}"), mark, *n == shown.cursor_number, accent, t::CARD_W);
                     }
                 });
                 parts::panel(
@@ -379,6 +434,9 @@ pub(super) fn draw(
                         });
                         if let Some(entry) = shown.panel.get(4).filter(|e| !e.is_empty()) {
                             p.spawn(kit.text(t::BODY, entry.clone(), t::INK));
+                        }
+                        if let Some(area) = &shown.area {
+                            p.spawn(kit.text(t::BODY, area.clone(), t::INK));
                         }
                     },
                 );
@@ -431,6 +489,14 @@ mod tests {
         assert_eq!((h.as_str(), w.as_str()), ("2'04\"", "15.2 lbs."));
     }
 
+    /// RM-8: the roamer's area line is the map section's name, the same for a route's two halves.
+    #[test]
+    fn the_roamers_area_is_the_map_sections_name() {
+        assert_eq!(area_line("Route 5"), "AREA  ROUTE 5");
+        assert_eq!(area_line("Route 21 North"), "AREA  ROUTE 21");
+        assert_eq!(area_line("Route 21 South"), "AREA  ROUTE 21");
+    }
+
     #[test]
     fn found_here_lists_only_the_kinds_met_there() {
         let data = Data::source();
@@ -447,4 +513,29 @@ mod tests {
         assert_eq!(st.met_here["route1"], [pidgey]);
         assert_eq!(found_here(&data, &st, "route1", land), Some(vec![("PIDGEY".into(), "Lv. 2-5".into(), false)]));
     }
+
+    /// PX-14: FOUND HERE names a Hoenn visitor only once the gate is open (Modern, Hoenn linked) and the kind was met there; under FireRed original, or
+    /// before the link, the same met kind is not listed (no early hint).
+    #[test]
+    fn found_here_lists_a_visitor_only_after_its_gate() {
+        use firered_native_prototype::core::Rules;
+        let data = Data::source();
+        let enc = firered_native_prototype::encounter::Data::source();
+        let land = enc.encounters["six_island_ruin_valley"].land.as_ref();
+        let baltoy = data.ids["SPECIES_BALTOY"];
+        let rows = |rules: Rules, linked: bool| {
+            let mut st = State::new(&data, 1, 1);
+            st.rules = Some(rules);
+            if linked {
+                st.events.flag_set(firered_native_prototype::vs_seeker::FLAG_SYS_CAN_LINK_WITH_RS);
+            }
+            st.meet_here("ruin_valley", baltoy);
+            let names = firered_native_prototype::visitors::listed(&st, "six_island_ruin_valley");
+            found_here_with(&data, &st, "ruin_valley", land, &names).unwrap().into_iter().map(|r| r.0).collect::<Vec<_>>()
+        };
+        assert_eq!(rows(Rules::modern(), true), ["BALTOY".to_string()]);
+        assert!(rows(Rules::modern(), false).is_empty(), "Hoenn is not linked");
+        assert!(rows(Rules::firered(), true).is_empty(), "FireRed original has no visitors");
+    }
 }
+

@@ -148,6 +148,27 @@ pub struct Part {
     /// An arc's height or a homing swing's width, as a part of the distance.
     #[serde(default)]
     pub bend: f32,
+    /// MO-11 (step O2): "add" (light, every type but two) or "dark" (DARK and GHOST: the part takes light away, drawn with alpha
+    /// blend in the type's dark colour instead of adding light).
+    #[serde(default = "add")]
+    pub blend: String,
+}
+
+impl Part {
+    /// Whether the part adds light (every blend but "dark").
+    pub fn additive(&self) -> bool {
+        self.blend != "dark"
+    }
+    /// The colour the part is drawn in, from the type's own colour `tint`: washed toward white by `white`, or, for a dark part,
+    /// darkened to a third (it takes light away; no white).
+    pub fn colour(&self, tint: [f32; 3]) -> [f32; 3] {
+        if self.additive() {
+            let k = self.white.clamp(0., 1.);
+            [tint[0] + (1. - tint[0]) * k, tint[1] + (1. - tint[1]) * k, tint[2] + (1. - tint[2]) * k]
+        } else {
+            [tint[0] * 0.3, tint[1] * 0.3, tint[2] * 0.3]
+        }
+    }
 }
 
 /// The projectile mover: straight, in an arc, or homing (a swing that closes on the joint, which is read every frame).
@@ -258,6 +279,54 @@ pub struct Row {
     pub view: String,
     /// How far the target is pushed back at the hit, as a part of its height (0 for a move that does no damage).
     pub push: f32,
+    /// MO-14 to MO-17 (step O2): the step of strength 1 to 5 the row is dressed in (0: not a FireRed move's O1 row), the signature that
+    /// no other move's look has (MO-4), what stays on the ground after it (`marks`, BS-7) and how big the target's answer is.
+    /// The wind-up and aftermath are already in `hit` and `length`.
+    #[serde(default)]
+    pub step: u8,
+    #[serde(default)]
+    pub signature: String,
+    #[serde(default)]
+    pub marks: String,
+    #[serde(default)]
+    pub answer: String,
+    /// Seconds the step's wind-up (before the hit) and aftermath (after the look's script) added: both are in `hit` and `length`, and
+    /// BATTLE SCENES PLAIN takes them out again (MO-26).
+    #[serde(default)]
+    pub windup: f32,
+    #[serde(default)]
+    pub aftermath: f32,
+    /// MO-8: how the target answers the hit (`answers::Answer::named`): pushed, lifted, spun, pressed, shaken, stiff or pulled.
+    #[serde(default)]
+    pub reaction: String,
+    /// MO-6: for an added move, the FireRed move whose parts it started from (the sounds' own pairing).
+    #[serde(default)]
+    pub like: String,
+    /// The game's own number of the move (a FireRed move's place in its table, an added move's national number): what Let's Go's files are
+    /// numbered by (O4, `letsgo_dress`).
+    #[serde(default)]
+    pub num: u32,
+    /// O4: effect models of Let's Go's drawn on this look (only a Row made by `letsgo_dress`: the file has none) and the places on the look
+    /// where its timeline cuts the camera, as parts of the look.
+    #[serde(default)]
+    pub models: Vec<ModelPart>,
+    #[serde(default)]
+    pub cuts: Vec<f32>,
+}
+
+/// One of Let's Go's effect models (a .glb Setup made) on a look: it shows from `t0` to `t1` (parts of the look) moving from the place `from`
+/// to `to`, `r` of the height of `on`'s Pokemon across.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct ModelPart {
+    /// Under the assets folder: `letsgo_effects/models/<name>.glb`.
+    pub file: String,
+    pub t0: f32,
+    pub t1: f32,
+    pub from: Place,
+    pub to: Place,
+    #[serde(rename = "ref")]
+    pub on: Side,
+    pub r: f32,
 }
 
 /// The part of a row the charge turn replaces: a charge on the user, the user staying on its spot.
@@ -281,6 +350,14 @@ impl Row {
     }
     pub fn hit_secs(&self) -> f32 {
         self.hit as f32 / FRAMES_PER_SEC
+    }
+    /// The length under BATTLE SCENES PLAIN (MO-26): without the step's wind-up and aftermath, never under a quarter of a second.
+    pub fn plain_length_secs(&self) -> f32 {
+        (self.length_secs() - self.windup - self.aftermath).max(0.25).min(self.length_secs())
+    }
+    /// The hit under BATTLE SCENES PLAIN: the wind-up taken out.
+    pub fn plain_hit_secs(&self) -> f32 {
+        (self.hit_secs() - self.windup).clamp(0.05, self.plain_length_secs())
     }
     /// Where in the row (seconds) its effect first LEAVES the attacker: the first piece that starts at the user and goes
     /// somewhere else (a projectile, a beam, a wave). None for a row whose effect never leaves (a strike, a glow on the user).
@@ -368,6 +445,11 @@ impl Looks {
     pub fn row(&self, move_id: &str) -> Option<&Row> {
         self.moves.get(move_id)
     }
+    /// Every row as the game plays it: Let's Go's dress (O4) where a player has one, else the file's own.
+    pub fn playing(&self) -> impl Iterator<Item = &Row> {
+        let dress = dress();
+        self.moves.iter().map(move |(id, r)| dress.and_then(|d| d.get(id)).unwrap_or(r))
+    }
     /// The row a look plays: the move's own, or on the FIRST turn of a two-turn move (`charging`, which the engine's event
     /// says: its effect takes two turns and the user is not yet charged) a charge on the user.
     pub fn row_for(&self, move_id: &str, charging: bool) -> Option<Row> {
@@ -377,7 +459,7 @@ impl Looks {
         if let Some(key) = move_id.strip_prefix(MEGA_SCENE) {
             return mega_scene(key);
         }
-        let mut row = self.moves.get(move_id)?.clone();
+        let mut row = dress().and_then(|d| d.get(move_id)).or_else(|| self.moves.get(move_id))?.clone();
         if charging {
             let c = &self.charge_turn;
             (row.recipe, row.body, row.start, row.end, row.hit, row.length, row.fast, row.parts, row.view, row.push) = (c.recipe.clone(), c.body.clone(), c.start.clone(), c.end.clone(), c.hit, c.length, c.fast, c.parts.clone(), c.view.clone(), c.push);
@@ -577,7 +659,12 @@ pub fn mega_scene_parts() -> &'static [Piece] {
 fn check_pieces(id: &str, parts: &[Piece]) -> Result<(), String> {
     for p in parts {
         let (t0, t1, what) = match p {
-            Piece::Mesh(m) => (m.t0, m.t1, "mesh"),
+            Piece::Mesh(m) => {
+                if m.blend != "add" && m.blend != "dark" {
+                    return Err(format!("{id}: a mesh with blend {}", m.blend));
+                }
+                (m.t0, m.t1, "mesh")
+            }
             Piece::Emitter(e) => {
                 if e.count == 0 || e.count > MAX_PARTICLES || e.life <= 0. || e.frames == 0 {
                     return Err(format!("{id}: an emitter of {} particles, life {}, {} frames", e.count, e.life, e.frames));
@@ -593,6 +680,19 @@ fn check_pieces(id: &str, parts: &[Piece]) -> Result<(), String> {
 }
 
 /// The checked-in rows, read once.
+/// The rows Let's Go's files dress (O4, made once at the game's start by `letsgo_dress`, from the player's own files; none without them).
+static DRESS: OnceLock<HashMap<String, Row>> = OnceLock::new();
+
+/// Sets the dressed rows (once; a second call is ignored).
+pub fn install_dress(rows: HashMap<String, Row>) {
+    let _ = DRESS.set(rows);
+}
+
+/// The dressed rows, if any were installed.
+pub fn dress() -> Option<&'static HashMap<String, Row>> {
+    DRESS.get().filter(|d| !d.is_empty())
+}
+
 pub fn looks() -> &'static Looks {
     static LOOKS: OnceLock<Looks> = OnceLock::new();
     LOOKS.get_or_init(|| Looks::parse(FILE).expect("move-looks.json (made by tools/gen_move_looks.py)"))
@@ -669,13 +769,17 @@ mod tests {
         for (id, row) in &looks.moves {
             assert!(!row.parts.is_empty(), "{id}");
         }
-        // Three sizes make three different rows of one recipe: the bigger, the larger its parts and the more its particles.
+        // Three steps of strength make three different looks: the stronger, the larger its biggest part (and the strongest the most particles), and
+        // its step is the one its power gives (MO-14 to MO-17).
         let rows = ["MOVE_TACKLE", "MOVE_BODY_SLAM", "MOVE_DOUBLE_EDGE"].map(|m| looks.row(m).unwrap());
         assert_eq!(rows.map(|r| r.size.as_str()), ["small", "medium", "large"]);
-        let radius = |r: &Row| r.parts.iter().find_map(|p| if let Piece::Mesh(m) = p { Some(m.r) } else { None }).unwrap();
+        assert_eq!(rows.map(|r| r.step), [1, 3, 5]);
+        let radius = |r: &Row| r.parts.iter().filter_map(|p| if let Piece::Mesh(m) = p { Some(m.r) } else { None }).fold(0., f32::max);
         let count = |r: &Row| r.parts.iter().filter_map(|p| if let Piece::Emitter(e) = p { Some(e.count) } else { None }).sum::<u32>();
         assert!(radius(rows[0]) < radius(rows[1]) && radius(rows[1]) < radius(rows[2]));
-        assert!(count(rows[0]) < count(rows[1]) && count(rows[1]) < count(rows[2]));
+        // The emitters' counts are capped (MAX_PARTICLES, the budget of MO-30), so the strongest has no fewer particles and the most parts.
+        assert!(count(rows[2]) >= count(rows[0]) && count(rows[2]) >= count(rows[1]), "the step 5 look has the most particles the cap allows");
+        assert!(rows[0].parts.len() < rows[1].parts.len() && rows[1].parts.len() < rows[2].parts.len(), "and the most parts");
     }
 
     /// A model with only today's clips plays them for every move; one with a named motion plays that one.
@@ -691,6 +795,28 @@ mod tests {
         for (id, row) in &looks().moves {
             assert_eq!(motion_clip(row, &|n| GENERIC_CLIPS.contains(&n)), None, "{id}");
         }
+    }
+
+    /// O3 (MO-6, MO-7, MO-8): every one of the 536 moves has a way its target answers (one of the seven), the added ones say which move they
+    /// started from, and the striking parts each have their clip names.
+    #[test]
+    fn every_move_has_an_answer_and_the_added_ones_a_pair() {
+        use crate::answers::Answer;
+        let looks = looks();
+        assert_eq!(looks.moves.len(), 536);
+        let mut seen = std::collections::HashSet::new();
+        for (id, row) in &looks.moves {
+            assert!(Answer::ALL.iter().any(|a| a.word() == row.reaction), "{id}: {:?} is not one of the seven answers", row.reaction);
+            seen.insert(row.reaction.as_str());
+            if !row.like.is_empty() {
+                assert!(looks.moves.get(&row.like).is_some_and(|l| l.like.is_empty()), "{id} is paired with {}, which is no FireRed move", row.like);
+            }
+        }
+        assert_eq!(seen.len(), 7, "all seven answers are used");
+        assert_eq!(looks.moves.values().filter(|r| !r.like.is_empty()).count(), 182);
+        assert_eq!(looks.row("MOVE_IRON_TAIL").unwrap().motion, "tail");
+        assert_eq!(looks.row("MOVE_WING_ATTACK").unwrap().motion, "wing");
+        assert_eq!(motion_clip(looks.row("MOVE_WING_ATTACK").unwrap(), &|n| n == "Attack_wing"), Some("Attack_wing"));
     }
 
     /// The first turn of a two-turn move is a charge on the user; the second turn, and every other move, plays its own row.

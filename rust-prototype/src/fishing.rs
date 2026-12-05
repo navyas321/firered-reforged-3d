@@ -49,6 +49,14 @@ impl Rod {
         }
         Self::from_secondary(it.fields.get("secondaryId").and_then(|v| v.as_str())?)
     }
+    /// The rod's rank for the Hoenn visitors' ways of meeting (visitors::Way::Rod): 0 the OLD ROD, 1 the GOOD ROD, 2 the SUPER ROD.
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::Old => 0,
+            Self::Good => 1,
+            Self::Super => 2,
+        }
+    }
     /// The rod's name in the fishing table's `rods`.
     pub fn key(self) -> &'static str {
         match self {
@@ -73,13 +81,14 @@ pub fn can_fish_now(world: &World, game: &Game) -> bool {
 }
 
 /// The key of a map in the wild tables (encounters.json): the map's FireRed name in snake case (ViridianCity ->
-/// viridian_city), which is not always the world's own id ("viridian").
+/// viridian_city; FourIsland_IcefallCave_1F -> four_island_icefall_cave_1f, as the constant MAP_FOUR_ISLAND_ICEFALL_CAVE_1F reads: a
+/// capital after a digit is not a new word), which is not always the world's own id ("viridian"). The one rule every wild lookup uses.
 pub fn table_key(world: &World, map: &str) -> String {
     let source = &world.map(map).source;
     let mut out = String::new();
     let mut last: Option<char> = None;
     for c in source.chars() {
-        if c.is_uppercase() && last.is_some_and(|l| l.is_lowercase() || l.is_ascii_digit()) {
+        if c.is_uppercase() && last.is_some_and(|l| l.is_lowercase()) {
             out.push('_');
         }
         out.extend(c.to_lowercase());
@@ -237,6 +246,12 @@ pub fn has_group(table: &FishingGroup, rod: Rod) -> bool {
 /// (Random() % 100 against the rod's running totals), and the level by ChooseWildMonLevel. None where the table has no group
 /// for the rod.
 pub fn catch_of(table: &FishingGroup, rod: Rod, random: &mut dyn FnMut() -> u16) -> Option<(String, u8)> {
+    catch_with(table, rod, None, random)
+}
+
+/// `catch_of` with the map's Hoenn visitors for the rod (visitors.rs, SV-11): one draw in five (one in twenty for a lone rare kind) is a
+/// visitor's, at the level of the slot the draw fell on. With none the draws are FireRed's exactly.
+pub fn catch_with(table: &FishingGroup, rod: Rod, visitors: Option<&'static [crate::visitors::Kind]>, random: &mut dyn FnMut() -> u16) -> Option<(String, u8)> {
     if !has_group(table, rod) {
         return None;
     }
@@ -253,7 +268,10 @@ pub fn catch_of(table: &FishingGroup, rod: Rod, random: &mut dyn FnMut() -> u16)
     }
     let slot = &table.slots[pick];
     let level = choose_level(slot, &mut || u32::from(random()));
-    Some((slot.species.clone(), level))
+    let visit = visitors.filter(|kinds| !kinds.is_empty()).and_then(|kinds| {
+        (u32::from(random()) % crate::visitors::one_in(kinds) == 0).then(|| crate::visitors::pick(kinds, || u32::from(random())))
+    });
+    Some((visit.map_or_else(|| slot.species.clone(), str::to_string), level))
 }
 
 #[cfg(test)]
