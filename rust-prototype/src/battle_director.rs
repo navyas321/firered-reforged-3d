@@ -23,7 +23,7 @@
 //! - Confirm (Space or Enter; A on a controller) passes a waiting page or a text-only line; no animation beat is passed or
 //!   hurried by a press or a held button (D-462). Game speed (2x, 4x) speeds the beats up. After the return, movement waits for the fade and keys held
 //!   during the battle do not carry over as a step.
-use firered_native_prototype::sound::CryMode;
+use firered_native_prototype::{POKE_DOLLAR, sound::CryMode};
 use super::{Preferences, battle_screen};
 use bevy::prelude::*;
 use firered_native_prototype::show::{self, AttackClass, ShowEvent};
@@ -54,6 +54,10 @@ pub(super) enum Beat {
     Message(String, f32),
     /// A page FireRed's text waits on (its "\\p": the text printer waits for A): shown until confirm, with the prompt.
     Page(String),
+    /// The prize line (STRINGID_PLAYERGOTMONEY: player got yen amount for winning): the amount counts up from 0 to `amount` over
+    /// `PRIZE_COUNT_SECS` (a press does not skip the count), then the line stays like a Page when `waits` (FireRed text waits), else for
+    /// its time. `before` and `after` are the text either side of the number.
+    Prize { before: String, amount: u32, after: String, waits: bool },
     /// The victory music starts (battle_script_commands.c 3219 at a wild battle's first experience line; battle_main.c
     /// 3739-3758 at a trainer's defeat line): `wild` says it is the first, which only a wild battle has.
     WinMusic { wild: bool },
@@ -520,6 +524,8 @@ pub(super) enum View {
     Close,
     /// The foe's trainer whole, as the ball leaves its hand.
     Mid,
+    /// The foe's trainer, beaten, whole in the frame as its defeat line is said (a trainer's battle with its trainer on the stage).
+    Beaten,
     /// A catch, close: the ball on the ground from its landing through the rocks and the click or the lid's opening (Let's Go
     /// shows its catch from near the ball); the throw's flight and a send-out or a return keep the wide view. ONE rule keeps a
     /// Pokemon out of the lens: a Pokemon's `inside` value changes only while the view is the wide one (the break-out returns to
@@ -529,7 +535,7 @@ pub(super) enum View {
 impl View {
     /// One of the shots of a trainer's opening, which the camera cuts to (the main and the side views ease).
     pub(super) fn is_cut(self) -> bool {
-        matches!(self, View::Pose | View::Versus | View::Close | View::Mid | View::Ball)
+        matches!(self, View::Pose | View::Versus | View::Close | View::Mid | View::Ball | View::Beaten)
     }
 }
 
@@ -747,7 +753,10 @@ pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String]
         });
     }
     beats.push(Beat::View(View::Main));
-    beats.push(Beat::LineOut(format!("Go! {}!", if own.contains('\n') { own.to_string() } else { own.to_uppercase() }), 0));
+    // The Safari Zone game sends no Pokemon out (no "Go!" line): `own` is empty.
+    if !own.is_empty() {
+        beats.push(Beat::LineOut(format!("Go! {}!", if own.contains('\n') { own.to_string() } else { own.to_uppercase() }), 0));
+    }
     beats.extend(after.iter().map(|l| Beat::Page(l.clone())));
     beats.push(Beat::Choose);
     beats
@@ -763,6 +772,16 @@ pub(super) fn start_beats(foe: &str, own: &str) -> Vec<Beat> {
 /// `to_team` say where a caught Pokemon went (the line after "Gotcha!").
 pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: bool) -> Vec<Beat> {
     beats_of(events, over, foe, Some(to_team))
+}
+
+/// How long the prize money takes to count up from 0 (at game speed 1).
+const PRIZE_COUNT_SECS: f32 = 1.0;
+/// The money line cut at its number: the text before the yen sign's amount, the amount, the text after (None with no number).
+fn prize_split(text: &str) -> Option<(String, u32, String)> {
+    let at = text.find(POKE_DOLLAR)? + POKE_DOLLAR.len_utf8();
+    let digits: String = text[at..].chars().take_while(|c| c.is_ascii_digit() || *c == ',').collect();
+    let amount = digits.replace(',', "").parse().ok()?;
+    Some((text[..at].to_string(), amount, text[at + digits.len()..].to_string()))
 }
 
 /// `turn_beats`, where `to_team` None says the caught Pokemon goes nowhere (a scripted battle's): no line follows "Gotcha!".
@@ -782,12 +801,16 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                 // The victory music at FireRed's place: a wild battle's first experience line, a trainer's defeat line.
                 match id.as_deref() {
                     Some("STRINGID_PKMNGAINEDEXP") if !caught_turn => beats.push(Beat::WinMusic { wild: true }),
-                    Some("STRINGID_PLAYERDEFEATEDTRAINER1") => beats.push(Beat::WinMusic { wild: false }),
+                    Some("STRINGID_PLAYERDEFEATEDTRAINER1") => beats.extend([Beat::WinMusic { wild: false }, Beat::View(View::Beaten)]),
                     _ => {}
                 }
                 // A line whose FireRed string waits for a button waits for it here (from the string's own text).
                 let waits = id.as_deref().is_some_and(firered_native_prototype::engine::waits_for_button);
-                beats.push(if waits { Beat::Page(text.clone()) } else { Beat::Line(text.clone()) });
+                beats.push(match (id.as_deref(), prize_split(text)) {
+                    (Some("STRINGID_PLAYERGOTMONEY"), Some((before, amount, after))) => Beat::Prize { before, amount, after, waits },
+                    _ if waits => Beat::Page(text.clone()),
+                    _ => Beat::Line(text.clone()),
+                });
                 // The ball clicked shut: after FireRed's "Gotcha!" the game says where the Pokemon went.
                 if let (true, Some(to_team)) = (std::mem::take(&mut clicked), to_team) {
                     let name = foe.to_uppercase();
@@ -888,7 +911,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
 fn waits_for_look(b: &Beat) -> bool {
     matches!(
         b,
-        Beat::Line(_) | Beat::Message(..) | Beat::Page(_) | Beat::LineOut(..) | Beat::Choose | Beat::Return | Beat::Click | Beat::Wait(_) | Beat::Fx(_)
+        Beat::Line(_) | Beat::Message(..) | Beat::Page(_) | Beat::Prize { .. } | Beat::LineOut(..) | Beat::Choose | Beat::Return | Beat::Click | Beat::Wait(_) | Beat::Fx(_)
             | Beat::Throw(_) | Beat::Rock | Beat::BreakOut | Beat::Recall(..) | Beat::SendOut(..) | Beat::ExpFill { .. } | Beat::StatusLook { .. }
             | Beat::MoveLook { plays: true, .. }
     )
@@ -1061,6 +1084,8 @@ pub(super) struct Player {
     pub last_step: (f32, f32),
     /// The foe's trainer has been beaten (its defeat line was reached): it slumps.
     pub beaten: bool,
+    /// The prize line as it reads now while its amount counts up (`Beat::Prize`).
+    prize_line: String,
     /// The opening's piece being played and how far into it (0 to 1): what the full-window effect draws.
     pub fx: Option<(Fx, f32)>,
     /// The camera still shows the field (the rings, the smear and the white's first half): the stage's camera waits.
@@ -1185,7 +1210,14 @@ fn exp_bar_before(beats: &[Beat]) -> Option<(u32, u32)> {
 impl Player {
     /// The line the message box shows now: the last one said, or none while a flow screen has cleared the box.
     pub fn box_line(&self) -> String {
-        if self.line_cleared { String::new() } else { self.shown.last().cloned().unwrap_or_default() }
+        if self.line_cleared {
+            String::new()
+        } else if matches!(self.current, Some(Beat::Prize { .. })) {
+            // The prize line is no page of `shown`: it is the one counting up (a hidden run's picture showed the line before it).
+            self.prize_line.clone()
+        } else {
+            self.shown.last().cloned().unwrap_or_default()
+        }
     }
     pub fn begin(&mut self, beats: Vec<Beat>) {
         // What the run has counted is kept (the hidden run reads it after a battle was begun again).
@@ -1268,9 +1300,14 @@ impl Player {
     pub fn standing_at(&self) -> String {
         format!("{:?} with {} queued", self.current, self.queue.len())
     }
-    /// A page is up that waits for a button (the prompt shows).
+    /// A page is up that waits for a button (the prompt shows). The prize line is one once its count has run: it waits for a press as
+    /// FireRed's string does (a hidden run that found the battle's last page without its prompt, and so never pressed it).
     pub fn waiting_for_button(&self) -> bool {
-        matches!(self.current, Some(Beat::Page(_) | Beat::LevelUp { .. }))
+        match &self.current {
+            Some(Beat::Page(_) | Beat::LevelUp { .. }) => true,
+            Some(Beat::Prize { waits, .. }) => *waits && self.t >= PRIZE_COUNT_SECS,
+            _ => false,
+        }
     }
     /// The level-up window as it stands (Cmd_drawlvlupbox): its rows, a stat's name and its gain on the first page or its new value on the
     /// second; None when no window is up.
@@ -1295,6 +1332,9 @@ impl Player {
     }
     /// The line on screen now.
     pub fn line(&self) -> Option<&str> {
+        if matches!(self.current, Some(Beat::Prize { .. })) {
+            return Some(&self.prize_line);
+        }
         self.current.as_ref().and_then(Self::text)
     }
     fn text(beat: &Beat) -> Option<&str> {
@@ -1499,6 +1539,8 @@ impl Player {
                 self.gone[side] = true;
                 self.held_gone[side] = false;
             }
+            // The beaten trainer's shot needs its trainer on the stage (the versus shot was shown); with none, the view stays.
+            Beat::View(View::Beaten) if !self.staged => {}
             Beat::View(view) => {
                 self.view = Some(view);
                 self.pose = matches!(view, View::Pose | View::Versus);
@@ -1618,6 +1660,11 @@ impl Player {
             }
             self.level_up_page = 0;
             match self.current.clone() {
+                // The count starts from nothing: the line is made here, not left as the last battle's.
+                Some(Beat::Prize { before, after, .. }) => {
+                    self.line_cleared = false;
+                    self.prize_line = format!("{before}0{after}");
+                }
                 Some(Beat::Flow(stage)) => {
                     self.flow = Some(stage);
                     self.line_cleared = true;
@@ -1731,6 +1778,13 @@ impl Player {
                 // A press passes a text-only line (a comfort that changes no animation); a send-out's line carries its throw and
                 // runs to its own time whatever is pressed (D-462).
                 (confirm && !matches!(&beat, Beat::LineOut(..))) || self.t >= stay
+            }
+            // The prize counts up (a press does not skip it), then stays as a page when FireRed's text waits, else for its time.
+            Beat::Prize { before, amount, after, waits } => {
+                let shown = (f64::from(*amount) * f64::from((self.t / PRIZE_COUNT_SECS).min(1.))).round() as u32;
+                self.prize_line = format!("{before}{}{after}", firered_native_prototype::money(shown).trim_start_matches(POKE_DOLLAR));
+                let counted = self.t >= PRIZE_COUNT_SECS;
+                if *waits { confirm && counted } else { counted && (confirm || self.t >= PRIZE_COUNT_SECS + line_secs(&self.prize_line)) }
             }
             // A page FireRed's text waits on: only a NEW press passes it, one page a press (FireRed's text printer waits for
             // JOY_NEW(A_BUTTON | B_BUTTON), text.c TextPrinterWaitWithDownArrow: a held button passes nothing).
@@ -2191,7 +2245,7 @@ pub(super) fn run(
         d.starts_seen = screen.battle.log_starts;
         let foe = screen.battle.mons[1].name.clone();
         // A double's "Go!" line names both (sText_GoTwoPkmn, battle_message.c 400: Go! {1} and, a line break, {2}!); the foe's line is the field's own.
-        let own = if screen.battle.double { format!("{} and\n{}", screen.battle.mons[0].name.to_uppercase(), screen.battle.mons[2].name.to_uppercase()) } else { screen.battle.mons[0].name.to_uppercase() };
+        let own = if screen.battle.safari.is_some() { String::new() } else if screen.battle.double { format!("{} and\n{}", screen.battle.mons[0].name.to_uppercase(), screen.battle.mons[2].name.to_uppercase()) } else { screen.battle.mons[0].name.to_uppercase() };
         let opening = if screen.opening.is_empty() { opening_lines(None, &foe) } else { screen.opening.clone() };
         let player = session.state.player_name();
         let after: Vec<String> = if screen.battle.first_battle {
@@ -2216,6 +2270,10 @@ pub(super) fn run(
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
         let foes_in = if trainer { 1. } else { 0. };
         d.player.inside = [1., foes_in, 1., foes_in];
+        // The Safari Zone game has no Pokemon of the player's on the stage.
+        if screen.battle.safari.is_some() {
+            d.player.gone[0] = true;
+        }
         // The lesson has no Pokemon of the player's on the stage (the old man stands there) and takes no choice.
         if lesson.is_some() {
             d.player.demo = true;

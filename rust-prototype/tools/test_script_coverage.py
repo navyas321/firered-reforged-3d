@@ -61,7 +61,6 @@ NOT_YET_GROUPS = {
     },
     'Cable Club': {
         'messageautoscroll': "the Centers' Cable Club rooms (link play): VermilionCity_PokemonCenter_2F and the other Centers' 2F",
-        'setwarp': "the Centers' Cable Club rooms (link play)",
         'CloseLink': "the Centers' Cable Club rooms (link play)",
         'DoCableClubWarp': "the Centers' Cable Club rooms (link play)",
         'DoesPartyHaveEnigmaBerry': "the Centers' Cable Club rooms (link play)",
@@ -156,7 +155,6 @@ NOOP_ON_PURPOSE = {
     'QuestLog_StartRecordingInputsAfterDeferredEvent': 'no quest log',
     'SetUsedPkmnCenterQuestLogEvent': 'no quest log',
     'GetQuestLogState': 'no quest log: 0, as FireRed answers while nothing plays back',
-    'SetFlavorTextFlagFromSpecialVars': "the Fame Checker's flags: there is no Fame Checker",
     'SetHelpContextForMap': 'no help system',
     'Script_SetHelpContext': 'no help system',
     'BackupHelpContext': 'no help system',
@@ -166,7 +164,6 @@ NOOP_ON_PURPOSE = {
     'InitUnionRoom': "the Union Room's wireless task: no link play",
     'BufferUnionRoomPlayerName': 'no link play: no other player',
     'IsPlayerNotInTrainerTowerLobby': 'no Trainer Tower: TRUE, as FireRed answers anywhere else',
-    'ShouldTryRematchBattle': 'no VS SEEKER yet: FALSE, as FireRed answers for a player who never used it',
     'ValidateSavedWonderCard': 'no Mystery Gift: no card saved',
     'WonderNews_GetRewardInfo': 'no Mystery Gift: no news reward',
     'SetUnlockedPokedexFlags': 'sets the GameCube link unlock flags (save_location.c): no GameCube link',

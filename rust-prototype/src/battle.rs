@@ -2435,6 +2435,9 @@ pub struct Battle {
     pub catch_rate: u16,
     #[serde(default)]
     pub run_tries: u8,
+    /// The Safari Zone game's battle (safari.rs): its bait and rock counts, the factors and the balls left. None in every other battle.
+    #[serde(default)]
+    pub safari: Option<crate::safari::SafariBattle>,
     /// A Pokemon Tower ghost battle (gBattleTypeFlags' BATTLE_TYPE_GHOST), set by `set_ghost` before the battle begins.
     #[serde(default)]
     pub ghost: Ghost,
@@ -2820,6 +2823,7 @@ impl Battle {
             prize_doubled: false,
             catch_rate: 0,
             run_tries: 0,
+            safari: None,
             ghost: Ghost::None,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
@@ -2971,6 +2975,7 @@ impl Battle {
             prize_doubled: false,
             catch_rate: 0,
             run_tries: 0,
+            safari: None,
             ghost: Ghost::None,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
@@ -3109,6 +3114,7 @@ impl Battle {
             prize_doubled: false,
             catch_rate,
             run_tries: 0,
+            safari: None,
             ghost: Ghost::None,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
@@ -3285,7 +3291,9 @@ impl Battle {
             2 => 20,
             3 => 15,
             4 => 10,
-            5 => return Err("Safari Ball needs Safari catch-factor setup".into()),
+            // Cmd_handleballthrow (battle_script_commands.c 9540): the SAFARI BALL is 1.5 in the Safari Zone game; anywhere else it is not thrown.
+            5 if self.safari.is_some() => 15,
+            5 => return Err("The SAFARI BALL is thrown only in the Safari Zone.".into()),
             6 => {
                 if self.catch_context.target_is_water_or_bug {
                     30
@@ -3500,6 +3508,86 @@ impl Battle {
         // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155) and the action's end.
         self.end_action_by_player();
         self.handle_ball_throw(ball)
+    }
+    /// The Safari Zone game's battle begins (battle_main.c 2282-2287): the foe's flee and catch numbers from its species' row.
+    /// `balls` is gNumSafariBalls. Nothing of the player's is in the battle: no Pokemon is sent out (`safari_battle`).
+    pub fn begin_safari(&mut self, flee_rate: u8, catch_rate: u8, balls: u8) {
+        self.safari = Some(crate::safari::SafariBattle::new(flee_rate, catch_rate, balls));
+    }
+    /// One Safari line from the battle data, with the placeholders FireRed's text uses filled in.
+    fn safari_line(&mut self, id: &str, player: &str) -> Result<(), String> {
+        let foe = self.mons[1].name.to_uppercase();
+        let line = crate::engine::text_of(engine_data()?, id, &[("{B_PLAYER_NAME}", player), ("{B_OPPONENT_MON1_NAME}", &foe), ("{B_BUFF1}", &foe), ("{PLAY_SE SE_FLEE}", ""), ("{PLAY_SE SE_DING_DONG}", "")])
+            .ok_or_else(|| format!("The line {id} is missing from the battle data."))?;
+        // The sound tags and pauses that open and close a line are the screen's (text_of leaves none of them).
+        self.say(line, Some(id));
+        Ok(())
+    }
+    /// HandleAction_SafariZoneBallThrow (battle_main.c 4371-4380) and BattleScript_SafariBallThrow: one SAFARI BALL goes, "{PLAYER} used
+    /// SAFARI BALL!", then Cmd_handleballthrow with the catch factor's rate (battle_script_commands.c 9496-9560). A throw that does not
+    /// catch with no ball left prints STRINGID_OUTOFSAFARIBALLS and the battle ends as B_OUTCOME_NO_SAFARI_BALLS. Returns whether caught.
+    pub fn safari_ball(&mut self, player: &str) -> Result<bool, String> {
+        let Some(sf) = self.safari.as_mut() else { return Err("This is not a Safari Zone battle.".into()) };
+        if sf.balls == 0 || self.winner.is_some() {
+            return Err("There are no SAFARI BALLS to throw.".into());
+        }
+        sf.balls -= 1;
+        self.catch_rate = sf.throw_rate();
+        let caught = self.throw_ball(5, player, "SAFARI BALL")?;
+        let sf = self.safari.as_mut().ok_or("This is not a Safari Zone battle.")?;
+        if !caught && sf.balls == 0 {
+            sf.out_of_balls = true;
+            self.winner = Some(2);
+            self.fled = true;
+            self.safari_line("STRINGID_OUTOFSAFARIBALLS", player)?;
+        }
+        Ok(caught)
+    }
+    /// HandleAction_ThrowBait (battle_main.c 4383-4396), BattleScript_ThrowBait: "{PLAYER} threw some BAIT at the {FOE}!"
+    pub fn safari_bait(&mut self, player: &str) -> Result<(), String> {
+        let roll = self.rng.next();
+        let Some(sf) = self.safari.as_mut() else { return Err("This is not a Safari Zone battle.".into()) };
+        sf.throw_bait(roll);
+        self.end_action_by_player();
+        self.safari_line("STRINGID_THREWBAIT", player)
+    }
+    /// HandleAction_ThrowRock (battle_main.c 4398-4412), BattleScript_ThrowRock: "{PLAYER} threw a ROCK at the {FOE}!"
+    pub fn safari_rock(&mut self, player: &str) -> Result<(), String> {
+        let roll = self.rng.next();
+        let Some(sf) = self.safari.as_mut() else { return Err("This is not a Safari Zone battle.".into()) };
+        sf.throw_rock(roll);
+        self.end_action_by_player();
+        self.safari_line("STRINGID_THREWROCK", player)
+    }
+    /// HandleAction_SafariZoneRun (battle_main.c 4414-4421): the battle ends as B_OUTCOME_RAN, with the flee sound and no line.
+    pub fn safari_run(&mut self) -> Result<(), String> {
+        if self.safari.is_none() {
+            return Err("This is not a Safari Zone battle.".into());
+        }
+        self.fled = true;
+        self.winner = Some(2);
+        Ok(())
+    }
+    /// The foe's turn in the Safari Zone game: AI_Safari's if_random_safari_flee (battle_ai_script_commands.c 1713-1736), then either it
+    /// flees ("Wild {FOE} fled!", B_OUTCOME_MON_FLED) or HandleAction_WatchesCarefully (battle_main.c 4335-4369) says what it does.
+    pub fn safari_foe_turn(&mut self) -> Result<(), String> {
+        if self.winner.is_some() {
+            return Ok(());
+        }
+        let roll = self.rng.next();
+        let flees = self.safari.as_ref().ok_or("This is not a Safari Zone battle.")?.flees(roll);
+        if flees {
+            self.fled = true;
+            self.winner = Some(2);
+            return self.safari_line("STRINGID_WILDPKMNFLED", "");
+        }
+        let watch = self.safari.as_mut().ok_or("This is not a Safari Zone battle.")?.watch();
+        let id = match watch {
+            crate::safari::Watch::Carefully => "STRINGID_PKMNWATCHINGCAREFULLY",
+            crate::safari::Watch::Angry => "STRINGID_PKMNANGRY",
+            crate::safari::Watch::Eating => "STRINGID_PKMNEATING",
+        };
+        self.safari_line(id, "")
     }
     fn handle_ball_throw(&mut self, ball: u16) -> Result<bool, String> {
         if self.ghost != Ghost::None {

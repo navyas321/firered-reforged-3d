@@ -222,6 +222,19 @@ assert [m[0] for m in trainers[str(trainer_ids['TRAINER_BUG_CATCHER_ANTHONY'])][
 # Every trainer FireRed names is imported or dropped for a reason the report gives; no other is left out.
 named = [t for t in trainer_ids if t != 'TRAINER_NONE' and not t.startswith(('TRAINERS_COUNT', 'MAX_TRAINERS'))]
 assert sorted(named) == sorted([t['key'] for t in trainers.values()] + list(dropped)), sorted(set(named) - {t['key'] for t in trainers.values()} - set(dropped))
+# The VS SEEKER's table (vs_seeker.c sRematches, VS-6): one row per route trainer, up to six trainer ids (the first team, then five
+# later slots; a slot is a new id, SKIP or empty). SKIP is 0xFFFF, an empty slot 0, as FireRed's own array holds them.
+SKIP = 0xFFFF
+rematch_text = read('src/vs_seeker.c').split('sRematches[] =', 1)[1].split('\n};', 1)[0]
+rematches = []
+for ids_text in re.findall(r'\{\s*\{([^{}]*)\}\s*,\s*MAP\(\w+\)\s*\}', rematch_text):
+    row = [SKIP if n.strip() == 'SKIP' else trainer_ids[n.strip()] for n in ids_text.replace('\n', ' ').split(',') if n.strip()]
+    assert 2 <= len(row) <= 6 and all(t == SKIP or str(t) in trainers for t in row), ids_text
+    rematches.append(row + [0] * (6 - len(row)))
+# FireRed's own counts (design VS-SEEKER-and-rematches section 2.5): 221 rows, 85 with a stronger team, 130 stronger teams in all.
+stronger = [[t for t in row[1:] if t not in (0, SKIP, row[0])] for row in rematches]
+assert len(rematches) == 221 and sum(1 for s in stronger if s) == 85 and sum(len(s) for s in stronger) == 130, (len(rematches), sum(1 for s in stronger if s), sum(len(s) for s in stronger))
+assert rematches[0] == [trainer_ids['TRAINER_YOUNGSTER_BEN'], trainer_ids['TRAINER_YOUNGSTER_BEN_2'], SKIP, trainer_ids['TRAINER_YOUNGSTER_BEN_3'], trainer_ids['TRAINER_YOUNGSTER_BEN_4'], 0], rematches[0]
 experience = [[0]*101 for _ in range(6)]
 for g, n, value in re.findall(r'^EXP (\d+) (\d+) (\d+)$', resolved, re.M):
     experience[int(g)][int(n)] = int(value)
@@ -422,11 +435,16 @@ assert (by_key['INGAME_TRADE_NIDORAN']['nickname'], by_key['INGAME_TRADE_NIDORAN
 assert (by_key['INGAME_TRADE_NIDORINOA']['nickname'], by_key['INGAME_TRADE_NIDORINOA']['species']) == ('NINA', ids['SPECIES_NIDORINA'])
 assert by_key['INGAME_TRADE_LICKITUNG']['requested_species'] == ids['SPECIES_GOLDUCK']
 assert by_key['INGAME_TRADE_MR_MIME']['requested_species'] == ids['SPECIES_ABRA'] and by_key['INGAME_TRADE_MR_MIME']['personality'] == 0x9cae
-data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers, encounter_songs=encounter_songs,
-    natures=natures, experience=experience, text=text, choice_lists=choice_lists, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets, tutor_learnsets=tutor_learnsets, tutor_moves=tutor_moves, in_game_trades=in_game_trades, species_labels=species_labels)
+# The FAME CHECKER (0.17.0; fame_checker.c, data/text/fame_checker.inc): the sixteen people, their facts and the scripts that unlock them.
+from import_fame import fame_table
+fame_files = sorted(p.relative_to(REF).as_posix() for p in [*REF.glob('data/maps/*/scripts.inc'), *REF.glob('data/scripts/*.inc')]
+    if re.search(r'^\s*famechecker\s', p.read_text(encoding='utf-8'), re.M))
+fame = fame_table(read, fame_files, trainer_ids, trainers)
+data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers, rematches=rematches, encounter_songs=encounter_songs,
+    natures=natures, experience=experience, text=text, choice_lists=choice_lists, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets, tutor_learnsets=tutor_learnsets, tutor_moves=tutor_moves, in_game_trades=in_game_trades, species_labels=species_labels, fame=fame)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 (ROOT/'data/core-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources,
     status='Imported tables; new runtime behaviour unverified against original C.',
-    counts=dict(species=len(species), moves=len(moves), items=len(item_data), item_effects=len(item_effects), choice_sets=len(multichoice), choice_rows=choice_row_count, choice_list_menus=len(list_menu), in_game_trades=len(in_game_trades))), indent=2)+'\n')
+    counts=dict(rematch_rows=len(rematches), species=len(species), moves=len(moves), items=len(item_data), item_effects=len(item_effects), choice_sets=len(multichoice), choice_rows=choice_row_count, choice_list_menus=len(list_menu), in_game_trades=len(in_game_trades), fame_persons=len(fame['persons']), fame_sites=len(fame['sites']))), indent=2)+'\n')
 print(f'Imported {len(species)} species entries, {len(moves)} moves, {len(item_data)} items and six growth tables.')
 print(f'Imported {len(trainers)} trainers; left out {len(dropped)} with no Pokemon (Ruby and Sapphire leftovers)')

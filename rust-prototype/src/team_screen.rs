@@ -816,6 +816,23 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
             (Err(refusal), _) => line(refusal.line()),
             (Ok(()), None) => line(fm::CANT_USE_HERE),
         }
+    } else if k == fm::SURF && fm::is_on(&session.data, &session.state, k) {
+        // SetUpFieldMove_Surf (party_menu.c 4061) and DisplayCantUseSurfMessage: where he faces water to surf on, the card closes and the
+        // Pokemon's scene plays; its release is the jump onto the water (surf_field.rs). Else FireRed's line for why not.
+        match (firered_native_prototype::surf::card(&s.world, &s.game), who) {
+            (Ok(()), Some(who)) if super::surf_field::begin(field, s, &session.data, &session.state.party, who) => {
+                team.close();
+                None
+            }
+            (Err(why), _) => line(why),
+            _ => line(fm::CANT_USE_HERE),
+        }
+    } else if k == fm::STRENGTH && fm::is_on(&session.data, &session.state, k) {
+        // SetUpFieldMove_Strength (fldeff_strength.c): in front of a boulder and not surfing; under Modern it is in use already, so FireRed's
+        // words for that. Else "Can't use that here."
+        let ahead = s.game.position.offset(s.game.facing);
+        let boulder = field.actors.actors.iter().any(|a| a.present && a.at == ahead && a.object.script == "EventScript_StrengthBoulder");
+        if s.game.surf.is_none() && boulder { line(fm::STRENGTH_IN_USE) } else { line(fm::CANT_USE_HERE) }
     } else {
         line(fm::NOT_BUILT)
     };

@@ -843,11 +843,50 @@ impl Screen {
         }
         false
     }
+    /// The Safari Zone game's menu (battle_controller_safari.c; BALL, BAIT, ROCK, RUN): the place pressed, 0 to 3. The player's action comes
+    /// first, then the foe's turn (it flees or watches) unless the battle is over.
+    fn safari_act(&mut self, place: usize, session: &mut super::persistence::Session) {
+        if self.battle.winner.is_some() {
+            self.error = "The battle has already ended!".into();
+            return;
+        }
+        let player = session.state.player_name().to_string();
+        let done = match place {
+            0 => {
+                if session.state.player_and_storage_full() {
+                    self.error = firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(&session.data, "gText_BoxFull"), "", "");
+                    return;
+                }
+                self.battle.safari_ball(&player).map(|_| ())
+            }
+            1 => self.battle.safari_bait(&player),
+            2 => self.battle.safari_rock(&player),
+            _ => self.battle.safari_run(),
+        };
+        match done {
+            Err(e) => self.error = e,
+            Ok(()) if self.battle.winner.is_none() => {
+                if let Err(e) = self.battle.safari_foe_turn() {
+                    self.error = e;
+                }
+            }
+            Ok(()) => {}
+        }
+    }
     pub(super) fn act(&mut self, action: Action, session: &mut super::persistence::Session) {
         self.error.clear();
         // MG-4: a lit MEGA EVOLUTION is for the move chosen next: going to the team, the bag, a ball, running or back out puts it out.
         if matches!(action, Action::Team | Action::Bag | Action::Run | Action::Catch | Action::Reset | Action::Close) {
             self.battle.mega_choose(false);
+        }
+        if self.battle.safari.is_some() {
+            match action {
+                Action::Move(place) => self.safari_act(place.min(3), session),
+                Action::Catch => self.safari_act(0, session),
+                Action::Run => self.safari_act(3, session),
+                _ => {}
+            }
+            return;
         }
         match action {
             // A double battle's switches and items are not on the engine yet (D-3: `DoubleAction::Switch`).
@@ -1145,7 +1184,8 @@ pub(super) fn stage_stack_heights() -> [f32; 2] {
 /// A card by battler is shown when the battle has that battler and its place is not left empty (B-8: nobody left for it; while the
 /// director is playing a turn (`playing`) the cards show what it plays, so a place stays until its faint has been seen).
 pub(super) fn card_shown(battle: &Battle, battler: usize, playing: bool) -> bool {
-    battler < battle.mons.len() && (playing || !battle.absent.get(battler).copied().unwrap_or(false))
+    // The Safari Zone game has no Pokemon of the player's in it: no card for battler 0 (and the foe's alone stands).
+    battler < battle.mons.len() && !(battler == 0 && battle.safari.is_some()) && (playing || !battle.absent.get(battler).copied().unwrap_or(false))
 }
 /// Each card's display and outline (R-2 D-8): the places in use show their card, the battler choosing has its card outlined, and the
 /// card the target marker is on has the marker's outline.
@@ -1591,11 +1631,12 @@ fn battle_key(keys: &ButtonInput<KeyCode>, screen: &Screen) -> Option<Action> {
     } else if keys.just_pressed(KeyCode::Digit2) {
         Some(Action::Move(1))
     } else if keys.just_pressed(KeyCode::Digit3) {
-        if screen
-            .battle
-            .mons
-            .first()
-            .map_or(false, |m| m.moves.len() > 2)
+        if screen.battle.safari.is_some()
+            || screen
+                .battle
+                .mons
+                .first()
+                .map_or(false, |m| m.moves.len() > 2)
         {
             Some(Action::Move(2))
         } else {
@@ -1624,8 +1665,13 @@ fn battle_key(keys: &ButtonInput<KeyCode>, screen: &Screen) -> Option<Action> {
 /// Whether this battle has the thing a button stands for: a move in that slot, a ball and running only
 /// against a wild Pokémon, the team in a world battle, and Restart and Return only in the rival's own
 /// battle. A button without it is not drawn at all (0.6.1: no "-" pills).
-pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, integrated: bool, party: usize, mega: bool) -> bool {
+pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, integrated: bool, party: usize, mega: bool, safari: bool) -> bool {
     let _ = party;
+    // The Safari Zone game's menu is FireRed's four: BALL, BAIT, ROCK, RUN (battle_message.c gText_SafariZoneMenu): the moves' four
+    // places, and nothing else (the party, the BAG, the ball's arrows and the practice battle's buttons are not there).
+    if safari {
+        return matches!(action, Action::Move(slot) if slot < own_moves);
+    }
     match action {
         Action::Move(slot) => slot < own_moves,
         // CT-5: a ball may be thrown at a trainer's Pokemon too, as FireRed's BAG lets it (the battle says why it is no use: "The TRAINER
@@ -1643,6 +1689,13 @@ pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, int
         Action::Bag | Action::BagItem(_) | Action::BagBack => integrated,
     }
 }
+/// How many of the first row's places the battle has: the chooser's moves, or in the Safari Zone game the menu's four (BALL, BAIT,
+/// ROCK, RUN), which stand in the moves' places and take their keys.
+pub(super) fn command_moves(screen: &Screen) -> usize {
+    if screen.battle.safari.is_some() { SAFARI_MENU.len() } else { screen.battle.mons[screen.chooser()].moves.len() }
+}
+/// The Safari Zone game's menu, in FireRed's order (gText_SafariZoneMenu: "BALL BAIT / ROCK RUN"), one word per place of the first row.
+pub(super) const SAFARI_MENU: [&str; 4] = ["SAFARI BALL", "BAIT", "ROCK", "RUN"];
 /// One cell of the command bar's grid (D-467): a button, or the ball's button with its two arrows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Cell {
@@ -1692,10 +1745,10 @@ fn cell_label(action: Action) -> &'static str {
     }
 }
 /// A cell exists only when something in it does (the same `button_exists` that shows and hides every button).
-pub(super) fn command_cells(own_moves: usize, is_wild: bool, integrated: bool, party: usize, mega: bool) -> [Vec<Cell>; 2] {
+pub(super) fn command_cells(own_moves: usize, is_wild: bool, integrated: bool, party: usize, mega: bool, safari: bool) -> [Vec<Cell>; 2] {
     let has = |c: &&Cell| match c {
-        Cell::Button(a) => button_exists(*a, own_moves, is_wild, integrated, party, mega),
-        Cell::Ball => button_exists(Action::Catch, own_moves, is_wild, integrated, party, mega),
+        Cell::Button(a) => button_exists(*a, own_moves, is_wild, integrated, party, mega, safari),
+        Cell::Ball => button_exists(Action::Catch, own_moves, is_wild, integrated, party, mega, safari),
     };
     [BAR_CELLS[0].iter().filter(has).copied().collect(), BAR_CELLS[1].iter().filter(has).copied().collect()]
 }
@@ -1727,7 +1780,7 @@ pub(super) fn fit_command_bar(
     if !screen.active {
         return;
     }
-    let cells = command_cells(screen.battle.mons[screen.chooser()].moves.len(), screen.battle.is_wild, screen.integrated, 0, screen.battle.mega_offer().is_some());
+    let cells = command_cells(command_moves(&screen), screen.battle.is_wild, screen.integrated, 0, screen.battle.mega_offer().is_some(), screen.battle.safari.is_some());
     let columns = grid_columns(&cells);
     let mut width = 0.;
     for (row, mut node, computed) in &mut rows {
@@ -1961,14 +2014,14 @@ pub(super) fn draw(
     *played = now;
     // A button for something this battle does not have (a fifth move slot, a ball against a trainer, the
     // rival battle's own two keys in a world battle) takes no room at all: no "-" pills (0.6.1).
-    let own_moves = screen.battle.mons[screen.chooser()].moves.len();
+    let own_moves = command_moves(&screen);
     if screen.active {
         for (action, _, _, mut node) in &mut button_vis {
             let arrows = !matches!(action, Action::BallPrev | Action::BallNext) || several;
             // The old man's menu: FIGHT, BAG, POKeMON and RUN as FireRed draws them; his moves are not the player's.
             let exists = match &screen.demo {
                 Some(_) => matches!(action, Action::Bag | Action::Team | Action::Run) || (bagging.is_some() && matches!(action, Action::BagItem(_) | Action::BagBack)),
-                None => button_exists(*action, own_moves, screen.battle.is_wild, screen.integrated, session.state.party.len(), screen.battle.mega_offer().is_some()),
+                None => button_exists(*action, own_moves, screen.battle.is_wild, screen.integrated, session.state.party.len(), screen.battle.mega_offer().is_some(), screen.battle.safari.is_some()),
             };
             let want = if arrows && exists { Display::Flex } else { Display::None };
             if node.display != want {
@@ -2385,6 +2438,17 @@ pub(super) fn draw(
                 };
                 (key, words)
             }
+            Action::Move(slot) if screen.battle.safari.is_some() => {
+                let key = if ui { n(super::gamepad::MOVE_BUTTONS[slot]).to_string() } else { (slot + 1).to_string() };
+                let words = match (slot, &screen.battle.safari) {
+                    (0, Some(safari)) => format!("{}  x{}", SAFARI_MENU[0], safari.balls),
+                    _ => SAFARI_MENU.get(slot).map_or_else(String::new, |w| w.to_string()),
+                };
+                if slot == 0 && screen.battle.safari.as_ref().is_some_and(|s| s.balls == 0) {
+                    c = grey;
+                }
+                (key, words)
+            }
             Action::Move(slot) => {
                 let m = &screen.battle.mons[screen.chooser()];
                 if slot < m.moves.len() {
@@ -2608,7 +2672,7 @@ mod tests {
                     }
                 }
                 assert!(shown[0] == first && shown[1] == second, "{moves} moves, {what}: {shown:?}");
-                assert!(shown[0] == command_cells(moves, wild, integrated, 0, false)[0] && shown[1] == command_cells(moves, wild, integrated, 0, false)[1], "{what}: the layout is built from command_cells");
+                assert!(shown[0] == command_cells(moves, wild, integrated, 0, false, false)[0] && shown[1] == command_cells(moves, wild, integrated, 0, false, false)[1], "{what}: the layout is built from command_cells");
                 let want = grid_columns(&[first.clone(), second.clone()]);
                 let grid: Vec<bevy::ui::RepeatedGridTrack> = bevy::ui::RepeatedGridTrack::flex(want as u16, 1.);
                 assert!(columns[0] == grid && columns[1] == grid && want >= MIN_COLUMNS, "{moves} moves, {what}: both rows on {want} columns");
@@ -3035,12 +3099,12 @@ mod tests {
     /// pressed by M, lit by its own press, and put out by the same press again.
     #[test]
     fn the_mega_button_is_a_cell_only_while_on_offer() {
-        let (plain, offered) = (command_cells(4, true, true, 3, false), command_cells(4, true, true, 3, true));
+        let (plain, offered) = (command_cells(4, true, true, 3, false, false), command_cells(4, true, true, 3, true, false));
         assert!(!plain.iter().flatten().any(|c| *c == Cell::Button(Action::Mega)));
         assert_eq!(offered[1].first(), Some(&Cell::Button(Action::Mega)));
         assert_eq!(offered[0], plain[0], "the moves' row is the same");
         assert_eq!(offered[1][1..], plain[1][..], "every other command keeps its place");
-        assert!(!button_exists(Action::Mega, 4, true, true, 3, false) && button_exists(Action::Mega, 4, false, true, 3, true));
+        assert!(!button_exists(Action::Mega, 4, true, true, 3, false, false) && button_exists(Action::Mega, 4, false, true, 3, true, false));
         let mut keys = bevy::input::ButtonInput::<bevy::prelude::KeyCode>::default();
         keys.press(bevy::prelude::KeyCode::KeyM);
         assert_eq!(super::battle_key(&keys, &super::Screen::new(true)), Some(Action::Mega));
@@ -3079,7 +3143,7 @@ mod tests {
         give_key_stone(&mut s);
         screen.battle = build(&screen, &s);
         assert_eq!(screen.battle.mega_offer().map(|f| f.key.as_str()), Some("pinsir_mega"));
-        assert!(command_cells(4, false, false, 1, true)[1].contains(&Cell::Button(Action::Mega)));
+        assert!(command_cells(4, false, false, 1, true, false)[1].contains(&Cell::Button(Action::Mega)));
         // Lit by the press, out by the press again, out by going to the team.
         screen.act(Action::Mega, &mut s);
         assert!(screen.battle.mega.choice[0]);
@@ -3097,7 +3161,7 @@ mod tests {
         assert!(said.contains("PINSIRITE is reacting to"), "{said}");
         assert_eq!(screen.battle.mons[0].mega.as_deref(), Some("pinsir_mega"));
         assert!(screen.battle.mega_offer().is_none() && !screen.battle.mega.choice[0], "spent for the battle");
-        assert!(!command_cells(4, false, false, 1, screen.battle.mega_offer().is_some())[1].contains(&Cell::Button(Action::Mega)));
+        assert!(!command_cells(4, false, false, 1, screen.battle.mega_offer().is_some(), false)[1].contains(&Cell::Button(Action::Mega)));
         for _ in 0..120 {
             if screen.battle.winner.is_some() {
                 break;
@@ -3256,7 +3320,7 @@ mod tests {
     #[test]
     fn a_button_is_drawn_only_for_what_the_battle_has() {
         // A wild battle in the world, two moves: both moves, the ball, running and the team.
-        let wild = |a| button_exists(a, 2, true, true, 3, false);
+        let wild = |a| button_exists(a, 2, true, true, 3, false, false);
         assert!(wild(Action::Move(0)) && wild(Action::Move(1)));
         assert!(!wild(Action::Move(2)) && !wild(Action::Move(3)), "no button for a move the Pokemon does not have");
         assert!(wild(Action::Catch) && wild(Action::Run) && wild(Action::Team));
@@ -3266,11 +3330,11 @@ mod tests {
             assert!(choice.chars().all(|c| !c.is_lowercase() || c == 'é'), "{choice} is not in capitals");
         }
         // A trainer battle in the world: a ball (FireRed's lines say why it is no use), no running.
-        let trainer = |a| button_exists(a, 4, false, true, 6, false);
+        let trainer = |a| button_exists(a, 4, false, true, 6, false, false);
         assert!((0..4).all(|s| trainer(Action::Move(s))));
         assert!(trainer(Action::Catch) && !trainer(Action::Run) && trainer(Action::Team));
         // The rival's own battle screen: its two keys, and nothing it cannot do.
-        let rival = |a| button_exists(a, 2, false, false, 1, false);
+        let rival = |a| button_exists(a, 2, false, false, 1, false, false);
         assert!(rival(Action::Reset) && rival(Action::Close));
         assert!(!rival(Action::Catch) && !rival(Action::Run) && !rival(Action::Team));
         // The chooser always has six cards (the empty ones are drawn empty); the learning prompt always its five.
@@ -3371,6 +3435,75 @@ mod tests {
         screen.battle = Battle::wild(&screen.data, player, foe, rate, 5);
         screen.battle.begin().unwrap();
         screen
+    }
+
+    /// The Safari Zone game's battle, from the player's presses on its menu (BALL, BAIT, ROCK, RUN stand in the moves' four places and
+    /// take their keys): the menu is FireRed's four and nothing else; BAIT halves and ROCK doubles the catch factor as battle_main.c 4383-4412
+    /// do (20 down to 10, 5, then 3 where it would be 2 or less; up to 6, 12, then 20 where it would pass it), each with FireRed's line
+    /// (STRINGID_THREWBAIT, STRINGID_THREWROCK) and the foe's turn after it (it flees, or "is eating!" and "is angry!" while the count
+    /// lasts); a BALL costs one SAFARI BALL ("{PLAYER} used SAFARI BALL!"), and a throw that does not catch with none left ends the battle
+    /// with the ANNOUNCER's line (B_OUTCOME_NO_SAFARI_BALLS); RUN ends it at once, with no line from the foe. The foe's flee roll is a draw,
+    /// so the walk is made under many seeds and each is checked against what FireRed does whichever way the draw fell.
+    #[test]
+    fn the_safari_menu_throws_balls_bait_and_rocks_as_firered_does() {
+        let mut s = session(Some(0));
+        // The menu: the four places, none of the ordinary buttons.
+        let cells = super::command_cells(super::SAFARI_MENU.len(), true, true, 6, false, true);
+        assert_eq!((cells[0].len(), cells[1].len()), (4, 0), "BALL BAIT / ROCK RUN, in the moves' places");
+        for gone in [Action::Bag, Action::Team, Action::Run, Action::Catch, Action::BallPrev, Action::Reset, Action::Close] {
+            assert!(!super::button_exists(gone, 4, true, true, 6, false, true), "{gone:?} is not on the Safari menu");
+        }
+        let start = |s: &Sess, seed: u32, balls: u8, catch_rate: u8| {
+            let mut screen = wild_screen(s, false);
+            screen.battle.rng.state = seed;
+            screen.battle.begin_safari(0, catch_rate, balls);
+            screen
+        };
+        let foe = |screen: &super::Screen| screen.battle.mons[1].name.to_uppercase();
+        let said = |screen: &super::Screen, text: &str| screen.battle.log.iter().any(|l| l.contains(text));
+        for seed in 1..=40u32 {
+            // BAIT and ROCK change the catch factor (20 with a catch rate of 255) and are said as FireRed says them.
+            let mut screen = start(&s, seed, 30, 255);
+            let (mut factors, mut over) = (Vec::new(), false);
+            for place in [1, 1, 1, 2, 2, 2] {
+                screen.act(Action::Move(place), &mut s);
+                if screen.battle.winner.is_some() {
+                    over = true;
+                    break;
+                }
+                factors.push(screen.battle.safari.as_ref().unwrap().catch);
+            }
+            assert!(said(&screen, &format!("RED threw some BAIT at the {}!", foe(&screen))), "{:?}", screen.battle.log);
+            if over {
+                // It fled in the middle of the walk: the battle is over with FireRed's line.
+                assert!(said(&screen, &format!("Wild {} fled!", foe(&screen))), "{:?}", screen.battle.log);
+                assert_eq!((screen.battle.winner, screen.battle.fled), (Some(2), true));
+            } else {
+                assert_eq!(factors, [10, 5, 3, 6, 12, 20], "FireRed's halving (never under 3) and doubling (at most 20)");
+                assert!(said(&screen, &format!("RED threw a ROCK at the {}!", foe(&screen))));
+                assert!(said(&screen, "is angry!") || said(&screen, "is watching") || said(&screen, "is eating!"), "the foe's turn is said: {:?}", screen.battle.log);
+            }
+            // BALL: one SAFARI BALL a throw; a catch rate of 0 can never catch, so the second throw ends the game.
+            let mut screen = start(&s, seed, 2, 0);
+            screen.act(Action::Move(0), &mut s);
+            assert!(said(&screen, "RED used SAFARI BALL!") && screen.battle.safari.as_ref().unwrap().balls == 1, "{:?}", screen.battle.log);
+            assert!(!screen.battle.caught);
+            if screen.battle.winner.is_none() {
+                screen.act(Action::Move(0), &mut s);
+                if screen.battle.winner.is_none() {
+                    panic!("two throws and the game is not over: {:?}", screen.battle.log);
+                }
+                if screen.battle.safari.as_ref().unwrap().out_of_balls {
+                    assert!(said(&screen, "You're out of SAFARI BALLS! Game over!"), "{:?}", screen.battle.log);
+                    assert_eq!((screen.battle.winner, screen.battle.safari.as_ref().unwrap().balls), (Some(2), 0));
+                }
+            }
+            // RUN: the battle ends at once as RAN, and the foe says nothing.
+            let mut screen = start(&s, seed, 30, 45);
+            let lines = screen.battle.log.len();
+            screen.act(Action::Move(3), &mut s);
+            assert_eq!((screen.battle.winner, screen.battle.fled, screen.battle.log.len()), (Some(2), true, lines), "RUN says nothing and the foe does not take its turn");
+        }
     }
 
     /// CH-4, CH-5, CH-6: the ball button throws the selected ball at one press, with one kind or several; left and right
