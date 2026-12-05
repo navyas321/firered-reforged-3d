@@ -531,6 +531,9 @@ impl Vm {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
+        // The game's own scripts ask which world they run in (SV-11 to SV-14): VAR_GAME_MODERN_WORLD is 1 where the preset has what FireRed
+        // does not (`Rules::beyond_kanto`). Only the runner writes it; FireRed's scripts never read it.
+        let _ = state.events.var_set(crate::own_scenes::VAR_GAME_MODERN_WORLD, u16::from(state.rules().beyond_kanto()));
         for _ in 0..budget {
             let Some(pc) = self.pc else {
                 return Ok(Step::End);

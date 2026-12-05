@@ -1582,6 +1582,12 @@ impl Rules {
     pub fn shoes_from_start(self) -> bool {
         self.preset() != Preset::FireRed
     }
+    /// What FireRed does not have and the owner's rules add beyond Kanto (POKEDEX-every-kind-in-one-game.md PX-5 to PX-11, 0.23.0 SV-11 to SV-14):
+    /// the Hoenn visitors, Celio's three starters, the ROOT and CLAW FOSSILs and the two event tickets. Under FireRed original (the cartridge exactly)
+    /// none of it is there; it follows the preset, as NO HMs does.
+    pub fn beyond_kanto(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
     /// AUTOSAVE's value (on until a save says otherwise).
     pub fn autosave(self) -> bool {
         self.autosave.unwrap_or(true)

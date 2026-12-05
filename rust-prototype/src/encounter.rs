@@ -182,6 +182,9 @@ pub struct LandStep {
     pub repel_steps: u16,
     pub repel_lead_level: Option<u8>,
     pub modifiers: RateModifiers,
+    /// The map's Hoenn visitors for this way of meeting (visitors.rs, SV-11), `None` where the gate is shut: Modern only, once Hoenn is
+    /// linked. With none, the draw is FireRed's exactly (no extra draw is made).
+    pub visitors: Option<&'static [crate::visitors::Kind]>,
 }
 
 /// FLAG_SYS_UNLOCKED_TANOBY_RUINS (include/constants/flags.h: SYS_FLAGS 0x800 + 0x49).
@@ -406,12 +409,16 @@ impl Data {
         let index = table.boundaries().iter().position(|&end| roll < end).unwrap();
         let slot = &land.slots[index];
         let level = choose_level(slot, &mut random);
+        // PX-6: one draw in five is a visitor's (taken evenly from every slot), at this slot's own levels.
+        let visit = step.visitors.filter(|kinds| !kinds.is_empty()).and_then(|kinds| {
+            (random() % crate::visitors::one_in(kinds) == 0).then(|| crate::visitors::pick(kinds, &mut random))
+        });
         if step.repel_steps != 0 && !step.repel_lead_level.is_some_and(|lead| level >= lead) {
             state.failed_rate(land.rate, step.repel_steps);
             return None;
         }
         state.reset_modifiers();
-        Some((slot.species.clone(), level))
+        Some((visit.map_or_else(|| slot.species.clone(), str::to_string), level))
     }
 
     /// Roll land encounter for given map.
