@@ -43,13 +43,34 @@ pub struct Row {
 /// Champion PIDGEOT 59, ALAKAZAM 57, RHYDON 59 and three more by his first partner (SQUIRTLE: ARCANINE, EXEGGUTOR, BLASTOISE 63; BULBASAUR:
 /// GYARADOS, ARCANINE, VENUSAUR 63; CHARMANDER: EXEGGUTOR, GYARADOS, CHARIZARD 63): his first partner's last form. LANCE (413) is not in
 /// this table: his form is drawn anew for each battle (`LANCE`, league::lance_draw).
-/// TODO(PA design, ROAD 0.24.0): the League's SECOND teams (opponents.h 735 to 741: the rematch of the Elite Four and the Champion, fought once
-/// FLAG_SYS_CAN_LINK_WITH_RS is set after the SAPPHIRE's delivery) have NO row here on purpose. Which of them Mega Evolve, and with which stone,
-/// is the Mega list for the second teams, which the PA design has still to give; none is invented. Until then `row_for` answers None for 735 to
-/// 741, so each fights with FireRed's own party (`SECOND_TEAMS`).
+/// 0.24.0 (ROAD 0.24.0: "one Mega each, the first team's"): the League's SECOND teams (opponents.h 735 to 741: the rematch of the Elite Four and the
+/// Champion, fought once FLAG_SYS_CAN_LINK_WITH_RS is set after the SAPPHIRE's delivery) hold exactly the Mega of their first team's row: the same
+/// kind and stone (`SECOND_ROWS`, LANCE's `lance_row_second`), under MODERN only, as the first teams'. The stone goes to the Pokemon of that kind
+/// in the second team, the one place a Pokemon can hold it (a stone is the kind's own, MG-9); a second team without that kind gets NOTHING, no
+/// Pokemon is replaced or added: LORELEI_2 (735, no SLOWBRO: DEWGONG, CLOYSTER, PILOSWINE, JYNX, LAPRAS), BRUNO_2 (736, no PINSIR: STEELIX,
+/// HITMONCHAN, HITMONLEE, STEELIX, MACHAMP) and, for the one battle's draw that lands on it, LANCE_2 (738) when the draw is CHARIZARD X (his
+/// second team has no CHARIZARD: GYARADOS, DRAGONITE, KINGDRA, AERODACTYL, DRAGONITE); `NO_MEGA_SECOND` names them.
 /// opponents.h 735 to 741: TRAINER_ELITE_FOUR_LORELEI_2, BRUNO_2, AGATHA_2, LANCE_2 and the Champion's rematch (TERRY by the starter: SQUIRTLE
 /// 739, BULBASAUR 740, CHARMANDER 741). The League's rooms switch to them exactly where FireRed does (`call_if_set FLAG_SYS_CAN_LINK_WITH_RS`).
 pub const SECOND_TEAMS: [u16; 7] = [735, 736, 737, 738, 739, 740, 741];
+
+/// The second teams that hold their first team's Mega, each with a Pokemon of its kind (AGATHA_2's two GENGAR, the Champion's last form by his
+/// first partner): the form of 412, 438, 439 and 440.
+pub const SECOND_ROWS: [Row; 4] = [
+    Row { trainer: 737, form: "gengar_mega", needs_key_stone: true },
+    Row { trainer: 739, form: "blastoise_mega", needs_key_stone: true },
+    Row { trainer: 740, form: "venusaur_mega", needs_key_stone: true },
+    Row { trainer: 741, form: "charizard_mega_x", needs_key_stone: true },
+];
+
+/// The second teams whose first team's Mega kind is not in them, so they hold none (nothing is replaced or added), and the kind that is missing.
+pub const NO_MEGA_SECOND: [(u16, &str); 2] = [(735, "slowbro_mega"), (736, "pinsir_mega")];
+
+/// LANCE_2 (738)'s Mega for a battle: the same pick as his first team's (`lance_row`, the form numbered `number` by `league::lance_draw`), when his
+/// second team has a Pokemon of its kind. AERODACTYL and GYARADOS are on it; CHARIZARD X (3) is not, so that draw gives him none.
+pub fn lance_row_second(number: u16, rule_on: bool, player_has_key_stone: bool) -> Option<&'static Row> {
+    lance_row(number, rule_on, player_has_key_stone).filter(|r| r.form != "charizard_mega_x")
+}
 
 pub const TEAMS: [Row; 17] = [
     Row { trainer: 348, form: "kangaskhan_mega", needs_key_stone: false },
@@ -92,7 +113,7 @@ pub fn row_for(trainer: u16, rule_on: bool, player_has_key_stone: bool) -> Optio
     if !rule_on {
         return None;
     }
-    TEAMS.iter().find(|r| r.trainer == trainer && (player_has_key_stone || !r.needs_key_stone))
+    TEAMS.iter().chain(SECOND_ROWS.iter()).find(|r| r.trainer == trainer && (player_has_key_stone || !r.needs_key_stone))
 }
 
 /// How near a Pokemon of `species` is to the Mega Evolution: the number of its types the Mega Evolution has too (0, 1 or 2).
@@ -228,12 +249,15 @@ mod tests {
     }
 
     /// 0.24.0: the League's second teams are FireRed's own rematch parties (opponents.h 735 to 741), each stronger than the first team of its
-    /// trainer and with no Mega row (the Mega list for them is the PA design's TODO): no stone is ever given to them.
+    /// trainer, and each holds exactly the one Mega of its first team's row (same kind, same stone) when it has a Pokemon of that kind; a team
+    /// without the kind (735, 736) holds none and is named in `NO_MEGA_SECOND`; nothing is replaced or added. LANCE_2 takes the first team's
+    /// draw. Under Modern with the KEY STONE only.
     #[test]
-    fn the_second_teams_are_firereds_own_with_no_mega_row() {
+    fn the_second_teams_hold_the_first_teams_one_mega_where_the_kind_is_there() {
         let data = Data::source();
         // (second, first, size, level of its last Pokemon)
         let rows: [(u16, u16, usize, u8); 7] = [(735, 410, 5, 66), (736, 411, 5, 68), (737, 412, 5, 70), (738, 413, 5, 72), (739, 438, 6, 75), (740, 439, 6, 75), (741, 440, 6, 75)];
+        let kind_of = |form: &str| data.id(&format!("SPECIES_{}", form_named(form).unwrap().kind_key.to_uppercase())).unwrap();
         for (second, first, size, last_level) in rows {
             let two = data.trainer(second).unwrap();
             let one = data.trainer(first).unwrap();
@@ -241,11 +265,45 @@ mod tests {
             assert_eq!(two.party.last().unwrap().1, last_level, "trainer {second}: the ace's level");
             assert!(two.party.iter().map(|p| p.1 as u32).sum::<u32>() > one.party.iter().map(|p| p.1 as u32).sum::<u32>(), "trainer {second}: stronger than the first team");
             assert!(two.party.iter().all(|p| p.4.len() == 4), "trainer {second}: custom moves");
-            for rule in [(true, true), (true, false), (false, true)] {
-                assert!(row_for(second, rule.0, rule.1).is_none(), "trainer {second}: no Mega row until the PA design lists one");
-            }
             assert!(SECOND_TEAMS.contains(&second) && !TEAMS.iter().any(|r| r.trainer == second));
+            // Under FireRed original, or with no KEY STONE, no second team holds a stone.
+            for rule in [(true, false), (false, true), (false, false)] {
+                assert!(row_for(second, rule.0, rule.1).is_none() && lance_row_second(1, rule.0, rule.1).is_none(), "trainer {second}: {rule:?}");
+            }
+            if second == 738 {
+                // LANCE_2: the first team's draw (1 AERODACTYL, 2 GYARADOS hold their own stone; 3 CHARIZARD X has no Pokemon to hold it).
+                assert!(row_for(738, true, true).is_none(), "his Mega is the draw's, not a table row");
+                for number in 1..=3 {
+                    let row = lance_row_second(number, true, true);
+                    let first_row = lance_row(number, true, true).unwrap();
+                    let has_kind = two.party.iter().any(|p| p.0 == kind_of(first_row.form));
+                    assert_eq!(row.map(|r| r.form), has_kind.then_some(first_row.form), "draw {number}");
+                    if let Some(row) = row {
+                        let mut made = two.clone();
+                        let (slot, replaced) = apply(&data, &mut made, row).unwrap();
+                        assert!(!replaced && made.party.len() == size && made.party[slot].0 == kind_of(row.form), "draw {number}: its own Pokemon holds it");
+                    }
+                }
+                assert_eq!([1, 2, 3].map(|n| lance_row_second(n, true, true).is_some()), [true, true, false]);
+                continue;
+            }
+            let first_row = row_for(first, true, true).unwrap();
+            match row_for(second, true, true) {
+                Some(row) => {
+                    assert_eq!((row.form, row.needs_key_stone), (first_row.form, first_row.needs_key_stone), "trainer {second}: the first team's Mega");
+                    let mut made = two.clone();
+                    let (slot, replaced) = apply(&data, &mut made, row).unwrap();
+                    assert!(!replaced, "trainer {second}: a Pokemon of the kind holds it, nothing is replaced");
+                    assert_eq!((made.party.len(), made.party[slot].0), (size, kind_of(row.form)));
+                    assert_eq!(made.party.iter().filter(|p| p.3 == made.party[slot].3 && crate::mega::is_stone(&data.ids.iter().find(|(k, v)| **v == p.3 && k.starts_with("ITEM_")).map(|(k, _)| k.clone()).unwrap_or_default())).count(), 1, "trainer {second}: one stone");
+                }
+                None => {
+                    assert!(NO_MEGA_SECOND.contains(&(second, first_row.form)), "trainer {second}: named");
+                    assert!(!two.party.iter().any(|p| p.0 == kind_of(first_row.form)), "trainer {second}: it has no Pokemon of the kind");
+                }
+            }
         }
+        assert_eq!(SECOND_ROWS.len() + NO_MEGA_SECOND.len() + 1, SECOND_TEAMS.len(), "every second team is a row, named, or LANCE_2");
         assert_eq!(data.trainer(738).unwrap().party[0].0, data.id("SPECIES_GYARADOS").unwrap(), "LANCE's second team opens with GYARADOS");
     }
 }

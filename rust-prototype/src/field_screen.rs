@@ -936,6 +936,7 @@ fn rule_ground(simulation: &Simulation) -> u8 {
 }
 /// TRAINER_ELITE_FOUR_LANCE (opponents.h 413).
 const LANCE_TRAINER: u16 = 413;
+const LANCE_SECOND_TRAINER: u16 = 738;
 fn start_trainer_battle(
     field: &mut Field,
     battle: &mut super::battle_screen::Screen,
@@ -948,12 +949,17 @@ fn start_trainer_battle(
     let rule_on = session.state.rules().mega_evolution() && battle.modern;
     // 0.21.0: LANCE (413) draws one of his three forms anew for each battle, never the one of his last (D-292, league::lance_draw), from the
     // save's own random numbers.
-    let mega = if trainer == LANCE_TRAINER {
+    // 0.24.0: LANCE_2 (738) makes the same pick, and holds it only when his second team has a Pokemon of its kind (mega_teams::lance_row_second).
+    let mega = if trainer == LANCE_TRAINER || trainer == LANCE_SECOND_TRAINER {
         if rule_on && key_stone {
             let last = session.state.events.var_get(firered_native_prototype::league::VAR_LANCE_LAST_MEGA)?;
             let number = firered_native_prototype::league::lance_draw(session.state.rng.next32(), last);
             session.state.events.var_set(firered_native_prototype::league::VAR_LANCE_LAST_MEGA, number)?;
-            firered_native_prototype::mega_teams::lance_row(number, rule_on, key_stone)
+            if trainer == LANCE_TRAINER {
+                firered_native_prototype::mega_teams::lance_row(number, rule_on, key_stone)
+            } else {
+                firered_native_prototype::mega_teams::lance_row_second(number, rule_on, key_stone)
+            }
         } else {
             None
         }
