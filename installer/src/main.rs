@@ -214,12 +214,14 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
             let ok = parts.iter().all(|(_, state, _)| state == "Done");
             write(ok, parts)
         }
-        Some((doing, silent)) => {
+        Some((doing, silent, printed_nothing)) => {
             let minutes = silent.as_secs() / 60;
-            install::trail(&format!("no progress for {minutes} minutes while {doing}; ended"));
+            // The first limit: nothing at all happened. The second: the helper kept busy but printed nothing.
+            let what = if printed_nothing { "printed nothing" } else { "made no progress" };
+            install::trail(&format!("{what} for {minutes} minutes while {doing}; ended"));
             let parts: Vec<_> = parts_now()
                 .into_iter()
-                .map(|(t, st, m)| if st == "Running" { (t, "Failed".into(), format!("Setup made no progress for {minutes} minutes while {doing}.")) } else { (t, st, m) })
+                .map(|(t, st, m)| if st == "Running" { (t, "Failed".into(), format!("Setup {what} for {minutes} minutes while {doing}.")) } else { (t, st, m) })
                 .collect();
             // Cancelled, so the helper ends and the job removes its own work folder; whatever is still left goes too.
             job.cancel.store(true, std::sync::atomic::Ordering::SeqCst);

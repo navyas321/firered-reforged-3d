@@ -664,12 +664,12 @@ fn field_progress(output: &str) -> Option<(String, usize, usize)> {
 }
 
 /// The no-progress watch of a window-less run. Returns None when the job finishes, and Some((what it was doing, how
-/// long nothing changed)) when either limit passes:
+/// long nothing changed, true when it was the second limit: the helper printed nothing)) when either limit passes:
 /// - `limit`: nothing has changed, not the part texts, the activity, the fraction, nor the pulse (a new line a helper
 ///   printed, processor time it used, bytes it wrote). A step that keeps working is not ended.
 /// - `hard`: no new output line and no change of the part texts, the activity or the fraction, however much the
 ///   processor or the disk is used. A helper that spins or writes in a loop and says nothing is not working.
-pub fn watch(st: &Shared, limit: Duration, hard: Duration, poll: Duration) -> Option<(String, Duration)> {
+pub fn watch(st: &Shared, limit: Duration, hard: Duration, poll: Duration) -> Option<(String, Duration, bool)> {
     let (mut last, mut since) = (String::new(), std::time::Instant::now());
     let (mut last_said, mut since_said) = (String::new(), std::time::Instant::now());
     loop {
@@ -685,12 +685,12 @@ pub fn watch(st: &Shared, limit: Duration, hard: Duration, poll: Duration) -> Op
         if now != last {
             (last, since) = (now, std::time::Instant::now());
         } else if since.elapsed() > limit {
-            return Some((doing(), since.elapsed()));
+            return Some((doing(), since.elapsed(), false));
         }
         if said != last_said {
             (last_said, since_said) = (said, std::time::Instant::now());
         } else if since_said.elapsed() > hard {
-            return Some((doing(), since_said.elapsed()));
+            return Some((doing(), since_said.elapsed(), true));
         }
     }
 }
@@ -732,8 +732,9 @@ pub fn scrub(line: &str) -> String {
 fn python_cmd(work: &Path, script: &str) -> std::process::Command {
     let mut cmd = system::hidden(python(work));
     // The embedded Python ignores PYTHON* variables (its ._pth file makes it isolated), so UTF-8
-    // mode and no-bytecode are passed as options.
-    cmd.args(["-X", "utf8", "-B"]).arg(repo(work).join("rust-prototype").join(script))
+    // mode and no-bytecode are passed as options. -u: output into a pipe is not held back, so a line a stage prints
+    // reaches Setup's watch as it is printed (import_all.py passes -u on to the stages it starts).
+    cmd.args(["-u", "-X", "utf8", "-B"]).arg(repo(work).join("rust-prototype").join(script))
         .current_dir(repo(work).join("rust-prototype"))
         .env("PYTHONUTF8", "1")
         .env("PYTHONDONTWRITEBYTECODE", "1");
@@ -1398,7 +1399,8 @@ mod tests {
     fn a_truly_silent_step_is_still_ended() {
         let (st, cancel, handle) = helper_job("Start-Sleep -Seconds 120");
         st.lock().unwrap().activity = "Building Let's Go models: scenery (1 of 7)".into();
-        let (doing, silent) = watch(&st, Duration::from_secs(4), Duration::from_secs(600), Duration::from_millis(100)).expect("a silent step was not ended");
+        let (doing, silent, printed_nothing) = watch(&st, Duration::from_secs(4), Duration::from_secs(600), Duration::from_millis(100)).expect("a silent step was not ended");
+        assert!(!printed_nothing, "the first limit is the no-progress one");
         assert_eq!(doing, "building let's go models: scenery (1 of 7)");
         assert!(silent >= Duration::from_secs(4));
         // As Setup does on a stall: cancel; the helper's tree is ended and the job finishes.
@@ -1430,8 +1432,9 @@ mod tests {
     fn a_helper_that_spins_and_says_nothing_is_ended_by_the_hard_limit() {
         let (st, cancel, handle) = helper_job("while ($true) { }");
         let began = std::time::Instant::now();
-        let (_, silent) = watch(&st, Duration::from_secs(600), Duration::from_secs(5), Duration::from_millis(100)).expect("a spinning step was never ended");
+        let (_, silent, printed_nothing) = watch(&st, Duration::from_secs(600), Duration::from_secs(5), Duration::from_millis(100)).expect("a spinning step was never ended");
         assert!(silent >= Duration::from_secs(5) && began.elapsed() < Duration::from_secs(60));
+        assert!(printed_nothing, "the hard limit is the printed-nothing one");
         cancel.store(true, Ordering::SeqCst);
         assert!(wait_finished(&st, Duration::from_secs(20)), "the cancelled job never finished");
         handle.join().unwrap();
