@@ -756,6 +756,13 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                       for i in poly['faces']}
             if ramp_v:
                 colours = [(1.0, 1.0, 1.0, 1.0) if v in ramp_v else c for v, c in enumerate(colours)]
+            # D-505 (Route 3's black patches on its bushes): the same holds for every other tree shader. A vertex of a tree that Let's Go
+            # keeps black with alpha 0 holds nothing to paint (alpha 0 is "unused", never "paint it black"): it is left white, so no
+            # leaf wears a black shard whichever tree shader draws it.
+            tree_v = {i for poly in mesh['polys'] if (m['materials'][poly['material']]['shader'] or '').startswith('FieldTreeShader')
+                      for i in poly['faces']}
+            if tree_v:
+                colours = [(1.0, 1.0, 1.0, 1.0) if v in tree_v and c[3] < 0.02 and max(c[:3]) < 0.02 else c for v, c in enumerate(colours)]
         ca = g.acc(colours, 'VEC4') if colours is not None else None
         u1 = g.acc([tuple(u[:2]) if not flipv else (u[0], 1 - u[1]) for u in cols[4]] + uv_ext[4], 'VEC2') if 4 in cols else None
         uv_acc = {}
