@@ -68,6 +68,10 @@ pub(super) fn shown(session: &persistence::Session) -> Shown {
     if stars > 0 {
         rows.push(firered_native_prototype::card_stars::row(stars));
     }
+    // 0.25.0 MT-7: the Master Trainers' title the player picked (the newest, or the GRAND MASTER when all are won).
+    if let Some(title) = firered_native_prototype::master_trainers::card_title(st, &session.data) {
+        rows.push(("TITLE".into(), title));
+    }
     Shown {
         rows,
         badges,

@@ -70,16 +70,62 @@ pub fn master() -> Master {
     serde_json::from_str(include_str!("../master-trainers.json")).expect("master-trainers.json")
 }
 
-/// "SPECIES_MR_MIME" -> "MR. MIME": the kind's name as the titles and lines say it.
-pub fn kind_label(species: &str) -> String {
-    let s = species.trim_start_matches("SPECIES_");
-    match s {
-        "NIDORAN_F" => "NIDORAN F".into(),
-        "NIDORAN_M" => "NIDORAN M".into(),
-        "MR_MIME" => "MR. MIME".into(),
-        "FARFETCHD" => "FARFETCH'D".into(),
-        _ => s.replace('_', " "),
-    }
+/// The trainer number of kind `n` (1000 + n): FireRed's own end at 743.
+pub const TRAINER_BASE: u16 = 1000;
+/// The battle mode of the duel (past FireRed's 0-6 and the 10-series the field uses).
+pub const DUEL_MODE: u8 = 20;
+/// The lowest level of the show-me Pokemon (MT-5).
+pub const SHOW_ME_LEVEL: u8 = 70;
+/// How many titles make the GRAND MASTER: the 145 battlers and the 8 show-me trainers.
+pub const ALL: usize = 153;
+/// `Book::shown` when the GRAND MASTER is the title on the card.
+pub const GRAND: u16 = 0xFFFF;
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Battler {
+    pub kind: u16,
+    pub species: String,
+    pub class: String,
+    pub pic: String,
+    pub level: u8,
+    pub moves: Vec<String>,
+    pub place: String,
+    pub map: String,
+    #[serde(default)]
+    pub pending: bool,
+    #[serde(default)]
+    pub at: Option<[i32; 2]>,
+    #[serde(default)]
+    pub facing: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ShowMe {
+    pub kind: u16,
+    pub species: String,
+    #[serde(default)]
+    pub class: String,
+    #[serde(default)]
+    pub pic: String,
+    pub place: String,
+    pub map: String,
+    #[serde(default)]
+    pub pending: bool,
+    #[serde(default)]
+    pub at: Option<[i32; 2]>,
+    #[serde(default)]
+    pub facing: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Master {
+    pub battlers: Vec<Battler>,
+    pub show_me: Vec<ShowMe>,
+}
+
+/// The shipped numbers.
+pub fn master() -> Master {
+    serde_json::from_str(include_str!("../master-trainers.json")).expect("master-trainers.json")
 }
 
 /// The trainer number of kind `kind`.
@@ -101,6 +147,7 @@ pub fn kind_of_trainer(number: u16) -> Option<u16> {
 pub fn add_to(data: &mut Data) -> Result<(), String> {
     for b in master().battlers {
         let species = data.id(&b.species)?;
+        let label = data.species_label(species);
         let mut moves = Vec::new();
         for m in &b.moves {
             moves.push(data.id(m)?);
@@ -108,12 +155,14 @@ pub fn add_to(data: &mut Data) -> Result<(), String> {
         if moves.is_empty() || moves.len() > 4 {
             return Err(format!("{}: {} moves", b.species, moves.len()));
         }
+        // Data.trainers is keyed by the trainer's number as a string (Data::trainer).
         data.trainers.insert(
-            trainer_key(b.kind),
+            trainer_number(b.kind).to_string(),
             Trainer {
                 key: trainer_key(b.kind),
                 pic: b.pic.clone(),
-                cls: format!("{} MASTER", kind_label(&b.species)),
+                // The battle says "<KIND> MASTER" (Trainer::label: class, then name).
+                cls: label,
                 name: "MASTER".into(),
                 double: false,
                 female: false,
@@ -262,6 +311,29 @@ pub fn show_me_bar(state: &State, kind: u16) -> bool {
     state.party.iter().any(|p| p.species == kind && p.level >= SHOW_ME_LEVEL)
 }
 
+/// MT-4: the Pokemon the player brings to a duel with the master of `kind`: a healed copy of the first of the kind, its held item gone (it has no
+/// effect in a duel) unless it is a Mega Stone. The real team is not touched.
+pub fn duel_copy(state: &State, data: &Data, kind: u16) -> Result<Pokemon, String> {
+    let slot = first_of_kind(&state.party, kind).ok_or("A duel needs a Pokemon of the master's kind")?;
+    let mut mon = state.party[slot].clone();
+    let key = data.ids.iter().find(|(k, v)| **v == mon.held_item && k.starts_with("ITEM_")).map(|(k, _)| k.as_str());
+    if mon.held_item != 0 && !key.is_some_and(crate::mega::is_stone) {
+        mon.held_item = 0;
+    }
+    let mut healed = state.clone();
+    healed.party = vec![mon];
+    healed.heal_party(data)?;
+    healed.party.pop().ok_or_else(|| "no Pokemon after healing".to_string())
+}
+
+/// MT-7: the title the Trainer Card shows ("<KIND> MASTER", "GRAND MASTER"), None with no title or the rule off.
+pub fn card_title(state: &State, data: &Data) -> Option<String> {
+    if !state.rules().master_trainers() {
+        return None;
+    }
+    state.masters.shown_title(&|k| Some(data.species_label(k)))
+}
+
 /// A win of the master of `kind`: the Book takes it. Returns true when it is the one that makes the GRAND MASTER.
 pub fn record_win(state: &mut State, kind: u16, day: u64) -> bool {
     let before = state.masters.grand();
@@ -294,7 +366,7 @@ mod tests {
     fn the_trainers_hold_one_pokemon_each_and_no_item() {
         let data = Data::source();
         for b in master().battlers {
-            let t = data.trainers.get(&trainer_key(b.kind)).expect("a trainer per battler");
+            let t = data.trainer(trainer_number(b.kind)).expect("a trainer per battler");
             assert_eq!(t.party.len(), 1);
             let (species, level, _, item, moves) = &t.party[0];
             assert_eq!(*item, 0, "{}: a held item", b.species);
@@ -325,6 +397,141 @@ mod tests {
         assert_eq!(b.titles().last(), Some(&GRAND));
         b.shown = 0;
         assert_eq!(b.shown_title(&label).as_deref(), Some("GRAND MASTER"));
+    }
+
+    fn made(core: &Data, state: &mut State, species: &str, level: u8, item: Option<&str>) {
+        let mut mon = Pokemon::create(core, &mut state.rng, core.id(species).unwrap(), level, 32, None, crate::core::OtId::Player, state.trainer_id).unwrap();
+        mon.held_item = item.map_or(0, |i| core.id(i).unwrap());
+        state.party.push(mon);
+    }
+
+    /// MT-4, MT-9: a team with no Pokemon of the kind is refused, one with it is ready, a win keeps the master away until the next day, and
+    /// FireRed's own rules (and an old save that follows them) have no duel at all.
+    #[test]
+    fn a_duel_wants_the_kind_and_a_win_waits_for_the_next_day() {
+        let core = Data::source();
+        let mut state = State::new(&core, 7, 1234);
+        assert_eq!(verdict(&state, 25, 10), Verdict::NoPokemon);
+        made(&core, &mut state, "SPECIES_PIDGEY", 30, None);
+        assert_eq!(verdict(&state, 25, 10), Verdict::WrongKind);
+        made(&core, &mut state, "SPECIES_PIKACHU", 30, None);
+        assert_eq!(verdict(&state, 25, 10), Verdict::Ready(1));
+        record_win(&mut state, 25, 10);
+        assert_eq!(verdict(&state, 25, 10), Verdict::Waiting);
+        assert_eq!(verdict(&state, 25, 11), Verdict::Ready(1), "a new day");
+        assert_eq!(verdict(&state, 16, 10), Verdict::Ready(0), "another master is not waiting");
+        state.rules = Some(crate::core::Rules::firered());
+        assert_eq!(verdict(&state, 16, 11), Verdict::Off);
+    }
+
+    /// MT-4: the copy that fights holds no item (a Mega Stone excepted), is healed, and the real team is as it was.
+    #[test]
+    fn the_duels_pokemon_holds_no_item_but_a_mega_stone() {
+        let core = Data::source();
+        let mut state = State::new(&core, 7, 1234);
+        made(&core, &mut state, "SPECIES_PIKACHU", 30, Some("ITEM_ORAN_BERRY"));
+        made(&core, &mut state, "SPECIES_VENUSAUR", 50, Some("ITEM_VENUSAURITE"));
+        state.party[0].hp = 1;
+        let before = state.party.clone();
+        let pika = duel_copy(&state, &core, 25).unwrap();
+        assert_eq!((pika.held_item, pika.hp), (0, pika.stats[0]));
+        let venu = duel_copy(&state, &core, 3).unwrap();
+        assert_eq!(venu.held_item, core.id("ITEM_VENUSAURITE").unwrap());
+        assert!(duel_copy(&state, &core, 4).is_err());
+        assert_eq!(state.party.iter().map(|p| (p.held_item, p.hp)).collect::<Vec<_>>(), before.iter().map(|p| (p.held_item, p.hp)).collect::<Vec<_>>());
+    }
+
+    /// MT-1, MT-2: the Master Trainers are there after the Hall of Fame and only under a rule that has them: Modern's, not FireRed original's.
+    #[test]
+    fn the_masters_stand_after_the_hall_of_fame_and_only_in_modern() {
+        let core = Data::source();
+        let people = &crate::own_scenes::file().people;
+        let master = people.iter().find(|p| p.id == "MASTER_001").expect("the BULBASAUR master");
+        let conditions = crate::own_scenes::conditions(master).unwrap();
+        let here = |state: &State| conditions.iter().all(|c| c.holds(state));
+        let mut state = State::new(&core, 7, 1234);
+        assert!(!here(&state), "before the Hall of Fame");
+        state.events.flag_set(0x82C);
+        assert!(here(&state), "Modern, after the Hall of Fame");
+        state.rules = Some(crate::core::Rules::firered());
+        assert!(!here(&state), "FireRed original has none");
+        assert_eq!(people.iter().filter(|p| p.id.starts_with("MASTER_") || p.id.starts_with("SHOWME_")).count(), 138 + 7 + 1, "the placed ones and the title woman");
+    }
+
+    /// Runs `script` as the field's runner does until it asks the host for a choice or a battle; the messages said on the way are returned
+    /// by their address, and a choice is answered with `answer`.
+    fn run(field: &crate::field::Data, core: &Data, state: &mut State, script: &str, answer: u16) -> (Vec<u32>, Option<(u8, u16)>) {
+        use crate::field::{Host, Step, Vm};
+        let mut vm = Vm::start(field, script).unwrap();
+        let mut said = Vec::new();
+        for _ in 0..200 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::Host(Host::Message(a)) => said.push(a),
+                Step::Host(Host::Choice(_)) => state.events.var_set(0x800d, answer).unwrap(),
+                Step::Host(Host::TrainerBattle { mode, trainer, .. }) => return (said, Some((mode, trainer))),
+                Step::End => break,
+                _ => {}
+            }
+        }
+        (said, None)
+    }
+
+    /// MT-4: through the real path (the person's own script, the check, the question, the battle command): a team with no Pokemon of the kind
+    /// is told so and no battle starts; a team with it, answering YES, reaches the duel of that kind's master (mode 20, trainer 1000 + kind).
+    #[test]
+    fn the_duel_through_the_script_refuses_a_wrong_kind_and_starts_for_the_right_one() {
+        let (field, core) = (crate::field::Data::source(), Data::source());
+        let mut state = State::new(&core, 7, 1234);
+        made(&core, &mut state, "SPECIES_PIDGEY", 60, Some("ITEM_ORAN_BERRY"));
+        let (said, fight) = run(&field, &core, &mut state, "OwnScene_Master_025", 1);
+        assert_eq!(fight, None, "a PIDGEY is not a PIKACHU");
+        assert_eq!(said.last(), Some(&field.label("OwnScene_Text_MasterWrongKind").unwrap()));
+        made(&core, &mut state, "SPECIES_PIKACHU", 60, None);
+        let (_, fight) = run(&field, &core, &mut state, "OwnScene_Master_025", 1);
+        assert_eq!(fight, Some((DUEL_MODE, trainer_number(25))));
+        let (said, fight) = run(&field, &core, &mut state, "OwnScene_Master_025", 0);
+        assert_eq!(fight, None, "NO is no duel");
+        assert_eq!(said.last(), Some(&field.label("OwnScene_Text_MasterDeclined").unwrap()));
+    }
+
+    /// MT-5: a show-me trainer wants a Pokemon of its kind at level 70 or above; level 69 is not enough, 70 gives the title, once.
+    #[test]
+    fn the_show_me_bar_is_level_70() {
+        let (field, core) = (crate::field::Data::source(), Data::source());
+        let mut state = State::new(&core, 7, 1234);
+        made(&core, &mut state, "SPECIES_ARTICUNO", 69, None);
+        let (said, _) = run(&field, &core, &mut state, "OwnScene_ShowMe_144", 1);
+        assert_eq!((said.last(), state.masters.won.len()), (Some(&field.label("OwnScene_Text_ShowMeNo").unwrap()), 0));
+        state.party[0].level = 70;
+        let (said, _) = run(&field, &core, &mut state, "OwnScene_ShowMe_144", 1);
+        assert_eq!((said.last(), state.masters.won.contains_key(&144)), (Some(&field.label("OwnScene_Text_ShowMeYes").unwrap()), true));
+        let (said, _) = run(&field, &core, &mut state, "OwnScene_ShowMe_144", 1);
+        assert_eq!(said.last(), Some(&field.label("OwnScene_Text_ShowMeAlready").unwrap()));
+    }
+
+    /// MT-7: a win gives the title, the Trainer Card shows it, the woman's pick changes it, and all 153 give the GRAND MASTER.
+    #[test]
+    fn a_win_gives_a_title_the_card_shows_and_all_of_them_make_the_grand_master() {
+        let (field, core) = (crate::field::Data::source(), Data::source());
+        let mut state = State::new(&core, 7, 1234);
+        assert_eq!(card_title(&state, &core), None);
+        record_win(&mut state, 25, 3);
+        assert_eq!(card_title(&state, &core).as_deref(), Some("PIKACHU MASTER"));
+        record_win(&mut state, 1, 3);
+        assert_eq!(card_title(&state, &core).as_deref(), Some("BULBASAUR MASTER"), "the newest");
+        // The woman offers the title after the shown one, and the card follows what she was told YES to.
+        state.masters.shown = 1;
+        let (said, _) = run(&field, &core, &mut state, "OwnScene_Title_Woman", 1);
+        assert_eq!(said.last(), Some(&field.label("OwnScene_Text_TitleDone").unwrap()));
+        assert_eq!(card_title(&state, &core).as_deref(), Some("PIKACHU MASTER"));
+        for kind in master().battlers.iter().map(|b| b.kind).chain(master().show_me.iter().map(|m| m.kind)) {
+            record_win(&mut state, kind, 3);
+        }
+        assert!(state.masters.grand());
+        state.masters.shown = 0;
+        assert_eq!(card_title(&state, &core).as_deref(), Some("GRAND MASTER"));
+        state.rules = Some(crate::core::Rules::firered());
+        assert_eq!(card_title(&state, &core), None, "FireRed original shows none");
     }
 
     #[test]

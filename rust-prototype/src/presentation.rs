@@ -38,6 +38,8 @@ pub(super) struct NpcPart {
     id: u16,
     offset: Vec3,
     emote: bool,
+    /// 0.25.0 MT-6: a Master Trainer's speech bubble over the head, seen within MARKER_RANGE tiles while the person is there.
+    marker: bool,
     model: Option<Entity>,
     /// A Pokemon placed as an object: its model follows the POKEMON models setting, not the people's (BL-3184).
     pokemon: bool,
@@ -998,7 +1000,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     } else {
         block(c, a, base + offset, size, STONE)
     };
-    c.entity(part).insert(NpcPart { id, offset, emote: false, model, pokemon });
+    c.entity(part).insert(NpcPart { id, offset, emote: false, marker: false, model, pokemon });
 }
 fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model: Option<Entity>) {
     let parts = [
@@ -1055,6 +1057,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                 id: npc,
                 offset,
                 emote: false,
+                marker: false,
                 model,
                 pokemon: false,
             });
@@ -1080,6 +1083,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
             id: npc,
             offset: Vec3::new(0., 0.008, 0.),
             emote: false,
+            marker: false,
             model, // the imported model casts a real shadow; hide the block plate with it
             pokemon: false,
         });
@@ -1089,12 +1093,31 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                     id: npc,
                     offset,
                     emote: true,
+                    marker: false,
                     model: None,
                     pokemon: false,
                 },
                 Visibility::Hidden,
             ));
         });
+        // MT-6: the Master Trainers (local ids from 300) carry a speech bubble.
+        if npc >= MASTER_LOCAL_ID {
+            for (material, grow) in [(&a.mat_mark, 0.), (&a.mat_mark_edge, 0.07)] {
+                let part = c
+                    .spawn((
+                        geo(),
+                        Mesh3d(a.cube.clone()),
+                        MeshMaterial3d(material.clone()),
+                        Transform::from_translation(pos + MARKER_AT + origin()).with_scale(MARKER_SIZE + Vec3::splat(grow)),
+                        NotShadowCaster,
+                        NotShadowReceiver,
+                        NpcPart { id: npc, offset: MARKER_AT, emote: false, marker: true, model: None, pokemon: false },
+                        Visibility::Hidden,
+                    ))
+                    .id();
+                let _ = part;
+            }
+        }
     }
 }
 /// The parts of the "!" over a head (BL-3219), one rule for the player and for people: each of the bar and the
@@ -1118,6 +1141,11 @@ fn emote_marks(c: &mut Commands, a: &Art, pos: Vec3, mut tag: impl FnMut(&mut Co
         }
     }
 }
+/// MT-6: the first local id of the Master Trainers (own-scenes.json: 300 and the kind), the bubble over their heads and how far it is seen.
+const MASTER_LOCAL_ID: u16 = 300;
+const MARKER_AT: Vec3 = Vec3::new(0., 1.95, 0.);
+const MARKER_SIZE: Vec3 = Vec3::new(0.34, 0.28, 0.08);
+const MARKER_RANGE: f32 = 10.;
 /// The "!" over a head: its bar and its dot (offset from the feet, size).
 const EMOTE_MARKS: [(Vec3, Vec3); 2] = [(Vec3::new(0., 1.7, 0.), Vec3::new(0.1, 0.3, 0.1)), (Vec3::new(0., 1.46, 0.), Vec3::splat(0.1))];
 /// Whether a point is inside the third-person camera's picture (its 60-degree view at the window's 16:9).
@@ -3043,7 +3071,10 @@ pub(super) fn animate(
             let load = part.model.map(|e| models.get(e).map_or(models::Load::Failed, |m| m.load()));
             *visible = if block_shown(models_on, load) { Visibility::Inherited } else { Visibility::Hidden };
         }
-        if part.emote {
+        if part.marker {
+            let near = field.actors.displayed(part.id).is_some_and(|(at, _)| (at[0] - s.displayed.x).hypot(at[1] - s.displayed.z) <= MARKER_RANGE);
+            *visible = if near && field.actors.actors.iter().any(|a| a.object.local_id == part.id && a.present) { Visibility::Inherited } else { Visibility::Hidden };
+        } else if part.emote {
             *visible = if field
                 .actors
                 .actors
