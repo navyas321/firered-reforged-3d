@@ -233,27 +233,32 @@ pub fn team_share_gain(share: u32, held: Option<&Held>, trainer: bool, traded: b
     if level >= 100 { 0 } else { exp_gained(share, 0, true, held, trainer, traded) / 2 }
 }
 
+/// The most EVs one stat can hold (pokemon.h MAX_PER_STAT_EVS 255; under Modern 252, STATS ST-3: the last three could never add a point).
+pub fn ev_stat_limit(modern: bool) -> u16 {
+    if modern { u16::from(crate::judge::EV_LIMIT) } else { 255 }
+}
+
 /// MonGainEVs (pokemon.c 5512-5583): the defeated kind's effort yields added stat by stat in order (HP, Attack, Defense,
-/// Speed, Sp. Atk, Sp. Def), doubled by MACHO BRACE (and by POKeRUS, which is not in the game), each cut so the total
-/// stays at most 510 and each stat at most 255; it stops once the total reaches 510.
-pub fn gain_evs(evs: [u16; 6], yields: [u16; 6], held: Option<&Held>) -> [u16; 6] {
+/// Speed, Sp. Atk, Sp. Def), doubled by POKeRUS once the Pokemon has had it (`pokerus`, its byte: pokerus::ev_multiplier, 5529-5540)
+/// and by MACHO BRACE, each cut so the total stays at most 510 and each stat at most `max_stat` (`ev_stat_limit`); it stops once
+/// the total reaches 510. The one rule of every battle's EVs (a single battle, a double, the benched Pokemon).
+pub fn gain_evs(evs: [u16; 6], yields: [u16; 6], held: Option<&Held>, pokerus: u8, max_stat: u16) -> [u16; 6] {
     const MAX_TOTAL: u16 = 510;
-    const MAX_STAT: u16 = 255;
     let mut evs = evs;
     let mut total: u16 = evs.iter().sum();
     for i in 0..6 {
         if total >= MAX_TOTAL {
             break;
         }
-        let mut inc = yields[i];
+        let mut inc = yields[i] * crate::pokerus::ev_multiplier(pokerus);
         if held.is_some_and(|h| h.effect == "HOLD_EFFECT_MACHO_BRACE") {
             inc *= 2;
         }
         if total + inc > MAX_TOTAL {
             inc = MAX_TOTAL - total;
         }
-        if evs[i] + inc > MAX_STAT {
-            inc = MAX_STAT.saturating_sub(evs[i]);
+        if evs[i] + inc > max_stat {
+            inc = max_stat.saturating_sub(evs[i]);
         }
         evs[i] += inc;
         total += inc;
@@ -582,13 +587,29 @@ mod tests {
     #[test]
     fn effort_values_with_macho_brace_and_the_caps() {
         let brace = h("HOLD_EFFECT_MACHO_BRACE", 0);
-        assert_eq!(gain_evs([0; 6], [0, 0, 1, 0, 0, 0], None), [0, 0, 1, 0, 0, 0]);
-        assert_eq!(gain_evs([0; 6], [0, 0, 1, 0, 0, 0], Some(&brace)), [0, 0, 2, 0, 0, 0]);
-        assert_eq!(gain_evs([254, 0, 0, 0, 0, 0], [2, 0, 0, 0, 0, 0], None), [255, 0, 0, 0, 0, 0], "a stat stops at 255");
-        assert_eq!(gain_evs([255, 254, 0, 0, 0, 0], [0, 3, 0, 0, 0, 0], None), [255, 255, 0, 0, 0, 0]);
+        let firered = ev_stat_limit(false);
+        assert_eq!(gain_evs([0; 6], [0, 0, 1, 0, 0, 0], None, 0, firered), [0, 0, 1, 0, 0, 0]);
+        assert_eq!(gain_evs([0; 6], [0, 0, 1, 0, 0, 0], Some(&brace), 0, firered), [0, 0, 2, 0, 0, 0]);
+        assert_eq!(gain_evs([254, 0, 0, 0, 0, 0], [2, 0, 0, 0, 0, 0], None, 0, firered), [255, 0, 0, 0, 0, 0], "a stat stops at 255");
+        assert_eq!(gain_evs([255, 254, 0, 0, 0, 0], [0, 3, 0, 0, 0, 0], None, 0, firered), [255, 255, 0, 0, 0, 0]);
         // 509 in all: the first stat that gains takes the last one; then it stops.
-        assert_eq!(gain_evs([255, 254, 0, 0, 0, 0], [0, 0, 2, 2, 0, 0], None), [255, 254, 1, 0, 0, 0]);
-        assert_eq!(gain_evs([255, 255, 0, 0, 0, 0], [3, 3, 3, 3, 3, 3], Some(&brace)), [255, 255, 0, 0, 0, 0], "510: nothing");
+        assert_eq!(gain_evs([255, 254, 0, 0, 0, 0], [0, 0, 2, 2, 0, 0], None, 0, firered), [255, 254, 1, 0, 0, 0]);
+        assert_eq!(gain_evs([255, 255, 0, 0, 0, 0], [3, 3, 3, 3, 3, 3], Some(&brace), 0, firered), [255, 255, 0, 0, 0, 0], "510: nothing");
+    }
+
+    /// JE-3, JE-5: POKeRUS doubles the yield once the Pokemon has had it (cured too), before MACHO BRACE doubles it again; under Modern a
+    /// stat stops at 252 (ST-3), a Pokemon of an older save above it gains nothing more there.
+    #[test]
+    fn effort_values_double_with_pokerus_and_stop_at_252_under_modern() {
+        let brace = h("HOLD_EFFECT_MACHO_BRACE", 0);
+        let (firered, modern) = (ev_stat_limit(false), ev_stat_limit(true));
+        assert_eq!((firered, modern), (255, 252));
+        assert_eq!(gain_evs([0; 6], [0, 0, 1, 0, 2, 0], None, 0x21, firered), [0, 0, 2, 0, 4, 0], "has it now");
+        assert_eq!(gain_evs([0; 6], [0, 0, 1, 0, 0, 0], None, 0x20, firered), [0, 0, 2, 0, 0, 0], "cured: it has had it");
+        assert_eq!(gain_evs([0; 6], [0, 0, 1, 0, 0, 0], Some(&brace), 0x21, firered), [0, 0, 4, 0, 0, 0], "both double");
+        assert_eq!(gain_evs([251, 0, 0, 0, 0, 0], [3, 0, 0, 0, 0, 0], None, 0, modern), [252, 0, 0, 0, 0, 0]);
+        assert_eq!(gain_evs([253, 0, 0, 0, 0, 0], [3, 0, 0, 0, 0, 0], None, 0, modern), [253, 0, 0, 0, 0, 0]);
+        assert_eq!(gain_evs([251, 0, 0, 0, 0, 0], [3, 0, 0, 0, 0, 0], None, 0, firered), [254, 0, 0, 0, 0, 0]);
     }
 
     /// Part 5, Cmd_getexp (3143-3233): with no EXP SHARE the sent-in Pokemon split it all; with holders, half each way,

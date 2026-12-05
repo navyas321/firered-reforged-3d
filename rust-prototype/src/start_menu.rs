@@ -431,8 +431,14 @@ pub(super) fn controls(
         menu.play_fraction += time.delta_secs();
         let whole = menu.play_fraction.floor();
         if whole >= 1. {
-            session.state.play_seconds = session.state.play_seconds.saturating_add(whole as u64);
+            let before = session.state.play_seconds;
+            session.state.play_seconds = before.saturating_add(whole as u64);
             menu.play_fraction -= whole;
+            // JE-5: a game day (an hour of play, pokerus::GAME_DAY_SECONDS) counts the team's POKeRUS down; Pokemon in the PC keep theirs.
+            let days = firered_native_prototype::pokerus::days_between(before, session.state.play_seconds);
+            if days > 0 && session.state.rules().modern_extras() {
+                firered_native_prototype::pokerus::new_days(&mut session.state.party, days);
+            }
         }
     }
     // Back from a screen the menu opened.
@@ -726,7 +732,7 @@ pub(super) fn draw(
             hp: m.hp,
             max_hp: m.stats[0],
             gender: gender(&session.data, m),
-            status: if m.hp == 0 { Some("FNT") } else { status_word(m.status) },
+            status: firered_native_prototype::pokerus::ailment(m.hp, m.status, m.pokerus),
             portrait: Some(portraits.picture(i)),
             tag: None,
             held: firered_native_prototype::held_items::mark(&session.data, m.held_item),

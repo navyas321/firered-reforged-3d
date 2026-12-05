@@ -154,6 +154,9 @@ pub(super) struct Team {
     pub deleter: bool,
     /// The slot the Move Deleter's chooser has answered this press (MAX_MON_MOVES for none), for `controls` to put in VAR_0x8005.
     pub deleter_answer: Option<u16>,
+    /// The JUDGE is on (JE-1): the SKILLS page shows each stat's word in place of its number. A on SKILLS turns it on and off (once
+    /// `judge::unlocked`); any other page, or closing the screen, ends it.
+    pub judge: bool,
 }
 
 /// One press on the open screen.
@@ -660,9 +663,17 @@ pub(super) fn controls(
         boxes.open_from_menu();
         return;
     }
+    if team.mode != Mode::Summary(1) {
+        team.judge = false;
+    }
     for (key, press) in KEY_PRESSES {
         if !keys.just_pressed(key) {
             continue;
+        }
+        // JE-1: A on SKILLS is the JUDGE's button once the aide has given it (Modern); before that A does nothing there.
+        if team.mode == Mode::Summary(1) && press == Press::Confirm && firered_native_prototype::judge::unlocked(&session.state) {
+            team.judge = !team.judge;
+            break;
         }
         // A line that replaces the help line (what was forgotten, or why not) goes at the next key; A or B only dismiss it.
         if matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Actions(_) | Mode::List) && team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {

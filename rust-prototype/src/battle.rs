@@ -461,6 +461,10 @@ pub struct Mon {
     pub status3: u32,
     pub poke_ball: u16,
     pub ability: u8,
+    /// The party Pokemon's POKeRUS byte (MON_DATA_POKERUS; pokerus.rs): MonGainEVs doubles its yield once it has had it. 0 for one made
+    /// for the battle.
+    #[serde(default)]
+    pub pokerus: u8,
     /// TryRunFromBattle: Run Away or a held Smoke Ball.
     pub always_run: bool,
     /// A held SMOKE BALL (HOLD_EFFECT_CAN_ALWAYS_RUN), which TryRunFromBattle reads before RUN AWAY and which
@@ -607,6 +611,7 @@ impl Mon {
             status2: 0,
             status3: 0,
             poke_ball: 4,
+            pokerus: 0,
             ability,
             always_run: false,
             smoke_ball: false,
@@ -782,6 +787,7 @@ impl Mon {
             status2: 0,
             status3: 0,
             poke_ball: pokemon.poke_ball,
+            pokerus: pokemon.pokerus,
             ability,
             always_run: ability == 50 || smoke_ball,
             smoke_ball,
@@ -4496,10 +4502,10 @@ impl Battle {
         self.mons[0].experience += gain;
         let yields = data.species[rival_idx].ev_yield;
         if engine.is_some() {
-            self.mons[0].evs = crate::engine_items::gain_evs(self.mons[0].evs, yields, held.as_ref());
+            self.mons[0].evs = crate::engine_items::gain_evs(self.mons[0].evs, yields, held.as_ref(), self.mons[0].pokerus, crate::engine_items::ev_stat_limit(self.modern_details));
         } else {
             for i in 0..6 {
-                self.mons[0].evs[i] += yields[i];
+                self.mons[0].evs[i] += yields[i] * crate::pokerus::ev_multiplier(self.mons[0].pokerus);
             }
         }
         let p_name = self.mons[0].name.to_uppercase();
@@ -5525,6 +5531,20 @@ mod tests {
         assert_eq!(b.mons[0].evs, [0, 0, 1, 0, 0, 0]);
         assert_eq!(b.mons[0].stats, [22, 13, 12, 14, 14, 12]);
         assert!(b.play(&d, 0).is_err());
+    }
+    /// JE-8: a battle won by a Pokemon that has had POKeRUS gives it doubled EVs (MonGainEVs), cured or not; under Modern's battles a stat
+    /// stops at 252.
+    #[test]
+    fn a_victory_with_pokerus_doubles_the_effort_values() {
+        let d = Data::source();
+        for (byte, want) in [(0u8, [0u16, 0, 1, 0, 0, 0]), (0x21, [0, 0, 2, 0, 0, 0]), (0x20, [0, 0, 2, 0, 0, 0])] {
+            let mut b = Battle::new(&d, 0x1234);
+            b.mons[0].pokerus = byte;
+            while b.winner.is_none() {
+                b.play(&d, 0).unwrap();
+            }
+            assert_eq!((b.winner, b.mons[0].evs), (Some(0), want), "byte {byte:#x}");
+        }
     }
     /// D-42: experience is split evenly between the participants still standing (Cmd_getexp).
     #[test]

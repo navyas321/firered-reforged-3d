@@ -35,6 +35,8 @@ pub fn id(name: &str) -> u16 {
 
 /// Oak's aide on Route 15 handed the LUCKY EGG in place of the EXP. SHARE (ES-5).
 pub const LUCKY_EGG_FROM_OAKS_AIDE: &str = "FLAG_GAME_LUCKY_EGG_FROM_OAKS_AIDE";
+/// Oak's aide on Route 11 gave the JUDGE (JE-2): set when his line after the ITEMFINDER's is said under Modern.
+pub const JUDGE_FROM_OAKS_AIDE: &str = "FLAG_GAME_JUDGE_FROM_OAKS_AIDE";
 
 #[cfg(test)]
 mod tests {
