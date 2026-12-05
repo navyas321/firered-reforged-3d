@@ -259,7 +259,7 @@ fn fame_script() -> Vec<Step> {
 /// 0.18.0, the look of stretches 4 and 5: the player placed in the middle of each changed place, once its scenery is fitted, and a picture
 /// (ride-look45-*.png): Celadon, Lavender, Rock Tunnel, the Pokemon Tower, the Hideout, Fuchsia, the Cycling Road and the Safari Zone.
 fn look45_script() -> Vec<Step> {
-    const PLACES: [(&str, i32, i32, &str); 12] = [
+    const PLACES: [(&str, i32, i32, &str); 19] = [
         ("celadon", 29, 20, "ride-look45-01-celadon"),
         ("lavender", 13, 10, "ride-look45-02-lavender"),
         ("rock_tunnel_1f", 24, 20, "ride-look45-03-rock-tunnel-1f"),
@@ -272,6 +272,13 @@ fn look45_script() -> Vec<Step> {
         ("route18", 30, 10, "ride-look45-10-cycling-road-18"),
         ("route8", 36, 10, "ride-look45-11-route-8"),
         ("safari_zone_center", 24, 10, "ride-look45-12-safari-zone"),
+        ("pokemon_tower_2f", 12, 10, "ride-look45-13-pokemon-tower-2f"),
+        ("pokemon_tower_3f", 11, 11, "ride-look45-14-pokemon-tower-3f"),
+        ("pokemon_tower_4f", 11, 10, "ride-look45-15-pokemon-tower-4f"),
+        ("pokemon_tower_7f", 11, 9, "ride-look45-16-pokemon-tower-7f"),
+        ("rocket_hideout_b2f", 13, 10, "ride-look45-17-hideout-b2f"),
+        ("rocket_hideout_b3f", 8, 11, "ride-look45-18-hideout-b3f"),
+        ("rocket_hideout_b4f", 11, 14, "ride-look45-19-hideout-b4f"),
     ];
     let mut v = vec![Step::Wait(40)];
     for (map, x, y, name) in PLACES {

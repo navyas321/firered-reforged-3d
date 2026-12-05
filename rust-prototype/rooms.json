@@ -80,7 +80,18 @@
   {"map": "SSAnne_B1F_Room2", "letsgo": "t006r0323/t006r0323_00", "building": "other", "turned": true},
   {"map": "SSAnne_B1F_Room3", "letsgo": "t006r0324/t006r0324_00", "building": "other", "turned": true},
   {"map": "SSAnne_B1F_Room4", "letsgo": "t006r0325/t006r0325_00", "building": "other", "turned": true},
-  {"map": "SSAnne_B1F_Room5", "letsgo": "t006r0326/t006r0326_00", "building": "other", "turned": true}
+  {"map": "SSAnne_B1F_Room5", "letsgo": "t006r0326/t006r0326_00", "building": "other", "turned": true},
+  {"map": "PokemonTower_1F", "letsgo": "t005r03/t005r0301_00", "building": "other", "turned": true},
+  {"map": "PokemonTower_2F", "letsgo": "t005r03/t005r0302_00", "building": "other", "turned": true},
+  {"map": "PokemonTower_3F", "letsgo": "t005r03/t005r0303_00", "building": "other", "turned": true},
+  {"map": "PokemonTower_4F", "letsgo": "t005r03/t005r0304_00", "building": "other", "turned": true},
+  {"map": "PokemonTower_5F", "letsgo": "t005r03/t005r0305_00", "building": "other", "turned": true},
+  {"map": "PokemonTower_6F", "letsgo": "t005r03/t005r0306_00", "building": "other", "turned": true},
+  {"map": "PokemonTower_7F", "letsgo": "t005r03/t005r0307_00", "building": "other", "turned": true},
+  {"map": "RocketHideout_B1F", "letsgo": "t007r08/t007r0801_00", "building": "other", "turned": true},
+  {"map": "RocketHideout_B2F", "letsgo": "t007r08/t007r0802_00", "building": "other", "turned": true},
+  {"map": "RocketHideout_B3F", "letsgo": "t007r08/t007r0803_00", "building": "other", "turned": true},
+  {"map": "RocketHideout_B4F", "letsgo": "t007r08/t007r0804_00", "building": "other", "turned": true}
  ],
  "corrections": [
   {"map": "Route25_SeaCottage", "at": [3, 1], "piece": "r025r01/r025r0101_00:r025r0101_ma01", "half": "left", "door_part": "machine_door", "lamp_material": "machine01_r025r01_ball", "leave_materials": ["machine01_r025r01_ball"], "include_support": false, "why": "RC-27: both pods are one part (r025r0101_ma01: two mirror twins, 358..645 and 817..1083 across); one twin is the pod for each. Its own door (machine_door, both doors in one part) and its lamp (the machine01_r025r01_ball dome) are cut at the same x as their own parts: the door slides in the scene, the lamp takes the scene's colour"},
@@ -148,6 +159,14 @@
   {"map": "Route6_NorthEntrance", "at": [6, 5], "kind": "counter", "why": "V-2/0.18.0: the Saffron gates' two long side counters are metatile 28d in generic_building_2, which the kind table calls a gatehouse wall (right for the Route 22 gate, which has no such counters and keeps it); here the column is Let's Go's counter (counter01_com_gate), so this cell is a counter, by cell and for these two maps only"},
   {"map": "Route6_NorthEntrance", "at": [6, 6], "kind": "counter", "why": "V-2/0.18.0: the Saffron gates' two long side counters are metatile 28d in generic_building_2, which the kind table calls a gatehouse wall (right for the Route 22 gate, which has no such counters and keeps it); here the column is Let's Go's counter (counter01_com_gate), so this cell is a counter, by cell and for these two maps only"},
   {"map": "Route6_NorthEntrance", "at": [6, 7], "kind": "counter", "why": "V-2/0.18.0: the Saffron gates' two long side counters are metatile 28d in generic_building_2, which the kind table calls a gatehouse wall (right for the Route 22 gate, which has no such counters and keeps it); here the column is Let's Go's counter (counter01_com_gate), so this cell is a counter, by cell and for these two maps only"},
-  {"map": "Route6_NorthEntrance", "at": [6, 8], "kind": "counter", "why": "V-2/0.18.0: the Saffron gates' two long side counters are metatile 28d in generic_building_2, which the kind table calls a gatehouse wall (right for the Route 22 gate, which has no such counters and keeps it); here the column is Let's Go's counter (counter01_com_gate), so this cell is a counter, by cell and for these two maps only"}
- ]
+  {"map": "Route6_NorthEntrance", "at": [6, 8], "kind": "counter", "why": "V-2/0.18.0: the Saffron gates' two long side counters are metatile 28d in generic_building_2, which the kind table calls a gatehouse wall (right for the Route 22 gate, which has no such counters and keeps it); here the column is Let's Go's counter (counter01_com_gate), so this cell is a counter, by cell and for these two maps only"},
+  {"map": "PokemonTower_2F", "at": [9, 2], "piece_cells": [1, 1], "piece": "t005r03/t005r0302_00:tomb02_00#lumps0", "why": "0.18.0: a gravestone is one stone of the floor's tomb heap (one lump group, 1 cell), laid once per cell run; the heap's own groups are rows of stones"},
+  {"map": "PokemonTower_3F", "at": [7, 3], "piece_cells": [1, 1], "piece": "t005r03/t005r0303_00:tomb03_00#lumps0", "why": "0.18.0: a gravestone is one stone of the floor's tomb heap (one lump group, 1 cell), laid once per cell run; the heap's own groups are rows of stones"},
+  {"map": "PokemonTower_4F", "at": [10, 4], "piece_cells": [1, 1], "piece": "t005r03/t005r0304_00:tomb04_00#lumps0", "why": "0.18.0: a gravestone is one stone of the floor's tomb heap (one lump group, 1 cell), laid once per cell run; the heap's own groups are rows of stones"},
+  {"map": "PokemonTower_5F", "at": [7, 4], "piece_cells": [1, 1], "piece": "t005r03/t005r0305_00:tomb05_00#lumps0", "why": "0.18.0: a gravestone is one stone of the floor's tomb heap (one lump group, 1 cell), laid once per cell run; the heap's own groups are rows of stones"},
+  {"map": "PokemonTower_6F", "at": [9, 2], "piece_cells": [1, 1], "piece": "t005r03/t005r0306_00:tomb06_00#lumps0", "why": "0.18.0: a gravestone is one stone of the floor's tomb heap (one lump group, 1 cell), laid once per cell run; the heap's own groups are rows of stones"},
+  {"map": "PokemonTower_7F", "at": [10, 2], "piece_cells": [1, 1], "piece": "t005r03/t005r0307_00:tomb07_00#lumps0", "why": "0.18.0: a gravestone is one stone of the floor's tomb heap (one lump group, 1 cell), laid once per cell run; the heap's own groups are rows of stones"},
+  {"map": "RocketHideout_B4F", "at": [3, 0], "piece": "t007r08/t007r0803_00:vent01_03#0", "why": "0.18.0: the fourth floor's own vent part is a fence; the vent is the third floor's (same size)"},
+  {"map": "PokemonTower_7F", "at": [2, 12], "kind": "wall", "why": "0.18.0: metatile 285 is the floor's open edge everywhere but this one cell, which FireRed blocks: it is the wall's foot there"}
+]
 }
