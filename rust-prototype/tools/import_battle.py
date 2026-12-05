@@ -24,8 +24,10 @@ def block(text, key):
 
 species_text = read('src/data/pokemon/species_info.h')
 moves_text = read('src/data/battle_moves.h')
-from choice_rows import firered_text
+from choice_rows import firered_text, firered_deoxys_base
 learnsets = firered_text(read('src/data/pokemon/level_up_learnsets.h'))
+# Each kind's learnset by FireRed's own pointer table (gLevelUpLearnsets), the one rule for every kind.
+learnset_of = dict(re.findall(r'\[SPECIES_(\w+)\]\s*=\s*s(\w+)LevelUpLearnset', read('src/data/pokemon/level_up_learnset_pointers.h')))
 trainer = block(read('src/data/trainers.h'), 'TRAINER_RIVAL_OAKS_LAB_SQUIRTLE')
 party = read('src/data/trainer_parties.h')
 assert re.search(r'sParty_RivalOaksLabSquirtle\[\].*?\.iv = 0,.*?\.lvl = 5,.*?SPECIES_SQUIRTLE', party, re.S)
@@ -77,14 +79,32 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      'Eevee', 'Vaporeon', 'Jolteon', 'Flareon', 'Porygon', 'Omanyte', 'Omastar', 'Kabuto', 'Kabutops',
                      'Aerodactyl', 'Snorlax', 'Articuno', 'Zapdos', 'Moltres', 'Dratini', 'Dragonair', 'Dragonite',
                      'Mewtwo', 'Mew']
+# BL-3265 (0.17.2): every kind of FireRed's table battles, not only Kanto's 151. The 151 above keep their places (the battle data's
+# order is part of its use); every other kind follows in species number order, by the one rule below. The kinds are the table's own:
+# numbers 1 to 251 and 277 to 411 of include/constants/species.h (252 to 276 are the old UNOWN placeholders, 412 the egg), the same
+# 386 as tools/import_battle_art.py's kinds_of and import_battle_all.py's species.
+def kind_name(symbol):
+    return '_'.join(word.capitalize() for word in symbol.split('_'))
+numbers = {}
+for symbol, number in re.findall(r'^#define SPECIES_(\w+)\s+(\d+)\s*$', read('include/constants/species.h'), re.M):
+    if 1 <= int(number) <= 251 or 277 <= int(number) <= 411:
+        numbers[kind_name(symbol)] = int(number)
+assert len(numbers) == 386, len(numbers)
+assert sorted(numbers[n] for n in all_species_names) == list(range(1, 152)), 'the 151 listed above are numbers 1 to 151'
+all_species_names = all_species_names + [n for n in sorted(numbers, key=numbers.get) if n not in all_species_names]
+assert len(all_species_names) == 386 and len(set(all_species_names)) == 386
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in
              ['baseHP', 'baseAttack', 'baseDefense', 'baseSpeed', 'baseSpAttack', 'baseSpDefense']]
-    ls = re.search(r's' + name.replace('_', '') + r'LevelUpLearnset\[\].*?\{(.*?)\};', learnsets, re.S)[1]
+    ls = re.search(r's' + learnset_of[name.upper()] + r'LevelUpLearnset\[\].*?\{(.*?)\};', learnsets, re.S)[1]
     moves = [m for level, m in re.findall(r'LEVEL_UP_MOVE\((\d+), (MOVE_\w+)\)', ls) if int(level) <= 5]
     if not moves:
         moves = [m for level, m in re.findall(r'LEVEL_UP_MOVE\((\d+), (MOVE_\w+)\)', ls)[:2]]
+    if name == 'Deoxys':
+        # CalculateMonStats takes DEOXYS's base stats from pokemon.c's sDeoxysBaseStats (the ATTACK forme in a FireRed build).
+        bases = [firered_deoxys_base(read('src/pokemon.c'))[key] for key in
+                 ['baseHP', 'baseAttack', 'baseDefense', 'baseSpeed', 'baseSpAttack', 'baseSpDefense']]
     exp_yield=int(re.search(r'\.expYield = (\d+)',b)[1])
     ev_yield=[int(re.search(r'\.'+key+r' = (\d+)',b)[1]) for key in
               ['evYield_HP','evYield_Attack','evYield_Defense','evYield_Speed','evYield_SpAttack','evYield_SpDefense']]

@@ -14233,8 +14233,17 @@ mod tests {
             released_left
         );
         // D-370, D-376: every ability of a kind in the battle data is built whole (the count grows as kinds are added
-        // area by area; it was the released 55 kinds' 27).
-        assert_eq!(released_left, 0, "{left:?}");
+        // area by area; it was the released 55 kinds' 27). 0.17.2 (every kind can battle): the battle data holds all 386 kinds
+        // of FireRed's table, so the kinds past the 151 bring abilities no battle builds yet. They are this list, which only
+        // shrinks (an ability built leaves it): a battle with one is not the engine's whole play (abilities_whole), and
+        // roam::battle_ready keeps a kind that holds one off the roaming maps; the kind itself battles.
+        const NOT_YET_BUILT: [&str; 16] = [
+            "ABILITY_AIR_LOCK", "ABILITY_COLOR_CHANGE", "ABILITY_DRIZZLE", "ABILITY_FORECAST", "ABILITY_HUGE_POWER", "ABILITY_MAGMA_ARMOR",
+            "ABILITY_MARVEL_SCALE", "ABILITY_MINUS", "ABILITY_PLUS", "ABILITY_PURE_POWER", "ABILITY_ROUGH_SKIN", "ABILITY_SAND_STREAM",
+            "ABILITY_SUCTION_CUPS", "ABILITY_TRUANT", "ABILITY_WHITE_SMOKE", "ABILITY_WONDER_GUARD",
+        ];
+        let unlisted: Vec<_> = left.iter().filter(|(a, _)| released.contains(*a) && !NOT_YET_BUILT.contains(&a.as_str())).collect();
+        assert!(unlisted.is_empty(), "an ability of a kind in the battle data that is neither built nor on the list: {unlisted:?}");
         for (a, n) in left.iter().take(30) {
             println!("{n:3} kinds  {a}{}", if released.contains(*a) { "  (released)" } else { "" });
         }

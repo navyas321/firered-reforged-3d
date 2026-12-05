@@ -5376,13 +5376,14 @@ mod tests {
     }
 
     /// 0.9.1 (Brock's ONIX, SCREECH): every kind of the battle data is made at levels 5 and 50 under both rule sets, its
-    /// default moves each with their PP, though 81 of the 151 have a default move outside today's 52 (their PP comes
+    /// default moves each with their PP, though most kinds have a default move outside today's 52 (their PP comes
     /// from the engine's whole table). A move in no table is an Err naming the kind and the move, never a panic.
     #[test]
     fn every_kind_is_made_at_5_and_50() {
         let fire = Data::source();
-        // The 151 kinds and the 18 Alolan forms the data has beside them (FV-1: each a kind of the battle data with a label).
-        assert_eq!((fire.species.iter().filter(|s| s.label.is_none()).count(), fire.species.len()), (151, 169));
+        // The 386 kinds of FireRed's table (0.17.2) and the 18 Alolan forms the data has beside them (FV-1: each a kind of the battle
+        // data with a label).
+        assert_eq!((fire.species.iter().filter(|s| s.label.is_none()).count(), fire.species.len()), (386, 404));
         for rules in [fire.clone(), fire.with_modern_numbers().unwrap()] {
             let mut beyond_today = 0;
             for (index, kind) in rules.species.iter().enumerate() {
@@ -5740,7 +5741,73 @@ mod tests {
             assert_eq!((named.name.as_str(), named.kind_key()), ("SKY", want));
             kinds += 1;
         }
-        assert_eq!(kinds, 151);
+        assert_eq!(kinds, 386, "every kind of FireRed's table keys by its constant");
+    }
+
+    /// 0.17.2 (every kind can battle): every kind the game's own data names is battle-ready, under both rule sets: a Pokemon of it made as
+    /// the game makes one becomes a battler (`Mon::from_pokemon`, the player's side) and its battle party entry is found by name
+    /// (`create_at_level`, a foe's side). The kinds are the ones the data names: every trainer's party, every wild table (every header,
+    /// every group, the fishing's), the Trainer Tower's pools, the kinds FireRed's scripts hand out or fight (encounters.json
+    /// `script_gives`) and the game's own scenes (own-scenes.json). MELTAN and MELMETAL (numbers past FireRed's table, 0.25.0) are not
+    /// FireRed's kinds: the battle data holds FireRed's 386.
+    #[test]
+    fn every_kind_the_game_names_is_battle_ready() {
+        use std::collections::BTreeMap;
+        let core = crate::core::Data::source();
+        let fire = Data::source();
+        let wild = crate::encounter::Data::source();
+        let symbol_of = |id: u16| core.ids.iter().find(|(k, v)| **v == id && k.starts_with("SPECIES_")).map(|(k, _)| k.clone()).unwrap();
+        let mut named: BTreeMap<String, &str> = BTreeMap::new();
+        for t in core.trainers.values() {
+            for p in &t.party {
+                named.entry(symbol_of(p.0)).or_insert("a trainer");
+            }
+        }
+        for group in wild.encounters.values().flat_map(|m| std::iter::once(m).chain(m.variants.iter().flat_map(|v| v.tables.iter()))) {
+            let land = group.land.iter().chain(&group.water).chain(&group.rock_smash).flat_map(|g| &g.slots);
+            for slot in land.chain(group.fishing.iter().flat_map(|f| &f.slots)) {
+                named.entry(format!("SPECIES_{}", slot.species.to_ascii_uppercase())).or_insert("a wild table");
+            }
+        }
+        for floor in crate::trainer_tower::sets().floors.values() {
+            for mon in floor.trainers.iter().flatten().flat_map(|t| &t.mons) {
+                named.entry(mon.species.clone()).or_insert("the Trainer Tower");
+            }
+        }
+        for symbol in wild.script_gives.keys() {
+            named.entry(symbol.clone()).or_insert("a script's gift or static battle");
+        }
+        let scenes = std::fs::read_to_string("own-scenes.json").unwrap();
+        for part in scenes.split("SPECIES_").skip(1) {
+            let name: String = part.chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
+            named.entry(format!("SPECIES_{name}")).or_insert("an own scene's gift");
+        }
+        let past_151 = named.keys().filter(|k| core.ids[*k] > 151).count();
+        assert!(named.len() > 150 && past_151 > 30, "the data names {} kinds, {past_151} past the 151", named.len());
+        for symbol in ["SPECIES_FERALIGATR", "SPECIES_MAGCARGO"] {
+            assert!(named.contains_key(symbol), "{symbol}: #464's Trainer Tower kinds are named by the data");
+        }
+        let mut rng = crate::core::Rng { state: 0x2468ACE, calls: 0 };
+        let mut failures = Vec::new();
+        for rules in [fire.clone(), fire.with_modern_numbers().unwrap()] {
+            for (symbol, who) in &named {
+                let id = core.ids[symbol];
+                if id > 411 {
+                    continue; // MELTAN, MELMETAL
+                }
+                let key = symbol.trim_start_matches("SPECIES_");
+                let made = crate::core::Pokemon::create(&core, &mut rng, id, 30, 31, None, crate::core::OtId::Player, 1)
+                    .and_then(|p| Mon::from_pokemon(&rules, &core, &p))
+                    .and_then(|_| {
+                        let index = rules.species.iter().position(|s| s.name.eq_ignore_ascii_case(key)).ok_or("no battle data entry")?;
+                        Mon::create_at_level(&rules, index, 30, [31; 6], [0; 6], 0).map(|_| ())
+                    });
+                if let Err(e) = made {
+                    failures.push(format!("{key} ({who}, modern {}): {e}", rules.modern_numbers));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     #[test]

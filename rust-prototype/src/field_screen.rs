@@ -6508,7 +6508,6 @@ mod trainer_battle_tests {
     /// experience and no trainer flag, the script goes on to `ttower_clearedfloor` (the floor is cleared), and the results board reads
     /// the four best times from the save.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the floor script does not begin the battle in the test"]
     fn a_trainer_tower_floor_runs_to_its_battle_and_a_win_clears_it() -> Result<(), String> {
         use firered_native_prototype::core::{OtId, Pokemon};
         use firered_native_prototype::trainer_tower as tower;
@@ -6761,16 +6760,15 @@ mod trainer_battle_tests {
 
     use firered_native_prototype::core::{OtId, Pokemon};
 
-    /// 0.9.1 (Brock's ONIX, SCREECH): every trainer in the game's data has its party made, under both rule sets, with
-    /// no panic and no error, except a party with a kind the battle data does not hold yet (the Sevii Islands' kinds
-    /// past the 151): that is an Err naming the kind ("is not battle-ready"), counted and printed.
+    /// 0.9.1 (Brock's ONIX, SCREECH), 0.17.2 (every kind can battle): every trainer in the game's data has its party made, under
+    /// both rule sets, with no panic and no error: the battle data holds every kind of FireRed's table (the Sevii Islands' and the
+    /// League's kinds past the 151 among them), so no party is "not battle-ready".
     #[test]
     fn every_trainer_s_party_is_made_under_both_rules() {
         let data = firered_native_prototype::core::Data::source();
         let fire = firered_native_prototype::battle::Data::source();
-        let kanto = |kind: u16| (1..=151).contains(&kind);
         for rules in [fire.clone(), fire.with_modern_numbers().unwrap()] {
-            let (mut trainers, mut made, mut beyond, mut failures) = (0, 0, 0, Vec::new());
+            let (mut trainers, mut made, mut failures) = (0, 0, Vec::new());
             let mut numbers: Vec<u16> = data.trainers.keys().filter_map(|k| k.parse().ok()).collect();
             numbers.sort_unstable();
             for number in numbers {
@@ -6782,18 +6780,63 @@ mod trainer_battle_tests {
                         assert!(foes.iter().all(|m| !m.moves.is_empty() && m.moves.len() == m.pp.len()), "trainer {number}");
                         made += foes.len();
                     }
-                    Err(e) if party.iter().any(|p| !kanto(p.0)) && e.contains("is not battle-ready") => beyond += 1,
                     Err(e) => failures.push(format!("trainer {number}: {e}")),
                 }
             }
             println!(
-                "{} rules: {trainers} trainers, {made} Pokemon made; {beyond} trainers with a kind past the 151 (not battle-ready yet); {} failures",
+                "{} rules: {trainers} trainers, {made} Pokemon made; {} failures",
                 if rules.modern_numbers { "Modern" } else { "FireRed" },
                 failures.len()
             );
             assert!(failures.is_empty(), "{failures:?}");
             assert_eq!(trainers, data.trainers.len());
         }
+    }
+
+    /// 0.17.2 (every kind can battle): the Trainer Tower floors #464 found hold FERALIGATR (Single_1, trainer 0) and MAGCARGO
+    /// (Single_4, trainer 0), kinds past the 151 that the battle data did not hold. A floor party of the two, made from the Tower's own
+    /// rows as `CreateBattleTowerMon` makes them, starts its battle through the Tower's own start (`start_tower_battle`: the foes become a
+    /// trainer's party, the first in the field, the second on the bench), under both rule sets.
+    #[test]
+    fn a_tower_floor_party_of_feraligatr_and_magcargo_starts_its_battle() -> Result<(), String> {
+        use firered_native_prototype::core::{OtId, Pokemon};
+        use firered_native_prototype::trainer_tower as tower;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "trainer_tower_1f");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let id = session.state.trainer_id;
+        let player = Pokemon::create(&session.data, &mut session.state.rng, 4, 30, 31, Some(0), OtId::Player, id)?;
+        session.state.party.push(player);
+        let sets = tower::sets();
+        let row = |species: &str| {
+            sets.floors.values().flat_map(|f| f.trainers.iter().flatten()).flat_map(|t| &t.mons).find(|m| m.species == species).cloned().ok_or(format!("the Tower has no {species}"))
+        };
+        let foes = vec![
+            tower::tower_mon(&session.data, &row("SPECIES_FERALIGATR")?, 30, id)?,
+            tower::tower_mon(&session.data, &row("SPECIES_MAGCARGO")?, 30, id)?,
+        ];
+        let encounter = tower::Encounter {
+            foes,
+            double: false,
+            no_exp: true,
+            no_money: true,
+            name: "MARK".into(),
+            class_name: "HIKER".into(),
+            pic: None,
+            speeches: vec![],
+        };
+        for modern in [false, true] {
+            let mut field = Field::new(0);
+            let mut screen = crate::battle_screen::Screen::new(false);
+            if modern {
+                screen.data = screen.data.with_modern_numbers()?;
+            }
+            start_tower_battle(&mut field, &mut screen, &mut session, &encounter)?;
+            assert!(screen.active && screen.battle.no_exp, "the Tower's battle began with no experience");
+            assert_eq!((screen.battle.mons[1].species.as_str(), screen.battle.mons[1].level), ("Feraligatr", 30), "modern {modern}");
+            assert_eq!(field.trainer_bench.iter().map(|m| m.species.as_str()).collect::<Vec<_>>(), ["Magcargo"], "modern {modern}");
+        }
+        Ok(())
     }
 
     /// The person a trainer's battle is with is the running script's object. After a script that selected a person has
