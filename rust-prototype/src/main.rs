@@ -12,6 +12,7 @@ macro_rules! eprintln {
 mod bag_draw;
 mod boxes_screen;
 mod ride_field;
+mod follow_field;
 mod surf_field;
 mod bag_screen;
 mod escape_scene;
@@ -1446,6 +1447,10 @@ fn main() {
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, models::ride_mount.after(models::update))
+        .init_resource::<follow_field::Follow>()
+        .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
+        .add_systems(Update, follow_field::talk.after(input).before(advance))
+        .add_systems(Update, models::follower_model.after(follow_field::observe))
         .add_systems(Update, ride_field::keep.before(models::update))
         .add_systems(Update, surf_field::drive.after(advance).before(models::update))
         .add_systems(Update, models::fill_bases)

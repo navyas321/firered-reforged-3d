@@ -434,7 +434,7 @@ pub(super) fn draw(
         prompts: prompts(&team, pad_ui, &pad, session.state.rules()),
         pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),
     };
-    let state = format!("{shown:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}", p.species, p.held_item)).collect::<Vec<_>>().join(","));
+    let state = format!("{shown:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}/{}", p.species, p.held_item, p.follows)).collect::<Vec<_>>().join(","));
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -461,7 +461,13 @@ pub(super) fn draw(
                 // A move tutor's chooser marks each card ABLE or NOT ABLE (party_menu.c, CanLearnTutorMove), as FireRed's boxes do.
                 tag: match team.tutor {
                     Some(tutor) => Some(if data.can_learn_tutor(p.species, tutor) { "ABLE" } else { "NOT ABLE" }),
-                    None => (lead == Some(i) && party.len() > 1).then_some("FIRST"),
+                    // FP-1: a small FOLLOWING chip on the card of the Pokemon that walks behind the player (with FIRST when it is both).
+                    None => match (lead == Some(i) && party.len() > 1, p.follows && rules.following_pokemon()) {
+                        (true, true) => Some("FIRST + FOLLOWING"),
+                        (true, false) => Some("FIRST"),
+                        (false, true) => Some("FOLLOWING"),
+                        (false, false) => None,
+                    },
                 },
                 held: firered_native_prototype::held_items::mark(data, p.held_item),
             };

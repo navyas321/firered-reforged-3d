@@ -553,6 +553,14 @@ pub struct Pokemon {
     /// made before it was kept: no place, so no extra.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met_place: Option<String>,
+    /// FOLLOWING POKEMON (follower.rs, FP-2): this is the Pokemon the player chose to walk with him. The save keeps it by the Pokemon
+    /// itself, never by its place in the team, so reordering the team changes nothing. At most one has it; a Pokemon that goes to a box
+    /// no longer has it. Absent in a save made before it: nobody follows.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub follows: bool,
+}
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 fn is_kanto(form: &u8) -> bool {
     *form == 0
@@ -745,6 +753,7 @@ impl Pokemon {
             forgotten: Vec::new(),
             form,
             met_place: region_section(),
+            follows: false,
         };
         // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order (the rules' list: level_up_moves).
         for &[learn_level, move_id] in data.level_up_moves_of(species, form) {
@@ -920,6 +929,7 @@ impl BoxPokemon {
             forgotten: self.forgotten,
             form: self.form,
             met_place: self.met_place,
+            follows: false,
         };
         mon.recalculate(data)?;
         if let Some((hp, status)) = self.kept {
@@ -1628,6 +1638,11 @@ impl Rules {
     /// first step and FireRed's RUNNING SHOES flag is the player's with it; under FireRed original running is FireRed's: from the aide in Pewter
     /// City. It has no row of its own: it follows the preset.
     pub fn shoes_from_start(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
+    /// FOLLOWING POKEMON (design FP, POKEMON-follower-summary-and-moves.md section 4): under Modern (and Custom, as NO HMs) the Pokemon the
+    /// player chose walks behind him; under FireRed original nobody follows, as in FireRed. It has no row of its own: it follows the preset.
+    pub fn following_pokemon(self) -> bool {
         self.preset() != Preset::FireRed
     }
     /// AUTOSAVE's value (on until a save says otherwise).
