@@ -83,6 +83,14 @@ MAP_SONGS+=[282]
 MAP_SONGS+=[279,307]
 # Recipe 10 too: MUS_VS_LEGEND (341), the song StartLegendaryBattle plays for ARTICUNO, ZAPDOS and MOLTRES (music.rs LEGEND_SONG).
 MAP_SONGS+=[341]
+# Recipe 11: the songs of One, Two and Three Island with their Pokemon Center (MUS_SEVII_123, 335, and MUS_NET_CENTER, 328, One Island's) and of
+# Mt. Ember's caves (MUS_SEVII_CAVE, 331), the maps of the first Sevii visit (music.rs MAP_SONGS names them).
+MAP_SONGS+=[328,331,335]
+# Recipe 11, 0.23.0: the songs of Four to Seven Island (MUS_SEVII_45, 336, and MUS_SEVII_67, 337), of the routes and places between them (MUS_SEVII_ROUTE, 333),
+# of Six and Seven Island's dungeons and ruins (MUS_SEVII_DUNGEON, 334) and of the Trainer Tower (MUS_TRAINER_TOWER, 344).
+MAP_SONGS+=[333,334,336,337,344]
+# 0.24.0: MUS_ENCOUNTER_DEOXYS (343), the song DEOXYS rises to on Birth Island.
+MAP_SONGS+=[343]
 # Recipe 8's scene songs include jingles shorter than a map's loop (MUS_JIGGLYPUFF is a few seconds): any length over a
 # second is believable for them; 10 s stopped Setup's music on the player's own file (0.11.0). script_songs.py reads the
 # MAP_SONGS lines above as written, so they stay plain lists.

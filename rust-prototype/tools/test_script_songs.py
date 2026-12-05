@@ -13,9 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import script_songs  # noqa: E402
 import test_script_coverage as cov  # noqa: E402
 
-# Songs a script asks for that Setup does not render yet: every one is on a map the game does not have (Seven Island, the
-# Indigo Plateau and the League, Birth Island).  Render one (import_music.py: MAP_SONGS, recipe up) before its map is built.
-NOT_RENDERED_YET = {267, 290, 312, 343, 345}
+# Songs a script asks for that Setup does not render yet: every one is on a map the game does not have (the
+# Indigo Plateau and the League).  Render one (import_music.py: MAP_SONGS, recipe up) before its map is built.
+NOT_RENDERED_YET = {267, 290, 312, 345}
 
 
 class ScriptSongs(unittest.TestCase):

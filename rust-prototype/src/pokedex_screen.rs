@@ -297,7 +297,7 @@ pub(super) fn draw(
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let map = s.game.map.clone();
     let place = super::start_menu::place(&s);
-    let land = field.encounter_data.encounters.get(&map).and_then(|m| m.land.as_ref());
+    let land = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, &map)).and_then(|m| m.land.as_ref());
     let mut shown = shown(dex, &session, pad.shows_pad(), &pad, (&place, &map, land));
     // The highlighted kind, when caught: its live model (BL-3025 point 5) once it is framed.
     let highlighted = dex_list(&session.data, session.state.national_pokedex_enabled()).iter().find(|(n, _)| *n == shown.cursor_number).map(|(_, id)| *id);

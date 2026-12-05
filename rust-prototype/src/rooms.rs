@@ -864,7 +864,7 @@ mod tests {
     const RELEASED_NOT_BUILT: usize = 5;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
     /// five rooms above and the rest of 0.10.0's map import in).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 23_795;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 29_698;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()

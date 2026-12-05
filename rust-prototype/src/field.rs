@@ -59,9 +59,9 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 }
 
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
-/// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
+/// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 22] = [
+pub const VM_SPECIALS: [&str; 28] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -74,6 +74,8 @@ pub const VM_SPECIALS: [&str; 22] = [
     "HasAllMons",
     "HasAllKantoMons",
     "ShouldTryRematchBattle",
+    "IsTrainerReadyForRematch",
+    "StartRematchBattle",
     "CalculatePlayerPartyCount",
     "ValidateSavedWonderCard",
     "WonderNews_GetRewardInfo",
@@ -84,6 +86,10 @@ pub const VM_SPECIALS: [&str; 22] = [
     "HasEnoughMonsForDoubleBattle",
     "ShowTrainerCantBattleSpeech",
     "GetTrainerBattleMode",
+    "EnterSafariMode",
+    "ExitSafariMode",
+    "IsThereRoomInAnyBoxForMorePokemon",
+    "CreateEnemyEventMon",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -322,6 +328,9 @@ pub struct Vm {
     pub lent: Option<u16>,
     /// What `setwildbattle` made (species, level, held item), for the battle a special or `dowildbattle` then starts.
     pub wild: Option<(u16, u8, u16)>,
+    /// What `setwarp` stored (scrcmd.c ScrCmd_setwarp, SetWarpDestination): the map (group, number) and the tile the player is taken to when
+    /// the script is over (FireRed's WarpIntoMap, safari_zone.c CB2_EndSafariBattle). The field takes it at the script's end.
+    pub set_warp: Option<([u8; 2], u16, u16)>,
 }
 
 /// FireRed's flag for the aide's EXP. SHARE (include/constants/flags.h FLAG_GOT_EXP_SHARE_FROM_OAKS_AIDE).
@@ -362,6 +371,31 @@ impl AideOn {
     }
 }
 impl Vm {
+    /// EventScript_DoTrainerBattle's end: the trainer's intro line, the wait for it to print and for a button, then the battle. The
+    /// command that asked (`dotrainerbattle`, or the rematch's `StartRematchBattle`) is run again for each step until the intro has
+    /// been through (BL-3274); `at` is where it stands.
+    fn battle_host(&mut self, at: u32) -> Host {
+        if self.battle_intro != 0 {
+            let stage = self.intro_stage;
+            self.intro_stage += 1;
+            match stage {
+                0 => {
+                    self.pc = Some(at);
+                    return Host::Message(self.battle_intro);
+                }
+                1 => {
+                    self.pc = Some(at);
+                    return Host::WaitMessage;
+                }
+                2 => {
+                    self.pc = Some(at);
+                    return Host::WaitButton;
+                }
+                _ => self.battle_intro = 0,
+            }
+        }
+        Host::TrainerBattle { mode: self.battle_mode, trainer: self.battle_trainer, flags: self.battle_flags }
+    }
     pub fn start(data: &Data, label: &str) -> Result<Self, String> {
         Ok(Self {
             pc: Some(data.label(label)?),
@@ -383,6 +417,7 @@ impl Vm {
             field_effect_arguments: [0; 8],
             lent: None,
             wild: None,
+            set_warp: None,
         })
     }
     pub fn at(data: &Data, address: u32) -> Result<Self, String> {
@@ -451,6 +486,11 @@ impl Vm {
     }
     fn result(state: &mut State, value: u16) -> Result<(), String> {
         Self::write(state, 0x800d, value)
+    }
+    /// Runs the script at `label` as a call, to return to the script that was running (a special's own scene).
+    pub fn call_label(&mut self, data: &Data, label: &str) -> Result<(), String> {
+        let address = data.label(label)?;
+        self.jump(data, address, true)
     }
     fn jump(&mut self, data: &Data, address: u32, call: bool) -> Result<(), String> {
         if address as usize >= data.bytes.len() {
@@ -837,6 +877,12 @@ impl Vm {
                     map,
                 }));
             }
+            // ScrCmd_setweather and ScrCmd_doweather (scrcmd.c 1100-1120): the field's weather. The game has no field weather (none is drawn on
+            // any map), so the kind it is told is read and left: the Navel Rock summit's HO-OH scene clears the summit's shade with it.
+            "setweather" => {
+                let _kind = self.half(data)?;
+            }
+            "doweather" => {}
             "setworldmapflag" => {
                 let id = self.half(data)?;
                 state.events.flag_set(id);
@@ -1009,13 +1055,26 @@ impl Vm {
                         state.events.var_set(result, u16::from((1..KANTO_DEX_COUNT).all(|n| state.pokedex.caught_national(n))))?;
                         return Ok(None);
                     }
-                    // ShouldTryRematchBattle (vs_seeker.c 1013-1020): TRUE only for a trainer the VS SEEKER made ready, or
-                    // whose rematch was already fought. The VS SEEKER is not in the game yet, so neither can be: FALSE, as
-                    // FireRed answers for a player who never used it.
+                    // ShouldTryRematchBattle (vs_seeker.c 1013-1045): TRUE when the trainer of the command just run is in the table and
+                    // the object talked to (VAR_LAST_TALKED) has a mark, or when his first team has been fought (so a beaten table
+                    // trainer always takes the rematch script's way, and IsTrainerReadyForRematch says whether a battle follows).
                     "ShouldTryRematchBattle" => {
-                        state.events.var_set(result, 0)?;
+                        let marked = state.vs_seeker.is_ready(state.events.var_get(0x800f)?);
+                        let answer = crate::vs_seeker::should_try(&core.rematches, self.battle_trainer, marked, &|t| state.events.flag_get(crate::vs_seeker::TRAINER_FLAGS_START + t));
+                        state.events.var_set(result, u16::from(answer))?;
                         return Ok(None);
                     }
+                    // IsTrainerReadyForRematch (vs_seeker.c 1086-1102): the rematch's trainer is in the table and the object talked to
+                    // has a mark.
+                    "IsTrainerReadyForRematch" => {
+                        let marked = state.vs_seeker.is_ready(state.events.var_get(0x800f)?);
+                        state.events.var_set(result, u16::from(crate::vs_seeker::ready_for_rematch(&core.rematches, self.battle_trainer, marked)))?;
+                        return Ok(None);
+                    }
+                    // StartRematchBattle (battle_setup.c 1000-1007): the battle with the team the rematch command chose. FireRed's script
+                    // shows the intro speech just before it (ShowTrainerIntroSpeech, waitmessage, waitbuttonpress); here the intro goes
+                    // through the steps `dotrainerbattle` has for it, and the battle follows as a battle of the command's own mode (5 or 7).
+                    "StartRematchBattle" => return Ok(Some(self.battle_host(at))),
                     // GetTrainerBattleMode (battle_setup.c 855-858): the mode of the battle command being run (sTrainerBattleMode;
                     // EventScript_DoTrainerBattle, trainer_battle.inc 115, reads it after the battle: a double's 4 matches none of the
                     // continue-script modes and ends the script as a single battle's does).
@@ -1039,6 +1098,26 @@ impl Vm {
                     // Wonder News is saved; the game has neither, so Cerulean House 4's man says there is nothing new.
                     "WonderNews_GetRewardInfo" => {
                         state.events.var_set(result, 0)?;
+                        return Ok(None);
+                    }
+                    // EnterSafariMode (safari_zone.c 28-34): the Safari game's flag, 30 SAFARI BALLs and 600 steps.
+                    "EnterSafariMode" => {
+                        state.events.flag_set(crate::safari::SAFARI_MODE_FLAG);
+                        state.safari_balls = crate::safari::START_BALLS;
+                        state.safari_steps = crate::safari::START_STEPS;
+                        return Ok(None);
+                    }
+                    // ExitSafariMode (safari_zone.c 36-40): the flag cleared, no balls, no steps.
+                    "ExitSafariMode" => {
+                        state.events.flag_clear(crate::safari::SAFARI_MODE_FLAG);
+                        state.safari_balls = 0;
+                        state.safari_steps = 0;
+                        return Ok(None);
+                    }
+                    // IsThereRoomInAnyBoxForMorePokemon (field_specials.c): TRUE when some box has a free place.
+                    "IsThereRoomInAnyBoxForMorePokemon" => {
+                        let room = state.storage.boxes.iter().any(|slots| slots.iter().any(Option::is_none));
+                        state.events.var_set(result, u16::from(room))?;
                         return Ok(None);
                     }
                     // GetPCBoxToSendMon (field_specials.c 1980-1983): the box last sent to before this send.
@@ -1103,6 +1182,13 @@ impl Vm {
                     "ShowTrainerCantBattleSpeech" => return Ok(Some(Host::Message(self.battle_not_enough_text))),
                     "CalculatePlayerPartyCount" => {
                         state.events.var_set(result, state.party.len() as u16)?;
+                        return Ok(None);
+                    }
+                    // CreateEnemyEventMon (pokemon.c 6215): what `seteventmon` named (VAR_0x8004 the species, 0x8005 the level, 0x8006 the held
+                    // item) is the Pokemon the battle that follows (StartLegendaryBattle) fights, as `setwildbattle` makes it.
+                    "CreateEnemyEventMon" => {
+                        let (species, level, item) = (state.events.var_get(0x8004)?, state.events.var_get(0x8005)?, state.events.var_get(0x8006)?);
+                        self.wild = Some((species, u8::try_from(level).map_err(|_| format!("CreateEnemyEventMon: level {level}"))?, item));
                         return Ok(None);
                     }
                     _ => {}
@@ -1206,6 +1292,12 @@ impl Vm {
                     y,
                 }));
             }
+            // ScrCmd_setwarp: only the destination is set; the warp itself comes when the script is over.
+            "setwarp" => {
+                let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                let (x, y) = (self.value(data, state)?, self.value(data, state)?);
+                self.set_warp = Some(([group, num], x, y));
+            }
             "setdynamicwarp" => {
                 let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
                 let (x, y) = (self.value(data, state)?, self.value(data, state)?);
@@ -1306,36 +1398,26 @@ impl Vm {
                         self.post_battle_pc = if fought { self.pc } else { Some(post) };
                         self.pc = Some(data.label(Self::battle_script(mode, fought))?);
                     }
+                    // trainerbattle_rematch (mode 5, asm/macros/event.inc 761-763) and its double (mode 7, 765-768): the trainer's
+                    // number is replaced by the rematch team's (BattleSetup_ConfigureTrainerBattle: GetRematchTrainerId), then FireRed's
+                    // own EventScript_TryDoRematchBattle or EventScript_TryDoDoubleRematchBattle runs. The script goes on after the
+                    // command (gotopostbattlescript) when the trainer is not ready for a rematch.
+                    5 | 7 => {
+                        self.battle_intro = self.word(data)?;
+                        self.intro_stage = 0;
+                        self.battle_defeat_text = self.word(data)?;
+                        self.battle_not_enough_text = if mode == 7 { self.word(data)? } else { 0 };
+                        self.battle_victory_text = 0;
+                        self.battle_trainer = crate::vs_seeker::team(&core.rematches, trainer, &|t| state.events.flag_get(crate::vs_seeker::TRAINER_FLAGS_START + t), &|f| state.events.flag_get(f));
+                        self.battle_flags = flags;
+                        self.post_battle_pc = self.pc;
+                        self.pc = Some(data.label(if mode == 5 { "EventScript_TryDoRematchBattle" } else { "EventScript_TryDoDoubleRematchBattle" })?);
+                    }
                     _ => return Err(format!("Unported trainer battle mode {mode}")),
                 }
             }
             "dotrainerbattle" => {
-                // EventScript_DoTrainerBattle: the trainer's intro line, the wait for it to print and for a button, then the
-                // battle. The command is run again for each step until the intro has been through (BL-3274).
-                if self.battle_intro != 0 {
-                    let stage = self.intro_stage;
-                    self.intro_stage += 1;
-                    match stage {
-                        0 => {
-                            self.pc = Some(at);
-                            return Ok(Some(Host::Message(self.battle_intro)));
-                        }
-                        1 => {
-                            self.pc = Some(at);
-                            return Ok(Some(Host::WaitMessage));
-                        }
-                        2 => {
-                            self.pc = Some(at);
-                            return Ok(Some(Host::WaitButton));
-                        }
-                        _ => self.battle_intro = 0,
-                    }
-                }
-                return Ok(Some(Host::TrainerBattle {
-                    mode: self.battle_mode,
-                    trainer: self.battle_trainer,
-                    flags: self.battle_flags,
-                }));
+                return Ok(Some(self.battle_host(at)));
             }
             // ScrCmd_bufferboxname (scrcmd.c 1725-1732): the box's name (a variable's box) into a string.
             "bufferboxname" => {
@@ -1481,7 +1563,11 @@ mod tests {
     /// Talks to Oak's aide on Route 15 to the end of his script, answering YES: the texts shown (their addresses), the
     /// script's string buffers, and the text the script put in place of one.
     fn talk_to_aide(field: &Data, core: &crate::core::Data, state: &mut State) -> (Vec<u32>, [String; 3], Option<(u32, String)>) {
-        let mut vm = Vm::start(field, "Route15_WestEntrance_2F_EventScript_Aide").unwrap();
+        talk_to_aide_at(field, core, state, "Route15_WestEntrance_2F_EventScript_Aide")
+    }
+    /// The same for any of Oak's aides, by his script's label.
+    fn talk_to_aide_at(field: &Data, core: &crate::core::Data, state: &mut State, label: &str) -> (Vec<u32>, [String; 3], Option<(u32, String)>) {
+        let mut vm = Vm::start(field, label).unwrap();
         let mut shown = Vec::new();
         for _ in 0..256 {
             match vm.run(field, core, state, 64).unwrap() {
@@ -1563,6 +1649,38 @@ mod tests {
         let mut on = fresh(crate::core::Rules::modern());
         let (shown_on, _, _) = talk_to_aide(&field, &core, &mut on);
         assert_eq!(shown_on, shown, "the same lines in the same order; under ON only the name and the last line's words differ");
+    }
+
+    /// OAK's AIDEs (data/scripts/aide.inc and each route's own script, run as FireRed wrote them, under both presets): the one who asks for
+    /// 10 seen on Route 2 (HM05), 20 owned on Route 10 (EVERSTONE), 30 on Route 11 (ITEMFINDER) and 40 on Route 16 (AMULET COIN) gives
+    /// nothing for one fewer than he asks, gives his gift for the number itself, and gives it once.
+    #[test]
+    fn oaks_aides_give_their_gifts_for_the_counts_they_ask() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        for (label, item, needs) in [
+            ("Route2_EastBuilding_EventScript_Aide", "ITEM_HM05", 10u16),
+            ("Route10_PokemonCenter_1F_EventScript_Aide", "ITEM_EVERSTONE", 20),
+            ("Route11_EastEntrance_2F_EventScript_Aide", "ITEM_ITEMFINDER", 30),
+            ("Route16_NorthEntrance_2F_EventScript_Aide", "ITEM_AMULET_COIN", 40),
+        ] {
+            for rules in [crate::core::Rules::firered(), crate::core::Rules::modern()] {
+                let item = core.ids[item];
+                let mut state = State::new(&core, 42, 1234);
+                state.rules = Some(rules);
+                let held = |state: &State| (1..=3u16).filter(|n| state.bag.has(&core, item, *n)).count();
+                for kind in 1..needs {
+                    state.pokedex.set_caught(kind, 1).unwrap();
+                }
+                talk_to_aide_at(&field, &core, &mut state, label);
+                assert_eq!(held(&state), 0, "{label}: one fewer than {needs} gets nothing");
+                state.pokedex.set_caught(needs, 1).unwrap();
+                talk_to_aide_at(&field, &core, &mut state, label);
+                assert_eq!(held(&state), 1, "{label}: {needs} gets his gift");
+                talk_to_aide_at(&field, &core, &mut state, label);
+                assert_eq!(held(&state), 1, "{label}: once");
+            }
+        }
     }
 
     #[test]
@@ -2090,8 +2208,8 @@ mod tests {
         }
         assert_eq!(cannot, Vec::<String>::new(), "every one can be picked up");
         assert!(tms > 0, "a TM ball says its move");
-        assert_eq!((balls, story_balls), (113, 10), "the 123 balls");
-        assert_eq!((hidden, underfoot, coins), (97, 4, 12), "the 113 hidden items");
+        assert_eq!((balls, story_balls), (152, 10), "the 162 balls");
+        assert_eq!((hidden, underfoot, coins), (154, 6, 12), "the 171 hidden items");
     }
 
     /// The Game Corner's coin spots (the 12 hidden items whose item is ITEM_NONE), each through FireRed's own script
