@@ -441,6 +441,7 @@ impl Data {
         for (method, at, into) in &self.species.get(&mon.species)?.evolutions {
             let fits = match method.as_str() {
                 "EVO_LEVEL" => u16::from(mon.level) >= *at,
+                "EVO_FRIENDSHIP" => mon.friendship >= FRIENDSHIP_EVOLVES,
                 "EVO_FRIENDSHIP_DAY" => timed && mon.friendship >= FRIENDSHIP_EVOLVES && day,
                 "EVO_FRIENDSHIP_NIGHT" => timed && mon.friendship >= FRIENDSHIP_EVOLVES && !day,
                 _ => false,
@@ -2876,6 +2877,58 @@ mod evolution_tests {
         assert_eq!(at(&mut state, &mon, noon, 2 * 3600), Some(id("SPECIES_UMBREON")));
         state.rules = Some(Rules::firered());
         assert_eq!(at(&mut state, &mon, noon, 12 * 3600), None, "FireRed original has no hour to read");
+    }
+    /// D-149, PX-5a: the eleven evolutions FireRed stops until the National POKéDEX, each by its own way (friendship, the hour, a stone, a
+    /// trade by the LINKING CORD, an item held through one), are refused before it and open after it; the rest of Kanto's are never stopped.
+    #[test]
+    fn the_eleven_evolutions_open_with_the_national_pokedex_and_only_then() {
+        use crate::item_use::{evolution_gated, stone_target, trade_evolution};
+        let data = Data::source();
+        let id = |n: &str| data.ids[&format!("SPECIES_{n}")];
+        let eleven = [
+            ("GOLBAT", "CROBAT"), ("CHANSEY", "BLISSEY"), ("EEVEE", "ESPEON"), ("EEVEE", "UMBREON"), ("GLOOM", "BELLOSSOM"),
+            ("POLIWHIRL", "POLITOED"), ("SLOWPOKE", "SLOWKING"), ("ONIX", "STEELIX"), ("SCYTHER", "SCIZOR"), ("SEADRA", "KINGDRA"),
+            ("PORYGON", "PORYGON2"),
+        ];
+        let mut state = State::new(&data, 7, 1);
+        let mut ways = std::collections::BTreeSet::new();
+        for national in [false, true] {
+            if national {
+                state.enable_national_pokedex().unwrap();
+            }
+            for (from, into) in eleven {
+                let (from, into) = (id(from), id(into));
+                let mut mon = Pokemon::create(&data, &mut state.rng, from, 30, 31, Some(0), OtId::Player, 1).unwrap();
+                mon.friendship = 255;
+                // Every way FireRed's table has of this one evolution, as the game asks for it.
+                let table = &data.species[&from].evolutions;
+                let mut opens = Vec::new();
+                for (method, param, to) in table.iter().filter(|e| e.2 == into) {
+                    ways.insert(method.clone());
+                    let day = match method.as_str() {
+                        "EVO_FRIENDSHIP_NIGHT" => 0,
+                        _ => 12 * 3600,
+                    };
+                    state.day_time = day;
+                    opens.push(match method.as_str() {
+                        "EVO_FRIENDSHIP" | "EVO_FRIENDSHIP_DAY" | "EVO_FRIENDSHIP_NIGHT" | "EVO_LEVEL" => state.evolves_into(&data, &mon, 0) == Some(*to),
+                        "EVO_ITEM" => stone_target(&data, from, *param) == Some(*to) && !evolution_gated(&data, *to, state.national_pokedex_enabled()),
+                        "EVO_TRADE" | "EVO_TRADE_ITEM" => {
+                            mon.held_item = *param;
+                            trade_evolution(&data, &mon) == Some((*to, method == "EVO_TRADE_ITEM")) && !evolution_gated(&data, *to, state.national_pokedex_enabled())
+                        }
+                        other => panic!("a way the test does not know: {other}"),
+                    });
+                }
+                assert!(!opens.is_empty(), "{from} has a way into {into}");
+                assert!(opens.iter().all(|o| *o == national), "{from} to {into} with the National POKéDEX {national}: {opens:?}");
+            }
+        }
+        // The ways seen are the table's: the friendship methods, the hours, the stone and both trades.
+        assert!(["EVO_FRIENDSHIP", "EVO_FRIENDSHIP_DAY", "EVO_FRIENDSHIP_NIGHT", "EVO_ITEM", "EVO_TRADE_ITEM"].iter().all(|m| ways.contains(*m)), "{ways:?}");
+        // Kanto's own are never stopped, with or without it: EEVEE's three stones, GLOOM's VILEPLUME.
+        let fresh = State::new(&data, 7, 1);
+        assert!(!evolution_gated(&data, id("VAPOREON"), fresh.national_pokedex_enabled()) && !evolution_gated(&data, id("VILEPLUME"), false));
     }
     /// Every level evolution of the first 151 fires at its level and not one level before (BL-3010).
     #[test]
