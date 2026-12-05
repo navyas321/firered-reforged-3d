@@ -1014,16 +1014,19 @@ pub struct Today {
     pub on: bool,
     /// The chain as a fraction of 4096 (4096 for none).
     pub atk_chain: u32,
+    /// FireRed's form of PLUS and MINUS (pokemon.c 2484-2487): the attacker holds one and any battler on the field holds the other,
+    /// so a special move's SP. ATK is half again (today's form is the chain's, with an ally only).
+    pub plus_minus: bool,
 }
 impl Default for Today {
     fn default() -> Self {
-        Today { on: false, atk_chain: 4096 }
+        Today { on: false, atk_chain: 4096, plus_minus: false }
     }
 }
 impl Today {
     /// The chain after one more handler's factor (chainModify: previous times next, rounded, over 4096).
     pub fn chained(self, factor: u32) -> Self {
-        Today { on: true, atk_chain: (self.atk_chain * factor + 2048) >> 12 }
+        Today { on: true, atk_chain: (self.atk_chain * factor + 2048) >> 12, plus_minus: self.plus_minus }
     }
     /// The attacking stat through the chain.
     pub fn apply(self, atk: u32) -> u32 {
@@ -1081,6 +1084,10 @@ fn base_damage_core(
     if engine && physical && attacker.ability == 55 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
+    // PLUS and MINUS (pokemon.c 2484-2487), FireRed's form: the pairing is found by the caller (`Today::plus_minus`).
+    if engine && !physical && doubles.today.plus_minus {
+        attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
+    }
     if engine && physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
@@ -1090,10 +1097,15 @@ fn base_damage_core(
         stage(attack, attacker.stages[attack_stage])
     };
     let atk = doubles.today.apply(atk);
+    // MARVEL SCALE (pokemon.c 2490-2491): half again the DEFENSE of a physical move at a Pokemon with a status.
+    let mut defense = defender.stats[defense_stat];
+    if engine && physical && defender.ability == 63 && defender.status != 0 {
+        defense = (150 * u32::from(defense) / 100).min(u32::from(u16::MAX)) as u16;
+    }
     let def = if critical && defender.stages[defense_stage] >= 6 {
-        defender.stats[defense_stat] as u32
+        defense as u32
     } else {
-        stage(defender.stats[defense_stat], defender.stages[defense_stage])
+        stage(defense, defender.stages[defense_stage])
     };
     // FUR COAT (an Alolan ability, FV-6f: owned under FireRed's rules too): a physical hit's DEFENSE doubled, after its stage.
     let def = if engine && physical && defender.ability == 169 { def * 2 } else { def };
@@ -1187,15 +1199,22 @@ pub fn base_damage_modern_today(attacker: &Mon, defender: &Mon, power: u16, move
     if physical && attacker.ability == 55 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
+    if !physical && today.plus_minus {
+        attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
+    }
     if physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
     let atk = if critical && attacker.stages[attack_stage] <= 6 { u32::from(attack) } else { stage(attack, attacker.stages[attack_stage]) };
     let atk = today.apply(atk);
+    let mut defense = defender.stats[defense_stat];
+    if physical && defender.ability == 63 && defender.status != 0 {
+        defense = (150 * u32::from(defense) / 100).min(u32::from(u16::MAX)) as u16;
+    }
     let def = if critical && defender.stages[defense_stage] >= 6 {
-        u32::from(defender.stats[defense_stat])
+        u32::from(defense)
     } else {
-        stage(defender.stats[defense_stat], defender.stages[defense_stage])
+        stage(defense, defender.stages[defense_stage])
     };
     let def = if defense_x2 { def * 2 } else { def };
     let rain = weather & 1 != 0;
