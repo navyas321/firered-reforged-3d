@@ -201,26 +201,33 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
     // A run whose helper makes no progress AT ALL for STALL (no new line, no file written, no processor time used) is
     // ended with a message instead of waiting for ever (BL-2936). A long step that keeps working is never ended.
     const STALL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+    // A helper that spins or writes in a loop and prints nothing does not count as working for ever: three times the
+    // limit with no new line of output ends it too.
+    const STALL_SILENT: std::time::Duration = std::time::Duration::from_secs(90 * 60);
     let parts_now = || -> Vec<(String, String, String)> {
         let s = job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.parts.iter().map(|p| (p.title.clone(), format!("{:?}", p.state), p.message.clone())).collect()
     };
-    match install::watch(&job.status, STALL, std::time::Duration::from_millis(250)) {
+    match install::watch(&job.status, STALL, STALL_SILENT, std::time::Duration::from_millis(250)) {
         None => {
             let parts = parts_now();
             let ok = parts.iter().all(|(_, state, _)| state == "Done");
             write(ok, parts)
         }
-        Some(doing) => {
-            install::trail(&format!("no progress for 30 minutes while {doing}; ended"));
+        Some((doing, silent)) => {
+            let minutes = silent.as_secs() / 60;
+            install::trail(&format!("no progress for {minutes} minutes while {doing}; ended"));
             let parts: Vec<_> = parts_now()
                 .into_iter()
-                .map(|(t, st, m)| if st == "Running" { (t, "Failed".into(), format!("Setup made no progress for 30 minutes while {doing}.")) } else { (t, st, m) })
+                .map(|(t, st, m)| if st == "Running" { (t, "Failed".into(), format!("Setup made no progress for {minutes} minutes while {doing}.")) } else { (t, st, m) })
                 .collect();
             // Cancelled, so the helper ends and the job removes its own work folder; whatever is still left goes too.
             job.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-            install::wait_finished(&job.status, std::time::Duration::from_secs(60));
-            install::sweep_leftovers();
+            // A step that does not look at the cancel (a copy into the game's folder) may still be reading the work
+            // folder: then it is left for the next start's sweep, never removed from under it.
+            if install::wait_finished(&job.status, std::time::Duration::from_secs(60)) {
+                install::sweep_leftovers();
+            }
             write(false, parts)
         }
     }
