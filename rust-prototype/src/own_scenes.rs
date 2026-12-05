@@ -1934,7 +1934,11 @@ mod tests {
         let mut state = game(&core, Rules::modern(), &[], 0, 1);
         assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "no ball before the Hall of Fame");
         state.events.flag_set(clear);
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "no ball before the National POKeDEX");
+        state.enable_national_pokedex().unwrap();
+        // The script's first question is the nickname's, which the helper answers YES (the nickname path); the full-team refusal reads no shake line.
         let shown = talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).expect("the ball, after the Hall of Fame");
+        assert!(shown.contains(&field.labels["OwnScene_Text_PowerPlantMeltanShakes"]), "the shake line, as it joins");
         assert!(shown.contains(&field.labels["OwnScene_Text_ObtainedMeltan"]), "its receipt line");
         let gift = &state.party[1];
         assert_eq!((state.party.len(), gift.species, gift.level), (2, meltan, 50));
