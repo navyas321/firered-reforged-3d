@@ -126,6 +126,8 @@ pub(super) struct Model {
     stride: [f32; 3],
     /// The moment (seconds) of the Walk and Run clips at which a foot has just been planted: where a walk starts.
     plant: [f32; 3],
+    /// The Walk and Run clips that slide as they are, with the curve they are played through (gait::Warp; the importer's `clip_warp`).
+    warp: [Option<firered_native_prototype::gait::Warp>; 3],
     /// Length of the Idle clip in seconds, from the importer (1.4 for older imports).
     idle_s: f32,
     /// How high it usually floats above the ground in metres (0 on the ground), from the importer.
@@ -1240,6 +1242,8 @@ pub(super) struct Playback {
     /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
     named: Vec<(String, AnimationNodeIndex)>,
     riding: Option<String>,
+    /// Where a warped Walk or Run is in its cycle (gait::Warp).
+    phase: f32,
 }
 const MOTIONS: [&str; 13] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow"];
 /// A person's bow (Let's Go's ev9999_bow01, 25 frames), played once for each bow a script's movement makes them take
@@ -1459,6 +1463,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         form: entry["mega_of"].is_string() || entry["form_of"].is_string(),
         stride: stride_speeds(entry, speeds),
         plant: triple(&entry["plant_start_s"]),
+        warp: clip_warps(&entry["clip_warp"]),
         idle_s: entry["idle_s"].as_f64().filter(|s| *s > 0.1).unwrap_or(1.4) as f32,
         float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
         field_idle: entry["field_idle"].as_bool().unwrap_or(false),
@@ -1499,6 +1504,14 @@ fn attack_release_of(entry: &serde_json::Value) -> [f32; 2] {
         out[1] = out[0];
     }
     out
+}
+/// The manifest's `clip_warp`: [null, {dur, knots}, {dur, knots}] for Idle, Walk and Run; a clip without a usable curve plays as it is.
+fn clip_warps(v: &serde_json::Value) -> [Option<firered_native_prototype::gait::Warp>; 3] {
+    std::array::from_fn(|i| {
+        let w = v.as_array()?.get(i)?;
+        let knots: Vec<(f32, f32)> = w["knots"].as_array()?.iter().map(|k| Some((k.get(0)?.as_f64()? as f32, k.get(1)?.as_f64()? as f32))).collect::<Option<_>>()?;
+        firered_native_prototype::gait::Warp::new(w["dur"].as_f64()? as f32, knots)
+    })
 }
 /// Three numbers of a manifest entry's list (0 where missing or not a number).
 fn triple(v: &serde_json::Value) -> [f32; 3] {
@@ -1642,7 +1655,7 @@ fn attach_clips(
         if let Ok(mut player) = players.get_mut(child) {
             let mut transitions = AnimationTransitions::new();
             transitions.play(&mut player, clips[0], Duration::ZERO).repeat();
-            c.entity(child).insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None }));
+            c.entity(child).insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None, phase: 0. }));
         }
     }
     true
@@ -2128,6 +2141,7 @@ pub(super) fn update(
             if want < 3 || want == LOSE || want == POSE || want == TALK { active.repeat(); }
             if (1..=2).contains(&want) && root.action.is_none() {
                 active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[want]));
+                playback.phase = catalog.0.get(&root.key).and_then(|m| m.warp[want].as_ref().map(|w| w.phase_of(m.plant[want] / w.dur))).unwrap_or(0.);
             }
             playback.current = want;
             eprintln!("[slice-model] {} {}", root.key, MOTIONS[want]);
@@ -2135,6 +2149,18 @@ pub(super) fn update(
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
         let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
+        // A clip that slides as it is plays through its curve: the cycle goes round at the rate, the clip is shown where the curve says.
+        let warp = catalog.0.get(&root.key).and_then(|m| m.warp.get(playback.current)).and_then(|w| w.as_ref());
+        if let (Some(w), true) = (warp, (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none()) {
+            let moving = p.character_animation && !still && !(battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer(_)));
+            if moving {
+                playback.phase = w.advance(playback.phase, rate, time.delta_secs() * game_speed);
+            }
+            if let Some(active) = player.animation_mut(playback.clips[playback.current]) {
+                active.set_speed(0.);
+                active.seek_to(w.clip_fraction(playback.phase) * w.dur);
+            }
+        }
         // The bow is posed at the frame of FireRed's own bow (8 down, 32 held, 8 up), by the time the movement has left.
         if let (BOW, Some((BOW, until))) = (playback.current, root.action) {
             let left = ((until - time.elapsed_secs()) * 60. * game_speed).max(0.);
@@ -2671,6 +2697,16 @@ mod tests {
         assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": 0.0, "turn_low_m": 0.0, "turn_high_m": 1.0}"#)), None);
         assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": 0.5, "turn_low_m": 1.0, "turn_high_m": 1.0}"#)), None);
         assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": null, "turn_low_m": 0.0, "turn_high_m": 1.0}"#)), None);
+    }
+    /// 0.18.0: the manifest's `clip_warp` is a curve the importer made for a clip that slides; anything else plays the clip as it is.
+    #[test]
+    fn a_clip_warp_is_read_only_when_it_is_a_curve() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let w = super::clip_warps(&j(r#"[null, {"dur": 1.2, "knots": [[0,0],[0.7,0.5],[1,1]]}, {"dur": 1.0, "knots": [[0,0],[1,1]]}]"#));
+        assert!(w[0].is_none() && w[1].is_some() && w[2].is_none(), "Run's curve has too few knots; Idle has none");
+        assert!((w[1].as_ref().unwrap().clip_fraction(0.7) - 0.5).abs() < 1e-6);
+        assert!(super::clip_warps(&j(r#"{}"#)).iter().all(Option::is_none), "an import from before it");
+        assert!(super::clip_warps(&j(r#"[null, {"dur": "x", "knots": 3}]"#)).iter().all(Option::is_none));
     }
     use std::collections::HashMap;
     /// BL-3183: a model's stride speeds are the importer's measured ones, the recorded speeds where a clip has none, and
