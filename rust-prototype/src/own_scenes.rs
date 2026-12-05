@@ -48,7 +48,9 @@ pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// Taken since: 0x0B0 to 0x0B5 and 0x0B7 to 0x0BA (the ten Alolan traders; 0x0B6 is skipped, the scan finds a false hit on it).
 /// 0.17.0: 0x0BB to 0x0BE, 0x0C0 and 0x0C1 (0x0BF is a number FireRed's scripts happen to hold; the six Mega Stones given by people of the Fuchsia stretch, mega_stones in own-scenes.json).
 /// 0.19.0: 0x0C4 (the second fossil, given by the man in Mt. Moon after the League; the scan finds nothing on it).
-pub const EXTRA_FLAGS: [u16; 18] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C4];
+/// 0.24.0: 0x0C6, 0x0C7 and 0x0C9 to 0x0CC (the six legends of the later games, gone for good once caught or beaten; the scan of FireRed's scripts finds a false hit on
+/// 0x0C8, which is left; 0x0C5 is the MELTAN gift's, taken on the branch that has it).
+pub const EXTRA_FLAGS: [u16; 24] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C4, 0x0C6, 0x0C7, 0x0C9, 0x0CA, 0x0CB, 0x0CC];
 /// Whether a number is one of the game's own flags' places (the range or the list beside it).
 pub fn is_reserved_flag(n: u16) -> bool {
     FLAGS.contains(&n) || EXTRA_FLAGS.contains(&n)
@@ -113,7 +115,7 @@ pub struct When {
     pub op: Option<String>,
     #[serde(default)]
     pub value: Option<u16>,
-    /// A rule of the game (OPTION's RULES group) the person's presence depends on, with `set`: only "regional_forms" (FV-2).
+    /// A rule of the game (OPTION's RULES group) the person's presence depends on, with `set`: "regional_forms" (FV-2) and "extra_legends" (the later games' legends).
     #[serde(default)]
     pub rule: Option<String>,
 }
@@ -172,6 +174,8 @@ pub enum Cond {
     Var { id: u16, op: Cmp, value: u16 },
     /// The REGIONAL FORMS rule (FV-2) is on or off: the Alolan traders are there only while it is on.
     RegionalForms { on: bool },
+    /// The legends of the later games (Rules::extra_legends): there only under Modern and Custom.
+    ExtraLegends { on: bool },
 }
 impl Cond {
     pub fn holds(&self, state: &State) -> bool {
@@ -179,6 +183,7 @@ impl Cond {
             Self::Flag { id, set } => state.events.flag_get(id) == set,
             Self::Var { id, op, value } => state.events.var_get(id).is_ok_and(|v| op.holds(v, value)),
             Self::RegionalForms { on } => state.rules().regional_forms() == on,
+            Self::ExtraLegends { on } => state.rules().extra_legends() == on,
         }
     }
 }
@@ -222,6 +227,7 @@ pub fn conditions(p: &Person) -> Result<Vec<Cond>, String> {
         .map(|w| match (&w.flag, &w.var, w.rule.as_deref()) {
             (Some(flag), None, None) => Ok(Cond::Flag { id: term16(flag, &[Access::Read, Access::Own], "a condition's flag")?, set: w.set.ok_or("A flag condition says `set`")? }),
             (None, None, Some("regional_forms")) => Ok(Cond::RegionalForms { on: w.set.ok_or("A rule condition says `set`")? }),
+            (None, None, Some("extra_legends")) => Ok(Cond::ExtraLegends { on: w.set.ok_or("A rule condition says `set`")? }),
             (None, Some(var), None) => Ok(Cond::Var {
                 id: term16(var, &[Access::Read, Access::Own, Access::Scratch], "a condition's variable")?,
                 op: Cmp::of(w.op.as_deref().ok_or("A variable condition says `op`")?)?,
@@ -263,6 +269,17 @@ impl Asm<'_> {
     }
     fn half(&mut self, n: u16) {
         self.bytes.extend(n.to_le_bytes());
+    }
+    /// A special's number: its place in FireRed's table gSpecials (SPECIAL_<name>), found by the address the table holds for it.
+    fn special_index(&self, name: &str) -> Result<u16, String> {
+        let table = *self.data.labels.get("gSpecials").ok_or("FireRed's archive has no gSpecials")? as usize;
+        (0..2048u16)
+            .find(|i| {
+                let at = table + usize::from(*i) * 4;
+                let word: Option<[u8; 4]> = self.data.bytes.get(at..at + 4).and_then(|b| b.try_into().ok());
+                word.is_some_and(|w| self.data.imports.get(&u32::from_le_bytes(w)).is_some_and(|n| n == name))
+            })
+            .ok_or_else(|| format!("FireRed has no special {name}"))
     }
     fn word(&mut self, n: u32) {
         self.bytes.extend(n.to_le_bytes());
@@ -340,6 +357,50 @@ impl Asm<'_> {
                 let (x, y) = (term16(args[2], &[Constant], "a cell")?, term16(args[3], &[Constant], "a cell")?);
                 self.half(x);
                 self.half(y);
+            }
+            "waitstate" | "waitmoncry" => {
+                want(0)?;
+                self.op(cmd)?;
+            }
+            // playmoncry species, mode: the kind's cry (CRY_MODE_ENCOUNTER is a static battle's).
+            "playmoncry" => {
+                want(2)?;
+                self.op(cmd)?;
+                let (species, mode) = (term16(args[0], &[Constant], "a species")?, term16(args[1], &[Constant], "a cry mode")?);
+                self.half(species);
+                self.half(mode);
+            }
+            // removeobject localId: the person goes (its own flag set, if it has one).
+            "removeobject" => {
+                want(1)?;
+                self.op(cmd)?;
+                let id = term16(args[0], &[Constant], "a local id")?;
+                self.half(id);
+            }
+            // special function, specialvar output, function: a function of data/specials.inc by its place in gSpecials.
+            "special" => {
+                want(1)?;
+                self.op(cmd)?;
+                let index = self.special_index(args[0])?;
+                self.half(index);
+            }
+            "specialvar" => {
+                want(2)?;
+                self.op(cmd)?;
+                let var = term16(args[0], &[Own, Scratch], "a variable a script writes")?;
+                let index = self.special_index(args[1])?;
+                self.half(var);
+                self.half(index);
+            }
+            // seteventmon species, level, item=0 (asm/macros/event.inc 1853): the three variables, then CreateEnemyEventMon.
+            "seteventmon" => {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err("seteventmon takes a species, a level and (as FireRed's) an item".into());
+                }
+                self.assemble(&format!("setvar VAR_0x8004, {}", args[0]))?;
+                self.assemble(&format!("setvar VAR_0x8005, {}", args[1]))?;
+                self.assemble(&format!("setvar VAR_0x8006, {}", args.get(2).copied().unwrap_or("0")))?;
+                self.assemble("special CreateEnemyEventMon")?;
             }
             "playfanfare" | "delay" => {
                 want(1)?;

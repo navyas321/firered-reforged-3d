@@ -203,6 +203,12 @@
     "KABUTO": {"kind": "pokemon", "pokemon": "SPECIES_KABUTO", "id": 147},
     "LUGIA": {"kind": "pokemon", "pokemon": "SPECIES_LUGIA"},
     "HO_OH": {"kind": "pokemon", "pokemon": "SPECIES_HO_OH"},
+    "REGIROCK": {"kind": "pokemon", "pokemon": "SPECIES_REGIROCK"},
+    "REGICE": {"kind": "pokemon", "pokemon": "SPECIES_REGICE"},
+    "REGISTEEL": {"kind": "pokemon", "pokemon": "SPECIES_REGISTEEL"},
+    "GROUDON": {"kind": "pokemon", "pokemon": "SPECIES_GROUDON"},
+    "KYOGRE": {"kind": "pokemon", "pokemon": "SPECIES_KYOGRE"},
+    "JIRACHI": {"kind": "pokemon", "pokemon": "SPECIES_JIRACHI"},
     "DEOXYS_N": {"kind": "pokemon", "pokemon": "SPECIES_DEOXYS"},
     "METEORITE": {"kind": "thing", "with": "area", "why": "The triangle of stones DEOXYS waits in on Birth Island is an upright three-sided stone in the colours SetDeoxysTrianglePalette loads, drawn with its slide and its burst by legend_look.rs, not a thing the people's update draws (0.24.0)."}
   }

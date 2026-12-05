@@ -427,4 +427,63 @@ mod tests {
             }
         }
     }
+    /// POKEDEX-every-kind-in-one-game.md section 5 (0.24.0): the legends of the later games. Each is an own person (own-scenes.json) whose script
+    /// is FireRed's own legendary pattern: the cry, the Pokemon `seteventmon` names at the level of the later games' own encounters (Emerald:
+    /// the three golems 40, GROUDON and KYOGRE 70; the Colosseum bonus disc's JIRACHI 5), StartLegendaryBattle (the blur and MUS_VS_LEGEND),
+    /// and the flag of its own set when it is beaten or caught (D-134); one that was run from is there the next time.
+    const LATER: [(&str, &str, u8, u16, u16, &str, (i32, i32)); 6] = [
+        ("SPECIES_REGIROCK", "LEGEND_REGIROCK", 40, 0x0C6, 230, "tanoby_ruins_monean_chamber", (11, 8)),
+        ("SPECIES_REGICE", "LEGEND_REGICE", 40, 0x0C7, 231, "tanoby_ruins_weepth_chamber", (11, 8)),
+        ("SPECIES_REGISTEEL", "LEGEND_REGISTEEL", 40, 0x0C9, 232, "tanoby_ruins_viapois_chamber", (11, 8)),
+        ("SPECIES_GROUDON", "LEGEND_GROUDON", 70, 0x0CA, 233, "mt_ember_ruby_path_b5f", (7, 4)),
+        ("SPECIES_KYOGRE", "LEGEND_KYOGRE", 70, 0x0CB, 234, "dotted_hole_sapphire_room", (7, 4)),
+        ("SPECIES_JIRACHI", "LEGEND_JIRACHI", 5, 0x0CC, 235, "mt_moon_b2f", (17, 4)),
+    ];
+
+    #[test]
+    fn the_legends_of_the_later_games_fight_by_firereds_rule_and_are_gone_for_good() {
+        let (core, field) = (CoreData::source(), Scripts::source());
+        for (species, id, level, flag, local, map, at) in LATER {
+            let person = crate::own_scenes::file().people.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("{id} is not placed"));
+            assert_eq!((person.map.as_str(), (person.at.0, person.at.1), person.local_id), (map, at, local), "{id}");
+            for (outcome, gone) in [(WON, true), (CAUGHT, true), (RAN, false)] {
+                let mut state = State::new(&core, 42, 1234);
+                state.rules = Some(Rules::modern());
+                let (battle, specials) = run(&core, &field, &mut state, &person.script, outcome);
+                assert_eq!(battle, Some((core.ids[species], level, 0)), "{id}");
+                assert!(specials.contains(&"StartLegendaryBattle".to_string()), "{id}");
+                assert_eq!(state.events.flag_get(flag), gone, "{id}: outcome {outcome}");
+                assert!(!state.events.flag_get(0x807), "{id}: an own script leaves FireRed's flags alone");
+                assert!(specials.contains(&"GetBattleOutcome".to_string()), "{id}");
+            }
+        }
+    }
+
+    /// Where they are, and when: only under Modern (and Custom), Hoenn linked (FLAG_SYS_CAN_LINK_WITH_RS), the three golems also with the Tanoby
+    /// Key solved (FLAG_SYS_UNLOCKED_TANOBY_RUINS), and never once gone for good.
+    #[test]
+    fn the_legends_of_the_later_games_are_there_only_when_the_design_says() {
+        let core = CoreData::source();
+        for (_, id, _, flag, _, map, _) in LATER {
+            let person = crate::own_scenes::file().people.iter().find(|p| p.id == id).unwrap();
+            let conditions = crate::own_scenes::conditions(person).unwrap();
+            let tanoby = map.starts_with("tanoby");
+            let present = |rules: Rules, linked: bool, unlocked: bool, gone: bool| {
+                let mut state = State::new(&core, 7, 8);
+                state.rules = Some(rules);
+                for (on, flag) in [(linked, 0x844), (unlocked, 0x849), (gone, flag)] {
+                    if on {
+                        state.events.flag_set(flag);
+                    }
+                }
+                conditions.iter().all(|c| c.holds(&state))
+            };
+            assert!(present(Rules::modern(), true, true, false), "{id}: Modern, linked");
+            assert_eq!(present(Rules::modern(), true, false, false), !tanoby, "{id}: the Tanoby Key is the three golems' own gate");
+            assert!(!present(Rules::modern(), false, true, false), "{id}: Hoenn is not linked");
+            assert!(!present(Rules::firered(), true, true, false), "{id}: FireRed original has only FireRed's own");
+            assert!(!present(Rules::modern(), true, true, true), "{id}: gone for good");
+        }
+    }
+
 }
