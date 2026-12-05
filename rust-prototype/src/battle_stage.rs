@@ -811,6 +811,79 @@ pub(super) fn ghost_board(
     }
 }
 
+/// A battler of a kind with no model, drawn as FireRed's own picture standing on its spot and turned to the camera (0.21.0, billboard.rs):
+/// the front picture for the foe, the back for the player's side, the shiny pair for a shiny Pokemon.
+#[derive(Component)]
+pub(super) struct BattleBoard {
+    slot: usize,
+    key: String,
+    shiny: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn battle_boards(
+    mut c: Commands,
+    p: Res<Preferences>,
+    stages: Res<Stages>,
+    screen: Res<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
+    catalog: Res<models::Catalog>,
+    server: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut files: Local<HashMap<String, bool>>,
+    mut boards: Query<(Entity, &BattleBoard, &mut Transform, &mut Visibility)>,
+) {
+    use super::billboard as b;
+    let directed = screen.active && director.directing();
+    let layout = Layout::of(&screen);
+    let ghost = firered_native_prototype::battle::kind_key_of(firered_native_prototype::battle::GHOST_KIND);
+    let on = screen.active && p.pokemon_models && enabled(&p, &stages);
+    // What each battler should stand as now: (the kind's key, shiny), for the ones whose kind has no model and has a picture.
+    let mut want: Vec<Option<(String, bool)>> = Vec::new();
+    for slot in 0..layout.count().min(screen.battle.mons.len()) {
+        let shown = director.player.kind_on(slot, directed, &screen.battle);
+        let mon = &screen.battle.mons[slot];
+        // The picture is the kind's own (a Mega's form has none: its plain kind's), the GHOST's is `ghost_board`'s.
+        let key = mon.kind_key();
+        let stand = on && key != ghost && shown != ghost && !catalog.has(&shown);
+        let shiny = mon.is_shiny();
+        let found = stand
+            && b::battle_file(false, |f| *files.entry(f.to_owned()).or_insert_with(|| b::exists(f)), &key, slot, shiny).is_some();
+        want.push(found.then_some((key, shiny)));
+    }
+    for (e, board, mut at, mut visible) in &mut boards {
+        let same = want.get(board.slot).is_some_and(|w| w.as_ref() == Some(&(board.key.clone(), board.shiny)));
+        if !same {
+            c.entity(e).despawn();
+            continue;
+        }
+        let slot = board.slot;
+        let gone = director.player.gone[slot] || director.player.held_gone[slot];
+        // It shrinks into its ball and grows out of it (`inside`), as the model's scene does.
+        let size = b::BATTLE_FRAME_M * (1. - director.player.inside[slot]).clamp(0.02, 1.) * (1. - director.player.squeezed[slot]).clamp(0.02, 1.);
+        at.translation = layout.battler(slot) + director.player.body[slot] + Vec3::Y * (size * 0.5);
+        at.scale = Vec3::new(size, size, 1.);
+        *visible = if gone { Visibility::Hidden } else { Visibility::Inherited };
+    }
+    for (slot, w) in want.iter().enumerate() {
+        let Some((key, shiny)) = w else { continue };
+        if boards.iter().any(|(_, board, _, _)| board.slot == slot) {
+            continue;
+        }
+        let Some(file) = b::battle_file(false, |f| files.get(f).copied().unwrap_or(false), key, slot, *shiny) else { continue };
+        let (mesh, material) = b::parts(&server, &mut meshes, &mut materials, &file);
+        c.spawn((
+            BattleBoard { slot, key: key.clone(), shiny: *shiny },
+            b::Billboard,
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::from_translation(layout.battler(slot) + Vec3::Y * (b::BATTLE_FRAME_M * 0.5)).with_scale(Vec3::new(b::BATTLE_FRAME_M, b::BATTLE_FRAME_M, 1.)),
+            Visibility::Inherited,
+        ));
+    }
+}
+
 /// The camera's vertical field of view.
 const FOV_Y_DEGREES: f32 = 42.;
 /// The part of the screen a battle view keeps its subject in, as fractions of the screen's height from the top: under the
@@ -1518,8 +1591,9 @@ pub(super) fn clear_strip(
     mut c: Commands,
     screen: Res<battle_screen::Screen>,
     pieces: Query<(Entity, &Transform, &Visibility), With<super::presentation::Sway>>,
-    lips: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &MeshMaterial3d<StandardMaterial>, &Visibility), With<super::presentation::Geometry>>,
+    meshes: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &Visibility, Option<&MeshMaterial3d<StandardMaterial>>), With<Mesh3d>>,
     art: Res<super::presentation::Art>,
+    (drawn, parents): (Query<(), Or<(With<super::presentation::Geometry>, With<super::presentation::LetsGoScene>)>>, Query<&ChildOf>),
     (mut hidden, mut done): (Local<Vec<Entity>>, Local<bool>),
 ) {
     if !(screen.active && battle_strip::world_battle()) {
@@ -1550,24 +1624,63 @@ pub(super) fn clear_strip(
             hidden.push(e);
         }
     }
-    // A ledge's lip (the light rim along its upper edge, a long mesh the game draws) that comes within four metres of the lens, ahead of
-    // it or to its sides, would cross the corner of the picture like a plank: it is hidden for the battle.
+    // One rule for everything the game draws (a kit piece, or a part of a Let's Go area scene: a ledge's lip, a bank's wall, a block, a log, a
+    // tree): whose world bounds come within NEAR_LENS_CLEAR of the lens, ahead of it or to its sides, and rise above the strip's ground, is
+    // hidden for the battle, so nothing stands in the lens. What the lens stands over (the ground, the sky: bounds that hold the lens's own
+    // place) and what lies flat on the ground stay. The bounds are the mesh's own, not its kind; people and Pokemon are not scene parts.
     let lens = Vec2::new(a.x, a.z);
     let toward = along.normalize_or_zero();
-    for (e, gt, aabb, material, v) in &lips {
-        if *v == Visibility::Hidden || !art.is_lip(&material.0) {
+    let foe_at = Vec2::new(b.x, b.z);
+    let ground = layout.person(0).y;
+    for (e, gt, aabb, v, material) in &meshes {
+        if *v == Visibility::Hidden {
             continue;
         }
         let centre = gt.affine().transform_point3a(aabb.center);
         let half = Vec3::from(aabb.half_extents) * gt.scale();
         let (lo, hi) = (Vec2::new(centre.x - half.x, centre.z - half.z), Vec2::new(centre.x + half.x, centre.z + half.z));
         let near = lens.clamp(lo, hi);
-        if (near - lens).dot(toward) > -0.5 && (near - lens).length() < NEAR_LENS_CLEAR {
+        // (What the lens stands over is no obstacle: bounds that hold its place and reach down to the strip's ground. A ledge lip's merged mesh
+        // holds the place of the lens but is no ground.)
+        let holds = [lens, foe_at, Vec2::new(layout.person(0).x, layout.person(0).z)].iter().any(|p| p.clamp(lo, hi) == *p);
+        let reaches_ground = centre.y - half.y <= ground + FLAT_GROUND;
+        let stands_over = reaches_ground && (holds || half.x.max(half.z) > 6.) && !material.is_some_and(|m| art.is_lip(&m.0));
+        if stands_over || centre.y + half.y < ground + FLAT_GROUND {
+            continue;
+        }
+        // In the lens zone, or across the corridor from the camera to the foe (wide near the camera, narrowing towards the foe): its box
+        // comes within the width at some point of the line, and the piece rises over the strip's ground by a third of a metre.
+        let in_zone = (near - lens).dot(toward) > -0.5 && (near - lens).length() < NEAR_LENS_CLEAR;
+        let across = centre.y + half.y > ground + STRIP_CLEAR_RISE
+            && (1..=16).any(|k| {
+                let u = k as f32 / 20.;
+                let p = lens + (foe_at - lens) * u;
+                u < 0.8 && p.clamp(lo, hi).distance(p) < STRIP_CLEAR_NEAR + 0.2 - 1.6 * u
+            });
+        if !(in_zone || across) {
+            continue;
+        }
+        // A part of the game's own drawing: itself or a parent carries the marker.
+        let mut at = e;
+        let mut mine = drawn.contains(at);
+        for _ in 0..12 {
+            if mine {
+                break;
+            }
+            let Ok(parent) = parents.get(at) else { break };
+            at = parent.parent();
+            mine = drawn.contains(at);
+        }
+        if mine {
             c.entity(e).insert(Visibility::Hidden);
             hidden.push(e);
         }
     }
 }
+/// What lies lower than this above the strip's ground is flat ground, not something standing in the lens, in metres.
+const FLAT_GROUND: f32 = 0.15;
+/// What must rise over the strip's ground to stand in the corridor, in metres.
+const STRIP_CLEAR_RISE: f32 = 0.3;
 /// How near the lens a game-drawn block must stand to be hidden from a battle's picture, in metres.
 const NEAR_LENS_CLEAR: f32 = 4.2;
 /// Half the width of the strip the grass is cleared from, in metres (the row's own half width, with a little over).
@@ -1957,3 +2070,4 @@ mod tests {
         assert_eq!(Layout { frame: Frame::STAGE, ..layout }.person(0), STAGE + SINGLE_PEOPLE[0]);
     }
 }
+

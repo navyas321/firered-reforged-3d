@@ -539,7 +539,7 @@ pub(super) fn drive(
                 return;
             }
             sm.check("Enter opens the start menu", menu.open, format!("open = {}", menu.open));
-            let kinds: Vec<String> = session.state.party.iter().map(|m| models::species_form_key(&session.data, m.species, m.form)).collect();
+            let kinds: Vec<String> = session.state.party.iter().map(|m| models::pokemon_key(&session.data, m)).collect();
             let shown: Vec<String> = kinds
                 .iter()
                 .enumerate()
@@ -549,6 +549,7 @@ pub(super) fn drive(
                         Portrait::Battle(_) => "battle picture",
                         Portrait::Letter(_) => "letter",
                         Portrait::Item(_) => "item",
+                        Portrait::Icon(_) => "party icon",
                     };
                     format!("{k}: {got} (expected {})", sm.expected(k))
                 })
@@ -685,6 +686,14 @@ pub(super) fn drive(
             // ATTACK down); the INFO picture above is already taken.
             let m = &mut session.state.party[team.cursor];
             m.personality = m.personality - m.personality % 25 + 15;
+            // 0.18.0 JE-8: IVs of 0, 15 and 31, EVs with two stats at the limit, the JUDGE given by OAK's aide, and a POKeRUS infection
+            // forced through the rule's own roll (the generator's first draw is one of the three that infect).
+            m.ivs = [0, 15, 31, 31, 15, 0];
+            m.evs = [252, 100, 0, 6, 0, 252];
+            session.state.events.flag_set(firered_native_prototype::game_flags::id(firered_native_prototype::game_flags::JUDGE_FROM_OAKS_AIDE));
+            let mut rng = (0u32..).map(|state| firered_native_prototype::core::Rng { state, calls: 0 }).find(|r| r.clone().next16() == 0x4000).unwrap();
+            let infected = firered_native_prototype::pokerus::random_infection(&mut session.state.party, &mut rng);
+            sm.check("a forced roll infects one team member with POKeRUS", infected.is_some_and(|i| firered_native_prototype::pokerus::has_now(session.state.party[i].pokerus)), format!("{infected:?}"));
             keys.press(KeyCode::ArrowRight);
             sm.step = 42;
             sm.wait = 30;
@@ -697,7 +706,39 @@ pub(super) fn drive(
             sm.check("right: the stats, experience and ability", ok, format!("{:?} {:?}", team.mode, shown.panel));
             let wide = overflow(screen.root);
             sm.check("SKILLS: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            // JE-3, JE-6: the EV chart beside the stats (two spokes at the limit), and the PKRS mark on the infected member's card.
+            sm.check("SKILLS shows the EV chart, two stats at their limit", shown.chart.len() == 6 && shown.chart.iter().filter(|c| c.2).count() == 2, format!("{:?}", shown.chart));
+            sm.check("the infected member's card carries PKRS", shown.pokerus.iter().any(|w| *w == "PKRS"), format!("{:?}", shown.pokerus));
+            let pad_prompt = shown.prompts.iter().any(|(_, a)| a == "JUDGE");
+            sm.check("the bar names the JUDGE's key once the aide has given it", pad_prompt, format!("{:?}", shown.prompts));
             shot(sm, &mut c, "team-summary-skills");
+            // The picture is taken at the end of a later frame: A waits for it.
+            sm.step = 172;
+            sm.wait = 10;
+        }
+        172 => {
+            keys.press(KeyCode::Space);
+            sm.step = 170;
+            sm.wait = 30;
+        }
+        // JE-1, JE-8: A is the JUDGE: each stat shows the word of its IV (0, 15 and 31), never a number.
+        170 => {
+            let words: Vec<&str> = shown.judge.iter().map(|(_, w)| w.as_str()).collect();
+            let ok = team.mode == team_screen::Mode::Summary(1) && words == ["No good", "Decent", "Best", "Best", "Decent", "No good"];
+            sm.check("the JUDGE shows No good, Decent and Best for IVs 0, 15 and 31", ok, format!("{words:?}"));
+            let wide = overflow(screen.root);
+            sm.check("the JUDGE page: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "team-summary-judge");
+            sm.step = 173;
+            sm.wait = 10;
+        }
+        173 => {
+            keys.press(KeyCode::Space);
+            sm.step = 171;
+            sm.wait = 20;
+        }
+        171 => {
+            sm.check("A again brings the numbers back", shown.judge.is_empty() && !team.judge, format!("{:?}", shown.judge));
             sm.step = 39;
             sm.wait = 10;
         }

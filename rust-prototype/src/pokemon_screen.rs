@@ -25,6 +25,12 @@ pub(super) struct Shown {
     pub prompts: Vec<(String, String)>,
     /// "1 in the PC", from 1 up (D-40: a new player isn't told about a PC they don't have yet).
     pub pc: Option<String>,
+    /// SKILLS under the JUDGE (JE-1): each stat's label and the word its IV gets; empty while the numbers show.
+    pub judge: Vec<(String, String)>,
+    /// SKILLS' EV chart (JE-3, Modern only): each spoke's label, its EVs and whether it is at its limit; empty under FireRed original.
+    pub chart: Vec<(String, u8, bool)>,
+    /// POKeRUS' marks (JE-6), one per card: "PKRS" while it has it now, "CURED" after, "" never.
+    pub pokerus: Vec<&'static str>,
 }
 
 #[derive(Resource, Default)]
@@ -132,18 +138,29 @@ fn nature(data: &Data, m: &Pokemon) -> String {
 }
 
 /// INFO's facts as label and value (BL-3025 point 1): kind with its number, ball, trainer, ID, nature and item (six, so the rows stay even).
-/// `player`: the save's name, the original trainer of the player's own Pokémon (all of them today).
-fn info_pairs(data: &Data, m: &Pokemon, player: &str) -> Vec<(String, String)> {
+/// `player`: the save's name, the original trainer of the player's own Pokémon (all of them today). `sized` (SZ-3, the rules' WILD SIZE AND AURA on):
+/// its height and weight too, scaled by its height scalar, with its class word (XS, S, L, XL; none for AV) beside the height (eight rows, still even).
+fn info_pairs(data: &Data, m: &Pokemon, player: &str, sized: bool) -> Vec<(String, String)> {
     let dex = data.kind_row(m.species, m.form).map_or(0, |s| s.dex);
-    vec![
-        ("KIND".into(), format!("No.{dex:03} {}", firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form))),
+    let mut rows = vec![
+        ("KIND".into(), format!("No.{dex:03} {}{}", firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form), firered_native_prototype::fr_forms::unown::letter_of(data, m).map_or(String::new(), |l| format!(" {}", firered_native_prototype::fr_forms::unown::chip(l))))),
         // The ball it was caught in (MON_DATA_POKEBALL, which the summary page shows as the ball's own picture; here as its name).
         ("BALL".into(), firered_native_prototype::held_items::item_name(data, m.poke_ball)),
         ("OT".into(), m.ot_name_or(player).into()),
         ("IDNo.".into(), format!("{:05}", m.ot_id & 0xFFFF)),
         ("NATURE".into(), nature(data, m).to_uppercase()),
         ("ITEM".into(), held_name(data, m)),
-    ]
+    ];
+    if sized {
+        let (height, weight) = super::pokedex_screen::height_weight_sized(data, m.species, m.form, m.size);
+        let height = match firered_native_prototype::size::Class::of(m.size).word() {
+            Some(word) => format!("{height} {word}"),
+            None => height,
+        };
+        rows.push(("HEIGHT".into(), height));
+        rows.push(("WEIGHT".into(), weight));
+    }
+    rows
 }
 
 /// The item the Pokémon holds, as FireRed's summary writes it: its name, or NONE (gText_None).
@@ -215,6 +232,81 @@ fn nature_tint(change: i16) -> Option<Color> {
     }
 }
 
+/// The mark word of a Pokemon's POKeRUS byte, for `Shown` (JE-6).
+fn pokerus_word(byte: u8) -> &'static str {
+    use firered_native_prototype::pokerus::{Mark, mark};
+    match mark(byte) {
+        Mark::Infected => "PKRS",
+        Mark::Cured => "CURED",
+        Mark::None => "",
+    }
+}
+
+/// A bar between two points of the chart (its middle is the chart's), `thick` across, drawn as a node turned to lie on the line.
+fn chart_bar(from: (f32, f32), to: (f32, f32), thick: f32, colour: Color) -> impl Bundle {
+    let half = t::EV_CHART_BOX / 2.;
+    let (mid, length, turn) = firered_native_prototype::judge::bar(from, to);
+    (
+        Node { position_type: PositionType::Absolute, left: px(half + mid.0 - length / 2.), top: px(half + mid.1 - thick / 2.), width: px(length), height: px(thick), ..default() },
+        BackgroundColor(colour),
+        UiTransform { rotation: bevy::math::Rot2::radians(turn), ..default() },
+    )
+}
+
+/// The EV chart of SKILLS (JE-3, STATS ST-6): a six-pointed chart, each spoke its stat's EVs out of 252 inside the ring that is the
+/// limit, a sparkle at the tip of a stat at its limit, and the stats' names round it.
+fn ev_chart(p: &mut ChildSpawnerCommands, kit: &Kit, evs: [u8; 6]) {
+    use firered_native_prototype::judge::{CHART_LABELS, point, spokes};
+    let half = t::EV_CHART_BOX / 2.;
+    let spokes = spokes(evs);
+    p.spawn(Node { width: px(t::EV_CHART_BOX), height: px(t::EV_CHART_BOX), flex_shrink: 0., ..default() }).with_children(|chart| {
+        // The ring: the limit, six sides each as long as the radius.
+        for k in 0..6 {
+            let (a, b) = (point(spokes[k].angle, t::EV_CHART_RADIUS), point(spokes[(k + 1) % 6].angle, t::EV_CHART_RADIUS));
+            chart.spawn(chart_bar(a, b, t::EV_RING_W, t::INK_SOFT));
+        }
+        for s in &spokes {
+            if s.reach > 0. {
+                chart.spawn(chart_bar((0., 0.), point(s.angle, s.reach * t::EV_CHART_RADIUS), t::EV_SPOKE_W, if s.at_limit { t::GOLD } else { t::EV_SPOKE }));
+            }
+            let label = point(s.angle, t::EV_LABEL_AT);
+            chart
+                .spawn(Node {
+                    position_type: PositionType::Absolute,
+                    left: px(half + label.0 - t::EV_LABEL_W / 2.),
+                    top: px(half + label.1 - t::EV_LABEL_H / 2.),
+                    width: px(t::EV_LABEL_W),
+                    height: px(t::EV_LABEL_H),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_child(kit.text(t::BODY, CHART_LABELS[s.stat], if s.at_limit { t::GOLD } else { t::INK_SOFT }));
+            if s.at_limit {
+                // The sparkle: two gold squares, one turned, at the tip, edged so it shows on the gold spoke.
+                let tip = point(s.angle, t::EV_CHART_RADIUS);
+                for turn in [0., std::f32::consts::FRAC_PI_4] {
+                    let mid = tip;
+                    chart.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(half + mid.0 - t::EV_SPARKLE / 2.),
+                            top: px(half + mid.1 - t::EV_SPARKLE / 2.),
+                            width: px(t::EV_SPARKLE),
+                            height: px(t::EV_SPARKLE),
+                            border: UiRect::all(px(t::EV_RING_W)),
+                            ..default()
+                        },
+                        BackgroundColor(t::GOLD),
+                        BorderColor::all(t::INK),
+                        UiTransform { rotation: bevy::math::Rot2::radians(turn), ..default() },
+                    ));
+                }
+            }
+        }
+    });
+}
+
 /// The highlighted move on the MOVES page and its menus: the Summary's own cursor, or the one FORGET A MOVE is on.
 fn highlighted(team: &Team, known: usize) -> usize {
     match team.mode {
@@ -237,7 +329,7 @@ fn tab_keys(pad_ui: bool, lb: &str, rb: &str) -> String {
 }
 
 /// The prompt bar for the mode and the device in use (D-47, D-50: no keyboard key with controller prompts).
-fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules) -> Vec<(String, String)> {
+fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules, judge_ready: bool) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let (a, b, _x, lb, rb) = if pad_ui {
         (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::West), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
@@ -253,6 +345,8 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         // team's other Pokemon, on the MOVES page to its other moves. A only where it does something (SU-3).
         Mode::Summary(2) if rules.remember_moves => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(a, "MOVE MEMORY"), p(b, "BACK")],
         Mode::Summary(2) => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(b, "BACK")],
+        // JE-1: the JUDGE's key on SKILLS once the aide has given it (Modern); it turns the numbers into words and back.
+        Mode::Summary(1) if judge_ready => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "POKéMON"), p(a, if team.judge { "STATS" } else { "JUDGE" }), p(b, "BACK")],
         Mode::Summary(_) => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "POKéMON"), p(b, "BACK")],
         Mode::MovesMenu(_) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Forget(_) if team.deleter => vec![p(a, "CHOOSE"), p(b, "CANCEL")],
@@ -304,6 +398,7 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
         Mode::Actions(_) => format!("Do what with {name}?"),
         // Up and down move the highlighted move here, so the way to the other Pokemon is said (SU-1).
         Mode::Summary(2) => format!("{name}'s moves. INFO or SKILLS: Up / Down change POKéMON."),
+        Mode::Summary(1) if team.judge => format!("The JUDGE rates each of {name}'s stats."),
         Mode::Summary(_) => format!("{name}'s summary."),
         Mode::Name(_) => format!("{name}'s nickname?"),
         Mode::Remember(_) => format!("Which move should {name} remember?"),
@@ -322,7 +417,10 @@ fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<Strin
     let mut out = vec![format!("{} Lv{}", super::battle_screen::party_name_of(data, m), m.level), format!("HP {}/{}", m.hp, m.stats[0])];
     match &team.mode {
         Mode::Summary(0) => {
-            let kind = firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form);
+            let mut kind = firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form);
+            if let Some(letter) = firered_native_prototype::fr_forms::unown::letter_of(data, m) {
+                kind = format!("{kind} {}", firered_native_prototype::fr_forms::unown::chip(letter));
+            }
             let dex = data.kind_row(m.species, m.form).map_or(0, |s| s.dex);
             out.push(format!("No. {dex:03} {kind}"));
             // The original trainer: the player for every Pokemon caught, given or bought; the other trainer's name for one from an in-game trade.
@@ -423,6 +521,9 @@ pub(super) fn draw(
     let data = &session.data;
     let pad_ui = pad.shows_pad();
     let lead = party.iter().position(|p| p.hp > 0);
+    let rules = session.state.rules();
+    let judge_ready = firered_native_prototype::judge::unlocked(&session.state);
+    let on_skills = matches!(team.mode, Mode::Summary(1));
     let shown = Shown {
         cards: party
             .iter()
@@ -431,10 +532,21 @@ pub(super) fn draw(
             .collect(),
         panel: panel_lines(&team, data, m, session.state.player_name()),
         help: team.note.clone().unwrap_or_else(|| help(&team, data, party)),
-        prompts: prompts(&team, pad_ui, &pad, session.state.rules()),
+        prompts: prompts(&team, pad_ui, &pad, rules, judge_ready),
         pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),
+        judge: if on_skills && team.judge && judge_ready {
+            firered_native_prototype::judge::STAT_LABELS.iter().zip(firered_native_prototype::judge::words(m.ivs)).map(|(label, word)| (label.to_string(), word.to_string())).collect()
+        } else {
+            Vec::new()
+        },
+        chart: if on_skills && rules.modern_extras() {
+            firered_native_prototype::judge::spokes(m.evs).iter().map(|s| (firered_native_prototype::judge::STAT_LABELS[s.stat].to_string(), s.evs, s.at_limit)).collect()
+        } else {
+            Vec::new()
+        },
+        pokerus: party.iter().map(|p| pokerus_word(p.pokerus)).collect(),
     };
-    let state = format!("{shown:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}", p.species, p.held_item)).collect::<Vec<_>>().join(","));
+    let state = format!("{shown:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}/{}", p.species, p.held_item, p.follows)).collect::<Vec<_>>().join(","));
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -443,7 +555,6 @@ pub(super) fn draw(
     }
     screen.drawn = Some(state);
     let runnable = super::battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
-    let rules = session.state.rules();
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Flame;
     let cards: Vec<(CardInfo, CardState)> = party
@@ -456,20 +567,28 @@ pub(super) fn draw(
                 hp: p.hp,
                 max_hp: p.stats[0],
                 gender: start_menu::gender(data, p),
-                status: if p.hp == 0 { Some("FNT") } else { start_menu::status_word(p.status) },
+                // GetMonAilment (party_menu.c 1755-1768): FNT, a status, else PKRS (JE-6).
+                status: firered_native_prototype::pokerus::ailment(p.hp, p.status, p.pokerus),
                 portrait: Some(portraits.picture(i)),
                 // A move tutor's chooser marks each card ABLE or NOT ABLE (party_menu.c, CanLearnTutorMove), as FireRed's boxes do.
                 tag: match team.tutor {
-                    Some(tutor) => Some(if data.can_learn_tutor(p.species, tutor) { "ABLE" } else { "NOT ABLE" }),
-                    None => (lead == Some(i) && party.len() > 1).then_some("FIRST"),
+                    Some(tutor) => Some(if data.can_learn_tutor_as(p.species, tutor, rules.ultimate_finals()) { "ABLE" } else { "NOT ABLE" }),
+                    // FP-1: a small FOLLOWING chip on the card of the Pokemon that walks behind the player (with FIRST when it is both).
+                    None => match (lead == Some(i) && party.len() > 1, p.follows && rules.following_pokemon()) {
+                        (true, true) => Some("FIRST + FOLLOWING"),
+                        (true, false) => Some("FIRST"),
+                        (false, true) => Some("FOLLOWING"),
+                        (false, false) => None,
+                    },
                 },
                 held: firered_native_prototype::held_items::mark(data, p.held_item),
             };
+            let info = if p.is_egg { super::ui_parts::egg_card(info, portraits.egg_icon()) } else { info };
             let state = if team.picked == Some(i) {
                 CardState::PickedUp
-            } else if p.hp == 0 && i == team.cursor {
+            } else if p.hp == 0 && !p.is_egg && i == team.cursor {
                 CardState::FaintedSelected
-            } else if p.hp == 0 {
+            } else if p.hp == 0 && !p.is_egg {
                 CardState::Fainted
             } else if i == team.cursor {
                 CardState::Selected
@@ -487,9 +606,10 @@ pub(super) fn draw(
         .with_children(|root| {
             parts::screen_backdrop(root);
             parts::header(root, &kit, accent, Icon::Pokemon, "POKéMON", |r| {
-                if let Mode::Summary(page) = team.mode {
+                // BR-9: an egg's summary is one page, with no tabs (FireRed's egg summary has no pages).
+                if let (Mode::Summary(page), false) = (&team.mode, m.is_egg) {
                     let (lb, rb) = if pad_ui { (pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { ("Q", "E") };
-                    parts::tabs(r, &kit, accent, &PAGES, page, lb, rb);
+                    parts::tabs(r, &kit, accent, &PAGES, *page, lb, rb);
                 } else if let Some(pc) = &shown.pc {
                     r.spawn(kit.text(t::CHIP, pc.clone(), kit_on_header(accent)));
                 }
@@ -516,21 +636,42 @@ pub(super) fn draw(
                             parts::text_entry(p, &kit, entry, accent, Some(portraits.picture(team.cursor)));
                             return;
                         }
-                        p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
-                            parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
-                            top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| {
+                        // BR-9: an egg's panel is its name and FireRed's two lines (how long it will be, where it came from): no level, HP, moves or item.
+                        if m.is_egg {
+                            p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
+                                parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
+                                top.spawn(kit.text(t::DETAIL_NAME, "EGG", t::INK));
+                            });
+                            p.spawn(kit.text(t::BODY, firered_native_prototype::breeding::hatch_line(data, m.friendship), t::INK));
+                            p.spawn(kit.text(t::BODY_SMALL, firered_native_prototype::breeding::origin_line(data), t::INK_SOFT));
+                            return;
+                        }
+                        // The name, types, HP, item and experience: beside the portrait, or in SKILLS's right column over the EV chart.
+                        let identity = |id: &mut ChildSpawnerCommands| {
                                 id.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|n| {
                                     n.spawn(kit.text(t::DETAIL_NAME, super::battle_screen::party_name_of(data, m), t::INK));
                                     if let Some(g) = start_menu::gender(data, m) {
                                         parts::gender_chip(n, &kit, g);
                                     }
+                                    // SH-6: the shiny mark, a small red star.
+                                    if m.is_shiny() {
+                                        parts::shiny_chip(n, &kit);
+                                    }
                                     // FV-11: the form's word beside the name.
                                     if let Some(word) = firered_native_prototype::forms::chip(m.form) {
                                         parts::form_chip(n, &kit, word);
                                     }
+                                    // An UNOWN's letter beside its name (fr_forms::unown).
+                                    if let Some(letter) = firered_native_prototype::fr_forms::unown::letter_of(data, m) {
+                                        parts::form_chip(n, &kit, &firered_native_prototype::fr_forms::unown::chip(letter));
+                                    }
                                     // FireRed's summary shows the status icon beside the name (shorter than the name's line: no move).
-                                    if let Some(word) = if m.hp == 0 { Some("FNT") } else { start_menu::status_word(m.status) } {
+                                    if let Some(word) = firered_native_prototype::pokerus::ailment(m.hp, m.status, m.pokerus) {
                                         parts::status_badge(n, kit.fonts, word, t::CARD_BADGE_H);
+                                    }
+                                    // The cured mark (pokemon_summary_screen.c 4684-4742, pokerus_cured): it has had POKeRUS and has none now.
+                                    if firered_native_prototype::pokerus::mark(m.pokerus) == firered_native_prototype::pokerus::Mark::Cured {
+                                        parts::small_chip(n, &kit, "PKRS CURED", t::INK_SOFT);
                                     }
                                     n.spawn(kit.text(t::DETAIL_NUMBER, format!("Lv{}", m.level), t::INK_SOFT));
                                 });
@@ -555,7 +696,36 @@ pub(super) fn draw(
                                     parts::exp_bar(xp, share, None);
                                     xp.spawn(kit.text(t::NUMBER, format!("{next} to Lv{}", m.level.saturating_add(1).min(100)), t::INK));
                                 });
+                        };
+                        // SKILLS with the EV chart (JE-3): the portrait over the stats on the left, and the right column is the identity, the
+                        // ability and the chart, large and centred in what is left, so every line clears the help bar.
+                        if matches!(team.mode, Mode::Summary(1)) && !shown.chart.is_empty() {
+                            let lines = &shown.panel[2..];
+                            p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), flex_grow: 1., ..default() }).with_children(|cols| {
+                                cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::SKILLS_DISC_GAP), flex_shrink: 0., ..default() }).with_children(|left| {
+                                    parts::big_disc(left, &kit, Some(portraits.picture(team.cursor)));
+                                    left.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::SKILLS_STAT_GAP), ..default() }).with_children(|grid| {
+                                        for (label, value) in skill_pairs(m.hp, m.stats[0], &lines[..lines.len().min(7)]) {
+                                            let change = nature_change(data, m, &label);
+                                            // JE-1: under the JUDGE a stat shows the word its IV gets, never the number.
+                                            let value = shown.judge.iter().find(|(l, _)| *l == label).map_or(value, |(_, word)| word.clone());
+                                            pair_row(grid, &kit, label, value, Val::Auto, change);
+                                        }
+                                    });
+                                });
+                                cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|right| {
+                                    right.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|id| identity(id));
+                                    if let Some(line) = lines.get(7) {
+                                        right.spawn(kit.text(t::BODY, line.clone(), t::INK));
+                                    }
+                                    right.spawn(Node { flex_grow: 1., justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }).with_children(|mid| ev_chart(mid, &kit, m.evs));
+                                });
                             });
+                            return;
+                        }
+                        p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
+                            parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
+                            top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| identity(id));
                         });
                         // The lower half: moves and actions, or a Summary page.
                         p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|low| {
@@ -649,23 +819,33 @@ pub(super) fn draw(
                                 }
                                 // INFO (BL-3025 point 1): each fact as a label and its value, one per row.
                                 Mode::Summary(0) => {
-                                    for (label, value) in info_pairs(data, m, session.state.player_name()) {
+                                    for (label, value) in info_pairs(data, m, session.state.player_name(), rules.wild_size()) {
                                         info_row(low, &kit, label, value);
                                     }
                                 }
                                 // SKILLS (BL-3025 point 1): HP and the five stats, then experience, as label and number
                                 // pairs in two even columns; the ability under them.
                                 Mode::Summary(1) => {
-                                    // The two columns have a gap between them, so a value is never read as the next label's.
-                                    low.spawn(Node { flex_wrap: FlexWrap::Wrap, row_gap: px(t::CARD_ROW_GAP), column_gap: px(t::SKILLS_COLUMN_GAP), ..default() }).with_children(|grid| {
-                                        for (label, value) in skill_pairs(m.hp, m.stats[0], &lines[..lines.len().min(7)]) {
-                                            let change = nature_change(data, m, &label);
-                                            pair_row(grid, &kit, label, value, percent(47.), change);
+                                    // The stats on the left, the EV chart beside them (JE-3, Modern only).
+                                    low.spawn(Node { column_gap: px(t::SKILLS_COLUMN_GAP), align_items: AlignItems::Center, ..default() }).with_children(|row| {
+                                        row.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1., row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|left| {
+                                            // The two columns have a gap between them, so a value is never read as the next label's.
+                                            left.spawn(Node { flex_wrap: FlexWrap::Wrap, row_gap: px(t::CARD_ROW_GAP), column_gap: px(t::SKILLS_COLUMN_GAP), ..default() }).with_children(|grid| {
+                                                for (label, value) in skill_pairs(m.hp, m.stats[0], &lines[..lines.len().min(7)]) {
+                                                    let change = nature_change(data, m, &label);
+                                                    // JE-1: under the JUDGE a stat shows the word its IV gets, never the number.
+                                                    let value = shown.judge.iter().find(|(l, _)| *l == label).map_or(value, |(_, word)| word.clone());
+                                                    pair_row(grid, &kit, label, value, percent(47.), change);
+                                                }
+                                            });
+                                            if let Some(line) = lines.get(7) {
+                                                left.spawn(kit.text(t::BODY, line.clone(), t::INK));
+                                            }
+                                        });
+                                        if !shown.chart.is_empty() {
+                                            ev_chart(row, &kit, m.evs);
                                         }
                                     });
-                                    if let Some(line) = lines.get(7) {
-                                        low.spawn(kit.text(t::BODY, line.clone(), t::INK));
-                                    }
                                 }
                                 _ => {
                                     for line in lines {
