@@ -187,6 +187,9 @@ pub(super) struct Field {
     participants: u8,
     /// The benched participants' experience for the foe has been credited.
     exp_credited: bool,
+    /// 0.25.0 MT-4: while a Master Trainer's duel is on, the team as it was (the duel's team is one healed copy of the Pokemon of the
+    /// kind, so no EXP, item or PP of the duel reaches the real one); it goes back when the duel is over.
+    duel_team: Option<Vec<firered_native_prototype::core::Pokemon>>,
     /// The battle's end has been said (say_battle_end): once per battle.
     end_said: bool,
     /// The save's player and rival names ({PLAYER}, {RIVAL}) for the scripts' texts (Y-6), kept from the session.
@@ -356,6 +359,7 @@ impl Field {
             wild_party_slot: 0,
             participants: 0,
             exp_credited: false,
+            duel_team: None,
             end_said: false,
             names: [firered_native_prototype::core::DEFAULT_PLAYER_NAME.into(), firered_native_prototype::core::DEFAULT_RIVAL_NAME.into()],
             learned: false,
@@ -962,6 +966,15 @@ fn start_trainer_battle(
     };
     let (t, mut foes) = trainer_foes_with(&battle.data, &session.data, trainer, mega)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
+    // 0.25.0 MT-4: a Master Trainer's duel is one Pokemon each. The team is put aside and a healed copy of the first Pokemon of the kind
+    // stands as the whole team (a held item has no effect: gone from the copy, a Mega Stone excepted); the real team comes back after.
+    battle.duel = false;
+    if let Some(kind) = firered_native_prototype::master_trainers::kind_of_trainer(trainer) {
+        let copy = firered_native_prototype::master_trainers::duel_copy(&session.state, &session.data, kind)?;
+        let real = std::mem::replace(&mut session.state.party, vec![copy]);
+        field.duel_team = Some(real);
+        battle.duel = true;
+    }
     let (party_slot, player_mon) = first_usable(&battle.data, &session.data, &session.state.party)?;
     session.state.pokedex.set_seen(t.party[0].0, first.personality)?;
     battle.battle = firered_native_prototype::battle::Battle::from_matchup(
@@ -1411,7 +1424,9 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 lines.extend(script_text(field, field.vm.as_ref().map_or(0, |vm| vm.battle_defeat_text)));
                 let base = session.data.trainer(trainer).map_or(0, |t| t.prize());
                 let prize = if battle.battle.prize_doubled { base * 2 } else { base };
-                lines.push((format!("{player} got {}\nfor winning!", firered_native_prototype::money(prize)), Some("STRINGID_PLAYERGOTMONEY")));
+                if mode != firered_native_prototype::master_trainers::DUEL_MODE {
+                    lines.push((format!("{player} got {}\nfor winning!", firered_native_prototype::money(prize)), Some("STRINGID_PLAYERGOTMONEY")));
+                }
                 if battle.battle.first_battle {
                     lines.extend(oak("gText_WinEarnsPrizeMoney"));
                 }
@@ -1426,7 +1441,9 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                     lines.extend(oak("gText_HowDissapointing"));
                 }
             } else {
-                lines.push((format!("{player} is out of\nusable POKéMON!"), Some("STRINGID_PLAYERWHITEOUT")));
+                if mode != firered_native_prototype::master_trainers::DUEL_MODE {
+                    lines.push((format!("{player} is out of\nusable POKéMON!"), Some("STRINGID_PLAYERWHITEOUT")));
+                }
                 if trainer.is_some() {
                     lines.push((format!("Player lost against\n{}!", field.trainer_label), Some("STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER")));
                 }
@@ -3191,7 +3208,26 @@ pub(super) fn update(
                             return Ok(());
                         }
                     }
-                    if let Some(winner) = battle.battle.winner {
+                    if let Some(winner) = battle.battle.winner.filter(|_| mode == firered_native_prototype::master_trainers::DUEL_MODE) {
+                        // 0.25.0 MT-4, MT-9: a Master Trainer's duel. The team comes back as it was (nothing gained or lost: no EXP, money,
+                        // trainer flag or white-out); a win goes in the Book, a loss may be tried again at once.
+                        session.state.rng.state = battle.battle.rng.state;
+                        if let Some(real) = field.duel_team.take() {
+                            session.state.party = real;
+                        }
+                        battle.duel = false;
+                        battle.learn.clear();
+                        battle.evolve_after.clear();
+                        if winner == 0 {
+                            let kind = firered_native_prototype::master_trainers::kind_of_trainer(trainer).ok_or("A duel's trainer is a master's")?;
+                            firered_native_prototype::master_trainers::record_win(&mut session.state, kind, firered_native_prototype::master_trainers::today());
+                            session.state.events.var_set(0x800d, 1)?;
+                        } else if winner == 1 {
+                            session.state.events.var_set(0x800d, 0)?;
+                        } else {
+                            return Err(format!("Invalid trainer battle outcome {winner}"));
+                        }
+                    } else if let Some(winner) = battle.battle.winner {
                         session.state.rng.state = battle.battle.rng.state;
                         // E-1b (#97's read): a HEAL BELL on the battle's last turn still reaches the team.
                         party_heal_back(&mut field, &mut battle.battle, &mut session.state);

@@ -174,6 +174,8 @@ pub enum Cond {
     Var { id: u16, op: Cmp, value: u16 },
     /// The REGIONAL FORMS rule (FV-2) is on or off: the Alolan traders are there only while it is on.
     RegionalForms { on: bool },
+    /// The MASTER TRAINERS rule (MT-1) is on or off: the Master Trainers are there only while it is on.
+    MasterTrainers { on: bool },
 }
 impl Cond {
     pub fn holds(&self, state: &State) -> bool {
@@ -181,6 +183,7 @@ impl Cond {
             Self::Flag { id, set } => state.events.flag_get(id) == set,
             Self::Var { id, op, value } => state.events.var_get(id).is_ok_and(|v| op.holds(v, value)),
             Self::RegionalForms { on } => state.rules().regional_forms() == on,
+            Self::MasterTrainers { on } => state.rules().master_trainers() == on,
         }
     }
 }
@@ -217,6 +220,11 @@ fn term16(name: &str, allowed: &[Access], what: &str) -> Result<u16, String> {
     u16::try_from(n).map_err(|_| format!("{name} does not fit 16 bits"))
 }
 
+/// The own specials (0.25.0 MT-4 .. MT-7): `special NAME` in an own script is the index `OWN_SPECIAL_BASE` plus the place in this list, which
+/// FireRed's gSpecials table (under 0x400) never reaches; the runner (field.rs) answers each itself.
+pub const OWN_SPECIAL_BASE: u16 = 0xF000;
+pub const OWN_SPECIALS: [&str; 5] = ["MasterDuelCheck", "MasterShowMeCheck", "MasterGiveTitle", "MasterTitleCount", "MasterNextTitle"];
+
 /// A person's conditions with their numbers.
 pub fn conditions(p: &Person) -> Result<Vec<Cond>, String> {
     p.when
@@ -224,6 +232,7 @@ pub fn conditions(p: &Person) -> Result<Vec<Cond>, String> {
         .map(|w| match (&w.flag, &w.var, w.rule.as_deref()) {
             (Some(flag), None, None) => Ok(Cond::Flag { id: term16(flag, &[Access::Read, Access::Own], "a condition's flag")?, set: w.set.ok_or("A flag condition says `set`")? }),
             (None, None, Some("regional_forms")) => Ok(Cond::RegionalForms { on: w.set.ok_or("A rule condition says `set`")? }),
+            (None, None, Some("master_trainers")) => Ok(Cond::MasterTrainers { on: w.set.ok_or("A rule condition says `set`")? }),
             (None, Some(var), None) => Ok(Cond::Var {
                 id: term16(var, &[Access::Read, Access::Own, Access::Scratch], "a condition's variable")?,
                 op: Cmp::of(w.op.as_deref().ok_or("A variable condition says `op`")?)?,
@@ -382,6 +391,30 @@ impl Asm<'_> {
                 let (x, y) = (term16(args[2], &[Constant], "a cell")?, term16(args[3], &[Constant], "a cell")?);
                 self.half(x);
                 self.half(y);
+            }
+            // `special NAME` / `specialvar VAR, NAME` of the own specials: the index past FireRed's table (field.rs answers it).
+            "special" | "specialvar" => {
+                let (var, name) = if cmd == "special" {
+                    want(1)?;
+                    (None, args[0])
+                } else {
+                    want(2)?;
+                    (Some(term16(args[0], &[Scratch], "a variable")?), args[1])
+                };
+                let at = OWN_SPECIALS.iter().position(|s| *s == name).ok_or_else(|| format!("{name}: not an own special"))?;
+                self.op(cmd)?;
+                if let Some(v) = var {
+                    self.half(v);
+                }
+                self.half(OWN_SPECIAL_BASE + at as u16);
+            }
+            // trainerbattle mode 20 (field.rs): the duel with the Master Trainer of the kind in VAR_0x8004 (MT-4); the number is read there.
+            "masterbattle" => {
+                want(0)?;
+                self.op("trainerbattle")?;
+                self.bytes.push(crate::master_trainers::DUEL_MODE);
+                self.half(0);
+                self.half(0);
             }
             "goto" | "call" => {
                 want(1)?;
