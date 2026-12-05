@@ -60,12 +60,24 @@ fn button_wait(waiting: Option<&Host>) -> bool {
     matches!(waiting, None | Some(Host::WaitMessage | Host::WaitButton | Host::Choice(_)))
 }
 
+/// A scene that starts by itself (a trainer's sighting, a story tile, an entry script) has no one to name when it starts: its speaker is the
+/// person the script itself deals with (`person_name`), said at its first command that names one; until then, and if none does, the line
+/// carries no tag. Never a label of the game's own.
+const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
+
+/// The name of the person with this local id on the map (None for the player, the camera, no one, or a person with no name).
+fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
+    (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
+}
+
 #[derive(Resource)]
 pub(super) struct Field {
     pub(super) data: Data,
     vm: Option<Vm>,
     before: Option<State>,
     name: String,
+    /// The speaker follows the script (`SPEAKER_FROM_SCRIPT`): each person it moves or turns becomes the one named.
+    name_auto: bool,
     pub(super) waiting: Option<Host>,
     /// The scripted battle `special StartOldManTutorialBattle` plays (the old man's lesson unless a test names another row).
     pub(super) lesson_row: Option<&'static super::scripted_battle::Row>,
@@ -315,6 +327,7 @@ impl Field {
             vm: None,
             before: None,
             name: String::new(),
+            name_auto: false,
             waiting: None,
             lesson_row: None,
             choice: None,
@@ -648,7 +661,7 @@ impl Field {
             if let Some(label) = sighting.advance(&mut self.actors) {
                 self.sighting = None;
                 if !self.blocked.contains(&label) && simulation.game.pending_script.is_none() {
-                    simulation.game.pending_script = Some((label, "Original map scene".into()));
+                    simulation.game.pending_script = Some((label, SPEAKER_FROM_SCRIPT.into()));
                 }
             }
             return Ok(());
@@ -705,7 +718,7 @@ impl Field {
                 .map(|(s, _)| s.clone())
                 .ok_or("Unlabelled scene")?;
             if !self.blocked.contains(&label) && simulation.game.pending_script.is_none() {
-                simulation.game.pending_script = Some((label, "Original map scene".into()));
+                simulation.game.pending_script = Some((label, SPEAKER_FROM_SCRIPT.into()));
                 simulation.game.script_locked = true;
                 // Tag 3 is MAP_SCRIPT_ON_TRANSITION.
                 self.transition = entry_tag == Some(3);
@@ -2956,7 +2969,8 @@ pub(super) fn update(
             }
         }
         field.script_label = script.clone();
-        field.name = name;
+        field.name_auto = name == SPEAKER_FROM_SCRIPT;
+        field.name = if field.name_auto { person_name(simulation.world.map(&simulation.game.map), field.selected).unwrap_or_default() } else { name };
         match Vm::start(&field.data, &script) {
             Ok(mut vm) => {
                 // InitScriptContext clears locals/stack, but preserves comparisonResult.
@@ -3903,6 +3917,11 @@ pub(super) fn update(
                 Step::Host(host) => match host {
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
+                        if field.name_auto {
+                            if let Some(who) = person_name(simulation.world.map(&simulation.game.map), id) {
+                                field.name = who;
+                            }
+                        }
                         field.count_bows(id, address);
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
@@ -3934,6 +3953,11 @@ pub(super) fn update(
                         field.target(map)?;
                         if !field.actors.scripted() {
                             return Err("Original actor subsystem disabled".into());
+                        }
+                        if field.name_auto && command == "turnobject" {
+                            if let Some(who) = person_name(simulation.world.map(&simulation.game.map), id) {
+                                field.name = who;
+                            }
                         }
                         if id == 0xff && command == "turnobject" {
                             simulation.game.facing =
@@ -6651,6 +6675,37 @@ mod trainer_battle_tests {
         assert_eq!((a.at, a.facing), (firered_native_prototype::Cell(player.0 - facing.0, player.1 - facing.1), facing), "beside the player, facing it");
         let walk = 16 * (sight - 1);
         assert!((60 + walk..=63 + walk).contains(&frames), "{frames} frames: 60 for the mark, {walk} for the walk (16 a tile), and the hand-overs");
+    }
+    /// The owner's photo: a Rocket grunt's sighting line tagged "Original map scene". A scene that starts by itself (a sighting, a story
+    /// tile, an entry script) names no label of the game's own: a sighting's speaker is the seeing trainer, by its local id, and no map
+    /// has a person with an internal label for a name.
+    #[test]
+    fn a_scene_that_starts_by_itself_never_tags_a_line_with_an_internal_label() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0);
+        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let map = world.map("viridian_forest");
+        let trainers: Vec<u16> = field.actors.actors.iter().filter(|a| a.present && a.object.trainer_type != 0).map(|a| a.object.local_id).collect();
+        assert!(!trainers.is_empty());
+        for id in trainers {
+            let npc = map.npcs.iter().find(|n| n.local_id == id).expect("the trainer is a person of the map");
+            assert_eq!(person_name(map, id), Some(npc.name.clone()).filter(|n| !n.is_empty()), "a sighting names the trainer who saw the player");
+        }
+        assert_eq!(person_name(map, 0), None, "no one is no name");
+        // Nowhere is a person named by a label of the game's own, and no scene starts with one.
+        let internal = ["Original map scene", "Safari", "Repel"];
+        for m in &world.maps {
+            for n in &m.npcs {
+                assert!(!internal.contains(&n.name.as_str()), "{}: {}", m.id, n.name);
+            }
+        }
+        let source = include_str!("field_screen.rs").replace("\r\n", "\n");
+        let code = source.split("\n#[cfg(test)]\nmod tests").next().unwrap();
+        for line in code.lines().filter(|l| l.contains("pending_script = Some((") && !l.trim_start().starts_with("//")) {
+            assert!(!line.contains("Original map scene"), "{line}");
+        }
     }
     /// R-2 D-6 (B-11): the Route 8 Twins' own two (trainer 484, built as the field builds them) decide in a double battle
     /// as the decomp draws. For each foe battler, from the generator's state as it stands: the four `simulatedRNG` draws,

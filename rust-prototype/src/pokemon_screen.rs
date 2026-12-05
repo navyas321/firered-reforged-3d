@@ -341,7 +341,7 @@ fn tab_keys(pad_ui: bool, lb: &str, rb: &str) -> String {
 }
 
 /// The prompt bar for the mode and the device in use (D-47, D-50: no keyboard key with controller prompts).
-fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules, judge_ready: bool) -> Vec<(String, String)> {
+fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules, judge_ready: bool, can_nickname: bool) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let (a, b, _x, lb, rb) = if pad_ui {
         (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::West), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
@@ -375,8 +375,17 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::RememberForget(..) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::Actions(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::List if team.picked.is_some() => vec![p(a, "MOVE HERE"), p(b, "PUT BACK")],
-        Mode::List if rules.boxes_from_menu => vec![p(a, "OK"), p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"), p(b, "BACK")],
-        Mode::List => vec![p(a, "OK"), p(b, "BACK")],
+        Mode::List => {
+            let mut bar = vec![p(a, "OK")];
+            if rules.boxes_from_menu {
+                bar.push(p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"));
+            }
+            if can_nickname && !team.order {
+                bar.push(p(if pad_ui { pad.name(Gb::RightTrigger2) } else { "F" }, "NICKNAME"));
+            }
+            bar.push(p(b, "BACK"));
+            bar
+        }
     }
 }
 
@@ -544,7 +553,7 @@ pub(super) fn draw(
             .collect(),
         panel: panel_lines(&team, data, m, session.state.player_name()),
         help: team.note.clone().unwrap_or_else(|| help(&team, data, party)),
-        prompts: prompts(&team, pad_ui, &pad, rules, judge_ready),
+        prompts: prompts(&team, pad_ui, &pad, rules, judge_ready, !m.is_egg),
         judge: if on_skills && team.judge && judge_ready {
             firered_native_prototype::judge::STAT_LABELS.iter().zip(firered_native_prototype::judge::words(m.ivs)).map(|(label, word)| (label.to_string(), word.to_string())).collect()
         } else {
@@ -900,6 +909,21 @@ pub(super) fn draw(
 mod tests {
     use super::*;
 
+    /// NICKNAME has its own button (RT, F on the keyboard) on the list, named in the bar for the device in use, and the bar names it only
+    /// for a Pokemon that is not an egg; the button's key is the one the team screen reads.
+    #[test]
+    fn the_lists_bar_names_nicknames_own_button() {
+        use bevy::input::gamepad::GamepadButton as Gb;
+        let team = Team::default();
+        let pad = super::super::gamepad::Pad::default();
+        let rules = firered_native_prototype::core::Rules::modern();
+        let nick = |pad_ui: bool, can: bool| prompts(&team, pad_ui, &pad, rules, false, can).into_iter().find(|(_, w)| w == "NICKNAME");
+        assert_eq!(nick(true, true), Some((pad.name(Gb::RightTrigger2).to_string(), "NICKNAME".to_string())));
+        assert_eq!(nick(false, true).map(|(k, _)| k), Some("F".to_string()));
+        assert_eq!(super::super::team_screen::NICKNAME_KEY, KeyCode::KeyF);
+        assert_eq!(nick(true, false), None, "an egg cannot be named");
+    }
+
     /// The owner's 0.17.0 photos (INFO's WEIGHT on the card's edge, MOVES' last row into the description): on each summary page the
     /// content (the panel's padding, the disc over its rows, the rows) is no taller than the card, at the window sizes the game lays out
     /// (the UI scale makes 1280x720 and 1920x1080 one layout, 1280x800 and 1920x1200 another), and INFO's widest value fits its half row.
@@ -934,6 +958,30 @@ mod tests {
         for value in [widest_ball.as_str(), "WWWWWWWWWW", "99999", "MODEST", "13'09\" XL", "9999.9 lbs."] {
             let need = t::INFO_LABEL_W + t::PANEL_PAD + width(value, t::ROW_NAME.size);
             assert!(need <= half, "{value:?} needs {need} of the half row's {half}");
+        }
+    }
+
+    /// The owner's 0.17.0 photo: FIRST + FOLLOWING ran past the card. Every pill a card can carry, with the longest name, a gender sign, a status
+    /// badge and a three-digit level, fits the card's text column, in the game's fonts.
+    #[test]
+    fn every_pill_a_card_can_carry_fits_the_card() {
+        let faces: Vec<ttf_parser::Face> = [t::POPPINS_MEDIUM, t::POPPINS_BOLD].iter().map(|f| ttf_parser::Face::parse(f, 0).unwrap()).collect();
+        let width = |text: &str, size: f32| -> f32 {
+            faces.iter().map(|face| text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / f32::from(face.units_per_em()) * size).fold(0., f32::max)
+        };
+        let data = Data::source();
+        let longest = data.ids.iter().filter(|(k, _)| k.starts_with("SPECIES_")).map(|(_, id)| super::team_screen::species_name(&data, *id)).filter(|n| !n.contains(' ') || n.len() <= 10).max_by(|a, b| width(a, t::CARD_NAME.size).total_cmp(&width(b, t::CARD_NAME.size))).unwrap_or_default();
+        let column = t::CARD_W - t::PAD_DISC - t::PAD_END - t::CARD_DISC - t::CARD_GAP;
+        let level = width("Lv", t::LEVEL_LABEL.size) + t::LEVEL_GAP + width("100", t::LEVEL.size);
+        let badge = t::CARD_BADGE_H * t::BADGE_ASPECT;
+        const MIN_BAR: f32 = 80.;
+        for tag in ["ABLE", "NOT ABLE", "FIRST", "FOLLOWING", "FIRST + FOLLOWING"] {
+            let chip = width(tag, t::SMALL_CHIP.size) + 2. * t::SMALL_CHIP_PAD;
+            // The name row: the name, the sign, the status and the level. The HP row: the tag, the bar (at least this wide) and the numbers.
+            let name_row = width(&longest, t::CARD_NAME.size) + 2. * t::CHIP_GAP + t::SMALL_CHIP_H + badge + t::CHIP_GAP + level;
+            let hp_row = chip + 2. * t::CHIP_GAP + MIN_BAR + t::HP_NUMBERS_W;
+            assert!(name_row <= column, "the name row needs {name_row} of the card's {column} ({longest:?})");
+            assert!(hp_row <= column, "{tag:?}: the HP row needs {hp_row} of the card's {column}");
         }
     }
 

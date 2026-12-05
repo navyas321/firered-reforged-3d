@@ -413,7 +413,8 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
                     if let Some(s) = info.status {
                         status_badge(n, kit.fonts, s, t::CARD_BADGE_H);
                     }
-                    if let Some(tag) = info.tag {
+                    // An egg's card has no HP row: its tag stays here.
+                    if let (Some(tag), true) = (info.tag, is_egg_card(info)) {
                         small_chip(n, kit, tag, accent.main());
                     }
                 });
@@ -426,6 +427,11 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
             });
             if !is_egg_card(info) {
                 b.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
+                    // The tag (FIRST, FOLLOWING, ABLE) stands before the bar, which gives it the room: the name row carries the name, the sign,
+                    // the status and the level, and has none to spare.
+                    if let Some(tag) = info.tag {
+                        small_chip(r, kit, tag, accent.main());
+                    }
                     hp_bar(r, info.hp, info.max_hp, None);
                     r.spawn(Node { width: px(t::HP_NUMBERS_W), justify_content: JustifyContent::End, ..default() })
                         .with_child(kit.text(t::NUMBER, format!("{}/{}", info.hp, info.max_hp), ink));

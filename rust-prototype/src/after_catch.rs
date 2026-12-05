@@ -217,6 +217,7 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     server: Res<AssetServer>,
     (live, portraits): (Res<super::dex_model::DexModel>, Res<super::portraits::Portraits>),
+    pad: Res<super::gamepad::Pad>,
     mut shown: Local<Option<(Entity, String)>>,
     old: Query<Entity, With<AfterCatchUi>>,
 ) {
@@ -230,7 +231,9 @@ pub(super) fn draw(
     };
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let model = live.picture(&flow.key);
-    let state = format!("{:?} {}", flow, model.is_some());
+    // The cue names the confirm button for the device in use; the page is drawn again when the device switches.
+    let cue = super::field_hud::confirm_key(pad.shows_pad(), &pad);
+    let state = format!("{:?} {} {cue}", flow, model.is_some());
     if shown.as_ref().is_some_and(|(_, s)| *s == state) {
         return;
     }
@@ -272,7 +275,7 @@ pub(super) fn draw(
                         // The entry wraps in a box of the panel's inner width: alone under the panel's max_width it is measured as one line and drawn
                         // as two, and its last line then runs into the room kept for the cue (BL-3292).
                         p.spawn(Node { width: px(t::TEXT_BOX_W - 2. * t::PANEL_PAD), ..default() }).with_child(kit.text(t::BODY, entry.replace('\n', " "), t::INK));
-                        parts::wait_cue(p, &kit, super::prompt_keys::OK);
+                        parts::wait_cue(p, &kit, &cue);
                     });
                 });
             }
