@@ -62,7 +62,7 @@ MAPS = {
     'route6': dict(north=True),
     'route11': dict(north=True),
     # S45 (0.18.0, the look of stretches 4 and 5): every outdoor map of Celadon, Lavender, Rock Tunnel's outside, Routes 7 to 10 and 12 to 18
-    # (the Cycling Road is Routes 16 to 18), Fuchsia and the Safari Zone. They take V-1's rules (`north`). Their rows are `pending` in
+    # (the Cycling Road is Routes 16 to 18), Fuchsia and the Safari Zone. The outdoor maps take V-1's rules (`north`), Rock Tunnel's two caves Mt. Moon's. Their rows are `pending` in
     # letsgo_roots.json until register_areas.py places them (the importer skips a map the table has no row for); the Safari Zone's four
     # maps wait for a Let's Go model of them (the table's `todo`).
     'route9': dict(north=True),
@@ -79,6 +79,8 @@ MAPS = {
     'route14': dict(north=True),
     'route13': dict(north=True),
     'route12': dict(north=True),
+    'rock_tunnel_1f': dict(),          # the caves of Route 10 (a cave: walls, no ground, no sky; SF-10)
+    'rock_tunnel_b1f': dict(),
     'safari_zone_center': dict(north=True),
     'safari_zone_east': dict(north=True),
     'safari_zone_north': dict(north=True),
@@ -1683,6 +1685,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
 # is set by the script's `removeobject` when the ship leaves; the manifest names that object, and the game draws this scene only while it is there.
 V1_MAPS = ('route5', 'vermilion', 'route6', 'route11')   # made by V-1 (recipe 20)
 S45_MAPS = ('route9', 'route10', 'lavender', 'route8', 'route7', 'celadon', 'route16', 'route17', 'route18', 'fuchsia', 'route15', 'route14', 'route13', 'route12',
+            'rock_tunnel_1f', 'rock_tunnel_b1f',
             'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'safari_zone_west')   # made by S45 (0.18.0)
 
 

@@ -134,9 +134,10 @@ def test_the_stretch_4_and_5_rows_wait_in_pending_and_are_all_known_maps():
     placed = {r['map'] for r in t['models']}
     pending = {r['map'] for r in t.get('pending', [])}
     todo = {r['map'] for r in t.get('todo', [])}
-    assert not (placed & pending) and not (placed & todo) and not (pending & todo)
+    # (the Safari Zone's centre is both: a candidate row in `pending` and a TODO for the run to confirm it)
+    assert not (placed & pending) and not (placed & todo) and (pending & todo) <= {'safari_zone_center'}
     for r in t.get('pending', []):
-        assert set(r) == {'map', 'area', 'model'} and r['area'].startswith('area') and r['model'].endswith('_00'), r
+        assert set(r) == {'map', 'area', 'model'} and r['model'].endswith('_00') and (r['area'].startswith('area') or r['area'] in ('r010d01', 'gogo_park')), r
     assert pending | todo == set(f.S45_MAPS)
     assert set(f.S45_MAPS) <= set(f.MAPS) and not set(f.S45_MAPS) & set(f.V1_MAPS)
     for r in t.get('todo', []):
