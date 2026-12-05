@@ -315,7 +315,8 @@ fn tower0172_script() -> Vec<Step> {
         ("route17", 12, 80, "ride-tower0172-13-route-17-middle"),
         ("route17", 12, 130, "ride-tower0172-14-route-17-south"),
     ];
-    let mut v = vec![Step::Wait(40)];
+    // (the first room read is a long wait: the first picture of 0.17.2's first try was taken before the room was drawn)
+    let mut v = vec![Step::Wait(240)];
     for (map, x, y, name) in PLACES {
         v.push(Step::Place(map, x, y, Cell(0, -1)));
         v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
