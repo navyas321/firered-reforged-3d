@@ -67,6 +67,7 @@ mod files;
 mod imports;
 mod launcher;
 mod launcher_smoke;
+mod party_balls;
 mod battle_blur;
 mod story_smoke;
 mod story_smoke_boulders;
@@ -1356,6 +1357,7 @@ fn main() {
         .init_resource::<town_map_screen::TownMapScreen>()
         .init_resource::<hall_of_fame_screen::HallOfFameScreen>()
         .add_systems(Update, hall_of_fame_screen::draw)
+        .add_systems(Update, party_balls::draw.after(battle_screen::cards))
         .add_systems(Update, league_light::apply)
         .init_resource::<pokedex_screen::PokedexScreen>()
         .init_resource::<option_screen::OptionScreen>()
@@ -1586,7 +1588,7 @@ fn main() {
                 models::update,
                 (music::update, sound_device::output).chain(),
                 hud,
-                (battle_screen::draw, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
+                (battle_screen::draw, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::chooser_hint, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
                 (
                     font_safe_text,
                     font_safe_spans,

@@ -31,6 +31,9 @@ pub(super) struct Screen {
     /// The world battle's opening lines before "Go! {mon}!" in FireRed's words (battle_director::opening_lines), set where
     /// the field starts it. Empty for the practice battle, which is not directed.
     pub opening: Vec<String>,
+    /// BATTLE STYLE SHIFT's first page ("BUG CATCHER RICK is about to use CATERPIE."), kept up above the question while the chooser is open: the
+    /// player picks knowing which Pokemon comes next. Set where the question is asked, cleared when it is answered.
+    pub about: Option<String>,
     /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with, the one the field draws; None when
     /// no person on the map is (a wild battle too).
     pub trainer_graphics: Option<String>,
@@ -336,6 +339,7 @@ impl Screen {
             learn: Default::default(),
             evolve_after: Vec::new(),
             opening: Vec::new(),
+            about: None,
             trainer_graphics: None,
             trainer_graphics2: None,
             after: None,
@@ -1084,6 +1088,11 @@ pub(super) struct Log;
 /// The box around the battle text: it carries the fill and the padding (0.6.1).
 #[derive(Component)]
 pub(super) struct LogBox;
+/// The chooser's controls, in a quiet pill of their own under the message box (not inside the question).
+#[derive(Component)]
+pub(super) struct ChooserHint;
+#[derive(Component)]
+pub(super) struct ChooserHintText;
 #[derive(Component)]
 /// A battle box's text: (battler, false) the name and level line, (battler, true) your own Pokemon's HP line. The battler is
 /// FireRed's number: 0 the player's left, 1 the foe's left, 2 the player's right, 3 the foe's right (R-2 S-1).
@@ -1373,6 +1382,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         panel.spawn((LogBox,Node{flex_grow:1.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)))).with_children(|b| {
             b.spawn((Log,Text::new(""),TextFont{font_size:super::ui_tokens::BATTLE_LINE.size,..default()},TextColor(super::ui_tokens::BATTLE_INK_LOG)));
         });
+        panel.spawn((ChooserHint, Node { display: Display::None, align_self: AlignSelf::Start, padding: UiRect::axes(px(16), px(6)), ..default() }, BackgroundColor(super::ui_tokens::BATTLE_CARD_FILL.with_alpha(0.9)), BorderRadius::all(px(18)))).with_child((ChooserHintText, Text::new(""), TextFont { font_size: 16., ..default() }, TextColor(super::ui_tokens::BATTLE_CARD_INK)));
         // The row takes the height its wrapped lines need (never a fixed one: a second line was cut off below the screen); the
         // message box above it gives way, so every line of buttons is on the screen.
         // The command bar is two rows by meaning, never by width (D-467): the moves above, every other command below (the ball
@@ -1871,6 +1881,46 @@ pub(super) fn caught_mark(
         }
     }
 }
+/// The team chooser's controls, in the hint pill under the message box (a quiet line in the style the other screens' hint bars have), not in
+/// the question: sending in, a Pokemon's stats, and the way back. POKéMON in capitals with its accent, as FireRed writes it.
+fn chooser_help(team: &TeamPick, ui: bool, pad: &super::gamepad::Pad) -> String {
+    use bevy::input::gamepad::GamepadButton as Gb;
+    let n = |b: Gb| pad.name(b);
+    if team.item.is_some() {
+        return if ui { format!("{} + {}: Use   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(Gb::East)) } else { format!("1-6, or {} + Space: Use   Shift: Back", SLOT_SHAPE.keys(false)) };
+    }
+    match (ui, team.forced) {
+        (true, true) => format!("{} + {}: Send in   {} + a POKéMON: Stats", SLOT_SHAPE.keys(true), n(Gb::South), n(super::gamepad::STATS_BUTTON)),
+        (true, false) => format!("{} + {}: Send in   {} + a POKéMON: Stats   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(super::gamepad::STATS_BUTTON), n(Gb::East)),
+        (false, true) => format!("1-6, or {} + Space: Send in   I + 1-6: Stats", SLOT_SHAPE.keys(false)),
+        (false, false) => format!("1-6, or {} + Space: Send in   I + 1-6: Stats   Shift: Back", SLOT_SHAPE.keys(false)),
+    }
+}
+
+/// Shows the hint pill while the team chooser is up, with its controls; hides it otherwise.
+pub(super) fn chooser_hint(
+    screen: Res<Screen>,
+    director: Res<super::battle_director::Director>,
+    pad: Res<super::gamepad::Pad>,
+    mut boxes: Query<&mut Node, With<ChooserHint>>,
+    mut texts: Query<&mut Text, With<ChooserHintText>>,
+) {
+    let want = if screen.active && screen.integrated && director.choosing() { screen.team.as_ref().map(|team| chooser_help(team, pad.shows_pad(), &pad)) } else { None };
+    let display = if want.is_some() { Display::Flex } else { Display::None };
+    for mut node in &mut boxes {
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    if let Some(line) = want {
+        for mut text in &mut texts {
+            if text.0 != line {
+                text.0 = line.clone();
+            }
+        }
+    }
+}
+
 pub(super) fn draw(
     screen: Res<Screen>,
     p: Res<Preferences>,
@@ -2243,19 +2293,15 @@ pub(super) fn draw(
         let help = if ui { format!("D-pad left/right + {}: Choose   {}: NO", n(Gb::South), n(Gb::East)) } else { "1 YES, 2 NO, or left/right + Space   Shift: NO".to_string() };
         format!("{USE_NEXT_LINE}   {help}")
     });
-    let prompt = stats.or(forget).or(restoring).or(next_prompt).or_else(|| picking.as_ref().map(|team| {
+    // The chooser's question stands alone in the message box (its controls are `chooser_hint`'s pill under it); while BATTLE STYLE SHIFT's
+    // question is up, the box holds its two pages, "X is about to use Y." above "Will RED change POKéMON?" (`about`).
+    let about = picking.as_ref().and(screen.about.clone());
+    let prompt = stats.or(forget).or(restoring).or(next_prompt).or_else(|| picking.as_ref().filter(|_| about.is_none()).map(|team| {
         if team.item.is_some() {
-            let help = if ui { format!("{} + {}: Use   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(Gb::East)) } else { format!("1-6, or {} + Space: Use   Shift: Back", SLOT_SHAPE.keys(false)) };
-            return format!("{}   {help}", team.note.as_deref().map_or_else(|| words("gText_UseOnWhichPokemon"), str::to_string));
+            return team.note.as_deref().map_or_else(|| words("gText_UseOnWhichPokemon"), str::to_string);
         }
-        let help = match (ui, team.forced) {
-            (true, true) => format!("{} + {}: Send in   {} + a Pokemon: Stats", SLOT_SHAPE.keys(true), n(Gb::South), n(super::gamepad::STATS_BUTTON)),
-            (true, false) => format!("{} + {}: Send in   {} + a Pokemon: Stats   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(super::gamepad::STATS_BUTTON), n(Gb::East)),
-            (false, true) => format!("1-6, or {} + Space: Send in   I + 1-6: Stats", SLOT_SHAPE.keys(false)),
-            (false, false) => format!("1-6, or {} + Space: Send in   I + 1-6: Stats   Shift: Back", SLOT_SHAPE.keys(false)),
-        };
         let ask = if team.forced { "Who will you send in?" } else { "Choose a POKéMON." };
-        format!("{}   {help}", team.note.as_deref().unwrap_or(ask))
+        team.note.as_deref().unwrap_or(ask).to_string()
     })).or(bag_prompt).or_else(|| {
         // A double battle's command bar: whose command it is, or whom the move is aimed at (R-2 D-8).
         let (back, pick) = (n(Gb::East), n(Gb::South));
@@ -2271,7 +2317,9 @@ pub(super) fn draw(
         } else {
             screen.battle.log.join("\n")
         };
-        if let Some(p) = &prompt {
+        if let Some(a) = &about {
+            text.0 = format!("{a}\n{}", text.0);
+        } else if let Some(p) = &prompt {
             // A double's command question stands alone: the message before it went with the turn it belonged to (FireRed's window is
             // cleared for each message).
             let command = screen.battle.double && screen.integrated && director.choosing() && screen.double_question(ui, n(Gb::East), n(Gb::South)).as_deref() == Some(p.as_str());

@@ -408,6 +408,17 @@ impl Field {
     pub(super) fn waiting_on_host(&self) -> bool {
         self.waiting.is_some()
     }
+    /// The size of the trainer's party in the battle that is on (0 before any trainer battle), for the party balls.
+    pub(super) fn foe_party_len(&self) -> usize {
+        self.trainer_party_len
+    }
+    /// The trainer's party balls (party_balls.rs): the one in battle (its live HP and status), the ones still to come and the fainted ones,
+    /// each in its own place of the trainer's party order.
+    pub(super) fn foe_balls(&self, hp: u16, status: u32) -> [super::party_balls::Ball; super::party_balls::SLOTS] {
+        let bench: Vec<(usize, u16, u32)> = self.trainer_bench_index.iter().zip(self.trainer_bench.iter()).map(|(i, m)| (*i, m.hp, m.status)).collect();
+        let fainted: Vec<usize> = self.trainer_fainted.iter().map(|(i, _)| *i).collect();
+        super::party_balls::foe_balls(self.trainer_party_len, (self.trainer_active_index, hp, status), &bench, &fainted)
+    }
     pub fn active(&self) -> bool {
         self.vm.is_some()
     }
@@ -1610,6 +1621,7 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     if field.shift_pending {
         if battle.team.is_none() && battle.switch_to.is_none() && battle.use_next.is_none() {
             field.shift_pending = false;
+            battle.about = None;
             bring_next_foe(field, battle, session);
         }
         return;
@@ -1628,6 +1640,8 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
         b.say(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN#"));
         b.say(format!("Will {} change POKéMON?", session.state.player_name()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
         b.winner = None;
+        // The first page stays up above the question while the chooser is open (the owner: which Pokemon is coming next).
+        battle.about = Some(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()));
         field.shift_pending = true;
         // The party screen is not opened yet: the fainted line waits for its button, the two lines follow, then the YES/NO box
         // (Cmd_yesnobox); YES opens the party screen (team_in_battle), NO lets the foe's next Pokémon come in.
