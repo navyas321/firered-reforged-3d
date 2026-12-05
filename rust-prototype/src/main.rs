@@ -544,6 +544,8 @@ fn main() {
                 std::thread::park();
             }
         }
+        // An entry in crash-log.txt first (a windowed game's standard error is seen by nobody), then the default report.
+        firered_native_prototype::crash_log::record_panic(info);
         default_hook(info);
     }));
     let base = std::env::current_exe()
@@ -551,6 +553,7 @@ fn main() {
         .parent()
         .unwrap()
         .to_path_buf();
+    firered_native_prototype::crash_log::set_dir(&base);
     // BL-3107: Setup at work in this folder: say so and close, before any window (never in a test run).
     if setup_marker::stop_if_updating(&base, test_run(&args)) {
         return;
@@ -1536,6 +1539,13 @@ fn main() {
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, models::ride_mount.after(models::update))
+        .add_systems(Update, |sim: Res<Simulation>, mut last: Local<String>| {
+            // crash-log.txt says which map the player was on.
+            if *last != sim.game.map {
+                last.clone_from(&sim.game.map);
+                firered_native_prototype::crash_log::set_map(&last);
+            }
+        })
         .init_resource::<follow_field::Follow>()
         .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
         .add_systems(Update, follow_field::talk.after(input).before(advance))
