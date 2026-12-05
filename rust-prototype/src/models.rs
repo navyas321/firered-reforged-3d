@@ -877,7 +877,14 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
 /// a height map: a kit map beside Route 1 and Route 22 stands at Route 1's north edge and Route 22 is lifted to it (before,
 /// each kit map took the first height map the hash order gave it, a step of two or three tiles at one of its borders).
 pub(super) fn spread_bases(world: &firered_native_prototype::World, heights: &HashMap<String, Heights>) -> HashMap<String, f32> {
+    spread_levels(world, heights).0
+}
+/// `spread_bases` and the borders it went through (a map and the map its level came from, both ways): the others close a ring
+/// of maps (Pallet Town to Route 21, Cinnabar Island, Routes 20 and 19, Fuchsia City and the roads back up to Pallet Town), where
+/// two paths from the first map give two levels and one border cannot be level when a map between them has a slope.
+pub(super) fn spread_levels(world: &firered_native_prototype::World, heights: &HashMap<String, Heights>) -> (HashMap<String, f32>, std::collections::HashSet<(String, String)>) {
     let mut out: HashMap<String, f32> = HashMap::new();
+    let mut tree: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     let mut anchors: Vec<&String> = heights.keys().filter(|id| !world.map(id).indoor).collect();
     anchors.sort_by(|a, b| heights[*a].lowest().total_cmp(&heights[*b].lowest()).then(a.cmp(b)));
     for anchor in anchors {
@@ -898,11 +905,13 @@ pub(super) fn spread_bases(world: &firered_native_prototype::World, heights: &Ha
                 let rise = |map: &str, p: (f32, f32)| heights.get(map).map_or(0., |h| h.at(p.0, p.1));
                 let step = used.iter().map(|e| rise(&id, e.0) - rise(&c.map, e.1)).sum::<f32>() / used.len().max(1) as f32;
                 out.insert(c.map.clone(), level + step);
+                tree.insert((id.clone(), c.map.clone()));
+                tree.insert((c.map.clone(), id.clone()));
                 queue.push_back(c.map.clone());
             }
         }
     }
-    out
+    (out, tree)
 }
 
 /// The cells map `m` shares with `nb` through connection `c`, one per shared cell: the point just outside `m`'s edge cell
@@ -2641,11 +2650,13 @@ mod tests {
             for id in &set {
                 scenery.heights.insert(id.to_string(), made_heights(&world, id, &*shape(id)));
             }
-            scenery.bases = spread_bases(&world, &scenery.heights);
+            let (bases, tree) = super::spread_levels(&world, &scenery.heights);
+            scenery.bases = bases;
             for m in world.maps.iter().filter(|m| !m.indoor) {
                 for c in &m.connections {
                     let nb = world.map(&c.map);
-                    if nb.indoor {
+                    // The borders the levels were spread through are level; the one that closes a ring is the ring's own.
+                    if nb.indoor || !tree.contains(&(m.id.clone(), nb.id.clone())) {
                         continue;
                     }
                     for (p, q, open) in super::shared_edge(m, nb, c).into_iter().filter(|e| e.2) {

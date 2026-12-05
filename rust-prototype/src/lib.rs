@@ -1826,7 +1826,9 @@ mod tests {
         assert_eq!(w.destination("route2", Cell(15, -1)).unwrap().0, "pewter");
         // West of Route 1 has no map connection
         assert!(w.destination("route1", Cell(-1, 20)).is_none());
-        assert!(w.destination("pallet", Cell(12, 20)).is_none());
+        // Pallet Town has no map to the west; its south edge is Route 21 North since 0.19.0
+        assert!(w.destination("pallet", Cell(-1, 10)).is_none());
+        assert_eq!(w.destination("pallet", Cell(12, 20)).unwrap().0, "route21_north");
     }
     #[test]
     fn collision_is_independent_of_art() {
@@ -1920,11 +1922,9 @@ mod tests {
             ("route19", "up", "fuchsia", -12),
             ("fuchsia", "down", "route19", 12),
             ("route5", "down", "saffron_connection", 0),
-            ("route6", "up", "saffron_connection", 0),
             ("route7", "right", "saffron_connection", -10),
             ("route8", "left", "saffron_connection", -10),
             ("saffron_connection", "up", "route5", 0),
-            ("saffron_connection", "down", "route6", 12),
             ("saffron_connection", "left", "route7", 10),
             ("saffron_connection", "right", "route8", 10),
         ];
@@ -1932,6 +1932,10 @@ mod tests {
             let c = w.map(from).connections.iter().find(|c| c.direction == direction).unwrap_or_else(|| panic!("{from} has no {direction} edge"));
             assert_eq!((c.map.as_str(), c.offset), (to, offset), "{from} {direction}");
         }
+        // FireRed's Saffron City lists the four roads but they join the map made for them, so the city has no edge of its own.
+        assert!(w.map("saffron").connections.is_empty());
+        // Route 6 and the stand-in map are 12 cells off each other in FireRed's own headers: no edge either way.
+        assert!(w.map("route6").connections.iter().all(|c| c.direction != "up") && w.map("saffron_connection").connections.iter().all(|c| c.direction != "down"));
         for (from, at, direction, to, landing) in [
             ("pallet", Cell(8, 19), SOUTH, "route21_north", Cell(8, 0)),
             ("fuchsia", Cell(20, 39), SOUTH, "route19", Cell(8, 0)),
