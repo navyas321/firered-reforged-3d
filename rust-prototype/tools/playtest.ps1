@@ -336,6 +336,8 @@ function Test-HoldsFix($Rec, [string]$HitCommit) {
 # $Ctx: leg, commit, run_dir, state_before, after, next_beat, start_made, source, probe (seconds), pr
 function Add-Fault($F, $Ctx) {
     $sig = Get-Signature $F
+    # A death the clock stopped (a probe, or a game that ran out its time) lands on a different beat every time: one rule, no beat.
+    if ($F.kind -eq 'game-died' -and "$($F.exit_class)" -eq 'timeout' -and -not ($F.PSObject.Properties['signature'] -and "$($F.signature)")) { $sig = "game-died|clock|$($Ctx.leg)" }
     $recId = Get-BugId $sig
     $now = Get-NowIso
     $seen = [pscustomobject]@{ leg = "$($Ctx.leg)"; commit = "$($Ctx.commit)"; at = $now; run_dir = "$($Ctx.run_dir)" }
