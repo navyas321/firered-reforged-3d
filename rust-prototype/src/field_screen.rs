@@ -1994,6 +1994,10 @@ pub(super) const FREE_BALLS: u16 = 10;
 /// The player's badges as the battle reads them (S-8): bit n set when FLAG_BADGE0{n+1}_GET is set (the flags the
 /// TRAINER CARD reads, from trainer_card::FIRST_BADGE_FLAG).
 pub(super) fn badge_bits(state: &firered_native_prototype::core::State) -> u8 {
+    // BADGE STAT BOOSTS off (today's games, MODERN's default): the badges boost nothing, so the battle is told of none.
+    if !state.rules().badge_boost() {
+        return 0;
+    }
     (0..8u16).filter(|n| state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).fold(0, |bits, n| bits | (1 << n))
 }
 
@@ -3105,8 +3109,8 @@ pub(super) fn update(
                 if !firered_native_prototype::encounter::forced_movement(behavior)
                     && session.state.events.update_repel_counter(false, false)?
                 {
-                    simulation.game.pending_script =
-                        Some(("EventScript_RepelWoreOff".into(), "Repel".into()));
+                    let script = firered_native_prototype::item_use::repel_again_script(&session.data, &session.state).unwrap_or("EventScript_RepelWoreOff");
+                    simulation.game.pending_script = Some((script.into(), "Repel".into()));
                     simulation.game.script_locked = true;
                     return Ok(());
                 }
@@ -9003,5 +9007,24 @@ mod seeker_tests {
         let state = &app.world().resource::<Session>().state;
         assert!(state.events.flag_get(0x500 + BEN_2), "the stronger team is beaten: its flag is set");
         assert!(!state.vs_seeker.is_ready(BEN_LOCAL), "a won rematch takes his readiness away");
+    }
+}
+
+/// The BADGE STAT BOOSTS row reaches the battle: with a badge held, a Modern game tells the battle of none and FireRed original of it
+/// (the flags the TRAINER CARD reads); the row turned ON in Modern gives them.
+#[cfg(test)]
+mod badge_row_tests {
+    use super::*;
+    #[test]
+    fn the_badge_row_decides_what_the_battle_is_told_of_the_badges() {
+        let data = firered_native_prototype::core::Data::source();
+        let mut state = firered_native_prototype::core::State::new(&data, 42, 1234);
+        state.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
+        state.rules = Some(firered_native_prototype::core::Rules::modern());
+        assert_eq!(badge_bits(&state), 0, "Modern: today's games boost nothing");
+        state.rules = Some(firered_native_prototype::core::Rules::firered());
+        assert_eq!(badge_bits(&state), 1, "FireRed original: BOULDERBADGE counts");
+        state.rules = Some(firered_native_prototype::core::Rules { badge_boost: Some(true), ..firered_native_prototype::core::Rules::modern() });
+        assert_eq!(badge_bits(&state), 1, "the row ON in Modern gives it");
     }
 }
