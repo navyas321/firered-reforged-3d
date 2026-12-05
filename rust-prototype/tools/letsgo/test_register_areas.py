@@ -36,8 +36,9 @@ def test_the_table_has_every_model_placed():
         assert len(r['root']) == 2 and r['how'] and len(r['band']) == 4, r
         assert r['how'] in ('released', 'registration') or r['how'].startswith('chain from '), r
     # Ten areas: Pallet Town to Route 4, Mt. Moon's three floors each a map; Cerulean City (CE-1) the thirteenth map, Route 24 and Route 25 the fourteenth and fifteenth;
-    # Diglett's Cave's three floors (V-4 and its south entrance's piece) the sixteenth to eighteenth; Route 5, Vermilion City, Route 6 and Route 11 (V-1) the nineteenth to twenty-second.
-    assert len({r['map'] for r in t['models']}) == 22
+    # Diglett's Cave's three floors (V-4 and its south entrance's piece) the sixteenth to eighteenth; Route 5, Vermilion City, Route 6 and Route 11 (V-1) the nineteenth to twenty-second;
+    # Celadon, Lavender, Fuchsia, Routes 7 to 10 and 12 to 18, Rock Tunnel's two floors and the Safari Zone's centre (S45) the twenty-third to thirty-ninth.
+    assert len({r['map'] for r in t['models']}) == 39
 
 
 def test_compare_is_within_a_quarter_cell():
@@ -125,20 +126,21 @@ def test_vermilion_and_its_routes_are_placed_in_their_own_frames():
     assert not any(r['model'] == 't006r0301_00' for r in t['models'])
 
 
-def test_the_stretch_4_and_5_rows_wait_in_pending_and_are_all_known_maps():
+def test_the_stretch_4_and_5_rows_are_placed_and_every_map_is_known():
     """S45 (0.18.0): the outdoor maps of Celadon, Lavender, Rock Tunnel's outside, Routes 7 to 10 and 12 to 18, Fuchsia and the Safari Zone are in
-    the field importer's MAPS; the rows with a model named from the RomFS folders are `pending` (no root yet: register_areas.py places them beside
-    the shipped rows and moves them to `models`), the maps no model is known for are in `todo`. A map is in exactly one of the three places."""
+    the field importer's MAPS; the rows with a model named from the RomFS folders were placed by register_areas.py beside the shipped rows (so
+    `pending` is empty), the maps no model is known for are in `todo`. A map is in exactly one of the two places."""
     import import_letsgo_field as f
     t = table()
     placed = {r['map'] for r in t['models']}
     pending = {r['map'] for r in t.get('pending', [])}
     todo = {r['map'] for r in t.get('todo', [])}
-    # (the Safari Zone's centre is both: a candidate row in `pending` and a TODO for the run to confirm it)
-    assert not (placed & pending) and not (placed & todo) and (pending & todo) <= {'safari_zone_center'}
-    for r in t.get('pending', []):
-        assert set(r) == {'map', 'area', 'model'} and r['model'].endswith('_00') and (r['area'].startswith('area') or r['area'] in ('r010d01', 'gogo_park')), r
-    assert pending | todo == set(f.S45_MAPS)
+    # (the Safari Zone's centre is both: a placed candidate row (the GO Park) and a TODO to confirm it)
+    assert not pending and (placed & todo) <= {'safari_zone_center'}
+    for r in t['models']:
+        if r['map'] in f.S45_MAPS:
+            assert r['model'].endswith('_00') and (r['area'].startswith('area') or r['area'] in ('r010d01', 'gogo_park')), r
+    assert (placed & set(f.S45_MAPS)) | todo == set(f.S45_MAPS)
     assert set(f.S45_MAPS) <= set(f.MAPS) and not set(f.S45_MAPS) & set(f.V1_MAPS)
     for r in t.get('todo', []):
         assert 'TODO' in r['why'], r
@@ -190,10 +192,16 @@ def test_the_tool_gives_the_table():
     if not ROMFS or not os.path.isdir(ROMFS) or not os.path.exists(world):
         if skip("FIRERED_LETSGO_ROMFS is not set or no data/world.json: needs your own Let's Go files and FireRed data"):
             return
+    import import_letsgo_field as f
     t = table()
-    rows = [dict(map=r['map'], area=r['area'], model=r['model']) for r in t['models']]
-    have = register_areas.register(ROMFS, rows, log=lambda *a: None, released=t.get('released'))
-    bad = register_areas.compare(t['models'], have)
+    row = lambda r: dict(map=r['map'], area=r['area'], model=r['model'])
+    shipped = [r for r in t['models'] if r['map'] not in f.S45_MAPS]
+    later = [r for r in t['models'] if r['map'] in f.S45_MAPS]
+    have = register_areas.register(ROMFS, [row(r) for r in shipped], log=lambda *a: None, released=t.get('released'))
+    bad = register_areas.compare(shipped, have)
+    # S45's rows were placed beside the shipped ones, which stay where they are (main(): fixed=the shipped rows).
+    have = register_areas.register(ROMFS, [row(r) for r in later], log=lambda *a: None, released=t.get('released'), fixed=shipped)
+    bad += register_areas.compare(later, have)
     assert not bad, bad
 
 
@@ -205,7 +213,7 @@ if __name__ == '__main__':
     test_cerulean_chains_from_route4_in_the_area04_frame()
     test_route24_and_route25_chain_from_cerulean_in_the_same_frame()
     test_vermilion_and_its_routes_are_placed_in_their_own_frames()
-    test_the_stretch_4_and_5_rows_wait_in_pending_and_are_all_known_maps()
+    test_the_stretch_4_and_5_rows_are_placed_and_every_map_is_known()
     test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone()
     test_the_tool_gives_the_table()
     print('ok')
