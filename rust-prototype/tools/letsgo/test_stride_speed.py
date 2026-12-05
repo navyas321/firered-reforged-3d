@@ -71,6 +71,41 @@ def test_stride_of_a_planted_foot():
         assert abs(got['stride_speed'][1] - 1.0) < 0.05 and got['stride_speed'][0] == 0.0 and got['stride_speed'][2] == 0.0
 
 
+def eased_cycle():
+    """The same cycle with the stance eased in and out (the foot's speed over it is 0, 1.5, 0 m/s, not 1): a planted foot that no
+    single playback rate holds still."""
+    keys = []
+    for i in range(0, 26):
+        u = i / 25.0
+        keys.append((0.5 * u, 0.0, 0.25 - 0.5 * (u * u * (3 - 2 * u))))
+    return keys + [(0.55, 0.1, -0.25), (0.95, 0.1, 0.25), (1.0, 0.0, 0.25)]
+
+
+def test_a_clip_that_slides_is_written_with_a_warp_that_stops_the_slide_and_one_that_stands_is_left_alone():
+    """The importers' path end to end (0.18.0): measure_glb of a made .glb gives `clip_warp` for a Walk clip that slides over the
+    bound, the curve it holds is what the slide is measured through, and a clip that stands as it is gets none."""
+    with tempfile.TemporaryDirectory() as d:
+        eased, steady = os.path.join(d, 'eased.glb'), os.path.join(d, 'steady.glb')
+        make_glb(eased, eased_cycle())
+        make_glb(steady, CYCLE)
+        rig = S.Rig(eased)
+        dur, _, paths = rig.foot_paths('Walk')
+        stride, _ = S.analyse(paths, dur)
+        before = S.slide_cm_warped(paths, dur, stride, 1.0, np.ones(S.SAMPLES))
+        assert before > S.SLIDE_BOUND_CM, before
+        got = S.measure_glb(eased)
+        warp = got['clip_warp'][1]
+        assert got['clip_warp'][0] is None and got['clip_warp'][2] is None
+        assert warp['knots'][0] == [0.0, 0.0] and warp['knots'][-1] == [1.0, 1.0] and abs(warp['dur'] - 1.0) < 1e-6
+        assert all(b[0] >= a[0] and b[1] >= a[1] for a, b in zip(warp['knots'], warp['knots'][1:])), 'the curve only goes forward'
+        after = S.slide_cm_warped(paths, dur, stride, 1.0, S.gains_of_knots(warp['knots']))
+        assert after < S.SLIDE_BOUND_CM, (before, after)
+        # it holds at the game's own rate over its own pace too (a rate and a pace the importer never saw)
+        assert S.slide_cm_warped(paths, dur, 1.7 * stride, 1.7, S.gains_of_knots(warp['knots'])) < S.SLIDE_BOUND_CM
+        # a clip that stands as it is is not touched (the people and the other 86 stay as they were)
+        assert 'clip_warp' not in S.measure_glb(steady)
+
+
 def test_a_model_with_no_foot_has_no_stride():
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, 'blob.glb')

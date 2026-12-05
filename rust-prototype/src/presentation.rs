@@ -42,6 +42,8 @@ pub(super) struct NpcPart {
     pub(super) kind: u8,
     /// A mark of the VS SEEKER's (kind 1 and 2) is turned to the camera and tilted by this much (the bars of the "X").
     tilt: f32,
+    /// 0.25.0 MT-6: a Master Trainer's speech bubble over the head, seen within MARKER_RANGE tiles while the person is there.
+    marker: bool,
     model: Option<Entity>,
     /// A Pokemon placed as an object: its model follows the POKEMON models setting, not the people's (BL-3184).
     pokemon: bool,
@@ -50,6 +52,10 @@ impl Art {
     /// Whether this material is the one a ledge's lip is drawn with (a battle on the world hides the lips near its lens).
     pub(super) fn is_lip(&self, material: &Handle<StandardMaterial>) -> bool {
         self.kit_lip == *material
+    }
+    /// The water the field's ponds and pools are drawn with (the Seagallop's crossing lays the sea with it).
+    pub(super) fn water(&self) -> Handle<StandardMaterial> {
+        self.colors[WATER].clone()
     }
 }
 #[derive(Resource)]
@@ -1047,7 +1053,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     } else {
         block(c, a, base + offset, size, STONE)
     };
-    c.entity(part).insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., model, pokemon });
+    c.entity(part).insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., marker: false, model, pokemon });
 }
 fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model: Option<Entity>) {
     let parts = [
@@ -1106,6 +1112,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                 emote: false,
                 kind: 0,
                 tilt: 0.,
+                marker: false,
                 model,
                 pokemon: false,
             });
@@ -1133,6 +1140,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
             emote: false,
             kind: 0,
             tilt: 0.,
+            marker: false,
             model, // the imported model casts a real shadow; hide the block plate with it
             pokemon: false,
         });
@@ -1147,12 +1155,31 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                         emote: true,
                         kind,
                         tilt,
+                        marker: false,
                         model: None,
                         pokemon: false,
                     },
                     Visibility::Hidden,
                 ));
             });
+        }
+        // MT-6: the Master Trainers (local ids from 300) carry a speech bubble.
+        if npc >= MASTER_LOCAL_ID {
+            for (material, grow) in [(&a.mat_mark, 0.), (&a.mat_mark_edge, 0.07)] {
+                let part = c
+                    .spawn((
+                        geo(),
+                        Mesh3d(a.cube.clone()),
+                        MeshMaterial3d(material.clone()),
+                        Transform::from_translation(pos + MARKER_AT + origin()).with_scale(MARKER_SIZE + Vec3::splat(grow)),
+                        NotShadowCaster,
+                        NotShadowReceiver,
+                        NpcPart { id: npc, offset: MARKER_AT, emote: false, kind: 0, tilt: 0., marker: true, model: None, pokemon: false },
+                        Visibility::Hidden,
+                    ))
+                    .id();
+                let _ = part;
+            }
         }
     }
 }
@@ -1177,6 +1204,17 @@ fn emote_marks(c: &mut Commands, a: &Art, pos: Vec3, marks: &[(Vec3, Vec3, f32)]
         }
     }
 }
+/// MT-6: the first local id of the Master Trainers (own-scenes.json: 300 and the kind), the bubble over their heads and how far it is seen.
+const MASTER_LOCAL_ID: u16 = 300;
+const MARKER_AT: Vec3 = Vec3::new(0., 1.95, 0.);
+/// ICON HOOK (MT-6): the kind-icon picture goes on the bubble's front face when the icon import lands. The kind is the local id minus
+/// MASTER_LOCAL_ID (`marker_kind`); until then the bubble is plain.
+#[allow(dead_code)]
+fn marker_kind(local_id: u16) -> Option<u16> {
+    local_id.checked_sub(MASTER_LOCAL_ID).filter(|k| *k > 0)
+}
+const MARKER_SIZE: Vec3 = Vec3::new(0.34, 0.28, 0.08);
+const MARKER_RANGE: f32 = 10.;
 /// The "!" over a head: its bar and its dot (offset from the feet, size).
 const EMOTE_BANG: [(Vec3, Vec3, f32); 2] = [(Vec3::new(0., 1.7, 0.), Vec3::new(0.1, 0.3, 0.1), 0.), (Vec3::new(0., 1.46, 0.), Vec3::splat(0.1), 0.)];
 /// The "!!" over a head (MOVEMENT_ACTION_EMOTE_DOUBLE_EXCL_MARK): two of the "!" side by side, turned to the camera.
@@ -1219,6 +1257,8 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
     const CAVE_FLOOR_TINT: [f32; 3] = [0.65, 0.65, 1.5];
     let m = world.map(id);
     let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
+    // D-505: the cave model's own floor colour when the import measured it, else the fixed tint.
+    let cave_tint = scenery.heights.get(id).and_then(|g| g.floor_tint).unwrap_or(CAVE_FLOOR_TINT);
     let (w, h) = (m.width() as f32, m.height() as f32);
     // (direction of this map's edge, tint, fade over ROWS or not)
     let mut edges: Vec<(String, [f32; 3], bool)> = Vec::new();
@@ -1239,7 +1279,7 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
         let depth = |dir: &str| match dir { "up" => z + 0.5, "down" => h - 0.5 - z, "left" => x + 0.5, _ => w - 0.5 - x };
         let nearest = edges.iter().min_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
         match nearest {
-            None => if cave { CAVE_FLOOR_TINT } else { [1., 1., 1.] },
+            None => if cave { cave_tint } else { [1., 1., 1.] },
             Some((_, t, false)) => *t,
             Some((dir, t, true)) => {
                 let k = (1. - depth(dir) / ROWS).clamp(0., 1.);
@@ -2260,6 +2300,37 @@ impl Quads {
         self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1));
         self.floor(r, h, per);
     }
+    /// A wall block's trim: on each of its four sides, in the band (cells above the foot, never past the block's height), a strip
+    /// `post` wide at each end and, where the band does not reach the block's height, the whole side between; each a hair
+    /// proud of the wall so it is drawn over the paint. The picture runs along the side, once per `per` cells.
+    fn trim(&mut self, r: firered_native_prototype::rooms::Rect, band: (f32, f32), h: f32, post: f32, per: f32) {
+        const PROUD: f32 = 0.004;
+        let (y0, y1) = (band.0.clamp(0., h), band.1.clamp(0., h));
+        if y1 - y0 < 0.01 {
+            return;
+        }
+        let full = y1 - y0 >= h * 0.9;
+        let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
+        // Each side: its start and end on the wall, and its outward normal.
+        let sides = [
+            (Vec2::new(x0, z1), Vec2::new(x1, z1), Vec3::Z),
+            (Vec2::new(x1, z0), Vec2::new(x0, z0), Vec3::NEG_Z),
+            (Vec2::new(x1, z1), Vec2::new(x1, z0), Vec3::X),
+            (Vec2::new(x0, z0), Vec2::new(x0, z1), Vec3::NEG_X),
+        ];
+        for (a, b, n) in sides {
+            let len = a.distance(b);
+            let w = post.min(len / 2.);
+            let spans: Vec<(f32, f32)> = if full { vec![(0., w), (len - w, len)] } else { vec![(0., len)] };
+            let dir = (b - a) / len.max(1e-4);
+            for (s0, s1) in spans {
+                let (p, q) = (a + dir * s0, a + dir * s1);
+                let off = Vec3::new(n.x, 0., n.z) * PROUD;
+                let corner = |v: Vec2, y: f32| Vec3::new(v.x, y, v.y) + off;
+                self.quad([corner(p, y0), corner(q, y0), corner(q, y1), corner(p, y1)], n, [[s0 / per, -y0 / per], [s1 / per, -y0 / per], [s1 / per, -y1 / per], [s0 / per, -y1 / per]]);
+            }
+        }
+    }
     fn spawn(self, c: &mut Commands, meshes: &mut Assets<Mesh>, material: Handle<StandardMaterial>) {
         if self.idx.is_empty() {
             return;
@@ -2361,6 +2432,14 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         walls.block(b.rect, b.height, look.wall.1);
     }
     walls.spawn(c, meshes, look.wall.0.clone());
+    // The wall's second picture (a cabin's wood frame), over the sides of the wall blocks that reach the band.
+    if let Some(trim) = &look.trim {
+        let mut frame = Quads::default();
+        for b in plan.walls.iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH) - 0.01) {
+            frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
+        }
+        frame.spawn(c, meshes, trim.material.clone());
+    }
     // RC-11g: the wall's foot is capped.
     for b in plan.walls.iter().filter(|b| b.height == firered_native_prototype::rooms::LEDGE) {
         let [cx, cz] = b.rect.centre();
@@ -3047,10 +3126,16 @@ fn spawn_scenery(
         let built = rooms.look(map).filter(|_| preferences.letsgo_scenery && map.indoor);
         // A built room with the gym's panels draws the spin and stop tiles with them (spawn_room); every other map gets our marks.
         let panelled = built.as_ref().is_some_and(|(look, _)| !look.panels.is_empty());
-        timed!(sp.terrain, match built {
-            Some((look, plan)) => spawn_room(c, a, meshes, map, look, &plan),
-            None => spawn_map_blocks(c, a, meshes, map, preferences, kit, ground, own),
-        });
+        // A room drawn as one whole Let's Go scene (the S.S. Anne's deck) stands in place of the builder and the blocks.
+        let whole = rooms.scene(map).filter(|_| preferences.letsgo_scenery && map.indoor);
+        if let Some((scene, at, turn)) = whole {
+            c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
+        } else {
+            timed!(sp.terrain, match built {
+                Some((look, plan)) => spawn_room(c, a, meshes, map, look, &plan),
+                None => spawn_map_blocks(c, a, meshes, map, preferences, kit, ground, own),
+            });
+        }
         if !panelled {
             timed!(sp.terrain, spawn_spin_marks(c, a, meshes, map));
         }
@@ -3174,14 +3259,59 @@ pub(super) struct Sway {
     phase: f32,
     amount: f32,
 }
-pub(super) fn sway(time: Res<Time>, p: Res<Preferences>, mut q: Query<(&Sway, &mut Transform)>) {
+/// The blast of the last big hit of a battle on the world (BS-7): where, when and how hard.
+#[derive(Resource, Default)]
+pub(super) struct Gust {
+    at: Vec3,
+    born: f32,
+    strength: f32,
+    seen: u32,
+}
+
+/// Takes a new hit's mark event into the gust (the event's serial counts up once for each; `at` is where its Pokemon stands).
+fn take_mark(gust: &mut Gust, mark: Option<&super::battle_director::MarkEvent>, at: impl FnOnce(usize) -> Vec3, now: f32) {
+    let Some(ev) = mark.filter(|m| m.serial != gust.seen) else { return };
+    gust.seen = ev.serial;
+    gust.at = at(ev.side);
+    gust.born = now;
+    gust.strength = ev.marks.iter().map(|(_, k)| *k).fold(0., f32::max);
+}
+
+/// A piece of foliage as the gust leaves it: its own rotation, tilted away from the hit (a tree sways instead) by `big_moments::gust`.
+fn blown(s: &Sway, at: Vec3, pos: Vec3, gust: &Gust, now: f32) -> Quat {
+    let from = Vec3::new(pos.x - gust.at.x, 0., pos.z - gust.at.z);
+    let bend = firered_native_prototype::big_moments::gust(gust.strength, from.length(), now - gust.born, s.amount < 0.02);
+    if bend == 0. {
+        return Quat::IDENTITY;
+    }
+    let away = from.normalize_or_zero();
+    Quat::from_axis_angle(Vec3::Y.cross(away).normalize_or_zero(), bend)
+}
+
+pub(super) fn sway(
+    time: Res<Time>,
+    p: Res<Preferences>,
+    screen: Res<battle_screen::Screen>,
+    director: Res<battle_director::Director>,
+    mut gust: ResMut<Gust>,
+    mut q: Query<(&Sway, &mut Transform)>,
+) {
     if !p.effects {
         return;
     }
     let t = time.elapsed_secs();
+    // BS-7: in a battle on the world, a big hit's blast bends the grass away and sways the trees near it; the offset is the view's only.
+    if screen.active && battle_strip::world_battle() {
+        let layout = battle_stage::Layout::of(&screen);
+        take_mark(&mut gust, director.player.mark.as_ref(), |side| layout.battler(side.min(layout.count() - 1)), t);
+    } else if gust.strength > 0. {
+        gust.strength = 0.;
+    }
+    let blowing = gust.strength > 0. && t - gust.born < firered_native_prototype::big_moments::GUST_SECS;
     for (s, mut transform) in &mut q {
         let a = (t * 1.4 + s.phase).sin() * s.amount + (t * 2.3 + s.phase * 1.7).sin() * s.amount * 0.35;
-        transform.rotation = s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
+        let bent = if blowing { blown(s, gust.at, transform.translation, &gust, t) } else { Quat::IDENTITY };
+        transform.rotation = bent * s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
     }
 }
 /// RC-14, MC-7: how a map is lit, by whether it is closed over: a room (FireRed's indoor mark) or under the ground
@@ -3201,11 +3331,13 @@ pub(super) fn effects(
     s: Res<Simulation>,
     camera: Single<Entity, With<SceneCamera>>,
     mut tonemap: Query<&mut Tonemapping, With<SceneCamera>>,
-    mut state: Local<Option<(bool, Option<Color>)>>,
+    mut state: Local<Option<(bool, bool)>>,
+    look: Res<super::daynight_scene::DayLook>,
 ) {
     let m = s.world.map(&s.game.map);
-    let haze = map_light(m.indoor, &m.map_type).0;
-    let want = (p.effects, haze);
+    // Whether there is haze is the map's; its colour is the hour's (daynight_scene::haze keeps it).
+    let haze = map_light(m.indoor, &m.map_type).0.map(|_| look.haze());
+    let want = (p.effects, haze.is_some());
     if *state == Some(want) {
         return;
     }
@@ -3355,6 +3487,12 @@ pub(super) fn cell_anywhere<'a>(world: &'a firered_native_prototype::World, near
         m.in_bounds(cell).then_some((m, cell, *o))
     })
 }
+/// FL-18: how many connections further out the world is drawn while the player is high in the sky (the camera sees more land from
+/// there). 0 on the ground; set by flight_field::widen.
+pub(super) static SKY_EXTRA: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn sky_extra() -> usize {
+    SKY_EXTRA.load(std::sync::atomic::Ordering::Relaxed)
+}
 pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str, depth: usize) -> Vec<(String, Vec3)> {
     let mut out = vec![(start.to_string(), Vec3::ZERO)];
     let mut level = vec![0usize];
@@ -3392,7 +3530,7 @@ pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str
 pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (Vec<(String, Vec3)>, Vec<(String, Vec3)>) {
     use super::world_fill::FILL;
     let all = neighbourhood(world, start, usize::MAX);
-    let two: Vec<String> = neighbourhood(world, start, 2).into_iter().map(|(id, _)| id).collect();
+    let two: Vec<String> = neighbourhood(world, start, 2 + sky_extra()).into_iter().map(|(id, _)| id).collect();
     let rect = |(id, o): &(String, Vec3)| {
         let m = world.map(id);
         (o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
@@ -3435,7 +3573,7 @@ pub(super) fn warp_exits(world: &firered_native_prototype::World, map: &str) -> 
 /// the connection ring, then the maps a warp of a drawn map leads to.
 pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str) -> (Vec<String>, Vec<String>) {
     let now: Vec<String> = in_view(world, start).0.into_iter().map(|(id, _)| id).collect();
-    let mut ring: Vec<String> = neighbourhood(world, start, RESIDENT_RING).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
+    let mut ring: Vec<String> = neighbourhood(world, start, RESIDENT_RING + sky_extra()).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
     for id in &now {
         for exit in warp_exits(world, id) {
             if !now.contains(&exit) && !ring.contains(&exit) {
@@ -3502,7 +3640,7 @@ pub(super) fn keep_scenes(
     mut held: ResMut<models::SceneResidency>,
     preferences: Res<Preferences>,
     server: Res<AssetServer>,
-    mut last: Local<Option<(String, bool)>>,
+    mut last: Local<Option<(String, bool, usize)>>,
     // The map, the connections near the player (`preload_near`) and the maps their crossing will newly ask for (`preload_maps`).
     mut plan: Local<(String, Vec<String>, Vec<String>)>,
     time: Res<Time<Real>>,
@@ -3527,7 +3665,7 @@ pub(super) fn keep_scenes(
             plan.1 = near;
         }
     }
-    let key = (s.game.map.clone(), preferences.letsgo_scenery);
+    let key = (s.game.map.clone(), preferences.letsgo_scenery, sky_extra());
     if last.as_ref() != Some(&key) {
         *last = Some(key);
         if !preferences.letsgo_scenery {
@@ -3601,7 +3739,7 @@ pub(super) fn rebuild(
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
-    (mut clear, mut sun, mut roles): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>),
+    (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
     (field, session, residency, mut ring): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, ResMut<RingScenes>),
     (mut trees, fade, mut ahead, mut scene_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>),
 ) {
@@ -3804,10 +3942,8 @@ pub(super) fn rebuild(
     });
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
-    clear.0 = super::letsgo_material::outside(m.indoor, false);
-    for mut sun in &mut sun {
-        sun.color = map_light(m.indoor, &m.map_type).1;
-    }
+    // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground: map_light).
+    clear.0 = super::letsgo_material::outside_at(m.indoor, false, look.sky());
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
@@ -3934,6 +4070,11 @@ pub(super) fn animate(
     let (frame_height, frame_boom) = firered_native_prototype::riding::framing(
         catalog.carrier(&s.game).map_or(0., |(_, r)| r.top),
     );
+    // A flyer ridden is a metre up and in the sky much higher: the camera follows it, and in the sky stands further off and tilts
+    // further down (flight.rs, FL-7).
+    let (sky_boom, sky_pitch) = firered_native_prototype::flight::camera_extra(&s.game);
+    let (frame_height, frame_boom) = (frame_height + firered_native_prototype::flight::lift_m(&s.game), frame_boom + sky_boom);
+    let pitch = p.pitch + sky_pitch;
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -3947,7 +4088,10 @@ pub(super) fn animate(
             let load = part.model.map(|e| models.get(e).map_or(models::Load::Failed, |m| m.load()));
             *visible = if block_shown(models_on, load) { Visibility::Inherited } else { Visibility::Hidden };
         }
-        if part.emote {
+        if part.marker {
+            let near = field.actors.displayed(part.id).is_some_and(|(at, _)| (at[0] - s.displayed.x).hypot(at[1] - s.displayed.z) <= MARKER_RANGE);
+            *visible = if near && field.actors.actors.iter().any(|a| a.object.local_id == part.id && a.present) { Visibility::Inherited } else { Visibility::Hidden };
+        } else if part.emote {
             *visible = if field
                 .actors
                 .actors
@@ -4039,10 +4183,10 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, p.pitch, frame_boom);
-        let lift = lifted - p.pitch;
+        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, pitch, frame_boom);
+        let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 12. } else { 3.5 }) * dt).exp()) };
-        let direction = boom_direction(p.angle, p.pitch + rig.3);
+        let direction = boom_direction(p.angle, pitch + rig.3);
         // While it is still being lifted the boom is what that way gives.
         let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
@@ -4057,6 +4201,9 @@ pub(super) fn animate(
         // The lift's ride shakes the picture a pixel up and down (Task_ElevatorShake's SetCameraPanning).
         let shake = Vec3::Y * field.lift_shake();
         *camera.0 = Transform::from_translation(eye + shake).looking_at(target + shake, Vec3::Y);
+        let (pan_x, pan_y) = field.legend_pan();
+        let right = camera.0.right();
+        camera.0.translation += right * pan_x - Vec3::Y * pan_y;
         *camera.1 = Projection::Perspective(PerspectiveProjection {
             fov: 60_f32.to_radians(),
             near: 0.05,
@@ -4084,6 +4231,9 @@ pub(super) fn animate(
     let offset = Vec3::new(p.angle.sin() * 22., 24., p.angle.cos() * 22.);
     let shake = Vec3::Y * field.lift_shake();
     *camera.0 = Transform::from_translation(target + offset + shake).looking_at(target + shake, Vec3::Y);
+    let (pan_x, pan_y) = field.legend_pan();
+    let right = camera.0.right();
+    camera.0.translation += right * pan_x - Vec3::Y * pan_y;
     if let Projection::Orthographic(o) = &mut *camera.1 {
         o.scaling_mode = ScalingMode::FixedVertical {
             viewport_height: if let Some((_, high)) = view.frame {
@@ -4099,6 +4249,32 @@ pub(super) fn animate(
 
 #[cfg(test)]
 mod tests {
+    /// BS-7, through the real path of the gust: a big hit's mark event is taken into the gust, grass near it leans away and a tree sways, one
+    /// beyond the radius is not touched, and when the seconds are over every piece is exactly as the wind alone leaves it.
+    #[test]
+    fn a_big_hit_bends_the_grass_away_and_sways_the_trees_and_leaves_no_trace() {
+        use super::super::battle_director::MarkEvent;
+        let grass = Sway { base: Quat::IDENTITY, phase: 0., amount: 0.07 };
+        let tree = Sway { base: Quat::IDENTITY, phase: 0., amount: 0.012 };
+        let mut gust = Gust::default();
+        let ev = MarkEvent { serial: 1, marks: vec![("scorch".into(), 1.0)], side: 1, kind: "FIRE".into() };
+        take_mark(&mut gust, Some(&ev), |side| {
+            assert_eq!(side, 1);
+            Vec3::new(10., 0., 10.)
+        }, 5.);
+        assert!(gust.strength > 0. && gust.born == 5.);
+        // The same event is not taken twice.
+        take_mark(&mut gust, Some(&ev), |_| panic!("taken twice"), 6.);
+        let near = Vec3::new(12., 0., 10.);
+        let bent = blown(&grass, gust.at, near, &gust, 5.4);
+        assert!(bent != Quat::IDENTITY, "grass near the hit leans");
+        // Away from the hit: the grass's top moves further from it (+x), not toward it.
+        assert!((bent * Vec3::Y).x > 0., "the grass bends away from the hit");
+        assert!(blown(&tree, gust.at, near, &gust, 5.4) != Quat::IDENTITY, "a tree near it sways");
+        assert_eq!(blown(&grass, gust.at, Vec3::new(30., 0., 10.), &gust, 5.4), Quat::IDENTITY, "nothing beyond the radius");
+        assert_eq!(blown(&grass, gust.at, near, &gust, 5. + firered_native_prototype::big_moments::GUST_SECS + 0.01), Quat::IDENTITY, "gone when the seconds are over");
+    }
+
     use super::*;
 
     /// Diglett's Cave's south entrance: underground a flat floor is soil, never grass or the cliff picture's green band; a face stays cliff.
