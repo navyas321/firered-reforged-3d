@@ -226,6 +226,8 @@ mod tests {
                     let answer = match name.as_str() {
                         "IsNationalPokedexEnabled" => u16::from(state.national_pokedex_enabled()),
                         "GetPlayerFacingDirection" => 2,
+                        // The field answers 0 (field_screen.rs "GetQuestLogState"): no Quest Log is playing.
+                        "GetQuestLogState" => 0,
                         // The band the field answers: 6 is friendship 255, anything lower is a lesser band.
                         "GetLeadMonFriendship" => if state.party.first().is_some_and(|m| m.friendship == 255) { 6 } else { 1 },
                         _ => 0,
@@ -251,7 +253,6 @@ mod tests {
     /// CELIO's machine: the Hoenn link with the champion save-warp flag and ONE InitRoamer, and CELIO's last two states. The flags, the
     /// scene variables and the passes are checked at each step.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: flag 544 is missing from the list"]
     fn the_story_runs_from_the_tri_pass_to_the_hoenn_link() {
         let (field, core) = (Scripts::source(), Data::source());
         for rules in [Rules::firered(), Rules::modern()] {

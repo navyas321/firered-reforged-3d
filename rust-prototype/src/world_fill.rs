@@ -398,7 +398,9 @@ pub use firered_native_prototype::doors::{way_of, MB_WARP_DOOR};
 /// Doors FireRed keeps shut until a script opens them: the warp's cell is blocked (no MB_WARP_DOOR) and the map's script sets the open door's
 /// metatile over it. Walking into one does not go in (FireRed's FiveIsland_Meadow scripts.inc 9-35: the Rocket warehouse's door opens with the
 /// password and `setmetatile 12, 21`); the doorway is still drawn and still has its building.
+#[cfg(test)]
 const SHUT_UNTIL_A_SCRIPT: [(&str, Cell); 1] = [("five_isle_meadow", Cell(12, 21))];
+#[cfg(test)]
 fn shut_until_a_script(m: &Map, c: Cell) -> bool {
     SHUT_UNTIL_A_SCRIPT.iter().any(|(id, at)| *id == m.id && *at == c) && tile(m, c.0, c.1) == b'X' && m.behavior(c) != MB_WARP_DOOR
 }
