@@ -270,7 +270,7 @@ fn ev_chart(p: &mut ChildSpawnerCommands, kit: &Kit, evs: [u8; 6]) {
                     align_items: AlignItems::Center,
                     ..default()
                 })
-                .with_child(kit.text(t::NUMBER, CHART_LABELS[s.stat], if s.at_limit { t::GOLD } else { t::INK_SOFT }));
+                .with_child(kit.text(t::BODY, CHART_LABELS[s.stat], if s.at_limit { t::GOLD } else { t::INK_SOFT }));
             if s.at_limit {
                 // The sparkle: two gold squares, one turned, at the tip, edged so it shows on the gold spoke.
                 let tip = point(s.angle, t::EV_CHART_RADIUS);
@@ -613,9 +613,8 @@ pub(super) fn draw(
                             parts::text_entry(p, &kit, entry, accent, Some(portraits.picture(team.cursor)));
                             return;
                         }
-                        p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
-                            parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
-                            top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| {
+                        // The name, types, HP, item and experience: beside the portrait, or in SKILLS's right column over the EV chart.
+                        let identity = |id: &mut ChildSpawnerCommands| {
                                 id.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|n| {
                                     n.spawn(kit.text(t::DETAIL_NAME, super::battle_screen::party_name_of(data, m), t::INK));
                                     if let Some(g) = start_menu::gender(data, m) {
@@ -656,7 +655,36 @@ pub(super) fn draw(
                                     parts::exp_bar(xp, share, None);
                                     xp.spawn(kit.text(t::NUMBER, format!("{next} to Lv{}", m.level.saturating_add(1).min(100)), t::INK));
                                 });
+                        };
+                        // SKILLS with the EV chart (JE-3): the portrait over the stats on the left, and the right column is the identity, the
+                        // ability and the chart, large and centred in what is left, so every line clears the help bar.
+                        if matches!(team.mode, Mode::Summary(1)) && !shown.chart.is_empty() {
+                            let lines = &shown.panel[2..];
+                            p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), flex_grow: 1., ..default() }).with_children(|cols| {
+                                cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::SKILLS_DISC_GAP), flex_shrink: 0., ..default() }).with_children(|left| {
+                                    parts::big_disc(left, &kit, Some(portraits.picture(team.cursor)));
+                                    left.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::SKILLS_STAT_GAP), ..default() }).with_children(|grid| {
+                                        for (label, value) in skill_pairs(m.hp, m.stats[0], &lines[..lines.len().min(7)]) {
+                                            let change = nature_change(data, m, &label);
+                                            // JE-1: under the JUDGE a stat shows the word its IV gets, never the number.
+                                            let value = shown.judge.iter().find(|(l, _)| *l == label).map_or(value, |(_, word)| word.clone());
+                                            pair_row(grid, &kit, label, value, Val::Auto, change);
+                                        }
+                                    });
+                                });
+                                cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|right| {
+                                    right.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|id| identity(id));
+                                    if let Some(line) = lines.get(7) {
+                                        right.spawn(kit.text(t::BODY, line.clone(), t::INK));
+                                    }
+                                    right.spawn(Node { flex_grow: 1., justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }).with_children(|mid| ev_chart(mid, &kit, m.evs));
+                                });
                             });
+                            return;
+                        }
+                        p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
+                            parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
+                            top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| identity(id));
                         });
                         // The lower half: moves and actions, or a Summary page.
                         p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|low| {

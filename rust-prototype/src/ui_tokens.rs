@@ -463,14 +463,16 @@ pub const NATURE_UP: Color = Color::srgb_u8(0xC8, 0x32, 0x1E);
 pub const NATURE_DOWN: Color = Color::srgb_u8(0x2A, 0x60, 0xC8);
 /// The EV chart of SKILLS (JE-3), beside the stats: its square box, the full length of a spoke, the thickness of a spoke and of the
 /// ring, how far from the middle a label stands, a label's width and height, the sparkle of a stat at its limit, and the spoke's colour.
-pub const EV_CHART_BOX: f32 = 164.;
-pub const EV_CHART_RADIUS: f32 = 44.;
-pub const EV_SPOKE_W: f32 = 7.;
-pub const EV_RING_W: f32 = 2.;
-pub const EV_LABEL_AT: f32 = 66.;
-pub const EV_LABEL_W: f32 = 38.;
-pub const EV_LABEL_H: f32 = 18.;
-pub const EV_SPARKLE: f32 = 12.;
+pub const EV_CHART_BOX: f32 = 300.;
+pub const EV_CHART_RADIUS: f32 = 110.;
+pub const EV_SPOKE_W: f32 = 14.;
+pub const EV_RING_W: f32 = 3.;
+pub const EV_LABEL_AT: f32 = 134.;
+pub const EV_LABEL_W: f32 = 56.;
+pub const SKILLS_DISC_GAP: f32 = 8.;
+pub const SKILLS_STAT_GAP: f32 = 2.;
+pub const EV_LABEL_H: f32 = 22.;
+pub const EV_SPARKLE: f32 = 22.;
 pub const EV_SPOKE: Color = Color::srgb_u8(0x3E, 0x86, 0xD8);
 /// The category chips (BL-2989 G2): physical, special, status.
 pub const CATEGORY_PHYSICAL: Color = Color::srgb_u8(0xC0, 0x3A, 0x1E);
