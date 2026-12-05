@@ -2642,6 +2642,24 @@ fn ahead_plan(s: &Simulation, scenery: &models::Scenery, preferences: &Preferenc
     }
     plan
 }
+/// The map the pieces being made belong to (`TAG`, `ORIGIN`) while `build_ahead` makes terrain for a map that is not drawn; dropped, it
+/// puts both back to the state between maps (no map, no offset), whichever way `build_ahead` is left.
+struct AheadStamp;
+impl AheadStamp {
+    fn set(origin: Vec3, tag: u64) -> Self {
+        ORIGIN.with(|v| v.set(origin));
+        TAG.with(|t| t.set(tag));
+        DEFER.with(|d| d.set(false));
+        AheadStamp
+    }
+}
+impl Drop for AheadStamp {
+    fn drop(&mut self) {
+        ORIGIN.with(|v| v.set(Vec3::ZERO));
+        TAG.with(|t| t.set(0));
+        DEFER.with(|d| d.set(false));
+    }
+}
 /// Makes the terrain of the maps the player is walking toward (`TerrainAhead`), a slice of at most `AHEAD_SLICE_MS` a frame.
 pub(super) fn build_ahead(
     mut c: Commands,
@@ -2706,9 +2724,8 @@ pub(super) fn build_ahead(
     let maps = in_view(world, &job.via).0;
     let o = maps.iter().find(|(k, _)| *k == id).map_or(Vec3::ZERO, |(_, o)| *o);
     let base = scenery.level(&id);
-    ORIGIN.with(|v| v.set(o_cur + Vec3::Y * base));
-    TAG.with(|t| t.set(tag));
-    DEFER.with(|d| d.set(false));
+    // (every way out of here puts them back: a person, a marker or the player made later by `rebuild` would be stamped with this map)
+    let _stamp = AheadStamp::set(o_cur + Vec3::Y * base, tag);
     let tint = ground_tint(world, &scenery, &id);
     let beyond = |x: f32, z: f32| {
         cell_anywhere(world, &maps, x + o.x, z + o.z)
@@ -3364,6 +3381,9 @@ pub(super) fn rebuild(
     if !inside {
         spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit, &mut specs);
     }
+    // (one tree to a key: `tree_plan` keeps one index to a key, and a second tree with it would be made again every frame)
+    let mut seen = std::collections::HashSet::new();
+    specs.retain(|w| seen.insert(w.key));
     trees.want = specs;
     trees.dirty = true;
     trees.all_at_once = !crossing;
@@ -3897,5 +3917,58 @@ mod tests {
         want.sort_by_key(|k| (k.0, k.1, k.2));
         eprintln!("border trees: all stand after {frames} frames");
         assert_eq!(have, want, "after {frames} frames exactly the wanted trees stand");
+    }
+
+    /// The reviewer's fault in #433: `build_ahead` left TAG and ORIGIN at the map it built terrain for, so a rebuild whose per-map
+    /// block never ran (every map in view already drawn) stamped its people, markers and the player with that map, and the next
+    /// crossing kept and shifted them instead of making them again. Walks the real path of it: build ahead (early return and done),
+    /// then what a rebuild makes next carries no map, and the pieces of the crossing and of the crossing back are one set.
+    #[test]
+    fn building_ahead_leaves_no_map_stamp_on_what_is_made_next() {
+        let route2 = map_tag("route2");
+        // the ways out of `build_ahead`: an early return while the stamp is set, and the end of the function
+        let early = |bail: bool| {
+            let _stamp = AheadStamp::set(Vec3::new(5., 2., -7.), route2);
+            assert_eq!(geo().1.0, route2, "while it builds, its pieces carry the map");
+            assert_eq!(origin(), Vec3::new(5., 2., -7.));
+            if bail {
+                return;
+            }
+        };
+        for bail in [true, false] {
+            early(bail);
+            assert_eq!(geo().1.0, 0, "bail {bail}: a person or marker made after is nobody's map piece");
+            assert_eq!(origin(), Vec3::ZERO, "bail {bail}");
+        }
+        // Crossing with all maps drawn, and back: only pieces that carry a map are kept; those carrying 0 are made again. After a
+        // build-ahead the stamp is 0, so the marker made by a rebuild whose map block did not run is not kept by the next crossing.
+        let wanted = [map_tag("pallet"), map_tag("route1")];
+        let keeps = |piece: MapPiece, crossing: bool| crossing && piece.0 != 0 && wanted.contains(&piece.0);
+        {
+            let _stamp = AheadStamp::set(Vec3::ZERO, route2);
+        }
+        let marker = geo().1;
+        assert!(!keeps(marker, true), "a marker made after building ahead is despawned and made again, not kept (doubled)");
+        assert!(keeps(MapPiece(map_tag("route1")), true));
+    }
+
+    /// The reviewer's question about `border_cells`: the trees wanted have one key each (the map owning the cell, the cell, the
+    /// scene), whichever map the player is on, so `tree_plan`'s index loses none and nothing is made again every frame.
+    #[test]
+    fn the_border_fill_wants_each_tree_once() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut checked = 0;
+        for m in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
+            let (maps, around) = in_view(&world, &m.id);
+            let drawn: Vec<String> = maps.iter().map(|(id, _)| id.clone()).collect();
+            let cells = super::world_fill::border_cells(&world, &drawn, &around, &|_| false, 3);
+            let mut keys: Vec<(u64, i32, i32)> = cells.iter().map(|c| (map_tag(&around[c.owner].0), c.local.0, c.local.1)).collect();
+            let n = keys.len();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), n, "{}: a cell of the border fill is wanted twice", m.id);
+            checked += 1;
+        }
+        assert!(checked > 10, "{checked} maps checked");
     }
 }
