@@ -2851,9 +2851,15 @@ pub(super) fn rebuild(
                 let built = rooms.look(map).filter(|_| preferences.letsgo_scenery && map.indoor);
                 // A built room with the gym's panels draws the spin and stop tiles with them (spawn_room); every other map gets our marks.
                 let panelled = built.as_ref().is_some_and(|(look, _)| !look.panels.is_empty());
+                // A room drawn as one whole Let's Go scene (the S.S. Anne's deck) stands in place of the builder and the blocks.
+                let whole = rooms.scene(map).filter(|_| preferences.letsgo_scenery && map.indoor);
+                if let Some((scene, at, turn)) = whole {
+                    c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
+                } else {
                 match built {
                     Some((look, plan)) => spawn_room(&mut c, &a, &mut meshes, map, look, &plan),
                     None => spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground, own),
+                }
                 }
                 if !panelled {
                     spawn_spin_marks(&mut c, &a, &mut meshes, map);

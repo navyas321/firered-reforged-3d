@@ -23,6 +23,7 @@ This is a new kind of import (MR-8): it reads room models only and changes nothi
 Needs numpy-free Python 3.10+ with lz4, texture2ddecoder and Pillow (as the other Let's Go importers).
 """
 import bisect
+import hashlib
 import json
 import math
 import os
@@ -1449,6 +1450,42 @@ def beam_piece(out, w, d):
     return [round(2 * half, 3), round(max(ys) - min(ys), 3), round(max(p[2] for p in pos) - min(p[2] for p in pos), 3)], [round(min(ys), 3), round(max(ys), 3)]
 
 
+def glb_box(path):
+    """The (min, max) corners of every position a glb holds, in its own units."""
+    import struct
+    data = open(path, "rb").read()
+    j = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+    lo, hi = [1e30] * 3, [-1e30] * 3
+    for mesh in j["meshes"]:
+        for prim in mesh["primitives"]:
+            a = j["accessors"][prim["attributes"]["POSITION"]]
+            lo = [min(x, y) for x, y in zip(lo, a["min"])]
+            hi = [max(x, y) for x, y in zip(hi, a["max"])]
+    return lo, hi
+
+
+def scene_room(romfs, room, fr, dest, work, log=print):
+    """A room drawn as ONE whole scene (rooms.json `"scene": true`: the S.S. Anne's deck, an open-air scene and not a closed
+    room): the Let's Go model converted whole to `rooms/<map>_scene.glb`, one cell to 100 of its units, and its manifest entry:
+    no floor, wall or pieces. `at` is where the scene's origin stands from the map's own origin, in cells: its middle over the
+    middle of FireRed's map and its lowest point on the floor (a first rule: the import run scores it against FireRed's cells
+    and corrects it in the room's row with `scene_at`, `scene_turn` degrees)."""
+    folder, name = room["letsgo"].split("/")
+    texdir = textures_for(romfs, folder, work)
+    dst = os.path.join(dest, room["map"] + "_scene.glb")
+    gf2glb.convert(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), texdir, dst, root=(0.0, 0.0, 1.0 / UNIT))
+    lo, hi = glb_box(dst)
+    w = len(fr["tiles"][0])
+    h = len(fr["cells"]) // w
+    at = room.get("scene_at") or [round(w / 2 - (lo[0] + hi[0]) / 2, 3), round(-lo[1], 3), round(h / 2 - (lo[2] + hi[2]) / 2, 3)]
+    log(f"rooms: {room['map']}: whole scene {name}: extent {[round(b - a, 2) for a, b in zip(lo, hi)]} cells, at {at}")
+    return {
+        "scene": {"path": "letsgo/rooms/" + os.path.basename(dst), "source": f"bin/field/model/{room['letsgo']}.gfbmdl", "at": at,
+                  "turn": room.get("scene_turn", 0), "sha256": hashlib.sha256(open(dst, "rb").read()).hexdigest()},
+        "pieces": {},
+    }
+
+
 def import_rooms(romfs, out, proto=PROTO, log=print):
     rooms_data = load_json(os.path.join(proto, "rooms.json"))
     plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
@@ -1487,6 +1524,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     for room in rooms_data["rooms"]:
         name = room["map"]
         if ONLY and name not in ONLY:
+            continue
+        if room.get("scene"):
+            fr = world.get(name)
+            if fr is None:
+                log(f"rooms: {name}: not in the game's world import; not built")
+                continue
+            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log)
             continue
         if room.get("status"):
             log(f"rooms: {name}: not built (status): {room['status']}")

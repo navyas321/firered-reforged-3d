@@ -83,6 +83,28 @@ class KindTable(unittest.TestCase):
                 else:
                     self.assertTrue(rooms[m].get("status") and not rooms[m].get("released"), (t["id"], m, "a stand-in room with a status"))
 
+    def test_a_scene_room_is_one_whole_model_with_no_pieces(self):
+        """0.18.0: a row flagged `scene` is drawn as one whole Let's Go scene (the S.S. Anne's deck): the importer's entry names the
+        glb, its place and turn and holds no pieces; the glb's extent is read from its positions."""
+        import tempfile
+        import gf2glb
+        import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
+        rows = [r for r in load("rooms.json")["rooms"] if r.get("scene")]
+        self.assertEqual([r["map"] for r in rows], ["SSAnne_Deck"])
+        for r in rows:
+            self.assertTrue(r.get("status"), "a scene still shows its stand-in's status until its pictures are read")
+        g = gf2glb.GLB()
+        pos = [(1.0, 2.0, 3.0), (4.0, 6.0, 9.0), (2.0, 3.0, 5.0)]
+        g.j["meshes"].append(dict(name="m", primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)))]))
+        g.j["nodes"].append(dict(name="m", mesh=0))
+        g.j["scenes"][0]["nodes"] = [0]
+        for k in ("textures", "images"):
+            if not g.j[k]:
+                del g.j[k]
+        path = os.path.join(tempfile.mkdtemp(), "x.glb")
+        g.save(path)
+        self.assertEqual(R.glb_box(path), ([1.0, 2.0, 3.0], [4.0, 6.0, 9.0]))
+
     def test_bl3286_the_museums_pinned_parts_are_whole_pieces_not_lumps_of_a_set(self):
         pins = load("room-plans-released.json")["rooms"]["PewterCity_Museum_1F"]["pieces"]
         for kind in ("counter", "desk", "bookshelf", "display case", "stairs up"):

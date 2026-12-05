@@ -719,6 +719,9 @@ impl Scenery {
 #[derive(Resource, Default)]
 pub(super) struct RoomArt {
     pub rooms: HashMap<String, RoomLook>,
+    /// A room drawn as one whole Let's Go scene (the S.S. Anne's deck), by the map's source name, with where the scene's origin
+    /// stands in cells from the map's own origin and its turn about that origin in degrees. It takes the place of the room builder and the stand-in's blocks.
+    pub scenes: HashMap<String, (Handle<Scene>, Vec3, f32)>,
 }
 pub(super) struct RoomLook {
     /// A material and how many cells one repeat of its picture covers.
@@ -773,6 +776,10 @@ impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
     /// its floor, its wall and a piece for every kind its plan holds; otherwise None, and the room keeps today's
     /// look (RC-9).
+    /// The whole scene that draws this map, when the room import wrote one for it.
+    pub fn scene(&self, map: &firered_native_prototype::Map) -> Option<&(Handle<Scene>, Vec3, f32)> {
+        self.scenes.get(&map.source).filter(|_| map.indoor)
+    }
     pub fn look(&self, map: &firered_native_prototype::Map) -> Option<(&RoomLook, firered_native_prototype::rooms::Plan)> {
         use firered_native_prototype::rooms;
         let look = self.rooms.get(&map.source)?;
@@ -807,6 +814,12 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
     };
     let mut out = RoomArt::default();
     for (map, r) in v["rooms"].as_object().into_iter().flatten() {
+        // A whole scene: one model for the room, no floor, wall or pieces.
+        if let (Some(f), Some(at)) = (r["scene"]["path"].as_str(), r["scene"]["at"].as_array().filter(|a| a.len() == 3)) {
+            let at = Vec3::new(at[0].as_f64().unwrap_or(0.) as f32, at[1].as_f64().unwrap_or(0.) as f32, at[2].as_f64().unwrap_or(0.) as f32);
+            out.scenes.insert(map.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), at, r["scene"]["turn"].as_f64().unwrap_or(0.) as f32));
+            continue;
+        }
         let mut surface = |key: &str| {
             let t = r[key]["texture"].as_str()?;
             let cells = r[key]["cells"].as_f64().filter(|c| *c > 0.05).unwrap_or(1.) as f32;
