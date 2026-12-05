@@ -3155,6 +3155,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pulled",
+   "num": 71,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "33cd72f55167"
@@ -3360,6 +3361,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 51,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "39f5d9ed3fa3"
@@ -3537,6 +3539,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 151,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "652155730718"
@@ -3738,6 +3741,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 332,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "754df8ff2c70"
@@ -4064,6 +4068,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "lifted",
+   "num": 177,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "e2c3e4e10a3b"
@@ -4219,6 +4224,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 97,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "22a359e8ff3a"
@@ -4420,6 +4426,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "lifted",
+   "num": 314,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c39dddf694b0"
@@ -4575,6 +4582,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 133,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "1f914bd6db9d"
@@ -4827,6 +4835,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pressed",
+   "num": 246,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e74da872c3b0"
@@ -4952,6 +4961,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "spun",
+   "num": 292,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "bd47b472a386"
@@ -5204,6 +5214,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 312,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8661f9006f0b"
@@ -5360,6 +5371,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 274,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6a878288868c"
@@ -5536,6 +5548,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 310,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "98f2adf6e7b7"
@@ -5714,6 +5727,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 213,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "bc41fb26f801"
@@ -5918,6 +5932,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "stiff",
+   "num": 62,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "23b5474a1218"
@@ -6071,6 +6086,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 140,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "06328f4c3b8b"
@@ -6233,6 +6249,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 112,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "fefce6df0e63"
@@ -6388,6 +6405,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 226,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7ffb08838bba"
@@ -6546,6 +6564,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 251,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "14d9e581e3fd"
@@ -6724,6 +6743,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 187,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "96dbf5635c49"
@@ -6879,6 +6899,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 117,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "649242691c76"
@@ -7032,6 +7053,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 20,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5d441abda7db"
@@ -7237,6 +7259,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 44,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a002ca895027"
@@ -7611,6 +7634,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 307,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "f6eb6193e80c"
@@ -7889,6 +7913,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 299,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "a9d02adb6c2e"
@@ -8115,6 +8140,7 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "stiff",
+   "num": 59,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "8f120d7bd273"
@@ -8270,6 +8296,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 335,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "16f68fdc6c82"
@@ -8421,6 +8448,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 34,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "33a185c8d30c"
@@ -8622,6 +8650,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pressed",
+   "num": 155,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "9373afbff4fa"
@@ -8826,6 +8855,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pressed",
+   "num": 125,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "089451105861"
@@ -8980,6 +9010,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 198,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "4ce05c0edc98"
@@ -9156,6 +9187,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "lifted",
+   "num": 340,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "e7ed477093e5"
@@ -9411,6 +9443,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
+   "num": 280,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "8bc250c7d4b5"
@@ -9613,6 +9646,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 145,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "bbf231db2751"
@@ -9839,6 +9873,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 61,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7ae5b365cbce"
@@ -10016,6 +10051,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 339,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "ed0dab15b2c9"
@@ -10218,6 +10254,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 331,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "25876f212876"
@@ -10375,6 +10412,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 347,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5d71184502e5"
@@ -10528,6 +10566,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 293,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "52298f7b3540"
@@ -10685,6 +10724,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
+   "num": 268,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "672ff3959bd3"
@@ -10862,6 +10902,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 204,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "033484fb3184"
@@ -11015,6 +11056,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
+   "num": 128,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "3c932335f82e"
@@ -11141,6 +11183,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 4,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "d296f4497705"
@@ -11295,6 +11338,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 109,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "929d23292ebf"
@@ -11474,6 +11518,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pressed",
+   "num": 93,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8d41fc5dcd18"
@@ -11652,6 +11697,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 132,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a2d534d49541"
@@ -11812,6 +11858,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 160,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "831420eff100"
@@ -11968,6 +12015,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 176,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e96d75c07fef"
@@ -12148,6 +12196,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 322,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "9daf7fc043aa"
@@ -12350,6 +12399,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 178,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "71283f76b9d5"
@@ -12481,6 +12531,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 68,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6b54153af3a6"
@@ -12683,6 +12734,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 343,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a8dc40b42f32"
@@ -12958,6 +13010,7 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "pushed",
+   "num": 152,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "4b9ce2bf68cd"
@@ -13211,6 +13264,7 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "pushed",
+   "num": 238,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "6dba89e1b0e8"
@@ -13418,6 +13472,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
+   "num": 242,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "1c10474c955d"
@@ -13572,6 +13627,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
+   "num": 306,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "e57692094b34"
@@ -13723,6 +13779,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 174,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "782cbd91d417"
@@ -13899,6 +13956,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 15,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "043284e408c9"
@@ -14051,6 +14109,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 111,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "0cc887c42e1a"
@@ -14202,6 +14261,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 194,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "bb908686a438"
@@ -14379,6 +14439,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 197,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8b7b2e1972f8"
@@ -14605,6 +14666,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pressed",
+   "num": 91,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "93beb09ed753"
@@ -14787,6 +14849,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 50,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "54b24c288b22"
@@ -15065,6 +15128,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
+   "num": 291,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "3f6a350f317f"
@@ -15224,6 +15288,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 146,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "410ca2f02b1e"
@@ -15523,6 +15588,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "pressed",
+   "num": 353,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "31e2145c0990"
@@ -15797,6 +15863,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "spun",
+   "num": 38,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "eeedff8bdfb8"
@@ -15948,6 +16015,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 24,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "688ff1b78538"
@@ -16100,6 +16168,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 3,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "91b6e423c2b1"
@@ -16253,6 +16322,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 104,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e624bba4e0c8"
@@ -16431,6 +16501,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 225,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "919bf630ec00"
@@ -16637,6 +16708,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
+   "num": 337,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "315db43d35f7"
@@ -16794,6 +16866,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 349,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8c322bae94c1"
@@ -16948,6 +17021,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 82,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "fa8b9880175d"
@@ -17204,6 +17278,7 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "pulled",
+   "num": 138,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "0f84a65d0dd5"
@@ -17384,6 +17459,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "lifted",
+   "num": 65,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "c15da636e9bf"
@@ -17658,6 +17734,7 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "pushed",
+   "num": 223,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "dcb768d0ad51"
@@ -17885,6 +17962,7 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "shaken",
+   "num": 89,
    "windup": 0.16,
    "aftermath": 0.24,
    "signature": "a342aec86986"
@@ -18136,6 +18214,7 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "pushed",
+   "num": 121,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "8217918f60cf"
@@ -18338,6 +18417,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 52,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "34cc2ca3888f"
@@ -18493,6 +18573,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 227,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "2b4d02396000"
@@ -18648,6 +18729,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 283,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "286921815938"
@@ -18804,6 +18886,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 203,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c496656b0eb5"
@@ -19154,6 +19237,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 284,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "57108062f3f9"
@@ -19454,6 +19538,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "pushed",
+   "num": 153,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "978172160a2b"
@@ -19608,6 +19693,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "lifted",
+   "num": 326,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "4503870b60e4"
@@ -19760,6 +19846,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
+   "num": 245,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "962611be51fb"
@@ -19937,6 +20024,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pressed",
+   "num": 263,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "ac18c9913029"
@@ -20139,6 +20227,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 185,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a9a43ece1646"
@@ -20292,6 +20381,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 252,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "1db53cc967d9"
@@ -20495,6 +20585,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 313,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c8fbb212a355"
@@ -20624,6 +20715,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 206,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7a982256adf6"
@@ -20827,6 +20919,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 297,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "969292861392"
@@ -21154,6 +21247,7 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "shaken",
+   "num": 126,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "fda37a221094"
@@ -21479,6 +21573,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 7,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "a32024d6f6da"
@@ -21707,6 +21802,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
+   "num": 83,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5b72a3f8fcbf"
@@ -22032,6 +22128,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 90,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "5fa499dfe216"
@@ -22184,6 +22281,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 175,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "d784f2711c62"
@@ -22411,6 +22509,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 53,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "997e3c415b52"
@@ -22689,6 +22788,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 172,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "20f2790dab71"
@@ -22842,6 +22942,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 148,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "1df6352fa02e"
@@ -23045,6 +23146,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 260,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "eb0197aad25a"
@@ -23221,6 +23323,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "lifted",
+   "num": 19,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "c033c86e36c0"
@@ -23377,6 +23480,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 116,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7cfe2d29a326"
@@ -23651,6 +23755,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "pushed",
+   "num": 264,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "87ab2d802c53"
@@ -23804,6 +23909,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 266,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "2950c1d0f42c"
@@ -23957,6 +24063,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 193,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "eac9be48d9ec"
@@ -24349,6 +24456,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 338,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "5967b515218c"
@@ -24476,6 +24584,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 218,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "9e4ab73bad00"
@@ -24602,6 +24711,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "spun",
+   "num": 31,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "55036c31e2e2"
@@ -24778,6 +24888,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 210,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c79d9286ca03"
@@ -24934,6 +25045,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 154,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "4240491313e8"
@@ -25211,6 +25323,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "pressed",
+   "num": 248,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "c0d116aa2dc0"
@@ -25489,6 +25602,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pulled",
+   "num": 202,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "2498b7c1804f"
@@ -25667,6 +25781,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 137,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "69cf094b4315"
@@ -25869,6 +25984,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 320,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "1025b317bc01"
@@ -26051,6 +26167,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 45,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "d44d16afc9df"
@@ -26211,6 +26328,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 74,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "9849a8e6b40e"
@@ -26362,6 +26480,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 288,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7146a5c33cbe"
@@ -26663,6 +26782,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "pushed",
+   "num": 12,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "8de3c73cd55a"
@@ -26840,6 +26960,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 16,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5efcd534d6d3"
@@ -27017,6 +27138,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
+   "num": 258,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "3c6f263687a2"
@@ -27172,6 +27294,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 106,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8baf56c3ac93"
@@ -27349,6 +27472,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
+   "num": 114,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "28e7da1a1928"
@@ -27529,6 +27653,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 29,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "97288665f412"
@@ -27734,6 +27859,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 215,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "0f2635041743"
@@ -27961,6 +28087,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 257,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "8ba8228256a6"
@@ -28116,6 +28243,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 270,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "505945c8e4e2"
@@ -28295,6 +28423,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pressed",
+   "num": 237,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "182af432974e"
@@ -28592,6 +28721,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 136,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "12e8e0de537a"
@@ -28746,6 +28876,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 30,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8228af1e0c1a"
@@ -29021,6 +29152,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 32,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "8d39ff3263b4"
@@ -29199,6 +29331,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 336,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "3d112d696665"
@@ -29552,6 +29685,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "pushed",
+   "num": 308,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "f825f730257c"
@@ -29780,6 +29914,7 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "pushed",
+   "num": 56,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "38b5284bf891"
@@ -30058,6 +30193,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "pushed",
+   "num": 63,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "ec222996843f"
@@ -30211,6 +30347,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
+   "num": 158,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "f6d800adc86f"
@@ -30365,6 +30502,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pressed",
+   "num": 304,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "b3967c8ca829"
@@ -30522,6 +30660,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 95,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "4860b20903d5"
@@ -30699,6 +30838,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
+   "num": 301,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "4a5b2dbbe817"
@@ -30928,6 +31068,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "stiff",
+   "num": 58,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "2bf967a16296"
@@ -31177,6 +31318,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "stiff",
+   "num": 8,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "f061292b67e0"
@@ -31356,6 +31498,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
+   "num": 333,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "75a1543330da"
@@ -31608,6 +31751,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "stiff",
+   "num": 196,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5d9fb665a5b8"
@@ -31763,6 +31907,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 286,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c17031a92327"
@@ -31968,6 +32113,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 275,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6137185430ef"
@@ -32145,6 +32291,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 334,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "60242294b956"
@@ -32370,6 +32517,7 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "pressed",
+   "num": 231,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "7f514b185b31"
@@ -32594,6 +32742,7 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "pushed",
+   "num": 26,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "3d7b0bf82814"
@@ -32769,6 +32918,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 2,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5ca3338424ee"
@@ -32902,6 +33052,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 134,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "0c1a92b07526"
@@ -33104,6 +33255,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 282,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "80f6de97e5d8"
@@ -33331,6 +33483,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 348,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "e387a10a28c5"
@@ -33634,6 +33787,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pulled",
+   "num": 141,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "adb8944af49f"
@@ -33836,6 +33990,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pulled",
+   "num": 73,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "3e1a2a9fdfba"
@@ -33989,6 +34144,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 43,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "50f0deec28a3"
@@ -34140,6 +34296,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 122,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "94b2525da122"
@@ -34295,6 +34452,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 113,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "53d3ebd4c3a8"
@@ -34455,6 +34613,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 199,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "73f20ccc7a99"
@@ -34608,6 +34767,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 142,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "dc3b2c022951"
@@ -34759,6 +34919,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "spun",
+   "num": 67,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "0599308c8afd"
@@ -35062,6 +35223,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 295,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "46231516f9ea"
@@ -35214,6 +35376,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 183,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "55a126c3629a"
@@ -35443,6 +35606,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 345,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8b9622facc77"
@@ -35600,6 +35764,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 277,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "aa940a964796"
@@ -35778,6 +35943,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 222,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "9965f49112b0"
@@ -35931,6 +36097,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 212,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6d15222ad702"
@@ -36086,6 +36253,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 96,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "edf0836ab070"
@@ -36411,6 +36579,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 224,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "819db5b71eb8"
@@ -36640,6 +36809,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pulled",
+   "num": 72,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "12c503fad95f"
@@ -36938,6 +37108,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "pushed",
+   "num": 25,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "dbfb7f627273"
@@ -37113,6 +37284,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
+   "num": 5,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "674dc0c48fae"
@@ -37291,6 +37463,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 262,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c4f6ccde294f"
@@ -37494,6 +37667,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pressed",
+   "num": 232,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6a6a8200ba2b"
@@ -37696,6 +37870,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 319,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "36b329b8ed6d"
@@ -37948,6 +38123,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pressed",
+   "num": 309,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "b1d88004c965"
@@ -38126,6 +38302,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 118,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "40e6c8cf9f58"
@@ -38312,6 +38489,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 208,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a5fb943fa684"
@@ -38464,6 +38642,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 102,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "380365a31a27"
@@ -38620,6 +38799,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 170,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "2ceb5748051c"
@@ -38773,6 +38953,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 107,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "810123a1005e"
@@ -38928,6 +39109,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 243,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "891c5d8a0116"
@@ -39106,6 +39288,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 119,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7342f3638f6c"
@@ -39308,6 +39491,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
+   "num": 54,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e56d54ee87da"
@@ -39610,6 +39794,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "lifted",
+   "num": 296,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "812853ab956d"
@@ -39787,6 +39972,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "spun",
+   "num": 236,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b9d5b043a715"
@@ -39965,6 +40151,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 234,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "3d88a13ebab9"
@@ -40141,6 +40328,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
+   "num": 330,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "c05b1c562863"
@@ -40345,6 +40533,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pressed",
+   "num": 341,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "643781e5b41c"
@@ -40548,6 +40737,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 189,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "97fd1113c537"
@@ -40751,6 +40941,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 300,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6b106908f6fd"
@@ -40904,6 +41095,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 267,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "f68cd437d5a1"
@@ -41108,6 +41300,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 302,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "2bd0ccb79b32"
@@ -41259,6 +41452,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 171,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "560bab7bb65b"
@@ -41410,6 +41604,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 101,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "4d38d30ae4c8"
@@ -41636,6 +41831,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 190,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "136c5c32af20"
@@ -41789,6 +41985,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 316,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "fcbda0c5ff3c"
@@ -42091,6 +42288,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 200,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "b14cf8b56a56"
@@ -42468,6 +42666,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 315,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "b3a61130c496"
@@ -42623,6 +42822,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 220,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "aa64e3595149"
@@ -42775,6 +42975,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 6,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7040882803b5"
@@ -42952,6 +43153,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "spun",
+   "num": 64,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "737f2d3c5155"
@@ -43130,6 +43332,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 195,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a57fe78f9098"
@@ -43504,6 +43707,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 80,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "40bcb3dd53e9"
@@ -43687,6 +43891,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 42,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "ba5b16d5211e"
@@ -43915,6 +44120,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 305,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "75eb14ec54e6"
@@ -44120,6 +44326,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 139,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "52c5c9b5f98b"
@@ -44322,6 +44529,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 77,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e2f5e0f695a5"
@@ -44523,6 +44731,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 40,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "63929e76ab8e"
@@ -44749,6 +44958,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 342,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "46638cea5449"
@@ -44908,6 +45118,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 1,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "2cf61b8894f4"
@@ -45110,6 +45321,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
+   "num": 181,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "3197f82c42fe"
@@ -45288,6 +45500,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 217,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "96038bc5046a"
@@ -45441,6 +45654,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 182,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a118b5b31c5f"
@@ -45622,6 +45836,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 60,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c031817b4711"
@@ -45776,6 +45991,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pressed",
+   "num": 94,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "99bb8172a49a"
@@ -46052,6 +46268,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "lifted",
+   "num": 354,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "5438b4ed1eef"
@@ -46208,6 +46425,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 244,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "4accbd487d89"
@@ -46365,6 +46583,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 149,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7c2e0d7f8380"
@@ -46543,6 +46762,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 228,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "556cbe057bb2"
@@ -46695,6 +46915,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 98,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "af0f5f0d982e"
@@ -46825,6 +47046,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 99,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "1cb9f516ee1e"
@@ -47002,6 +47224,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 240,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "4cf61895f37d"
@@ -47178,6 +47401,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 229,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "1902ac00191f"
@@ -47404,6 +47628,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 75,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "3d141d595819"
@@ -47558,6 +47783,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
+   "num": 13,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "63064e013381"
@@ -47713,6 +47939,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 105,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "83799559cdf0"
@@ -47865,6 +48092,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 278,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "4e0fac3e62ee"
@@ -48023,6 +48251,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 115,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "65374e4d4687"
@@ -48175,6 +48404,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 287,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "730b83f9193d"
@@ -48355,6 +48585,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 156,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "4d041bddafa4"
@@ -48510,6 +48741,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 216,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "43e976d23518"
@@ -48691,6 +48923,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 279,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "9f8bff1dcf69"
@@ -48843,6 +49076,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 179,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "ab01c0cd3b39"
@@ -49021,6 +49255,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 46,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8f265e6f017a"
@@ -49223,6 +49458,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 350,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5a8cb51e90e2"
@@ -49450,6 +49686,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pressed",
+   "num": 157,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "1fd0fe4f6fc5"
@@ -49625,6 +49862,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 249,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6917f0ceb26c"
@@ -49877,6 +50115,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pressed",
+   "num": 88,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8b61e9a5d16e"
@@ -50130,6 +50369,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pressed",
+   "num": 317,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "ebc98c572e5e"
@@ -50285,6 +50525,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 272,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "0075cc5d58dc"
@@ -50460,6 +50701,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 27,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "13e68f041da8"
@@ -50662,6 +50904,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 205,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5dd898e7fefc"
@@ -51012,6 +51255,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 221,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "b34dfc62e773"
@@ -51171,6 +51415,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 219,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "eb2888282a1a"
@@ -51399,6 +51644,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 201,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "60cc24b00c01"
@@ -51604,6 +51850,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 28,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "3b78561b2387"
@@ -51807,6 +52054,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
+   "num": 328,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b485299f6dad"
@@ -51989,6 +52237,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 184,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "9be5c016cf26"
@@ -52143,6 +52392,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 10,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "84e7c2aff671"
@@ -52298,6 +52548,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 103,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "329a04c88a1c"
@@ -52474,6 +52725,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pressed",
+   "num": 290,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e70bcb0d164c"
@@ -52626,6 +52878,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 69,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "92780025f9c8"
@@ -52945,6 +53198,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "pushed",
+   "num": 120,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "26a27ddc29da"
@@ -53121,6 +53375,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 247,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "d7c2c765020b"
@@ -53296,6 +53551,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 325,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7d0dd508ff95"
@@ -53448,6 +53704,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 159,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5f99dacc56e8"
@@ -53747,6 +54004,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "stiff",
+   "num": 329,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "425c9c4bff38"
@@ -53950,6 +54208,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "stiff",
+   "num": 351,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c489c6518988"
@@ -54155,6 +54414,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 324,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "d348eb034c33"
@@ -54356,6 +54616,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 318,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "d00bf1234cad"
@@ -54538,6 +54799,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 47,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "f5096e8b2252"
@@ -54690,6 +54952,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 166,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "977414727855"
@@ -54845,6 +55108,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 285,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "646211ef93f8"
@@ -55119,6 +55383,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "spun",
+   "num": 130,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "38d5a1c8b27a"
@@ -55418,6 +55683,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 143,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "1d854e86f066"
@@ -55571,6 +55837,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 327,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "ec3cedb53108"
@@ -55749,6 +56016,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 303,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e7641676116c"
@@ -55924,6 +56192,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 21,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "7f7066e8bf30"
@@ -56103,6 +56372,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 163,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "4060a3257220"
@@ -56305,6 +56575,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 79,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "949524299545"
@@ -56483,6 +56754,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 214,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5faa6ae49cc3"
@@ -56735,6 +57007,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 124,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "37db77ce53dc"
@@ -56986,6 +57259,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 188,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "79ca6a11f982"
@@ -57166,6 +57440,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 265,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "4ad414edf0de"
@@ -57368,6 +57643,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 123,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c02658d75ff1"
@@ -57520,6 +57796,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 108,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "cad3bf92c79b"
@@ -57698,6 +57975,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 289,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "12dbaafc697a"
@@ -57900,6 +58178,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pressed",
+   "num": 173,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "fc79e55686ce"
@@ -58082,6 +58361,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 135,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e8d7db39504f"
@@ -58410,6 +58690,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 76,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "08dbef2df00b"
@@ -58562,6 +58843,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 49,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "38a8ba00dcbe"
@@ -58768,6 +59050,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "stiff",
+   "num": 209,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7403542a63fd"
@@ -58970,6 +59253,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 169,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "88cb2e41bdf0"
@@ -59151,6 +59435,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 191,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b93bf825b16e"
@@ -59284,6 +59569,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 131,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "47a13979c041"
@@ -59444,6 +59730,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 180,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "f3ef0988206f"
@@ -59576,6 +59863,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 255,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "f5992cff471d"
@@ -59731,6 +60019,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 150,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "770172c8cd8d"
@@ -59933,6 +60222,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 147,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "78050fc7890b"
@@ -60162,6 +60452,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 211,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e76a2d6ec3f9"
@@ -60317,6 +60608,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 254,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "0c72e87f7fa8"
@@ -60493,6 +60785,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 23,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c8b374bd3249"
@@ -60657,6 +60950,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pressed",
+   "num": 70,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "b840faef0a1d"
@@ -60859,6 +61153,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 81,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b3d07006c310"
@@ -61045,6 +61340,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 165,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "2642391cb8c7"
@@ -61250,6 +61546,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 78,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e1e769d0dd4f"
@@ -61403,6 +61700,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 66,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "6d17dfcc06a2"
@@ -61556,6 +61854,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 164,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e5cb8c0db7c1"
@@ -61784,6 +62083,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 241,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a45487b0a17e"
@@ -62157,6 +62457,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "pushed",
+   "num": 276,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "0e4238c4315f"
@@ -62312,6 +62613,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 48,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "4ff01ac701ee"
@@ -62466,6 +62768,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 162,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "303eb62fb73f"
@@ -62642,6 +62945,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
+   "num": 57,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "151b94db3b3f"
@@ -62798,6 +63102,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 207,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "28514841c73c"
@@ -62957,6 +63262,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 256,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "81963cdf66ec"
@@ -63160,6 +63466,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "spun",
+   "num": 186,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c07327893655"
@@ -63338,6 +63645,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 230,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8037c03c9189"
@@ -63540,6 +63848,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 129,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "d529ffe371b0"
@@ -63692,6 +64001,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 14,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "39c3551d479e"
@@ -63894,6 +64204,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 235,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7f76c628c5df"
@@ -64046,6 +64357,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 33,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a1dac10a898c"
@@ -64222,6 +64534,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 294,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "249cd6a80478"
@@ -64377,6 +64690,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 39,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "86a4b0a3775b"
@@ -64541,6 +64855,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 36,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "9eb6ba7aa81e"
@@ -64747,6 +65062,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 269,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "87d6441b6a53"
@@ -64925,6 +65241,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 298,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "723ce3b14d12"
@@ -65080,6 +65397,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 100,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b4052edc7808"
@@ -65282,6 +65600,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 168,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8d4a3c59541f"
@@ -65559,6 +65878,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "shaken",
+   "num": 37,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "9bb1d6534c38"
@@ -65790,6 +66110,7 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "shaken",
+   "num": 87,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "8b3f4923cef6"
@@ -65971,6 +66292,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "stiff",
+   "num": 85,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "9efdf6b1d207"
@@ -66203,6 +66525,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "stiff",
+   "num": 9,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "34a982f6afdb"
@@ -66385,6 +66708,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
+   "num": 84,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "11745dc1a5ee"
@@ -66567,6 +66891,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
+   "num": 86,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "30f208f23846"
@@ -66745,6 +67070,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 321,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "26722acd62fc"
@@ -66926,6 +67252,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 259,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "22044322db61"
@@ -67128,6 +67455,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 92,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "94803299cd34"
@@ -67283,6 +67611,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 144,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "86e7c60f7b72"
@@ -67440,6 +67769,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
+   "num": 271,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "ef023c5c9c90"
@@ -67576,6 +67906,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 167,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "770e10954578"
@@ -67855,6 +68186,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
+   "num": 161,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "5a61424b8a13"
@@ -68038,6 +68370,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 41,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "bfa09064a891"
@@ -68245,6 +68578,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 239,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "3e9f880ab8d6"
@@ -68449,6 +68783,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
+   "num": 253,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "01097d1b9777"
@@ -68628,6 +68963,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 11,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "683bc06cd432"
@@ -68854,6 +69190,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 22,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "1b584f0f55fe"
@@ -69029,6 +69366,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 233,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "1acb53e4101d"
@@ -69358,6 +69696,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "stiff",
+   "num": 344,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "356c678943c8"
@@ -69586,6 +69925,7 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
+   "num": 127,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "57fc7f7efe1f"
@@ -69762,6 +70102,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 55,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "510a5ef2d5bc"
@@ -69962,6 +70303,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 352,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "4b7fb6cdf4ed"
@@ -70139,6 +70481,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 346,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "ddf50c380adf"
@@ -70438,6 +70781,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "pushed",
+   "num": 323,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "478d56856fc4"
@@ -70615,6 +70959,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
+   "num": 311,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "3f75ff76f0d9"
@@ -70794,6 +71139,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
+   "num": 250,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "52fc790c38a6"
@@ -70976,6 +71322,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 18,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "630630cda4f8"
@@ -71182,6 +71529,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
+   "num": 261,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "1f34a5ec9ab6"
@@ -71412,6 +71760,7 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
+   "num": 17,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6e535903779e"
@@ -71594,6 +71943,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 273,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "1f96230ce741"
@@ -71771,6 +72121,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 110,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7be1eac1ce72"
@@ -71931,6 +72282,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
+   "num": 35,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b0971d2b445f"
@@ -72109,6 +72461,7 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
+   "num": 281,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "56011cda52fd"
@@ -72413,6 +72766,7 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "stiff",
+   "num": 192,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "e512e3d3edb5"
@@ -72616,6 +72970,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SMOG",
+   "num": 491,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "977932866977"
@@ -72849,6 +73204,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_WING_ATTACK",
+   "num": 512,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "48f93aa4b107"
@@ -73028,6 +73384,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_WHIRLWIND",
+   "num": 367,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "1a00fcc142de"
@@ -73207,6 +73564,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_WHIRLWIND",
+   "num": 495,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "fcabb34e7497"
@@ -73411,6 +73769,7 @@
    "answer": "medium",
    "reaction": "lifted",
    "like": "MOVE_AEROBLAST",
+   "num": 403,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "2b1a4c58c4b2"
@@ -73574,6 +73933,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_TELEPORT",
+   "num": 502,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "818e1b2a1034"
@@ -73734,6 +74094,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_CLAMP",
+   "num": 453,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "bcb7541853ce"
@@ -73914,6 +74275,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_RECOVER",
+   "num": 392,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "cc05ba708043"
@@ -74152,6 +74514,7 @@
    "answer": "medium",
    "reaction": "pushed",
    "like": "MOVE_WATERFALL",
+   "num": 401,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "0775e711139b"
@@ -74358,6 +74721,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_BITE",
+   "num": 372,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b5dbc66950cb"
@@ -74539,6 +74903,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_SPIKES",
+   "num": 694,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "65e78e172472"
@@ -74723,6 +75088,7 @@
    "answer": "small",
    "reaction": "pressed",
    "like": "MOVE_IRON_DEFENSE",
+   "num": 475,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "9b31570f5167"
@@ -74924,6 +75290,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_ICE_PUNCH",
+   "num": 419,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "34a74614aea4"
@@ -75108,6 +75475,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_CHARM",
+   "num": 608,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "59bf39181c74"
@@ -75483,6 +75851,7 @@
    "answer": "heavy",
    "reaction": "shaken",
    "like": "MOVE_SLUDGE_BOMB",
+   "num": 562,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "4bf84cf1487c"
@@ -75761,6 +76130,7 @@
    "answer": "heavy",
    "reaction": "pressed",
    "like": "MOVE_HYPER_VOICE",
+   "num": 586,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "08ce05a1c498"
@@ -76061,6 +76431,7 @@
    "answer": "heavy",
    "reaction": "lifted",
    "like": "MOVE_FLY",
+   "num": 413,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "f7b1deb627bb"
@@ -76294,6 +76665,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_BUBBLE_BEAM",
+   "num": 362,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "446ac08920b6"
@@ -76495,6 +76867,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_FURY_CUTTER",
+   "num": 450,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7c61604a78fa"
@@ -76707,6 +77080,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_SIGNAL_BEAM",
+   "num": 405,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "68bd1e45d176"
@@ -76910,6 +77284,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_EARTHQUAKE",
+   "num": 523,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "2ecc91cefb83"
@@ -77090,6 +77465,7 @@
    "answer": "small",
    "reaction": "pressed",
    "like": "MOVE_METAL_CLAW",
+   "num": 418,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b79207b3fc44"
@@ -77491,6 +77867,7 @@
    "answer": "heavy",
    "reaction": "shaken",
    "like": "MOVE_FIRE_BLAST",
+   "num": 682,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "dae2e5b15c74"
@@ -77651,6 +78028,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_DEFENSE_CURL",
+   "num": 606,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e2e327f641a8"
@@ -77858,6 +78236,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_THUNDER_SHOCK",
+   "num": 451,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "533db0e382ae"
@@ -78045,6 +78424,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_ROLLING_KICK",
+   "num": 509,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "333998708952"
@@ -78301,6 +78681,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SLUDGE",
+   "num": 499,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5425ad862b0e"
@@ -78698,6 +79079,7 @@
    "answer": "heavy",
    "reaction": "pushed",
    "like": "MOVE_SUPERPOWER",
+   "num": 370,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "e0e963f28ae1"
@@ -78876,6 +79258,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_ACID_ARMOR",
+   "num": 489,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "0c45814640c6"
@@ -79036,6 +79419,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_DEFENSE_CURL",
+   "num": 383,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6831fb0c5219"
@@ -79213,6 +79597,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SWORDS_DANCE",
+   "num": 538,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "67841b701f85"
@@ -79446,6 +79831,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_POISON_FANG",
+   "num": 440,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6399c0a429ca"
@@ -79752,6 +80138,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_TRI_ATTACK",
+   "num": 399,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "a035e2583eed"
@@ -79932,6 +80319,7 @@
    "answer": "medium",
    "reaction": "spun",
    "like": "MOVE_RAZOR_WIND",
+   "num": 605,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "3116dc34c24b"
@@ -80116,6 +80504,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_MIRROR_MOVE",
+   "num": 432,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5d4a38395901"
@@ -80294,6 +80683,7 @@
    "answer": "small",
    "reaction": "spun",
    "like": "MOVE_ACID",
+   "num": 574,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7d0ceba9ace5"
@@ -80475,6 +80865,7 @@
    "answer": "medium",
    "reaction": "stiff",
    "like": "MOVE_RAZOR_WIND",
+   "num": 435,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "43f95d1d946d"
@@ -80637,6 +81028,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_POUND",
+   "num": 458,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a74bc991d65f"
@@ -80940,6 +81332,7 @@
    "answer": "heavy",
    "reaction": "pushed",
    "like": "MOVE_DRAGON_BREATH",
+   "num": 434,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "88226e98f898"
@@ -81240,6 +81633,7 @@
    "answer": "heavy",
    "reaction": "lifted",
    "like": "MOVE_FLY",
+   "num": 620,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "24a9f24636af"
@@ -81456,6 +81850,7 @@
    "answer": "medium",
    "reaction": "pushed",
    "like": "MOVE_DRAGON_CLAW",
+   "num": 692,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "f728b1258e80"
@@ -81636,6 +82031,7 @@
    "answer": "medium",
    "reaction": "pushed",
    "like": "MOVE_DRAGON_BREATH",
+   "num": 406,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "0a74906f835d"
@@ -81866,6 +82262,7 @@
    "answer": "large",
    "reaction": "shaken",
    "like": "MOVE_OUTRAGE",
+   "num": 407,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "ac8d6f31c6ee"
@@ -82074,6 +82471,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_DRAGON_CLAW",
+   "num": 525,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8ad9f5bf9f7d"
@@ -82280,6 +82678,7 @@
    "answer": "small",
    "reaction": "pulled",
    "like": "MOVE_MEGA_DRAIN",
+   "num": 577,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "2d4a7c723c04"
@@ -82533,6 +82932,7 @@
    "answer": "medium",
    "reaction": "pulled",
    "like": "MOVE_LEECH_LIFE",
+   "num": 409,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "3e7119c51eab"
@@ -82760,6 +83160,7 @@
    "answer": "medium",
    "reaction": "pressed",
    "like": "MOVE_DIG",
+   "num": 529,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "47b7363223a8"
@@ -82918,6 +83319,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_DRAGON_CLAW",
+   "num": 530,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b5880ccf3b99"
@@ -83098,6 +83500,7 @@
    "answer": "medium",
    "reaction": "pressed",
    "like": "MOVE_MUD_SHOT",
+   "num": 414,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "939d22a63b89"
@@ -83277,6 +83680,7 @@
    "answer": "small",
    "reaction": "pressed",
    "like": "MOVE_SNORE",
+   "num": 497,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "0e89267d7f7d"
@@ -83482,6 +83886,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_SAND_ATTACK",
+   "num": 598,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "410df6a9f5a4"
@@ -83687,6 +84092,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_MIST",
+   "num": 604,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a5d739a91912"
@@ -83866,6 +84272,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_SONIC_BOOM",
+   "num": 486,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "669efabfee41"
@@ -84072,6 +84479,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_SOLAR_BEAM",
+   "num": 412,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "b135f3a003f9"
@@ -84255,6 +84663,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_WHIRLWIND",
+   "num": 494,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6cdfb77b5c7f"
@@ -84433,6 +84842,7 @@
    "answer": "small",
    "reaction": "spun",
    "like": "MOVE_GUST",
+   "num": 584,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "32d7a1f21828"
@@ -84593,6 +85003,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_PAY_DAY",
+   "num": 364,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "28c20c7b5bf2"
@@ -84794,6 +85205,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_FURY_CUTTER",
+   "num": 565,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "90bd6840c6c2"
@@ -84946,6 +85358,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_SONIC_BOOM",
+   "num": 515,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "28d61631143b"
@@ -85225,6 +85638,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_FLAME_WHEEL",
+   "num": 424,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "46cc41c31fc2"
@@ -85504,6 +85918,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_FLAME_WHEEL",
+   "num": 488,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6301718ae4a8"
@@ -85906,6 +86321,7 @@
    "answer": "heavy",
    "reaction": "shaken",
    "like": "MOVE_BLAZE_KICK",
+   "num": 394,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "7b5e8b347047"
@@ -86083,6 +86499,7 @@
    "answer": "medium",
    "reaction": "pressed",
    "like": "MOVE_DOOM_DESIRE",
+   "num": 430,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "ba81b32c4218"
@@ -86287,6 +86704,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_FISSURE",
+   "num": 374,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c7144fbcbde9"
@@ -86465,6 +86883,7 @@
    "answer": "small",
    "reaction": "spun",
    "like": "MOVE_TEETER_DANCE",
+   "num": 579,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "16bae6df162f"
@@ -86743,6 +87162,7 @@
    "answer": "heavy",
    "reaction": "pushed",
    "like": "MOVE_SOLAR_BEAM",
+   "num": 411,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "fa727b5b911f"
@@ -86921,6 +87341,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_ROLLING_KICK",
+   "num": 395,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "270796ac1910"
@@ -87137,6 +87558,7 @@
    "answer": "medium",
    "reaction": "pushed",
    "like": "MOVE_CRUNCH",
+   "num": 492,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "5e33979ed658"
@@ -87348,6 +87770,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_AURORA_BEAM",
+   "num": 573,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "9e41b55a6ba4"
@@ -87559,6 +87982,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_AURORA_BEAM",
+   "num": 524,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e41f36022df1"
@@ -87765,6 +88189,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_POISON_POWDER",
+   "num": 380,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7ace68665e1b"
@@ -88062,6 +88487,7 @@
    "answer": "heavy",
    "reaction": "spun",
    "like": "MOVE_SKULL_BASH",
+   "num": 416,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "0adab269ad54"
@@ -88268,6 +88694,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_LEECH_SEED",
+   "num": 580,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8e14baf31e28"
@@ -88471,6 +88898,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SONIC_BOOM",
+   "num": 447,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "803249edbc28"
@@ -88634,6 +89062,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_LIGHT_SCREEN",
+   "num": 356,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "f0c7a6c31c71"
@@ -88792,6 +89221,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_TRICK",
+   "num": 470,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "7d55525a24dc"
@@ -88954,6 +89384,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_TRICK",
+   "num": 385,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "2bf06f1a4a0d"
@@ -89328,6 +89759,7 @@
    "answer": "heavy",
    "reaction": "shaken",
    "like": "MOVE_POISON_STING",
+   "num": 441,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "b2e537b4c724"
@@ -89482,6 +89914,7 @@
    "answer": "small",
    "reaction": "pressed",
    "like": "MOVE_GUILLOTINE",
+   "num": 360,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "d9eca982b958"
@@ -89724,6 +90157,7 @@
    "answer": "large",
    "reaction": "pushed",
    "like": "MOVE_JUMP_KICK",
+   "num": 359,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "f19b3272bad4"
@@ -90049,6 +90483,7 @@
    "answer": "heavy",
    "reaction": "pressed",
    "like": "MOVE_ROLLOUT",
+   "num": 457,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "93516b45d8a4"
@@ -90234,6 +90669,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_REST",
+   "num": 361,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "ca4688c9ffca"
@@ -90415,6 +90851,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_LEECH_SEED",
+   "num": 505,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b282f5d75099"
@@ -90575,6 +91012,7 @@
    "answer": "small",
    "reaction": "pressed",
    "like": "MOVE_GUILLOTINE",
+   "num": 484,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "ff80b9a47138"
@@ -90777,6 +91215,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SHADOW_BALL",
+   "num": 506,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "665fc8ea8ccc"
@@ -91015,6 +91454,7 @@
    "answer": "medium",
    "reaction": "pressed",
    "like": "MOVE_DIG",
+   "num": 667,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "342cc8745538"
@@ -91194,6 +91634,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SWORDS_DANCE",
+   "num": 468,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "41d4b473b748"
@@ -91448,6 +91889,7 @@
    "answer": "large",
    "reaction": "lifted",
    "like": "MOVE_AEROBLAST",
+   "num": 542,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "989a4ba50880"
@@ -91658,6 +92100,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_ICE_PUNCH",
+   "num": 423,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "eb86f4c5c105"
@@ -91841,6 +92284,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_ICICLE_SPEAR",
+   "num": 420,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a7033e66a89f"
@@ -92070,6 +92514,7 @@
    "answer": "medium",
    "reaction": "stiff",
    "like": "MOVE_ICICLE_SPEAR",
+   "num": 556,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "5d7e0d3b8e66"
@@ -92297,6 +92742,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_HEAT_WAVE",
+   "num": 510,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c60bf7e40686"
@@ -92575,6 +93021,7 @@
    "answer": "large",
    "reaction": "shaken",
    "like": "MOVE_FLAMETHROWER",
+   "num": 517,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "696515ea6993"
@@ -92778,6 +93225,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_ANCIENT_POWER",
+   "num": 611,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "69b5385bbe3e"
@@ -93007,6 +93455,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_STEEL_WING",
+   "num": 442,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "8d11e791101a"
@@ -93186,6 +93635,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_SING",
+   "num": 673,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "94982a64e598"
@@ -93461,6 +93911,7 @@
    "answer": "heavy",
    "reaction": "spun",
    "like": "MOVE_SKULL_BASH",
+   "num": 387,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "185f82823d2a"
@@ -93695,6 +94146,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_HEAT_WAVE",
+   "num": 436,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "8cee128f7f12"
@@ -93901,6 +94353,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_BULLET_SEED",
+   "num": 670,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8a858b9e0d3c"
@@ -94245,6 +94698,7 @@
    "answer": "heavy",
    "reaction": "shaken",
    "like": "MOVE_SOLAR_BEAM",
+   "num": 437,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "7601566117ab"
@@ -94478,6 +94932,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_MAGICAL_LEAF",
+   "num": 536,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "beaaa2bc92ce"
@@ -94661,6 +95116,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_RECOVER",
+   "num": 791,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "de2449a24151"
@@ -94890,6 +95346,7 @@
    "answer": "medium",
    "reaction": "pushed",
    "like": "MOVE_WATERFALL",
+   "num": 710,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "71b0b4924437"
@@ -95077,6 +95534,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_ROLLING_KICK",
+   "num": 490,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "cf82f9f6e639"
@@ -95279,6 +95737,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_FURY_CUTTER",
+   "num": 679,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "104b093bf15a"
@@ -95435,6 +95894,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_LIGHT_SCREEN",
+   "num": 478,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "2e4097d72794"
@@ -95598,6 +96058,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_CHARGE",
+   "num": 602,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b736f5e49717"
@@ -95783,6 +96244,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_THUNDER_WAVE",
+   "num": 393,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "379a3228df5b"
@@ -95986,6 +96448,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_FISSURE",
+   "num": 368,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a4531a5b3727"
@@ -96164,6 +96627,7 @@
    "answer": "small",
    "reaction": "spun",
    "like": "MOVE_MIST",
+   "num": 581,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "58d972dfe492"
@@ -96368,6 +96832,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_LUSTER_PURGE",
+   "num": 585,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "11f22920c0eb"
@@ -96547,6 +97012,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SWORDS_DANCE",
+   "num": 417,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "781b9fc8c144"
@@ -96758,6 +97224,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_KNOCK_OFF",
+   "num": 400,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "a846a6aa2b66"
@@ -96916,6 +97383,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SCREECH",
+   "num": 568,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "351f76559249"
@@ -97073,6 +97541,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_SPARK",
+   "num": 609,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8e46e72ab460"
@@ -97300,6 +97769,7 @@
    "answer": "large",
    "reaction": "pushed",
    "like": "MOVE_SURF",
+   "num": 618,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "a53fc7b266bd"
@@ -97508,6 +97978,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_BITE",
+   "num": 371,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b0bb525333b2"
@@ -97736,6 +98207,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_RAZOR_LEAF",
+   "num": 572,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "5fbb59ca8b14"
@@ -97937,6 +98409,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_SHADOW_PUNCH",
+   "num": 566,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "a3c5b96f0fe2"
@@ -98093,6 +98566,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SCREECH",
+   "num": 589,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "f67369d79643"
@@ -98270,6 +98744,7 @@
    "answer": "medium",
    "reaction": "spun",
    "like": "MOVE_FLY",
+   "num": 583,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "b71fe362db92"
@@ -98505,6 +98980,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_WING_ATTACK",
+   "num": 365,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "264d51409c54"
@@ -98733,6 +99209,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_POISON_FANG",
+   "num": 398,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "1c29ec0ef1db"
@@ -99063,6 +99540,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_TRI_ATTACK",
+   "num": 408,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "548191e2d354"
@@ -99221,6 +99699,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_TRICK",
+   "num": 471,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b30b60a4c541"
@@ -99383,6 +99862,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_TRICK",
+   "num": 384,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "9712405ffc64"
@@ -99545,6 +100025,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_HYPNOSIS",
+   "num": 379,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6c52d05ce135"
@@ -99698,6 +100179,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_MACH_PUNCH",
+   "num": 612,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5a48d7fa9fe4"
@@ -100049,6 +100531,7 @@
    "answer": "heavy",
    "reaction": "shaken",
    "like": "MOVE_LEAF_BLADE",
+   "num": 438,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "9bc30e45a751"
@@ -100350,6 +100833,7 @@
    "answer": "heavy",
    "reaction": "shaken",
    "like": "MOVE_EARTHQUAKE",
+   "num": 619,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "8ee3890951e0"
@@ -100529,6 +101013,7 @@
    "answer": "small",
    "reaction": "pressed",
    "like": "MOVE_SECRET_POWER",
+   "num": 427,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8c11b5f4b9ff"
@@ -100689,6 +101174,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_TRICK",
+   "num": 375,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "542170f85337"
@@ -100857,6 +101343,7 @@
    "answer": "medium",
    "reaction": "lifted",
    "like": "MOVE_EXTRASENSORY",
+   "num": 473,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "c8593e3fdc62"
@@ -101063,6 +101550,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_FLATTER",
+   "num": 511,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "35c0820ec1c9"
@@ -101219,6 +101707,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_SPIKES",
+   "num": 501,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b83c0769915c"
@@ -101402,6 +101891,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_TAIL_GLOW",
+   "num": 483,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "eae7c09d7fe2"
@@ -101605,6 +102095,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SING",
+   "num": 476,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "666c9684d78c"
@@ -101834,6 +102325,7 @@
    "answer": "medium",
    "reaction": "pushed",
    "like": "MOVE_WATERFALL",
+   "num": 534,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "5f230f6ebfa8"
@@ -102017,6 +102509,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_WHIRLWIND",
+   "num": 513,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "ca1a7c9e4cdf"
@@ -102169,6 +102662,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_TAKE_DOWN",
+   "num": 431,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "4319907af856"
@@ -102372,6 +102866,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SWORDS_DANCE",
+   "num": 397,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "294a47c477a3"
@@ -102553,6 +103048,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_RECOVER",
+   "num": 355,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "6b3f145ae409"
@@ -102740,6 +103236,7 @@
    "answer": "small",
    "reaction": "pressed",
    "like": "MOVE_HIDDEN_POWER",
+   "num": 496,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "3e17dd7e1ac9"
@@ -102992,6 +103489,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_BUBBLE_BEAM",
+   "num": 503,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "4b2b7756f3f4"
@@ -103220,6 +103718,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_BULLET_SEED",
+   "num": 402,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "bf371eff9852"
@@ -103396,6 +103895,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SHADOW_PUNCH",
+   "num": 421,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c91c514cf260"
@@ -103548,6 +104048,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_LICK",
+   "num": 425,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "3c571409ebdd"
@@ -103701,6 +104202,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SWORDS_DANCE",
+   "num": 504,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "f9117cb8a0a5"
@@ -103884,6 +104386,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_WHIRLWIND",
+   "num": 493,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8e5a9bec7b1d"
@@ -104140,6 +104643,7 @@
    "answer": "small",
    "reaction": "pressed",
    "like": "MOVE_ROCK_THROW",
+   "num": 479,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "1dac325d3a9a"
@@ -104394,6 +104898,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_ICY_WIND",
+   "num": 555,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "d48e80894162"
@@ -104597,6 +105102,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_WHIRLWIND",
+   "num": 487,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "2c7145fb75fa"
@@ -104800,6 +105306,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_STUN_SPORE",
+   "num": 596,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "ef95b157b083"
@@ -105007,6 +105514,7 @@
    "answer": "small",
    "reaction": "pressed",
    "like": "MOVE_SPIKES",
+   "num": 446,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c1cf6baa609a"
@@ -105188,6 +105696,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SPIKES",
+   "num": 564,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "37653e132b0f"
@@ -105415,6 +105924,7 @@
    "answer": "medium",
    "reaction": "pressed",
    "like": "MOVE_DIG",
+   "num": 707,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "30dc666ece18"
@@ -105718,6 +106228,7 @@
    "answer": "large",
    "reaction": "pressed",
    "like": "MOVE_ROCK_TOMB",
+   "num": 444,
    "windup": 0.18,
    "aftermath": 0.27,
    "signature": "003746e3ffb6"
@@ -105874,6 +106385,7 @@
    "answer": "small",
    "reaction": "pressed",
    "like": "MOVE_CONFUSION",
+   "num": 500,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "fd212872f459"
@@ -106077,6 +106589,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_LEECH_SEED",
+   "num": 668,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "2a535f47472b"
@@ -106330,6 +106843,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_ICY_WIND",
+   "num": 522,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8767414c42cd"
@@ -106533,6 +107047,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_KNOCK_OFF",
+   "num": 389,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "c1500a01f3e1"
@@ -106739,6 +107254,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_FLATTER",
+   "num": 415,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "0dcc0eac65ec"
@@ -106921,6 +107437,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_SPIKES",
+   "num": 366,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "64931ce0404a"
@@ -107081,6 +107598,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SCREECH",
+   "num": 715,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "53d1f111868c"
@@ -107289,6 +107807,7 @@
    "answer": "medium",
    "reaction": "pushed",
    "like": "MOVE_CRUNCH",
+   "num": 675,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "f07695af0ae4"
@@ -107501,6 +108020,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_SPARK",
+   "num": 422,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "778713033a9d"
@@ -107682,6 +108202,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SPIKES",
+   "num": 390,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "db65c15d7523"
@@ -107888,6 +108409,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SAND_ATTACK",
+   "num": 672,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "724d99f68f8e"
@@ -108044,6 +108566,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_LIGHT_SCREEN",
+   "num": 433,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "8cae339f2f95"
@@ -108245,6 +108768,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_FURY_CUTTER",
+   "num": 369,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "1004fde385db"
@@ -108397,6 +108921,7 @@
    "answer": "small",
    "reaction": "pushed",
    "like": "MOVE_GUST",
+   "num": 410,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "ee894b17bf50"
@@ -108600,6 +109125,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_TEETER_DANCE",
+   "num": 599,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "89dd977c17bf"
@@ -108853,6 +109379,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SLUDGE",
+   "num": 474,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "49803d3b0c55"
@@ -109057,6 +109584,7 @@
    "answer": "small",
    "reaction": "stiff",
    "like": "MOVE_SHOCK_WAVE",
+   "num": 521,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "f4f6d66db8df"
@@ -109264,6 +109792,7 @@
    "answer": "small",
    "reaction": "pressed",
    "like": "MOVE_SPIKES",
+   "num": 469,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "e4e935770a38"
@@ -109508,6 +110037,7 @@
    "answer": "medium",
    "reaction": "stiff",
    "like": "MOVE_THUNDER_PUNCH",
+   "num": 528,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "7764c49b4d53"
@@ -109671,6 +110201,7 @@
    "answer": "small",
    "reaction": "lifted",
    "like": "MOVE_LIGHT_SCREEN",
+   "num": 472,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "2536cf69c82f"
@@ -110022,6 +110553,7 @@
    "answer": "heavy",
    "reaction": "shaken",
    "like": "MOVE_LEAF_BLADE",
+   "num": 452,
    "windup": 0.24,
    "aftermath": 0.36,
    "signature": "10fdf2a0384b"
@@ -110175,6 +110707,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_SWORDS_DANCE",
+   "num": 526,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "b95c554600e0"
@@ -110381,6 +110914,7 @@
    "answer": "small",
    "reaction": "shaken",
    "like": "MOVE_WHIRLWIND",
+   "num": 388,
    "windup": 0.0,
    "aftermath": 0.0,
    "signature": "5028fa69b2c7"
@@ -110583,6 +111117,7 @@
    "answer": "medium",
    "reaction": "shaken",
    "like": "MOVE_FURY_CUTTER",
+   "num": 404,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "b11a129141b5"
@@ -110761,6 +111296,7 @@
    "answer": "medium",
    "reaction": "lifted",
    "like": "MOVE_MEGA_PUNCH",
+   "num": 428,
    "windup": 0.1,
    "aftermath": 0.15,
    "signature": "a0c866bfa80f"

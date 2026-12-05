@@ -230,6 +230,19 @@ class BigMoments(unittest.TestCase):
         self.assertEqual(row['windup'] + row['aftermath'], 0.4)
 
 
+class LetsGoNumbers(unittest.TestCase):
+    """O4 (MO-37): each row carries the game's own number of its move, the one Let's Go's files and Setup's importer are numbered by."""
+
+    def test_every_row_has_its_number_and_they_are_the_importers(self):
+        nums = {str(LOOKS[m]['num']) for m in ALL}
+        self.assertEqual(len(nums), 536)
+        effects = json.loads((HERE / 'letsgo' / 'effects-moves.json').read_text(encoding='utf-8'))['moves']
+        self.assertEqual(nums, set(effects))
+        self.assertEqual(LOOKS['MOVE_EMBER']['num'], 52)
+        for m in ALL:
+            self.assertEqual(effects[str(LOOKS[m]['num'])], LOOKS[m]['type'], m)
+
+
 class Wiring(unittest.TestCase):
     """What the game plays (move-looks.json, compiled in) is O1's data: ceilings, dark blend, steps, the wind-up and the added moves."""
 

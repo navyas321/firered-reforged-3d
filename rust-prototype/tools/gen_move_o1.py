@@ -478,6 +478,7 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         row['reaction'] = gen_move_o3.answer_of(mid, fact, row['recipe'], typ)
         if like:
             row['like'] = like
+        row['num'] = fact['num']
         stage = BIG.get(mid) or step_row
         row['windup'], row['aftermath'] = round(stage['windup'], 3), round(stage['aftermath'], 3)
         forms_of[mid] = used
@@ -529,6 +530,14 @@ def load_files(root):
     # MO-6: an added move reads the script facts of the FireRed move nearest to it (the sounds' own pairing), marked `like`.
     for mid, like in gen_move_o3.pairs(root).items():
         facts[mid] = dict(facts[like], like=like)
+    # O4 (MO-37): the game's own number of every move (what Let's Go's files are numbered by): a FireRed move's place in the table, an added
+    # move's national number (tools/make_effects_moves.py has the same rule).
+    modern = json.loads((root / 'data/modern.json').read_text(encoding='utf-8'))
+    ids = list(json.loads((root / 'data/battle_all.json').read_text(encoding='utf-8'))['moves'])
+    for mid in modern['moves']:
+        facts[mid] = dict(facts[mid], num=ids.index(mid))
+    for mid, row in modern['added_moves'].items():
+        facts[mid] = dict(facts[mid], num=row['num'])
     return facts, j('move-parts.json'), j('move-steps.json'), j('move-languages.json')
 
 
