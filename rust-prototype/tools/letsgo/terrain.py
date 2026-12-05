@@ -38,6 +38,20 @@ def cover(a, b, c, res, W, H):
             yield j, i, l1 * a[1] + l2 * b[1] + l3 * c[1]
 
 
+def _bone_path(m, i):
+    bones, names, seen = m['bones'], [], set()
+    while 0 <= i < len(bones) and i not in seen:
+        seen.add(i)
+        names.append(bones[i]['name'] or '')
+        i = bones[i]['parent']
+    return '/'.join(reversed(names))
+
+
+def _statue(m, grp, name):
+    """0.17.1: stone that stands as a statue is a prop, not the ground (scenery_kinds.is_statue_stone)."""
+    return name.lower().startswith('stone') and scenery_kinds.is_statue_stone(_bone_path(m, grp['bone']), name)
+
+
 def ground_footprint(m, root, width, height, res, where, cave=False):
     """The samples covered by the model's ground triangles whose middle (tile coordinates) `where(x, z)` accepts: the
     footprint of what the importer takes away there (a boolean grid, rows of the map's sample grid)."""
@@ -51,7 +65,7 @@ def ground_footprint(m, root, width, height, res, where, cave=False):
         nrm = cols.get(1)
         for poly in mesh['polys']:
             name = m['materials'][poly['material']]['name'] or ''
-            if not (is_ground(name, cave) or (cave and nrm and scenery_kinds.kind(name) == 'rock')):
+            if not (is_ground(name, cave) or (cave and nrm and scenery_kinds.kind(name) == 'rock')) or _statue(m, grp, name):
                 continue
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
@@ -78,7 +92,7 @@ def heightmap(m, root, width, height, res=4, holes=False, cave=False):
         nrm = cols.get(1)
         for poly in mesh['polys']:
             name = m['materials'][poly['material']]['name'] or ''
-            if not (is_ground(name, cave) or (cave and nrm and scenery_kinds.kind(name) == 'rock')):
+            if not (is_ground(name, cave) or (cave and nrm and scenery_kinds.kind(name) == 'rock')) or _statue(m, grp, name):
                 continue
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):

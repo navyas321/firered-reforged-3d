@@ -393,7 +393,10 @@ mod tests {
         let session = app.world().resource::<persistence::Session>();
         let mut expected = before;
         let tv = session.data.id("ITEM_TEACHY_TV").unwrap();
+        // The runner writes VAR_GAME_MODERN_WORLD at every run of a script (field.rs Vm::run): the game's own bookkeeping, not the script's.
+        let modern_world = u16::from(expected.rules().beyond_kanto());
         let firered_native_prototype::core::State { events, bag, .. } = &mut expected;
+        events.var_set(firered_native_prototype::own_scenes::VAR_GAME_MODERN_WORLD, modern_world).unwrap();
         events.var_set(0x4051, 2).unwrap();
         assert!(bag.add(&session.data, events, tv, 1));
         let (a, b) = (serde_json::to_value(&expected).unwrap(), serde_json::to_value(&session.state).unwrap());
@@ -407,7 +410,6 @@ mod tests {
     /// POKeDEX, money, boxes and counters are the same after it but for what the script sets, and it ends by itself; with an empty set of boxes
     /// and with a full party over full boxes.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the TEACHY TV sets var 195"]
     fn the_old_man_s_lesson_changes_nothing_of_the_players_but_what_the_script_sets() {
         for full in [false, true] {
             let p = play(full, None);
@@ -423,7 +425,6 @@ mod tests {
     /// A lesson always ends (field_screen.rs, `end`): a throw that errors, a setup that fails and the limit of its own clock each end the
     /// battle, the script goes on, the TEACHY TV is given, and the save is otherwise the same.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the TEACHY TV sets var 195"]
     fn a_lesson_that_cannot_go_on_ends_and_the_script_goes_on() {
         const BAD_THROW: Row = Row { actions: &[(64, Act::Highlight), (128, Act::Throw("ITEM_NO_SUCH_BALL"))], ..OLD_MAN };
         const BAD_SETUP: Row = Row { wild: "NOSUCHMON", ..OLD_MAN };

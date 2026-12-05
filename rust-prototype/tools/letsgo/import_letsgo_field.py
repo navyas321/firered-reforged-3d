@@ -86,6 +86,13 @@ MAPS = {
     'safari_zone_east': dict(north=True),
     'safari_zone_north': dict(north=True),
     'safari_zone_west': dict(north=True),
+    # S8 (0.17.1, the look of stretch 8): Route 23 and the Indigo Plateau's outside take V-1's rules (`north`); Victory Road's three floors are
+    # caves like Rock Tunnel's (walls, no ground, no sky; SF-10). Their rows were placed by register_areas.py beside the shipped ones.
+    'route23': dict(north=True),
+    'indigo_plateau': dict(north=True),
+    'victory_road_1f': dict(),
+    'victory_road_2f': dict(),
+    'victory_road_3f': dict(),
     'viridian': dict(),
     'pewter': dict(),
     'viridian_forest': dict(),
@@ -1722,12 +1729,13 @@ V1_MAPS = ('route5', 'vermilion', 'route6', 'route11')   # made by V-1 (recipe 2
 S45_MAPS = ('route9', 'route10', 'lavender', 'route8', 'route7', 'celadon', 'route16', 'route17', 'route18', 'fuchsia', 'route15', 'route14', 'route13', 'route12',
             'rock_tunnel_1f', 'rock_tunnel_b1f',
             'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'safari_zone_west')   # made by S45 (0.18.0)
+S8_MAPS = ('route23', 'indigo_plateau', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f')   # made by S8 (0.17.1)
 
 
 def map_generation(mid):
-    """0 for the maps made before V-1, 1 for V-1's, 2 for stretches 4 and 5's: a map's building stand-ins (candidates) come from its own models
+    """0 for the maps made before V-1, 1 for V-1's, 2 for stretches 4 and 5's, 3 for stretch 8's: a map's building stand-ins (candidates) come from its own models
     and from older generations only, so a file made earlier never changes when a later piece is added."""
-    return 1 if mid in V1_MAPS else 2 if mid in S45_MAPS else 0
+    return 1 if mid in V1_MAPS else 2 if mid in S45_MAPS else 3 if mid in S8_MAPS else 0
 
 
 SHIPS = {
@@ -1922,7 +1930,7 @@ def main(romfs, out, work, only=None, log=print):
         order = [m for m in plan() if m in only] + [m for m in HARBOURS if m in only]
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
-        subprocess.run([sys.executable, '-I', released, romfs, out], check=True)
+        subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. A part made alone is what a whole run makes (a map is levelled to the maps made before it, read back from
         # `out`; one made later is not yet there either way), so the files are the same ones.
@@ -1934,7 +1942,7 @@ def main(romfs, out, work, only=None, log=print):
         done = 0
         for part in [order[:cut], v1] + [later[i:i + 4] for i in range(0, len(later), 4)]:
             if part:
-                subprocess.run([sys.executable, '-I', os.path.abspath(__file__), romfs, out] + part, check=True,
+                subprocess.run([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, out] + part, check=True,
                                env=dict(os.environ, FR3D_LETSGO_NO_WALLS='1', FR3D_LETSGO_FIELD_BASE=str(done),
                                         FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
                 done += len(part)

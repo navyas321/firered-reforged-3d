@@ -186,7 +186,7 @@ pub fn walk_step(data: &Data, state: &mut State) -> Option<usize> {
                     continue;
                 }
                 if mon.friendship != 0 {
-                    mon.friendship -= 1;
+                    mon.set_friendship(mon.friendship - 1);
                 } else {
                     return Some(slot);
                 }
@@ -288,7 +288,7 @@ fn set_initial_egg_data(data: &Data, state: &mut State, species: u16, form: u8) 
     let personality = u32::from(state.day_care.offspring) | (u32::from(state.rng.next16()) << 16);
     let mut egg = Pokemon::create_form(data, &mut state.rng, species, form, EGG_HATCH_LEVEL, 32, Some(personality), OtId::Player, state.trainer_id)?;
     egg.poke_ball = kind(data, "ITEM_POKE_BALL")?;
-    egg.friendship = field_number(data, species, form, "eggCycles").unwrap_or(20) as u8;
+    egg.set_friendship(field_number(data, species, form, "eggCycles").unwrap_or(20) as u8);
     egg.met_place = None;
     egg.is_egg = true;
     egg.hp = 0;
@@ -301,7 +301,7 @@ fn set_initial_egg_data(data: &Data, state: &mut State, species: u16, form: u8) 
 pub fn create_gift_egg(data: &Data, state: &mut State, species: u16) -> Result<Pokemon, String> {
     let mut egg = Pokemon::create(data, &mut state.rng, species, EGG_HATCH_LEVEL, 32, None, OtId::Player, state.trainer_id)?;
     egg.poke_ball = kind(data, "ITEM_POKE_BALL")?;
-    egg.friendship = field_number(data, species, 0, "eggCycles").unwrap_or(20) as u8;
+    egg.set_friendship(field_number(data, species, 0, "eggCycles").unwrap_or(20) as u8);
     egg.met_place = None;
     egg.is_egg = true;
     egg.hp = 0;
