@@ -473,6 +473,7 @@ impl StorySmoke {
         let second_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "second");
         let mut beats = chain();
         let mut chain_start = Some(0);
+        let mut bad_after: Option<String> = None;
         if first_only {
             beats.truncate(BEATS.len());
         } else if second_only {
@@ -495,11 +496,17 @@ impl StorySmoke {
             // A run from a saved state plays the beats after the one the state was saved at (FR3D_STORY_AFTER names it; the
             // default is the first half's end, Cerulean City).
             let after = std::env::var("FR3D_STORY_AFTER").unwrap_or_else(|_| FIRST_HALF_ENDS.to_string());
-            let at = beats.iter().position(|b| b.name == after).map_or(0, |i| i + 1);
-            beats.drain(..at);
-            chain_start = Some(at);
+            // A name that is no beat of the chain ends the run at its start (a run from beat 0 would play the story over a state far
+            // on): the words say the run could not be made, so the runner files no bug for it.
+            match beats.iter().position(|b| b.name == after) {
+                Some(i) => {
+                    beats.drain(..=i);
+                    chain_start = Some(i + 1);
+                }
+                None => bad_after = Some(format!("FR3D_STORY_AFTER names no beat of the chain ({after:?}): the run could not be read")),
+            }
         }
-        Self { result: enabled.then_some(result), saves, beats, from, chain_start, ..default() }
+        Self { result: enabled.then_some(result), saves, beats, from, chain_start, stopped_at: bad_after, ..default() }
     }
     /// A fault found: the run ends (the result says it did not pass) and the watcher writes the record with the picture and the state at it.
     /// The first fault of a run is the only one.
@@ -858,6 +865,10 @@ pub(super) fn drive(
         title.base = sm.saves.clone();
         if let Some(from) = sm.from.clone() {
             // The second half: LOAD GAME on the state the first half left at Cerulean City.
+            if sm.stopped_at.is_some() {
+                sm.finish_at = Some(sm.frames + 30);
+                return;
+            }
             match std::fs::copy(&from, super::files::path(&sm.saves, super::files::Slot::Manual(1))) {
                 Ok(_) => {
                     title.pending = Some(launcher::Act::Load(super::files::Slot::Manual(1)));

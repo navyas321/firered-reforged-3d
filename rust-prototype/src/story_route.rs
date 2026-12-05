@@ -89,8 +89,19 @@ pub(super) struct Team {
     pub level: Option<u8>,
 }
 
+/// A Pokemon the state-maker gives (its `party`): the species by the decomp's name, the level, and the moves taught after the level's own.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Give {
+    pub species: String,
+    pub level: u8,
+    #[serde(default)]
+    pub teach: Vec<String>,
+}
+
 /// What the leg's play would have given, applied by the state-maker when a bug blocks the leg (and the proofs of the leg hold in the state it
-/// makes: the test checks that).
+/// makes: the test checks that). The last eight keys are the ones the state-maker (state_maker.rs) reads under the same names: what a played leg
+/// also leaves that no flag or item says (trainers beaten, balls taken, people removed, the sky opened, the party, money, the Center).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Makes {
@@ -99,6 +110,29 @@ pub(super) struct Makes {
     pub items: Vec<ItemRow>,
     pub place: Option<Place>,
     pub team: Option<Team>,
+    /// Trainers beaten, by TRAINER_ name.
+    #[serde(default)]
+    pub trainers: Vec<String>,
+    /// Every trainer of these maps beaten.
+    #[serde(default)]
+    pub trainers_on: Vec<String>,
+    /// Item balls picked up: (map, the ball's script after `_EventScript_`).
+    #[serde(default)]
+    pub taken: Vec<(String, String)>,
+    /// People taken off a map by a script: (map, local id).
+    #[serde(default)]
+    pub removed: Vec<(String, u16)>,
+    /// Outdoor maps the player has stood on.
+    #[serde(default)]
+    pub stood_on: Vec<String>,
+    /// The team, replacing the one the state in held.
+    #[serde(default)]
+    pub party: Option<Vec<Give>>,
+    #[serde(default)]
+    pub money: Option<u32>,
+    /// The Pokemon Center last healed at, by its map.
+    #[serde(default)]
+    pub healed_at: Option<String>,
 }
 
 /// A made starting state: the legs before `for_leg`, their `makes` applied in order to a NEW GAME's first Pokemon (`lead`).
@@ -373,6 +407,15 @@ mod tests {
             if let Some(p) = &m.place {
                 assert!(is_map(&p.map), "{id}: place {}", p.map);
             }
+            for t in &m.trainers {
+                assert!(define(&opponents, t).is_some(), "{id}: trainer {t}");
+            }
+            for g in m.party.iter().flatten() {
+                assert!(define(&species, &g.species).is_some(), "{id}: party {}", g.species);
+            }
+            for map in m.trainers_on.iter().chain(&m.stood_on).chain(m.healed_at.iter()).chain(m.taken.iter().map(|(map, _)| map)).chain(m.removed.iter().map(|(map, _)| map)) {
+                assert!(is_map(map), "{id}: map {map}");
+            }
             // A made state passes the proofs of the leg it stands in for.
             let made = State {
                 flags: m.flags.iter().filter(|f| f.wanted()).map(FlagRow::id).collect(),
@@ -404,11 +447,13 @@ mod tests {
     #[test]
     fn a_proof_holds_when_the_state_says_so_and_says_what_it_found_when_not() {
         let route = route();
-        let k08 = &route.leg("K08").unwrap().proofs[0];
         let state = |flags: &[u16], map: &str| State { flags: flags.to_vec(), vars: HashMap::new(), map: map.into() };
-        // RocketHideout_B4F/scripts.inc 32: GIOVANNI's defeat clears FLAG_HIDE_SILPH_SCOPE (0x037).
-        assert!(k08.check(&state(&[], "rocket_hideout_b4f")).is_ok());
-        assert!(k08.check(&state(&[0x37], "rocket_hideout_b4f")).unwrap_err().contains("FLAG_HIDE_SILPH_SCOPE"));
+        // RocketHideout_B4F/scripts.inc 33: GIOVANNI's defeat sets FLAG_HIDE_CELADON_ROCKETS (0x05F); taking the scope sets FLAG_HIDE_SILPH_SCOPE (0x037).
+        let k08 = &route.leg("K08").unwrap().proofs;
+        let holds = |flags: &[u16]| k08.iter().map(|p| p.check(&state(flags, "rocket_hideout_b4f"))).collect::<Vec<_>>();
+        assert!(holds(&[0x5F, 0x37]).iter().all(Result::is_ok));
+        assert!(holds(&[0x5F])[1].as_ref().unwrap_err().contains("FLAG_HIDE_SILPH_SCOPE"));
+        assert!(holds(&[0x37])[0].as_ref().unwrap_err().contains("FLAG_HIDE_CELADON_ROCKETS"));
         let k03 = &route.leg("K03").unwrap().proofs[0];
         assert!(k03.check(&state(&[0x273], "cerulean")).is_ok() && k03.check(&state(&[], "cerulean")).is_err());
         let k07 = &route.leg("K07").unwrap().proofs[0];

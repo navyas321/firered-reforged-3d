@@ -15,7 +15,7 @@
 //! Faults found by the game itself only; a game that ended with no result at all, or was killed, is the runner's to record (`game-died`).
 use super::story_route::{self, Facts};
 use super::story_smoke::{self, StorySmoke};
-use super::{Simulation, battle_screen, field_screen, persistence};
+use super::{Simulation, battle_screen, evolution_screen, field_screen, hall_of_fame_screen, persistence};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use std::collections::HashMap;
@@ -127,6 +127,8 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
 /// What the stuck check compares from one frame to the next.
 #[derive(PartialEq, Eq, Clone)]
 struct Print {
+    /// What the running script waits on (field.waiting_on()): a script that moves on from one wait to the next is not still.
+    waiting: String,
     map: String,
     cell: (i32, i32),
     line: String,
@@ -204,6 +206,8 @@ pub(super) fn watch(
     session: Res<persistence::Session>,
     field: Res<field_screen::Field>,
     battle: Res<battle_screen::Screen>,
+    evolution: Res<evolution_screen::Evolution>,
+    hall: Res<hall_of_fame_screen::HallOfFameScreen>,
 ) {
     let Some(dir) = w.dir.clone() else { return };
     let now = Instant::now();
@@ -301,13 +305,22 @@ pub(super) fn watch(
         // After a map change or a load, a player standing where nobody can walk (the water his Pokemon carries him on is his to stand on).
         if found.is_none() && w.print.as_ref().is_none_or(|p| p.map != map) {
             let m = s.world.map(&map);
-            if !m.terrain_walkable(s.game.position) && !firered_native_prototype::surfable_behavior(m.behavior(s.game.position)) {
+            // The game's own arrival rule only steps off doors and stairs: a warp's cell the player arrives on (a Safari Zone crossing, the
+            // League's ways in) is one he is on by design, and a door that leads nowhere is caught by `stuck`.
+            let on_warp = m.warps.iter().any(|x| x.at == s.game.position) || m.dynamic_warps.contains(&s.game.position);
+            if !on_warp && !m.terrain_walkable(s.game.position) && !firered_native_prototype::surfable_behavior(m.behavior(s.game.position)) {
                 found = Some(("warp-unwalkable", format!("warp-unwalkable|{map}|{},{}", cell.0, cell.1), format!("the player arrived on {map} at {cell:?}, a cell the game's own rule does not let anyone walk on (behavior {:#x}, collision {})", m.behavior(s.game.position), (m.cell(s.game.position) >> 10) & 3), None, None));
             }
         }
         // Nothing changing for 7200 frames.
-        let print = Print { map: map.clone(), cell, line: sm.last_said().to_string(), label: label.clone(), turn, act: sm.act_index(), beat: sm.reached_count() };
-        if w.print.as_ref() == Some(&print) {
+        let print = Print { waiting: field.waiting_on(), map: map.clone(), cell, line: sm.last_said().to_string(), label: label.clone(), turn, act: sm.act_index(), beat: sm.reached_count() };
+        // Timed scenes hold the whole print still on purpose (an evolution is 4500 frames, a hatching and the Hall of Fame's record as
+        // long): while one is on screen nothing counts as idle.
+        let timed = evolution.run.is_some() || evolution.hatch.is_some() || !evolution.queue.is_empty() || hall.open;
+        if timed {
+            w.print = Some(print);
+            w.print_frames = 0;
+        } else if w.print.as_ref() == Some(&print) {
             w.print_frames += 1;
         } else {
             w.print = Some(print);

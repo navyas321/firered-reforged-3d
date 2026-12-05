@@ -1,5 +1,5 @@
 {
-  "_about": "The play test's route (0.18.0 piece 1): the 38 legs of the whole story in FireRed's order, read by the runner (tools/playtest.ps1), the watcher (src/story_watch.rs) and the state-maker (src/state_maker.rs) through src/story_route.rs, which checks this file against the chain of the story smoke's beats and the decomp's own flag, variable, item and trainer names in one test. A leg: its id, the leg it starts from (`start`), the beat its start state was left after (`after`, the start leg's `end`), the beat it ends at (`end`), whether the chain holds that beat yet (`written`; the Sevii Islands and the post game are pieces 6 to 8's, until then `end` is the design's own words), the proofs read from the game's state when the end beat is reached (FireRed's own flags and variables: `flag` set or clear, `any` of flags, `var` equal to `value` or at least `min`, `map` the player stands on), and `makes`: what its play would have given (flags, variables, items, the map the player stands on, the lead's level by the smoke's own G-2 rule: `leader` the trainer's highest Pokemon, or `level`), which a made state applies when a bug blocks the leg. A made state's recipe is a seed. Numbers are FireRed's (flags.h, vars.h).",
+  "_about": "The play test's route (0.18.0 piece 1): the 38 legs of the whole story in FireRed's order, read by the runner (tools/playtest.ps1), the watcher (src/story_watch.rs) and the state-maker (src/state_maker.rs) through src/story_route.rs, which checks this file against the chain of the story smoke's beats and the decomp's own flag, variable, item and trainer names in one test. A leg: its id, the leg it starts from (`start`), the beat its start state was left after (`after`, the start leg's `end`), the beat it ends at (`end`), whether the chain holds that beat yet (`written`; the Sevii Islands and the post game are pieces 6 to 8's, until then `end` is the design's own words), the proofs read from the game's state when the end beat is reached (FireRed's own flags and variables: `flag` set or clear, `any` of flags, `var` equal to `value` or at least `min`, `map` the player stands on), and `makes`: what its play would have given (flags, variables, items, the map the player stands on, the lead's level by the smoke's own G-2 rule: `leader` the trainer's highest Pokemon, or `level`; also, as the state-maker reads them, the trainers beaten, the item balls taken, the people removed, the maps stood on, a party, money and the Center healed at), which a made state applies when a bug blocks the leg. A made state's recipe is a seed. Numbers are FireRed's (flags.h, vars.h).",
   "legs": [
     {
       "id": "K01",
@@ -47,7 +47,8 @@
           {"item": "ITEM_TM39", "quantity": 1}
         ],
         "place": {"map": "pewter_gym"},
-        "team": {"leader": "TRAINER_LEADER_BROCK"}
+        "team": {"leader": "TRAINER_LEADER_BROCK"},
+        "trainers": ["TRAINER_LEADER_BROCK"]
       }
     },
     {
@@ -96,7 +97,8 @@
           {"item": "ITEM_TM03", "quantity": 1}
         ],
         "place": {"map": "cerulean_gym"},
-        "team": {"leader": "TRAINER_LEADER_MISTY"}
+        "team": {"leader": "TRAINER_LEADER_MISTY"},
+        "trainers": ["TRAINER_LEADER_MISTY"]
       }
     },
     {
@@ -119,7 +121,8 @@
           {"item": "ITEM_TM28", "quantity": 1}
         ],
         "place": {"map": "vermilion"},
-        "team": {"leader": "TRAINER_RIVAL_CERULEAN_CHARMANDER"}
+        "team": {"leader": "TRAINER_RIVAL_CERULEAN_CHARMANDER"},
+        "trainers": ["TRAINER_RIVAL_CERULEAN_CHARMANDER"]
       }
     },
     {
@@ -144,7 +147,8 @@
           {"item": "ITEM_TM34", "quantity": 1}
         ],
         "place": {"map": "vermilion_gym"},
-        "team": {"leader": "TRAINER_LEADER_LT_SURGE"}
+        "team": {"leader": "TRAINER_LEADER_LT_SURGE"},
+        "trainers": ["TRAINER_LEADER_LT_SURGE"]
       }
     },
     {
@@ -174,15 +178,21 @@
       "proofs": [
         {
           "kind": "flag",
+          "name": "FLAG_HIDE_CELADON_ROCKETS",
+          "number": "0x05F",
+          "note": "RocketHideout_B4F/scripts.inc 33: GIOVANNI's defeat hides the Rockets of Celadon"
+        },
+        {
+          "kind": "flag",
           "name": "FLAG_HIDE_SILPH_SCOPE",
           "number": "0x037",
-          "state": "clear",
-          "note": "FireRed clears the flag when GIOVANNI is beaten (RocketHideout_B4F/scripts.inc 32); the scope's own script never sets it again"
+          "note": "GIOVANNI's defeat clears it (scripts.inc 32) and taking the scope sets it again (`removeobject`, line 38): set at the end beat, the scope in the bag"
         }
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_HIDE_SILPH_SCOPE", "number": "0x037", "state": "clear"}
+          {"name": "FLAG_HIDE_CELADON_ROCKETS", "number": "0x05F"},
+          {"name": "FLAG_HIDE_SILPH_SCOPE", "number": "0x037"}
         ],
         "vars": [],
         "items": [
@@ -190,7 +200,8 @@
           {"item": "ITEM_LIFT_KEY", "quantity": 1}
         ],
         "place": {"map": "rocket_hideout_b4f"},
-        "team": {"leader": "TRAINER_BOSS_GIOVANNI"}
+        "team": {"leader": "TRAINER_BOSS_GIOVANNI"},
+        "trainers": ["TRAINER_BOSS_GIOVANNI"]
       }
     },
     {
@@ -212,7 +223,8 @@
           {"item": "ITEM_TM19", "quantity": 1}
         ],
         "place": {"map": "celadon_gym"},
-        "team": {"leader": "TRAINER_LEADER_ERIKA"}
+        "team": {"leader": "TRAINER_LEADER_ERIKA"},
+        "trainers": ["TRAINER_LEADER_ERIKA"]
       }
     },
     {
@@ -236,7 +248,8 @@
           {"item": "ITEM_POKE_FLUTE", "quantity": 1}
         ],
         "place": {"map": "lavender_volunteer_house"},
-        "team": {"leader": "TRAINER_RIVAL_POKEMON_TOWER_CHARMANDER"}
+        "team": {"leader": "TRAINER_RIVAL_POKEMON_TOWER_CHARMANDER"},
+        "trainers": ["TRAINER_RIVAL_POKEMON_TOWER_CHARMANDER"]
       }
     },
     {
@@ -251,14 +264,17 @@
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_BADGE05_GET", "number": "0x824"}
+          {"name": "FLAG_BADGE05_GET", "number": "0x824"},
+          {"name": "FLAG_HIDE_ROUTE_12_SNORLAX", "number": "0x054"},
+          {"name": "FLAG_HIDE_ROUTE_16_SNORLAX", "number": "0x080"}
         ],
         "vars": [],
         "items": [
           {"item": "ITEM_TM06", "quantity": 1}
         ],
         "place": {"map": "fuchsia_gym"},
-        "team": {"leader": "TRAINER_LEADER_KOGA"}
+        "team": {"leader": "TRAINER_LEADER_KOGA"},
+        "trainers": ["TRAINER_LEADER_KOGA"]
       }
     },
     {
@@ -301,7 +317,9 @@
           {"name": "FLAG_GOT_TEA", "number": "0x2A6"},
           {"name": "FLAG_GOT_TM29_FROM_MR_PSYCHIC", "number": "0x245"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_ROUTE5_ROUTE6_ROUTE7_ROUTE8_GATES", "number": "0x4062", "value": 1}
+        ],
         "items": [
           {"item": "ITEM_TM29", "quantity": 1}
         ],
@@ -324,9 +342,12 @@
         "flags": [
           {"name": "FLAG_GOT_LAPRAS_FROM_SILPH", "number": "0x246"},
           {"name": "FLAG_GOT_MASTER_BALL_FROM_SILPH", "number": "0x250"},
-          {"name": "FLAG_HIDE_SAFFRON_ROCKETS", "number": "0x03E"}
+          {"name": "FLAG_HIDE_SAFFRON_ROCKETS", "number": "0x03E"},
+          {"name": "FLAG_HIDE_SAFFRON_CIVILIANS", "number": "0x03F", "state": "clear"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_SILPH_CO_11F", "number": "0x4060", "value": 1}
+        ],
         "items": [
           {"item": "ITEM_CARD_KEY", "quantity": 1},
           {"item": "ITEM_MASTER_BALL", "quantity": 1}
@@ -348,7 +369,9 @@
       "makes": {
         "flags": [
           {"name": "FLAG_BADGE06_GET", "number": "0x825"},
-          {"name": "FLAG_FOUGHT_ZAPDOS", "number": "0x2BF"}
+          {"name": "FLAG_FOUGHT_ZAPDOS", "number": "0x2BF"},
+          {"name": "FLAG_DEFEATED_SABRINA", "number": "0x4B5"},
+          {"name": "FLAG_GOT_TM04_FROM_SABRINA", "number": "0x29A"}
         ],
         "vars": [],
         "items": [
@@ -385,7 +408,7 @@
       "title": "BILL's offer on Cinnabar Island (BLAINE's VOLCANOBADGE before it)",
       "start": "K16",
       "after": "Out to Cinnabar Island with the SECRET KEY",
-      "end": "BILL's offer on Cinnabar Island: the ferry is not sailing yet",
+      "end": "BILL's offer on Cinnabar Island: declined, he waits at the Center",
       "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_BADGE07_GET", "number": "0x826"},
@@ -394,15 +417,18 @@
           "name": "VAR_MAP_SCENE_CINNABAR_ISLAND",
           "number": "0x4071",
           "min": 1,
-          "note": "FireRed sets 1 when BLAINE is beaten (CinnabarIsland_Gym/scripts.inc 61) and 2 once the offer is answered (CinnabarIsland/scripts.inc 141, 200)"
+          "note": "FireRed sets 1 when BLAINE is beaten (CinnabarIsland_Gym/scripts.inc 61) and 2 once the offer is declined (CinnabarIsland/scripts.inc 141)"
         }
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_BADGE07_GET", "number": "0x826"}
+          {"name": "FLAG_BADGE07_GET", "number": "0x826"},
+          {"name": "FLAG_DEFEATED_BLAINE", "number": "0x4B6"},
+          {"name": "FLAG_GOT_TM38_FROM_BLAINE", "number": "0x24E"},
+          {"name": "FLAG_HIDE_CINNABAR_POKECENTER_BILL", "number": "0x0A2", "state": "clear"}
         ],
         "vars": [
-          {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND", "number": "0x4071", "value": 1}
+          {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND", "number": "0x4071", "value": 2}
         ],
         "items": [
           {"item": "ITEM_TM38", "quantity": 1}
@@ -415,7 +441,7 @@
       "id": "S01",
       "title": "One Island with the TRI-PASS; the METEORITE carried to Two Island",
       "start": "K17",
-      "after": "BILL's offer on Cinnabar Island: the ferry is not sailing yet",
+      "after": "BILL's offer on Cinnabar Island: declined, he waits at the Center",
       "end": "One Island with the TRI-PASS; the METEORITE carried to Two Island",
       "written": false,
       "proofs": [
@@ -424,8 +450,8 @@
           "kind": "var",
           "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
           "number": "0x4076",
-          "min": 2,
-          "note": "FireRed sets 2 when the METEORITE is handed over at Two Island (TwoIsland_JoyfulGameCorner/scripts.inc 152)"
+          "min": 1,
+          "note": "FireRed sets 1 when BILL gives the METEORITE (OneIsland_PokemonCenter_1F/scripts.inc 117); handing it over at Two Island (2) waits for the game corner scene, after LOSTELLE (S02)"
         }
       ],
       "makes": {
@@ -433,10 +459,11 @@
           {"name": "FLAG_SYS_SEVII_MAP_123", "number": "0x845"}
         ],
         "vars": [
-          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 2}
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 1}
         ],
         "items": [
-          {"item": "ITEM_TRI_PASS", "quantity": 1}
+          {"item": "ITEM_TRI_PASS", "quantity": 1},
+          {"item": "ITEM_METEORITE", "quantity": 1}
         ],
         "place": {"map": "two_island_game_corner"}
       }
@@ -465,40 +492,52 @@
           {"name": "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER", "number": "0x2FB"}
         ],
         "vars": [
-          {"name": "VAR_MAP_SCENE_THREE_ISLAND", "number": "0x407B", "value": 4}
+          {"name": "VAR_MAP_SCENE_THREE_ISLAND", "number": "0x407B", "value": 4},
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 2}
         ],
-        "items": [],
+        "items": [
+          {"item": "ITEM_MOON_STONE", "quantity": 1}
+        ],
         "place": {"map": "two_island_game_corner"}
       }
     },
     {
       "id": "S03",
-      "title": "Back in Vermilion (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
+      "title": "Back on Cinnabar Island (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
       "start": "S02",
       "after": "LOSTELLE brought home (Three Island's bikers, the Berry Forest's HYPNO)",
-      "end": "Back in Vermilion (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
+      "end": "Back on Cinnabar Island (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
       "written": false,
       "proofs": [
         {"kind": "flag", "name": "FLAG_FOUGHT_MOLTRES", "number": "0x2BD"},
-        {"kind": "flag", "name": "FLAG_GOT_HM06", "number": "0x2EF"}
+        {"kind": "flag", "name": "FLAG_GOT_HM06", "number": "0x2EF"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_CINNABAR_ISLAND",
+          "number": "0x4071",
+          "value": 4,
+          "note": "BILL brings the player back to Cinnabar (OneIsland_PokemonCenter_1F/scripts.inc 482 sets 3) and the scene there sets 4 (CinnabarIsland/scripts.inc 73); Vermilion is offered only from 4 on (seagallop.inc 4)"
+        }
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_FOUGHT_MOLTRES", "number": "0x2BD"},
           {"name": "FLAG_GOT_HM06", "number": "0x2EF"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND", "number": "0x4071", "value": 4}
+        ],
         "items": [
           {"item": "ITEM_HM06", "quantity": 1}
         ],
-        "place": {"map": "vermilion"}
+        "place": {"map": "cinnabar_island"}
       }
     },
     {
       "id": "K18",
       "title": "GIOVANNI's EARTHBADGE and TM26",
       "start": "S03",
-      "after": "Back in Vermilion (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
+      "after": "Back on Cinnabar Island (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
       "end": "GIOVANNI's EARTHBADGE and TM26 (his KANGASKHAN Mega Evolves)",
       "written": true,
       "proofs": [
@@ -508,14 +547,19 @@
       "makes": {
         "flags": [
           {"name": "FLAG_BADGE08_GET", "number": "0x827"},
-          {"name": "FLAG_GOT_TM26_FROM_GIOVANNI", "number": "0x298"}
+          {"name": "FLAG_GOT_TM26_FROM_GIOVANNI", "number": "0x298"},
+          {"name": "FLAG_DEFEATED_LEADER_GIOVANNI", "number": "0x4B7"},
+          {"name": "FLAG_HIDE_MISC_KANTO_ROCKETS", "number": "0x0AD"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_ROUTE22", "number": "0x4054", "value": 3}
+        ],
         "items": [
           {"item": "ITEM_TM26", "quantity": 1}
         ],
         "place": {"map": "viridian_gym"},
-        "team": {"leader": "TRAINER_LEADER_GIOVANNI"}
+        "team": {"leader": "TRAINER_LEADER_GIOVANNI"},
+        "trainers": ["TRAINER_LEADER_GIOVANNI"]
       }
     },
     {
@@ -533,19 +577,20 @@
           "value": 8,
           "note": "FireRed copies each guard's number into the variable (route23.inc 99-111); the last of the seven guards is the EARTHBADGE's, number 8"
         },
-        {"kind": "var", "name": "VAR_MAP_SCENE_VICTORY_ROAD_1F", "number": "0x4064", "value": 100},
-        {"kind": "var", "name": "VAR_MAP_SCENE_VICTORY_ROAD_2F_BOULDER1", "number": "0x4065", "value": 100},
-        {"kind": "var", "name": "VAR_MAP_SCENE_VICTORY_ROAD_2F_BOULDER2", "number": "0x4066", "value": 100},
-        {"kind": "var", "name": "VAR_MAP_SCENE_VICTORY_ROAD_3F", "number": "0x4067", "value": 100}
+        {"kind": "map", "map": "indigo_center"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_ROUTE22",
+          "number": "0x4054",
+          "value": 4,
+          "note": "the rival leaves Route 22 (Route22/scripts.inc 195); the four Victory Road variables are set back to 0 each time Route 23 is entered (Route23/scripts.inc 5-11), so they are not read here"
+        }
       ],
       "makes": {
         "flags": [],
         "vars": [
           {"name": "VAR_MAP_SCENE_ROUTE23", "number": "0x405F", "value": 8},
-          {"name": "VAR_MAP_SCENE_VICTORY_ROAD_1F", "number": "0x4064", "value": 100},
-          {"name": "VAR_MAP_SCENE_VICTORY_ROAD_2F_BOULDER1", "number": "0x4065", "value": 100},
-          {"name": "VAR_MAP_SCENE_VICTORY_ROAD_2F_BOULDER2", "number": "0x4066", "value": 100},
-          {"name": "VAR_MAP_SCENE_VICTORY_ROAD_3F", "number": "0x4067", "value": 100}
+          {"name": "VAR_MAP_SCENE_ROUTE22", "number": "0x4054", "value": 4}
         ],
         "items": [],
         "place": {"map": "indigo_center"},
@@ -560,23 +605,30 @@
       "end": "Home in Pallet Town after the credits",
       "written": true,
       "proofs": [
-        {"kind": "flag", "name": "FLAG_DEFEATED_LORELEI", "number": "0x4B8"},
-        {"kind": "flag", "name": "FLAG_DEFEATED_BRUNO", "number": "0x4B9"},
-        {"kind": "flag", "name": "FLAG_DEFEATED_AGATHA", "number": "0x4BA"},
-        {"kind": "flag", "name": "FLAG_DEFEATED_LANCE", "number": "0x4BB"},
-        {"kind": "flag", "name": "FLAG_DEFEATED_CHAMP", "number": "0x4BC"},
-        {"kind": "flag", "name": "FLAG_SYS_GAME_CLEAR", "number": "0x82C"}
+        {"kind": "flag", "name": "FLAG_SYS_GAME_CLEAR", "number": "0x82C"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_POKEMON_LEAGUE",
+          "number": "0x4068",
+          "value": 0,
+          "note": "the Hall of Fame's script resets the Elite Four: the five FLAG_DEFEATED_* are clear again and this is 0 (hall_of_fame.inc 24-36)"
+        },
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_PALLET_TOWN_OAK",
+          "number": "0x4050",
+          "value": 2,
+          "note": "the National POKeDEX scene waits (hall_of_fame.inc 11)"
+        }
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_DEFEATED_LORELEI", "number": "0x4B8"},
-          {"name": "FLAG_DEFEATED_BRUNO", "number": "0x4B9"},
-          {"name": "FLAG_DEFEATED_AGATHA", "number": "0x4BA"},
-          {"name": "FLAG_DEFEATED_LANCE", "number": "0x4BB"},
-          {"name": "FLAG_DEFEATED_CHAMP", "number": "0x4BC"},
           {"name": "FLAG_SYS_GAME_CLEAR", "number": "0x82C"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_POKEMON_LEAGUE", "number": "0x4068", "value": 0},
+          {"name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 2}
+        ],
         "items": [],
         "place": {"map": "pallet"},
         "team": {"level": 60}
@@ -787,21 +839,23 @@
       "end": "The Hall of Fame again (the League's second teams)",
       "written": false,
       "proofs": [
-        {"kind": "flag", "name": "FLAG_DEFEATED_LORELEI", "number": "0x4B8"},
-        {"kind": "flag", "name": "FLAG_DEFEATED_BRUNO", "number": "0x4B9"},
-        {"kind": "flag", "name": "FLAG_DEFEATED_AGATHA", "number": "0x4BA"},
-        {"kind": "flag", "name": "FLAG_DEFEATED_LANCE", "number": "0x4BB"},
-        {"kind": "flag", "name": "FLAG_DEFEATED_CHAMP", "number": "0x4BC"}
+        {
+          "kind": "flag",
+          "name": "FLAG_SYS_GAME_CLEAR",
+          "number": "0x82C",
+          "note": "the same proof as K20's cannot tell a second clear from the first: piece 8 reads the Hall of Fame's record count"
+        },
+        {"kind": "var", "name": "VAR_MAP_SCENE_POKEMON_LEAGUE", "number": "0x4068", "value": 0},
+        {"kind": "var", "name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 2}
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_DEFEATED_LORELEI", "number": "0x4B8"},
-          {"name": "FLAG_DEFEATED_BRUNO", "number": "0x4B9"},
-          {"name": "FLAG_DEFEATED_AGATHA", "number": "0x4BA"},
-          {"name": "FLAG_DEFEATED_LANCE", "number": "0x4BB"},
-          {"name": "FLAG_DEFEATED_CHAMP", "number": "0x4BC"}
+          {"name": "FLAG_SYS_GAME_CLEAR", "number": "0x82C"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_POKEMON_LEAGUE", "number": "0x4068", "value": 0},
+          {"name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 2}
+        ],
         "items": [],
         "place": {"map": "hall_of_fame"}
       }
