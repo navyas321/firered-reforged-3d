@@ -8,7 +8,7 @@
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
 
 > [!IMPORTANT]
-> **This is a work in progress.** The whole story is now in the game, from Professor Oak's welcome through the League, the Sevii Islands and MEWTWO, but past KOGA's SOULBADGE it has not been played through yet: expect faults there, fixed in 0.17.x. Let's Go's scenery and rooms are being fitted area by area. See [how far you can go today](#how-far-you-can-go-today).
+> **This is a work in progress.** The game is built from Pallet Town to Fuchsia City and KOGA's SOULBADGE, and the rest of the story is in it too, through the League, the Sevii Islands and MEWTWO, but that part has not been played through yet: expect faults there, fixed in 0.17.x. Let's Go's scenery and rooms are being fitted area by area. See [how far you can go today](#how-far-you-can-go-today).
 >
 > **No game files are included.** To get the battle sprites, the music, the sound effects and cries and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
 
