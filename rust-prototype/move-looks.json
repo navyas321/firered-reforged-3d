@@ -3703,32 +3703,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.448,
-     "t1": 0.598,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -3819,7 +3794,7 @@
    "num": 332,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "941fdd1f3721"
+   "signature": "d611fe992050"
   },
   "MOVE_AEROBLAST": {
    "recipe": "beam",
@@ -4463,32 +4438,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.393,
-     "t1": 0.529,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -4579,7 +4529,7 @@
    "num": 314,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "f9ba4f7ae6fe"
+   "signature": "c8a8018629f2"
   },
   "MOVE_AMNESIA": {
    "recipe": "aura",
@@ -5074,32 +5024,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.437,
-     "t1": 0.587,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -5190,7 +5115,7 @@
    "num": 292,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "861dc5f047a1"
+   "signature": "adff71128f18"
   },
   "MOVE_AROMATHERAPY": {
    "recipe": "screen",
@@ -5810,32 +5735,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -5926,7 +5826,7 @@
    "num": 310,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "aa37bdab00e1"
+   "signature": "b5f618f7ee21"
   },
   "MOVE_ATTRACT": {
    "recipe": "cloud",
@@ -7258,32 +7158,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -7374,7 +7249,7 @@
    "num": 117,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "2c2b684ff5c1"
+   "signature": "d924917f84e5"
   },
   "MOVE_BIND": {
    "recipe": "bind",
@@ -7640,32 +7515,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.41,
-     "t1": 0.56,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -7756,7 +7606,7 @@
    "num": 44,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "5ade8142d5d3"
+   "signature": "1b5d1dcb5e40"
   },
   "MOVE_BLAST_BURN": {
    "recipe": "beam",
@@ -8218,7 +8068,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -8243,7 +8093,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -8334,7 +8184,7 @@
    "num": 299,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "20786c62eaf0"
+   "signature": "9e74d5fd330b"
   },
   "MOVE_BLIZZARD": {
    "recipe": "wave",
@@ -8882,7 +8732,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -8907,7 +8757,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -8998,7 +8848,7 @@
    "num": 34,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "059365876989"
+   "signature": "56a6a454b9fa"
   },
   "MOVE_BONEMERANG": {
    "recipe": "rise",
@@ -9680,7 +9530,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -9708,7 +9558,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -9805,7 +9655,7 @@
    "num": 340,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "539d51c998dd"
+   "signature": "c6c37ea474fa"
   },
   "MOVE_BRICK_BREAK": {
    "recipe": "kick",
@@ -9994,7 +9844,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -10019,7 +9869,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -10110,7 +9960,7 @@
    "num": 280,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "ba7bbf0c02d3"
+   "signature": "f396e9a79034"
   },
   "MOVE_BUBBLE": {
    "recipe": "wave",
@@ -11911,32 +11761,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.432,
-     "t1": 0.582,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -12027,7 +11852,7 @@
    "num": 4,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "93f4c8f93391"
+   "signature": "54b565d251e3"
   },
   "MOVE_CONFUSE_RAY": {
    "recipe": "cloud",
@@ -12554,35 +12379,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.377,
-     "t1": 0.504,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -12679,7 +12476,7 @@
    "num": 132,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "2fa5c4cf9f5e"
+   "signature": "6a8944ed5a92"
   },
   "MOVE_CONVERSION": {
    "recipe": "aura",
@@ -13494,32 +13291,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.45,
-     "t1": 0.6,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -13610,7 +13382,7 @@
    "num": 68,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "8d3bb582c50d"
+   "signature": "4ddd41edb3b1"
   },
   "MOVE_COVET": {
    "recipe": "strike",
@@ -13771,32 +13543,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -13887,7 +13634,7 @@
    "num": 343,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "7f071b7b27c7"
+   "signature": "f96d8ab9abbe"
   },
   "MOVE_CRABHAMMER": {
    "recipe": "strike",
@@ -13998,7 +13745,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -14023,7 +13770,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -14114,7 +13861,7 @@
    "num": 152,
    "windup": 0.18,
    "aftermath": 0.27,
-   "signature": "67037f2e5438"
+   "signature": "d5017f53a952"
   },
   "MOVE_CROSS_CHOP": {
    "recipe": "kick",
@@ -14228,7 +13975,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -14253,7 +14000,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -14344,7 +14091,7 @@
    "num": 238,
    "windup": 0.18,
    "aftermath": 0.27,
-   "signature": "9f4136b5f7bd"
+   "signature": "606c704d5b87"
   },
   "MOVE_CRUNCH": {
    "recipe": "bite",
@@ -14431,7 +14178,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -14456,7 +14203,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -14547,7 +14294,7 @@
    "num": 242,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "1fe2e7185e2b"
+   "signature": "b604613b10bb"
   },
   "MOVE_CRUSH_CLAW": {
    "recipe": "strike",
@@ -14659,7 +14406,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -14684,7 +14431,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -14775,7 +14522,7 @@
    "num": 306,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "302753e6ecf5"
+   "signature": "ba3fbca05d74"
   },
   "MOVE_CURSE": {
    "recipe": "cloud",
@@ -15088,32 +14835,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.448,
-     "t1": 0.598,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -15204,7 +14926,7 @@
    "num": 15,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "0d73fab8dfec"
+   "signature": "8a43f9d9ef32"
   },
   "MOVE_DEFENSE_CURL": {
    "recipe": "aura",
@@ -15799,7 +15521,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -15824,7 +15546,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -15915,7 +15637,7 @@
    "num": 91,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "eb0ca1b87a27"
+   "signature": "6afd3f7e69cb"
   },
   "MOVE_DISABLE": {
    "recipe": "cloud",
@@ -16259,7 +15981,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -16284,7 +16006,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -16375,7 +16097,7 @@
    "num": 291,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "8957e69df5a7"
+   "signature": "b2d03cc9444e"
   },
   "MOVE_DIZZY_PUNCH": {
    "recipe": "punch",
@@ -16516,32 +16238,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.425,
-     "t1": 0.575,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -16632,7 +16329,7 @@
    "num": 146,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ae1bb25d0d9c"
+   "signature": "53e7a0e9222e"
   },
   "MOVE_DOOM_DESIRE": {
    "recipe": "beam",
@@ -17092,7 +16789,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -17117,7 +16814,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.366,
+     "t1": 0.516,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -17208,7 +16930,7 @@
    "num": 38,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "617eb43c2719"
+   "signature": "8df642b651a3"
   },
   "MOVE_DOUBLE_KICK": {
    "recipe": "kick",
@@ -17344,32 +17066,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.437,
-     "t1": 0.587,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -17460,7 +17157,7 @@
    "num": 24,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "3b34fac34165"
+   "signature": "7b08bbc0c870"
   },
   "MOVE_DOUBLE_SLAP": {
    "recipe": "strike",
@@ -17602,35 +17299,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.453,
-     "t1": 0.603,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -17727,7 +17396,7 @@
    "num": 3,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "69ede00cd7e4"
+   "signature": "0046c7dd20d2"
   },
   "MOVE_DOUBLE_TEAM": {
    "recipe": "aura",
@@ -18174,7 +17843,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -18199,7 +17868,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -18290,7 +17959,7 @@
    "num": 337,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "6b5b6254e033"
+   "signature": "6c664bb55876"
   },
   "MOVE_DRAGON_DANCE": {
    "recipe": "stat_up",
@@ -18972,7 +18641,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -18997,7 +18666,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -19088,7 +18757,7 @@
    "num": 65,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "3f6acb7ef10c"
+   "signature": "f92d151bb732"
   },
   "MOVE_DYNAMIC_PUNCH": {
    "recipe": "punch",
@@ -19199,7 +18868,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -19224,7 +18893,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -19315,7 +18984,7 @@
    "num": 223,
    "windup": 0.18,
    "aftermath": 0.27,
-   "signature": "dc8be16274b6"
+   "signature": "578bf51a2c18"
   },
   "MOVE_EARTHQUAKE": {
    "recipe": "wave",
@@ -20373,35 +20042,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.391,
-     "t1": 0.522,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -20498,7 +20139,7 @@
    "num": 283,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "150ce5200be7"
+   "signature": "d7947472566d"
   },
   "MOVE_ENDURE": {
    "recipe": "protect",
@@ -21627,7 +21268,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -21652,7 +21293,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -21743,7 +21384,7 @@
    "num": 245,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "dc41cccffbff"
+   "signature": "b36d1ddbf6f2"
   },
   "MOVE_FACADE": {
    "recipe": "strike",
@@ -21904,32 +21545,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -22020,7 +21636,7 @@
    "num": 263,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "f50a377d8b71"
+   "signature": "9a422f885a24"
   },
   "MOVE_FAINT_ATTACK": {
    "recipe": "strike",
@@ -22156,32 +21772,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.384,
-     "t1": 0.513,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -22272,7 +21863,7 @@
    "num": 185,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "3bddae6d6f56"
+   "signature": "f0ab2ba185af"
   },
   "MOVE_FAKE_OUT": {
    "recipe": "strike",
@@ -22414,35 +22005,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -22539,7 +22102,7 @@
    "num": 252,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "5ea6e56b6f07"
+   "signature": "fda1f1772e1f"
   },
   "MOVE_FAKE_TEARS": {
    "recipe": "stat_down",
@@ -22830,32 +22393,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -22946,7 +22484,7 @@
    "num": 206,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "1b495c4b3d8f"
+   "signature": "f3fc85dc21a0"
   },
   "MOVE_FEATHER_DANCE": {
    "recipe": "stat_down",
@@ -23663,7 +23201,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -23688,7 +23226,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -23779,7 +23317,7 @@
    "num": 7,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "f5a64cd9ddd6"
+   "signature": "e72540d188bc"
   },
   "MOVE_FIRE_SPIN": {
    "recipe": "bind",
@@ -24497,32 +24035,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -24613,7 +24126,7 @@
    "num": 175,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "19f0fb260d98"
+   "signature": "b1679760220c"
   },
   "MOVE_FLAMETHROWER": {
    "recipe": "stream",
@@ -24953,32 +24466,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -25069,7 +24557,7 @@
    "num": 172,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "6ed2ff3c6d47"
+   "signature": "89924d62c8d7"
   },
   "MOVE_FLASH": {
    "recipe": "cloud",
@@ -25539,7 +25027,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -25564,7 +25052,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -25655,7 +25143,7 @@
    "num": 19,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "9da406ab5d3f"
+   "signature": "6dbc5cef01d8"
   },
   "MOVE_FOCUS_ENERGY": {
    "recipe": "aura",
@@ -25947,7 +25435,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -25972,7 +25460,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.34,
+     "t1": 0.49,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -26063,7 +25576,7 @@
    "num": 264,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "fae5df4559ba"
+   "signature": "57c205c76355"
   },
   "MOVE_FOLLOW_ME": {
    "recipe": "aura",
@@ -26876,32 +26389,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.399,
-     "t1": 0.531,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -26992,7 +26480,7 @@
    "num": 218,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "6867c6edf912"
+   "signature": "1c281ac48103"
   },
   "MOVE_FURY_ATTACK": {
    "recipe": "strike",
@@ -27103,32 +26591,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.453,
-     "t1": 0.603,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -27219,7 +26682,7 @@
    "num": 31,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "7feb7bb87258"
+   "signature": "f4a9dabe3f4c"
   },
   "MOVE_FURY_CUTTER": {
    "recipe": "slice",
@@ -27355,32 +26818,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.448,
-     "t1": 0.598,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -27471,7 +26909,7 @@
    "num": 210,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "8c194cc51f3d"
+   "signature": "f8bc7246cc33"
   },
   "MOVE_FURY_SWIPES": {
    "recipe": "strike",
@@ -27636,32 +27074,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.453,
-     "t1": 0.603,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -27752,7 +27165,7 @@
    "num": 154,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "942d0bff027d"
+   "signature": "f7c83c8894ea"
   },
   "MOVE_FUTURE_SIGHT": {
    "recipe": "burst",
@@ -29366,7 +28779,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -29391,7 +28804,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.422,
+     "t1": 0.572,
+     "r": 0.3,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -29482,7 +28920,7 @@
    "num": 12,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "74f967aff841"
+   "signature": "304096b74b2a"
   },
   "MOVE_GUST": {
    "recipe": "projectile",
@@ -30309,32 +29747,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -30425,7 +29838,7 @@
    "num": 29,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "0ff1799efa14"
+   "signature": "05c0161a32e6"
   },
   "MOVE_HEAL_BELL": {
    "recipe": "sound",
@@ -31407,7 +30820,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -31432,7 +30845,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.358,
+     "t1": 0.508,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -31523,7 +30961,7 @@
    "num": 136,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "f7e4df78df9d"
+   "signature": "a3db29b52f9c"
   },
   "MOVE_HORN_ATTACK": {
    "recipe": "strike",
@@ -31634,32 +31072,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -31750,7 +31163,7 @@
    "num": 30,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "c9165aedcb1a"
+   "signature": "d644b9470ac1"
   },
   "MOVE_HORN_DRILL": {
    "recipe": "strike",
@@ -31910,7 +31323,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -31935,7 +31348,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.422,
+     "t1": 0.572,
+     "r": 0.3,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -32026,7 +31464,7 @@
    "num": 32,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "2ea4701ee702"
+   "signature": "151514f212b7"
   },
   "MOVE_HOWL": {
    "recipe": "sound",
@@ -33179,7 +32617,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -33204,7 +32642,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -33295,7 +32733,7 @@
    "num": 158,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "29d34ed0ddea"
+   "signature": "d5664834fff1"
   },
   "MOVE_HYPER_VOICE": {
    "recipe": "sound",
@@ -33744,32 +33182,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -33860,7 +33273,7 @@
    "num": 301,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "9e4cada83297"
+   "signature": "235769d60e23"
   },
   "MOVE_ICE_BEAM": {
    "recipe": "beam",
@@ -34275,7 +33688,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -34300,7 +33713,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -34391,7 +33804,7 @@
    "num": 8,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "9272aace2127"
+   "signature": "149559b20c0d"
   },
   "MOVE_ICICLE_SPEAR": {
    "recipe": "fall",
@@ -35454,7 +34867,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -35479,7 +34892,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -35570,7 +34983,7 @@
    "num": 231,
    "windup": 0.18,
    "aftermath": 0.27,
-   "signature": "53f7e3aa87bd"
+   "signature": "dfc22bb13e87"
   },
   "MOVE_JUMP_KICK": {
    "recipe": "kick",
@@ -35681,7 +35094,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -35706,7 +35119,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -35797,7 +35210,7 @@
    "num": 26,
    "windup": 0.18,
    "aftermath": 0.27,
-   "signature": "81e0d17b82fe"
+   "signature": "d982e650c68d"
   },
   "MOVE_KARATE_CHOP": {
    "recipe": "kick",
@@ -35933,32 +35346,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.45,
-     "t1": 0.6,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -36049,7 +35437,7 @@
    "num": 2,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "fef478fac454"
+   "signature": "508497ccecc4"
   },
   "MOVE_KINESIS": {
    "recipe": "cloud",
@@ -36295,32 +35683,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -36411,7 +35774,7 @@
    "num": 282,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "0d7f7e4b755d"
+   "signature": "4e5ade162640"
   },
   "MOVE_LEAF_BLADE": {
    "recipe": "slice",
@@ -36548,7 +35911,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -36573,7 +35936,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -36664,7 +36027,7 @@
    "num": 348,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "78ce1cd959b1"
+   "signature": "175eac4cfff3"
   },
   "MOVE_LEECH_LIFE": {
    "recipe": "drain",
@@ -37534,32 +36897,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -37650,7 +36988,7 @@
    "num": 122,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "2009c8b687d3"
+   "signature": "1e8ac5c9c6aa"
   },
   "MOVE_LIGHT_SCREEN": {
    "recipe": "screen",
@@ -38233,32 +37571,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.45,
-     "t1": 0.6,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -38349,7 +37662,7 @@
    "num": 67,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "684a421bc65b"
+   "signature": "49f41c86f29d"
   },
   "MOVE_LUSTER_PURGE": {
    "recipe": "burst",
@@ -38765,32 +38078,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.425,
-     "t1": 0.575,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -38881,7 +38169,7 @@
    "num": 183,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "4606e7d128c4"
+   "signature": "093b7c517e9e"
   },
   "MOVE_MAGICAL_LEAF": {
    "recipe": "projectile",
@@ -39946,7 +39234,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -39971,7 +39259,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.366,
+     "t1": 0.516,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -40062,7 +39375,7 @@
    "num": 224,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "eabac2e2743f"
+   "signature": "ebbe9911e769"
   },
   "MOVE_MEGA_DRAIN": {
    "recipe": "drain",
@@ -40476,7 +39789,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -40501,7 +39814,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.366,
+     "t1": 0.516,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -40592,7 +39930,7 @@
    "num": 25,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "d66a3cc46818"
+   "signature": "c1d8aa01d9a6"
   },
   "MOVE_MEGA_PUNCH": {
    "recipe": "punch",
@@ -40728,7 +40066,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -40753,7 +40091,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -40844,7 +40182,7 @@
    "num": 5,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "95650f347597"
+   "signature": "c0ecd19ddff1"
   },
   "MOVE_MEMENTO": {
    "recipe": "blast",
@@ -41159,32 +40497,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -41275,7 +40588,7 @@
    "num": 232,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ee8a825a24cd"
+   "signature": "48a46b14d624"
   },
   "MOVE_METAL_SOUND": {
    "recipe": "sound",
@@ -41565,7 +40878,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -41590,7 +40903,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -41681,7 +40994,7 @@
    "num": 309,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "32f2c5a2b731"
+   "signature": "0174921185d0"
   },
   "MOVE_METRONOME": {
    "recipe": "aura",
@@ -44872,32 +44185,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -44988,7 +44276,7 @@
    "num": 302,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "3739e06c03aa"
+   "signature": "e911f3bd3e47"
   },
   "MOVE_NIGHTMARE": {
    "recipe": "cloud",
@@ -45885,7 +45173,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -45910,7 +45198,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.366,
+     "t1": 0.516,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -46001,7 +45314,7 @@
    "num": 200,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "68c2ec27c24d"
+   "signature": "901e295ca16e"
   },
   "MOVE_OVERHEAT": {
    "recipe": "stream",
@@ -46825,32 +46138,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -46941,7 +46229,7 @@
    "num": 64,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ff691c7feb1d"
+   "signature": "5db78ae3a6cc"
   },
   "MOVE_PERISH_SONG": {
    "recipe": "sound",
@@ -47305,7 +46593,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -47330,7 +46618,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.366,
+     "t1": 0.516,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -47421,7 +46734,7 @@
    "num": 80,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "c41a60660926"
+   "signature": "071e07f045ea"
   },
   "MOVE_PIN_MISSILE": {
    "recipe": "projectile",
@@ -47741,32 +47054,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.41,
-     "t1": 0.56,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -47857,7 +47145,7 @@
    "num": 305,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "fd6590c8f759"
+   "signature": "1640005f59e5"
   },
   "MOVE_POISON_GAS": {
    "recipe": "cloud",
@@ -48604,32 +47892,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -48720,7 +47983,7 @@
    "num": 342,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "cad4ffbfb26c"
+   "signature": "5b45bbc08fac"
   },
   "MOVE_POUND": {
    "recipe": "strike",
@@ -48859,32 +48122,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -48975,7 +48213,7 @@
    "num": 1,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "30ae159dc3f6"
+   "signature": "b3c555c89716"
   },
   "MOVE_POWDER_SNOW": {
    "recipe": "wave",
@@ -50605,32 +49843,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -50721,7 +49934,7 @@
    "num": 228,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "cf9899a6ca01"
+   "signature": "9ab276c16f63"
   },
   "MOVE_QUICK_ATTACK": {
    "recipe": "strike",
@@ -50858,32 +50071,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -50974,7 +50162,7 @@
    "num": 98,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "3516de819a91"
+   "signature": "3d1ba1e74a5f"
   },
   "MOVE_RAGE": {
    "recipe": "strike",
@@ -51089,32 +50277,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -51205,7 +50368,7 @@
    "num": 99,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "9ac463855ea6"
+   "signature": "c6daa9947265"
   },
   "MOVE_RAIN_DANCE": {
    "recipe": "weather",
@@ -51544,32 +50707,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.406,
-     "t1": 0.541,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -51660,7 +50798,7 @@
    "num": 229,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "a5089f7135d5"
+   "signature": "f522f1f90bbe"
   },
   "MOVE_RAZOR_LEAF": {
    "recipe": "slice",
@@ -51796,32 +50934,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.448,
-     "t1": 0.598,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -51912,7 +51025,7 @@
    "num": 75,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "008ccea215a6"
+   "signature": "ef71397b8b98"
   },
   "MOVE_RAZOR_WIND": {
    "recipe": "wave",
@@ -53061,32 +52174,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.414,
-     "t1": 0.551,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -53177,7 +52265,7 @@
    "num": 216,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "3f2ef048a954"
+   "signature": "548a9995f6c7"
   },
   "MOVE_REVENGE": {
    "recipe": "kick",
@@ -53289,32 +52377,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.45,
-     "t1": 0.6,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -53405,7 +52468,7 @@
    "num": 279,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "e19fe397ced9"
+   "signature": "4986cd0612ab"
   },
   "MOVE_REVERSAL": {
    "recipe": "kick",
@@ -53518,32 +52581,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.45,
-     "t1": 0.6,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -53634,7 +52672,7 @@
    "num": 179,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "1ab85b35e81d"
+   "signature": "231d5421b583"
   },
   "MOVE_ROAR": {
    "recipe": "sound",
@@ -54433,32 +53471,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.45,
-     "t1": 0.6,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -54549,7 +53562,7 @@
    "num": 249,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "fa44ffae4d29"
+   "signature": "886b27dcd1cd"
   },
   "MOVE_ROCK_THROW": {
    "recipe": "fall",
@@ -55372,32 +54385,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.391,
-     "t1": 0.526,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -55488,7 +54476,7 @@
    "num": 27,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "148140cc3305"
+   "signature": "4052c61ab486"
   },
   "MOVE_ROLLOUT": {
    "recipe": "strike",
@@ -55600,32 +54588,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -55716,7 +54679,7 @@
    "num": 205,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ac4d95b2df9b"
+   "signature": "f13bfea6be1b"
   },
   "MOVE_SACRED_FIRE": {
    "recipe": "projectile",
@@ -57217,35 +56180,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -57342,7 +56277,7 @@
    "num": 10,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "f1788ce6801f"
+   "signature": "b9f7f44ae289"
   },
   "MOVE_SCREECH": {
    "recipe": "sound",
@@ -57790,32 +56725,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.45,
-     "t1": 0.6,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -57906,7 +56816,7 @@
    "num": 69,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "f929c2ae174d"
+   "signature": "ec3667bbf1f1"
   },
   "MOVE_SELF_DESTRUCT": {
    "recipe": "blast",
@@ -58587,32 +57497,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.425,
-     "t1": 0.575,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -58703,7 +57588,7 @@
    "num": 325,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "9ed065c232d9"
+   "signature": "d681427a8ed7"
   },
   "MOVE_SHARPEN": {
    "recipe": "stat_up",
@@ -60420,7 +59305,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -60445,7 +59330,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.366,
+     "t1": 0.516,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -60536,7 +59446,7 @@
    "num": 130,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "81397feed424"
+   "signature": "6e4271a36962"
   },
   "MOVE_SKY_ATTACK": {
    "recipe": "projectile",
@@ -60923,7 +59833,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -60948,7 +59858,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -61039,7 +59949,7 @@
    "num": 327,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "1e3bbda9c663"
+   "signature": "7f93f3076a49"
   },
   "MOVE_SLACK_OFF": {
    "recipe": "heal",
@@ -61354,7 +60264,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -61379,7 +60289,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -61470,7 +60380,7 @@
    "num": 21,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "091a1b104c2e"
+   "signature": "4acbb4b171b0"
   },
   "MOVE_SLASH": {
    "recipe": "slice",
@@ -61639,35 +60549,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.393,
-     "t1": 0.529,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -61764,7 +60646,7 @@
    "num": 163,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "c522b484ab11"
+   "signature": "aa77e38caf40"
   },
   "MOVE_SLEEP_POWDER": {
    "recipe": "cloud",
@@ -62864,32 +61746,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -62980,7 +61837,7 @@
    "num": 265,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ceb57dfb1f47"
+   "signature": "2203576fd148"
   },
   "MOVE_SMOG": {
    "recipe": "stream",
@@ -64549,32 +63406,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -64665,7 +63497,7 @@
    "num": 209,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "95d4597000e2"
+   "signature": "46fa81d2e3f8"
   },
   "MOVE_SPIDER_WEB": {
    "recipe": "cloud",
@@ -66047,32 +64879,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -66163,7 +64970,7 @@
    "num": 211,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "184a47a5373a"
+   "signature": "4bfb5a46094b"
   },
   "MOVE_STOCKPILE": {
    "recipe": "aura",
@@ -66480,32 +65287,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -66596,7 +65378,7 @@
    "num": 23,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "b26cb8fdcc7b"
+   "signature": "216fdc725162"
   },
   "MOVE_STRENGTH": {
    "recipe": "strike",
@@ -66708,7 +65490,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -66733,7 +65515,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -66824,7 +65606,7 @@
    "num": 70,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "b683fcbf9785"
+   "signature": "7601d548976d"
   },
   "MOVE_STRING_SHOT": {
    "recipe": "stat_down",
@@ -67193,35 +65975,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -67318,7 +66072,7 @@
    "num": 165,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "9bf4e7fa0900"
+   "signature": "f0eabb30972a"
   },
   "MOVE_STUN_SPORE": {
    "recipe": "cloud",
@@ -67635,7 +66389,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -67660,7 +66414,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -67751,7 +66505,7 @@
    "num": 66,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "cb36ed714499"
+   "signature": "2f18c14604d9"
   },
   "MOVE_SUBSTITUTE": {
    "recipe": "protect",
@@ -68417,7 +67171,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -68442,7 +67196,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.358,
+     "t1": 0.508,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -68533,7 +67312,7 @@
    "num": 276,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "f8ef474f8018"
+   "signature": "d0ec5969db15"
   },
   "MOVE_SUPERSONIC": {
    "recipe": "sound",
@@ -68826,32 +67605,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.384,
-     "t1": 0.513,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -68942,7 +67696,7 @@
    "num": 162,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "d0597c9dd140"
+   "signature": "9bdd87ba2088"
   },
   "MOVE_SURF": {
    "recipe": "wave",
@@ -70547,32 +69301,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.414,
-     "t1": 0.551,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -70663,7 +69392,7 @@
    "num": 33,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "b5d6641c2ed0"
+   "signature": "1c9cae1856a4"
   },
   "MOVE_TAIL_GLOW": {
    "recipe": "stat_up",
@@ -71121,7 +69850,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -71149,7 +69878,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -71246,7 +69975,7 @@
    "num": 36,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "af6d9b50e029"
+   "signature": "8d4d543e7ea2"
   },
   "MOVE_TAUNT": {
    "recipe": "cloud",
@@ -71924,32 +70653,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -72040,7 +70744,7 @@
    "num": 168,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "aab4bbfa6273"
+   "signature": "817d6207439d"
   },
   "MOVE_THRASH": {
    "recipe": "strike",
@@ -72227,7 +70931,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -72252,7 +70956,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.319,
+     "t1": 0.454,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -72343,7 +71072,7 @@
    "num": 37,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "0e523f3e1583"
+   "signature": "6d28e383103b"
   },
   "MOVE_THUNDER": {
    "recipe": "bolt",
@@ -72926,7 +71655,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -72951,7 +71680,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -73042,7 +71771,7 @@
    "num": 9,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "5cf216a690d0"
+   "signature": "5b34dbace256"
   },
   "MOVE_THUNDER_SHOCK": {
    "recipe": "bolt",
@@ -74428,35 +73157,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.437,
-     "t1": 0.587,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -74553,7 +73254,7 @@
    "num": 167,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ba11ffea2c6f"
+   "signature": "12ea115db070"
   },
   "MOVE_TRI_ATTACK": {
    "recipe": "projectile",
@@ -75625,35 +74326,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.406,
-     "t1": 0.541,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -75750,7 +74423,7 @@
    "num": 11,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "85f31efec402"
+   "signature": "d3f59f2744cf"
   },
   "MOVE_VINE_WHIP": {
    "recipe": "strike",
@@ -75886,32 +74559,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.406,
-     "t1": 0.541,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -76002,7 +74650,7 @@
    "num": 22,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "c25026f74717"
+   "signature": "b8c8d54a5f48"
   },
   "MOVE_VITAL_THROW": {
    "recipe": "kick",
@@ -76138,32 +74786,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.45,
-     "t1": 0.6,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -76254,7 +74877,7 @@
    "num": 233,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "76d9c658a220"
+   "signature": "332cd55d1c57"
   },
   "MOVE_VOLT_TACKLE": {
    "recipe": "strike",
@@ -76468,7 +75091,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -76493,7 +75116,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.366,
+     "t1": 0.516,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -76584,7 +75232,7 @@
    "num": 344,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "f0230cdc32f6"
+   "signature": "cb41029da4cf"
   },
   "MOVE_WATERFALL": {
    "recipe": "strike",
@@ -76695,7 +75343,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -76720,7 +75368,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -76811,7 +75459,7 @@
    "num": 127,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "cf3997932055"
+   "signature": "7bef2d540554"
   },
   "MOVE_WATER_GUN": {
    "recipe": "stream",
@@ -78679,32 +77327,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -78795,7 +77418,7 @@
    "num": 17,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "121f755502c2"
+   "signature": "3fc8a4902a42"
   },
   "MOVE_WISH": {
    "recipe": "heal",
@@ -80190,35 +78813,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.377,
-     "t1": 0.504,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -80316,7 +78911,7 @@
    "num": 512,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "d88fb89f44b3"
+   "signature": "9c4f4e645d5e"
   },
   "MOVE_ACUPRESSURE": {
    "recipe": "aura",
@@ -80788,7 +79383,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -80813,7 +79408,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -80905,7 +79500,7 @@
    "num": 403,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "964df44dc291"
+   "signature": "14c3ec1827c3"
   },
   "MOVE_ALLY_SWITCH": {
    "recipe": "aura",
@@ -81155,32 +79750,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.387,
-     "t1": 0.537,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -81272,7 +79842,7 @@
    "num": 453,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "2cfdeb4f0fff"
+   "signature": "c8e327d278df"
   },
   "MOVE_AQUA_RING": {
    "recipe": "aura",
@@ -81573,7 +80143,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -81601,7 +80171,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -81699,7 +80269,7 @@
    "num": 401,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "b6dc8b3ef914"
+   "signature": "470e8fd7fc30"
   },
   "MOVE_ASSURANCE": {
    "recipe": "strike",
@@ -81813,32 +80383,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.356,
-     "t1": 0.491,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -81930,7 +80475,7 @@
    "num": 372,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ef64977ddbe3"
+   "signature": "c91123b958ea"
   },
   "MOVE_AURORA_VEIL": {
    "recipe": "screen",
@@ -82457,32 +81002,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.425,
-     "t1": 0.575,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -82574,7 +81094,7 @@
    "num": 419,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "9244cab17ef7"
+   "signature": "4f777e1d54a4"
   },
   "MOVE_BABY_DOLL_EYES": {
    "recipe": "stat_down",
@@ -83574,7 +82094,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -83599,7 +82119,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.422,
+     "t1": 0.572,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -83691,7 +82236,7 @@
    "num": 413,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "3f106df19893"
+   "signature": "4604b6f74037"
   },
   "MOVE_BRINE": {
    "recipe": "stream",
@@ -84061,32 +82606,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.448,
-     "t1": 0.598,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -84178,7 +82698,7 @@
    "num": 450,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "08cbd34d7693"
+   "signature": "faa9267e7ef1"
   },
   "MOVE_BUG_BUZZ": {
    "recipe": "sound",
@@ -84686,32 +83206,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -84803,7 +83298,7 @@
    "num": 418,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "a7ebfe7e79b6"
+   "signature": "a737b60475b0"
   },
   "MOVE_BURN_UP": {
    "recipe": "stream",
@@ -85742,35 +84237,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.391,
-     "t1": 0.526,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -85868,7 +84335,7 @@
    "num": 509,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "e13376e21683"
+   "signature": "2e455a9b86c6"
   },
   "MOVE_CLEAR_SMOG": {
    "recipe": "stream",
@@ -86399,7 +84866,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -86427,7 +84894,35 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.298,
+     "t1": 0.429,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -86525,7 +85020,7 @@
    "num": 370,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "324056f0ef55"
+   "signature": "cb587e1ddc8f"
   },
   "MOVE_COIL": {
    "recipe": "stat_up",
@@ -87179,32 +85674,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.41,
-     "t1": 0.56,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -87296,7 +85766,7 @@
    "num": 440,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ddee7c34d01e"
+   "signature": "c922611a07aa"
   },
   "MOVE_DARK_PULSE": {
    "recipe": "beam",
@@ -88578,35 +87048,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 3,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -88704,7 +87146,7 @@
    "num": 458,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "0bbaa58d3d5f"
+   "signature": "9fb1812c1158"
   },
   "MOVE_DRACO_METEOR": {
    "recipe": "beam",
@@ -89168,7 +87610,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -89193,7 +87635,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.383,
+     "t1": 0.522,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -89285,7 +87752,7 @@
    "num": 620,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "a26b4961a61c"
+   "signature": "eb1d292d8c05"
   },
   "MOVE_DRAGON_HAMMER": {
    "recipe": "strike",
@@ -89406,7 +87873,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -89434,7 +87901,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -89532,7 +87999,7 @@
    "num": 692,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "5b6b008f4206"
+   "signature": "4a3a3acdaf8e"
   },
   "MOVE_DRAGON_PULSE": {
    "recipe": "beam",
@@ -89877,7 +88344,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -89902,7 +88369,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -89994,7 +88461,7 @@
    "num": 407,
    "windup": 0.18,
    "aftermath": 0.27,
-   "signature": "2c18564a3052"
+   "signature": "7bd67ca0e3ab"
   },
   "MOVE_DRAGON_TAIL": {
    "recipe": "strike",
@@ -90133,32 +88600,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -90250,7 +88692,7 @@
    "num": 525,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "865574008d05"
+   "signature": "d03478faa4b4"
   },
   "MOVE_DRAINING_KISS": {
    "recipe": "drain",
@@ -90823,7 +89265,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -90848,7 +89290,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -90940,7 +89382,7 @@
    "num": 529,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "920187a20cc8"
+   "signature": "b3b5011d1bcd"
   },
   "MOVE_DUAL_CHOP": {
    "recipe": "strike",
@@ -91029,32 +89471,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -91146,7 +89563,7 @@
    "num": 530,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "2efc9f815394"
+   "signature": "36f836463118"
   },
   "MOVE_EARTH_POWER": {
    "recipe": "beam",
@@ -93014,32 +91431,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.393,
-     "t1": 0.529,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -93131,7 +91523,7 @@
    "num": 565,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "9cd535687019"
+   "signature": "e973f032a0ef"
   },
   "MOVE_FINAL_GAMBIT": {
    "recipe": "blast",
@@ -93399,35 +91791,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.399,
-     "t1": 0.531,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -93525,7 +91889,7 @@
    "num": 424,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "73ef2feff8d3"
+   "signature": "64582477ab54"
   },
   "MOVE_FLAME_CHARGE": {
    "recipe": "strike",
@@ -93640,35 +92004,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.399,
-     "t1": 0.531,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -93766,7 +92102,7 @@
    "num": 488,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "d59f7c6ff4a1"
+   "signature": "db26b13500fc"
   },
   "MOVE_FLARE_BLITZ": {
    "recipe": "strike",
@@ -93901,7 +92237,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -93926,7 +92262,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.422,
+     "t1": 0.572,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -94018,7 +92379,7 @@
    "num": 394,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "a2d347f4bebb"
+   "signature": "33ddde4d191d"
   },
   "MOVE_FLASH_CANNON": {
    "recipe": "projectile",
@@ -94997,32 +93358,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.391,
-     "t1": 0.526,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -95114,7 +93450,7 @@
    "num": 395,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "8719b1719688"
+   "signature": "599cba4d8341"
   },
   "MOVE_FOUL_PLAY": {
    "recipe": "strike",
@@ -95207,7 +93543,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -95235,7 +93571,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -95333,7 +93669,7 @@
    "num": 492,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "f03bd39140c3"
+   "signature": "4c11e725d5d8"
   },
   "MOVE_FREEZE_DRY": {
    "recipe": "projectile",
@@ -96138,7 +94474,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -96166,7 +94502,35 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.366,
+     "t1": 0.516,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -96264,7 +94628,7 @@
    "num": 416,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "35466017818f"
+   "signature": "12a1862c7f82"
   },
   "MOVE_GRASSY_TERRAIN": {
    "recipe": "weather",
@@ -96657,32 +95021,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.576,
-     "t1": 0.726,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -96774,7 +95113,7 @@
    "num": 447,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "20fbf7a72b81"
+   "signature": "cb03df3988c2"
   },
   "MOVE_GRAVITY": {
    "recipe": "weather",
@@ -97697,32 +96036,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -97814,7 +96128,7 @@
    "num": 360,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "6187cdf84a48"
+   "signature": "8877e375e211"
   },
   "MOVE_HAMMER_ARM": {
    "recipe": "punch",
@@ -97934,7 +96248,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -97962,7 +96276,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -98060,7 +96374,7 @@
    "num": 359,
    "windup": 0.18,
    "aftermath": 0.27,
-   "signature": "677f6f2d3a06"
+   "signature": "3bde3536c921"
   },
   "MOVE_HEAD_SMASH": {
    "recipe": "strike",
@@ -98195,7 +96509,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -98220,7 +96534,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.422,
+     "t1": 0.572,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -98312,7 +96651,7 @@
    "num": 457,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "b9d15072600a"
+   "signature": "fb6499d6f5b2"
   },
   "MOVE_HEALING_WISH": {
    "recipe": "blast",
@@ -98745,35 +97084,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.37,
-     "t1": 0.496,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -98871,7 +97182,7 @@
    "num": 484,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "b5fe7dd3c88e"
+   "signature": "5a9681c0a475"
   },
   "MOVE_HEX": {
    "recipe": "burst",
@@ -99194,7 +97505,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -99222,7 +97533,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -99320,7 +97631,7 @@
    "num": 667,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "3034e2c0ac95"
+   "signature": "cae27c84a191"
   },
   "MOVE_HONE_CLAWS": {
    "recipe": "stat_up",
@@ -99924,35 +98235,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.298,
-     "t1": 0.415,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -100050,7 +98333,7 @@
    "num": 423,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "a12f8eb7d899"
+   "signature": "8e2a4e27b750"
   },
   "MOVE_ICE_SHARD": {
    "recipe": "fall",
@@ -101341,7 +99624,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -101366,7 +99649,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -101458,7 +99741,7 @@
    "num": 442,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "39701f3869e7"
+   "signature": "ef013a8b904c"
   },
   "MOVE_LASER_FOCUS": {
    "recipe": "aura",
@@ -101798,7 +100081,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -101823,7 +100106,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.366,
+     "t1": 0.516,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -101915,7 +100223,7 @@
    "num": 387,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "de74b44309a4"
+   "signature": "888052e41e32"
   },
   "MOVE_LAVA_PLUME": {
    "recipe": "wave",
@@ -103310,7 +101618,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -103335,7 +101643,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -103427,7 +101735,7 @@
    "num": 710,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "ff5bf9d07d69"
+   "signature": "b643486893f4"
   },
   "MOVE_LOW_SWEEP": {
    "recipe": "kick",
@@ -103569,35 +101877,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.45,
-     "t1": 0.6,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -103695,7 +101975,7 @@
    "num": 490,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "6b4a25f63c5f"
+   "signature": "8a07e52afb41"
   },
   "MOVE_LUNGE": {
    "recipe": "strike",
@@ -103832,7 +102112,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -103857,7 +102137,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -103949,7 +102229,7 @@
    "num": 679,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "82de468d7a36"
+   "signature": "5490a0a71ec7"
   },
   "MOVE_MAGIC_ROOM": {
    "recipe": "weather",
@@ -105339,35 +103619,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.391,
-     "t1": 0.522,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -105465,7 +103717,7 @@
    "num": 400,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "e8bf14a38bf7"
+   "signature": "55bff5420130"
   },
   "MOVE_NOBLE_ROAR": {
    "recipe": "sound",
@@ -105738,32 +103990,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -105855,7 +104082,7 @@
    "num": 609,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "fc49f30c7c62"
+   "signature": "9550f704007e"
   },
   "MOVE_ORIGIN_PULSE": {
    "recipe": "wave",
@@ -106248,32 +104475,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.41,
-     "t1": 0.56,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -106365,7 +104567,7 @@
    "num": 371,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "54b7088406e4"
+   "signature": "db7c669a2ccb"
   },
   "MOVE_PETAL_BLIZZARD": {
    "recipe": "wave",
@@ -106832,7 +105034,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -106857,7 +105059,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -106949,7 +105151,7 @@
    "num": 566,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "b05937bfed8a"
+   "signature": "23d1e88e5cf0"
   },
   "MOVE_PLAY_NICE": {
    "recipe": "stat_down",
@@ -107243,7 +105445,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -107268,7 +105470,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -107360,7 +105562,7 @@
    "num": 583,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "ea8edbadc4f2"
+   "signature": "14791ab00c1a"
   },
   "MOVE_PLUCK": {
    "recipe": "strike",
@@ -107547,32 +105749,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.377,
-     "t1": 0.504,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -107664,7 +105841,7 @@
    "num": 365,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "312c56b90015"
+   "signature": "dcc94fa7cf46"
   },
   "MOVE_POISON_JAB": {
    "recipe": "strike",
@@ -107775,7 +105952,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -107800,7 +105977,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -107892,7 +106069,7 @@
    "num": 398,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "4bb83dcef4f3"
+   "signature": "f1dd59053dfd"
   },
   "MOVE_POWER_GEM": {
    "recipe": "projectile",
@@ -108820,32 +106997,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.425,
-     "t1": 0.575,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -108937,7 +107089,7 @@
    "num": 612,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "e880cf540b4e"
+   "signature": "54dd2b9a693d"
   },
   "MOVE_POWER_WHIP": {
    "recipe": "strike",
@@ -109122,7 +107274,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -109147,7 +107299,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.33,
+     "t1": 0.458,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -109239,7 +107416,7 @@
    "num": 438,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "73e94f678ae8"
+   "signature": "9917ca906100"
   },
   "MOVE_PRECIPICE_BLADES": {
    "recipe": "wave",
@@ -109733,32 +107910,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.576,
-     "t1": 0.726,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -109850,7 +108002,7 @@
    "num": 427,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "8db2d414f882"
+   "signature": "a6444439edfc"
   },
   "MOVE_PSYCHO_SHIFT": {
    "recipe": "cloud",
@@ -111043,7 +109195,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -111068,7 +109220,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -111160,7 +109312,7 @@
    "num": 534,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "ca7c02f0790e"
+   "signature": "4b5245ae9c3e"
   },
   "MOVE_REFLECT_TYPE": {
    "recipe": "cloud",
@@ -111456,7 +109608,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -111481,7 +109633,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -111573,7 +109725,7 @@
    "num": 431,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "2dee40083f7b"
+   "signature": "2ee4199aebd9"
   },
   "MOVE_ROCK_POLISH": {
    "recipe": "stat_up",
@@ -112813,32 +110965,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.37,
-     "t1": 0.506,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -112930,7 +111057,7 @@
    "num": 421,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "8f67fc896721"
+   "signature": "8e572e44e1e4"
   },
   "MOVE_SHADOW_SNEAK": {
    "recipe": "strike",
@@ -113115,32 +111242,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.406,
-     "t1": 0.541,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -113232,7 +111334,7 @@
    "num": 425,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "07140f322d04"
+   "signature": "986fde5acbf2"
   },
   "MOVE_SHELL_SMASH": {
    "recipe": "stat_up",
@@ -115064,7 +113166,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -115089,7 +113191,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -115181,7 +113283,7 @@
    "num": 707,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "1ed6eca4f394"
+   "signature": "87d24ea76afb"
   },
   "MOVE_STONE_EDGE": {
    "recipe": "fall",
@@ -116289,32 +114391,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.391,
-     "t1": 0.522,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -116406,7 +114483,7 @@
    "num": 389,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "bf5e8771734a"
+   "signature": "7e271896076e"
   },
   "MOVE_SWITCHEROO": {
    "recipe": "cloud",
@@ -117044,7 +115121,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -117069,7 +115146,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.0,
      "path": "straight",
      "bend": 0.0,
@@ -117161,7 +115238,7 @@
    "num": 675,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "04ced8e03535"
+   "signature": "a776290ce503"
   },
   "MOVE_THUNDER_FANG": {
    "recipe": "bite",
@@ -117332,35 +115409,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.37,
-     "t1": 0.496,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -117458,7 +115507,7 @@
    "num": 422,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "26fd98fdce98"
+   "signature": "4d2bf0464b66"
   },
   "MOVE_TOXIC_SPIKES": {
    "recipe": "hazard",
@@ -118140,32 +116189,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
-     "to": "end",
-     "t0": 0.393,
-     "t1": 0.529,
-     "r": 0.42,
-     "ref": "target",
-     "grow": [
-      0.5,
-      1.3
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -118257,7 +116281,7 @@
    "num": 369,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "f6de7ee75723"
+   "signature": "aa0b9eb3b6dd"
   },
   "MOVE_VACUUM_WAVE": {
    "recipe": "projectile",
@@ -119457,7 +117481,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -119485,7 +117509,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -119583,7 +117607,7 @@
    "num": 528,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "bc7015c8a5b2"
+   "signature": "90d4605be683"
   },
   "MOVE_WONDER_ROOM": {
    "recipe": "weather",
@@ -119932,7 +117956,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 0.7853975,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -119957,7 +117981,32 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 1.570795,
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.33,
+     "t1": 0.458,
+     "r": 0.6,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "plane": "screen",
+     "roll": 2.3561924999999997,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -120049,7 +118098,7 @@
    "num": 452,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "61e1cfd84d25"
+   "signature": "ad033cbd48e3"
   },
   "MOVE_WORK_UP": {
    "recipe": "stat_up",
@@ -120571,7 +118620,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -120596,7 +118645,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -120688,7 +118737,7 @@
    "num": 404,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "f0072f0748d3"
+   "signature": "159a5dd0ca0f"
   },
   "MOVE_ZEN_HEADBUTT": {
    "recipe": "strike",
@@ -120799,7 +118848,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 1.05,
+     "roll": 1.0471966666666666,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -120824,7 +118873,7 @@
       0
      ],
      "plane": "screen",
-     "roll": 2.1,
+     "roll": 2.094393333333333,
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
@@ -120916,7 +118965,7 @@
    "num": 428,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "8c9c1a047d03"
+   "signature": "dadc11f1ea44"
   }
  }
 }

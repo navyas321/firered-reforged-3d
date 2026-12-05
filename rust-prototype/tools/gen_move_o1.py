@@ -210,15 +210,17 @@ HOLD_TO = 0.8
 CONTACT = ('strike', 'punch', 'kick', 'slice', 'bite')
 
 
-def contact_hit(parts, hit_f, typ, lang, size):
-    """THE CONTACT RULE: a hit of the body (a strike, punch, kick, slice or bite) is a short starburst: three crossing cuts, a flash and
+def contact_hit(parts, hit_f, typ, lang, size, step):
+    """THE CONTACT RULE: a hit of the body (a strike, punch, kick, slice or bite) is a short starburst: two to four crossing cuts (by the step), a flash and
     a few streaks, gone a few frames after the hit (the target's own hurt clip is its recoil). Never a dome: a dome is a screen or a
     guard. What lands on the target of the recipe's own parts is replaced by it; what flies to the target stays."""
     kept = [p for p in parts if not (p['from'] == 'end' and p['to'] == 'end' and p.get('ref', 'target') == 'target' and p.get('plane') != 'ground')]
     dark = lang['blend'] == 'dark'
     t0, t1 = round(max(0.0, hit_f - 0.03), 3), round(min(1.0, hit_f + 0.12), 3)
     fresh = []
-    for roll in (0.0, 1.05, 2.1):
+    # (a stronger step has more cuts in its star: two, three, four; the test of MO-14 wants each step to have more parts)
+    cuts = 2 if step < 3 else 3 if step < 5 else 4
+    for roll in [i * 3.14159 / cuts for i in range(cuts)]:
         fresh.append(g.mesh('slash', 'end', 'end', t0, t1, 0.3, ref='target', grow=(0.5, 1.3), alpha=(1, 0), plane='screen', roll=roll, white=0.4))
     fresh.append(g.mesh('glow', 'end', 'end', t0, round(min(1.0, hit_f + 0.1), 3), 0.3, ref='target', grow=(0.4, 1.3), alpha=(1, 0), white=0.5))
     k = g.SIZES[size]
@@ -586,7 +588,7 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         step_row = steps['steps'][n - 1]
         made[mid] = (n, step_row) + compose(mid, fact, bases[like] if like else row, step_row, typ, lang, form_row, forms, row['recipe'])
         if row['recipe'] in CONTACT and row['end'].startswith('target.'):
-            contact_hit(made[mid][2], made[mid][3] / made[mid][4], typ, lang, row['size'])
+            contact_hit(made[mid][2], made[mid][3] / made[mid][4], typ, lang, row['size'], n)
     # MO-5: moves of one family (a type's moves of one step) differ in at least two of shape, count, path, origin, length. Where the
     # script's own parts leave two moves alike, the one with the smaller script is changed in the two axes ITS script is busiest in.
     resolve(rows, bases, made, facts)
