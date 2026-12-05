@@ -57,7 +57,6 @@ NOT_YET_GROUPS = {
     },
     'Cable Club': {
         'messageautoscroll': "the Centers' Cable Club rooms (link play): VermilionCity_PokemonCenter_2F and the other Centers' 2F",
-        'setwarp': "the Centers' Cable Club rooms (link play)",
         'CloseLink': "the Centers' Cable Club rooms (link play)",
         'DoCableClubWarp': "the Centers' Cable Club rooms (link play)",
         'DoesPartyHaveEnigmaBerry': "the Centers' Cable Club rooms (link play)",
@@ -146,7 +145,6 @@ NOOP_ON_PURPOSE = {
     'InitUnionRoom': "the Union Room's wireless task: no link play",
     'BufferUnionRoomPlayerName': 'no link play: no other player',
     'IsPlayerNotInTrainerTowerLobby': 'no Trainer Tower: TRUE, as FireRed answers anywhere else',
-    'ShouldTryRematchBattle': 'no VS SEEKER yet: FALSE, as FireRed answers for a player who never used it',
     'ValidateSavedWonderCard': 'no Mystery Gift: no card saved',
     'WonderNews_GetRewardInfo': 'no Mystery Gift: no news reward',
     'SetUnlockedPokedexFlags': 'sets the GameCube link unlock flags (save_location.c): no GameCube link',

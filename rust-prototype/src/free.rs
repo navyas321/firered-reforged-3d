@@ -502,6 +502,20 @@ impl Controller {
     pub fn reset(&mut self, game: &Game) {
         *self = Self::new(game);
     }
+    /// A jump the game began itself (the jump onto the water, surf.rs) is drawn from where the body stands now.
+    pub fn begin_motion(&mut self) {
+        self.jump_from = self.position;
+    }
+    /// The body presses against the edge of the cell `d` from `game.position` (within the body's radius of its border and across the cell
+    /// within the lane of its middle): what the jump onto land and the push of a boulder wait for, as the ledge's jump does.
+    fn at_edge(&self, game: &Game, axis: usize, d: Cell) -> bool {
+        let (along, edge, lateral) = if axis == 0 {
+            (self.position[0], game.position.0 as f32 + d.0 as f32 * 0.5, self.position[1] - game.position.1 as f32)
+        } else {
+            (self.position[1], game.position.1 as f32 + d.1 as f32 * 0.5, self.position[0] - game.position.0 as f32)
+        };
+        (along - edge).abs() < RADIUS + 0.06 && lateral.abs() < 0.30
+    }
     fn warp(&mut self, game: &mut Game, world: &World, at: Cell) {
         game.position = at;
         game.arrive(world);
@@ -575,6 +589,21 @@ impl Controller {
                 return;
             }
         }
+        // Nothing of any cell around answered: the water in front of him (GetInteractedWaterScript comes last).
+        game.interact_water(world);
+    }
+    /// The slope's step (Game::slope_step) for the free walk: the keys are the stick's cardinal direction and B. True when the slope took
+    /// the tick (a step began, or the keys were spent on it).
+    fn slope(&mut self, game: &mut Game, world: &World, vector: [f32; 2], run: bool) -> bool {
+        let length = (vector[0] * vector[0] + vector[1] * vector[1]).sqrt();
+        let direction = (length.is_finite() && length >= 0.0001).then(|| facing(vector));
+        if !game.slope_step(world, &Input { direction, run, interact: false }) {
+            return false;
+        }
+        self.jump_from = self.position;
+        self.moving = true;
+        self.yaw = (game.facing.0 as f32).atan2(game.facing.1 as f32);
+        true
     }
     /// One fixed simulation tick. Sweep short substeps and slide along blocked axes.
     pub fn tick(
@@ -604,6 +633,10 @@ impl Controller {
             self.moving = true;
             return;
         }
+        // The Cycling Road's slope carries him down it (Game::slope_step) from the cell his body is in, as the spinner floor does.
+        if game.motion.is_none() && !interact && self.slope(game, world, vector, run) {
+            return;
+        }
         if game.motion.is_some() {
             game.tick(world, Input::default());
             if let Some(m) = &game.motion {
@@ -622,6 +655,12 @@ impl Controller {
                 self.height = 0.;
                 self.warp_ready = false;
             }
+            self.moving = true;
+            return;
+        }
+        // Task_BumpBoulder: he walks in place until the boulder has taken its step.
+        if game.pushing > 0 {
+            game.tick(world, Input::default());
             self.moving = true;
             return;
         }
@@ -653,7 +692,11 @@ impl Controller {
         let m = world.map(&game.map);
         let running =
             run && game.running_shoes && m.allow_running && m.behavior(game.position) != 0x0a;
-        let stride = 1. / game.mount.map_or(if running { 8. } else { 16. }, |m| f32::from(m.ticks_per_tile()));
+        let stride = 1. / match (game.surf, game.mount) {
+            (Some(_), _) => f32::from(crate::surf::TICKS_PER_TILE),
+            (None, Some(m)) => f32::from(m.ticks_per_tile()),
+            (None, None) => if running { 8. } else { 16. },
+        };
         let steps = (stride / 0.035_f32).ceil() as usize;
         for _ in 0..steps {
             let before = self.position;
@@ -720,6 +763,18 @@ impl Controller {
                                 return;
                             }
                         }
+                    }
+                }
+                // CanStopSurfing: the body reaches land at the water's edge: the jump onto it (surf.rs). TryPushBoulder: the body presses a boulder
+                // with STRENGTH on (strength.rs); he walks in place and the field moves it.
+                if facing(vector) == d && self.at_edge(game, axis, d) {
+                    if game.surf.is_some() && game.stop_surfing(world, d) {
+                        self.jump_from = self.position;
+                        return;
+                    }
+                    if game.strength && game.push_boulder(world, d) {
+                        self.moving = true;
+                        return;
                     }
                 }
                 let old_cell = cell(self.position);

@@ -1,0 +1,84 @@
+//! SURF's and STRENGTH's part of the field (0.17.0, Modern only; surf.rs and strength.rs say the rules and FireRed's lines): once a frame,
+//! after the game's ticks, this takes what they left for the field to answer, and keeps the avatar's state as FireRed keeps it.
+//! - A boulder pushed (`pending_push`): the room's people move it (Actors::push_boulder) and its sound is played;
+//! - A at the water (`pending_surf`): fast water answers FireRed's own script; water to surf on starts the Pokemon's scene (the field move's
+//!   scene of field_move.rs, FH-17's Pokemon) and, once it is released, the jump onto the water (Game::start_surf);
+//! - the avatar's state (surf::keep): on the water he is surfing, with FH-17's Pokemon, else he is not.
+use super::*;
+use firered_native_prototype::core::Data;
+use firered_native_prototype::field_move::{self, SURF};
+use firered_native_prototype::surf::{self, Ask, Surfer};
+
+/// Whether a Pokemon of this kind can carry him on the water as the made files have it (the kind's ride model for the water).
+fn fits(catalog: &models::Catalog, species: u16) -> bool {
+    catalog.water_mount(species).is_some()
+}
+
+/// The scene for the party card's SURF or A at the water: `who` comes out beside him, and when it is released he jumps onto the water on
+/// it. Returns false (nothing started) while another scene runs.
+pub(super) fn begin(field: &mut field_screen::Field, s: &mut Simulation, data: &Data, party: &[firered_native_prototype::core::Pokemon], who: field_move::Doer) -> bool {
+    let (Some(species), Some(surfer)) = (who.species(party), Surfer::of(who, party)) else { return false };
+    if field.fx.is_some() || field.surf_use.is_some() || field.active() {
+        return false;
+    }
+    let target = s.game.position.offset(s.game.facing);
+    field.fx = Some(field_screen::FieldMoveFx::new(who.slot(), species, field_move::move_id(data, SURF), target));
+    field.surf_use = Some(surfer);
+    s.game.script_locked = true;
+    true
+}
+
+pub(super) fn drive(
+    mut s: ResMut<Simulation>,
+    session: Res<persistence::Session>,
+    mut field: ResMut<field_screen::Field>,
+    catalog: Res<models::Catalog>,
+    battle: Res<battle_screen::Screen>,
+    mut sound: ResMut<sound_device::SoundPlayer>,
+) {
+    let s = &mut *s;
+    // A boulder pushed: the people of the room move it.
+    if let Some((at, d)) = s.game.pending_push.take() {
+        if field.actors.push_boulder(at, d) {
+            sound.sounds.effect(firered_native_prototype::strength::PUSH_SOUND);
+        } else {
+            s.game.pushing = 0;
+        }
+    }
+    // A at the water.
+    if let Some(ask) = s.game.pending_surf.take() {
+        if !battle.active && s.game.pending_script.is_none() && field.fx.is_none() && !field.active() && field_move::is_on(&session.data, &session.state, SURF) {
+            match ask {
+                // GetInteractedWaterScript: the script FireRed says for fast water.
+                Ask::TooFast => {
+                    s.game.pending_script = Some((surf::CURRENT_TOO_FAST.into(), String::new()));
+                    s.game.script_locked = true;
+                }
+                // FH-5: one press, no question: FH-17's Pokemon comes out and he jumps onto the water on it.
+                Ask::Surf => {
+                    if let Some(who) = field_move::pick(&session.data, &session.state, SURF, None, &|m| fits(&catalog, m.species)) {
+                        begin(&mut field, s, &session.data, &session.state.party, who);
+                    }
+                }
+            }
+        }
+    }
+    // The scene is released: the jump onto the water.
+    if let Some(surfer) = field.surf_use {
+        let released = field.fx.as_ref().is_none_or(|fx| field_move::released(fx.frames));
+        if battle.active {
+            field.surf_use = None;
+            field.fx = None;
+            s.game.script_locked = false;
+        } else if released {
+            field.surf_use = None;
+            field.fx = None;
+            s.game.script_locked = false;
+            if s.game.start_surf(&s.world, surfer) && s.free_active {
+                s.free.begin_motion();
+            }
+        }
+    }
+    // The avatar's state, and the mirror of STRENGTH.
+    surf::keep(&mut s.game, &s.world, &session.data, &session.state, &|species| fits(&catalog, species));
+}

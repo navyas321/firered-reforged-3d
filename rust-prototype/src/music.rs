@@ -171,6 +171,19 @@ pub(super) fn cycling_theme(mounted: bool, region_section: &str, exists: &dyn Fn
     Some(if exists(BIKE_SONG) { BIKE_SONG } else { NO_SONG })
 }
 
+/// MUS_SURF (305, songs.h), by the name the music files carry.
+pub(super) const SURF_SONG: &str = "song-305";
+
+/// The song while surfing (overworld.c Overworld_PlaySpecialMapMusic, FldEff_UseSurf: MUS_SURF replaces the map's where
+/// Overworld_MusicCanOverrideMapMusic allows, the same sections as the bicycle's): the surf song, or silence when Setup has not made
+/// it; None when not on the water or the map keeps its own. On land again the map's own song returns (the next frame's theme).
+pub(super) fn surfing_theme(surfing: bool, region_section: &str, exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+    if !surfing || !firered_native_prototype::riding::bike_song_allowed(region_section) {
+        return None;
+    }
+    Some(if exists(SURF_SONG) { SURF_SONG } else { NO_SONG })
+}
+
 /// The theme for what is on screen: the map's own song on the field; in battle the wild or trainer battle
 /// theme, then the matching victory theme once you win, until you return. `ball_in_play`: a ball
 /// is still flying or rocking, so a catch the battle already knows about has not been seen yet and the
@@ -267,6 +280,12 @@ pub(super) fn update(
                 *told = true;
                 eprintln!("[music] riding: MUS_CYCLING ({BIKE_SONG}) is not in the installed music set: silent while riding");
             }
+            theme = t;
+        }
+    }
+    // Surfing: MUS_SURF (a file Setup has not made is silence, as for the bike).
+    if !battle.active && !from_script {
+        if let Some(t) = surfing_theme(s.game.surf.is_some(), &s.world.map(&s.game.map).region_section, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists()) {
             theme = t;
         }
     }
@@ -609,6 +628,23 @@ mod real_path_tests {
     }
     fn dir(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("fr3d-music-{name}-{}", std::process::id()))
+    }
+
+    /// While surfing MUS_SURF plays (the file Setup made), the map's own song returns on land, and Victory Road keeps its own.
+    #[test]
+    fn the_surf_song_plays_on_the_water_and_the_map_s_song_returns_on_land() {
+        let d = dir("surf");
+        let mut a = app("pallet", &d);
+        a.update();
+        assert_eq!(wanted(&a), Some("pallet"));
+        a.world_mut().resource_mut::<Simulation>().game.surf = Some(firered_native_prototype::surf::Surfer { species: 131, slot: 6, pid: 0 });
+        a.update();
+        assert_eq!(wanted(&a), Some(SURF_SONG));
+        a.world_mut().resource_mut::<Simulation>().game.surf = None;
+        a.update();
+        assert_eq!(wanted(&a), Some("pallet"), "back on land: the map's own song");
+        assert_eq!(surfing_theme(true, "MAPSEC_KANTO_VICTORY_ROAD", &|_| true), None, "Victory Road keeps its own");
+        let _ = std::fs::remove_dir_all(d);
     }
 
     /// A NEW GAME's opening asks for FireRed's songs in its order, keeps OAK's as it fades after the opening, and then the

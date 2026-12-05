@@ -17,6 +17,8 @@ use firered_native_prototype::list_move::{Dir, answer};
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Entry {
+    /// The Safari Zone game's first entry (gText_MenuRetire): leave the game and go back to the registration counter.
+    Retire,
     Pokedex,
     Pokemon,
     Bag,
@@ -29,6 +31,7 @@ pub(super) enum Entry {
 impl Entry {
     pub fn label(self) -> &'static str {
         match self {
+            Entry::Retire => "RETIRE",
             Entry::Pokedex => "POKéDEX",
             Entry::Pokemon => "POKéMON",
             Entry::Bag => "BAG",
@@ -41,6 +44,7 @@ impl Entry {
     }
     fn icon(self) -> (Icon, Accent) {
         match self {
+            Entry::Retire => (Icon::Exit, Accent::Flame),
             Entry::Pokedex => (Icon::Pokedex, Accent::Leaf),
             Entry::Pokemon => (Icon::Pokemon, Accent::Flame),
             Entry::Bag => (Icon::Bag, Accent::Sky),
@@ -53,6 +57,8 @@ impl Entry {
     /// FireRed's help sentence for the entry (strings.c, gStartMenuDesc_*), on one line.
     pub fn help(self) -> &'static str {
         match self {
+            // gStartMenuDesc_Retire (strings.c 906).
+            Entry::Retire => "Retire from the SAFARI GAME and return to the registration counter.",
             Entry::Pokedex => "A device that records POKéMON secrets upon meeting or catching them.",
             Entry::Pokemon => "Check and organize POKéMON that are traveling with you in your party.",
             Entry::Bag => "Equipped with pockets for storing items you bought, received, or found.",
@@ -87,6 +93,24 @@ impl StartMenu {
 pub(super) fn menu_entries(has_team: bool, has_dex: bool) -> Vec<Entry> {
     let mut v = if has_dex { vec![Entry::Pokedex] } else { Vec::new() };
     v.extend(entries(has_team));
+    v
+}
+
+/// The entries the menu shows in the field: in the Safari Zone game FireRed's own list (SetUpStartMenu_SafariZone: RETIRE first, no
+/// SAVE), else the ordinary one.
+pub(super) fn menu_list(state: &firered_native_prototype::core::State) -> Vec<Entry> {
+    let (has_team, has_dex) = (!state.party.is_empty(), state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG));
+    if !state.events.flag_get(firered_native_prototype::safari::SAFARI_MODE_FLAG) {
+        return menu_entries(has_team, has_dex);
+    }
+    let mut v = vec![Entry::Retire];
+    if has_dex {
+        v.push(Entry::Pokedex);
+    }
+    if has_team {
+        v.push(Entry::Pokemon);
+    }
+    v.extend([Entry::Bag, Entry::Player, Entry::Option, Entry::Exit]);
     v
 }
 
@@ -387,7 +411,7 @@ pub(super) fn controls(
     mut menu: ResMut<StartMenu>,
     keys: Res<ButtonInput<KeyCode>>,
     mut p: ResMut<Preferences>,
-    s: Res<Simulation>,
+    mut s: ResMut<Simulation>,
     battle: Res<battle_screen::Screen>,
     field: Res<field_screen::Field>,
     mut session: ResMut<persistence::Session>,
@@ -450,7 +474,7 @@ pub(super) fn controls(
     if hand.keys_used() {
         return;
     }
-    let list = menu_entries(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG));
+    let list = menu_list(&session.state);
     if !menu.open {
         if keys.just_pressed(KeyCode::Enter) && !boxes.blocks_field() && can_open(&p, &s, &battle, director.returning(), &field, &session, &team) {
             menu.open = true;
@@ -630,6 +654,12 @@ pub(super) fn controls(
                 p.reset_pending = false;
                 menu.back_to = Some(Back::Settings);
             }
+            // StartMenuSafariZoneRetireCallback (start_menu.c 546-552): the menu closes and SafariZoneRetirePrompt runs its script.
+            Action::Open(Entry::Retire) => {
+                menu.open = false;
+                menu.just_changed = true;
+                s.game.pending_script = Some((firered_native_prototype::safari::RETIRE_SCRIPT.into(), "Safari".into()));
+            }
             Action::Open(Entry::Save) => menu.open_save(&session),
             Action::Open(Entry::Exit) => menu.leaving = Some(0),
         }
@@ -663,18 +693,19 @@ pub(super) fn draw(
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
-    let list = menu_entries(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG));
+    let list = menu_list(&session.state);
     let cursor = menu.cursor.min(list.len().saturating_sub(1));
     let pad_ui = pad.shows_pad();
     let state = format!(
-        "{cursor} {list:?} {:?} {:?} {} {} {} {} {pad_ui} {}",
+        "{cursor} {list:?} {:?} {:?} {} {} {} {} {pad_ui} {} {:?}",
         (menu.picking, menu.asking, &menu.save_ask, menu.leaving),
         session.manual(),
         session.state.money,
         session.state.play_seconds / 60,
         place(&s),
         portraits.done,
-        session.state.party.iter().map(|m| format!("{}:{}:{}:{}", m.species, m.level, m.hp, m.status)).collect::<Vec<_>>().join(",")
+        session.state.party.iter().map(|m| format!("{}:{}:{}:{}", m.species, m.level, m.hp, m.status)).collect::<Vec<_>>().join(","),
+        (session.state.safari_steps, session.state.safari_balls)
     );
     if menu.drawn.as_ref() == Some(&state) {
         return;
@@ -744,6 +775,16 @@ pub(super) fn draw(
                 .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &place(&s), Some(&time)));
             root.spawn(Node { position_type: PositionType::Absolute, right: px(t::MARGIN), top: px(t::CHIP_TOP), ..default() })
                 .with_children(|x| parts::info_chip(x, &kit, Icon::Coin, &money, None));
+            // The Safari Zone game's window (DrawSafariZoneStatsWindow, gText_MenuSafariStats): the steps and the balls left.
+            if session.state.events.flag_get(firered_native_prototype::safari::SAFARI_MODE_FLAG) {
+                root.spawn(Node { position_type: PositionType::Absolute, left: px(t::MARGIN), top: px(t::CHIP_TOP + 56.), ..default() }).with_children(|x| {
+                    parts::panel(x, Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(t::PANEL_PAD)), ..default() }, |b| {
+                        for line in firered_native_prototype::safari::stats_text(session.state.safari_steps, session.state.safari_balls).lines() {
+                            b.spawn(kit.text(t::BODY, line, t::INK));
+                        }
+                    });
+                });
+            }
             root.spawn(Node {
                 position_type: PositionType::Absolute,
                 left: px(t::MARGIN),
