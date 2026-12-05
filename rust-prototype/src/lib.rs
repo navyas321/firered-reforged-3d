@@ -2110,6 +2110,77 @@ mod tests {
             assert_eq!((r.x, r.y, r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), (7, 4, Some(town), at), "{center}");
         }
     }
+    /// 0.21.0 (stretch 8): the maps tools/import_world.py names for Route 23, Victory Road, the Indigo Plateau with its Center, the
+    /// Elite Four's rooms, the Champion's room and the Hall of Fame. Route 22, its gate and the Viridian Gym were in already; Route 23's
+    /// house nothing links to is left out, as every unused house and every Center's Cable Club floor is.
+    const STRETCH_8_MAPS: [&str; 13] = [
+        "route23",
+        "victory_road_1f",
+        "victory_road_2f",
+        "victory_road_3f",
+        "indigo_plateau",
+        "indigo_center",
+        "indigo_center_2f",
+        "league_lorelei",
+        "league_bruno",
+        "league_agatha",
+        "league_lance",
+        "league_champion",
+        "hall_of_fame",
+    ];
+    #[test]
+    fn the_maps_of_stretch_8_are_in_the_world() {
+        let w = world();
+        for id in STRETCH_8_MAPS {
+            assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
+        }
+        assert!(!w.maps.iter().any(|m| m.id == "route23_unused_house"), "Route 23's unused house is left out");
+        assert!(w.maps.iter().any(|m| m.id == "viridian_gym"), "the Viridian Gym was in already");
+    }
+    /// The road to the League is joined edge to edge as FireRed's headers join it: Route 22's north edge is Route 23, whose north edge
+    /// is the Indigo Plateau (the offsets are all 0).
+    #[test]
+    fn route_22_goes_on_to_route_23_and_the_indigo_plateau() {
+        let w = world();
+        for (from, direction, to) in [("route22", "up", "route23"), ("route23", "down", "route22"), ("route23", "up", "indigo_plateau"), ("indigo_plateau", "down", "route23")] {
+            let c = w.map(from).connections.iter().find(|c| c.direction == direction).unwrap_or_else(|| panic!("{from} has no {direction} edge"));
+            assert_eq!((c.map.as_str(), c.offset), (to, 0), "{from} {direction}");
+        }
+        assert_eq!(w.destination("route22", Cell(8, -1)).unwrap().0, "route23");
+        assert_eq!(w.destination("route23", Cell(8, 160)).unwrap().0, "route22");
+        assert_eq!(w.destination("route23", Cell(8, -1)).unwrap().0, "indigo_plateau");
+        assert_eq!(w.destination("indigo_plateau", Cell(8, 20)).unwrap().0, "route23");
+    }
+    /// Every warp of the new maps has its way back: the cell it lands on warps to the map it came from (FireRed's own warps here are all
+    /// paired), and the warps of Route 23 (4), Victory Road's floors (2, 9 and 5) and the Center (3) are all there.
+    #[test]
+    fn every_warp_of_stretch_8_has_its_way_back() {
+        let w = world();
+        for id in STRETCH_8_MAPS {
+            for warp in &w.map(id).warps {
+                let back = w.map(&warp.map).warps.iter().find(|x| x.at == warp.to);
+                assert_eq!(back.map(|x| x.map.as_str()), Some(id), "{id} -> {} {:?}", warp.map, warp.to);
+            }
+        }
+        let has_all = |id: &str, n: usize| (0..n).all(|i| w.map(id).warps.iter().any(|x| x.source_index == i));
+        for (id, n) in [("route23", 4), ("victory_road_1f", 2), ("victory_road_2f", 9), ("victory_road_3f", 5), ("indigo_center", 3)] {
+            assert!(has_all(id, n), "{id}: FireRed's {n} warps");
+        }
+        // The League's rooms are one corridor: the Center's door at the top, then the four, the Champion and the Hall of Fame.
+        let mut at = "indigo_center".to_string();
+        for next in ["league_lorelei", "league_bruno", "league_agatha", "league_lance", "league_champion", "hall_of_fame"] {
+            assert!(w.map(&at).warps.iter().any(|x| x.map == next), "{at} leads to {next}");
+            at = next.to_string();
+        }
+    }
+    /// The Indigo Plateau is a place a whiteout wakes in and FLY lands on (heal_locations.json: the Center's 13,12 and the plateau's 11,7).
+    #[test]
+    fn the_indigo_plateau_is_a_heal_location() {
+        let w = world();
+        let r = w.respawns.iter().find(|r| r.map.as_deref() == Some("indigo_center")).expect("no heal location in indigo_center");
+        assert_eq!((r.x, r.y, r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), (13, 12, Some("indigo_plateau"), Cell(11, 7)));
+        assert!(w.map("indigo_center").walkable(Cell(13, 12)));
+    }
     fn open_world() -> World {
         let mut w = world();
         for m in &mut w.maps {
