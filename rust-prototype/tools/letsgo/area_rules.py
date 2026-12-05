@@ -551,12 +551,6 @@ def sources(things_by_model, kind):
 
 FILL_SCALES = (1.0,)          # SF-6a: a fill keeps its size: the nearest thing of its kind whose low geometry clears
 FILL_SHRINK = (0.75,)         # the cells one walks on; only if none can, the nearest at 0.75 (its count reported)
-# 0.17.2 (a map that keeps the model's own ground: Route 17): its lanes are far wider than the model's, so a blocked cell beside them
-# finds no thing that clears the open cells at 0.75. It then tries smaller sizes of the same thing (never below half), and after them
-# the nearest thing of its kind class from the same model: a tree cell a boulder, a fence or sign cell a boulder. Still never a fill on a
-# cell one walks on or over a way in.
-FILL_SHRINK_OWN = (0.75, 0.6, 0.5)
-KIND_CLASS = {'tree': ('tree', 'rock'), 'fence': ('fence', 'rock'), 'sign': ('sign', 'fence', 'rock'), 'rock': ('rock', 'tree')}
 
 
 def footprint(t, k):
@@ -635,7 +629,7 @@ def blocks_walk(fm, t, x, z, k, ground=None, taken=None, ways=()):
     """Whether a thing placed at cell (x, z), scaled by k, stands on a cell one walks on (SF-5a)."""
     return bool(reaches(fm, t, x, z, k, ground, taken, ways))
 
-def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, own_ground=False):
+def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0):
     """SF-6, S-3: each blocking cell under half covered gets a thing of its kind (the map's own models first, then the
     same area's, then any; nearest first) at its own size, the first whose low geometry stands on no cell one walks
     on and covers no way in (SF-5a, SF-6a, ways_in); if none can, the first of them at 0.75 that does; if none does,
@@ -651,44 +645,33 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, 
             if ch != 'X' or cover[z][x] >= 0.5:
                 continue
             kind = fill_kind(fm, x, z)
-
-            def pool_of(kind):
-                if kind not in pools:
-                    if kind == 'rock':
-                        pools[kind] = [(n, dict(kind='rock', parts=[p], centre=p['centre'])) for n, ps in rocks_by_model for p in ps]
-                        if min_rock:
-                            # R24: the pieces a cell's rock can be: whole rocks (at least `min_rock` across, with a body), when the models have any
-                            whole = [s for s in pools[kind] if max(s[1]['parts'][0]['bbox'][1] - s[1]['parts'][0]['bbox'][0],
-                                                                   s[1]['parts'][0]['bbox'][3] - s[1]['parts'][0]['bbox'][2]) >= min_rock
-                                     and has_a_body(s[1]['parts'][0]) and not is_cliff_face(s[1]['parts'][0])]
-                            pools[kind] = whole or pools[kind]
-                    else:
-                        pools[kind] = [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
-                return pools[kind]
-            if not pool_of(kind):
+            if kind not in pools:
+                if kind == 'rock':
+                    pools[kind] = [(n, dict(kind='rock', parts=[p], centre=p['centre'])) for n, ps in rocks_by_model for p in ps]
+                    if min_rock:
+                        # R24: the pieces a cell's rock can be: whole rocks (at least `min_rock` across, with a body), when the models have any
+                        whole = [s for s in pools[kind] if max(s[1]['parts'][0]['bbox'][1] - s[1]['parts'][0]['bbox'][0],
+                                                               s[1]['parts'][0]['bbox'][3] - s[1]['parts'][0]['bbox'][2]) >= min_rock
+                                 and has_a_body(s[1]['parts'][0]) and not is_cliff_face(s[1]['parts'][0])]
+                        pools[kind] = whole or pools[kind]
+                else:
+                    pools[kind] = [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
+            pool = pools[kind]
+            if not pool:
                 out.append(dict(cell=[x, z], kind=kind, source=None))
                 continue
-            chosen, shrunk, intrudes, used = None, False, 0, kind
-            for used in (KIND_CLASS.get(kind, (kind,)) if own_ground else (kind,)):
-                pool = pool_of(used)
-                if not pool:
+            order = {}
+            for n, _ in pool:
+                order.setdefault(n, len(order))
+            ranked = sorted(pool, key=lambda s: (order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
+            chosen = next(((n, t, k) for n, t in ranked for k in FILL_SCALES if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
+            shrunk = chosen is None
+            intrudes = 0
+            if shrunk:
+                chosen = next(((n, t, k) for n, t in ranked for k in FILL_SHRINK if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
+                if chosen is None:
+                    out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
                     continue
-                order = {}
-                for n, _ in pool:
-                    order.setdefault(n, len(order))
-                ranked = sorted(pool, key=lambda s: (order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
-                chosen = next(((n, t, k) for n, t in ranked for k in FILL_SCALES if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
-                shrunk = chosen is None
-                if shrunk:
-                    for k in (FILL_SHRINK_OWN if own_ground else FILL_SHRINK):
-                        chosen = next(((n, t, k) for n, t in ranked if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
-                        if chosen is not None:
-                            break
-                if chosen is not None:
-                    break
-            if chosen is None:
-                out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
-                continue
             name, t, k = chosen
             add_taken(fm, t, x, z, k, ground, taken, ways)
             p = t['parts'][0]

@@ -1572,8 +1572,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     things_by_model += [(n, v[1]) for n, v in others]
     rocks_by_model += [(n, v[2]) for n, v in others]
     heights['fill'] = area_rules.fill(fm, heights['cover'], things_by_model, rocks_by_model,
-                                      ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0,
-                                      own_ground=bool(MAPS.get(mid, {}).get('own_ground')))
+                                      ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0)
     heights['grass_missing'] = [[x, z] for x, z in sorted(kit_grass)]
     # SF-6 drawn: each Let's Go thing a fill takes is made once (its middle at the origin, its foot at height 0, in
     # the work folder), and all of them stand on their cells in ONE scene of the map (glb_merge: meshes and pictures

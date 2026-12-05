@@ -99,6 +99,12 @@ VERMILION_UNCLEAR = {("GenericBuilding2", (0x2a8, 0x2a9)): "window", ("SSAnne", 
 HIDEOUT_UNCLEAR = {("SilphCo", (0x28a, 0x292)): "vent", ("SilphCo", (0x2b8, 0x2b9, 0x2ba)): "shutter",
                    ("SilphCo", (0x310, 0x311)): "shutter"}
 
+# 0.17.2: the Hideout's barrier (B1F and B4F): the maps' own scripts set these four metatiles, with collision, while it is shut
+# (RocketHideout_B1F_EventScript_SetBarrier), so the plan holds them from the first frame. Named as Let's Go's "shutter", the part both
+# floors already have; no line of names.txt names them.
+HIDEOUT_BARRIER = [("SilphCo", [0x2ce, 0x2cf, 0x2d6, 0x2d7], "shutter",
+                    "0.17.2: the Hideout's barrier while shut (set by the map's script with collision), drawn as Let's Go's shutter")]
+
 
 def snake(name):
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", name).lower().replace("__", "_")
@@ -211,6 +217,13 @@ def make(names, root):
     kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True}
     kinds["seat"] = {"class": "cushion", "letsgo": ["zabuton", "cushion"], "stand": True}
     for ts, ids, kind, note in WALKABLE:
+        folder = sets[ts][0]
+        ids = [i for i in ids if (folder, i) not in seen]
+        for i in ids:
+            seen[(folder, i)] = kind
+        if ids:
+            rows.append({"tileset": folder, "ids": ["%03x" % i for i in ids], "kind": kind, "note": note})
+    for ts, ids, kind, note in HIDEOUT_BARRIER:
         folder = sets[ts][0]
         ids = [i for i in ids if (folder, i) not in seen]
         for i in ids:
