@@ -271,6 +271,22 @@ pub(super) struct LgImages {
     gpu: HashSet<AssetId<Image>>,
 }
 
+/// Logs the time of a system that took over 3 ms (`[SLOW]`, as `presentation::Slow`), when it ends.
+struct Timed(&'static str, std::time::Instant);
+impl Timed {
+    fn new(name: &'static str) -> Self {
+        Timed(name, std::time::Instant::now())
+    }
+}
+impl Drop for Timed {
+    fn drop(&mut self) {
+        let ms = self.1.elapsed().as_secs_f32() * 1000.;
+        if ms > 3. {
+            eprintln!("[SLOW] t={:.3} {} {ms:.1} ms", super::stutter_smoke::seconds(), self.0);
+        }
+    }
+}
+
 /// Every texture of each glTF file whose scene the game holds, kept as long as a scene of the file is (BL-3287). A texture
 /// that only a field material's extras name has no holder once its file is read, and Bevy 0.17 answers a request for a part
 /// nothing holds by reading and parsing the whole file again, one read per part asked for: each map file was read once per
@@ -337,6 +353,7 @@ pub(super) fn hold_textures(
     mut held: ResMut<GlbTextures>,
     mut tick: Local<u32>,
 ) {
+    let _slow = Timed::new("hold_textures");
     let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
     let wanted: Vec<String> = residency.handles.values().flatten().filter_map(file_of).chain(new_roots.iter().filter_map(|r| file_of(&r.0))).collect();
     for f in wanted {
@@ -413,6 +430,7 @@ pub(super) fn swap(
     mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32)>>,
     mut tick: Local<u32>,
 ) {
+    let _slow = Timed::new("letsgo_swap");
     // A scene let go (BL-3287) takes its glTF materials with it; the field material made from one is let go with it, or
     // its textures would stay.
     *tick += 1;
@@ -688,6 +706,7 @@ pub(super) fn look(look: Res<LookPass>, only: Res<LookOnly>, owners: Res<LgOwner
 /// Mipmaps + 8x anisotropic filtering for every loaded RGBA8 texture; clamp for light ramps.
 /// Alpha-tested foliage keeps its coverage in the smaller mips.
 pub(super) fn images(mut events: MessageReader<AssetEvent<Image>>, mut images: ResMut<Assets<Image>>, mut lg_images: ResMut<LgImages>, server: Res<AssetServer>) {
+    let _slow = Timed::new("letsgo_images");
     // Ramps registered after their image loaded.
     let pending: Vec<AssetId<Image>> = lg_images.clamp.difference(&lg_images.clamped).copied().collect();
     for id in pending {
