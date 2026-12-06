@@ -83,14 +83,27 @@ def test_no_house_is_drawn_with_a_mart_or_center_model():
         assert f.mislabelled(every) == [], f.mislabelled(every)
 
 
-def test_a_porch_in_front_of_the_door_is_not_a_wall():
-    """Bill's Sea Cottage: its steps and porch stand out in front of the door over the path cells; they are cut off the building, the walls stay."""
-    d = door('doorway_01', 51.0, 4.1, [])
+def test_only_the_parts_over_a_walked_on_cell_are_taken_off_a_building():
+    """Bill's Sea Cottage: its steps and porch stand over the path cells and are cut off the building; its walls, which cover none, stay."""
+    seen = []
+    class Rules:
+        def placed_cells(self, parts, src, dst, k, ground, fm, free, low=None):
+            seen.append([p['key'] for p in parts])
+            return ([(51, 5)] if parts[0]['key'] in ('porch', 'steps') else []), 0.
+    def mine(key, x0, x1, z0, z1, material, kind='building'):
+        return dict(part(key, x0, x1, z0, z1, kind), tris=[(material, [(x0, 0, z0)])])
+    parts = [mine('wall', 49, 53, 1.7, 4.85, 'house03'), mine('porch', 50, 53, 4.6, 5.75, 'house04'), mine('rail', 50, 53, 4.6, 4.7, 'house04'),
+             mine('steps', 50.5, 51.5, 5.75, 6.4, 'house04'), mine('door', 50.5, 51.5, 3.65, 4.6, 'doorway', 'door')]
+    d = door('doorway_01', 51.0, 4.1, ['door'])
+    d['bbox'] = (50.5, 51.5, 3.65, 4.6)
     d['opening'] = 'down'
-    assert f.in_front_of(part('porch', 50, 53, 4.6, 5.75), d) and f.in_front_of(part('steps', 50.5, 51.5, 5.75, 6.4), d)
-    assert not f.in_front_of(part('wall', 49, 53, 1.5, 4.5), d) and not f.in_front_of(part('door', 50.5, 51.5, 3.9, 4.3), d)
-    d['opening'] = 'up'
-    assert f.in_front_of(part('back', 50, 53, 1.0, 3.5), d) and not f.in_front_of(part('porch', 50, 53, 4.6, 5.75), d)
+    Rules.placed_cells = lambda self, parts, *a, **k: ([(51, 5)] if parts[0]['key'] in ('porch', 'steps') else [], 0.)
+    real, f.area_rules = f.area_rules, Rules()
+    try:
+        got = f.porch_off(parts, {'wall', 'porch', 'rail', 'steps', 'door'}, None, None, 1.0, None, None, [], d)
+    finally:
+        f.area_rules = real
+    assert got == {'wall', 'door'}, got   # the rail covers no cell alone but is the porch's own material
 
 
 if __name__ == '__main__':

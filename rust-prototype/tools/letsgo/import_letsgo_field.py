@@ -1057,11 +1057,30 @@ def landmark(entry):
     return entry['kind'] in ('gym', 'pc', 'shop', 'museum') or 'lab' in entry['map']
 
 
-def in_front_of(part, door, reach=0.3):
-    """Whether a part of a building lies wholly outside the wall its door is set in, on the side the door opens to (a porch, steps, an awning)."""
+def beyond_door(part, door, slack=0.05):
+    """Whether a part lies wholly outside the wall its door is set in, on the side the door opens to (the door's own box ends where the wall does)."""
     x0, x1, z0, z1 = part['bbox']
-    cx, cz = door['centre']
-    return {'down': z0 >= cz + reach, 'up': z1 <= cz - reach, 'right': x0 >= cx + reach, 'left': x1 <= cx - reach}.get(door['opening'], False)
+    dx0, dx1, dz0, dz1 = door['bbox']
+    return {'down': z0 >= dz1 - slack, 'up': z1 <= dz0 + slack, 'right': x0 >= dx1 - slack, 'left': x1 <= dx0 + slack}.get(door['opening'], False)
+
+
+def porch_off(parts, keep, src, dst, k, ground, fm, free, door):
+    """The parts of a placed building (a porch, steps) that stand over a cell one walks on, each judged alone, taken off `keep`, and with them the
+    rest of any material whose parts all stand outside the door's wall (a porch is made of one material, some of its parts cover a cell only with
+    the others). The walls and the door's own parts stay."""
+    low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
+    off = set()
+    for p in parts:
+        if p['kind'] == 'building':
+            cells, _ = area_rules.placed_cells([p], src, dst, k, ground, fm, free, low=low)
+            if cells:
+                off.add(p['key'])
+    first = lambda p: sorted({n for n, _ in p['tris']})[0] if p['tris'] else None
+    for m in {first(p) for p in parts if p['key'] in off}:
+        group = [p for p in parts if p['kind'] == 'building' and first(p) == m]
+        if group and all(beyond_door(p, door) for p in group):
+            off |= {p['key'] for p in group}
+    return set(keep) - off
 
 
 def fence_off(parts, keep, src, dst, k, ground, fm, free):
@@ -1109,12 +1128,11 @@ def place_building(models, cands, entry, fm, ground, log=print):
             if not cells:
                 return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
             if own and cand is cands[0]:
-                # S-24: a porch, steps or awning of the model's own building that stand out in front of its door, over the cells one walks up to it
-                # by, are not walls (Bill's Sea Cottage kept three path cells under its porch and was passed over for a stand-in): the building without
-                # them is the same building, and fits where the whole did not.
-                front = {p['key'] for p in kept if in_front_of(p, d)}
-                if front:
-                    keep_f = keep_k - front
+                # S-24: a porch or steps of the model's own building that stand over the cells one walks up to it by are not walls (Bill's Sea Cottage
+                # kept three path cells under its porch and was passed over for a stand-in): the building without those parts is the same building,
+                # and fits where the whole did not. Each part is judged alone, as a fence is (`fence_off`), and only the parts that cover a cell one walks on go.
+                keep_f = porch_off(kept, keep_k, src, dst, k, ground, fm, entry['cells'], d)
+                if keep_f != keep_k:
                     cells_f, dy_f = area_rules.placed_cells([p for p in parts if p['key'] in keep_f], src, dst, k, ground, fm, entry['cells'])
                     if not cells_f:
                         return dict(rec=rec, door=d, keep=keep_f, scale=k, dy=dy_f, src=src, dst=dst, cells=[], shrunk=False)
