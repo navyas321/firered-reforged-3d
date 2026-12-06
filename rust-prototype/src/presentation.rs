@@ -2583,7 +2583,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         marks.spawn(c, meshes, picture.clone());
     }
     let mut walls = Quads::default();
-    let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan.walls);
+    let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan);
     for b in &drawn {
         walls.block(b.rect, b.height, look.wall.1);
     }
