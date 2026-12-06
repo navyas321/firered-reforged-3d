@@ -4278,20 +4278,21 @@ fainted!".into(), id: None },
     /// the side's marks (a clear event, no marks of its own). Through the director's own beats for a turn, BATTLE SCENES FULL.
     #[test]
     fn no_mark_is_left_under_a_pokemon_that_faints() {
-        let play = |to: u16| {
+        // `by` hits `side` (any of the four places: the player's own are 0 and 2, the foe's 1 and 3).
+        let play = |by: usize, side: usize, to: u16| {
             let mut p = Player::default();
             p.battle_scenes = firered_native_prototype::big_moments::Scenes::Full;
-            p.boxes = four([mon(0, "Pidgey", 20, 20, 0), mon(1, "Kakuna", 20, 20, 0)]);
+            p.boxes = [mon(0, "Pidgey", 20, 20, 0), mon(1, "Kakuna", 20, 20, 0), mon(2, "Rattata", 20, 20, 0), mon(3, "Weedle", 20, 20, 0)];
             let mut ev = vec![
-                ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_FLAMETHROWER".into(), class: AttackClass::Special, at_self: false, plays: true, charging: false, turn: 0 },
+                ShowEvent::AttackAnimation { side: by as u8, target: side as u8, move_id: "MOVE_FLAMETHROWER".into(), class: AttackClass::Special, at_self: false, plays: true, charging: false, turn: 0 },
                 ShowEvent::WaitAnimation,
-                ShowEvent::HitAnimation { side: 1, plays: true },
+                ShowEvent::HitAnimation { side: side as u8, plays: true },
                 ShowEvent::WaitState,
-                ShowEvent::HealthBarUpdate { side: 1, from: 20, to, max: 20, plays: true },
-                ShowEvent::DataHpUpdate { side: 1, from: 20, to, max: 20, substitute: false },
+                ShowEvent::HealthBarUpdate { side: side as u8, from: 20, to, max: 20, plays: true },
+                ShowEvent::DataHpUpdate { side: side as u8, from: 20, to, max: 20, substitute: false },
             ];
             if to == 0 {
-                ev.push(ShowEvent::FaintAnimation { side: 1 });
+                ev.push(ShowEvent::FaintAnimation { side: side as u8 });
             }
             p.chosen(turn_beats(&ev, false, "", true));
             let mut seen: Vec<MarkEvent> = vec![];
@@ -4303,11 +4304,14 @@ fainted!".into(), id: None },
             }
             seen
         };
-        let survived = play(5);
-        assert!(survived.iter().any(|m| !m.clear && m.side == 1 && !m.marks.is_empty()), "a hit the target survives leaves its mark: {survived:?}");
-        let fainted = play(0);
-        assert!(fainted.iter().all(|m| m.clear), "the hit that faints leaves no mark under its target: {fainted:?}");
-        assert!(fainted.last().is_some_and(|m| m.clear && m.side == 1), "the faint clears the side's marks: {fainted:?}");
+        // The foe's Pokemon and the player's own, in a single battle and in a double: the same rule on every place.
+        for (by, side) in [(0, 1), (1, 0), (1, 2), (3, 0), (0, 3), (2, 1)] {
+            let survived = play(by, side, 5);
+            assert!(survived.iter().any(|m| !m.clear && m.side == side && !m.marks.is_empty()), "{by} hits {side}, which survives: it leaves its mark: {survived:?}");
+            let fainted = play(by, side, 0);
+            assert!(fainted.iter().all(|m| m.clear), "{by} hits {side}, which faints: the hit leaves no mark under it: {fainted:?}");
+            assert!(fainted.last().is_some_and(|m| m.clear && m.side == side), "{by} hits {side}: the faint clears that place's marks: {fainted:?}");
+        }
     }
 
     /// The engine says a side is back before its release look; the Pokemon is shown after that look, not before it (and a cancelled

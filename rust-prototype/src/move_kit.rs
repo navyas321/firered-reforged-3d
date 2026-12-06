@@ -30,7 +30,7 @@ pub(super) fn dense_or_own(e: &Emitter, dense_on: bool) -> Emitting {
 }
 
 /// The kit's own plain pictures, by name, and the frames of each one's sheet.
-pub(super) const PICTURES: [(&str, u32); 10] = [("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1), ("arrow_up", 1), ("arrow_down", 1)];
+pub(super) const PICTURES: [(&str, u32); 11] = [("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1), ("arrow_up", 1), ("arrow_down", 1), ("scuff", 1)];
 const N: usize = 64;
 
 /// The shared shapes and pictures, made once (at the game's start: setup in move_look.rs).
@@ -39,6 +39,8 @@ pub(super) struct Kit {
     pub sphere: Handle<Mesh>,
     pub cone: Handle<Mesh>,
     pub ring: Handle<Mesh>,
+    /// The flat square (2 m across) a ground mark's "scuff" picture is laid on.
+    pub scuff: Handle<Mesh>,
     pub cylinder: Handle<Mesh>,
     pub slash: Handle<Mesh>,
     pub quad: Handle<Mesh>,
@@ -53,6 +55,7 @@ impl Kit {
             sphere: meshes.add(Sphere::new(1.).mesh().uv(24, 12)),
             cone: meshes.add(Cone::new(0.5, 1.)),
             ring: meshes.add(Annulus::new(0.82, 1.)),
+            scuff: meshes.add(Rectangle::new(2., 2.)),
             cylinder: meshes.add(Cylinder::new(1., 1.)),
             slash: meshes.add(slash_mesh()),
             quad: meshes.add(Rectangle::new(1., 1.)),
@@ -201,11 +204,64 @@ fn picture(name: &str, frames: u32) -> Image {
 }
 
 /// A picture's opacity at (u, v), both -1 to 1 across it; `frame` varies a sheet's frames.
+/// The opacity of the ground-mark picture at (u, v), -1 to 1: the blotch's edge is torn (three waves round it), grain breaks the inside up, and flecks
+/// lie beyond the edge. Fixed by the pixel, so every mark wears the same picture (each is turned and stretched its own way when it is laid).
+pub(super) fn scuff_alpha(u: f32, v: f32) -> f32 {
+    let d = (u * u + v * v).sqrt();
+    let a = v.atan2(u);
+    let edge = 0.52 + 0.16 * (3. * a + 1.).sin() + 0.1 * (5. * a + 2.).sin() + 0.06 * (9. * a).sin();
+    let grain = ((u * 127.1 + v * 311.7).sin() * 43758.547).fract().abs();
+    let body = ((edge - d) / 0.1).clamp(0., 1.);
+    let inside = body * (0.35 + 0.65 * grain.powf(0.6));
+    let fleck = if d > edge && d < edge + 0.28 && grain > 0.93 { 0.75 } else { 0. };
+    inside.max(fleck)
+}
+
+#[cfg(test)]
+mod scuff_tests {
+    use super::scuff_alpha;
+
+    /// The ground mark's picture is a torn blotch with grain: no pixel outside its reach, no even disc inside it (the alpha takes many values, a
+    /// good part of the middle is broken up) and its edge is not round (it dies at different distances in different directions).
+    #[test]
+    fn a_ground_marks_picture_is_broken_up_and_not_round() {
+        assert_eq!(scuff_alpha(0.97, 0.97), 0.);
+        let mut levels = std::collections::BTreeSet::new();
+        let (mut sum, mut n, mut holes) = (0., 0, 0);
+        for iy in 0..64 {
+            for ix in 0..64 {
+                let (u, v) = ((ix as f32 + 0.5) / 32. - 1., (iy as f32 + 0.5) / 32. - 1.);
+                let a = scuff_alpha(u, v);
+                levels.insert((a * 64.) as u32);
+                if (u * u + v * v).sqrt() < 0.4 {
+                    sum += a;
+                    n += 1;
+                    holes += usize::from(a < 0.6);
+                }
+            }
+        }
+        let mean = sum / n as f32;
+        assert!(levels.len() > 20, "{} levels", levels.len());
+        assert!((0.3..0.85).contains(&mean), "the middle is {mean} opaque on average");
+        assert!(holes * 5 > n, "{holes} of {n} pixels of the middle are thin: it is broken up");
+        let reach: Vec<f32> = (0..24)
+            .map(|k| {
+                let a = k as f32 / 24. * std::f32::consts::TAU;
+                (0..100).map(|i| i as f32 / 100.).take_while(|d| scuff_alpha(a.cos() * d, a.sin() * d) > 0.02 || *d < 0.15).last().unwrap_or(0.)
+            })
+            .collect();
+        let (lo, hi) = (reach.iter().cloned().fold(2., f32::min), reach.iter().cloned().fold(0., f32::max));
+        assert!(hi - lo > 0.2, "its edge reaches {lo} to {hi}: not round");
+    }
+}
+
 fn picture_alpha(name: &str, u: f32, v: f32, frame: u32) -> f32 {
     let d = (u * u + v * v).sqrt();
     match name {
         // A star of four points over a soft heart.
         "spark" => ((1. - (u.abs().powf(0.5) + v.abs().powf(0.5)).powi(2) * 0.55).max(0.)).powi(2) + (1. - d * 1.6).max(0.),
+        // A mark on the ground (MO-21): a blotch with a torn edge, grain through it and flecks round it; never an even disc.
+        "scuff" => scuff_alpha(u, v),
         // A thin ring.
         "ring" => (1. - ((d - 0.78) / 0.14).abs()).max(0.),
         // A cloud: a few soft blobs, each frame arranged differently.

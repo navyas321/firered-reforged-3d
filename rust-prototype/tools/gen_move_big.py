@@ -23,22 +23,23 @@ NAMED = {
 # What stays on the ground after a move of this type (MO-21): a scorch after fire, a puddle after water, frost after ice, a crack after
 # ground, cut grass, dust where a Pokemon lands or falls, static after lightning.
 MARK_OF_TYPE = {'FIRE': 'scorch', 'WATER': 'puddle', 'ICE': 'frost', 'GROUND': 'crack', 'ROCK': 'crack', 'GRASS': 'cut_grass', 'ELECTRIC': 'static',
-                'DARK': 'shadow', 'GHOST': 'shadow', 'POISON': 'puddle', 'PSYCHIC': 'ring', 'DRAGON': 'scorch', 'STEEL': 'static', 'FAIRY': 'ring',
+                'DARK': 'shadow', 'GHOST': 'shadow', 'POISON': 'puddle', 'PSYCHIC': 'dust', 'DRAGON': 'scorch', 'STEEL': 'static', 'FAIRY': 'dust',
                 'NORMAL': 'dust', 'FIGHTING': 'crack', 'FLYING': 'dust', 'BUG': 'cut_grass'}
-# The marks: a flat disc each, one piece (MO-30), drawn by the kit's own ring. r is a part of the height of the target, alpha runs
-# over the mark's 8 seconds, `blend` is "dark" for the ones that take light away.
+# The marks: what a hit leaves ON THE GROUND (MO-21, MO-30): a scuff, a scorch or a splash, broken up (a torn edge and flecks), lying flat in its own
+# colour, drawn by the kit's "scuff" picture. `rgb` is the colour it is drawn in, a damaged ground's, never a light: a mark takes colour away from the
+# ground or stains it, it does not glow (a pale even ring under a Pokemon that survived the hit read as a halo). r is a part of the height of the
+# target, alpha runs over the mark's life (FADE_SECS). The two without an `rgb` are the Mega scene's own field (MO-28), not hit marks.
 MARKS = {
-    'scorch': dict(r=0.7, blend='dark', alpha=[0.75, 0.0], white=0.0),
-    'scorch_long': dict(r=1.1, blend='dark', alpha=[0.75, 0.0], white=0.0),
-    'scorch_sign': dict(r=0.9, blend='dark', alpha=[0.8, 0.0], white=0.0),
-    'puddle': dict(r=0.6, blend='add', alpha=[0.55, 0.0], white=0.3),
-    'frost': dict(r=0.8, blend='add', alpha=[0.7, 0.0], white=0.7),
-    'crack': dict(r=0.8, blend='dark', alpha=[0.7, 0.0], white=0.0),
-    'cut_grass': dict(r=0.7, blend='add', alpha=[0.5, 0.0], white=0.1),
-    'static': dict(r=0.6, blend='add', alpha=[0.6, 0.0], white=0.5),
-    'shadow': dict(r=0.7, blend='dark', alpha=[0.6, 0.0], white=0.0),
-    'ring': dict(r=0.6, blend='add', alpha=[0.5, 0.0], white=0.4),
-    'dust': dict(r=0.5, blend='add', alpha=[0.45, 0.0], white=0.6),
+    'scorch': dict(r=0.7, blend='dark', alpha=[0.7, 0.0], white=0.0, rgb=[0.10, 0.07, 0.05]),
+    'scorch_long': dict(r=1.1, blend='dark', alpha=[0.7, 0.0], white=0.0, rgb=[0.10, 0.07, 0.05]),
+    'scorch_sign': dict(r=0.9, blend='dark', alpha=[0.75, 0.0], white=0.0, rgb=[0.10, 0.07, 0.05]),
+    'puddle': dict(r=0.6, blend='dark', alpha=[0.55, 0.0], white=0.0, rgb=[0.10, 0.20, 0.32]),
+    'frost': dict(r=0.8, blend='dark', alpha=[0.6, 0.0], white=0.0, rgb=[0.30, 0.42, 0.52]),
+    'crack': dict(r=0.8, blend='dark', alpha=[0.7, 0.0], white=0.0, rgb=[0.12, 0.10, 0.09]),
+    'cut_grass': dict(r=0.7, blend='dark', alpha=[0.6, 0.0], white=0.0, rgb=[0.17, 0.31, 0.09]),
+    'static': dict(r=0.6, blend='dark', alpha=[0.65, 0.0], white=0.0, rgb=[0.13, 0.11, 0.05]),
+    'shadow': dict(r=0.7, blend='dark', alpha=[0.6, 0.0], white=0.0, rgb=[0.09, 0.06, 0.13]),
+    'dust': dict(r=0.5, blend='dark', alpha=[0.5, 0.0], white=0.0, rgb=[0.42, 0.33, 0.24]),
     # The Mega scene's field (MO-28): light on the ground and a ring of wind in the grass.
     'light': dict(r=1.1, blend='add', alpha=[0.6, 0.0], white=0.8),
     'wind': dict(r=1.5, blend='add', alpha=[0.35, 0.0], white=0.5),
@@ -47,7 +48,7 @@ MARKS = {
 # too), but only the legendary gets the extra shot. Matched on the species' name.
 LEGEND = {'MOVE_AEROBLAST': ['LUGIA'], 'MOVE_SACRED_FIRE': ['HO_OH', 'HO-OH', 'HOOH'], 'MOVE_DOOM_DESIRE': ['JIRACHI'], 'MOVE_PSYCHO_BOOST': ['DEOXYS'],
           'MOVE_LUSTER_PURGE': ['LATIOS'], 'MOVE_MIST_BALL': ['LATIAS']}
-FADE_SECS = 8.0
+FADE_SECS = 2.0
 MOST_MARKS = 6
 
 
