@@ -7786,60 +7786,91 @@ mod chooser_tests {
         Forget { slot: usize, move_at: Option<usize> },
     }
 
-    /// The man on the bridge after Nugget Bridge, talked to: what the game does, frame by frame (explore).
+    /// Route 24, after the five trainers of NUGGET BRIDGE: the player walks east onto the bridge's last cells (his own key) and the Rocket's scene
+    /// runs on its own as FireRed's script has it (Route24_EventScript_RocketTrigger, BattleRocket): the Nugget and its line, the offer, the
+    /// ROCKET song (MUS_ENCOUNTER_ROCKET, 283) held from the offer to the battle with the Rocket (trainer 356), which is the script's last step
+    /// the field takes (the lines after it are run by the script trace in field.rs). The sound clock runs, as in the game: a fanfare ends.
     #[test]
-    fn route24_rocket_explore() {
+    fn route24_rocket_scene_from_the_bridge_to_the_battle_with_its_song() {
         let mut app = app_in("Route24", &[("CHARMANDER", 12)], &[], &[]);
+        let world = app.world().resource::<Simulation>().world.clone();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let dir = std::env::temp_dir().join(format!("fr3d-route24-rocket-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("music")).unwrap();
+        let rocket_song = super::super::music::encounter_file(283).unwrap();
+        for f in [rocket_song, "battle_trainer"] {
+            std::fs::write(dir.join("music").join(format!("{f}.wav")), b"").unwrap();
+        }
         app.world_mut().resource_mut::<Preferences>().actor_scenes = true;
+        app.insert_resource(super::super::music::Music::new(dir.clone(), true))
+            .init_resource::<super::super::battle_director::Director>()
+            .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
+            .add_systems(Update, super::super::music::update.after(update))
+            .add_systems(Update, super::super::sound_device::advance);
+        app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
+        // The bridge's five trainers have been fought (none of them stops him), the Rocket not.
+        {
+            let probe = Field::new(0);
+            for npc in &world.map(&app.world().resource::<Simulation>().game.map).npcs {
+                if let Some(id) = Vm::start(&probe.data, &npc.script).ok().and_then(|vm| vm.peek_trainer(&probe.data)) {
+                    if id != 356 {
+                        app.world_mut().resource_mut::<Session>().state.events.flag_set(0x500 + id);
+                    }
+                }
+            }
+        }
         for _ in 0..30 {
             app.update();
         }
-        let script = "Route24_EventScript_Rocket";
-        let (at, away) = {
-            let field = app.world().resource::<Field>();
-            let a = field.actors.actors.iter().find(|a| a.object.script == script).expect("the man is there");
-            (a.at, a.facing)
-        };
-        eprintln!("man at {at:?} facing {away:?} present");
+        // The player's own key: east from the cell before the triggers (10,15 and 11,15), until the scene has him.
         {
             let mut sim = app.world_mut().resource_mut::<Simulation>();
-            let towards = Cell(-1, 0);
-            sim.game.position = at.offset(towards);
+            sim.game.position = Cell(9, 15);
             sim.game.facing = Cell(1, 0);
-            let world = sim.world.clone();
-            sim.game.interact(&world);
-            eprintln!("pending {:?}", sim.game.pending_script);
+            sim.game.motion = None;
         }
-        let mut last = String::new();
-        for frame in 0..1500 {
+        let mut lines: Vec<String> = Vec::new();
+        let mut heard: Vec<&'static str> = Vec::new();
+        let mut began = false;
+        for n in 0..3000u32 {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
             {
                 let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
                 keys.reset_all();
-                if frame % 4 == 0 {
+                if n % 4 == 0 {
                     keys.press(KeyCode::Space);
                 }
             }
-            app.update();
-            let sim = app.world().resource::<Simulation>();
-            let field = app.world().resource::<Field>();
-            let b = app.world().resource::<super::super::battle_screen::Screen>();
-            let now = format!(
-                "dialogue {:?} | waiting {:?} | vm {} | battle {} | music {:?}",
-                sim.game.dialogue.as_ref().map(|d| d.1.get(d.2).cloned().unwrap_or_default()),
-                field.waiting,
-                field.vm.is_some(),
-                b.active,
-                app.world().resource::<super::super::script_music::ScriptMusic>().log.last()
-            );
-            if now != last {
-                eprintln!("{frame}: {now}");
-                last = now;
+            {
+                let mut sim = app.world_mut().resource_mut::<Simulation>();
+                let sim = &mut *sim;
+                if !sim.game.script_locked && sim.game.pending_script.is_none() && sim.game.dialogue.is_none() {
+                    sim.game.tick(&sim.world, Input { direction: Some(Cell(1, 0)), ..Default::default() });
+                }
             }
-            if b.active {
+            app.update();
+            let line = app.world().resource::<Simulation>().game.dialogue.as_ref().and_then(|(_, pages, at)| pages.get(*at).cloned());
+            if let Some(line) = line {
+                if lines.last() != Some(&line) {
+                    lines.push(line);
+                }
+            }
+            let wanted = app.world().resource::<super::super::music::Music>().wanted.unwrap_or("");
+            if heard.last() != Some(&wanted) {
+                heard.push(wanted);
+            }
+            if app.world().resource::<super::super::battle_screen::Screen>().active {
+                began = true;
                 break;
             }
         }
+        let because = app.world().resource::<Field>().ended_because.clone();
+        assert!(began, "the Rocket's battle never began: {lines:?} {heard:?} {because}");
+        assert!(lines.iter().any(|l| l.contains("RED received a NUGGET")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("join TEAM ROCKET")), "{lines:?}");
+        // The Rocket song is asked for after the offer is made and is what is wanted when the battle begins.
+        assert!(heard.contains(&rocket_song), "MUS_ENCOUNTER_ROCKET was never asked for: {heard:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A game standing on the map whose decomp name is `source` (a house, a town) with `team` (kind, level) and variables set.
