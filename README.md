@@ -54,6 +54,8 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 | *A first catch opens its POKéDEX page.* | *A trainer's battle opens face to face, as in Let's Go.* |
 | ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) | ![Viridian City's Mart](docs/screenshots/reforged-mart-room.jpg) |
 | *Healing at a Pokémon Center: your team's balls on the machine.* | *Viridian City's Mart, built from Let's Go's furniture.* |
+| ![A battle in Pallet Town](docs/screenshots/reforged-battle-anywhere.jpg) | ![Another battle in town](docs/screenshots/reforged-battle-anywhere-2.jpg) |
+| *Battles happen right where you stand, with the town looking on.* | *No separate arena: the street is the stage.* |
 | ![The start menu](docs/screenshots/screen-start-menu.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
 | *The start menu, with your team.* | *OPTION's RULES: Modern, FireRed original, or your own mix.* |
 
