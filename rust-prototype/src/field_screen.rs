@@ -7786,6 +7786,62 @@ mod chooser_tests {
         Forget { slot: usize, move_at: Option<usize> },
     }
 
+    /// The man on the bridge after Nugget Bridge, talked to: what the game does, frame by frame (explore).
+    #[test]
+    fn route24_rocket_explore() {
+        let mut app = app_in("Route24", &[("CHARMANDER", 12)], &[], &[]);
+        app.world_mut().resource_mut::<Preferences>().actor_scenes = true;
+        for _ in 0..30 {
+            app.update();
+        }
+        let script = "Route24_EventScript_Rocket";
+        let (at, away) = {
+            let field = app.world().resource::<Field>();
+            let a = field.actors.actors.iter().find(|a| a.object.script == script).expect("the man is there");
+            (a.at, a.facing)
+        };
+        eprintln!("man at {at:?} facing {away:?} present");
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            let towards = Cell(-1, 0);
+            sim.game.position = at.offset(towards);
+            sim.game.facing = Cell(1, 0);
+            let world = sim.world.clone();
+            sim.game.interact(&world);
+            eprintln!("pending {:?}", sim.game.pending_script);
+        }
+        let mut last = String::new();
+        for frame in 0..1500 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+            {
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.reset_all();
+                if frame % 4 == 0 {
+                    keys.press(KeyCode::Space);
+                }
+            }
+            app.update();
+            let sim = app.world().resource::<Simulation>();
+            let field = app.world().resource::<Field>();
+            let b = app.world().resource::<super::super::battle_screen::Screen>();
+            let now = format!(
+                "dialogue {:?} | waiting {:?} | vm {} | battle {} | music {:?}",
+                sim.game.dialogue.as_ref().map(|d| d.1.get(d.2).cloned().unwrap_or_default()),
+                field.waiting,
+                field.vm.is_some(),
+                b.active,
+                app.world().resource::<super::super::script_music::ScriptMusic>().log.last()
+            );
+            if now != last {
+                eprintln!("{frame}: {now}");
+                last = now;
+            }
+            if b.active {
+                break;
+            }
+        }
+    }
+
     /// A game standing on the map whose decomp name is `source` (a house, a town) with `team` (kind, level) and variables set.
     pub(super) fn app_in(source: &str, team: &[(&str, u8)], flags: &[u16], vars: &[(u16, u16)]) -> App {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();

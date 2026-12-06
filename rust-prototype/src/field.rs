@@ -1875,6 +1875,43 @@ mod tests {
     use super::*;
     use crate::core::State;
 
+    /// The Team Rocket man on the bridge after Nugget Bridge (Route24_EventScript_Rocket*), run whole through the script runner.
+    #[test]
+    fn route24_rocket_trace() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        for label in ["Route24_EventScript_RocketTriggerRight", "Route24_EventScript_RocketTriggerLeft", "Route24_EventScript_Rocket"] {
+            let mut state = State::new(&core, 42, 1234);
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut trace = Vec::new();
+            for _ in 0..512 {
+                match vm.run(&field, &core, &mut state, 64) {
+                    Ok(Step::End) => {
+                        trace.push("END".to_string());
+                        break;
+                    }
+                    Ok(Step::Host(h)) => {
+                        if matches!(h, Host::Choice(_)) {
+                            state.events.var_set(0x800D, 1).unwrap();
+                        }
+                        if let Host::Special { destination, .. } = &h {
+                            state.events.var_set(destination.unwrap_or(0x800D), 0).unwrap();
+                        }
+                        trace.push(format!("{h:?}"));
+                    }
+                    Ok(Step::Budget) => {}
+                    Err(e) => {
+                        trace.push(format!("ERROR {e}"));
+                        break;
+                    }
+                }
+            }
+            eprintln!("== {label}
+{}", trace.join("
+"));
+        }
+    }
+
     #[test]
     fn starter_choice_script_gives_mon_and_buffers_species() {
         let field = Data::source();
