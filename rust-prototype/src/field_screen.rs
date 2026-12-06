@@ -1660,11 +1660,12 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.get(pick)) {
         // One string of two pages (sText_EnemyAboutToSwitchPkmn): the first is followed by "\p" and waits for the button
         // (its id carries the page mark), the question, the string's last page, does not: the chooser opens at once.
-        b.say(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN#"));
-        b.say(format!("Will {} change POKéMON?", session.state.player_name()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
+        let [about, question] = super::battle_screen::shift_pages(&field.trainer_label, &next.name, &session.state.player_name());
+        b.say(about, Some("STRINGID_ENEMYABOUTTOSWITCHPKMN#"));
+        b.say(question, Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
         b.winner = None;
         // The first page stays up above the question while the chooser is open (the owner: which Pokemon is coming next).
-        battle.about = Some(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()));
+        battle.about = Some(super::battle_screen::shift_pages(&field.trainer_label, &next.name, &session.state.player_name())[0].clone());
         field.shift_pending = true;
         // The party screen is not opened yet: the fainted line waits for its button, the two lines follow, then the YES/NO box
         // (Cmd_yesnobox); YES opens the party screen (team_in_battle), NO lets the foe's next Pokémon come in.
