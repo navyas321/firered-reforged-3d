@@ -89,6 +89,10 @@ pub struct Row {
     /// still that import's, until Setup adds the files again (the recipe raise offers it).
     #[serde(default)]
     pub was: Option<String>,
+    /// A Pokemon's footprint at the size it is drawn, in metres from the model's own origin: half its width, how far it reaches behind
+    /// (the tail) and in front of it (the nose), measured from its model's bounds (the Let's Go import). `settle` reads it.
+    #[serde(default)]
+    pub foot: Option<[f32; 3]>,
     #[serde(skip)]
     key: Option<String>,
 }
@@ -205,6 +209,10 @@ impl Table {
     pub fn is_person(&self, graphics: &str) -> bool {
         self.row(graphics).is_some_and(|r| r.kind == Kind::Person)
     }
+    /// The footprint of the Pokemon the catalog key `key` draws (`Row::foot`), if the table has one.
+    pub fn foot_of_key(&self, key: &str) -> Option<[f32; 3]> {
+        self.kinds.values().find(|r| r.kind == Kind::Pokemon && r.key() == Some(key)).and_then(|r| r.foot)
+    }
     /// The exhibit model's key for a species constant (`SPECIES_AERODACTYL`), if the table has one.
     pub fn exhibit_key(&self, species: &str) -> Option<String> {
         self.exhibits.get(species).map(|e| format!("thing_{}", e.name))
@@ -235,6 +243,80 @@ impl Table {
         }
         graphics.to_owned()
     }
+}
+/// How far a Pokemon may be nudged off the middle of its cell, in cells: it stays inside the cell it stands on.
+const NUDGE: f32 = 0.45;
+/// Where a field Pokemon stands and which way it turns so that its model does not reach into a solid cell (SLOWBRO's tail in
+/// Cerulean's house): `facing` is the way it is turned (one of the four ways), `shift` how far it is nudged from the middle of its
+/// cell in x and z (cells), `clip` how far it still reaches into solid cells in cells (0 when it is clear).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settled {
+    pub facing: (i32, i32),
+    pub shift: (f32, f32),
+    pub clip: f32,
+}
+/// The rule for every Pokemon FireRed places in the world and every map (BL: the SLOWBRO that put its tail into a house): the model
+/// keeps Let's Go's size and the cell it stands on. It first stays as it faces, nudged within its cell away from the solid cells
+/// it reaches into; if it still reaches into one, it is turned a quarter or a half turn so its long side runs along free cells
+/// (the way that reaches least wins; a tie keeps the way it faces, then the smaller nudge). `foot` is `Row::foot`; `facing` the
+/// way it is turned now (a step in x or z); `solid(dx, dz)` whether the cell that far from its own is solid.
+pub fn settle(foot: [f32; 3], facing: (i32, i32), solid: impl Fn(i32, i32) -> bool) -> Settled {
+    let [wide, back, front] = foot;
+    // The ways, the one it faces first, then the others.
+    let mut ways = vec![facing];
+    for w in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+        if !ways.contains(&w) {
+            ways.push(w);
+        }
+    }
+    // How far it reaches from the middle of its cell towards +x, -x, +z, -z when turned `way` (the model faces +z when it is (0, 1)).
+    let reach = |way: (i32, i32)| -> [f32; 4] {
+        let towards = |d: (i32, i32)| match (d.0 * way.0 + d.1 * way.1, d.0 * way.1 - d.1 * way.0) {
+            (1, _) => front,
+            (-1, _) => back,
+            _ => wide,
+        };
+        [towards((1, 0)), towards((-1, 0)), towards((0, 1)), towards((0, -1))]
+    };
+    let mut best: Option<Settled> = None;
+    let mut best_key = (f32::MAX, 1u8, f32::MAX);
+    for (turned, way) in ways.iter().enumerate() {
+        let r = reach(*way);
+        for ix in -9..=9 {
+            for iz in -9..=9 {
+                let (sx, sz) = (ix as f32 * NUDGE / 9., iz as f32 * NUDGE / 9.);
+                // the model's box in cells from its cell's middle: x from -r[1]+sx to r[0]+sx, z from -r[3]+sz to r[2]+sz
+                let (x1, x0, z1, z0) = (r[0] + sx, r[1] - sx, r[2] + sz, r[3] - sz);
+                let over = |e: f32| (e - 0.5).max(0.);
+                let mut clip = 0.;
+                for dx in -1..=1 {
+                    for dz in -1..=1 {
+                        if (dx, dz) == (0, 0) || !solid(dx, dz) {
+                            continue;
+                        }
+                        let ox = match dx { 1 => over(x1), -1 => over(x0), _ => f32::MAX };
+                        let oz = match dz { 1 => over(z1), -1 => over(z0), _ => f32::MAX };
+                        clip += ox.min(oz);
+                    }
+                }
+                let key = ((clip * 100.).round() / 100., u8::from(turned > 0), (sx * sx + sz * sz).sqrt());
+                if key < best_key {
+                    best_key = key;
+                    best = Some(Settled { facing: *way, shift: (sx, sz), clip });
+                }
+            }
+        }
+    }
+    best.expect("at least one way")
+}
+/// `settle` on a map: a cell is solid where the map's own terrain stops a walker and it is not water a swimmer can use (the cells off
+/// the map are open: a neighbouring map joins there). `cell` is where the Pokemon stands, `facing` the way it faces now.
+pub fn settle_in(map: &crate::Map, foot: [f32; 3], cell: crate::Cell, facing: crate::Cell) -> Settled {
+    let solid = |dx: i32, dz: i32| {
+        let c = crate::Cell(cell.0 + dx, cell.1 + dz);
+        map.in_bounds(c) && !map.terrain_walkable(c) && !crate::surfable_behavior(map.behavior(c))
+    };
+    settle(foot, (facing.0, facing.1), solid)
 }
 /// How a thing or a Pokemon placed as an object is drawn: the decision, apart from the drawing (presentation.rs carries it out).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -347,7 +429,6 @@ mod tests {
     /// maps each has (printed for the record), that none is a person, and what draws each. A graphic with no row is not a person
     /// either (a small neutral post draws it) and the PM-1 test above fails the build for one on a shipped map.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the count of things on the maps follows the new maps"]
     fn a_thing_is_never_a_person() {
         let t = table();
         let actors = Actors::source();
@@ -368,7 +449,8 @@ mod tests {
             total += objects;
         }
         println!("THINGS: {total} objects");
-        assert_eq!(total, 341, "the things on the maps: 162 balls, 49 cut trees, 48 boulders, 72 rocks, 2 + 3 + 2 + 1 + 1 + 1 of the rest");
+        // The Sevii maps brought the rest: FireRed's map.json files place 178 balls (the game's own scenes add two), 58 boulders and 97 rocks.
+        assert_eq!(total, 395, "the things on the maps: 181 balls, 49 cut trees, 58 boulders, 97 rocks, 2 + 3 + 2 + 1 + 1 + 1 of the rest");
         // A Pokemon placed in the world is not a person; a graphic with no row is not one; people are.
         for pokemon in ["SNORLAX", "CLEFAIRY", "PIKACHU"] {
             assert!(!t.is_person(&format!("{PREFIX}{pokemon}")), "{pokemon}");
@@ -487,7 +569,6 @@ mod tests {
     /// Test 4 (PM-8): every picture the maps' scripts set a picture variable to has a row that a model draws, so a
     /// scripted person cannot fall through to the stand-in.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: BirthIsland picture 150 has no row"]
     fn every_picture_a_script_sets_has_a_model() {
         let t = table();
         let values = variable_values(&Actors::source(), &Scripts::source());
@@ -507,7 +588,6 @@ mod tests {
     /// Test 2 (PM-2): every row names a FireRed kind the maps place or a script sets (or a named person whose map
     /// is to come), and a Let's Go pack by its file name; none of the animation-only packs.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: DEOXYS_N is no kind on the maps"]
     fn every_row_names_a_real_kind_and_pack() {
         let t = table();
         let actors = Actors::source();
@@ -621,5 +701,54 @@ mod tests {
         assert!(parse(bad).is_err());
         let var = r#"{"player": {"key": "red", "pack": "tr0022_00_red"}, "aliases": {}, "kinds": {"X": {"variable": "VAR_OBJ_GFX_ID_G"}}}"#;
         assert!(parse(var).is_err());
+    }
+
+    /// The photo of 2026-12-05 (SLOWBRO's tail in the house beside it), by the game's own map and table: the SLOWBRO FireRed puts on
+    /// Cerulean's (32, 29) faces down, and its tail (1.36 m behind it) reaches north into the house's cells. `settle`, which the
+    /// field draws it by, turns it so it reaches into no solid cell, at the size it has.
+    #[test]
+    fn cerulean_s_slowbro_does_not_reach_into_the_house() {
+        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let map = world.map("cerulean");
+        let foot = table().foot_of_key(table().row("OBJ_EVENT_GFX_SLOWBRO").and_then(Row::key).unwrap()).expect("SLOWBRO's footprint");
+        assert!(foot[1] > 1.0, "its tail is longer than a cell: {foot:?}");
+        let north_solid = !map.terrain_walkable(Cell(32, 28));
+        assert!(north_solid, "the cell north of it is the house");
+        let r = settle_in(map, foot, Cell(32, 29), Cell(0, 1));
+        assert!(r.clip < 0.05, "still reaches {} cells into the house: {r:?}", r.clip);
+        assert_ne!(r.facing, (0, 1), "facing the camera its tail is in the house, so it turns");
+    }
+
+    /// Every Pokemon FireRed places on a map (the table's rows with a footprint), whichever way it faces: the model, at its own size,
+    /// can be turned and nudged within its cell so it reaches into no solid cell (the cells a walker cannot enter and a swimmer
+    /// cannot use). The list of those that cannot is only the ones whose pen is narrower than the model itself (Fuchsia's KANGASKHAN,
+    /// 2.9 m across in a pen two cells high): the model keeps Let's Go's size, so nothing can be turned or nudged to clear them.
+    #[test]
+    fn no_placed_pokemon_reaches_into_a_solid_cell() {
+        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let t = table();
+        const TOO_NARROW: [(&str, &str); 1] = [("fuchsia", "OBJ_EVENT_GFX_KANGASKHAN")];
+        let mut bad = Vec::new();
+        let mut checked = 0;
+        let mut tight = std::collections::BTreeSet::new();
+        for map in &world.maps {
+            for n in &map.npcs {
+                let Some(foot) = t.row(&n.graphics).filter(|r| r.kind == Kind::Pokemon).and_then(|r| r.foot) else { continue };
+                checked += 1;
+                for facing in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
+                    let r = settle_in(map, foot, n.at, facing);
+                    if r.clip > 0.05 && TOO_NARROW.contains(&(map.id.as_str(), n.graphics.as_str())) {
+                        tight.insert((map.id.clone(), n.graphics.clone()));
+                    } else if r.clip > 0.05 {
+                        bad.push(format!("{} {} at {:?} facing {facing:?}: still reaches {:.2} cells", map.id, n.graphics, n.at, r.clip));
+                    }
+                }
+            }
+        }
+        assert!(checked > 20, "{checked} placed Pokemon checked");
+        assert_eq!(tight.len(), TOO_NARROW.len(), "an entry of the narrow-pen list no longer reaches into a wall (or one that does is not listed): {tight:?}");
+        bad.sort();
+        bad.dedup();
+        assert!(bad.is_empty(), "{} reach into solid cells:\n{}", bad.len(), bad.join("\n"));
     }
 }

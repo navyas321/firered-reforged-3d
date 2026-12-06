@@ -11,7 +11,7 @@
 //! `--battle-looks-user 0|1` (which side uses the move), `--battle-looks-scenes full|plain|off` (BATTLE SCENES). Pictures: looks-<move>-<n>.png next to the exe.
 use super::{Simulation, battle_director, battle_screen, battle_stage, field_screen, models, move_look, move_screen, persistence};
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 use firered_native_prototype::move_looks;
 use firered_native_prototype::show::{AttackClass, ShowEvent};
 use firered_native_prototype::Cell;
@@ -198,6 +198,29 @@ impl LooksSmoke {
     }
 }
 
+/// Where the two Pokemon of a sheet's still stand in the picture, as fractions of it (left, top, right, bottom): the box round both
+/// models, feet to head and a little to each side, as the scene camera sees them now. The sheet tool crops its still to this (a
+/// still written as `<name>.png` gets `<name>.png.box`). None when the camera or a model is not there.
+fn pair_box(view: &Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>, characters: &Query<(&models::Character, &Transform, &Visibility)>, catalog: Option<&models::Catalog>, sides: [usize; 2]) -> Option<[f32; 4]> {
+    let (camera, at) = view.single().ok()?;
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for (ch, tr, _) in characters {
+        if !ch.ready || !ch.battle_side().is_some_and(|s| sides.contains(&s)) {
+            continue;
+        }
+        let h = catalog.map_or(0.7, |c| c.height(&ch.key)).max(0.3);
+        let (feet, wide) = (tr.translation, Vec3::X * 0.4 * h);
+        for p in [feet - wide, feet + wide, feet + Vec3::Y * h - wide, feet + Vec3::Y * h + wide] {
+            if let Some(n) = camera.world_to_ndc(at, p) {
+                let uv = Vec2::new((n.x + 1.) * 0.5, (1. - n.y) * 0.5);
+                lo = lo.min(uv);
+                hi = hi.max(uv);
+            }
+        }
+    }
+    (lo.x < hi.x && lo.y < hi.y && lo.is_finite() && hi.is_finite()).then(|| [lo.x.clamp(0., 1.), lo.y.clamp(0., 1.), hi.x.clamp(0., 1.), hi.y.clamp(0., 1.)])
+}
+
 /// Every move the game ships (FireRed's and the added ones): the ids the rows must cover.
 fn looks_ids() -> Vec<String> {
     let table = firered_native_prototype::battle::modern_table();
@@ -222,7 +245,7 @@ pub(super) fn drive(
     parts: Query<(), With<move_look::LookPart>>,
     characters: Query<(&models::Character, &Transform, &Visibility)>,
     tint: Query<&Visibility, With<move_screen::TintQuad>>,
-    (mats, draw, stars): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>, Query<(), With<super::shiny_sparkle::BattleStar>>),
+    (mats, draw, stars, view, catalog): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>, Query<(), With<super::shiny_sparkle::BattleStar>>, Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>, Option<Res<models::Catalog>>),
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -350,7 +373,7 @@ pub(super) fn drive(
                     Some((p.next()?.to_string(), Cell(p.next()?.parse().ok()?, p.next()?.parse().ok()?)))
                 })
                 .unwrap_or(("route1".to_string(), Cell(10, 6)));
-            s.place(&at_map, at_cell, None);
+            s.place(&at_map, at_cell, None);
             if sm.shiny {
                 // The lead is a shiny one (its OT id equals its personality: the shiny value is 0).
                 let persistence::Session { data, state, .. } = &mut *session;
@@ -577,7 +600,7 @@ pub(super) fn drive(
             let (id, class, at_self) = sm.moves[sm.at].clone();
             // A sheet shoots the player's own Pokemon using the move (the near one); the checks alternate the side.
             let side = sm.user.unwrap_or(if sm.sheet { 0 } else { sm.at % 2 });
-            // A status condition's own look (`STATUS_BRN`, `_PSN`, `_PRZ`, `_SLP`, `_FRZ`, `_CNF`): the engine's event, played on the side.
+            // A status condition's own look (`STATUS_BRN`, `_PSN`, `_PRZ`, `_SLP`, `_FRZ`, `_CNF`, `_INF`, `_CRS`, `_NMR`): the engine's event, played on the side.
             if let Some(key) = id.strip_prefix("STATUS_") {
                 if !sm.injected {
                     if !director.player.choosing() {
@@ -589,6 +612,11 @@ pub(super) fn drive(
                         "PRZ" => ShowEvent::StatusAnimation { side: side as u8, status: 1 << 6 },
                         "FRZ" => ShowEvent::StatusAnimation { side: side as u8, status: 1 << 5 },
                         "SLP" => ShowEvent::StatusAnimation { side: side as u8, status: 1 },
+                        "INF" => ShowEvent::Status2Animation { side: side as u8, status2: 1 << 16 },
+                        "CRS" => ShowEvent::Status2Animation { side: side as u8, status2: 1 << 28 },
+                        "NMR" => ShowEvent::Status2Animation { side: side as u8, status2: 1 << 27 },
+                        // `STATUS_TRAP_WRAP` ...: a trapped turn, the trapping move's own animation (BattleScript_WrapTurnDmg).
+                        k if k.starts_with("TRAP_") => ShowEvent::PlayAnimation { side: side as u8, anim: format!("B_ANIM_TURN_TRAP:MOVE_{}", &k[5..]), arg: 0 },
                         _ => ShowEvent::Status2Animation { side: side as u8, status2: 1 },
                     };
                     let mut beats = battle_director::turn_beats(&[event], false, "", true);
@@ -601,7 +629,7 @@ pub(super) fn drive(
                     return;
                 }
                 sm.move_frames += 1;
-                let status = director.player.status_look.clone();
+                let status = director.player.look.clone();
                 if let Some(st) = &status {
                     if sm.pictures {
                         director.player.view = Some(battle_director::View::Main);
@@ -766,8 +794,9 @@ pub(super) fn drive(
                     // Both models in frame: the pictures are all taken from the main view.
                     // `--battle-looks-own-view`: the stills keep the camera the director gives the look (the attacker's side), not the wide shot.
                     force_main = !std::env::args().any(|a| a == "--battle-looks-own-view");
-                    let u = (l.t / l.length).clamp(0., 1.);
-                    let hit = l.hit_secs / l.length;
+                    // The moments are the ROW's (the look draws by t over the row's length, which a longer FireRed script does not change).
+                    let u = (l.t / l.row_length.max(0.01)).clamp(0., 1.);
+                    let hit = l.hit_secs / l.row_length.max(0.01);
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
                     while sm.times_done < sm.times.len() && sm.since >= sm.times[sm.times_done] {
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.times_done + 1);
@@ -792,12 +821,22 @@ pub(super) fn drive(
                         sm.shots.push(name);
                         sm.stills = 1;
                     }
+                    // A sheet's stills come with the screen box of the two Pokemon, for the tool to crop to.
+                    let pair = if sm.sheet { pair_box(&view, &characters, catalog.as_deref(), [side, side ^ 1]) } else { None };
                     while sm.when.is_empty() || sm.when == "hit" {
                         if !(sm.stills < plan.len() && u >= at(plan[sm.stills])) {
                             break;
                         }
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        let mut shot = c.spawn(Screenshot::primary_window());
+                        shot.observe(save_to_disk(path.with_file_name(&name)));
+                        // The box is written when the still is taken (a failed still leaves none).
+                        if let Some(b) = pair {
+                            let boxed = path.with_file_name(format!("{name}.box"));
+                            shot.observe(move |_: On<ScreenshotCaptured>| {
+                                let _ = std::fs::write(&boxed, format!("{:.4} {:.4} {:.4} {:.4}\n", b[0], b[1], b[2], b[3]));
+                            });
+                        }
                         sm.shots.push(name);
                         sm.stills += 1;
                     }

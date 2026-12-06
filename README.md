@@ -2,15 +2,12 @@
 
 **Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
 
-<img src="docs/screenshots/reforged-hero.jpg" width="100%" alt="Wild Pidgey fly over the tall grass of Route 1 in front of the player">
+It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story runs from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; past the SOULBADGE it has not been played through yet, so expect faults there. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
+
+<img src="docs/screenshots/reforged-hero.jpg" width="100%" alt="The player and a following Charizard on Route 24, with Nugget Bridge and Cerulean City behind them">
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
-
-> [!IMPORTANT]
-> **This is a work in progress.** The game is built from Pallet Town to Vermilion City as the table below shows it, and the story is in the game from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; past the SOULBADGE it has not been played through yet: expect faults there, fixed in 0.17.x. Let's Go's scenery and rooms are being fitted area by area. See [how far you can go today](#how-far-you-can-go-today).
->
-> **No game files are included.** To get the battle sprites, the music, the sound effects and cries and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
 
 ## What makes it special
 
@@ -19,8 +16,9 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **FireRed's real rules, in 3D.** The same towns and routes laid out as FireRed's maps, the same people where FireRed puts them, the same wild Pokémon in the same grass with the same odds, and the same catch and damage numbers, checked against the original game's code. Battles are FireRed's own: an engine plays FireRed's battle scripts, for every one of its 354 moves.
 - **FireRed's story, from the start.** NEW GAME begins with Professor Oak's welcome: you name yourself and your rival, choose your first Pokémon in Oak's lab, and play FireRed's story through Mt. Moon, Cerulean City and the S.S. ANNE to Misty's CASCADEBADGE, LT. SURGE's THUNDERBADGE, Lavender Town's POKéMON TOWER, ERIKA's RAINBOWBADGE and KOGA's SOULBADGE, and on (not yet played through) to Saffron, Cinnabar, the League and the Hall of Fame, the Sevii Islands and MEWTWO, with each scene's own music and fades. FREE PLAY is the open game: every area is open, and you choose a first Pokémon to start with.
 - **Every move has its own look and sound.** Each of FireRed's moves plays its own beat in battle: the attacker's lunge or step, Let's Go's own effects where Let's Go has the move, and FireRed's own sound cues, screen shakes and flashes at FireRed's frames.
-- **Battles shown as FireRed shows them, where you stand.** A battle happens on the spot, with the route's own ground, grass, trees and sky around it. Each turn plays in FireRed's order and pace, the HP bar runs down at FireRed's speed, Let's Go's own Poké Ball opens, rocks and clicks, and the experience bar fills after a win. A battle opens the way Let's Go opens it, in FireRed's reds and oranges; a trainer stands behind their Pokémon and throws each ball; and the lines wait for your button where FireRed's do.
+- **Battles happen right where you stand.** There is no cut away to a separate battle screen: when a wild Pokémon or a trainer takes you on, the battle plays out on that very spot in the world, on the route's own ground with its grass, trees and sky around you, and after a win you walk on from that same spot. Each turn plays in FireRed's order and pace, the HP bar runs down at FireRed's speed, Let's Go's own Poké Ball opens, rocks and clicks, and the experience bar fills after a win. A battle opens the way Let's Go opens it, in FireRed's reds and oranges; a trainer stands behind their Pokémon and throws each ball; and the lines wait for your button where FireRed's do.
 - **Wild Pokémon live in the world.** No battles out of nowhere: each route's wild Pokémon walk and fly in its tall grass where you can see them, as many and as often as Let's Go has them, and you walk into one to battle it. Now and then one steps out of the grass and goes back. They are the same Pokémon FireRed puts in that grass. FireRed's hidden encounters are one setting away.
+- **A Pokémon that follows you.** Choose one Pokémon from your team menu to walk a step behind you wherever you go, with Let's Go's own walking animations and size. It goes into its ball when it is too tall for a doorway.
 - **Made from scratch.** This is a ground-up remake: a new game, written from nothing for today's PCs. It is not a ROM hack and it is not an emulator.
 - **Modern rules or FireRed's original: your choice.** One setting switches the whole game between Modern (MODERN BATTLES: today's battle rules, the type chart with FAIRY, today's numbers and Let's Go's newer moves; EXP. SHARE for the whole team; the PC's boxes from the menu; forgotten moves learned again; an autosave) and FireRed original, which plays as the 2004 game did. Each rule can also be set by itself.
 - **Real 3D Pokémon, in the look of Let's Go.** All 151 as animated 3D models, not sprites stood up in a 3D scene, with Let's Go's own model of every person, each walking in step with the ground, and Let's Go's scenery where it has been fitted, made from your own copy of the game.
@@ -48,6 +46,8 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 | *The Museum's ground floor: Let's Go's reception counter, bookcases and glass cases.* | *The Museum's ground floor plan, seen from above.* |
 | ![Route 2](docs/screenshots/reforged-route2.jpg) | ![Viridian Forest](docs/screenshots/reforged-viridian-forest.jpg) |
 | *Route 2, between Viridian City and the forest.* | *Viridian Forest, with its trees and grass.* |
+| ![A following ARCANINE](docs/screenshots/reforged-follower-walking.jpg) | ![A following PIDGEOT](docs/screenshots/reforged-follower-flying.jpg) |
+| *A Pokémon that follows you: ARCANINE walks beside you.* | *A flier such as PIDGEOT flies above you.* |
 | ![A move's look](docs/screenshots/reforged-move-look.jpg) | ![Fishing](docs/screenshots/reforged-fishing.jpg) |
 | *Every move has its own look and sound.* | *Fishing in Viridian City's pond.* |
 | ![A first catch](docs/screenshots/reforged-first-catch.jpg) | ![A trainer's battle begins](docs/screenshots/reforged-battle-start.jpg) |
@@ -79,7 +79,7 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Route 24 and Route 25 | Done | NUGGET BRIDGE and BILL | Yes | All 1 | Yes |
 | Route 5 and Route 6 | Partly done | The Rocket behind the robbed house and the Underground Path | Yes | 4 of 6 | Yes |
 | Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Yes | 31 of 33 | No wild Pokémon |
-| The rest of Kanto | Partly done | The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE | In part | 13 of 164 | In part |
+| The rest of Kanto | Partly done | The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE | In part | 21 of 164 | In part |
 
 Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
 
@@ -108,7 +108,7 @@ The areas that are not done can still be walked: every place in the table is rea
 
 ## Your game files
 
-Setup only reads these files.
+No game files are included. The battle sprites, the music, the sound effects and cries and the Let's Go look come from your own copies of the games, which setup only reads. Please don't ask for game files or share them.
 
 - **Pokémon FireRed** (.gba): a copy of your own FireRed cartridge, USA version (original or Rev 1). Adds the battle sprites, the music, and FireRed's sound effects, fanfares and Pokémon cries (the volume of music and sound is set under OPTION, SOUND).
 - **Pokémon: Let's Go game** (.nsp): your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch. Adds the 3D characters, scenery, rooms' furniture, battle arenas and the Poké Balls.

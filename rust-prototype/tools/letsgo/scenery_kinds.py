@@ -67,6 +67,12 @@ def is_floor_or_wall(material, cave=False):
     return is_ground(material, cave) or (cave and kind(material) == 'rock')
 
 
+def is_grass(material, cave=False):
+    """0.17.1: the grass of the ground (kind ground, a grass or blended-grass material): never a path's soil, paving or rock, so an area's
+    ground colour (world_fit.area_ground_tint) is the colour of its lawn."""
+    return kind(material) == 'ground' and (material or '').lower().startswith(('grass', 'greenblend'))
+
+
 def is_standing(material, cave=False):
     """A thing that stands in the way (SF-5): trees, buildings, fences, signs, props; and rock in a cave."""
     k = kind(material)
@@ -117,6 +123,12 @@ def is_sign_node(path):
     return any(k in s for s in segs for k in table()['sign_nodes'])
 
 
+def is_statue_stone(path, material):
+    """0.17.1 (Route 23): Let's Go's stone paving and its stone statues are drawn with the same materials (stone01_area01). A part of such a
+    material under a node of a statue (road023_00_statue_group) is a statue, a prop standing on the ground: it is no ground, whatever its material."""
+    return (material or '').lower().startswith('stone') and 'statue' in (path or '').lower()
+
+
 def is_door_node(path):
     """A node path (names joined by '/') one of whose names marks a doorway, gate or cave mouth."""
     segs = [s.lower() for s in path.split('/')]
@@ -143,7 +155,7 @@ def door_kind(name):
     return next((k for k, pats in table()['_doors'] if any(p.search(n) for p in pats)), None)
 
 
-SCENERY_RECIPE = 24  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
+SCENERY_RECIPE = 32  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
 
 
 def import_recipe(letsgo_dir):

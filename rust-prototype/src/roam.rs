@@ -3,7 +3,7 @@
 //! events into models (or markers) and battles. Design: firered-build/design/BL-2866-roaming-wild-
 //! pokemon.md (version 2). Nothing here is saved, and the game's saved RNG is never touched: a battle
 //! started by a `Contact` uses it exactly as a step encounter does.
-use crate::encounter::{WildGroup, choose_level};
+use crate::encounter::WildGroup;
 use crate::{Cell, Map};
 use std::collections::{HashMap, HashSet};
 
@@ -139,14 +139,14 @@ pub fn slot_index(roll: u32) -> usize {
 
 /// Kind and level from a land table with the original slot odds and level rule. The table is never
 /// filtered, so rarities stay FireRed's.
-pub fn draw(land: &WildGroup, rng: &mut Rng) -> Option<(String, u8)> {
+/// `both` is PX-1's shared table (both versions' Pokemon, `Rules::beyond_kanto`): a slot that holds another kind in LeafGreen gives either, half each.
+pub fn draw(land: &WildGroup, rng: &mut Rng, both: bool) -> Option<(String, u8)> {
     if land.slots.len() != 12 {
         return None;
     }
     let slot = &land.slots[slot_index(rng.next())];
     let mut r = || rng.next();
-    let level = choose_level(slot, &mut r);
-    Some((slot.species.clone(), level))
+    Some(slot.draw(both, &mut r))
 }
 
 /// Ground roaming Pokémon use: walkable tiles marked for land encounters (tall grass outdoors, the
@@ -160,9 +160,20 @@ pub fn eligible(map: &Map, c: Cell) -> bool {
 /// `battle_ready(kind, min_level, max_level)` says a wild battle with that kind can start at every
 /// level in the range (the game passes [`battle_ready`]).
 pub fn roamable(map_id: &str, table: Option<&WildGroup>, battle_ready: impl Fn(&str, u8, u8) -> bool) -> bool {
+    roamable_with(map_id, table, false, battle_ready)
+}
+
+/// `roamable` for a game that takes both versions' Pokemon (PX-1, `both`): the LeafGreen kinds of the table must be ready to battle too.
+pub fn roamable_with(map_id: &str, table: Option<&WildGroup>, both: bool, battle_ready: impl Fn(&str, u8, u8) -> bool) -> bool {
     !map_id.starts_with("pokemon_tower")
         && !map_id.starts_with("safari_zone")
-        && table.is_some_and(|t| t.slots.len() == 12 && t.slots.iter().all(|s| battle_ready(&s.species, s.min_level, s.max_level)))
+        && table.is_some_and(|t| {
+            t.slots.len() == 12
+                && t.slots.iter().all(|s| {
+                    battle_ready(&s.species, s.min_level, s.max_level)
+                        && s.lg.as_ref().filter(|_| both).is_none_or(|l| battle_ready(&l.species, l.min_level, l.max_level))
+                })
+        })
 }
 
 /// A wild battle with `kind` can start at every level from `min_level` to `max_level`: the battle
@@ -254,6 +265,13 @@ pub fn can_hold(map: &Map, c: Cell) -> bool {
     !(c.0 < 2 || c.1 < 2 || c.0 >= w - 2 || c.1 >= h - 2) && !map.warps.iter().any(|wp| chebyshev(wp.at, c) <= 2)
 }
 
+/// A patch with no cell [`can_hold`] (a narrow strip along the map's edge, or beside a door) still gets the cells at least one tile from the
+/// edge and from a warp: Let's Go lets Pokemon out of every grass patch, so no grass is left with none (the owner's "super low encounter rate").
+fn can_hold_relaxed(map: &Map, c: Cell) -> bool {
+    let (w, h) = (map.width() as i32, map.height() as i32);
+    !(c.0 < 1 || c.1 < 1 || c.0 >= w - 1 || c.1 >= h - 1) && !map.warps.iter().any(|wp| chebyshev(wp.at, c) <= 1)
+}
+
 /// Eligible ground split into patches (4-connected), cached per map.
 #[derive(Clone, Debug, Default)]
 pub struct Grounds {
@@ -274,8 +292,10 @@ pub fn grounds(map: &Map) -> Grounds {
             let id = g.sizes.len();
             let mut stack = vec![start];
             let mut size = 0;
+            let mut cells = Vec::new();
             g.patch_of.insert(start, id);
             while let Some(c) = stack.pop() {
+                cells.push(c);
                 if can_hold(map, c) {
                     size += 1;
                     g.holds.insert(c);
@@ -286,6 +306,12 @@ pub fn grounds(map: &Map) -> Grounds {
                         g.patch_of.insert(n, id);
                         stack.push(n);
                     }
+                }
+            }
+            if size == 0 {
+                for c in cells.into_iter().filter(|&c| can_hold_relaxed(map, c)) {
+                    size += 1;
+                    g.holds.insert(c);
                 }
             }
             g.sizes.push(size);
@@ -385,6 +411,8 @@ pub struct RoamCtx<'a> {
     pub table: Option<&'a WildGroup>,
     /// `roamable(...)` for this map (the game checks the battle data).
     pub roamable: bool,
+    /// PX-1: both versions' Pokemon (`Rules::beyond_kanto`): a spawn draws the LeafGreen kind of a slot half the time.
+    pub both: bool,
     /// The setting is on (roaming, and wild Pokémon at all).
     pub enabled: bool,
     /// Dialogue, menus, scripts or a battle: nothing moves or touches.
@@ -526,7 +554,7 @@ impl RoamState {
             self.first_fill(ctx, &mut events);
             self.refill -= dt;
             if self.refill <= 0. {
-                if ctx.spawn.is_some() && self.in_active_area(ctx) >= self.budget(ctx) && self.retire_oldest(ctx) {
+                if ctx.spawn.is_some() && self.in_active_area(ctx) >= self.budget(ctx) && self.empty_patches(ctx).is_empty() && self.retire_oldest(ctx) {
                     // Let's Go keeps its count by sending the oldest away when it spawns another: the new one
                     // follows as the old one has left.
                     self.refill = LEAVE + 0.05;
@@ -545,15 +573,25 @@ impl RoamState {
     /// The oldest roaming Pokemon in the active area that is neither coming nor going nor touched starts to leave.
     fn retire_oldest(&mut self, ctx: &RoamCtx) -> bool {
         let contact = self.contact;
-        let oldest = self
-            .roamers
-            .iter_mut()
-            .filter(|r| {
-                chebyshev(r.cell, ctx.player_cell) <= ACTIVE_RADIUS && !matches!(r.phase, Phase::Leaving | Phase::Emerging) && contact != Some(r.id)
-            })
-            .max_by(|a, b| a.age.total_cmp(&b.age));
+        // One that is not the only one out of its patch goes first: a patch keeps its one while another has two.
+        let alone: Vec<bool> = self.roamers.iter().map(|r| self.in_patch(r.home.or_else(|| self.grounds.patch_of.get(&r.cell).copied()).unwrap_or(usize::MAX)) <= 1).collect();
+        let pick = |spare: bool, roamers: &[Roamer]| -> Option<usize> {
+            roamers
+                .iter()
+                .enumerate()
+                .filter(|(i, r)| {
+                    chebyshev(r.cell, ctx.player_cell) <= ACTIVE_RADIUS
+                        && !matches!(r.phase, Phase::Leaving | Phase::Emerging)
+                        && contact != Some(r.id)
+                        && (!spare || !alone[*i])
+                })
+                .max_by(|a, b| a.1.age.total_cmp(&b.1.age))
+                .map(|(i, _)| i)
+        };
+        let oldest = pick(true, &self.roamers).or_else(|| pick(false, &self.roamers));
         match oldest {
-            Some(r) => {
+            Some(i) => {
+                let r = &mut self.roamers[i];
                 r.phase = Phase::Leaving;
                 r.timer = 0.;
                 true
@@ -820,6 +858,25 @@ impl RoamState {
         self.roamers.iter().filter(|r| chebyshev(r.cell, ctx.player_cell) <= ACTIVE_RADIUS).count()
     }
 
+    /// The patches with cells that can hold one within the active area and none out of them now.
+    fn empty_patches(&self, ctx: &RoamCtx) -> HashSet<usize> {
+        let mut patches: HashSet<usize> = HashSet::new();
+        for (&c, &p) in &self.grounds.patch_of {
+            if chebyshev(c, ctx.player_cell) <= ACTIVE_RADIUS && self.grounds.holds.contains(&c) {
+                patches.insert(p);
+            }
+        }
+        patches.retain(|&p| self.in_patch(p) == 0);
+        patches
+    }
+
+    /// Wild Pokemon touch the player where the grass has roaming ones: grass of a patch that holds none (a map the game cannot roam, or
+    /// ground that can never hold one) keeps FireRed's own step roll.
+    pub fn covers(&self, map_id: &str, cell: Cell) -> bool {
+        // Before the state has seen the map (its first tick) the answer is the old one: the grass is roamed.
+        self.map != map_id || self.grounds.patch_of.get(&cell).is_none_or(|&p| self.grounds.sizes.get(p).is_some_and(|&n| n > 0))
+    }
+
     fn in_patch(&self, patch: usize) -> usize {
         self.roamers.iter().filter(|r| r.home.or_else(|| self.grounds.patch_of.get(&r.cell).copied()) == Some(patch)).count()
     }
@@ -872,14 +929,19 @@ impl RoamState {
 
     /// One spawn attempt (optionally inside one patch). Respects every budget and distance rule.
     fn spawn(&mut self, ctx: &RoamCtx, only_patch: Option<usize>, events: &mut Vec<RoamEvent>) {
-        if self.in_active_area(ctx) >= self.budget(ctx) {
+        // Every patch of grass keeps at least one out (Let's Go lets Pokemon out of each area on its own): a patch with none out is served
+        // first, and the map's count never keeps it empty (up to MAX_OUT in all).
+        let empty = self.empty_patches(ctx);
+        let in_area = self.in_active_area(ctx);
+        let over = in_area >= self.budget(ctx);
+        if over && (empty.is_empty() || in_area >= MAX_OUT || only_patch.is_some_and(|p| !empty.contains(&p))) {
             return;
         }
         let Some(table) = ctx.table else { return };
-        let collect = |lo: i32, hi: i32| {
+        let collect = |lo: i32, hi: i32, only_empty: bool| {
             let mut candidates = Vec::new();
             for (&c, &p) in &self.grounds.patch_of {
-                if only_patch.is_some_and(|o| o != p) {
+                if only_patch.is_some_and(|o| o != p) || (only_empty && !empty.contains(&p)) {
                     continue;
                 }
                 let d = chebyshev(c, ctx.player_cell);
@@ -900,11 +962,20 @@ impl RoamState {
         };
         // Far first; where the grass has nothing that far (a small patch, the player in its middle) the far side of it,
         // as near as 2 tiles (never the player's cell or the ones beside it).
-        let mut candidates = collect(SPAWN_MIN, SPAWN_MAX);
+        let first = !empty.is_empty() && only_patch.is_none();
+        let mut candidates = collect(SPAWN_MIN, SPAWN_MAX, first);
         let mut near = SPAWN_MIN - 1;
         while candidates.is_empty() && near >= SPAWN_NEAR {
-            candidates = collect(near, near);
+            candidates = collect(near, near, first);
             near -= 1;
+        }
+        if candidates.is_empty() && first && !over {
+            candidates = collect(SPAWN_MIN, SPAWN_MAX, false);
+            near = SPAWN_MIN - 1;
+            while candidates.is_empty() && near >= SPAWN_NEAR {
+                candidates = collect(near, near, false);
+                near -= 1;
+            }
         }
         if candidates.is_empty() {
             return;
@@ -918,7 +989,7 @@ impl RoamState {
         let (species, level) = match legend {
             Some(kind) => kind,
             None => {
-                let Some(drawn) = draw(table, &mut self.rng) else { return };
+                let Some(drawn) = draw(table, &mut self.rng, ctx.both) else { return };
                 drawn
             }
         };
@@ -1041,6 +1112,7 @@ mod tests {
                 map: self.world.map(map),
                 table,
                 roamable: roamable(map, table, |_, _, _| true),
+                both: false,
                 enabled: true,
                 frozen: false,
                 player_pos: [player.0 as f32, player.1 as f32],
@@ -1120,7 +1192,7 @@ mod tests {
             for _ in 0..10_000 {
                 let mut probe = rng;
                 let slot = slot_index(probe.next());
-                let (species, level) = draw(land, &mut rng).unwrap();
+                let (species, level) = draw(land, &mut rng, false).unwrap();
                 assert_eq!(species, land.slots[slot].species);
                 let s = &land.slots[slot];
                 assert!((s.min_level.min(s.max_level)..=s.min_level.max(s.max_level)).contains(&level), "{map}: {level}");
@@ -1231,6 +1303,7 @@ mod tests {
             map: &map,
             table: table.as_ref(),
             roamable: true,
+            both: false,
             enabled: true,
             frozen: false,
             player_pos: [player.0 as f32, player.1 as f32],
@@ -1307,6 +1380,7 @@ mod tests {
             map: &map,
             table: table.as_ref(),
             roamable: true,
+            both: false,
             enabled: true,
             frozen: false,
             player_pos: [5., 5.],
@@ -1337,6 +1411,62 @@ mod tests {
         assert!(spawned >= 2, "a 5 x 5 patch holds at least 2 and showed {spawned}");
     }
 
+    // The owner's "super low encounter rate" on a narrow patch: every patch of grass keeps at least one out, whatever the map's count (Let's
+    // Go lets Pokemon out of each area on its own): a big patch under a count of 2 does not take both, and a strip along the map's edge
+    // (no cell of it passes the usual margin) still holds one, and grass that holds none keeps FireRed's step roll.
+    #[test]
+    fn every_grass_patch_keeps_one_out() {
+        let big = |c: Cell| (8..=15).contains(&c.0) && (4..=11).contains(&c.1);
+        let edge_strip = |c: Cell| c.0 == 1 && (5..=8).contains(&c.1);
+        let narrow = |c: Cell| c.0 == 20 && (5..=8).contains(&c.1);
+        let map = Map::test_grid(24, 14, |c| big(c) || edge_strip(c) || narrow(c));
+        let table = Data::source().encounters["route1"].land.clone();
+        let player = Cell(10, 7);
+        let rule = SpawnRule { max_out: 2, stay_secs: 20. };
+        let ctx = RoamCtx {
+            map_id: "test",
+            map: &map,
+            table: table.as_ref(),
+            roamable: true,
+            both: false,
+            enabled: true,
+            frozen: false,
+            player_pos: [10., 7.],
+            player_cell: player,
+            can_battle: true,
+            repel_lead_level: None,
+            rate_factor: 1.,
+            spawn: Some(rule),
+            movement_of: &|_: &str| Movement::Static,
+            blocked: &nobody,
+            ready: &|_| true,
+        };
+        let mut st = RoamState::new(5);
+        let mut seen: HashSet<usize> = HashSet::new();
+        for _ in 0..60 * 180 {
+            for e in st.tick(DT, &ctx) {
+                if let RoamEvent::Contact(id) = e {
+                    st.battle_finished(id);
+                }
+            }
+            for r in &st.roamers {
+                if let Some(&p) = st.grounds.patch_of.get(&r.cell) {
+                    seen.insert(p);
+                }
+            }
+        }
+        let patch = |c: Cell| st.grounds.patch_of[&c];
+        assert!(seen.contains(&patch(Cell(10, 6))), "the big patch had none out");
+        assert!(seen.contains(&patch(Cell(20, 6))), "the narrow patch had none out under a count of 2");
+        assert!(seen.contains(&patch(Cell(1, 6))), "the strip along the edge had none out");
+        assert!(st.covers("test", Cell(1, 6)), "the strip along the edge keeps no step roll of FireRed's though it holds one");
+        // A patch with no cell that can hold one at all (one tile wide, on the very edge) keeps FireRed's step roll.
+        let none = Map::test_grid(24, 14, |c| c.0 == 0 && (5..=8).contains(&c.1));
+        let mut st = RoamState::new(5);
+        st.tick(DT, &RoamCtx { map: &none, ..ctx });
+        assert!(!st.covers("test", Cell(0, 6)), "grass that holds none is roamed by nothing");
+    }
+
     // D-460 point 2: two Pokemon outside the grass together could fill a way two cells wide: the step that would close it
     // is refused, with every other wild Pokemon where it stands.
     #[test]
@@ -1356,6 +1486,7 @@ mod tests {
             map: &map,
             table: table.as_ref(),
             roamable: true,
+            both: false,
             enabled: true,
             frozen: false,
             player_pos: [0., 0.],
@@ -1426,6 +1557,7 @@ mod tests {
             map: &map,
             table,
             roamable: true,
+            both: false,
             enabled: true,
             frozen: false,
             player_pos: pos,
@@ -1874,6 +2006,7 @@ mod tests {
                     species: name(m["species"].as_str().unwrap()),
                     min_level: m["min_level"].as_u64().unwrap() as u8,
                     max_level: m["max_level"].as_u64().unwrap() as u8,
+                    lg: None,
                 }).collect(),
             })
         };
@@ -1919,10 +2052,11 @@ mod tests {
         fewer.moves.remove("MOVE_TACKLE");
         fewer.moves.remove("MOVE_TAIL_WHIP");
         assert!(battle_ready(&core, &fewer, "Rattata", 2, 4), "the engine's claim decides");
-        // A kind with an ability the engine has not built whole is not ready (WONDER GUARD, 25, is not on the list).
-        assert!(!crate::engine::ability_whole(25));
+        // A kind with an ability the engine has not built whole is not ready (the sixteen of 0.17.2 are built; the first number
+        // the list lacks stands for one that is not).
+        let unbuilt = (1u8..=255).find(|a| !crate::engine::ability_whole(*a)).expect("some ability is still not built");
         let mut odd = crate::battle::Data::source();
-        odd.species.iter_mut().find(|s| s.name == "Rattata").unwrap().abilities = [25, 0];
+        odd.species.iter_mut().find(|s| s.name == "Rattata").unwrap().abilities = [unbuilt, 0];
         assert!(!battle_ready(&core, &odd, "Rattata", 2, 4), "an ability not built whole");
         assert!(!roamable("pallet_town", table("pallet_town"), has), "no land table");
     }

@@ -516,8 +516,12 @@ mod tests {
     #[test]
     fn every_set_and_list_is_in_the_data_with_its_rows_split() {
         let lists = lists();
-        assert_eq!(lists.multichoice.len(), 65);
-        assert_eq!(lists.multichoice.iter().map(|s| s.rows.len()).sum::<usize>(), 210);
+        // 65 are FireRed's; the 66th is the game's own (PX-4, added_items::add_prize_list: set 14 with PINSIR, one row more).
+        assert_eq!(lists.multichoice.len(), 66);
+        assert_eq!(lists.multichoice.iter().map(|s| s.rows.len()).sum::<usize>(), 217);
+        let both = lists.set(crate::added_items::PRIZES_BOTH_SET).unwrap();
+        let names: Vec<&str> = both.rows.iter().map(|r| r.left.as_str()).collect();
+        assert_eq!(&names[..6], ["ABRA", "CLEFAIRY", "DRATINI", "PINSIR", "SCYTHER", "PORYGON"]);
         assert_eq!(lists.list_menu.len(), 7);
         for (i, set) in lists.multichoice.iter().enumerate() {
             assert_eq!(usize::from(set.id), i);

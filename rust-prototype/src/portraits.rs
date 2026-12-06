@@ -41,6 +41,10 @@ const WAIT_LIMIT: u32 = 600;
 #[derive(Component)]
 pub(super) struct PortraitPart;
 
+/// A part of the PC boxes' portraits (their own set, `BoxPortraits`): never despawned with the team's.
+#[derive(Component)]
+pub(super) struct BoxPart;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Phase {
     #[default]
@@ -56,6 +60,8 @@ enum Phase {
 /// The team's pictures, by team slot.
 #[derive(Resource, Default)]
 pub(super) struct Portraits {
+    /// Where this set's slots start among the render layers and the places far from the map (0 for the team's; the boxes' set stands after them).
+    base: usize,
     /// The still pictures by team slot (filled in as each final render is copied; the cards use these
     /// through `picture`).
     pub images: Vec<Handle<Image>>,
@@ -108,6 +114,146 @@ pub(super) struct Portraits {
     stage_pics: std::collections::HashMap<usize, super::stage_scale::Pic>,
 }
 
+/// The PC boxes' set stands after the team's, RED's and the extras' slots (layers `LAYER_BASE + BOX_BASE` on).
+pub(super) const BOX_BASE: usize = 20;
+/// How many kinds a box's set draws at once.
+pub(super) const BOX_BATCH: usize = 10;
+
+/// The pictures of the Pokemon in the PC boxes (D-568): each kind (species, form, shiny: the model's key) is drawn once, in sets of
+/// `BOX_BATCH`, then kept (at half size) for every box: opening one costs nothing a frame.
+#[derive(Resource)]
+pub(super) struct BoxPortraits {
+    set: Portraits,
+    /// The kinds the set in flight draws, in slot order.
+    batch: Vec<String>,
+    cache: std::collections::HashMap<String, Handle<Image>>,
+    /// Kinds with no picture of their model (no model, or it drew nothing): they keep the 2D picture.
+    none: HashSet<String>,
+    /// Counts the pictures that arrived (the screen draws again when it changes).
+    pub generation: u32,
+}
+
+impl Default for BoxPortraits {
+    fn default() -> Self {
+        Self { set: Portraits { base: BOX_BASE, ..default() }, batch: Vec::new(), cache: default(), none: default(), generation: 0 }
+    }
+}
+
+impl BoxPortraits {
+    /// A kind's kept picture of its model.
+    pub fn model(&self, key: &str) -> Option<Portrait> {
+        self.cache.get(key).map(|h| Portrait::Model(h.clone()))
+    }
+    /// A set is being drawn.
+    pub fn busy(&self) -> bool {
+        !self.batch.is_empty()
+    }
+    fn settled(&self, key: &str) -> bool {
+        self.cache.contains_key(key) || self.none.contains(key)
+    }
+}
+
+/// A picture at half its size (each pixel the mean of four, weighted by their alpha so a clear edge takes no colour from the clear).
+fn shrink(img: &Image) -> Option<Image> {
+    let data = img.data.as_ref()?;
+    let n = SIZE as usize;
+    if data.len() != n * n * 4 {
+        return None;
+    }
+    let m = n / 2;
+    let mut out = vec![0u8; m * m * 4];
+    for y in 0..m {
+        for x in 0..m {
+            let (mut r, mut g, mut b, mut a) = (0u32, 0u32, 0u32, 0u32);
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let i = ((2 * y + dy) * n + 2 * x + dx) * 4;
+                let w = u32::from(data[i + 3]);
+                r += u32::from(data[i]) * w;
+                g += u32::from(data[i + 1]) * w;
+                b += u32::from(data[i + 2]) * w;
+                a += w;
+            }
+            let o = (y * m + x) * 4;
+            if a > 0 {
+                out[o] = (r / a) as u8;
+                out[o + 1] = (g / a) as u8;
+                out[o + 2] = (b / a) as u8;
+                out[o + 3] = (a / 4) as u8;
+            }
+        }
+    }
+    let mut size = img.texture_descriptor.size;
+    size.width = m as u32;
+    size.height = m as u32;
+    Some(Image::new(size, TextureDimension::D2, out, img.texture_descriptor.format, bevy::asset::RenderAssetUsages::RENDER_WORLD))
+}
+
+/// Keeps the pictures of the set that finished and starts the next: the kinds of the box on screen that have none yet.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn box_feed(
+    mut c: Commands,
+    mut boxes: ResMut<BoxPortraits>,
+    screen: Res<super::boxes_screen::BoxesScreen>,
+    session: Res<super::persistence::Session>,
+    catalog: Option<Res<Catalog>>,
+    mut images: ResMut<Assets<Image>>,
+    server: Res<AssetServer>,
+    parts: Query<Entity, With<BoxPart>>,
+) {
+    let Some(catalog) = catalog else { return };
+    let boxes = &mut *boxes;
+    if !boxes.batch.is_empty() {
+        if boxes.set.redraw {
+            // A model was given up: the set again without it.
+            let keys = boxes.batch.clone();
+            boxes.set.draw_box(&mut c, &mut images, &server, &catalog, &keys, &parts);
+            return;
+        }
+        if !boxes.set.done {
+            return;
+        }
+        for (i, key) in std::mem::take(&mut boxes.batch).into_iter().enumerate() {
+            let kept = match boxes.set.picture(i) {
+                Portrait::Model(h) => images.get(&h).and_then(shrink).map(|small| (h, images.add(small))),
+                _ => None,
+            };
+            match kept {
+                Some((big, small)) => {
+                    images.remove(&big);
+                    boxes.cache.insert(key, small);
+                }
+                None => {
+                    boxes.none.insert(key);
+                }
+            }
+        }
+        boxes.generation += 1;
+    }
+    if !screen.open {
+        return;
+    }
+    let data = &session.data;
+    let mut want: Vec<String> = Vec::new();
+    for b in session.state.storage.boxes[screen.box_id].iter().flatten().filter(|b| !b.is_egg) {
+        let key = models::box_pokemon_key(data, b);
+        if boxes.settled(&key) || want.contains(&key) {
+            continue;
+        }
+        if !catalog.has(&key) {
+            boxes.none.insert(key);
+            boxes.generation += 1;
+            continue;
+        }
+        want.push(key);
+    }
+    want.truncate(BOX_BATCH);
+    if want.is_empty() {
+        return;
+    }
+    boxes.batch = want.clone();
+    boxes.set.draw_box(&mut c, &mut images, &server, &catalog, &want, &parts);
+}
+
 /// The player's model key (the Trainer Card's picture).
 const TRAINER: &str = "red";
 
@@ -125,16 +271,28 @@ impl Portraits {
     /// takes the POKéDEX model's slot or a later one (dex_model's render layer): one that would is left out.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_with(&mut self, c: &mut Commands, images: &mut Assets<Image>, server: &AssetServer, catalog: &Catalog, keys: &[String], extra: &[String], parts: &Query<Entity, With<PortraitPart>>) {
-        for e in parts.iter() {
+        self.draw_set(c, images, server, catalog, keys, extra, parts.iter().collect());
+    }
+    /// The PC boxes' set: up to `BOX_BATCH` kinds (no RED, no extras), in parts of their own.
+    pub fn draw_box(&mut self, c: &mut Commands, images: &mut Assets<Image>, server: &AssetServer, catalog: &Catalog, keys: &[String], parts: &Query<Entity, With<BoxPart>>) {
+        self.draw_set(c, images, server, catalog, keys, &[], parts.iter().collect());
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn draw_set(&mut self, c: &mut Commands, images: &mut Assets<Image>, server: &AssetServer, catalog: &Catalog, keys: &[String], extra: &[String], old: Vec<Entity>) {
+        for e in old {
             c.entity(e).despawn();
         }
         let failed = std::mem::take(&mut self.failed);
-        *self = Portraits { failed, ..default() };
+        let base = self.base;
+        *self = Portraits { failed, base, ..default() };
+        let mark = |c: &mut Commands, e: Entity| {
+            if base > 0 { c.entity(e).insert(BoxPart); } else { c.entity(e).insert(PortraitPart); }
+        };
         self.egg_icon = models::asset_root().join("battle/egg_card_icon.png").is_file().then(|| Portrait::Battle(server.load("battle/egg_card_icon.png")));
-        let mut all = keys[..keys.len().min(6)].to_vec();
+        let mut all = keys[..keys.len().min(if base > 0 { BOX_BATCH } else { 6 })].to_vec();
         self.team = all.len();
         // RED, for the Trainer Card, drawn with the team (the same pass, one more camera).
-        if catalog.has(TRAINER) && !self.failed.contains(TRAINER) {
+        if base == 0 && catalog.has(TRAINER) && !self.failed.contains(TRAINER) {
             all.push(TRAINER.to_string());
         }
         for key in extra {
@@ -149,16 +307,15 @@ impl Portraits {
         let todo = drawable(keys, |k| catalog.has(k) && !self.failed.contains(k));
         for i in todo {
             let key = &keys[i];
-            let layer = RenderLayers::layer(LAYER_BASE + i);
+            let layer = RenderLayers::layer(LAYER_BASE + base + i);
             let image = images.add(Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba8UnormSrgb));
-            let at = origin(i);
-            let model = models::spawn(c, catalog, key, Role::Portrait(i), at);
-            c.entity(model).insert(PortraitPart);
+            let at = origin(base + i);
+            let model = models::spawn(c, catalog, key, Role::Portrait(base + i), at);
+            mark(c, model);
             let h = catalog.height(key).max(0.3);
             let centre = at + Vec3::Y * (catalog.float_height(key) + h * 0.5);
             let camera = c
                 .spawn((
-                    PortraitPart,
                     Camera3d::default(),
                     Camera { target: RenderTarget::Image(image.clone().into()), order: -3, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
                     Transform::from_translation(centre + VIEW.normalize() * STAND_OFF).looking_at(centre, Vec3::Y),
@@ -168,12 +325,15 @@ impl Portraits {
                     layer.clone(),
                 ))
                 .id();
-            c.spawn((
-                PortraitPart,
+            mark(c, camera);
+            let light = c
+                .spawn((
                 DirectionalLight { illuminance: LIGHT_LUX, shadows_enabled: false, ..default() },
                 Transform::from_translation(at + Vec3::new(-3., 6., 4.)).looking_at(at, Vec3::Y),
                 layer,
-            ));
+            ))
+                .id();
+            mark(c, light);
             self.targets.push(image);
             self.slots.push(i);
             self.blank.push(false);
@@ -195,6 +355,13 @@ impl Portraits {
             Some(_) => Portrait::Model(self.images[i].clone()),
             None => self.fallback.get(i).cloned().unwrap_or(Portrait::Letter('?')),
         }
+    }
+
+    /// Team slot `i`'s picture when the set holds the kind `key` there, else the kind's own fallback (FireRed's battle picture, else its
+    /// letter): a screen that shows a party the set has not been drawn for yet (the boxes' Summary lends the party) never shows
+    /// another kind's picture on a card.
+    pub fn picture_of(&self, server: &AssetServer, i: usize, key: &str) -> Portrait {
+        if self.keys.get(i).is_some_and(|k| k == key) { self.picture(i) } else { fallback(server, key) }
     }
 
     /// A kind's picture on any screen (BL-3025): the team's model picture when a team member is that kind
@@ -426,6 +593,32 @@ pub(super) fn update(
     mut cameras: Query<(&mut Transform, &mut Projection), With<Camera>>,
     (server, scenes, globals): (Res<AssetServer>, Query<&SceneRoot>, Query<&GlobalTransform>),
 ) {
+    step(&mut c, &mut portraits, &mut roots, &children, &meshes, &mut cameras, (&*server, &scenes, &globals));
+}
+
+/// The PC boxes' set, driven the same way (`step`).
+pub(super) fn box_update(
+    mut c: Commands,
+    mut boxes: ResMut<BoxPortraits>,
+    mut roots: Query<(&mut Character, &InheritedVisibility)>,
+    children: Query<&Children>,
+    meshes: Query<(&Aabb, &GlobalTransform)>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<Camera>>,
+    (server, scenes, globals): (Res<AssetServer>, Query<&SceneRoot>, Query<&GlobalTransform>),
+) {
+    step(&mut c, &mut boxes.set, &mut roots, &children, &meshes, &mut cameras, (&*server, &scenes, &globals));
+}
+
+#[allow(clippy::type_complexity)]
+fn step(
+    c: &mut Commands,
+    portraits: &mut Portraits,
+    roots: &mut Query<(&mut Character, &InheritedVisibility)>,
+    children: &Query<&Children>,
+    meshes: &Query<(&Aabb, &GlobalTransform)>,
+    cameras: &mut Query<(&mut Transform, &mut Projection), With<Camera>>,
+    (server, scenes, globals): (&AssetServer, &Query<&SceneRoot>, &Query<&GlobalTransform>),
+) {
     if portraits.done || portraits.models.is_empty() || portraits.redraw {
         return;
     }
@@ -479,12 +672,12 @@ pub(super) fn update(
                 // second view by that box, NoFrustumCulling on every part notwithstanding, and its picture came
                 // out empty. A portrait's camera sees only its one model, so nothing is lost by it.
                 for e in &portraits.models {
-                    unbox(&mut c, children.iter_descendants(*e).filter(|p| meshes.contains(*p)));
+                    unbox(c, children.iter_descendants(*e).filter(|p| meshes.contains(*p)));
                 }
             }
             portraits.frames += 1;
             if portraits.frames >= FRAMES {
-                portraits.ask_copies(&mut c);
+                portraits.ask_copies(c);
                 portraits.phase = Phase::Measuring;
             }
         }
@@ -515,7 +708,7 @@ pub(super) fn update(
                 // And again as the second view is set, the pose now held (BL-3112): measured, the boxes given at
                 // the first pass alone still left MAGNEMITE out when it was drawn with five others (and not when
                 // drawn with one); given here too, every kind was drawn.
-                unbox(&mut c, children.iter_descendants(portraits.models[i]).filter(|p| meshes.contains(*p)));
+                unbox(c, children.iter_descendants(portraits.models[i]).filter(|p| meshes.contains(*p)));
                 // Where the posed model's parts (its joints and meshes) are, against the views' aims.
                 let (mut plo, mut phi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
                 for e in children.iter_descendants(portraits.models[i]) {
@@ -533,7 +726,7 @@ pub(super) fn update(
         Phase::Reframed => {
             portraits.frames += 1;
             if portraits.frames >= FRAMES {
-                portraits.ask_copies(&mut c);
+                portraits.ask_copies(c);
                 portraits.phase = Phase::Copying;
             }
         }
@@ -543,7 +736,21 @@ pub(super) fn update(
 
 /// A render copied: in the first pass its drawn box is measured; in the final pass it becomes that slot's
 /// still picture, and once all are in, the cameras, lights and models go.
-fn copied(event: On<ScreenshotCaptured>, mut c: Commands, mut portraits: ResMut<Portraits>, mut images: ResMut<Assets<Image>>, parts: Query<Entity, With<PortraitPart>>) {
+fn copied(
+    event: On<ScreenshotCaptured>,
+    mut c: Commands,
+    (mut portraits, mut boxes): (ResMut<Portraits>, ResMut<BoxPortraits>),
+    mut images: ResMut<Assets<Image>>,
+    (parts, box_parts): (Query<Entity, With<PortraitPart>>, Query<Entity, With<BoxPart>>),
+) {
+    if portraits.copies.contains(&event.entity) {
+        on_copy(&event, &mut portraits, &mut c, &mut images, parts.iter().collect());
+    } else if boxes.set.copies.contains(&event.entity) {
+        on_copy(&event, &mut boxes.set, &mut c, &mut images, box_parts.iter().collect());
+    }
+}
+
+fn on_copy(event: &ScreenshotCaptured, portraits: &mut Portraits, c: &mut Commands, images: &mut Assets<Image>, parts: Vec<Entity>) {
     let Some(slot) = portraits.copies.iter().position(|e| *e == event.entity) else { return };
     let copy = &event.image;
     let data = copy.data.clone().unwrap_or_default();
@@ -559,7 +766,7 @@ fn copied(event: On<ScreenshotCaptured>, mut c: Commands, mut portraits: ResMut<
         let key = portraits.keys.get(team).cloned().unwrap_or_default();
         let final_box = drawn_box(&data, SIZE);
         if let (Some(b), Some((aim, span)), Some(model_h)) = (final_box, portraits.finals.get(&slot).copied(), portraits.model_h.get(&slot).copied()) {
-            let foot = super::stage_scale::foot_px(origin(team), aim, span, VIEW.normalize());
+            let foot = super::stage_scale::foot_px(origin(portraits.base + team), aim, span, VIEW.normalize());
             portraits.stage_pics.insert(team, super::stage_scale::Pic { span_m: span, foot, drawn: b, model_h });
         }
         match final_box {
@@ -592,7 +799,7 @@ fn copied(event: On<ScreenshotCaptured>, mut c: Commands, mut portraits: ResMut<
     }
     portraits.copied += 1;
     if portraits.phase == Phase::Copying && portraits.copied == portraits.copies.len() {
-        for e in &parts {
+        for e in parts {
             c.entity(e).despawn();
         }
         portraits.done = true;
@@ -635,6 +842,28 @@ mod tests {
         // No RED after the team: no Trainer Card picture, and the team's pictures are only the team's.
         assert_eq!(p.trainer(), None);
         assert_eq!(p.pictures().len(), 3);
+    }
+
+    /// D-568: a kept box picture is half the size, a clear pixel takes no colour from its drawn neighbour, and a whole picture stays itself.
+    #[test]
+    fn a_kept_box_picture_is_half_size_and_keeps_its_colours() {
+        let n = SIZE as usize;
+        let mut data = vec![0u8; n * n * 4];
+        for y in 0..n {
+            for x in 0..n {
+                // The left half red and drawn, the right half clear but "black" (a render's clear is transparent black).
+                if x < n / 2 {
+                    data[(y * n + x) * 4..(y * n + x) * 4 + 4].copy_from_slice(&[200, 40, 40, 255]);
+                }
+            }
+        }
+        let img = Image::new(bevy::render::render_resource::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, bevy::asset::RenderAssetUsages::default());
+        let small = shrink(&img).expect("a picture of the drawn size");
+        assert_eq!((small.width(), small.height()), (SIZE / 2, SIZE / 2));
+        let px = |x: usize, y: usize| -> [u8; 4] { let m = n / 2; small.data.as_ref().unwrap()[(y * m + x) * 4..(y * m + x) * 4 + 4].try_into().unwrap() };
+        assert_eq!(px(3, 3), [200, 40, 40, 255], "a drawn pixel stays itself");
+        assert_eq!(px(n / 2 - 3, 3)[3], 0, "a clear pixel stays clear");
+        assert!(shrink(&Image::default()).is_none(), "a picture of another size is not kept");
     }
 
     /// Where world point `p` falls in the picture of an orthographic view aimed at `aim`, `span` metres high,

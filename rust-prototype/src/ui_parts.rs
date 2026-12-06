@@ -100,6 +100,13 @@ pub fn warm(c: &mut Commands) {
         Outline::new(px(t::WARM_SIZE), px(0.), t::WARM_COLOUR),
         round(t::WARM_SIZE / 2.),
     ));
+    // And one word and one picture, so the text and picture pipelines are also compiled before a screen needs them (title_gate.rs).
+    c.spawn((
+        Node { position_type: PositionType::Absolute, ..default() },
+        Text::new("A"),
+        TextColor(t::WARM_COLOUR),
+    ));
+    c.spawn((Node { position_type: PositionType::Absolute, width: px(t::WARM_SIZE), height: px(t::WARM_SIZE), ..default() }, ImageNode::default().with_color(t::WARM_COLOUR)));
 }
 
 // ---- Backdrops ----------------------------------------------------------------------------------------
@@ -289,6 +296,27 @@ pub fn small_chip(p: &mut ChildSpawnerCommands, kit: &Kit, word: &str, colour: C
     .with_child(kit.text(t::SMALL_CHIP, word, t::on_colour(colour)));
 }
 
+/// The ability as a small card of its own (SKILLS): the word ABILITY and the name in a chip like a type's, FireRed's line beneath it.
+pub fn ability_card(p: &mut ChildSpawnerCommands, kit: &Kit, name: &str, line: &str) {
+    p.spawn((
+        Node { width: percent(100.), flex_direction: FlexDirection::Column, row_gap: px(t::ABILITY_GAP), padding: UiRect::all(px(t::ABILITY_PAD)), ..default() },
+        BackgroundColor(t::PAPER_2),
+        round(t::ABILITY_RADIUS),
+    ))
+    .with_children(|card| {
+        card.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|row| {
+            row.spawn(kit.text(t::NUMBER, "ABILITY", t::INK_SOFT));
+            row.spawn((
+                Node { height: px(t::TYPE_CHIP_H), padding: UiRect::horizontal(px(t::TYPE_CHIP_PAD)), align_items: AlignItems::Center, ..default() },
+                BackgroundColor(t::ABILITY_CHIP),
+                round(t::TYPE_CHIP_H / 2.),
+            ))
+            .with_child(kit.text(t::TYPE_CHIP, name, t::on_colour(t::ABILITY_CHIP)));
+        });
+        card.spawn(kit.text(t::BODY_SMALL, line, t::INK_SOFT));
+    });
+}
+
 /// A gender sign, drawn (U-4).
 pub fn gender_chip(p: &mut ChildSpawnerCommands, kit: &Kit, g: Gender) {
     let (icon, colour) = match g {
@@ -336,7 +364,14 @@ pub fn type_chip(p: &mut ChildSpawnerCommands, kit: &Kit, ty: usize) {
 
 /// A party card: portrait disc, name, gender, status, level, HP bar and numbers.
 pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: CardState, accent: Accent) {
-    let fainted = matches!(state, CardState::Fainted | CardState::FaintedSelected);
+    // A teaching chooser's verdict (ABLE, NOT ABLE, LEARNED) takes the HP row's place; a Pokemon that cannot be taught is dimmed like a fainted one.
+    let verdict = info.tag.and_then(|tag| match tag {
+        "ABLE" => Some((tag, t::VERDICT_ABLE)),
+        "LEARNED" => Some((tag, t::VERDICT_LEARNED)),
+        "NOT ABLE" => Some((tag, t::FAINTED_INK)),
+        _ => None,
+    });
+    let fainted = matches!(state, CardState::Fainted | CardState::FaintedSelected) || matches!(info.tag, Some("NOT ABLE" | "LEARNED"));
     let (bg, ink, disc_mid, disc_edge) =
         if fainted { (t::FAINTED, t::FAINTED_INK, t::FAINTED_DISC, t::FAINTED_DISC) } else { (t::PAPER, t::INK, t::DISC_MID, t::DISC_EDGE) };
     let mut e = p.spawn((
@@ -413,7 +448,8 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
                     if let Some(s) = info.status {
                         status_badge(n, kit.fonts, s, t::CARD_BADGE_H);
                     }
-                    if let Some(tag) = info.tag {
+                    // An egg's card has no HP row: its tag stays here.
+                    if let (Some(tag), true) = (info.tag, is_egg_card(info)) {
                         small_chip(n, kit, tag, accent.main());
                     }
                 });
@@ -424,8 +460,15 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
                     });
                 }
             });
-            if !is_egg_card(info) {
+            if let (Some((word, colour)), false) = (verdict, is_egg_card(info)) {
+                b.spawn(Node { align_items: AlignItems::Center, ..default() }).with_child(kit.text(t::VERDICT, word, colour));
+            } else if !is_egg_card(info) {
                 b.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
+                    // The tag (FIRST, FOLLOWING, ABLE) stands before the bar, which gives it the room: the name row carries the name, the sign,
+                    // the status and the level, and has none to spare.
+                    if let Some(tag) = info.tag {
+                        small_chip(r, kit, tag, accent.main());
+                    }
                     hp_bar(r, info.hp, info.max_hp, None);
                     r.spawn(Node { width: px(t::HP_NUMBERS_W), justify_content: JustifyContent::End, ..default() })
                         .with_child(kit.text(t::NUMBER, format!("{}/{}", info.hp, info.max_hp), ink));
@@ -741,6 +784,23 @@ pub fn header(p: &mut ChildSpawnerCommands, kit: &Kit, accent: Accent, icon: Ico
     });
 }
 
+/// The big disc at another size: the same disc drawn at its own size and scaled about its centre inside a box of the size asked, so the
+/// layout takes the smaller size.
+pub fn big_disc_sized(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrait>, size: f32) {
+    if (size - t::BIG_DISC).abs() < 0.5 {
+        return big_disc(p, kit, picture);
+    }
+    let k = size / t::BIG_DISC;
+    let off = (size - t::BIG_DISC) / 2.;
+    p.spawn(Node { width: px(size), height: px(size), flex_shrink: 0., ..default() }).with_children(|b| {
+        b.spawn((
+            Node { position_type: PositionType::Absolute, left: px(off), top: px(off), width: px(t::BIG_DISC), height: px(t::BIG_DISC), ..default() },
+            UiTransform { scale: Vec2::splat(k), ..default() },
+        ))
+        .with_children(|inner| big_disc(inner, kit, picture));
+    });
+}
+
 /// The big disc with its radial light, ground shadow and the model (`model`: drawn larger than the disc,
 /// standing out of it) or an item (centred, smaller) on it.
 pub fn big_disc(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrait>) {
@@ -848,11 +908,16 @@ pub fn box_slot_tinted(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<
 }
 
 /// The help line above the prompt bar. A text box is never drawn empty (BL-3245): with nothing to say there is no line.
+/// The text box at the bottom of a screen (the smoke checks it covers no panel).
+#[derive(Component)]
+pub struct HelpBox;
+
 pub fn help_line(p: &mut ChildSpawnerCommands, kit: &Kit, text: &str) {
     if text.trim().is_empty() {
         return;
     }
     p.spawn((
+        HelpBox,
         Node {
             position_type: PositionType::Absolute,
             left: px(t::MARGIN),

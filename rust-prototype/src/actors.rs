@@ -1769,6 +1769,14 @@ mod tests {
                 _ => {}
             }
         }
+        // A list with no step_end runs on into the label that follows it, as the bytes do (TrainerTower_Movement_SingleTrainerApproach is one
+        // walk_left of four: RightKnockoutTrainerApproach and PushPlayerBack follow it, and the last has the step_end).
+        if !lines.iter().any(|l| l == "step_end") {
+            if let Some(next) = text.get(&format!("next:{label}")).and_then(|n| n.first()) {
+                let (dx, dy) = firered_walk(text, next)?;
+                (x, y) = (x + dx, y + dy);
+            }
+        }
         Ok((x, y))
     }
 
@@ -1805,6 +1813,10 @@ mod tests {
                     }
                 } else if let Some(name) = t.strip_suffix("::").or_else(|| t.strip_suffix(':')) {
                     if let Some((n, l)) = current.take() {
+                        // The label this one's lines run on into when they stop without a step_end ("next:LABEL"; a macro has none).
+                        if !n.starts_with("macro:") {
+                            out.insert(format!("next:{n}"), vec![name.to_string()]);
+                        }
                         out.insert(n, l);
                     }
                     current = Some((name.to_string(), Vec::new()));
@@ -1830,7 +1842,6 @@ mod tests {
     /// the scene; the sign lady stands at (5,15), the old man lies across Viridian's road, and DAISY, whose script sets
     /// her movement type before her cell, sits at (5,4).
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the Trainer Tower approach ends off FireRed cell"]
     fn every_scene_walks_to_firered_s_cell_and_entry_scripts_place_people_first() {
         use crate::field::{Host, Step, Vm};
         let (data, scripts, core) = (Data::source(), Scripts::source(), crate::core::Data::source());
@@ -1867,7 +1878,9 @@ mod tests {
                         return;
                     }
                 };
-                let finish = matches!(step, Step::End) || matches!(step, Step::Host(Host::WaitMovement { .. }));
+                // A message is read while the people finish what they were told (the field ticks them under it): the next movement is
+                // given to people who are free, as FireRed's frames leave them.
+                let finish = matches!(step, Step::End) || matches!(step, Step::Host(Host::WaitMovement { .. } | Host::Message(_)));
                 if finish && !pending.is_empty() {
                     for _ in 0..8000 {
                         actors.tick(&scripts, game, &around).unwrap();

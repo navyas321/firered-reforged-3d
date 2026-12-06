@@ -30,8 +30,29 @@ pub(super) fn dense_or_own(e: &Emitter, dense_on: bool) -> Emitting {
 }
 
 /// The kit's own plain pictures, by name, and the frames of each one's sheet.
-pub(super) const PICTURES: [(&str, u32); 10] = [("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1), ("arrow_up", 1), ("arrow_down", 1)];
+pub(super) const PICTURES: [(&str, u32); 17] = [
+    ("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1), ("arrow_up", 1), ("arrow_down", 1),
+    // The status conditions' own sprites (FireRed's Z letter, magenta heart, duck, cube of ice, ghostly spirit and devil), drawn as shapes.
+    ("heart", 1), ("zed", 1), ("duck", 1), ("cube", 1), ("ghost", 1), ("devil", 1), ("star", 1),
+];
 const N: usize = 64;
+
+/// The picture a CORE is drawn with (THE CORE RULE: an alpha-blended core beside every additive piece). The kit's own pictures are white with
+/// a real alpha, so their core wears the same one; a Let's Go picture (`lg:...`) is made to be ADDED: its opaque black stands for "nothing", it
+/// has no alpha (295 of Setup's 307 are 255 all over), and blended as it is, its black square shows as a box. Its core is the kit's soft round
+/// picture instead: a core never wears a picture without an alpha source.
+/// THE ONE RULE of what a draw may wear: a picture with no alpha source (a Let's Go picture) is only ever ADDED, or drawn through the kit's
+/// soft core; every blended draw (a core, a smoke particle) takes `core_picture`.
+pub(super) fn picture_for<'a>(picture: Option<&'a str>, additive: bool) -> Option<&'a str> {
+    if additive { picture } else { core_picture(picture) }
+}
+
+pub(super) fn core_picture(picture: Option<&str>) -> Option<&str> {
+    match picture {
+        Some(name) if !PICTURES.iter().any(|(p, _)| *p == name) => Some("soft"),
+        other => other,
+    }
+}
 
 /// The shared shapes and pictures, made once (at the game's start: setup in move_look.rs).
 #[derive(Resource)]
@@ -73,7 +94,7 @@ impl Kit {
 /// (colour to 4 bits a channel, opacity to twelfths), made the first time it is wanted and kept. A look makes none of its own.
 #[derive(Resource)]
 pub(super) struct Materials {
-    cache: HashMap<(u8, u8, bool, u8, [u8; 3]), Handle<StandardMaterial>>,
+    cache: HashMap<Key, Handle<StandardMaterial>>,
     /// What a piece wears before it is drawn (and is not drawn in).
     pub clear: Handle<StandardMaterial>,
     /// How many shared materials have been made (none may be made while a look plays: the hidden run asserts it; it is also logged beside a slow frame).
@@ -132,8 +153,8 @@ fn external_names() -> &'static [String] {
     EXTERNAL.get().map_or(&[][..], |v| v.as_slice())
 }
 
-/// A shared material's identity: picture (255 none), sheet frame, additive, opacity step, colour steps.
-pub(super) type Key = (u8, u8, bool, u8, [u8; 3]);
+/// A shared material's identity: picture (65535 none; the kit's and Let's Go's pictures share one numbering, 16 bits wide so that no picture is dropped), sheet frame, additive, opacity step, colour steps.
+pub(super) type Key = (u16, u8, bool, u8, [u8; 3]);
 /// Colour to 2 bits a channel (0 to 3 thirds) and opacity to sixths: a small closed set (all of it made at a battle's start).
 const COLOUR_STEPS: f32 = 3.;
 const ALPHA_STEPS: f32 = 6.;
@@ -145,7 +166,7 @@ pub(super) fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3]
         return None;
     }
     let q = |c: f32| (c.clamp(0., 1.) * COLOUR_STEPS).round() as u8;
-    let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n).or_else(|| external_names().iter().position(|e| e == n).map(|i| PICTURES.len() + i))).filter(|i| *i < 250).map_or(255, |i| i as u8);
+    let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n).or_else(|| external_names().iter().position(|e| e == n).map(|i| PICTURES.len() + i))).filter(|i| *i < usize::from(u16::MAX)).map_or(u16::MAX, |i| i as u16);
     Some((which, frame.min(255) as u8, add, a, [q(rgb[0]), q(rgb[1]), q(rgb[2])]))
 }
 
@@ -235,6 +256,55 @@ fn picture_alpha(name: &str, u: f32, v: f32, frame: u32) -> f32 {
             let chevron = |shift: f32| (1. - (v - (-0.75 + u.abs() * 1.0 + shift)).abs() / 0.26).max(0.);
             ((chevron(0.) + chevron(0.7) * 0.7) * (1. - u.abs() * 1.05).max(0.)).min(1.)
         }
+        // A heart (the infatuation's): the classic curve, point down.
+        "heart" => {
+            let (x, y) = (u * 1.25, -v * 1.25 + 0.15);
+            let f = (x * x + y * y - 1.).powi(3) - x * x * y.powi(3);
+            (0.5 - f * 6.).clamp(0., 1.)
+        }
+        // The sleeper's letter Z: a bar over, a bar under and the stroke from the top right to the bottom left.
+        "zed" => {
+            let bar = |c: f32| (1. - ((v - c).abs() / 0.17).powi(4)).max(0.) * (1. - ((u.abs() - 0.0) / 0.85).powi(6)).max(0.);
+            let diag = (1. - ((u + v * 0.9).abs() / 0.2).powi(4)).max(0.) * (1. - (v.abs() / 0.75).powi(6)).max(0.);
+            bar(-0.68).max(bar(0.68)).max(diag).min(1.)
+        }
+        // The confused one's duck: a body, a head and a beak, facing right.
+        "duck" => {
+            let e = |cx: f32, cy: f32, rx: f32, ry: f32| (1. - (((u - cx) / rx).powi(2) + ((v - cy) / ry).powi(2))).max(0.).powf(0.35);
+            let beak = (1. - (((u - 0.82).abs() / 0.2) + ((v + 0.38).abs() / 0.1))).max(0.);
+            e(-0.1, 0.25, 0.7, 0.45).max(e(0.38, -0.25, 0.33, 0.33)).max(beak).min(1.)
+        }
+        // The ice cube: a rounded square, clear inside, bright at its edge and its upper left.
+        "cube" => {
+            let m = u.abs().max(v.abs());
+            let body = (1. - ((m - 0.0) / 0.9).powi(8)).max(0.);
+            let edge = (1. - ((m - 0.84).abs() / 0.12)).max(0.);
+            let shine = (1. - (((u + 0.45).powi(2) + (v + 0.45).powi(2)).sqrt() / 0.4)).max(0.);
+            (body * 0.42 + edge * 0.6 + shine * 0.5).min(1.) * (1. - ((m - 0.0) / 0.97).powi(14)).max(0.)
+        }
+        // A ghostly spirit (the curse's): a dome with a ragged hem, two dark eyes.
+        "ghost" => {
+            let hem = 0.55 + (u * 9.).sin() * 0.07;
+            let dome = if v < 0. { (1. - ((u / 0.7).powi(2) + (v / 0.9).powi(2))).max(0.) } else { (1. - (u / 0.7).powi(2)).max(0.) * (1. - ((v - 0.1) / (hem + 0.2)).max(0.).powi(2)) };
+            let eye = |cx: f32| (1. - (((u - cx) / 0.12).powi(2) + ((v + 0.15) / 0.17).powi(2))).max(0.);
+            (dome.powf(0.4) - (eye(-0.25) + eye(0.25)) * 0.9).clamp(0., 1.)
+        }
+        // A little devil (the nightmare's): a round head, two horns, eyes cut out.
+        "devil" => {
+            let head = (1. - (((u / 0.62).powi(2)) + (((v - 0.2) / 0.62).powi(2)))).max(0.).powf(0.4);
+            let horn = |s: f32| {
+                let half = 0.2 * ((v + 0.95) / 0.6).clamp(0., 1.);
+                if (-0.95..-0.3).contains(&v) { ((half - (u - s * 0.45).abs()) / 0.06).clamp(0., 1.) } else { 0. }
+            };
+            let eye = |cx: f32| (1. - (((u - cx) / 0.14).powi(2) + ((v - 0.12) / 0.1).powi(2))).max(0.);
+            (head.max(horn(1.)).max(horn(-1.)) - (eye(-0.26) + eye(0.26)) * 0.9).clamp(0., 1.)
+        }
+        // A five-pointed star.
+        "star" => {
+            let a = u.atan2(-v);
+            let edge = 0.28 + 0.66 * (1. - (a * 2.5).sin().abs());
+            ((edge - d) / 0.1).clamp(0., 1.)
+        }
         // A leaf: a pointed ellipse.
         "leaf" => (1. - (u * u * 4. + v * v * 0.9)).max(0.).powf(0.6),
         _ => (1. - d).max(0.).powi(2),
@@ -284,6 +354,8 @@ pub(super) struct Scene<'a> {
     pub origin: &'a dyn Fn(f32) -> Vec3,
     pub way: Vec3,
     pub height: f32,
+    /// What the particles' SIZES are measured by (the stage unit may make it more than `height`; speeds, gravity and spread keep `height`).
+    pub size_height: f32,
     pub secs: f32,
     pub dir: f32,
     pub serial: u32,
@@ -351,7 +423,7 @@ pub(super) fn particle(e: &Emitter, k: u32, u: f32, s: &Scene) -> Option<Particl
     let step = age_step(age);
     Some(Particle {
         pos,
-        radius: ((e.size[0] + (e.size[1] - e.size[0]) * age) * s.height).max(0.012),
+        radius: ((e.size[0] + (e.size[1] - e.size[0]) * age) * s.size_height).max(0.012),
         alpha: emitter_alpha(e, step),
         age: step,
         frame: emitter_frame(e, step),
@@ -395,7 +467,7 @@ mod tests {
         }
     }
     fn scene<'a>(origin: &'a dyn Fn(f32) -> Vec3) -> Scene<'a> {
-        Scene { origin, way: Vec3::X, height: 1., secs: 1., dir: 1., serial: 7, piece: 0 }
+        Scene { origin, way: Vec3::X, height: 1., size_height: 1., secs: 1., dir: 1., serial: 7, piece: 0 }
     }
 
     /// A particle is alive only from its birth for its life, is the same every time it is asked, and is born where the emitter's
@@ -457,5 +529,30 @@ mod tests {
             let alphas: Vec<u8> = data.chunks(4).map(|p| p[3]).collect();
             assert!(alphas.iter().any(|a| *a > 100) && alphas.iter().any(|a| *a < 20), "{name}");
         }
+    }
+
+    /// THE CORE RULE draws an alpha-blended core beside every additive piece. A picture made to be ADDED (a Let's Go picture: opaque black
+    /// where it is empty, no alpha) blended as it is shows its black square as a box (the owner's EMBER photo, 0.17.1). So no core wears one:
+    /// every picture a core can be asked in is a kit picture with a real alpha (clear somewhere, solid somewhere).
+    #[test]
+    fn a_core_never_wears_a_picture_without_an_alpha_source() {
+        let mut asked: Vec<String> = PICTURES.iter().map(|(n, _)| (*n).to_string()).collect();
+        asked.extend(["lg:fxpt_0_ring001_m", "lg:fxpt_0_fire001_m", "lg:anything", ""].map(String::from));
+        for name in &asked {
+            let core = core_picture(Some(name)).expect("a picture stays a picture");
+            let (_, frames) = PICTURES.iter().find(|(p, _)| *p == core).unwrap_or_else(|| panic!("{name}: the core wears {core}, which is not a kit picture"));
+            let img = picture(core, *frames);
+            let alphas: Vec<u8> = img.data.as_ref().unwrap().chunks(4).map(|p| p[3]).collect();
+            assert!(alphas.iter().any(|a| *a < 20) && alphas.iter().any(|a| *a > 100), "{name}: its core picture {core} has no real alpha");
+        }
+        // Every draw by its blend: added, any picture; blended, only one with an alpha (the census of the draw paths: a core, a smoke particle,
+        // a GPU smoke particle all go through this one).
+        for name in &asked {
+            assert_eq!(picture_for(Some(name), true), Some(name.as_str()));
+            let blended = picture_for(Some(name), false).unwrap();
+            assert!(PICTURES.iter().any(|(p, _)| *p == blended), "{name}: blended as {blended}");
+        }
+        assert_eq!(core_picture(None), None, "a plain piece has a plain core");
+        assert_eq!(core_picture(Some("puff")), Some("puff"), "a kit picture's core is its own");
     }
 }

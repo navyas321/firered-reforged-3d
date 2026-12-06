@@ -38,7 +38,8 @@ def test_the_table_has_every_model_placed():
     # Ten areas: Pallet Town to Route 4, Mt. Moon's three floors each a map; Cerulean City (CE-1) the thirteenth map, Route 24 and Route 25 the fourteenth and fifteenth;
     # Diglett's Cave's three floors (V-4 and its south entrance's piece) the sixteenth to eighteenth; Route 5, Vermilion City, Route 6 and Route 11 (V-1) the nineteenth to twenty-second;
     # Celadon, Lavender, Fuchsia, Routes 7 to 10 and 12 to 18, Rock Tunnel's two floors and the Safari Zone's centre (S45) the twenty-third to thirty-ninth.
-    assert len({r['map'] for r in t['models']}) == 39
+    # Route 23, the Indigo Plateau and Victory Road's three floors (S8, 0.17.1) the fortieth to forty-fourth.
+    assert len({r['map'] for r in t['models']}) == 44
 
 
 def test_compare_is_within_a_quarter_cell():
@@ -150,6 +151,33 @@ def test_the_stretch_4_and_5_rows_are_placed_and_every_map_is_known():
     assert [f.map_generation(m) for m in ('pallet', 'route11', 'route12')] == [0, 1, 2]
 
 
+def test_the_stretch_8_rows_are_placed_and_every_map_is_known():
+    """S8 (0.17.1): Route 23 (two models: its south and its north), the Indigo Plateau's outside and Victory Road's three floors are in the field
+    importer's MAPS and were placed by register_areas.py beside the shipped rows (`pending` is empty). Route 23 and the plateau are one frame
+    (area01: the plateau anchors, Route 23 chains from it by FireRed's connection and its two models share one root); each floor of Victory
+    Road is a cave on its own registration."""
+    import import_letsgo_field as f
+    t = table()
+    rows = {}
+    for r in t['models']:
+        rows.setdefault(r['map'], []).append(r)
+    assert not t.get('pending')
+    assert set(f.S8_MAPS) == {'route23', 'indigo_plateau', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f'}
+    assert set(f.S8_MAPS) <= set(rows) and set(f.S8_MAPS) <= set(f.MAPS) and not set(f.S8_MAPS) & (set(f.V1_MAPS) | set(f.S45_MAPS))
+    assert [f.map_generation(m) for m in ('route22', 'route12', 'route23', 'victory_road_2f')] == [0, 2, 3, 3]
+    r23 = rows['route23']
+    assert [r['model'] for r in r23] == ['road023_00', 'road023_2_00'] and r23[0]['root'] == r23[1]['root']
+    assert r23[0]['band'][3] == 160 and r23[1]['band'][2] == 0 and r23[0]['band'][2] <= r23[1]['band'][3], 'the two models meet on the map'
+    assert rows['indigo_plateau'][0]['model'] == 'town010_00' and r23[0]['how'].startswith('chain from indigo_plateau')
+    for i in (1, 2, 3):
+        (r,) = rows['victory_road_%df' % i]
+        assert r['area'] == 'r023d01' and r['model'] == 'r023d010%d_00' % i and r['cave'] and r['how'] == 'registration', r
+    for m in f.S8_MAPS:
+        assert all(r['model'].endswith('_00') for r in rows[m])
+    # a map's building stand-ins come from older maps and its own, never from its sisters or later ones
+    assert f.map_generation('victory_road_1f') > f.map_generation('rock_tunnel_1f')
+
+
 def test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone():
     """S45: register(..., fixed=table rows) places only the new rows: a frame holding a placed row is anchored on it (route a is placed, route b chains
     from it, settled); a frame with none is anchored on its sharpest new row and the rest chain from that; a new row no chain reaches is anchored
@@ -195,13 +223,17 @@ def test_the_tool_gives_the_table():
     import import_letsgo_field as f
     t = table()
     row = lambda r: dict(map=r['map'], area=r['area'], model=r['model'])
-    shipped = [r for r in t['models'] if r['map'] not in f.S45_MAPS]
+    shipped = [r for r in t['models'] if r['map'] not in f.S45_MAPS and r['map'] not in f.S8_MAPS]
     later = [r for r in t['models'] if r['map'] in f.S45_MAPS]
+    last = [r for r in t['models'] if r['map'] in f.S8_MAPS]
     have = register_areas.register(ROMFS, [row(r) for r in shipped], log=lambda *a: None, released=t.get('released'))
     bad = register_areas.compare(shipped, have)
     # S45's rows were placed beside the shipped ones, which stay where they are (main(): fixed=the shipped rows).
     have = register_areas.register(ROMFS, [row(r) for r in later], log=lambda *a: None, released=t.get('released'), fixed=shipped)
     bad += register_areas.compare(later, have)
+    # S8's rows were placed beside the shipped rows and S45's (main(): fixed=every row before them).
+    have = register_areas.register(ROMFS, [row(r) for r in last], log=lambda *a: None, released=t.get('released'), fixed=shipped + later)
+    bad += register_areas.compare(last, have)
     assert not bad, bad
 
 
@@ -214,6 +246,7 @@ if __name__ == '__main__':
     test_route24_and_route25_chain_from_cerulean_in_the_same_frame()
     test_vermilion_and_its_routes_are_placed_in_their_own_frames()
     test_the_stretch_4_and_5_rows_are_placed_and_every_map_is_known()
+    test_the_stretch_8_rows_are_placed_and_every_map_is_known()
     test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone()
     test_the_tool_gives_the_table()
     print('ok')

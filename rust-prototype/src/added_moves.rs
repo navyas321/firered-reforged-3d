@@ -321,7 +321,6 @@ mod tests {
     /// MA-W point 2: wild and trainers' Pokemon without set moves take Let's Go's list under MODERN BATTLES (through
     /// the gate), and never an added move under FireRed's rules.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: kind 440 at level 60 has a move the list does not"]
     fn wild_moves_follow_the_rules_list() {
         engine(true);
         let mut d = Data::source();
@@ -333,7 +332,8 @@ mod tests {
         assert!(d.initial_moves_where(d.ids["SPECIES_PIDGEOTTO"], 40, claimed(&d, true)).contains(&air));
         crate::engine::set_modern(false);
         let fire = Data::source();
-        for (&kind, info) in &fire.species {
+        // FireRed's own kinds (MELTAN and MELMETAL, numbered past them, have only Let's Go's list: FireRed has none for them).
+        for (&kind, info) in fire.species.iter().filter(|(kind, _)| **kind < crate::added_species::MELTAN) {
             if info.learnset.is_empty() {
                 continue;
             }

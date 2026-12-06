@@ -6,6 +6,7 @@ Multi-texture field shaders are approximated with one base texture per
 triangle (ground: vertex-colour split grass/soil; cliff: normal split).
 """
 import hashlib
+import itertools
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
@@ -67,14 +68,15 @@ def decode_vertices(mesh):
     stride = sum(FS[a['fmt']][1] * a['count'] for a in attrs)
     data = mesh['data']
     n = len(data) // stride
+    # Every vertex is one struct (the attributes follow each other, no padding): one pass over the data, then each attribute's columns.
+    rows = list(struct.iter_unpack('<' + ''.join(FS[a['fmt']][0] * a['count'] for a in attrs), memoryview(data)[:n * stride]))
     cols = {}
-    off = 0
+    at = 0
     for a in attrs:
-        ch, sz = FS[a['fmt']]
-        fmt = '<' + ch * a['count']
-        vals = [struct.unpack_from(fmt, data, v * stride + off) for v in range(n)]
-        cols.setdefault(a['type'], vals)
-        off += sz * a['count']
+        end = at + a['count']
+        if a['type'] not in cols:
+            cols[a['type']] = [r[at:end] for r in rows]
+        at = end
     return n, cols
 
 def tex_name(m, mat, sampler):
@@ -100,13 +102,13 @@ class GLB:
     def acc(self, vals, kind, comp=5126, target=34962, minmax=False):
         width = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[kind]
         ch = {5126: 'f', 5125: 'I'}[comp]
-        flat = [x for v in vals for x in (v if width > 1 else (v,))]
+        flat = list(itertools.chain.from_iterable(vals)) if width > 1 else list(vals)
         a = dict(bufferView=self.view(struct.pack('<%d%s' % (len(flat), ch), *flat), target),
                  componentType=comp, count=len(vals), type=kind)
         if minmax:
-            rows = [v if width > 1 else (v,) for v in vals]
-            a['min'] = [min(v[k] for v in rows) for k in range(width)]
-            a['max'] = [max(v[k] for v in rows) for k in range(width)]
+            rows = vals if width > 1 else [(v,) for v in vals]
+            a['min'] = [min(c) for c in zip(*rows)] if rows else []
+            a['max'] = [max(c) for c in zip(*rows)] if rows else []
         self.j['accessors'].append(a)
         return len(self.j['accessors']) - 1
     def image(self, path):
@@ -528,7 +530,7 @@ def bent_positions(pos, owner, dy, bent, bend_fn, floor_v=frozenset()):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -550,6 +552,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     leave_out(material): True for a material that is not drawn at all (MC-5: a cave's rock-edge cards).
     soft(name): True for a material that is blended by its vertex alpha, not cut out (MC-5: a cave's light cards).
     root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates.
+    bridge_move: with `bridge`, (dx, dz) in model units: every object one material of which is a bridge's moves by it before anything else
+    (Route 24: Nugget Bridge is drawn by two models of one Let's Go frame, each registered at a root of its own; the second model's bridge pieces
+    are moved onto the first model's root so that the two halves are one bridge, C37).
     place: ((x, y, z) in model units, yaw in radians about the vertical axis): the whole scene is turned by the yaw about its own origin and
     then moved there, inside `root` (V-1: the S.S. ANNE's model, made in a frame of its own, stands at Vermilion's pier)."""
     m = load_model(mdl_path)
@@ -588,6 +593,13 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         break
                 moved.append((x, y, z))
             pos = moved
+        if bridge_move and bridge is not None and any(bridge(m['materials'][poly['material']]['name'] or '') for poly in mesh['polys']):
+            owner_b = {}
+            for ci, comp in enumerate(mesh_parts(mesh, len(pos))):
+                for v in comp:
+                    owner_b[v] = ci
+            moved_b = {owner_b[v] for poly in mesh['polys'] if bridge(m['materials'][poly['material']]['name'] or '') for v in poly['faces']}
+            pos = [(x + bridge_move[0], y, z + bridge_move[1]) if owner_b.get(v) in moved_b else (x, y, z) for v, (x, y, z) in enumerate(pos)]
         if shift:
             pos = apply_shift(pos, mesh_parts(mesh, len(pos)), gi, shift, seat, seat_keys)
         bent_all = False

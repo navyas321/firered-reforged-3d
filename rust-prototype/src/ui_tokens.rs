@@ -459,7 +459,10 @@ pub const BOX_ACTIONS_W: f32 = 300.;
 pub const REMEMBER_ROW_W: f32 = 600.;
 /// The SKILLS page's two columns: the gap between them, and INFO's label column (a value stands right beside its label).
 pub const SKILLS_COLUMN_GAP: f32 = 32.;
-pub const INFO_LABEL_W: f32 = 170.;
+pub const INFO_LABEL_W: f32 = 110.;
+/// The big disc on the pages that carry many rows under it (INFO, MOVES and what opens from MOVES): smaller, so every row stands
+/// inside the card at 1280x720 (the owner's 0.17.0 photos: INFO's WEIGHT and MOVES' last row ran past the card's foot).
+pub const COMPACT_DISC: f32 = 190.;
 /// The MOVES page: a move row's padding (across, down) and MOVE MEMORY's small menu's row width.
 pub const MOVE_ROW_PAD: (f32, f32) = (12., 5.);
 pub const MOVES_MENU_LEFT: f32 = 55.;
@@ -481,6 +484,16 @@ pub const SKILLS_STAT_GAP: f32 = 2.;
 pub const EV_LABEL_H: f32 = 22.;
 pub const EV_SPARKLE: f32 = 22.;
 pub const EV_SPOKE: Color = Color::srgb_u8(0x3E, 0x86, 0xD8);
+/// The ability card of SKILLS: its padding, the gap between its label row and its line, its corners and its chip's colour.
+pub const ABILITY_PAD: f32 = 10.;
+pub const ABILITY_GAP: f32 = 4.;
+pub const ABILITY_RADIUS: f32 = 12.;
+pub const ABILITY_CHIP: Color = Color::srgb_u8(0x5D, 0x6C, 0x82);
+/// The chart's fill (the whole polygon) and the line round it.
+pub const EV_FILL: Color = Color::srgb_u8(0x9C, 0xC6, 0xF2);
+pub const EV_OUTLINE_W: f32 = 4.;
+/// The fill is laid in rows this tall (the UI has no polygon).
+pub const EV_FILL_ROW: f32 = 2.;
 /// The category chips (BL-2989 G2): physical, special, status.
 pub const CATEGORY_PHYSICAL: Color = Color::srgb_u8(0xC0, 0x3A, 0x1E);
 pub const CATEGORY_SPECIAL: Color = Color::srgb_u8(0x2C, 0x5C, 0xB8);
@@ -541,6 +554,12 @@ pub const DIALOGUE_LINE: f32 = 1.2;
 pub const BODY_SMALL: Type = Type { bold: false, size: 15. };
 pub const PROMPT: Type = Type { bold: false, size: 16. };
 pub const NUMBER: Type = Type { bold: true, size: 14. };
+/// The big word a card carries in a teaching chooser (ABLE, NOT ABLE, LEARNED) where the HP row stood, as FireRed's party menu does.
+pub const VERDICT: Type = Type { bold: true, size: 20. };
+/// ABLE on a card: a green dark enough to read on the paper.
+pub const VERDICT_ABLE: Color = Color::srgb_u8(0x1B, 0x7A, 0x3F);
+/// LEARNED on a dimmed card.
+pub const VERDICT_LEARNED: Color = SKY_DARK;
 pub const LEVEL: Type = Type { bold: true, size: 18. };
 pub const LEVEL_LABEL: Type = Type { bold: true, size: 14. };
 pub const CHIP: Type = Type { bold: true, size: 17. };
@@ -562,9 +581,9 @@ pub const MIN_TEXT: f32 = 11.;
 
 /// Every style above, for the size and contrast tests.
 #[cfg(test)]
-pub const ALL_TYPES: [Type; 22] = [
+pub const ALL_TYPES: [Type; 23] = [
     TITLE, MENU_ENTRY, CARD_NAME, DETAIL_NAME, PANEL_BUTTON, ROW_NAME, BODY, DIALOGUE, BODY_SMALL, PROMPT, NUMBER, LEVEL,
-    LEVEL_LABEL, CHIP, SMALL_CHIP, TYPE_CHIP, GLYPH_TEXT, GLYPH_WIDE_TEXT, ROW_COUNT, TAB, DETAIL_NUMBER, HEADER_INFO,
+    LEVEL_LABEL, CHIP, SMALL_CHIP, TYPE_CHIP, GLYPH_TEXT, GLYPH_WIDE_TEXT, ROW_COUNT, TAB, DETAIL_NUMBER, HEADER_INFO, VERDICT,
 ];
 
 /// Poppins, embedded in the game (OFL: fonts/OFL.txt, shipped in the licences folder).
@@ -635,10 +654,53 @@ pub const BATTLE_INK: Color = Color::WHITE;
 /// highlighted look.
 pub const BATTLE_BUTTON_NEW: Color = Color::srgb_u8(110, 74, 38);
 pub const BATTLE_BUTTON_NEW_PICKED: Color = Color::srgb_u8(148, 100, 48);
+/// The edge round the card the choice is on, and the edge and tag of the NEW move's card ("Forget which move?").
+pub const BATTLE_EDGE_PICKED: Color = Color::WHITE;
+pub const BATTLE_EDGE_NEW: Color = Color::srgb_u8(242, 176, 30);
 pub const BATTLE_INK_SOFT: Color = Color::srgb_u8(168, 191, 209);
 /// The battle text: the old warm white.
 pub const BATTLE_INK_LOG: Color = Color::srgb_u8(255, 244, 211);
 /// A choice that cannot be made now: dimmer than white, still 4.5 to 1 on a battle button.
+/// The PP text's colour by FireRed's state (battle_message.c GetCurrentPpToMaxPpState, gPPTextPalette): state 3 (more than half left) is
+/// the ordinary ink; 0 (half or less) amber; 1 (a quarter or less) orange; 2 (none) red. On a battle button (dark) and on paper (light).
+pub const PP_HALF_ON_DARK: Color = Color::srgb_u8(255, 210, 74);
+pub const PP_QUARTER_ON_DARK: Color = Color::srgb_u8(255, 152, 66);
+pub const PP_EMPTY_ON_DARK: Color = Color::srgb_u8(255, 110, 110);
+pub const PP_HALF_ON_PAPER: Color = Color::srgb_u8(150, 100, 0);
+pub const PP_QUARTER_ON_PAPER: Color = Color::srgb_u8(184, 72, 0);
+pub const PP_EMPTY_ON_PAPER: Color = Color::srgb_u8(176, 28, 28);
+/// The PP part of a move button is this share of the name's size, so a long name and "PP 35/35" share the button's one line.
+pub const BATTLE_PP_SCALE: f32 = 0.8;
+/// GetCurrentPpToMaxPpState: 3 plenty, 0 half or less, 1 a quarter or less, 2 none.
+pub fn pp_state(current: u8, max: u8) -> u8 {
+    if max == current {
+        3
+    } else if max <= 2 {
+        if current > 1 { 3 } else { 2 - current }
+    } else if max <= 7 {
+        if current > 2 { 3 } else { 2 - current }
+    } else if current == 0 {
+        2
+    } else if current <= max / 4 {
+        1
+    } else if current > max / 2 {
+        3
+    } else {
+        0
+    }
+}
+/// The PP text's colour for a state, on the battle button (`dark`) or on paper; `plenty` is the ink the text has otherwise.
+pub fn pp_colour(state: u8, dark: bool, plenty: Color) -> Color {
+    match (state, dark) {
+        (0, true) => PP_HALF_ON_DARK,
+        (1, true) => PP_QUARTER_ON_DARK,
+        (2, true) => PP_EMPTY_ON_DARK,
+        (0, false) => PP_HALF_ON_PAPER,
+        (1, false) => PP_QUARTER_ON_PAPER,
+        (2, false) => PP_EMPTY_ON_PAPER,
+        _ => plenty,
+    }
+}
 pub const BATTLE_INK_OFF: Color = Color::srgb_u8(178, 188, 198);
 /// Corners: a little round, not a capsule (the old style was square).
 pub const BATTLE_BOX_RADIUS: f32 = 12.;
@@ -671,14 +733,26 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("white on a highlighted battle button".into(), ON_ACCENT, BATTLE_BUTTON_PICKED, PANEL_BUTTON),
         ("a greyed battle button".into(), BATTLE_INK_OFF, BATTLE_BUTTON, PANEL_BUTTON),
         ("a battle button".into(), BATTLE_INK, BATTLE_BUTTON, PANEL_BUTTON),
+        ("PP of half or less on a battle button".into(), PP_HALF_ON_DARK, BATTLE_BUTTON, PANEL_BUTTON),
+        ("PP of a quarter or less on a battle button".into(), PP_QUARTER_ON_DARK, BATTLE_BUTTON, PANEL_BUTTON),
+        ("no PP on a battle button".into(), PP_EMPTY_ON_DARK, BATTLE_BUTTON, PANEL_BUTTON),
+        ("PP of half or less on paper".into(), PP_HALF_ON_PAPER, PAPER, NUMBER),
+        ("PP of a quarter or less on paper".into(), PP_QUARTER_ON_PAPER, PAPER, NUMBER),
+        ("no PP on paper".into(), PP_EMPTY_ON_PAPER, PAPER, NUMBER),
         ("the NEW move's card".into(), BATTLE_INK, BATTLE_BUTTON_NEW, PANEL_BUTTON),
         ("the NEW move's card, highlighted".into(), BATTLE_INK, BATTLE_BUTTON_NEW_PICKED, PANEL_BUTTON),
+        ("the NEW tag".into(), INK, BATTLE_EDGE_NEW, SMALL_CHIP),
+        ("the compare panel's small text".into(), BATTLE_INK_SOFT, BATTLE_INFO_FILL, BODY_SMALL),
+        ("the compare panel's numbers".into(), BATTLE_INK, BATTLE_INFO_FILL, BODY),
         ("a battle card".into(), BATTLE_CARD_INK, BATTLE_CARD_FILL.with_alpha(1.), BODY),
         ("the battle text".into(), BATTLE_INK_LOG, BATTLE_INFO_FILL, BODY),
         ("the flat battle screen's small text".into(), BATTLE_INK_SOFT, BATTLE_GROUND, BODY),
         ("the version in the prompt bar".into(), BATTLE_INK_SOFT, BAR, BODY_SMALL),
         ("soft ink on paper-2".into(), INK_SOFT, PAPER_2, BODY_SMALL),
         ("fainted ink on fainted card".into(), FAINTED_INK, FAINTED, CARD_NAME),
+        ("ABLE on a card".into(), VERDICT_ABLE, PAPER, VERDICT),
+        ("LEARNED on a dimmed card".into(), VERDICT_LEARNED, FAINTED, VERDICT),
+        ("NOT ABLE on a dimmed card".into(), FAINTED_INK, FAINTED, VERDICT),
         ("a letter on its disc".into(), LETTER_INK, LETTER_DISC, LETTER_CARD),
         ("a fainted Pokemon's letter".into(), LETTER_INK, FAINTED_DISC, LETTER_CARD),
         ("white on the prompt bar".into(), ON_ACCENT, BAR.with_alpha(1.), PROMPT),
@@ -820,7 +894,7 @@ mod tests {
         let em = f32::from(face.units_per_em());
         text.split('\n')
             // The sign is a glyph of the signs font, as wide as the P of Poppins it is drawn to sit beside.
-            .map(|l| l.chars().map(|c| face.glyph_index(if c == firered_native_prototype::POKE_DOLLAR { 'P' } else { c }).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / em * size)
+            .map(|l| l.chars().map(|c| face.glyph_index(if [firered_native_prototype::POKE_DOLLAR, firered_native_prototype::MALE_SIGN, firered_native_prototype::FEMALE_SIGN].contains(&c) { 'P' } else { c }).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / em * size)
             .fold(0., f32::max)
     }
 

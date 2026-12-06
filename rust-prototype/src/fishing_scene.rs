@@ -252,7 +252,7 @@ pub(super) fn drive(
         .encounters
         .get(&key)
         .and_then(|e| e.fishing.as_ref())
-        .and_then(|t| fishing::catch_with(t, rod, visitors, &mut || session.state.rng.next16()));
+        .and_then(|t| fishing::catch_with(t, rod, visitors, session.state.rules().beyond_kanto(), &mut || session.state.rng.next16()));
     match (picked, slot) {
         (Some((species, level)), Some(slot)) => {
             field.wild_on_water = true;

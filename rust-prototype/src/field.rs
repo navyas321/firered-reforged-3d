@@ -23,7 +23,131 @@ pub struct Data {
     /// How many bytes of the archive are FireRed's: the game's own scenes' scripts follow them (own_scenes.rs).
     #[serde(skip)]
     pub firered_len: usize,
+    /// The addresses of the texts that are the game's own words, not a person's (`SYSTEM_TEXTS`): they carry no speaker's name.
+    #[serde(skip)]
+    pub system: std::collections::HashSet<u32>,
 }
+
+/// FireRed's system texts: the labels of data/text/ pc_transfer.inc, obtain_item.inc, itemfinder.inc, surf.inc, save.inc, white_out.inc,
+/// pc.inc, berries.inc and trainer_card.inc ("It was placed in BOX ...", "{PLAYER} found ...", "Obtained the ...", the PC's, the berry
+/// tree's, the SAVE's). The game says them over whoever's script runs them (a shop man's, a nurse's): no name tag is theirs.
+pub const SYSTEM_TEXTS: &[&str] = &[
+    "Text_MonSentToBoxInSomeonesPC",
+    "Text_MonSentToBoxInBillsPC",
+    "Text_MonSentToBoxSomeonesBoxFull",
+    "Text_MonSentToBoxBillsBoxFull",
+    "Text_PlayerObtainedTheMon",
+    "Text_MonSentToBoxInPC",
+    "Text_NoMoreRoomForPokemon",
+    "Text_ObtainedTheX",
+    "Text_BagIsFull",
+    "Text_PutItemAway",
+    "Text_FoundOneItem",
+    "Text_TooBadBagFull",
+    "Text_FoundXCoins",
+    "Text_PutCoinsAwayInCoinCase",
+    "Text_CoinCaseIsFull",
+    "Text_NothingToPutThemIn",
+    "Text_FoundXItems",
+    "Text_ObtainedTheDecor",
+    "Text_NoRoomForAnotherDecor",
+    "Text_DecorTransferredToPC",
+    "Text_ItemfinderResponding",
+    "Text_DugUpItemFromGround",
+    "Text_WantToSurf",
+    "Text_UsedSurf",
+    "Text_CurrentTooFast",
+    "gText_WouldYouLikeToSaveTheGame",
+    "gText_AlreadySaveFile_WouldLikeToOverwrite",
+    "gText_SavingDontTurnOffThePower",
+    "gText_PlayerSavedTheGame",
+    "gText_SaveFailed2",
+    "gText_DifferentGameFile",
+    "Text_FirstShouldRestoreMonsHealth",
+    "Text_MonsHealedShouldBuyPotions",
+    "Text_MonsHealed",
+    "Text_HadQuiteAnExperienceTakeRest",
+    "Text_MomExplainHPGetPotions",
+    "Text_WhitedOutLostMoney",
+    "Text_WhitedOut",
+    "Text_BootedUpPC",
+    "Text_AccessWhichPC",
+    "Text_AccessedSomeonesPC",
+    "Text_OpenedPkmnStorage",
+    "Text_AccessedPlayersPC",
+    "Text_AccessedBillsPC",
+    "PetalburgCity_Gym_Text_GiveEnigmaBerry",
+    "Route104_Text_PlantBerriesInSoilTakeThis",
+    "Route104_Text_TrainersOftenMakeMonHoldBerries",
+    "Route111_Text_WateredPlantsEveryDayTakeBerry",
+    "Route111_Text_TryToMakeRedPokeblock",
+    "Route111_Text_WhatColorBerriesToLookForToday",
+    "Route114_Text_GatheringBerriesForContest",
+    "Route114_Text_GoodLuckToYouToo",
+    "Route114_Text_WhatBerriesShouldIPlantToday",
+    "Route120_Text_PokeblocksExpressionOfLove",
+    "Route120_Text_YouUnderstandTakeThis",
+    "Route120_Text_OwnImpressionsImportantTakeThis",
+    "Route120_Text_BerryIsRareRaiseItWithCare",
+    "Route120_Text_IllGetMoreBerriesFromBerryMaster",
+    "LilycoveCity_Text_BerrySuitsYou",
+    "LilycoveCity_Text_BecauseYoureTrainer",
+    "LilycoveCity_Text_PokeblocksSuitPokemon",
+    "Route123_BerryMastersHouse_Text_YoureDeservingOfBerry",
+    "Route123_BerryMastersHouse_Text_WhyBeStingyTakeAnother",
+    "Route123_BerryMastersHouse_Text_VisitPrettyPetalFlowerShop",
+    "Route123_BerryMastersHouse_Text_DoneForToday",
+    "Route123_BerryMastersHouse_Text_HeardAGoodSayingLately",
+    "Route123_BerryMastersHouse_Text_InspirationalTakeThis",
+    "Route123_BerryMastersHouse_Text_GoodSayingTakeThis",
+    "Route123_BerryMastersHouse_Text_JoyNeverGoesOutOfMyLife",
+    "Route123_BerryMastersHouse_Text_Ah",
+    "Route104_PrettyPetalFlowerShop_Text_ThisIsPrettyPetalFlowerShop",
+    "Route104_PrettyPetalFlowerShop_Text_LearnAboutBerries",
+    "Route104_PrettyPetalFlowerShop_Text_IntroLearnAboutBerries",
+    "Route104_PrettyPetalFlowerShop_Text_BerriesExplanation",
+    "Route104_PrettyPetalFlowerShop_Text_FlowersBringHappiness",
+    "Route104_PrettyPetalFlowerShop_Text_YouCanHaveThis",
+    "Route104_PrettyPetalFlowerShop_Text_WailmerPailExplanation",
+    "Route104_PrettyPetalFlowerShop_Text_ImGrowingFlowers",
+    "Route104_PrettyPetalFlowerShop_Text_MachineMixesBerries",
+    "SootopolisCity_Text_NameIsKiriHaveOneOfThese",
+    "SootopolisCity_Text_GiveYouThisBerryToo",
+    "SootopolisCity_Text_WhatKindOfWishInYourName",
+    "SootopolisCity_Text_LikeSeasonBornIn",
+    "SootopolisCity_Text_ThenILoveAutumn",
+    "SootopolisCity_Text_OhDoesntMatter",
+    "CeladonCity_GameCorner_Text_TryPokemonPrinter",
+    "CeladonCity_GameCorner_Text_DontHaveEnoughMoney",
+    "CeladonCity_GameCorner_Text_ChoosePrintType",
+    "CeladonCity_GameCorner_Text_BigSmileForPhoto",
+    "CeladonCity_GameCorner_Text_PrintIsReadyCheckTrainerCard",
+    "FourIsland_House2_Text_WishICouldShowOffStickers",
+    "FourIsland_House2_Text_GiveYouStickerIfYouBrag",
+    "FourIsland_House2_Text_BragAboutSomethingForMe",
+    "FourIsland_House2_Text_BragAboutWhatToday",
+    "FourIsland_House2_Text_WowHoFLowest",
+    "FourIsland_House2_Text_WowHoFLow",
+    "FourIsland_House2_Text_WowHoFHigh",
+    "FourIsland_House2_Text_WowHoFHighest",
+    "FourIsland_House2_Text_HoFStickerApplied",
+    "FourIsland_House2_Text_ComeBackWithBetterStoryHoF",
+    "FourIsland_House2_Text_LivingLegendHoF",
+    "FourIsland_House2_Text_WowEggsLowest",
+    "FourIsland_House2_Text_WowEggsLow",
+    "FourIsland_House2_Text_WowEggsHigh",
+    "FourIsland_House2_Text_WowEggsHighest",
+    "FourIsland_House2_Text_EggStickerApplied",
+    "FourIsland_House2_Text_ComeBackWithBetterStoryEggs",
+    "FourIsland_House2_Text_LivingLegendEggs",
+    "FourIsland_House2_Text_WowLinkWinsLowest",
+    "FourIsland_House2_Text_WowLinkWinsLow",
+    "FourIsland_House2_Text_WowLinkWinsHigh",
+    "FourIsland_House2_Text_WowLinkWinsHighest",
+    "FourIsland_House2_Text_VictoryStickerApplied",
+    "FourIsland_House2_Text_ComeBackWithBetterStoryLinkWins",
+    "FourIsland_House2_Text_LivingLegendLinkWins",
+];
 
 /// GetProfOaksRatingMessageByCount's table (prof_pc.c 38-104): the text below each count, the text for all of Kanto but
 /// MEW with MEW caught, the complete text, and the text for any other count.
@@ -145,7 +269,12 @@ impl Data {
             data.own.insert(at, row.line);
         }
         crate::own_scenes::merge_scripts(&mut data);
+        data.system = SYSTEM_TEXTS.iter().filter_map(|l| data.labels.get(*l).copied()).collect();
         data
+    }
+    /// Whether the text at `address` is one of FireRed's system texts: said by the game, not by the person whose script shows it.
+    pub fn is_system_text(&self, address: u32) -> bool {
+        self.system.contains(&address)
     }
     /// The game's own line for FireRed's text at `address`, when the table has one (OW-1).
     pub fn own_line(&self, address: u32) -> Option<&str> {
@@ -366,6 +495,8 @@ pub struct Vm {
     /// (sTrainerCantBattleSpeech, ShowTrainerCantBattleSpeech). 0 when the command has none.
     pub battle_not_enough_text: u32,
     intro_stage: u8,
+    /// A trainer not yet beaten has been locked (his command's `lock`) and faces the player next (`faceplayer`).
+    face_pending: bool,
     /// A text the script shows in place of an original one (its address), as raw script text: Oak's aide's last line
     /// under the EXP. SHARE row ON (D-297, A-149). None otherwise.
     pub text_override: Option<(u32, String)>,
@@ -471,6 +602,7 @@ impl Vm {
             battle_intro: 0,
             battle_not_enough_text: 0,
             intro_stage: 0,
+            face_pending: false,
             text_override: None,
             string4: None,
             string_var4: None,
@@ -607,6 +739,10 @@ impl Vm {
             let Some(pc) = self.pc else {
                 return Ok(Step::End);
             };
+            if self.face_pending {
+                self.face_pending = false;
+                return Ok(Step::Host(Host::FacePlayer));
+            }
             let result = self.command(data, core, state);
             match result {
                 Ok(Some(host)) => return Ok(Step::Host(host)),
@@ -765,7 +901,7 @@ impl Vm {
                     "clearflag" => {
                         state.events.flag_clear(id);
                     }
-                    _ => self.comparison = u8::from(state.events.flag_get(id)),
+                    _ => self.comparison = u8::from(state.script_flag(id)),
                 }
             }
             "settrainerflag" | "cleartrainerflag" | "checktrainerflag" => {
@@ -833,9 +969,7 @@ impl Vm {
                 let i = self.byte(data)? as usize;
                 let slot = usize::from(self.value(data, state)?);
                 let m = state.party.get(slot).ok_or("Invalid party slot")?;
-                let name = m.nickname.clone().unwrap_or_else(|| {
-                    core.ids.iter().find(|(k, v)| **v == m.species && k.starts_with("SPECIES_")).map_or_else(String::new, |(k, _)| k.trim_start_matches("SPECIES_").replace('_', " "))
-                });
+                let name = m.nickname.clone().unwrap_or_else(|| core.species_label(m.species));
                 *self.strings.get_mut(i).ok_or("Invalid string buffer")? = name;
             }
             "addmoney" | "removemoney" | "checkmoney" => {
@@ -1671,6 +1805,14 @@ impl Vm {
                     }
                     _ => return Err(format!("Unported trainer battle mode {mode}")),
                 }
+                // A trainer not yet beaten turns to the player as he is spoken to: FireRed's EventScript_TryDoNormalTrainerBattle runs
+                // `faceplayer` after `lock` (trainer_battle.inc), whichever way the player stands: he is held where he is, then faces the player. (This engine reaches his intro through
+                // EventScript_DoNoIntroTrainerBattle, which has no `faceplayer`, so the turn is made here. A trainer already beaten
+                // goes through TryDoNormalTrainerBattle itself, which faces him.)
+                if matches!(mode, 0..=2) && !state.events.flag_get(0x500 + trainer) {
+                    self.face_pending = true;
+                    return Ok(Some(Host::Lock(false)));
+                }
             }
             "dotrainerbattle" => {
                 return Ok(Some(self.battle_host(at)));
@@ -1732,6 +1874,43 @@ pub fn hidden_item_vars(h: &crate::HiddenItem, core: &CoreData, state: &mut Stat
 mod tests {
     use super::*;
     use crate::core::State;
+
+    /// The Team Rocket man on the bridge after Nugget Bridge (Route24_EventScript_Rocket*), run whole through the script runner.
+    #[test]
+    fn route24_rocket_trace() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        for label in ["Route24_EventScript_RocketTriggerRight", "Route24_EventScript_RocketTriggerLeft", "Route24_EventScript_Rocket"] {
+            let mut state = State::new(&core, 42, 1234);
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut trace = Vec::new();
+            for _ in 0..512 {
+                match vm.run(&field, &core, &mut state, 64) {
+                    Ok(Step::End) => {
+                        trace.push("END".to_string());
+                        break;
+                    }
+                    Ok(Step::Host(h)) => {
+                        if matches!(h, Host::Choice(_)) {
+                            state.events.var_set(0x800D, 1).unwrap();
+                        }
+                        if let Host::Special { destination, .. } = &h {
+                            state.events.var_set(destination.unwrap_or(0x800D), 0).unwrap();
+                        }
+                        trace.push(format!("{h:?}"));
+                    }
+                    Ok(Step::Budget) => {}
+                    Err(e) => {
+                        trace.push(format!("ERROR {e}"));
+                        break;
+                    }
+                }
+            }
+            eprintln!("== {label}
+{}", trace.join("
+"));
+        }
+    }
 
     #[test]
     fn starter_choice_script_gives_mon_and_buffers_species() {
@@ -2093,6 +2272,19 @@ mod tests {
         // A sign's frame and a cry: no request, the script runs on to its end.
         assert!(!reach("PalletTown_EventScript_SignLadyShowSign", &|_| false));
         assert!(!reach("ViridianCity_House_EventScript_Speary", &|_| false));
+    }
+
+    /// The owner's 0.17.0 photo: "It was placed in BOX ..." carried the shop man's name tag. A system text (FireRed's pc_transfer.inc,
+    /// obtain_item.inc, ...) is the game's, so no name tag is its; a person's own line, said just before it, keeps the tag.
+    #[test]
+    fn a_system_text_carries_no_speakers_name() {
+        let field = Data::source();
+        for label in ["Text_MonSentToBoxInSomeonesPC", "Text_MonSentToBoxInBillsPC", "Text_ObtainedTheX", "Text_FoundOneItem", "Text_BagIsFull", "Text_NoMoreRoomForPokemon"] {
+            assert!(field.is_system_text(field.labels[label]), "{label}");
+        }
+        for label in ["Route15_WestEntrance_2F_Text_ExplainExpShare", "Route11_EastEntrance_2F_Text_ExplainItemfinder"] {
+            assert!(!field.is_system_text(field.labels[label]), "{label} is a person's line");
+        }
     }
 
     /// OW-4: every label of the own-words table is a text of FireRed's, and the field shows the table's line for it: the bedroom's
@@ -2468,9 +2660,8 @@ mod tests {
     /// the item is in the BAG, its flag is set, FireRed's lines are said ("found one", or the TM's with its move, then
     /// "put ... in the ... POCKET") and a ball is gone. Zero that cannot. Apart, counted: the story's own balls (a
     /// starter, an ELECTRODE, the SILPH SCOPE: their scenes' scripts), the hidden items underfoot (the ITEMFINDER's) and
-    /// the GAME CORNER's coins (the COIN CASE's). All 87 balls and 93 hidden items are one of these.
+    /// the GAME CORNER's coins (the COIN CASE's). Every ball and hidden item of the maps is one of these.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: ball and hidden item counts follow the new maps"]
     fn every_item_ball_and_hidden_item_can_be_picked_up() {
         let (field, core, actor_data) = (Data::source(), CoreData::source(), crate::actors::Data::source());
         let (found, found_n, tm, put) = (
@@ -2536,8 +2727,10 @@ mod tests {
         }
         assert_eq!(cannot, Vec::<String>::new(), "every one can be picked up");
         assert!(tms > 0, "a TM ball says its move");
-        assert_eq!((balls, story_balls), (152, 10), "the 162 balls");
-        assert_eq!((hidden, underfoot, coins), (154, 6, 12), "the 171 hidden items");
+        // The counts of the maps the game has: FireRed's map.json files hold 178 balls (168 with an `_EventScript_Item` script, 10 of the story),
+        // all of them here; the three more story balls (two, and MELTAN's in the Power Plant) are the game's own scenes' (own-scenes.json). Hidden: 164 to find, 6 underfoot, 12 coin spots.
+        assert_eq!((balls, story_balls), (168, 13), "the 181 balls");
+        assert_eq!((hidden, underfoot, coins), (164, 6, 12), "the 182 hidden items");
     }
 
     /// The Game Corner's coin spots (the 12 hidden items whose item is ITEM_NONE), each through FireRed's own script
@@ -3099,7 +3292,10 @@ mod tests {
                     asked = Some((tutor, vm.strings[1].clone()));
                     if let Some(slot) = taught {
                         let mv = core.tutor_move(usize::from(tutor)).unwrap();
-                        crate::learn::give_move(core, &mut state.party[slot], mv).unwrap();
+                        // A full set forgets its first move, as the player's answer on the lesson screen does (a level 50 starter knows four).
+                        if crate::learn::give_move(core, &mut state.party[slot], mv).unwrap().is_none() {
+                            crate::learn::give_move_replacing_first(core, &mut state.party[slot], mv).unwrap();
+                        }
                         state.events.var_set(0x800d, 1).unwrap();
                     } else {
                         state.events.var_set(0x800d, 0).unwrap();
@@ -3125,7 +3321,6 @@ mod tests {
     /// lesson: the lead is not VENUSAUR, CHARIZARD or BLASTOISE); a VENUSAUR at 254 is refused; a VENUSAUR at 255 is offered FRENZY PLANT (tutor 15) and,
     /// taught, sets FLAG_TUTOR_FRENZY_PLANT; after it the same VENUSAUR is refused (once each) and a VENUSAUR that is not the lead is not looked at.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the tutor flag or move is not found after its script"]
     fn the_cape_brink_tutor_of_firered_original_refuses_a_sceptile() {
         let field = Data::source();
         let core = crate::core::Data::source();
@@ -3160,8 +3355,7 @@ mod tests {
     /// Pokemon; here the lesson is played into the slot the player chose). The three flags and the last (FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK) come as
     /// FireRed sets them: each move's flag at its lesson, the last when the third is taught.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the tutor flag or move is not found after its script"]
-    fn the_cape_brink_tutor_of_modern_teaches_a_sceptile_frenzy_plant_once() {
+    fn the_cape_brink_tutor_of_modern_teaches_a_sceptile_frenzy_plant_again() {
         let field = Data::source();
         let core = crate::core::Data::source();
         let mut state = State::new(&core, 42, 1234);
@@ -3175,20 +3369,62 @@ mod tests {
         assert!(state.events.flag_get(crate::core::FLAG_TUTOR_FRENZY_PLANT) && state.party[sceptile].moves.contains(&core.ids["MOVE_FRENZY_PLANT"]));
         assert!(!state.events.flag_get(crate::core::FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK));
         state.events.flag_clear(2); // FLAG_TEMP_2: a new visit
-        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(sceptile)), None, "once: the SCEPTILE is not offered it again");
-        assert!(state.cape_brink_offer(&core).is_none());
-        // The other two moves go to the other two lines' finals; the third lesson ends the tutor.
+        // TUTORS AGAIN (Modern): the lesson's flag reads as unset, so the same SCEPTILE is offered it again, as often as he likes.
+        assert!(state.cape_brink_offer(&core).is_some());
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(sceptile)), Some((15, "FRENZY PLANT".to_string())), "the SCEPTILE is offered it again");
+        // The other two moves go to the other two lines' finals (the offer is the first of the party that qualifies, so the SCEPTILE leaves); he never ends.
+        state.party.remove(sceptile);
         let (blaziken, swampert) = (brink_mon(&core, &mut state, "SPECIES_BLAZIKEN"), brink_mon(&core, &mut state, "SPECIES_SWAMPERT"));
         state.events.flag_clear(2);
         assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(blaziken)).map(|a| a.0), Some(16));
+        state.party.remove(blaziken);
+        let swampert = swampert - 1;
         state.events.flag_clear(2);
         assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(swampert)).map(|a| a.0), Some(17));
-        assert!(state.events.flag_get(crate::core::FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK));
+        assert!(!state.script_flag(crate::core::FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK), "he is never done under Modern");
         // Friendship below 255 is refused under Modern too.
         let mut state = State::new(&core, 42, 1234);
         let low = brink_mon(&core, &mut state, "SPECIES_MEGANIUM");
         state.party[low].friendship = 200;
         assert!(state.cape_brink_offer(&core).is_none());
     }
+    /// TUTORS AGAIN (the owner, 0.17.2): every move tutor teaches any number of times under Modern; under FireRed original each teaches once. The MEGA PUNCH tutor
+    /// of Route 4, through his real script: a lesson twice under Modern, once and then "taught" under FireRed.
+    #[test]
+    fn the_mega_punch_tutor_teaches_twice_under_modern_and_once_under_firered() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let lessons = |rules: crate::core::Rules| {
+            let mut state = State::new(&core, 42, 1234);
+            state.rules = Some(rules);
+            let mut count = 0;
+            for _ in 0..2 {
+                let mut vm = Vm::start(&field, "Route4_EventScript_MegaPunchTutor").unwrap();
+                let mut ended = false;
+                for _ in 0..512 {
+                    match vm.run(&field, &core, &mut state, 64).unwrap() {
+                        Step::End => {
+                            ended = true;
+                            break;
+                        }
+                        Step::Host(Host::Choice(Request::YesNo { .. })) => {
+                            state.events.var_set(0x800d, 1).unwrap();
+                        }
+                        Step::Host(Host::Special { name, .. }) if name == "ChooseMonForMoveTutor" => {
+                            count += 1;
+                            state.events.var_set(0x800d, 1).unwrap();
+                        }
+                        Step::Host(Host::Special { destination, .. }) => {
+                            state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                        }
+                        _ => {}
+                    }
+                }
+                assert!(ended, "the tutor's script ends");
+            }
+            count
+        };
+        assert_eq!(lessons(crate::core::Rules::modern()), 2, "Modern: taught twice");
+        assert_eq!(lessons(crate::core::Rules::firered()), 1, "FireRed original: taught once, refused the second time");
+    }
 }
-

@@ -62,6 +62,8 @@ pub fn ending() -> bool {
 fn on_loss(reason: &str) {
     let ms = since_start();
     eprintln!("[gpu] device lost at {ms} ms: {reason}");
+    // Kept in crash-log.txt too, before the game ends (a windowed game's standard error is seen by nobody).
+    firered_native_prototype::crash_log::record("graphics device lost", &format!("{ms} ms after the start: {reason}"));
     let Some(start) = START.get() else { return };
     if decide(ms, start.test_or_hidden) == OnLoss::EndTest {
         end(&format!("BL-3081: device lost at {ms} ms; ended (test run)"));
@@ -93,8 +95,14 @@ pub fn watch(device: Option<Res<RenderDevice>>) {
                 }
             }
         }
-        // As wgpu's default handler does: an uncaptured error is fatal.
-        panic!("wgpu error: {error}");
+        // An error nobody asked for no longer ends the game (BL-3086: a first DX12 pass a driver finds fault with): it is written down and the
+        // pass or draw it was about is skipped; only no memory is fatal (`surface_guard::on_uncaptured`).
+        match firered_native_prototype::surface_guard::on_uncaptured(kind) {
+            firered_native_prototype::surface_guard::Reaction::Log => {
+                firered_native_prototype::crash_log::record("graphics error (the game goes on)", &format!("{} ms after the start: {kind}: {error}", since_start()));
+            }
+            firered_native_prototype::surface_guard::Reaction::End => panic!("wgpu error: {error}"),
+        }
     }));
 }
 

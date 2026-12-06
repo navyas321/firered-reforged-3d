@@ -1,9 +1,13 @@
 """The battle pictures from the player's own FireRed file: the first ten, then every kind's (1 to 386) front and back in normal and shiny colours and its party icon, and the Pokemon Tower's GHOST;
 the twelve mails' cards; the Game Corner's slot machine pictures (assets/battle/slot_machine.json), as FireRed's own slot machine screen draws
 them; and the town map."""
-import hashlib, json, struct, zlib
+import hashlib, json, os, struct, sys, zlib
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
+try:
+    import numpy as np
+except ImportError:   # the pictures are then made pixel by pixel, as before (the files are the same)
+    np=None
 def lz(rom,offset):
     assert rom[offset]==0x10
     size=int.from_bytes(rom[offset+1:offset+4],'little');offset+=4;data=bytearray()
@@ -14,23 +18,45 @@ def lz(rom,offset):
             if flags&(1<<bit):
                 a,b=rom[offset:offset+2];offset+=2
                 length=(a>>4)+3;back=((a&15)<<8)+b+1
-                for _ in range(length):data.append(data[-back])
+                if back>len(data):raise IndexError('bytearray index out of range')
+                # The copy reads what it has just written when it reaches back less than its length: the last `back` bytes, over and over.
+                data+=(data[-back:]*(length//back+1))[:length]
             else:data.append(rom[offset]);offset+=1
     return bytes(data[:size])
 
 def chunk(kind,data):return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data))
+def pixel_tables(width,height,byte_of):
+    """(the byte of the tile data each pixel is read from, the shift of its nibble), as arrays of height by width: the rule of the loops they
+    replace, `byte_of(x,y)` the byte's place and the low nibble for an even x."""
+    place=np.array([[byte_of(x,y) for x in range(width)] for y in range(height)],dtype=np.int64)
+    shift=np.array([[4*(x%2) for x in range(width)] for y in range(height)],dtype=np.uint8)
+    return place,shift
+def pixel_rows(tiles,colors,place,shift):
+    """The PNG's rows of a picture, each a filter byte 0 and its pixels as four bytes: what the pixel loops made, in one step."""
+    index=(np.frombuffer(tiles,dtype=np.uint8)[place]>>shift)&15
+    pixels=np.asarray(colors,dtype=np.uint8)[index]
+    rows=np.zeros((place.shape[0],1+4*place.shape[1]),dtype=np.uint8)
+    rows[:,1:]=pixels.reshape(place.shape[0],-1)
+    return rows.tobytes()
+if np is not None:
+    PICTURE_BYTE,PICTURE_SHIFT=pixel_tables(64,64,lambda x,y:((y//8)*8+x//8)*32+(y%8)*4+(x%8)//2)
+    ICON_BYTE,ICON_SHIFT=pixel_tables(32,64,lambda x,y:((y%32//8)*4+x//8+(y//32)*16)*32+(y%8)*4+(x%8)//2)
 def picture(rom,out,name,species,table,ptr,palptr):
     """One 64 by 64 picture (4 bits a pixel, its own 16 colours, colour 0 clear) as a PNG file in the folder; its record."""
     tiles=lz(rom,ptr);pal=lz(rom,palptr)
-    assert len(tiles)>=2048 and len(pal)==32
+    # A palette block is one or more whole 16-colour palettes: a kind with forms keeps one for each (CASTFORM's four, normal first:
+    # gBattleStruct->castformPalette[0] is what a battle loads first), so the first 16 colours are the picture's.
+    assert len(tiles)>=2048 and len(pal)>=32 and len(pal)%32==0
+    pal=pal[:32]
     values=struct.unpack('<16H',pal)
     colors=[tuple(((v>>s)&31)*255//31 for s in [0,5,10])+(255 if i else 0,) for i,v in enumerate(values)]
-    pixels=bytearray()
-    for y in range(64):
-        pixels.append(0)
-        for x in range(64):
-            byte=tiles[((y//8)*8+x//8)*32+(y%8)*4+(x%8)//2]
-            pixels.extend(colors[(byte>>(4*(x%2)))&15])
+    pixels=pixel_rows(tiles,colors,PICTURE_BYTE,PICTURE_SHIFT) if np is not None else bytearray()
+    if np is None:
+        for y in range(64):
+            pixels.append(0)
+            for x in range(64):
+                byte=tiles[((y//8)*8+x//8)*32+(y%8)*4+(x%8)//2]
+                pixels.extend(colors[(byte>>(4*(x%2)))&15])
     png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',64,64,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(pixels))+chunk(b'IEND',b'')
     path=out/(name+'.png');path.write_bytes(png)
     return dict(name=name,species=species,table=table,sprite_pointer=hex(ptr+0x08000000),
@@ -70,34 +96,59 @@ def kinds_of(ids):
     out=sorted((v,k[8:].lower()) for k,v in ids.items() if k.startswith('SPECIES_') and (1<=v<=251 or 277<=v<=411))
     assert len(out)==386,len(out)
     return [(k,v) for v,k in out]
-def species_art(rom,symbols,out,kinds):
-    """The pictures and icons of `kinds` ((key, number) pairs) as files in `out`; the records of the pictures (the icons' too)."""
+def species_art(rom,symbols,out,kinds,first_ten=True):
+    """The pictures and icons of `kinds` ((key, number) pairs) as files in `out` (the first ten's too, unless `first_ten` is False);
+    the records of the pictures (the icons' too)."""
     records=[]
     def pointer(table,species,stride):return struct.unpack_from('<I',rom,symbols[table]+stride*species)[0]-0x08000000
-    for name,species,table in FIRST_TEN:
-        records.append(picture(rom,out,name,species,table,pointer(table,species,8),pointer('gMonPaletteTable',species,8)))
+    def attempt(name,make):
+        # One picture that cannot be read never fails Setup: it is left out with a line, and the game draws what it drew before.
+        try:records.append(make())
+        except (AssertionError,IndexError,KeyError,ValueError,struct.error) as e:
+            print(f'Skipped {name}: {type(e).__name__} {e}')
+    for name,species,table in FIRST_TEN if first_ten else ():
+        attempt(name,lambda:picture(rom,out,name,species,table,pointer(table,species,8),pointer('gMonPaletteTable',species,8)))
     for key,species in kinds:
         palptr,shinyptr=pointer('gMonPaletteTable',species,8),pointer('gMonShinyPaletteTable',species,8)
         for suffix,table in (('_front','gMonFrontPicTable'),('','gMonBackPicTable')):
             ptr=pointer(table,species,8)
             # The first ten's names came first (and 'squirtle' is its front, 'squirtle_back' its back).
             if key!='squirtle' and (key,suffix) not in LEGACY_NAMES:
-                records.append(picture(rom,out,key+suffix,species,table,ptr,palptr))
-            records.append(picture(rom,out,key+suffix+'_shiny',species,table,ptr,shinyptr))
-        records.append(mon_icon(rom,out,key+'_icon',species,symbols))
+                attempt(key+suffix,lambda:picture(rom,out,key+suffix,species,table,ptr,palptr))
+            attempt(key+suffix+'_shiny',lambda:picture(rom,out,key+suffix+'_shiny',species,table,ptr,shinyptr))
+        attempt(key+'_icon',lambda:mon_icon(rom,out,key+'_icon',species,symbols))
+    return records
+def species_chunk(job):
+    """One process's share of the kinds (species_art over `kinds`, the first ten left to the caller): the file is read here."""
+    rom_path,symbols,out,kinds=job
+    return species_art(Path(rom_path).read_bytes(),symbols,Path(out),kinds,first_ten=False)
+def species_art_pooled(rom_path,rom,symbols,out,kinds):
+    """species_art made by every core but one (FR3D_IMPORT_WORKERS=1: by this one): the kinds in shares, each kind's files its own, the records
+    joined in the kinds' own order, so the files and the records are those of one core."""
+    sys.path.insert(0,str(Path(__file__).resolve().parent/'letsgo'))
+    try:import par
+    finally:sys.path.remove(str(Path(__file__).resolve().parent/'letsgo'))
+    n=par.workers(len(kinds))
+    records=species_art(rom,symbols,out,[],first_ten=True)
+    if n<=1:return records+species_art(rom,symbols,out,kinds,first_ten=False)
+    step=max(1,-(-len(kinds)//(n*4)))
+    shares=[(str(rom_path),symbols,str(out),kinds[i:i+step]) for i in range(0,len(kinds),step)]
+    for part in par.run_ordered(species_chunk,shares,n):records.extend(part)
     return records
 def icon_png(tiles,palette):
     """A 32 by 64 PNG of an icon sheet: two frames of 32 by 32 (4 by 4 tiles in a sprite's order, 4 bits a pixel, colour 0 clear), the first on top."""
     assert len(tiles)>=0x400 and len(palette)==16
     colors=[tuple(((v>>s)&31)*255//31 for s in [0,5,10])+(255 if i else 0,) for i,v in enumerate(palette)]
     pixels=bytearray()
-    for y in range(64):
-        pixels.append(0)
-        for x in range(32):
-            frame,fy=divmod(y,32)
-            tile=frame*16+(fy//8)*4+x//8
-            byte=tiles[tile*32+(fy%8)*4+(x%8)//2]
-            pixels.extend(colors[(byte>>(4*(x%2)))&15])
+    if np is not None:pixels=pixel_rows(tiles,colors,ICON_BYTE,ICON_SHIFT)
+    else:
+        for y in range(64):
+            pixels.append(0)
+            for x in range(32):
+                frame,fy=divmod(y,32)
+                tile=frame*16+(fy//8)*4+x//8
+                byte=tiles[tile*32+(fy%8)*4+(x%8)//2]
+                pixels.extend(colors[(byte>>(4*(x%2)))&15])
     return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',32,64,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(bytes(pixels)))+chunk(b'IEND',b'')
 def mon_icon(rom,out,name,species,symbols):
     """One kind's party icon (gMonIconTable's sheet, the colours gMonIconPaletteIndices names in gMonIconPalettes) as `name`.png; its record."""
@@ -296,7 +347,7 @@ def main():
     out=ROOT/'assets/battle';out.mkdir(parents=True,exist_ok=True)
     records=[]
     # BL-3026 and 0.21.0 (PIC-152-386, ICON-1-386): every kind's front and back picture in its normal and shiny colours, and its party icon.
-    records.extend(species_art(rom,symbols,out,kinds_of(json.loads((ROOT/'data/core.json').read_text(encoding='utf-8'))['ids'])))
+    records.extend(species_art_pooled(ROOT/'rom/firered_usa.gba',rom,symbols,out,kinds_of(json.loads((ROOT/'data/core.json').read_text(encoding='utf-8'))['ids'])))
     # Recipe 4: FireRed's own picture of the Pokemon Tower's unidentified GHOST (the ghost case of the opponent's picture load,
     # DecompressGhostFrontPic): a 64 by 64 picture and its palette, each one compressed block of the file, named by its symbol.
     records.append(picture(rom,out,'ghost_front',0,'gGhostFrontPic',symbols['gGhostFrontPic'],symbols['gGhostPalette']))

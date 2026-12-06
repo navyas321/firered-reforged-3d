@@ -184,6 +184,128 @@ def step_pieces(names, hit_f, typ, lang, windup_f, length):
     return out
 
 
+def wave_pieces(hit_f, typ, lang, k):
+    """THE WAVE RULE: every move that is a wave (the `wave` recipe: it hits every foe or the whole field; and every move whose script
+    sweeps a surf wave over the stage) draws a wave that CROSSES the stage from the user to the target: crests (the kit's crescent,
+    facing the camera) and rings on the ground, a few copies one after another, run from the user's feet to the target's over the run
+    and are still on their way, near the target, a fifth of the look after the hit, so a player sees the wave at the hit and after it."""
+    dark = lang['blend'] == 'dark'
+    blend = 'dark' if dark else 'add'
+    t1 = round(min(0.95, max(hit_f + 0.2, HOLD_TO)), 3)
+    crest = g.mesh('slash', 'start', 'end', 0.04, t1, round(0.8 * k, 4), ref='user', grow=(0.8, 1.4), alpha=(0.95, 0.4), plane='screen',
+                   white=0.0 if dark else 0.15, count=3, lag=0.08, offy=0.3)
+    roll = g.mesh('ring', 'start', 'end', 0.04, t1, round(0.5 * k, 4), ref='user', grow=(0.8, 2.0), alpha=(0.9, 0.2), plane='ground',
+                  white=0.0 if dark else 0.1, count=3, lag=0.1)
+    out = []
+    for q in (crest, roll):
+        q['path'], q['bend'], q['blend'] = 'straight', 0.0, blend
+        q['min_screen'] = g.min_screen(q, 'strike')
+        out.append(q)
+    return out
+
+
+HOLD_TO = 0.8
+
+
+CONTACT = ('strike', 'punch', 'kick', 'slice', 'bite')
+
+
+def contact_hit(parts, hit_f, typ, lang, size, step):
+    """THE CONTACT RULE: a hit of the body (a strike, punch, kick, slice or bite) is a short starburst: two to four crossing cuts (by the step), a flash and
+    a few streaks, gone a few frames after the hit (the target's own hurt clip is its recoil). Never a dome: a dome is a screen or a
+    guard. What lands on the target of the recipe's own parts is replaced by it; what flies to the target stays."""
+    kept = [p for p in parts if not (p['from'] == 'end' and p['to'] == 'end' and p.get('ref', 'target') == 'target' and p.get('plane') != 'ground')]
+    dark = lang['blend'] == 'dark'
+    t0, t1 = round(max(0.0, hit_f - 0.03), 3), round(min(1.0, hit_f + 0.12), 3)
+    fresh = []
+    # (a stronger step has more cuts in its star: two, three, four; the test of MO-14 wants each step to have more parts)
+    cuts = 2 if step < 3 else 3 if step < 5 else 4
+    for roll in [i * 3.14159 / cuts for i in range(cuts)]:
+        fresh.append(g.mesh('slash', 'end', 'end', t0, t1, 0.3, ref='target', grow=(0.5, 1.3), alpha=(1, 0), plane='screen', roll=roll, white=0.4))
+    fresh.append(g.mesh('glow', 'end', 'end', t0, round(min(1.0, hit_f + 0.1), 3), 0.3, ref='target', grow=(0.4, 1.3), alpha=(1, 0), white=0.5))
+    k = g.SIZES[size]
+    for q in fresh:
+        q['r'] = round(q['r'] * k, 4)
+        q['white'] = min(q['white'], g.WHITE_MAX) if not dark else 0.0
+        q['path'], q['bend'], q['blend'], q['plane'] = 'straight', 0.0, 'dark' if dark else 'add', 'screen'
+        q['min_screen'] = g.min_screen(q, 'strike')
+    streaks = g.emitter('end', 'end', round(hit_f, 3), round(min(0.97, hit_f + 0.04), 3), min(g.MAX_PARTICLES, round(8 * g.SIZE_COUNT[size])), 0.2, 2.4,
+                        180, (round(0.12 * k, 4), round(0.02 * k, 4)), picture='streak')
+    fresh.append(finish_emitter(streaks, typ, lang))
+    parts[:] = kept + fresh
+    return parts
+
+
+def jag_bolt(parts, hit_f):
+    """THE BOLT RULE: a bolt that falls from above onto the target is a jagged bolt (a line of segments that swing to either side), not a
+    block; it is on from before the hit to a little after it, and the flash on the target (the recipe's own glow) opens as it lands."""
+    for p in parts:
+        if p['kind'] == 'mesh' and p['shape'] == 'streak' and p['from'] == 'over' and p['to'] == 'end':
+            p['count'], p['lag'], p['spread'], p['jag'] = 7, 0.0, 0.0, 0.12
+            p['t0'] = round(max(0.0, hit_f - 0.1), 3)
+            p['t1'] = round(min(1.0, max(p['t1'], hit_f + 0.25)), 3)
+            p['alpha'] = [1, 0.5]
+            p['pulse'] = False
+            p['r'] = round(min(p['r'], 0.05), 4)
+            p['min_screen'] = 0.012
+    return parts
+
+
+def hold_through(parts):
+    """THE HOLD RULE: what lands on the target lasts through the row, to the move's end: nothing of it is gone before 70 percent, so
+    the look can be read at any moment. A part on the target (from and to `end`) lives to HOLD_TO of the look at least; an emitter
+    on the target is born over a window that ends early enough that its last particle is alive then. What flies from the user to
+    the target (or is the user's own wind-up) ends where it arrives, as it must: it is the same piece, not a second one."""
+    for p in parts:
+        if p['from'] != 'end' or p['to'] != 'end':
+            continue
+        if p['kind'] == 'mesh':
+            p['t1'] = round(max(p['t1'], min(1.0, HOLD_TO)), 3)
+            # It has not faded away by 70 percent: at that moment it is at half its opacity at least.
+            span = p['t1'] - p['t0']
+            w70 = (0.7 - p['t0']) / span if span > 0 else 1.0
+            if not p.get('pulse') and 0.5 < w70 <= 1.0 and p['alpha'][1] < p['alpha'][0]:
+                p['alpha'] = [p['alpha'][0], round(max(p['alpha'][1], p['alpha'][0] * (1 - 0.5 / w70)), 3)]
+        else:
+            p['t1'] = round(min(0.97, max(p['t1'], HOLD_TO - p['life'])), 3)
+            # A cluster: its particles are born over a patch of the target (a share of its reach).
+            if p['picture'] != 'streak' and not p.get('area'):
+                p['area'] = 0.4
+    return parts
+
+
+def hit_flash(parts, hit_f, lang):
+    """THE HIT RULE: a move that lands on a target has something on it at the hit: a flash of light (alpha-blended for the dark types)
+    when no part of its look is a mesh on the target. The game sizes it from the target's screen size, like every part that lands."""
+    if len(parts) >= MAX_PIECES or any(p['kind'] == 'mesh' and p['from'] == 'end' and p['to'] == 'end' for p in parts):
+        return parts
+    dark = lang['blend'] == 'dark'
+    q = g.mesh('glow', 'end', 'end', round(max(0.0, hit_f - 0.03), 3), HOLD_TO, 0.3, ref='target', grow=(0.5, 1.2), alpha=(1, 0), white=0.0 if dark else 0.4)
+    q['path'], q['bend'], q['blend'], q['plane'] = 'straight', 0.0, 'dark' if dark else 'add', 'screen'
+    q['min_screen'] = g.min_screen(q, 'strike')
+    parts.append(q)
+    return parts
+
+
+def lead_in(parts, hit_f):
+    """THE LEAD-IN RULE: what lands on the target is already THERE at the hit, never born at it: a particle fades in over the first
+    twelfth of its life, so a target emitter's first particle is born at least an eighth of its life before the hit (it is fully
+    visible at the hit); a part that rises from nothing (`pulse`) is a fifth through its life at the hit; any other part starts a
+    little before it. Only the start moves: where the piece ends is as it was."""
+    for p in parts:
+        if p['from'] != 'end' or p['to'] != 'end' or p['ref'] != 'target':
+            continue
+        if p['kind'] == 'emitter':
+            want = hit_f - 0.125 * p['life']
+        elif p.get('pulse'):
+            want = (hit_f - 0.2 * p['t1']) / 0.8
+        else:
+            want = hit_f - 0.03
+        if p['t0'] > want:
+            p['t0'] = round(max(0.0, min(want, p['t1'] - 0.04)), 3)
+    return parts
+
+
 def fillers(parts, floor, hit_f, typ, lang, k):
     """Parts a look is lifted to its floor with (a step 1 look has 4 parts at least, a step 2 and over 5): from the type's language and
     the look's own times, each of a kind the look has not got yet. Never past MO-32's 16."""
@@ -224,7 +346,127 @@ def fillers(parts, floor, hit_f, typ, lang, k):
     return parts
 
 
-def compose(mid, fact, row, step_row, typ, lang, form_row, forms):
+CLOSE_FRAMES = 24      # a look runs this long past the last sound the script plays
+LATE = {}              # a move's id -> the pieces drawn again at its late sounds, added after every other pass (they keep their frames)
+CLOSING = {}           # a move's id -> the index of the piece that stands for the last picture its script draws
+_CUES = {}
+
+
+def cue_frames(mid):
+    """The frames (at 60 a second) of the sounds a move's script plays in its first turn, from data/move-sounds.json."""
+    if not _CUES:
+        data = json.loads((ROOT / 'data' / 'move-sounds.json').read_text(encoding='utf-8'))
+        for k, v in data.get('moves', data).items():
+            if isinstance(v, dict) and v.get('turns'):
+                _CUES[k] = [c['frame'] for c in v['turns'][0].get('cues', []) if 'frame' in c]
+    return _CUES.get(mid, [])
+
+
+def close_on_late_sounds(mid, parts, hit, length):
+    """THE LATE SOUND RULE: a sound the script plays after the look is over has its picture with it. The look runs to the last such
+    sound and as long past it as the look ran after its hit; the pieces it had keep their frames; the piece that stands for the last picture the script draws is drawn
+    again at each late sound (the sounds a dozen frames apart are one). Returns the new length."""
+    LATE.pop(mid, None)
+    late = [c for c in cue_frames(mid) if c > length]
+    if not late:
+        return length
+    new = min(g.MAX_FRAMES, max(late) + max(CLOSE_FRAMES, length - hit))     # the look's own after-the-hit time runs past the last sound
+    if new <= length:
+        return length
+    k = length / new
+    src = CLOSING.get(mid)
+    source = json.loads(json.dumps(parts[src])) if src is not None and src < len(parts) else None
+    if source is None:
+        landing = [p for p in parts if p['kind'] == 'emitter' and p['from'] == 'end' and p['to'] == 'end']
+        source = json.loads(json.dumps(landing[-1])) if landing else None
+    elif source['from'] != 'end':
+        # The closing is on the target: an emitter lands there as a cluster; a mesh that travels (a bolt falling from over) is the
+        # move's own landing cluster instead, and with none the closing picture is not drawn again.
+        if source['kind'] == 'emitter':
+            source.update({'from': 'end', 'to': 'end', 'ref': 'target', 'aim': 'out'})
+        else:
+            landing = [p for p in parts if p['kind'] == 'emitter' and p['from'] == 'end' and p['to'] == 'end']
+            source = json.loads(json.dumps(landing[-1])) if landing else None
+    for p in parts:
+        p['t0'], p['t1'] = round(p['t0'] * k, 3), round(max(p['t1'] * k, p['t0'] * k + 0.04), 3)
+        if p['kind'] == 'emitter':
+            p['life'] = round(p['life'] * k, 3)
+        if 'lag' in p:
+            p['lag'] = round(p['lag'] * k, 3)
+    if source is None:
+        return new
+    span = max(source['t1'] - source['t0'], 0.04) * k
+    if source['kind'] == 'emitter':
+        source['life'] = round(source['life'] * k, 3)
+    if 'lag' in source:
+        source['lag'] = round(source['lag'] * k, 3)
+    at, seen, copies = [], None, []
+    for c in sorted(late):
+        if seen is None or c - seen > 12:
+            at.append(c)
+            seen = c
+    for c in at[:3]:
+        q = json.loads(json.dumps(source))
+        q['closing'] = True       # drawn again at a late sound: the lead-in rule (before the hit) is not for it
+        q['t0'] = round(min(max(c - 2, 0) / new, 0.96), 3)
+        q['t1'] = round(min(0.97 if q['kind'] == 'emitter' else 1.0, max(q['t0'] + span, q['t0'] + 0.04)), 3)
+        copies.append(q)
+    LATE[mid] = copies
+    return new
+
+
+GAP_FRAMES = 3         # a sound this many frames from every live piece falls in a gap
+
+
+def alive_spans(parts, length):
+    """The frames each piece is alive over, as (first, last): an emitter's born pieces live `life` of the look past its end."""
+    spans = []
+    for p in parts:
+        a, b = p['t0'] * length, p['t1'] * length
+        if p['kind'] == 'emitter':
+            b += p.get('life', 0) * length
+        spans.append((a, b))
+    return spans
+
+
+def fill_gap_sounds(mid, parts, length):
+    """THE GAP SOUND RULE (the late sound rule's follow-up, 0.17.3): a sound FireRed's script plays INSIDE the look, where no piece of
+    ours is alive, has the nearest piece drawn again at the target there (born two frames before it, as long as it lived), so a sound
+    never plays over nothing. Sounds a dozen frames apart are one, at most three are drawn, a sound within GAP_FRAMES of a live piece is
+    left alone, and the wind-up's sounds before the first piece are left to the lead-in rule. Returns the copies."""
+    cues = sorted(c for c in cue_frames(mid) if 0 < c <= length)
+    spans = alive_spans(parts, length)
+    if not cues or not parts:
+        return []
+    first = min(a for a, _ in spans)
+    gaps, seen = [], None
+    for c in cues:
+        if c < first or any(a - GAP_FRAMES <= c <= b + GAP_FRAMES for a, b in spans):
+            continue
+        if seen is None or c - seen > 12:
+            gaps.append(c)
+            seen = c
+    copies = []
+    for c in gaps[:3]:
+        # the nearest piece in time that is a drawing (not a stage change or a body motion), the one that ended last before the sound
+        before = [(c - b, i) for i, (a, b) in enumerate(spans) if b < c and parts[i]['kind'] in ('emitter', 'mesh')]
+        if not before:
+            continue
+        source = json.loads(json.dumps(parts[min(before)[1]]))
+        span = max(source['t1'] - source['t0'], 0.04)
+        if source['from'] != 'end':
+            if source['kind'] == 'emitter':
+                source.update({'from': 'end', 'to': 'end', 'ref': 'target', 'aim': 'out'})
+            else:
+                continue
+        source['closing'] = True
+        source['t0'] = round(min(max(c - 2, 0) / length, 0.96), 3)
+        source['t1'] = round(min(0.97 if source['kind'] == 'emitter' else 1.0, max(source['t0'] + span, source['t0'] + 0.04)), 3)
+        copies.append(source)
+    return copies
+
+
+def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=None):
     """The parts, the hit and the length a FireRed move plays: its script's pictures as the table's parts, the type's signature, the
     step's own pieces; the wind-up and aftermath lengthen the look and never cut the script's own (MO-16)."""
     big = BIG.get(mid)
@@ -242,20 +484,27 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms):
         r = form_row.get(t)
         if r is None or r['kind'] in ('stage', 'body'):
             continue
-        if r['form'] not in seen:
-            seen[r['form']] = [t, fr, 0]
-            order.append(r['form'])
-        seen[r['form']][2] += 1
+        # One piece for each DIFFERENT picture of the script (its own row of the parts table), not one for each form: two templates that
+        # stand for the same form but differ (a ring and a bubble) are both played; the same row twice is one piece with its count.
+        key = (r['form'], json.dumps(r, sort_keys=True))
+        if key not in seen:
+            seen[key] = [t, fr, 0, []]
+            order.append(key)
+        seen[key][2] += 1
+        seen[key][3].append(fr)
     if not order:
-        order = ['glow']
-        seen['glow'] = ['', 0, 1]
+        order = [('glow', '')]
+        seen[('glow', '')] = ['', 0, 1, [0]]
     extras = step_pieces(step_row['pieces'], hit_f, typ, lang, windup_f, length)
+    if (own_recipe or row['recipe']) == 'wave' or 'AnimTask_CreateSurfWave' in fact['all_tasks']:
+        extras += wave_pieces(hit_f, typ, lang, k)
     sigs = [signature_piece(s, typ, lang, hit_f, length, k) for s in lang['signature']]
     room = MAX_PIECES - len(extras) - len(sigs)
     parts, first_mesh = [], True
-    for form in order[:max(room, 1)]:
+    for key in order[:max(room, 1)]:
+        form = key[0]
         spec = dict(forms[form])
-        t, fr, n = seen[form]
+        t, fr, n, frames_of = seen[key]
         if t:
             spec = dict(form_row[t])
         spec['path'] = spec.get('path', 'at_target')
@@ -263,7 +512,10 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms):
         first_mesh = first_mesh and spec['kind'] != 'mesh'
         if q['kind'] == 'mesh' and n > 1 and spec['path'] not in ('orbit',):
             q['count'] = max(q.get('count', 1), min(n, 4))
-            q.setdefault('lag', 0.05)
+            # The gap between the copies is the script's own: the delay between its createsprite calls (the median of the gaps), as a share
+            # of the look; the fixed gap only where the copies share one frame.
+            gaps = sorted(b - a for a, b in zip(sorted(set(frames_of)), sorted(set(frames_of))[1:]))
+            q['lag'] = round(gaps[len(gaps) // 2] / length, 4) if gaps else 0.05
             q.setdefault('spread', 0.0)
         parts.append(q)
     parts += sigs + extras
@@ -286,7 +538,14 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms):
             grow = max(p['grow'])
             if p['r'] * grow > cap * 1.6:
                 p['r'] = round(cap * 1.6 / grow, 4)
-    return parts, hit, length, [form for form in order[:max(room, 1)]]
+    shown = order[:max(room, 1)]
+    CLOSING.pop(mid, None)
+    if fact['templates']:
+        r = form_row.get(max(fact['templates'], key=lambda tf: tf[1])[0])
+        if r is not None and r['kind'] not in ('stage', 'body') and (r['form'], json.dumps(r, sort_keys=True)) in shown:
+            CLOSING[mid] = shown.index((r['form'], json.dumps(r, sort_keys=True)))
+    length = close_on_late_sounds(mid, parts, hit, length)
+    return parts, hit, length, list(dict.fromkeys(key[0] for key in shown))
 
 
 AXES = ('shape', 'count', 'path', 'origin', 'length')
@@ -324,6 +583,8 @@ def change(row, axis, i, script_frames):
                 continue          # a step's shock ring stays a ring
             key = p['shape'] if p['kind'] == 'mesh' else p['picture']
             new = table.get(key, key)
+            if row.get('recipe') in CONTACT and p['kind'] == 'mesh' and p['from'] == 'end' and p['to'] == 'end' and new not in ('slash', 'glow'):
+                continue          # a hit of the body is never a dome or a cone (THE CONTACT RULE)
             if p['kind'] == 'mesh':
                 p['shape'] = new if new in ('sphere', 'cone', 'ring', 'streak', 'cylinder', 'slash', 'glow') else p['shape']
             elif new in PICTURES:
@@ -390,7 +651,7 @@ def resolve(rows, bases, made, facts):
             return {'parts': parts_, 'start': row_['start'], 'length': row_['length']}
         best = None
         for attempt in range(40):
-            row = {'parts': json.loads(json.dumps(parts)), 'start': bases[mid]['start'], 'length': length}
+            row = {'parts': json.loads(json.dumps(parts)), 'start': bases[mid]['start'], 'length': length, 'recipe': rows[mid]['recipe']}
             if attempt:
                 pair = combos_for(facts[mid])[(attempt - 1) % 10]
                 for axis in pair:
@@ -436,6 +697,28 @@ def look_digest(parts):
     return hashlib.sha1(json.dumps(parts, sort_keys=True, separators=(',', ':')).encode()).hexdigest()[:12]
 
 
+def settle(rows, made, facts):
+    """MO-5 once more, on the rows as they are played: the rules that run after `resolve` (the hit's flash, the lead-in, a look that runs
+    to its script's late sound) can leave two moves of a family alike again; the later of the two is changed in two axes as before."""
+    order = sorted(made, key=lambda mid: ('like' in facts[mid], -len(facts[mid]['templates']), -facts[mid]['frames'], -len(facts[mid]['tasks']), mid))
+    done = []
+    for mid in order:
+        fam = (rows[mid]['type'], rows[mid]['step'])
+        mates = [axes_of(rows[o]) for o in done if (rows[o]['type'], rows[o]['step']) == fam]
+        for attempt in range(40):
+            if all(axes_differing(axes_of(rows[mid]), m) >= 2 for m in mates):
+                break
+            snapshot = json.loads(json.dumps({k: rows[mid][k] for k in ('parts', 'length', 'start')}))
+            pair = combos_for(facts[mid])[attempt % 10]
+            for axis in pair:
+                change(rows[mid], axis, 1 + attempt // 10, facts[mid]['frames'])
+            lead_in(rows[mid]['parts'], rows[mid]['hit'] / rows[mid]['length'])
+            if all(axes_differing(axes_of(rows[mid]), m) >= 2 for m in mates):
+                break
+            rows[mid].update(snapshot)
+        done.append(mid)
+
+
 def apply(rows, modern, facts, parts_table, steps, languages):
     """Dress the 354 FireRed moves' rows in place (O1's data is what the game plays) and return the no-twins table (MO-4)."""
     import gen_move_big
@@ -460,7 +743,11 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         lang = languages['types'][typ]
         n = step_of(mid, m['power'], m['category'], steps)
         step_row = steps['steps'][n - 1]
-        made[mid] = (n, step_row) + compose(mid, fact, bases[like] if like else row, step_row, typ, lang, form_row, forms)
+        made[mid] = (n, step_row) + compose(mid, fact, bases[like] if like else row, step_row, typ, lang, form_row, forms, row['recipe'])
+        if row['recipe'] in CONTACT and row['end'].startswith('target.'):
+            contact_hit(made[mid][2], made[mid][3] / made[mid][4], typ, lang, row['size'], n)
+            # the star replaces what landed on the target: the floor of parts is made up again (a split script has fewer left to keep)
+            fillers(made[mid][2], 4 if n == 1 else 5, made[mid][3] / made[mid][4], typ, lang, step_row['scale'])
     # MO-5: moves of one family (a type's moves of one step) differ in at least two of shape, count, path, origin, length. Where the
     # script's own parts leave two moves alike, the one with the smaller script is changed in the two axes ITS script is busiest in.
     resolve(rows, bases, made, facts)
@@ -469,8 +756,18 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         like = fact.get('like')
         typ = m['type_name']
         n, step_row, parts, hit, length, used = made[mid]
+        recipe = rows[mid]['recipe']
+        if not (recipe in CONTACT and rows[mid]['end'].startswith('target.')):
+            if rows[mid]['end'].startswith('target.'):
+                hit_flash(parts, hit / length, languages['types'][m['type_name']])
+            if recipe == 'bolt':
+                jag_bolt(parts, hit / length)
+            hold_through(parts)
+        lead_in(parts, hit / length)
         base = bases[mid]
         like = fact.get('like')
+        parts.extend(LATE.get(mid, [])[:max(0, MAX_PIECES - len(parts))])
+        parts.extend(fill_gap_sounds(mid, parts, length)[:max(0, MAX_PIECES - len(parts))])
         row['parts'], row['hit'], row['length'] = parts, hit, length
         row['step'], row['marks'], row['answer'] = n, step_row['marks'], step_row['answer']
         # MO-7, MO-8 (step O3): the striking part, and the way the target answers.
@@ -491,6 +788,7 @@ def apply(rows, modern, facts, parts_table, steps, languages):
             'stage': [fact['backdrop'], fact['all_backdrop'], base.get('start'), base.get('end'), base.get('fast'), base.get('multi')],
             'parts': [look_digest(parts), hit, length],
         }
+    settle(rows, made, facts)
     sig = {mid: '' for mid in rung_rows}
     level, undecided = {}, set(rung_rows)
     for depth, name in enumerate(LADDER, 1):

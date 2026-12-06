@@ -265,10 +265,29 @@ pub(super) struct LgImages {
     clamp: HashSet<AssetId<Image>>,
     clamped: HashSet<AssetId<Image>>,
     done: HashSet<AssetId<Image>>,
-    /// Textures a field material holds (their clamp, if any, is registered): nothing reads them on the CPU again.
+    /// Textures a field material holds, or that a held file's materials name (`register`; their clamp, if any, is registered):
+    /// nothing reads them on the CPU again.
     seen: HashSet<AssetId<Image>>,
+    /// The textures of materials actually spawned (the drawn maps' and the ring's): their chains are built first.
+    shown: HashSet<AssetId<Image>>,
     /// Textures already made GPU-only (BL-3287).
     gpu: HashSet<AssetId<Image>>,
+}
+
+/// Logs the time of a system that took over 3 ms (`[SLOW]`, as `presentation::Slow`), when it ends.
+struct Timed(&'static str, std::time::Instant);
+impl Timed {
+    fn new(name: &'static str) -> Self {
+        Timed(name, std::time::Instant::now())
+    }
+}
+impl Drop for Timed {
+    fn drop(&mut self) {
+        let ms = self.1.elapsed().as_secs_f32() * 1000.;
+        if ms > 3. {
+            eprintln!("[SLOW] t={:.3} {} {ms:.1} ms", super::stutter_smoke::seconds(), self.0);
+        }
+    }
 }
 
 /// Every texture of each glTF file whose scene the game holds, kept as long as a scene of the file is (BL-3287). A texture
@@ -291,6 +310,30 @@ struct HeldFile {
     tries: u8,
     /// A field material waits for one of the textures not taken.
     needed: bool,
+    /// The textures the file's Let's Go materials name, and the light ramps among them (from the file's JSON chunk: no scene
+    /// of the file need be spawned to know them).
+    named: Vec<usize>,
+    ramps: Vec<usize>,
+    /// The file's textures are registered in `LgImages` (`register`).
+    registered: bool,
+}
+
+/// A file whose textures are all taken and held: what its Let's Go materials name is registered as seen (its ramps as clamped), the
+/// same as `swap` does for a material it makes, so a map loaded AHEAD (its scenes are never spawned) has its pixels let go once
+/// they are mipped and on the GPU, like every drawn map's, instead of keeping them in memory for as long as the map is ahead.
+fn register(file: &mut HeldFile, lg: &mut LgImages) {
+    if file.registered {
+        return;
+    }
+    file.registered = true;
+    for &i in &file.named {
+        if let Some(Some(h)) = file.tex.get(i) {
+            lg.seen.insert(h.id());
+            if file.ramps.contains(&i) {
+                lg.clamp.insert(h.id());
+            }
+        }
+    }
 }
 
 /// How many more reads of a file may be made to take a texture that was let go before it was taken.
@@ -335,16 +378,24 @@ pub(super) fn hold_textures(
     new_roots: Query<&SceneRoot, Changed<SceneRoot>>,
     all_roots: Query<&SceneRoot>,
     mut held: ResMut<GlbTextures>,
+    mut lg_images: ResMut<LgImages>,
     mut tick: Local<u32>,
 ) {
+    let _slow = Timed::new("hold_textures");
     let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
     let wanted: Vec<String> = residency.handles.values().flatten().filter_map(file_of).chain(new_roots.iter().filter_map(|r| file_of(&r.0))).collect();
+    let t_count = std::time::Instant::now();
+    let mut counted = 0usize;
     for f in wanted {
-        held.files.entry(f).or_insert_with_key(|f| HeldFile {
-            tex: vec![None; glb_texture_count(&super::models::asset_root().join(f.replace('\\', "/")))],
-            ..default()
+        held.files.entry(f).or_insert_with_key(|f| {
+            counted += 1;
+            let info = glb_info(&super::models::asset_root().join(f.replace('\\', "/")));
+            HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, ..default() }
         });
     }
+    let count_ms = t_count.elapsed().as_secs_f32() * 1000.;
+    let t_take = std::time::Instant::now();
+    let (mut asked, mut files) = (0usize, 0usize);
     *tick += 1;
     if *tick % 120 == 0 {
         let live: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(all_roots.iter().filter_map(|r| file_of(&r.0))).collect();
@@ -353,13 +404,17 @@ pub(super) fn hold_textures(
     for (f, file) in held.files.iter_mut() {
         if file.tex.iter().all(Option::is_some) {
             file.again = None;
+            register(file, &mut lg_images);
             continue;
         }
+        files += 1;
         for (i, slot) in file.tex.iter_mut().enumerate().filter(|(_, s)| s.is_none()) {
+            asked += 1;
             *slot = take_texture(&server, f, i);
         }
         if file.tex.iter().all(Option::is_some) {
             file.again = None;
+            register(file, &mut lg_images);
             continue;
         }
         let reading = |p: bevy::asset::AssetPath<'static>| server.get_path_ids(p).into_iter().any(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loading)));
@@ -374,22 +429,68 @@ pub(super) fn hold_textures(
             file.again = Some(crate::models::load_glb(&server, f.clone().into()));
         }
     }
+    let total = t_count.elapsed().as_secs_f32() * 1000.;
+    if total > 3. {
+        eprintln!("[SLOW] t={:.3} hold_textures parts: counting {counted} new files {count_ms:.1} ms, taking {asked} textures of {files} files {:.1} ms", super::stutter_smoke::seconds(), t_take.elapsed().as_secs_f32() * 1000.);
+    }
 }
 
-/// How many textures a glb file holds, from its JSON chunk alone (the file's pictures and meshes are not read).
-fn glb_texture_count(path: &std::path::Path) -> usize {
+/// What a glb file's JSON chunk says about its textures: how many there are, which its Let's Go materials name, and which of those
+/// are light ramps (a tree's second, fourth and fifth, a character's fourth: the ones `swap` clamps).
+#[derive(Default)]
+struct GlbInfo {
+    count: usize,
+    named: Vec<usize>,
+    ramps: Vec<usize>,
+}
+fn glb_info(path: &std::path::Path) -> GlbInfo {
     use std::io::Read;
-    let Ok(mut f) = std::fs::File::open(path) else { return 0 };
+    let Ok(mut f) = std::fs::File::open(path) else { return GlbInfo::default() };
     let mut head = [0u8; 20];
     if f.read_exact(&mut head).is_err() || &head[0..4] != b"glTF" {
-        return 0;
+        return GlbInfo::default();
     }
     let len = u32::from_le_bytes([head[12], head[13], head[14], head[15]]) as usize;
     let mut json = vec![0u8; len];
     if f.read_exact(&mut json).is_err() {
-        return 0;
+        return GlbInfo::default();
     }
-    serde_json::from_slice::<serde_json::Value>(&json).ok().and_then(|v| v["textures"].as_array().map(|a| a.len())).unwrap_or(0)
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&json) else { return GlbInfo::default() };
+    let mut info = GlbInfo { count: v["textures"].as_array().map_or(0, |a| a.len()), ..default() };
+    for m in v["materials"].as_array().into_iter().flatten() {
+        let mut lg = &m["extras"]["lg"];
+        let parsed;
+        if let Some(text) = m["extras"].as_str() {
+            parsed = serde_json::from_str::<serde_json::Value>(text).unwrap_or_default();
+            lg = &parsed["lg"];
+        }
+        if !lg.is_object() {
+            continue;
+        }
+        let slot = |i: usize| lg["tex"].as_array().and_then(|a| a.get(i)).and_then(|x| x.as_i64()).filter(|x| *x >= 0).map(|x| x as usize);
+        let kind = lg["kind"].as_u64().unwrap_or(0) as u32;
+        for t in (0..6).filter_map(slot).chain(lg["cloud"].as_i64().filter(|x| *x >= 0).map(|x| x as usize)) {
+            if !info.named.contains(&t) {
+                info.named.push(t);
+            }
+        }
+        let ramps: Vec<usize> = match kind {
+            KIND_TREE => [1, 3, 4].into_iter().filter_map(slot).collect(),
+            KIND_CHAR => slot(3).into_iter().collect(),
+            _ => Vec::new(),
+        };
+        for t in ramps {
+            if !info.ramps.contains(&t) {
+                info.ramps.push(t);
+            }
+        }
+    }
+    info
+}
+/// How many textures a glb file holds, from its JSON chunk alone (the file's pictures and meshes are not read).
+#[cfg(test)]
+fn glb_texture_count(path: &std::path::Path) -> usize {
+    glb_info(path).count
 }
 
 fn v4(v: &serde_json::Value, w: f32) -> Vec4 {
@@ -413,6 +514,7 @@ pub(super) fn swap(
     mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32)>>,
     mut tick: Local<u32>,
 ) {
+    let _slow = Timed::new("letsgo_swap");
     // A scene let go (BL-3287) takes its glTF materials with it; the field material made from one is let go with it, or
     // its textures would stay.
     *tick += 1;
@@ -472,6 +574,7 @@ pub(super) fn swap(
         let cloud = got.pop().flatten();
         let tex = got;
         lg_images.seen.extend(tex.iter().flatten().chain(cloud.iter()).map(|t| t.id()));
+        lg_images.shown.extend(tex.iter().flatten().chain(cloud.iter()).map(|t| t.id()));
         if kind == KIND_TREE || kind == KIND_CHAR {
             for t in [&tex[1], &tex[3], &tex[4]].into_iter().flatten().filter(|_| kind == KIND_TREE).chain(tex[3].iter().filter(|_| kind == KIND_CHAR)) {
                 lg_images.clamp.insert(t.id());
@@ -685,11 +788,37 @@ pub(super) fn look(look: Res<LookPass>, only: Res<LookOnly>, owners: Res<LgOwner
     }
 }
 
+/// A texture's mip chain being built on a worker thread (Bevy's own pattern for work too long for a frame: `examples/async_tasks/
+/// async_compute.rs`: a task spawned on `AsyncComputeTaskPool`, polled each frame with `block_on(future::poll_once(..))`). Building the
+/// chain of a 2048 x 2048 texture on the main thread took a frame of its own, and a map's file brings dozens of them in one frame.
+pub(super) struct MipJob {
+    id: AssetId<Image>,
+    clamp: bool,
+    task: bevy::tasks::Task<(Vec<u8>, u32)>,
+}
+/// How many mip chains are built at once, and how many bytes of finished chains are given back to the image assets in one frame (each is
+/// then copied for the render world and uploaded: `RenderAssetBytesPerFrame` takes it from there; at least one is given back a frame, so a
+/// 2048 x 2048 chain (21 MB) is one texture a frame: the number is a floor for the others, not a cap).
+///
+/// While a texture's job runs its image has no pixels: nothing may `get_mut` a file texture in that time (the render world would be
+/// given an empty texture, drawn black until the chain is given back). The clamp loop below skips images with a job for that reason.
+const MIP_JOBS: usize = 2;
+const MIP_APPLY_BYTES: usize = 8 << 20;
+
 /// Mipmaps + 8x anisotropic filtering for every loaded RGBA8 texture; clamp for light ramps.
 /// Alpha-tested foliage keeps its coverage in the smaller mips.
-pub(super) fn images(mut events: MessageReader<AssetEvent<Image>>, mut images: ResMut<Assets<Image>>, mut lg_images: ResMut<LgImages>, server: Res<AssetServer>) {
-    // Ramps registered after their image loaded.
-    let pending: Vec<AssetId<Image>> = lg_images.clamp.difference(&lg_images.clamped).copied().collect();
+pub(super) fn images(
+    mut events: MessageReader<AssetEvent<Image>>,
+    mut images: ResMut<Assets<Image>>,
+    mut lg_images: ResMut<LgImages>,
+    server: Res<AssetServer>,
+    mut queued: Local<std::collections::VecDeque<AssetId<Image>>>,
+    mut jobs: Local<Vec<MipJob>>,
+) {
+    let _slow = Timed::new("letsgo_images");
+    // Ramps registered after their image loaded (not one whose chain is being built: its pixels are with the worker, and the
+    // image is given back with its clamp then).
+    let pending: Vec<AssetId<Image>> = lg_images.clamp.difference(&lg_images.clamped).copied().filter(|id| !jobs.iter().any(|j| j.id == *id)).collect();
     for id in pending {
         let Some(image) = images.get_mut(id) else { continue };
         let mut d = match &image.sampler { ImageSampler::Descriptor(d) => d.clone(), ImageSampler::Default => ImageSamplerDescriptor::linear() };
@@ -715,7 +844,7 @@ pub(super) fn images(mut events: MessageReader<AssetEvent<Image>>, mut images: R
     }).collect();
     for id in ids {
         // Only file / glTF textures (never font atlases or render targets).
-        if lg_images.done.contains(&id) || server.get_path(id).is_none() {
+        if lg_images.done.contains(&id) || queued.contains(&id) || jobs.iter().any(|j| j.id == id) || server.get_path(id).is_none() {
             continue;
         }
         let Some(image) = images.get(id) else { continue };
@@ -727,12 +856,32 @@ pub(super) fn images(mut events: MessageReader<AssetEvent<Image>>, mut images: R
             || image.data.is_none() || size.width < 4 || size.height < 4 {
             continue;
         }
+        queued.push_back(id);
+    }
+    // Start the chains (the pixels are taken without a change event: the image still shows what it showed, and nothing is made of
+    // it by the render world until it is given back).
+    while jobs.len() < MIP_JOBS {
+        // A texture of a material that is drawn (a map in view, a ring map's hidden scenes) goes before the ones loaded ahead.
+        let first = queued.iter().position(|id| lg_images.shown.contains(id)).unwrap_or(0);
+        let Some(id) = queued.remove(first) else { break };
         let clamp = lg_images.clamp.contains(&id);
+        let Some(image) = images.get_mut_untracked(id) else { continue };
+        let (w, h) = (image.texture_descriptor.size.width as usize, image.texture_descriptor.size.height as usize);
+        let Some(data) = image.data.take() else { continue };
+        let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { build_mips(data, w, h) });
+        jobs.push(MipJob { id, clamp, task });
+    }
+    // Give back the finished ones, within the byte budget of a frame.
+    let mut given = 0usize;
+    let mut i = 0;
+    while i < jobs.len() && given < MIP_APPLY_BYTES {
+        let Some((all, levels)) = bevy::tasks::block_on(bevy::tasks::futures_lite::future::poll_once(&mut jobs[i].task)) else {
+            i += 1;
+            continue;
+        };
+        let MipJob { id, clamp, .. } = jobs.swap_remove(i);
         let Some(image) = images.get_mut(id) else { continue };
-        let w = size.width as usize;
-        let h = size.height as usize;
-        let data = image.data.take().unwrap_or_default();
-        let (all, levels) = build_mips(&data, w, h);
+        given += all.len();
         image.data = Some(all);
         image.texture_descriptor.mip_level_count = levels;
         let mut d = match &image.sampler {
@@ -743,23 +892,31 @@ pub(super) fn images(mut events: MessageReader<AssetEvent<Image>>, mut images: R
         d.min_filter = ImageFilterMode::Linear;
         d.mipmap_filter = ImageFilterMode::Linear;
         d.anisotropy_clamp = 8;
-        if clamp {
+        if clamp || lg_images.clamp.contains(&id) {
             d.address_mode_u = ImageAddressMode::ClampToEdge;
             d.address_mode_v = ImageAddressMode::ClampToEdge;
             lg_images.clamped.insert(id);
         }
         image.sampler = ImageSampler::Descriptor(d);
         lg_images.done.insert(id);
+        // Held by a material (or registered by its file) and its clamp settled: the pixels go in this same change, so the render world
+        // is given the chain once (it was given it again the frame after, when `ready` made the image GPU-only).
+        if lg_images.seen.contains(&id) && (!lg_images.clamp.contains(&id) || lg_images.clamped.contains(&id)) {
+            image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+            lg_images.gpu.insert(id);
+        }
     }
 }
 
 /// Box-filtered mip chain; alpha is rescaled per level to keep the >=0.5 coverage of level 0.
-fn build_mips(data: &[u8], w: usize, h: usize) -> (Vec<u8>, u32) {
+fn build_mips(data: Vec<u8>, w: usize, h: usize) -> (Vec<u8>, u32) {
     let coverage = |px: &[u8], scale: f32| px.chunks_exact(4).filter(|p| p[3] as f32 * scale >= 127.5).count() as f32 / (px.len() / 4).max(1) as f32;
     let cut = data.chunks_exact(4).any(|p| p[3] > 8 && p[3] < 247) || data.chunks_exact(4).any(|p| p[3] < 128);
-    let target = if cut { coverage(data, 1.0) } else { 1.0 };
-    let mut out = data.to_vec();
-    let mut level = data.to_vec();
+    let target = if cut { coverage(&data, 1.0) } else { 1.0 };
+    // The chain is made in the one buffer, each level read from where the one before sits in it.
+    let mut out = data;
+    out.reserve(out.len() / 3 + 16);
+    let mut start = 0usize;
     let (mut lw, mut lh) = (w, h);
     let mut levels = 1;
     while lw > 1 || lh > 1 {
@@ -772,7 +929,7 @@ fn build_mips(data: &[u8], w: usize, h: usize) -> (Vec<u8>, u32) {
                     for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                         let sx = (x * 2 + dx).min(lw - 1);
                         let sy = (y * 2 + dy).min(lh - 1);
-                        s += level[(sy * lw + sx) * 4 + ch] as u32;
+                        s += out[start + (sy * lw + sx) * 4 + ch] as u32;
                     }
                     next[(y * nw + x) * 4 + ch] = (s / 4) as u8;
                 }
@@ -789,7 +946,7 @@ fn build_mips(data: &[u8], w: usize, h: usize) -> (Vec<u8>, u32) {
             }
         }
         out.extend_from_slice(&next);
-        level = next;
+        start += lw * lh * 4;
         lw = nw;
         lh = nh;
         levels += 1;
@@ -805,12 +962,38 @@ pub(super) fn outside(indoor: bool, cave: bool) -> Color {
 pub(super) fn outside_at(indoor: bool, cave: bool, sky: Color) -> Color {
     if indoor || cave { Color::BLACK } else { sky }
 }
+/// Whether the map's own black stands round the picture: a room or a cave on the field, and in a battle too when the battle stands on the
+/// map's world (the far stage draws its own set).
+pub(super) fn black_round(indoor: bool, battle_active: bool, world_battle: bool) -> bool {
+    indoor && (!battle_active || world_battle)
+}
 #[cfg(test)]
 mod outside_tests {
     #[test]
     fn no_sky_round_a_room_or_a_cave() {
         use super::*;
         assert_eq!((outside(true, false), outside(false, true), outside(false, false)), (Color::BLACK, Color::BLACK, crate::FIELD_SKY));
+    }
+
+    /// C8: a battle in any room or cave never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
+    /// rock or a room's walls).
+    #[test]
+    fn no_battle_under_the_ground_shows_sky() {
+        use super::*;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut under = 0;
+        for map in world.maps.iter().filter(|m| m.indoor || m.map_type == "MAP_TYPE_UNDERGROUND") {
+            under += 1;
+            for world_battle in [true, false] {
+                if world_battle {
+                    let clear = outside_at(black_round(true, true, true), false, crate::FIELD_SKY);
+                    assert_eq!(clear, Color::BLACK, "{}: a battle on the world shows the sky colour", map.id);
+                } else {
+                    assert_ne!(super::super::battle_stage::far_set(map), super::super::battle_stage::FarSet::Outdoor, "{}: the far stage is the outdoor set (its sky)", map.id);
+                }
+            }
+        }
+        assert!(under > 100, "the rooms and caves are read: {under}");
     }
 }
 
@@ -861,6 +1044,31 @@ pub(super) fn tint_skies(
     }
 }
 
+/// The models sit in the scene's light (`daynight::model_dim`): every person, Pokemon and tree material is drawn that much darker by
+/// the shader (`white.z`), so the floor that holds the models up at night does not make them glow against the ground. Written when the
+/// hour's value changes and onto every model material that does not have it yet.
+pub(super) fn dim_models(look: Res<super::daynight_scene::DayLook>, mut field: ResMut<Assets<FieldMaterial>>, mut seen: Local<(f32, usize)>) {
+    let want = (firered_native_prototype::daynight::model_dim(&look.0).clamp(0., 1.) * 64.).round() / 64.;
+    // Nothing to do while the value and the set of materials are as at the last pass (a new material changes the count).
+    if *seen == (want, field.len()) {
+        return;
+    }
+    let stale: Vec<AssetId<FieldMaterial>> = field
+        .iter()
+        .filter(|(_, m)| {
+            let p = &m.extension.p;
+            (p.kind == KIND_CHAR || p.kind == KIND_TREE || p.flags & F_FOLIAGE != 0) && p.white.z != want
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in stale {
+        if let Some(m) = field.get_mut(id) {
+            m.extension.p.white.z = want;
+        }
+    }
+    *seen = (want, field.len());
+}
+
 pub(super) fn sky(
     mut c: Commands,
     p: Res<Preferences>,
@@ -882,8 +1090,8 @@ pub(super) fn sky(
     let map = s.world.map(&s.game.map);
     let indoor = map.indoor || map.map_type == "MAP_TYPE_UNDERGROUND";
     if !shots.probe() {
-        // A battle has its own stage and sky.
-        let want = outside_at(indoor && !battle.active, cave, look.sky());
+        // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
+        let want = outside_at(black_round(indoor, battle.active, super::battle_stage::world_battle()), cave, look.sky());
         if clear.0 != want {
             clear.0 = want;
         }
@@ -1086,6 +1294,28 @@ mod texture_count_tests {
         std::fs::write(&path, &glb).unwrap();
         assert_eq!(super::glb_texture_count(&path), 3);
         assert_eq!(super::glb_texture_count(&path.with_extension("missing")), 0);
+        let _ = std::fs::remove_file(&path);
+    }
+    #[test]
+    fn a_glb_s_json_chunk_names_the_textures_its_materials_use_and_the_ramps_among_them() {
+        let json = br#"{"asset":{"version":"2.0"},"textures":[{},{},{},{},{},{},{}],"materials":[
+            {"extras":{"lg":{"kind":3,"tex":[0,1,-1,3,4,-1]}}},
+            {"extras":{"lg":{"kind":8,"tex":[2,-1,-1,5,-1,-1],"cloud":6}}},
+            {"extras":{"lg":{"kind":1,"tex":[0,-1,-1,-1,-1,-1]}}},
+            {"extras":{}}]}   "#;
+        let mut glb = b"glTF".to_vec();
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&((20 + json.len()) as u32).to_le_bytes());
+        glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        glb.extend_from_slice(json);
+        let path = std::env::temp_dir().join("fr3d_texture_info_test.glb");
+        std::fs::write(&path, &glb).unwrap();
+        let info = super::glb_info(&path);
+        let (mut named, mut ramps) = (info.named.clone(), info.ramps.clone());
+        named.sort();
+        ramps.sort();
+        assert_eq!((info.count, named, ramps), (7, vec![0, 1, 2, 3, 4, 5, 6], vec![1, 3, 4, 5]));
         let _ = std::fs::remove_file(&path);
     }
 }

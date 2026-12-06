@@ -18,7 +18,6 @@ mod tests {
 
     /// strings.c 963-967, word for word; the dex named is the one HasAllMons says (not the National Dex being switched on).
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the source sentence differs"]
     fn the_diploma_names_the_dex_hasallmons_says() {
         let kanto = pages("RED", false);
         assert_eq!(kanto[0], "PLAYER: RED");
@@ -31,7 +30,8 @@ mod tests {
         assert!(!crate::field::has_all_mons(|n| n <= 151));
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered/src/strings.c")).unwrap_or_default();
         if !text.is_empty() {
-            assert!(text.contains("the completion of\nthe {DYNAMIC 0x01} POKéDEX."), "the source's own sentence");
+            // The C source writes its line breaks as the two characters backslash and n.
+            assert!(text.replace("\\n", "\n").contains("the completion of\nthe {DYNAMIC 0x01} POKéDEX."), "the source's own sentence");
         }
     }
 

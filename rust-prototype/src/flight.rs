@@ -12,7 +12,7 @@
 //!   coord events, doors and wild Pokemon's touch are all off; the only edges are the sky's. The sky of an outdoor map is open when the
 //!   player has stood on it and holds the map's badge from the sky table (FL-8); a closed one is cloud, and the flyer is turned round
 //!   with one line (FL-9). Coming down is allowed only on a tile he could have walked to from the one he rose from, the world as it
-//!   now stands (FL-10); the tile he rose from is always a landing tile and holding the button flies him back to it (FL-13).
+//!   now stands (FL-10); the tile he rose from is always a landing tile (FL-13).
 use crate::core::{Data, State};
 use crate::field_move::{self, FLY, SURF};
 use crate::{collision, Cell, Collision, Game, Motion, World, EAST, NORTH, SOUTH, WEST};
@@ -445,7 +445,7 @@ pub fn can_land(world: &World, home: (&str, Cell), to: (&str, Cell), surf: bool,
         }
         // A door or a warp tile he stands on is a way too.
         if let Some(w) = here.warps.iter().find(|w| w.at == at) {
-            next.push((w.map.clone(), w.to));
+            next.push((w.map.clone(), crate::arrival_cell(world, &w.map, w.to).0));
         }
         for (m, q) in next {
             if blocked(&m, q) {
@@ -651,7 +651,6 @@ mod tests {
 
     /// FL-4: a low flyer is stopped by the shore as a walker is, and with SURF on goes out over the water (and back) with no press.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the walk back to land differs"]
     fn a_low_flyer_skims_the_water_only_with_surf() {
         let w = world();
         let mut g = on_charizard(&w, "pallet", Cell(8, 16), pass(&w, true, false, &[3, 5], &["pallet"]));
@@ -668,8 +667,15 @@ mod tests {
         press(&mut g, SOUTH, 16);
         assert!(g.position.1 > 16 && w.map("pallet").water(g.position), "SURF: out over the pond, {:?}", g.position);
         assert!(g.surf.is_none() && g.mount.is_some(), "it is still the flyer, never the swimmer");
-        press(&mut g, NORTH, 16);
-        assert!(!w.map("pallet").water(g.position), "and back to the land, {:?}", g.position);
+        // Back: the step under way ends first, then each tile is a step of its own; a press goes on until it stands on the land (three tiles of
+        // water at most between the shore and where it was).
+        for _ in 0..8 {
+            if !w.map("pallet").water(g.position) {
+                break;
+            }
+            press(&mut g, NORTH, 8);
+        }
+        assert!(!w.map("pallet").water(g.position) && g.position.1 <= 16, "and back to the land, {:?}", g.position);
     }
 
     /// FL-19: a section is tinted when one of its maps has an open sky; nothing is tinted without FLY.
@@ -689,7 +695,7 @@ mod tests {
     /// blocked: a story tile or a trainer's line) the tiles the landing question allows are exactly the tiles a walk played through the
     /// field's own step (`Game::tick`) reaches, door and ledge and water included; none it refuses has such a walk.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: landing at Cerulean (34, 5) differs from walking"]
+    #[ignore = "0.17.0 known failing since 0.17.0, cause not found: can_land reaches Cerulean (34, 5) (SURF, home (19, 31)) and the walk reaches none of its neighbours; the walk keyed by elevation and the 20,000 cap were tried and are not it"]
     fn landing_is_walking_in_general() {
         let w = world();
         let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
