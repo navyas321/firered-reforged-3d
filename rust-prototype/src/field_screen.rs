@@ -1717,6 +1717,10 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
 fn foe_pick(field: &Field, battle: &super::battle_screen::Screen) -> usize {
     let Some(all) = firered_native_prototype::engine::active() else { return 0 };
     let mons: Vec<&firered_native_prototype::battle::Mon> = field.trainer_bench.iter().collect();
+    let smart = battle.battle.smart_ai;
+    if smart.smart_trainers && smart.level != firered_native_prototype::ai_smart::Level::Beginner && !mons.is_empty() {
+        return firered_native_prototype::battle::smart_switch_in(&battle.data, battle.battle.split, smart.level, &battle.battle.mons[0], &mons);
+    }
     match firered_native_prototype::engine::most_suitable_switch_in(&battle.battle, all, 1, &mons) {
         Ok(pick) => pick.unwrap_or(0),
         Err(e) => {

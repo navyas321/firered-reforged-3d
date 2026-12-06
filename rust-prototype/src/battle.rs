@@ -2007,6 +2007,45 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
     // (battle_ai_script_commands.c 326-330).
     choose_picking(data, user, rng, split, |_| (foe, view))
 }
+/// TA-11, TA-12: which of a SMART trainer's Pokemon still to come it sends in against `foe`. Each is scored by what it knows the matchup to be:
+/// the most its own moves do to the foe (low roll, as a share of the foe's HP) less the most a move of the foe's types (an 80 power move, the
+/// foe's own better attack) does to it (as a share of its HP), and a bonus for knocking the foe out first. It reads only the foe's kind, types, HP
+/// and stats (TA-6), never its moves. An expert holds its last-listed Pokemon (its ace) back while another is left (TA-12). The index into
+/// `candidates`; ties go to the earlier one.
+pub fn smart_switch_in(data: &Data, split: bool, level: crate::ai_smart::Level, foe: &Mon, candidates: &[&Mon]) -> usize {
+    let physical = foe.stats[1] >= foe.stats[4];
+    let mut best: (i32, usize) = (i32::MIN, 0);
+    let ace = candidates.len().saturating_sub(1);
+    for (i, c) in candidates.iter().enumerate() {
+        if level == crate::ai_smart::Level::Expert && candidates.len() > 1 && i == ace {
+            continue;
+        }
+        let mut dealt = 0u32;
+        for slot in 0..c.moves.len().min(4) {
+            if c.pp.get(slot).copied().unwrap_or(0) == 0 {
+                continue;
+            }
+            if let Some(mv) = ai_move(data, &c.moves[slot]) {
+                if mv.power >= 2 {
+                    dealt = dealt.max(typed_damage_as(c, foe, mv.power, mv.move_type, false, is_physical(split, &mv)).0 * 85 / 100);
+                }
+            }
+        }
+        let mut taken = 0u32;
+        for t in foe.types {
+            taken = taken.max(typed_damage_as(foe, c, 80, t, false, physical).0 * 85 / 100);
+        }
+        let share = |d: u32, hp: u16| (d.min(hp.max(1) as u32) * 100 / hp.max(1) as u32) as i32;
+        let mut score = share(dealt, foe.hp) - share(taken, c.hp);
+        if dealt >= foe.hp as u32 && c.stats[3] > foe.stats[3] {
+            score += 100;
+        }
+        if score > best.0 {
+            best = (score, i);
+        }
+    }
+    best.1
+}
 /// TA-8: a wild Pokemon under SENSIBLE chooses at random among the moves FireRed's BAD MOVE script lets stand (never a turn wasted while a
 /// move works); with none left, any it can use. The draw is the battle's own.
 pub fn choose_sensible(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool, view: AiView) -> Result<usize, String> {
