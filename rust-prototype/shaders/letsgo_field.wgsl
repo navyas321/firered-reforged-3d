@@ -63,7 +63,7 @@ struct LgParams {
     scroll_a: vec4<f32>,
     scroll_b: vec4<f32>,
     tune: vec4<f32>,
-    white: vec4<f32>, // x: mix of the lit colour to white (the evolution scene); y: the stars' strength (sky dome only)
+    white: vec4<f32>, // x: mix of the lit colour to white (the evolution scene); y: the stars' strength (sky dome only); z: how much darker a model is drawn (night)
     // A stat change's stripes (FireRed's StatsChangeAnimation) over a character: x how much they show, y how far they have scrolled
     // (metres), z one tile's length (metres), w 1 for the downward arrows; then the field, the arrows' edge and their middle.
     stripe: vec4<f32>,
@@ -500,9 +500,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (lg.kind != KIND_SKY && on && !toon) {
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
         let strength = clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep;
-        // The rim is light too: at night it follows the light (as the toon path's does through `level`), never past what the day gives it.
-        let dark = clamp(dot(char_light(pbr_input).full, LUMA) / lg.light_ref, 0.0, 1.0);
-        let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength * dark;
+        let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;
         var lit = out.color.rgb;
         var edge = rim;
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
@@ -516,6 +514,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
         out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);
+    }
+    // The models sit in the scene's light (`white.z`, set from the hour by `letsgo_material::dim_models`): the floor that holds them up
+    // at night is taken off, so a person, a Pokemon or a tree is as dark as the ground beside it.
+    if (lg.kind == KIND_CHAR || lg.kind == KIND_TREE || (lg.flags & F_FOLIAGE) != 0u) {
+        out.color = vec4<f32>(out.color.rgb * (1.0 - lg.white.z), out.color.a);
     }
     // The evolution scene's white: the lit colour drawn all white (alpha kept).
     if (lg.white.x > 0.0) {

@@ -1444,7 +1444,7 @@ fn main() {
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,
-            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, letsgo_material::tint_skies)
+            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, letsgo_material::tint_skies, letsgo_material::dim_models)
                 .chain()
                 .after(field_screen::update)
                 .after(exhibit::drive)
