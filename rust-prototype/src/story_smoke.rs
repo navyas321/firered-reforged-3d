@@ -28,6 +28,10 @@
 //! FR3D_STORY_HALF=first ends the run at Cerulean City, FR3D_STORY_HALF=second at MISTY's CASCADEBADGE; the third half (the
 //! THUNDERBADGE) starts from the state the second leaves: FR3D_STORY_FROM=<story-state-04.json of the second half's run>,
 //! FR3D_STORY_AFTER=MISTY's CASCADEBADGE.
+//! FR3D_STORY_TOUCHED=<a beat's name> with FR3D_STORY_STATES=<a folder of saved states> (0.18.0, audit T2) starts the run from the saved
+//! state nearest before that beat, not from a new game: every state a run leaves has a `story-state-NN.json.beat` file beside it naming
+//! the beat it was left after, and `nearest_state` picks the latest one whose beat comes before the touched one (`FR3D_STORY_FROM` and
+//! `FR3D_STORY_AFTER` still win when set; no state before the beat, or none with a name file, plays from a new game).
 use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_league, story_smoke_marsh, story_smoke_soul, story_smoke_thunder, story_smoke_volcano, welcome_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -439,7 +443,7 @@ struct Teach {
 impl StorySmoke {
     pub fn new(enabled: bool, result: PathBuf, saves: PathBuf) -> Self {
         // FR3D_STORY_FROM names the state a second-half run starts from; FR3D_STORY_HALF=first ends the run at Cerulean City.
-        let from = std::env::var_os("FR3D_STORY_FROM").map(PathBuf::from);
+        let mut from = std::env::var_os("FR3D_STORY_FROM").map(PathBuf::from);
         let first_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "first");
         let second_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "second");
         let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).chain(story_smoke_thunder::BEATS.iter()).chain(story_smoke_flute::BEATS.iter()).chain(story_smoke_soul::BEATS.iter()).chain(story_smoke_marsh::BEATS.iter()).chain(story_smoke_volcano::BEATS.iter()).chain(story_smoke_league::BEATS.iter()).collect();
@@ -459,12 +463,23 @@ impl StorySmoke {
             beats = BEATS.iter().take(3).chain(SHOES_MODERN.iter()).collect();
         } else if shoes.as_deref() == Some("firered") {
             beats = SHOES_FIRERED.iter().collect();
-        } else if from.is_some() {
+        } else {
+            // FR3D_STORY_TOUCHED: the saved state nearest before the touched beat (audit T2), unless a state is named.
+            let mut after = std::env::var("FR3D_STORY_AFTER").ok();
+            if from.is_none() && let (Ok(touched), Some(dir)) = (std::env::var("FR3D_STORY_TOUCHED"), std::env::var_os("FR3D_STORY_STATES")) {
+                let names: Vec<&str> = beats.iter().map(|b| b.name).collect();
+                if let Some((file, beat)) = nearest_state(&names, &touched, &saved_states(std::path::Path::new(&dir))) {
+                    eprintln!("[story-smoke] the touched beat \"{touched}\" starts from {} (left after \"{beat}\")", file.display());
+                    (from, after) = (Some(file), Some(beat));
+                }
+            }
+            if from.is_some() {
             // A run from a saved state plays the beats after the one the state was saved at (FR3D_STORY_AFTER names it; the
             // default is the first half's end, Cerulean City).
-            let after = std::env::var("FR3D_STORY_AFTER").unwrap_or_else(|_| FIRST_HALF_ENDS.to_string());
+            let after = after.unwrap_or_else(|| FIRST_HALF_ENDS.to_string());
             let at = beats.iter().position(|b| b.name == after).map_or(0, |i| i + 1);
             beats.drain(..at);
+            }
         }
         Self { result: enabled.then_some(result), saves, beats, from, ..default() }
     }
@@ -472,6 +487,30 @@ impl StorySmoke {
         eprintln!("[story-smoke] {line}");
         self.log.push(line);
     }
+}
+
+/// The saved states in a folder, each with the beat it was left after: (file, beat name) for every `story-state-NN.json` that has its
+/// `.beat` file (a state with none says nothing of where it stands, so it is not offered).
+fn saved_states(dir: &std::path::Path) -> Vec<(PathBuf, String)> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut found: Vec<(PathBuf, String)> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter_map(|p| {
+            let beat = std::fs::read_to_string(p.with_file_name(format!("{}.beat", p.file_name()?.to_str()?))).ok()?;
+            Some((p, beat.trim().to_string()))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Audit T2: of the saved states, the one left after the latest beat that comes BEFORE `touched` in `order` (the whole game's beats in
+/// play order): a run that changes the touched stretch starts there, not from a new game. None when `touched` is not a beat, or no state
+/// is from before it (the touched beat's own state does not count: it is the result of the stretch being checked).
+fn nearest_state(order: &[&str], touched: &str, saved: &[(PathBuf, String)]) -> Option<(PathBuf, String)> {
+    let at = order.iter().position(|n| *n == touched)?;
+    saved.iter().filter_map(|(file, beat)| order.iter().position(|n| n == beat).filter(|i| *i < at).map(|i| (i, file, beat))).max_by_key(|(i, ..)| *i).map(|(_, f, b)| (f.clone(), b.clone()))
 }
 
 /// The arrow that walks the player one step `d` on the map: the keys turn with the camera in the third-person view
@@ -900,6 +939,7 @@ pub(super) fn drive(
             match session.snapshot(&s.game) {
                 Ok(bytes) => {
                     let _ = std::fs::write(path.with_file_name(file), bytes);
+                    let _ = std::fs::write(path.with_file_name(format!("{file}.beat")), name);
                     sm.note(format!("the state after \"{name}\" is saved ({file})"));
                 }
                 Err(e) => sm.note(format!("the state after \"{name}\" could not be saved: {e}")),
@@ -1696,6 +1736,29 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit T2: the saved state nearest before the touched beat is the one picked, never one at or after it; and a folder's states are
+    /// read through their `.beat` files, a state without one is not offered.
+    #[test]
+    fn the_nearest_saved_state_before_the_touched_beat_is_picked() {
+        let order = ["a", "b", "c", "d", "e"];
+        let saved: Vec<(PathBuf, String)> = ["b", "d", "c"].iter().map(|b| (PathBuf::from(format!("state-{b}.json")), b.to_string())).collect();
+        let pick = |t: &str| nearest_state(&order, t, &saved).map(|(f, b)| (f.display().to_string(), b));
+        assert_eq!(pick("e"), Some(("state-d.json".into(), "d".into())));
+        assert_eq!(pick("d"), Some(("state-c.json".into(), "c".into())), "the touched beat's own state does not count");
+        assert_eq!(pick("c"), Some(("state-b.json".into(), "b".into())));
+        assert_eq!(pick("b"), None, "nothing before it: a new game");
+        assert_eq!(pick("zzz"), None, "not a beat");
+        let dir = std::env::temp_dir().join(format!("saved-states-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("story-state-02.json"), "{}").unwrap();
+        std::fs::write(dir.join("story-state-02.json.beat"), "b
+").unwrap();
+        std::fs::write(dir.join("story-state-03.json"), "{}").unwrap();
+        let found = saved_states(&dir);
+        assert_eq!(found, vec![(dir.join("story-state-02.json"), "b".to_string())]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// G-2 through the real path: the rule reads the game's own trainer data and its own map data, with no number per beat. FireRed's
     /// trainer_parties.h gives BROCK's best Pokémon ONIX at 14 and MISTY's STARMIE at 21; the way from the Center under Mt. Moon to
