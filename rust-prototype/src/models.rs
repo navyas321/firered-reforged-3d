@@ -3091,7 +3091,7 @@ mod tests {
         let core = firered_native_prototype::core::Data::source();
         let battle = firered_native_prototype::battle::Data::source();
         let mut ids = std::collections::BTreeSet::new();
-        for kind in battle.species.iter().filter(|s| s.label.is_none()) {
+        for kind in battle.species.iter().filter(|s| !s.name.ends_with("_Alola")) {
             let id = core.ids[&format!("SPECIES_{}", kind.name.to_ascii_uppercase())];
             assert_eq!(kind_key_of(&kind.name), super::species_key(&core, id), "{}", kind.name);
             ids.insert(id);

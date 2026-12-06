@@ -3361,8 +3361,8 @@ fainted!".into(), id: None },
         let data = firered_native_prototype::core::Data::source();
         let battle = firered_native_prototype::battle::Data::source();
         // The 386 kinds, and the Alolan forms beside them (FV-1), which find their kind's cry.
-        assert_eq!((battle.species.iter().filter(|s| s.label.is_none()).count(), battle.species.len()), (386, 404));
-        for kind in battle.species.iter().filter(|s| s.label.is_none()) {
+        assert_eq!((battle.species.iter().filter(|s| !s.name.ends_with("_Alola")).count(), battle.species.len()), (386, 404));
+        for kind in battle.species.iter().filter(|s| !s.name.ends_with("_Alola")) {
             let id = cry_species(&data, &kind.name).unwrap_or_else(|e| panic!("{e}"));
             assert!(firered_native_prototype::sound::cry_id(id).is_some(), "{}: no cry number for {id}", kind.name);
         }

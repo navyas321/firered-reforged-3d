@@ -169,6 +169,9 @@ impl Npc {
 /// (money_sign.rs, BL-3245). FireRed's own texts have its money character (U+00A5); `made` writes the sign for it as the
 /// data is read, and `money` writes it.
 pub const POKE_DOLLAR: char = '\u{E000}';
+/// The male and female signs, drawn by the signs fonts (Poppins has neither), so NIDORAN keeps its sign.
+pub const MALE_SIGN: char = '\u{E001}';
+pub const FEMALE_SIGN: char = '\u{E002}';
 
 /// FireRed's own money character, as the importers write it in the data's texts.
 const FIRERED_MONEY: char = '\u{a5}';
