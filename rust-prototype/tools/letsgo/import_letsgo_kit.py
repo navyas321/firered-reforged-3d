@@ -194,6 +194,11 @@ def main(romfs, out):
     for name in ('grass01_com', 'soil01_com', 'cliff01_com', 'rock01_com'):
         shutil.copy2(os.path.join(area, name + '.png'), os.path.join(kit, name + '.png'))
         manifest[name] = dict(path='letsgo/kit/%s.png' % name)
+    # D-564: the sea's normal map (the ripples every water in the game takes)
+    for name in ('sea01_com_n',):
+        if os.path.exists(os.path.join(area, name + '.png')):
+            shutil.copy2(os.path.join(area, name + '.png'), os.path.join(kit, name + '.png'))
+            manifest[name] = dict(path='letsgo/kit/%s.png' % name)
     json.dump(manifest, open(os.path.join(kit, 'kit.json'), 'w'), indent=1)
     print(json.dumps(manifest, indent=1))
 
