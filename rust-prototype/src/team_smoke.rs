@@ -94,10 +94,11 @@ impl TeamSmoke {
 const STRIP: [(&str, &str, usize, bool); 3] = [("SPECIES_WEEDLE", "KAKUNA", 7, false), ("SPECIES_CHARMANDER", "CHARMELEON", 16, false), ("SPECIES_WEEDLE", "KAKUNA", 7, true)];
 
 /// The moments of an in-game trade the stills are taken at (seconds into its scene), then one more when "Take good care" waits for A:
-/// the first line, the ball taking the Pokemon in, the balls crossing, the other ball bouncing, the new Pokemon out of its ball.
-const TRADE_STILLS: [f32; 5] = [0.7, 1.9, 3.9, 5.1, 7.0];
-/// What the line of each of the six stills says (FireRed's, evolution_screen::trade_line).
-const TRADE_LINES: [&str; 6] = ["will be\nsent to REYLEY.", "Bye-bye,", "Bye-bye,", "Bye-bye,", "REYLEY sent over MIMIEN.", "Take good care of MIMIEN!"];
+/// the first line, the ball let go, the flash before the cable, the Pokemon pictures crossing, the other ball bouncing, the new one's line.
+const TRADE_STILLS: [f32; 6] = [1.5, 2.9, 7.0, 11.7, 20.4, 21.7];
+/// What the line of each of the seven stills says (FireRed's, evolution_screen::trade_line); empty where the cable part clears the window.
+const TRADE_LINES: [&str; 7] = ["will be
+sent to REYLEY.", "Bye-bye,", "", "", "", "REYLEY sent over MIMIEN.", "Take good care of MIMIEN!"];
 
 /// The places two states differ (up to ten), by their JSON paths.
 fn json_diff(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut Vec<String>) {
@@ -1903,7 +1904,7 @@ pub(super) fn drive(
                 }
                 let mr_mime = session.data.ids["SPECIES_MR_MIME"];
                 let got = session.state.party.get(sm.trade_slot);
-                sm.check("the trade's six stills were taken", sm.strip_shot == 6, format!("{} stills", sm.strip_shot));
+                sm.check("the trade's seven stills were taken", sm.strip_shot == 7, format!("{} stills", sm.strip_shot));
                 sm.check(
                     "the Pokemon in the sent one's place is the table's MIMIEN, not the player's, at friendship 70, and the script set its flag",
                     got.is_some_and(|m| m.species == mr_mime && m.nickname.as_deref() == Some("MIMIEN") && m.ot_name.as_deref() == Some("REYLEY") && m.friendship == 70 && session.state.is_other_trainer(m))
@@ -1921,7 +1922,7 @@ pub(super) fn drive(
             };
             if due {
                 let want = TRADE_LINES[sm.strip_shot];
-                sm.check(&format!("trade still {}: FireRed's line", sm.strip_shot + 1), evo.shown.line.contains(want), format!("{:?} for {want:?}", evo.shown.line));
+                sm.check(&format!("trade still {}: FireRed's line", sm.strip_shot + 1), (if want.is_empty() { evo.shown.line.is_empty() } else { evo.shown.line.contains(want) }), format!("{:?} for {want:?}", evo.shown.line));
                 if sm.strip_shot == TRADE_STILLS.len() {
                     let old = session.state.party.get(sm.trade_slot).map(|m| m.species);
                     sm.check("the last line waits for A with the sent Pokemon still in the team", old == Some(session.data.ids["SPECIES_ABRA"]), format!("{old:?}"));
