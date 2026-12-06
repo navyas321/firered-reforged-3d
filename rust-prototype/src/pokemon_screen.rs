@@ -95,7 +95,7 @@ pub(super) struct ForgetCard {
 impl ForgetCard {
     /// The name as a list row says it: the NEW card carries its mark.
     pub fn title(&self) -> String {
-        if self.new { format!("NEW {}", self.name) } else { self.name.clone() }
+        self.name.clone()
     }
     /// The card's words on one line.
     pub fn words(&self) -> String {
@@ -137,12 +137,11 @@ fn move_facts(data: &Data, id: u16, pp: String) -> MoveFacts {
 /// The compare panel for `m` learning `new_id` with card `cursor` focused (0-3 an old move, 4 the new one). The one function
 /// the battle's screen and the team screen's both read, so the two say the same.
 pub(super) fn forget_compare(data: &Data, m: &Pokemon, new_id: u16, cursor: usize) -> Compare {
-    // The new move's PP is full, said as the other four say theirs (x/y), and its name carries NEW wherever the compare panel and its line say it.
+    // The new move's PP is full, said as the other four say theirs (x/y), (the new move never says NEW: its own colour sets it apart).
     let full = data.moves.get(&new_id).map_or(0, |x| x.pp);
     let mut learn = move_facts(data, new_id, format!("{full}/{full}"));
     let forget = (cursor < 4 && m.moves[cursor] != 0).then(|| move_facts(data, m.moves[cursor], format!("{}/{}", m.pp[cursor], max_pp(data, m, cursor))));
     let kept = format!("{} keeps all four of its moves, and {} is not learned.", super::battle_screen::party_name_of(data, m), learn.name);
-    learn.name = format!("NEW {}", learn.name);
     Compare { forget, learn, kept }
 }
 fn move_type_word(data: &Data, id: u16) -> &'static str {

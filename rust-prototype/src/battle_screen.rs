@@ -31,6 +31,9 @@ pub(super) struct Screen {
     /// The world battle's opening lines before "Go! {mon}!" in FireRed's words (battle_director::opening_lines), set where
     /// the field starts it. Empty for the practice battle, which is not directed.
     pub opening: Vec<String>,
+    /// BATTLE STYLE SHIFT's first page ("BUG CATCHER RICK is about to use CATERPIE."), kept up above the question while the chooser is open: the
+    /// player picks knowing which Pokemon comes next. Set where the question is asked, cleared when it is answered.
+    pub about: Option<String>,
     /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with, the one the field draws; None when
     /// no person on the map is (a wild battle too).
     pub trainer_graphics: Option<String>,
@@ -336,6 +339,7 @@ impl Screen {
             learn: Default::default(),
             evolve_after: Vec::new(),
             opening: Vec::new(),
+            about: None,
             trainer_graphics: None,
             trainer_graphics2: None,
             after: None,
@@ -1104,6 +1108,11 @@ pub(super) fn log_box_fit(time: Res<Time<Real>>, log: Query<&ComputedNode, With<
         node.height = px(next);
     }
 }
+/// The chooser's controls, in a quiet pill of their own under the message box (not inside the question).
+#[derive(Component)]
+pub(super) struct ChooserHint;
+#[derive(Component)]
+pub(super) struct ChooserHintText;
 #[derive(Component)]
 /// A battle box's text: (battler, false) the name and level line, (battler, true) your own Pokemon's HP line. The battler is
 /// FireRed's number: 0 the player's left, 1 the foe's left, 2 the player's right, 3 the foe's right (R-2 S-1).
@@ -1418,17 +1427,7 @@ fn battle_button_high(row: &mut ChildSpawnerCommands, action: Action, label: &st
             .with_child((KeyText(action), Text::new(""), TextFont { font_size: 14., ..default() }, TextColor(t::INK)));
         button.spawn((ButtonLabel(action), ButtonSpoken::default(), Text::new(label), TextFont { font_size: if card { FORGET_CARD_FONT } else { 18. }, ..default() }, TextColor(super::ui_tokens::BATTLE_INK)))
             .with_child((PpSpan(action), TextSpan::new(""), TextFont { font_size: 18. * super::ui_tokens::BATTLE_PP_SCALE, ..default() }, TextColor(super::ui_tokens::BATTLE_INK)));
-        // The NEW card's tag, over its top edge.
-        if action == Action::Forget(4) {
-            button
-                .spawn((
-                    ForgetTag,
-                    Node { position_type: PositionType::Absolute, top: px(-11), right: px(14), height: px(20), padding: UiRect::horizontal(px(9)), align_items: AlignItems::Center, display: Display::None, ..default() },
-                    BackgroundColor(t::BATTLE_EDGE_NEW),
-                    BorderRadius::all(px(10)),
-                ))
-                .with_child((Text::new("NEW"), TextFont { font_size: t::SMALL_CHIP.size + 2., ..default() }, TextColor(t::INK)));
-        }
+        // The new move's card is set apart by its own colour only; it never says NEW (owner, 2026-12-05).
         // The team chooser's status badge (BL-3224), after the words; slots 2 and up of the badge slots.
         if let Action::Slot(s) = action {
             button.spawn((BadgeSlot(CHOOSER_BADGES + s), Node { width: px(super::ui_tokens::CHOOSER_BADGE_H * super::ui_tokens::BADGE_ASPECT), height: px(super::ui_tokens::CHOOSER_BADGE_H), flex_shrink: 0., align_items: AlignItems::Center, ..default() }));
@@ -1512,6 +1511,8 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                     });
                 }
             });
+        // The controls' bar, in the game's bottom-bar look the other screens and "Forget which move?" (work/forget-move-ui) have.
+        panel.spawn((ChooserHint, Node { position_type: PositionType::Absolute, left: px(0), right: px(0), bottom: px(0), height: px(super::ui_tokens::PROMPT_H), padding: UiRect::horizontal(px(super::ui_tokens::MARGIN)), align_items: AlignItems::Center, justify_content: JustifyContent::End, display: Display::None, ..default() }, BackgroundColor(super::ui_tokens::BAR))).with_child((ChooserHintText, Text::new(""), TextFont { font_size: super::ui_tokens::PROMPT.size, ..default() }, TextColor(super::ui_tokens::ON_ACCENT)));
         // The row takes the height its wrapped lines need (never a fixed one: a second line was cut off below the screen); the
         // message box above it gives way, so every line of buttons is on the screen.
         // The command bar is two rows by meaning, never by width (D-467): the moves above, every other command below (the ball
@@ -2128,6 +2129,65 @@ pub(super) fn caught_mark(
         }
     }
 }
+/// The team chooser's controls, in the hint pill under the message box (a quiet line in the style the other screens' hint bars have), not in
+/// the question: sending in, a Pokemon's stats, and the way back. POKéMON in capitals with its accent, as FireRed writes it.
+fn chooser_help(team: &TeamPick, ui: bool, pad: &super::gamepad::Pad) -> String {
+    use bevy::input::gamepad::GamepadButton as Gb;
+    let n = |b: Gb| pad.name(b);
+    if team.item.is_some() {
+        return if ui { format!("{} + {}: Use   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(Gb::East)) } else { format!("1-6, or {} + Space: Use   Shift: Back", SLOT_SHAPE.keys(false)) };
+    }
+    match (ui, team.forced) {
+        (true, true) => format!("{} + {}: Send in   {} + a POKéMON: Stats", SLOT_SHAPE.keys(true), n(Gb::South), n(super::gamepad::STATS_BUTTON)),
+        (true, false) => format!("{} + {}: Send in   {} + a POKéMON: Stats   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(super::gamepad::STATS_BUTTON), n(Gb::East)),
+        (false, true) => format!("1-6, or {} + Space: Send in   I + 1-6: Stats", SLOT_SHAPE.keys(false)),
+        (false, false) => format!("1-6, or {} + Space: Send in   I + 1-6: Stats   Shift: Back", SLOT_SHAPE.keys(false)),
+    }
+}
+
+/// The YES/NO question's controls (FireRed's yes/no box: the cursor starts on YES, A answers the lit one, B is NO).
+fn next_help(ui: bool, pad: &super::gamepad::Pad) -> String {
+    use bevy::input::gamepad::GamepadButton as Gb;
+    if ui { format!("{} OK   {} NO", pad.name(Gb::South), pad.name(Gb::East)) } else { "Left/Right + Space: OK   1 YES  2 NO   Shift: NO".to_string() }
+}
+
+/// Shows the hint pill while the team chooser is up, with its controls; hides it otherwise.
+pub(super) fn chooser_hint(
+    screen: Res<Screen>,
+    director: Res<super::battle_director::Director>,
+    pad: Res<super::gamepad::Pad>,
+    mut boxes: Query<&mut Node, (With<ChooserHint>, Without<SlotRow>, Without<NextRow>)>,
+    mut slots: Query<&mut Node, (Or<(With<SlotRow>, With<NextRow>)>, Without<ChooserHint>)>,
+    mut texts: Query<&mut Text, With<ChooserHintText>>,
+) {
+    let open = screen.active && screen.integrated && director.choosing();
+    let want = if open {
+        screen.team.as_ref().map(|team| chooser_help(team, pad.shows_pad(), &pad)).or_else(|| screen.use_next.as_ref().filter(|u| u.answer.is_none()).map(|_| next_help(pad.shows_pad(), &pad)))
+    } else {
+        None
+    };
+    let display = if want.is_some() { Display::Flex } else { Display::None };
+    for mut node in &mut boxes {
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    // The bar stands over the slots' row, which leaves it its room.
+    let lift = if want.is_some() { px(super::ui_tokens::PROMPT_H) } else { px(0) };
+    for mut node in &mut slots {
+        if node.margin.bottom != lift {
+            node.margin.bottom = lift;
+        }
+    }
+    if let Some(line) = want {
+        for mut text in &mut texts {
+            if text.0 != line {
+                text.0 = line.clone();
+            }
+        }
+    }
+}
+
 pub(super) fn draw(
     screen: Res<Screen>,
     p: Res<Preferences>,
@@ -2488,24 +2548,18 @@ pub(super) fn draw(
         let back = if ui { format!("{}: Back", n(Gb::East)) } else { "Any key: Back".to_string() };
         format!("{}   {back}", summary_text(&session.data, m))
     });
-    let next_prompt = asking.as_ref().map(|_| {
-        let help = if ui { format!("D-pad left/right + {}: Choose   {}: NO", n(Gb::South), n(Gb::East)) } else { "1 YES, 2 NO, or left/right + Space   Shift: NO".to_string() };
-        format!("{USE_NEXT_LINE}   {help}")
-    });
+    // The question alone: its controls are in the bottom bar (`chooser_hint`), never in the message.
+    let next_prompt = asking.as_ref().map(|_| USE_NEXT_LINE.to_string());
+    // The chooser's question stands alone in the message box (its controls are `chooser_hint`'s pill under it); while BATTLE STYLE SHIFT's
+    // question is up, the box holds its two pages, "X is about to use Y." above "Will RED change POKéMON?" (`about`).
+    let about = picking.as_ref().and(screen.about.clone());
     let (stats_none, forget_alone) = (stats.is_none(), forget.clone());
-    let prompt = stats.or(forget).or(restoring).or(next_prompt).or_else(|| picking.as_ref().map(|team| {
+    let prompt = stats.or(forget).or(restoring).or(next_prompt).or_else(|| picking.as_ref().filter(|_| about.is_none()).map(|team| {
         if team.item.is_some() {
-            let help = if ui { format!("{} + {}: Use   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(Gb::East)) } else { format!("1-6, or {} + Space: Use   Shift: Back", SLOT_SHAPE.keys(false)) };
-            return format!("{}   {help}", team.note.as_deref().map_or_else(|| words("gText_UseOnWhichPokemon"), str::to_string));
+            return team.note.as_deref().map_or_else(|| words("gText_UseOnWhichPokemon"), str::to_string);
         }
-        let help = match (ui, team.forced) {
-            (true, true) => format!("{} + {}: Send in   {} + a Pokemon: Stats", SLOT_SHAPE.keys(true), n(Gb::South), n(super::gamepad::STATS_BUTTON)),
-            (true, false) => format!("{} + {}: Send in   {} + a Pokemon: Stats   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(super::gamepad::STATS_BUTTON), n(Gb::East)),
-            (false, true) => format!("1-6, or {} + Space: Send in   I + 1-6: Stats", SLOT_SHAPE.keys(false)),
-            (false, false) => format!("1-6, or {} + Space: Send in   I + 1-6: Stats   Shift: Back", SLOT_SHAPE.keys(false)),
-        };
         let ask = if team.forced { "Who will you send in?" } else { "Choose a POKéMON." };
-        format!("{}   {help}", team.note.as_deref().unwrap_or(ask))
+        team.note.as_deref().unwrap_or(ask).to_string()
     })).or(bag_prompt).or_else(|| {
         // A double battle's command bar: whose command it is, or whom the move is aimed at (R-2 D-8).
         let (back, pick) = (n(Gb::East), n(Gb::South));
@@ -2521,7 +2575,9 @@ pub(super) fn draw(
         } else {
             screen.battle.log.join("\n")
         };
-        if let Some(p) = &prompt {
+        if let Some(a) = &about {
+            text.0 = format!("{a}\n{}", text.0);
+        } else if let Some(p) = &prompt {
             // A double's command question stands alone: the message before it went with the turn it belonged to (FireRed's window is
             // cleared for each message).
             let command = screen.battle.double && screen.integrated && director.choosing() && screen.double_question(ui, n(Gb::East), n(Gb::South)).as_deref() == Some(p.as_str());
@@ -2663,7 +2719,8 @@ pub(super) fn draw(
                 if asking.is_none() {
                     (String::new(), String::new())
                 } else {
-                    let key = if !ui { (if yes { "1" } else { "2" }).to_string() } else if yes { n(Gb::South).to_string() } else { n(Gb::East).to_string() };
+                    // The cursor and the highlight say which answer A gives, so a controller shows no A/B glyph here.
+                    let key = if !ui { (if yes { "1" } else { "2" }).to_string() } else { String::new() };
                     (key, (if yes { "YES" } else { "NO" }).to_string())
                 }
             }
@@ -3608,12 +3665,12 @@ mod tests {
         let cards = super::super::pokemon_screen::forget_cards(&s.data, &s.state.party[0], ask.move_id);
         assert_eq!(cards.len(), 5, "four known moves and the new one");
         assert!(cards[4].new && cards[..4].iter().all(|c| !c.new));
-        assert!(cards[4].title().starts_with("NEW") && cards[4].name == "WING ATTACK", "{:?}", cards[4]);
+        assert!(cards[4].new && cards[4].name == "WING ATTACK" && !cards[4].title().contains("NEW"), "{:?}", cards[4]);
         assert!(cards[4].count.contains("FLYING") && cards[4].count.contains("PP 35/35"), "the new move's PP is x/y like the other four: {:?}", cards[4]);
-        assert_eq!(cards[4].title(), "NEW WING ATTACK", "the new move's button says NEW");
+        assert_eq!(cards[4].title(), "WING ATTACK", "the new move's button never says NEW");
         let compare = super::super::pokemon_screen::forget_compare(&s.data, &s.state.party[0], ask.move_id, 1);
         assert!(compare.learn.power == "60" && compare.learn.accuracy == "100", "{:?}", compare.learn);
-        assert_eq!((compare.learn.name.as_str(), compare.learn.pp.as_str()), ("NEW WING ATTACK", "35/35"), "the line says NEW and the PP as x/y");
+        assert_eq!((compare.learn.name.as_str(), compare.learn.pp.as_str()), ("WING ATTACK", "35/35"), "the line never says NEW and the PP is x/y");
         assert!(compare.learn.numbers().contains("PP 35/35"));
         assert_eq!(compare.forget.as_ref().map(|f| f.name.as_str()), Some("GROWL"), "the focused old move");
         assert!(cards[..4].iter().all(|c| c.count.contains("PP ")), "every card has its PP");
