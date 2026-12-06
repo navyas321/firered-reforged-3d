@@ -113,7 +113,10 @@ pub(super) fn update(
             *v = if shown { Visibility::Inherited } else { Visibility::Hidden };
         }
     };
-    place(parts.ship, Vec3::new(middle + along(d.boat_offset()), 0., z), None, true);
+    // The harbour's own scenery draws a ship at the berth, the one whose gangway meets the dock's warp: this model shows only while the
+    // ship sails (the scenery's ship is then taken away, presentation::scene_gone), so the harbour never holds two.
+    let shown = d.begun() || !scenery.berths_ship(HARBOUR);
+    place(parts.ship, Vec3::new(middle + along(d.boat_offset()), 0., z), None, shown);
     match d.wake_offset() {
         Some(px) => place(parts.wake, Vec3::new(middle + along(px), 0.03, z), Some(Vec3::new(2.4, 0.02, DEPTH * 0.6)), true),
         None => place(parts.wake, Vec3::ZERO, None, false),

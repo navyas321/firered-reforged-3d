@@ -344,7 +344,7 @@ class Bodies(unittest.TestCase):
         for mid, row in LOOKS.items():
             hit_f = row['hit'] / row['length']
             for p in row['parts']:
-                if p['kind'] == 'emitter' and p['from'] == 'end' and p['to'] == 'end' and p['ref'] == 'target' and p['t0'] > 0.0:
+                if p['kind'] == 'emitter' and p['from'] == 'end' and p['to'] == 'end' and p['ref'] == 'target' and p['t0'] > 0.0 and not p.get('closing'):
                     if p['t0'] > hit_f - 0.125 * p['life'] + 0.002:
                         late.append(mid)
             if row['recipe'] == 'wave':
@@ -356,6 +356,23 @@ class Bodies(unittest.TestCase):
         self.assertGreater(waves, 20)
         # SURF itself is a wave that crosses the stage.
         self.assertTrue(any(p['kind'] == 'mesh' and p['from'] == 'start' and p['to'] == 'end' and p.get('count') == 3 for p in LOOKS['MOVE_SURF']['parts']))
+
+    def test_no_sound_plays_after_its_look_is_over_and_the_closing_pieces_are_drawn_with_the_last_one(self):
+        """THE LATE SOUND RULE (owner 12-05: THUNDER SHOCK's closing sparks and RAZOR LEAF's late sound played with nothing drawn): the
+        look of every FireRed move runs to the last sound its script plays (read from FireRed's own script by tools/move_sounds.py), and
+        THUNDER SHOCK, THUNDERBOLT, THUNDER and RAZOR LEAF each have a piece born at the target where that sound plays."""
+        sounds = load('data/move-sounds.json')['moves']
+        over = []
+        for mid, v in sounds.items():
+            cues = [c['frame'] for c in v.get('turns', [{}])[0].get('cues', []) if 'frame' in c] if isinstance(v, dict) and v.get('turns') else []
+            if cues and mid in LOOKS and max(cues) > LOOKS[mid]['length'] and LOOKS[mid]['length'] < 360:
+                over.append((mid, max(cues), LOOKS[mid]['length']))
+        self.assertEqual(over, [])
+        for mid in ('MOVE_THUNDER_SHOCK', 'MOVE_THUNDERBOLT', 'MOVE_THUNDER', 'MOVE_RAZOR_LEAF'):
+            row = LOOKS[mid]
+            last = max(c['frame'] for c in sounds[mid]['turns'][0]['cues'])
+            born = [p for p in row['parts'] if p['from'] == 'end' and p['to'] == 'end' and abs(p['t0'] * row['length'] - last) <= 3]
+            self.assertTrue(born, f'{mid}: nothing is born at the target at its last sound (frame {last} of {row["length"]})')
 
 
 if __name__ == '__main__':

@@ -80,6 +80,53 @@ pub fn spokes(evs: [u8; 6]) -> [Spoke; 6] {
     out
 }
 
+/// The least a spoke reaches when its stat has no EVs, of the ring's radius: the fill is then still a shape you can see.
+pub const MIN_REACH: f32 = 0.08;
+
+/// The fill of the chart: six triangles from the centre through each pair of neighbouring spoke tips, all wound the one way
+/// (clockwise on a screen whose y runs down), whatever the EVs are: a stat with none reaches `MIN_REACH`, one at the limit the ring.
+pub fn fill(evs: [u8; 6], radius: f32) -> [[(f32, f32); 3]; 6] {
+    let s = spokes(evs);
+    let tip = |k: usize| point(s[k].angle, s[k].reach.max(MIN_REACH) * radius);
+    let mut out = [[(0., 0.); 3]; 6];
+    for (k, t) in out.iter_mut().enumerate() {
+        *t = [(0., 0.), tip(k), tip((k + 1) % 6)];
+    }
+    out
+}
+
+/// Twice the signed area of a triangle: positive one way round, negative the other, zero when it has collapsed.
+pub fn area2(t: &[(f32, f32); 3]) -> f32 {
+    (t[1].0 - t[0].0) * (t[2].1 - t[0].1) - (t[2].0 - t[0].0) * (t[1].1 - t[0].1)
+}
+
+/// A triangle as rows `step` tall: each row's left edge, its top and its width, read in the middle of the row. The UI has no polygon,
+/// so the fill is these rows laid side by side; the rows of two triangles that share an edge meet on it.
+pub fn strips(t: &[(f32, f32); 3], step: f32) -> Vec<(f32, f32, f32)> {
+    let top = t.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+    let bottom = t.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+    let mut rows = Vec::new();
+    let mut y = top;
+    while y < bottom {
+        let at = (y + step / 2.).min(bottom - 1e-3);
+        let mut xs = Vec::with_capacity(2);
+        for k in 0..3 {
+            let (p, q) = (t[k], t[(k + 1) % 3]);
+            if (p.1 <= at && at < q.1) || (q.1 <= at && at < p.1) {
+                xs.push(p.0 + (at - p.1) * (q.0 - p.0) / (q.1 - p.1));
+            }
+        }
+        if let [a, b] = xs[..] {
+            let (lo, hi) = (a.min(b), a.max(b));
+            if hi > lo {
+                rows.push((lo, y, hi - lo));
+            }
+        }
+        y += step;
+    }
+    rows
+}
+
 /// Where a point `distance` from the centre along `angle` lies, in screen units: x to the right, y down.
 pub fn point(angle: f32, distance: f32) -> (f32, f32) {
     (distance * angle.sin(), -distance * angle.cos())
@@ -96,6 +143,32 @@ pub fn bar(from: (f32, f32), to: (f32, f32)) -> ((f32, f32), f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The fill is the whole polygon: six triangles from the centre, every one wound the same way and none collapsed, for any EVs (none,
+    /// some, all at the limit, one alone), and the rows that draw them cover the polygon's area.
+    #[test]
+    fn the_fill_is_six_triangles_wound_one_way_for_any_evs() {
+        let radius = 110.;
+        let sets: [[u8; 6]; 7] = [[0; 6], [252; 6], [252, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 252], [4, 252, 0, 8, 0, 252], [1, 1, 1, 1, 1, 1], [200, 10, 0, 90, 252, 3]];
+        for evs in sets {
+            let tris = fill(evs, radius);
+            assert_eq!(tris.len(), 6);
+            let sign = area2(&tris[0]).signum();
+            let mut total = 0.;
+            for t in &tris {
+                assert_eq!(t[0], (0., 0.), "every triangle starts at the centre");
+                assert!(area2(t).abs() > 1., "{evs:?}: a triangle collapsed: {t:?}");
+                assert_eq!(area2(t).signum(), sign, "{evs:?}: one winding");
+                total += area2(t).abs() / 2.;
+                let rows: f32 = strips(t, 1.).iter().map(|(_, _, w)| w).sum();
+                assert!((rows - area2(t).abs() / 2.).abs() <= area2(t).abs() / 2. * 0.05 + 2., "{evs:?}: the rows cover the triangle ({rows})");
+            }
+            assert!(total > 100., "{evs:?}: the polygon is visible");
+        }
+        // Nothing but the limit: the ring's own hexagon (six sides each as long as the radius).
+        let tris = fill([252; 6], radius);
+        assert!((area2(&tris[0]).abs() / 2. - radius * radius * 3f32.sqrt() / 4.).abs() < 1.);
+    }
 
     /// A bar from the centre to a spoke's tip is as long as the spoke and turns the way it points.
     #[test]

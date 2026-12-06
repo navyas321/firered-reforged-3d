@@ -148,6 +148,9 @@ pub(super) struct LearnAsk {
     pub move_id: u16,
     /// 0-3: the move to forget; 4: "Do not learn".
     pub cursor: usize,
+    /// A move picked and awaiting "Forget <MOVE>?": the move (0-3) and whether YES is the lit answer. FireRed has no such line; the
+    /// question is in the same style as its "Stop learning?" (one press picks, YES forgets, NO goes back).
+    pub confirm: Option<(usize, bool)>,
 }
 
 /// The core move ids the battles can run under the rules (`split`: MODERN BATTLES), a move outside this set owed
@@ -186,6 +189,11 @@ pub(super) fn forget_question(name: &str, move_name: &str) -> String {
     format!("{name} wants to learn {move_name}. Which move should it forget?")
 }
 
+/// The question once a move is picked.
+pub(super) fn confirm_question(move_name: &str) -> String {
+    format!("Forget {move_name}?")
+}
+
 /// The lines for one Pokémon's level-up moves; questions go to `asks`, in order (BL-2967).
 pub(super) fn learn_lines(
     core: &firered_native_prototype::core::Data,
@@ -204,7 +212,7 @@ pub(super) fn learn_lines(
                 None, // battle-line-without-id: this game's own (a move not in the engine yet)
             )),
             Step::Owed { .. } => {}
-            Step::Ask { move_id } => asks.push_back(LearnAsk { slot, name: name.to_string(), move_id, cursor: 0 }),
+            Step::Ask { move_id } => asks.push_back(LearnAsk { slot, name: name.to_string(), move_id, cursor: 0, confirm: None }),
         }
     }
     lines
@@ -966,7 +974,20 @@ impl Screen {
                     self.use_item_now(m.item, m.slot, choice, session);
                 }
             }
+            // One press of a move's button picks it and asks to confirm (FireRed's forgetting cannot be undone); "Do not learn" answers at once.
+            Action::Forget(choice) if choice < 4 && !self.learn.is_empty() => {
+                if let Some(ask) = self.learn.front_mut() {
+                    ask.cursor = choice;
+                    ask.confirm = Some((choice, true));
+                }
+            }
             Action::Forget(choice) => self.answer_learn(choice, session),
+            Action::UseNext(yes) if self.learn.front().is_some_and(|a| a.confirm.is_some()) => {
+                let picked = self.learn.front_mut().and_then(|a| a.confirm.take());
+                if let (true, Some((choice, _))) = (yes, picked) {
+                    self.answer_learn(choice, session);
+                }
+            }
             Action::UseNext(yes) => {
                 if let Some(u) = self.use_next.as_mut().filter(|u| u.answer.is_none()) {
                     u.answer = Some(yes);
@@ -1583,7 +1604,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         // "Forget which move?" (BL-2967): the four moves, then "Do not learn".
         // One row of five equal cards, the new move's the far right.
         panel
-            .spawn((LearnRow, Node { display: Display::None, grid_template_columns: RepeatedGridTrack::flex(5, 1.), ..super::ui_parts::choice_node(Shape::Grid(5)) }))
+            .spawn((LearnRow, Node { display: Display::None, grid_template_columns: RepeatedGridTrack::minmax(5, MinTrackSizingFunction::Px(0.), MaxTrackSizingFunction::Fraction(1.)), ..super::ui_parts::choice_node(Shape::Grid(5)) }))
             .with_children(|row| {
                 for choice in 0..5 {
                     let action = Action::Forget(choice);
@@ -1698,8 +1719,11 @@ pub(super) fn forget_panel(
         }
     }
     // The controls, as the game's bottom bar says them (the pad's own names while a pad was used last).
-    let keys = if ui {
-        format!("{}: choose   {}: confirm   or press a move's button twice", LEARN_SHAPE.keys(true), pad.name(Gb::South))
+    let confirming = ask.is_some_and(|a| a.confirm.is_some());
+    let keys = if confirming {
+        if ui { format!("{}: YES or NO   {}: OK   {}: NO", NEXT_SHAPE.keys(true), pad.name(Gb::South), pad.name(Gb::East)) } else { "Left/Right + Space: OK   1 YES  2 NO   Shift: NO".to_string() }
+    } else if ui {
+        format!("{}: choose   {}: confirm   or press a move's button", LEARN_SHAPE.keys(true), pad.name(Gb::South))
     } else {
         format!("{}: choose   Space: confirm   or press 1-5 for that move   Shift: do not learn", LEARN_SHAPE.keys(false))
     };
@@ -1752,6 +1776,28 @@ pub(super) fn controls(
             }
             if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
                 chosen = Some(u.cursor == 0);
+            }
+        }
+        if let Some(yes) = chosen {
+            screen.act(Action::UseNext(yes), &mut session);
+        }
+    } else if screen.learn.front().is_some_and(|a| a.confirm.is_some()) {
+        // "Forget <MOVE>?": 1 YES, 2 NO; left and right with Space (D-pad and A); Shift or Esc (B) is NO.
+        let mut chosen = if keys.just_pressed(KeyCode::Digit1) {
+            Some(true)
+        } else if keys.just_pressed(KeyCode::Digit2) || keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft) {
+            Some(false)
+        } else {
+            None
+        };
+        if let Some(ask) = screen.learn.front_mut() {
+            if let Some((choice, yes)) = ask.confirm {
+                if let Some(d) = super::menu_repeat::arrow(&keys) {
+                    ask.confirm = Some((choice, NEXT_SHAPE.step(usize::from(!yes), 2, d, Wrap::Stops) == 0));
+                }
+                if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
+                    chosen = Some(yes);
+                }
             }
         }
         if let Some(yes) = chosen {
@@ -1904,11 +1950,10 @@ pub(super) fn controls(
     }
 }
 
-/// A direct button on "Forget which move?" (CB-4): the first press moves the highlight to that move; the
-/// same button again, with the highlight already there, forgets it. Returns the highlight and whether to
-/// forget now.
-pub(super) fn forget_jump(cursor: usize, to: usize) -> (usize, bool) {
-    (to, cursor == to)
+/// A direct button on "Forget which move?": one press lights that move and picks it (the confirm asks next). Returns the
+/// highlight and whether it is picked.
+pub(super) fn forget_jump(_cursor: usize, to: usize) -> (usize, bool) {
+    (to, true)
 }
 
 /// The action a key asks for outside the team chooser.
@@ -1961,9 +2006,9 @@ pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, int
     }
     match action {
         Action::Move(slot) => slot < own_moves,
-        // CT-5: a ball may be thrown at a trainer's Pokemon too, as FireRed's BAG lets it (the battle says why it is no use: "The TRAINER
-        // blocked the BALL!" and "Don't be a thief!"); running is for a wild one.
-        Action::Catch | Action::BallPrev | Action::BallNext => is_wild || integrated,
+        // The ball's quick button is for a wild battle: a trainer's battle has no such cell (the owner: its button read just "-"); a ball
+        // may still be thrown at a trainer's Pokemon through the BAG (CT-5: "The TRAINER blocked the BALL!"). Running is for a wild one.
+        Action::Catch | Action::BallPrev | Action::BallNext => is_wild,
         Action::Run => is_wild,
         // MG-4: only while a Mega Evolution is on offer.
         Action::Mega => mega,
@@ -2039,6 +2084,13 @@ pub(super) fn command_cells(own_moves: usize, is_wild: bool, integrated: bool, p
     };
     [BAR_CELLS[0].iter().filter(has).copied().collect(), BAR_CELLS[1].iter().filter(has).copied().collect()]
 }
+/// How many columns the button of the second row `cell` takes: in a trainer's battle (no ball's cell, no RUN) the commands share the
+/// row, BAG and POKéMON half each; a wild battle's and the practice battle's cells take one column each. A row whose cells do not
+/// divide the columns evenly keeps one column each, packed from the left.
+pub(super) fn cell_span(row: usize, cells: &[Vec<Cell>; 2], columns: usize, is_wild: bool) -> u16 {
+    let n = cells[row].len();
+    if row == 1 && !is_wild && n > 0 && columns % n == 0 { (columns / n) as u16 } else { 1 }
+}
 /// The columns both rows share: the larger row's count, and never under `MIN_COLUMNS`.
 pub(super) fn grid_columns(rows: &[Vec<Cell>; 2]) -> usize {
     rows.iter().map(Vec::len).max().unwrap_or(0).max(MIN_COLUMNS)
@@ -2088,9 +2140,17 @@ pub(super) fn fit_command_bar(
     // Every button of the bar's table is shown where its cell is and hidden where it is not (the ball's arrows are `draw`'s:
     // they show only when more than one kind of ball is carried).
     let holds = |cells: &[Vec<Cell>], a: &Action| cells.iter().flatten().any(|c| matches!(c, Cell::Button(b) if b == a) || (matches!(c, Cell::Ball) && matches!(a, Action::Catch | Action::BallPrev | Action::BallNext)));
+    let span = cell_span(1, &cells, columns, screen.battle.is_wild);
     for (action, mut node) in &mut buttons {
         if !holds(&BAR_CELLS.map(|r| r.to_vec()), action) {
             continue;
+        }
+        // The second row's buttons take their span of the grid (a trainer's BAG and POKéMON, half the row each).
+        if BAR_CELLS[1].iter().any(|c| matches!(c, Cell::Button(b) if b == action)) {
+            let want = if span > 1 { GridPlacement::span(span) } else { GridPlacement::auto() };
+            if node.grid_column != want {
+                node.grid_column = want;
+            }
         }
         let want = if !holds(&cells, action) {
             Display::None
@@ -2299,6 +2359,8 @@ pub(super) fn draw(
     let learning = if screen.integrated && director.choosing() { screen.learn.front().cloned() } else { None };
     // "Use next POKéMON?", shown while the buttons are up and until it is answered.
     let asking = if screen.integrated && director.choosing() { screen.use_next.clone().filter(|u| u.answer.is_none()) } else { None };
+    // "Forget <MOVE>?": YES and NO stand in the cards' place until answered.
+    let confirming = learning.as_ref().and_then(|a| a.confirm);
     let can_switch = can_switch(screen.integrated, screen.battle.winner.is_none(), !switch_targets(&screen, &session).is_empty());
     // The BAG's list, and a PP item's move (0.10.0 S-7), shown while the buttons are up.
     let bagging = if screen.integrated && director.choosing() { screen.bag.clone() } else { None };
@@ -2313,7 +2375,7 @@ pub(super) fn draw(
     let (ball, ball_count, several) = ball_button(&session);
     let ball_name = super::bag_screen::item_name(&session.data, ball);
     for (mut node, slots, learn_row, bag_row, next_row) in &mut rows {
-        let row = if asking.is_some() {
+        let row = if asking.is_some() || confirming.is_some() {
             (false, false, false, true)
         } else if learning.is_some() || moving.is_some() {
             (false, true, false, false)
@@ -2395,7 +2457,7 @@ pub(super) fn draw(
                 Action::Close | Action::Reset => false,
                 Action::Slot(_) => up,
                 Action::Forget(_) => up && (learning.is_some() || moving.is_some()),
-                Action::UseNext(_) => up && asking.is_some(),
+                Action::UseNext(_) => up && (asking.is_some() || confirming.is_some()),
                 Action::BagItem(i) => up && bagging.is_some() && bag_start + *i < bag_list.len(),
                 Action::BagBack => up && bagging.is_some(),
                 _ => up,
@@ -2420,6 +2482,12 @@ pub(super) fn draw(
             }
             if let (Action::BagItem(i), Some(b)) = (action, &bagging) {
                 let c = if bag_start + *i == b.cursor().min(bag_list.len().saturating_sub(1)) { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
+                if bg.0 != c {
+                    bg.0 = c;
+                }
+            }
+            if let (Action::UseNext(yes), Some((_, lit))) = (action, confirming) {
+                let c = if *yes == lit { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
                 if bg.0 != c {
                     bg.0 = c;
                 }
@@ -2560,7 +2628,10 @@ pub(super) fn draw(
     // which cannot be undone, is made; FireRed's own question names it too, "Delete a move to make room for MOVE?").
     // The question stands alone in the text box: the controls are the hint bar's and the two moves' numbers the compare panel's
     // (`forget_panel`).
-    let forget = learning.as_ref().map(|ask| forget_question(&party_name(&session, ask.slot), &firered_native_prototype::learn::move_label(&session.data, ask.move_id)));
+    let forget = learning.as_ref().map(|ask| match ask.confirm.and_then(|(c, _)| session.state.party.get(ask.slot).map(|m| m.moves[c.min(3)])) {
+        Some(old) => confirm_question(&firered_native_prototype::learn::move_label(&session.data, old)),
+        None => forget_question(&party_name(&session, ask.slot), &firered_native_prototype::learn::move_label(&session.data, ask.move_id)),
+    });
     let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(&session.data, w), "", "");
     let restoring = moving.as_ref().map(|m| {
         let boost = firered_native_prototype::item_use::row(&session.data, m.item).is_some_and(|r| firered_native_prototype::item_use::kind(r) != firered_native_prototype::item_use::Kind::HealPp);
@@ -2743,10 +2814,10 @@ pub(super) fn draw(
                 (key, format!("{mark}{}  Lv {}  {health}", party_name(&session, slot), m.level))
             }
             Action::UseNext(yes) => {
-                if asking.as_ref().is_some_and(|u| u.cursor == usize::from(!yes)) {
+                if asking.as_ref().is_some_and(|u| u.cursor == usize::from(!yes)) || confirming.is_some_and(|(_, lit)| lit == yes) {
                     c = super::ui_tokens::ON_ACCENT;
                 }
-                if asking.is_none() {
+                if asking.is_none() && confirming.is_none() {
                     (String::new(), String::new())
                 } else {
                     // The cursor and the highlight say which answer A gives, so a controller shows no A/B glyph here.
@@ -3089,8 +3160,8 @@ mod tests {
             let first: Vec<Cell> = (0..moves).map(|i| m(Action::Move(i))).collect();
             let cases = [
                 ("wild", true, true, vec![m(Action::Run), m(Action::Bag), m(Action::Team), Cell::Ball]),
-                // A trainer's battle has the ball's cell too: the throw is refused ("Don't be a thief!").
-                ("trainer", false, true, vec![m(Action::Bag), m(Action::Team), Cell::Ball]),
+                // A trainer's battle has no ball's cell (it read just "-"): BAG and POKéMON, half the row each.
+                ("trainer", false, true, vec![m(Action::Bag), m(Action::Team)]),
                 ("practice", true, false, vec![m(Action::Run), Cell::Ball, m(Action::Reset), m(Action::Close)]),
             ];
             for (what, wild, integrated, second) in cases {
@@ -3124,6 +3195,27 @@ mod tests {
                 }
                 assert!(shown[0] == first && shown[1] == second, "{moves} moves, {what}: {shown:?}");
                 assert!(shown[0] == command_cells(moves, wild, integrated, 0, false, false)[0] && shown[1] == command_cells(moves, wild, integrated, 0, false, false)[1], "{what}: the layout is built from command_cells");
+                // The owner's find: no button of any battle reads empty or "-", and in a trainer's battle the second row is exactly BAG and
+                // POKéMON, each spanning half the row (two of four columns); everywhere else a cell takes one column.
+                {
+                    let mut labels = world.query::<(&super::ButtonLabel, &Text)>();
+                    for (label, text) in labels.iter(world) {
+                        if shown.iter().flatten().any(|c| *c == Cell::Button(label.0)) {
+                            assert!(!text.0.trim().is_empty() && text.0.trim() != "-", "{moves} moves, {what}: a button reads {:?}", text.0);
+                        }
+                    }
+                    let mut buttons = world.query::<(&Action, &Node)>();
+                    for (action, node) in buttons.iter(world) {
+                        if node.display == Display::None || !matches!(action, Action::Bag | Action::Team | Action::Run) {
+                            continue;
+                        }
+                        let want = if what == "trainer" { GridPlacement::span(2) } else { GridPlacement::auto() };
+                        assert!(node.grid_column == want, "{moves} moves, {what}: {action:?} spans {:?}", node.grid_column);
+                    }
+                    if what == "trainer" {
+                        assert!(shown[1] == vec![m(Action::Bag), m(Action::Team)] && grid_columns(&[first.clone(), second.clone()]) == 4, "a trainer's second row holds BAG and POKéMON on four columns");
+                    }
+                }
                 let want = grid_columns(&[first.clone(), second.clone()]);
                 let grid: Vec<bevy::ui::RepeatedGridTrack> = bevy::ui::RepeatedGridTrack::flex(want as u16, 1.);
                 assert!(columns[0] == grid && columns[1] == grid && want >= MIN_COLUMNS, "{moves} moves, {what}: both rows on {want} columns");
@@ -3843,14 +3935,13 @@ mod tests {
         assert!(!include_str!("main.rs").contains("Battle::new("));
     }
 
-    /// CB-4: a direct button first moves the highlight; only the same button again forgets.
+    /// A direct button picks its move on one press (the confirm asks before anything is forgotten).
     #[test]
-    fn a_direct_button_forgets_only_on_its_second_press() {
+    fn a_direct_button_picks_its_move_on_one_press() {
         use super::forget_jump;
-        assert_eq!(forget_jump(0, 2), (2, false), "the first press only moves the highlight");
-        assert_eq!(forget_jump(2, 2), (2, true), "the same button again forgets");
-        assert_eq!(forget_jump(4, 0), (0, false), "from Do not learn, a move's button moves the highlight");
-        assert_eq!(forget_jump(1, 3), (3, false), "another move's button moves the highlight, forgets nothing");
+        assert_eq!(forget_jump(0, 2), (2, true), "one press lights the move and picks it");
+        assert_eq!(forget_jump(2, 2), (2, true));
+        assert_eq!(forget_jump(4, 0), (0, true), "from Do not learn too");
     }
 
     /// 0.6.1: a button is drawn only for something this battle has. No "-" pills.
@@ -3866,10 +3957,10 @@ mod tests {
         for choice in super::CHOICES {
             assert!(choice.chars().all(|c| !c.is_lowercase() || c == 'é'), "{choice} is not in capitals");
         }
-        // A trainer battle in the world: a ball (FireRed's lines say why it is no use), no running.
+        // A trainer battle in the world: no ball cell and no running; BAG and POKeMON take the row.
         let trainer = |a| button_exists(a, 4, false, true, 6, false, false);
         assert!((0..4).all(|s| trainer(Action::Move(s))));
-        assert!(trainer(Action::Catch) && !trainer(Action::Run) && trainer(Action::Team));
+        assert!(!trainer(Action::Catch) && !trainer(Action::Run) && trainer(Action::Team));
         // The rival's own battle screen: its two keys, and nothing it cannot do.
         let rival = |a| button_exists(a, 2, false, false, 1, false, false);
         assert!(rival(Action::Reset) && rival(Action::Close));
@@ -3877,6 +3968,58 @@ mod tests {
         // The chooser always has six cards (the empty ones are drawn empty); the learning prompt always its five.
         assert!(wild(Action::Slot(2)) && wild(Action::Slot(5)) && !wild(Action::Slot(6)) && trainer(Action::Slot(5)));
         assert!(wild(Action::Forget(4)));
+    }
+
+    /// Through the real keys: one press of a move's button picks it and asks "Forget <MOVE>?"; NO goes back with every move kept; one press
+    /// again and YES forgets it and learns the new move in its place.
+    #[test]
+    fn one_press_asks_to_confirm_yes_forgets_and_no_goes_back() {
+        use bevy::prelude::*;
+        use firered_native_prototype::learn::Step;
+        let mut s = session(Some(0));
+        let id = |k: &str| s.data.ids[k];
+        let (known, new) = ([id("MOVE_TACKLE"), id("MOVE_GROWL"), id("MOVE_LEECH_SEED"), id("MOVE_VINE_WHIP")], id("MOVE_DOUBLE_KICK"));
+        s.state.party[0].moves = known;
+        let mut asks = std::collections::VecDeque::new();
+        let name = super::party_name(&s, 0);
+        super::learn_lines(&s.data, 0, &name, &[Step::Ask { move_id: new }], &mut asks);
+        let mut screen = super::Screen::new(true);
+        screen.party_slot = 99;
+        screen.learn = asks;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(screen)
+            .insert_resource(super::super::Preferences::load(Default::default()))
+            .insert_resource(super::super::battle_director::Director::default())
+            .insert_resource(s)
+            .insert_resource(ButtonInput::<KeyCode>::default());
+        app.add_systems(Update, super::controls);
+        let tap = |app: &mut App, key: KeyCode| {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(key);
+            keys.clear();
+        };
+        let confirm = |app: &App| app.world().resource::<super::Screen>().learn.front().and_then(|a| a.confirm);
+        let moves = |app: &App| app.world().resource::<super::super::persistence::Session>().state.party[0].moves;
+        // One press of the third move's button.
+        tap(&mut app, super::super::gamepad::FORGET_JUMP[2]);
+        assert_eq!(confirm(&app), Some((2, true)), "a single press picks the move and opens the YES/NO");
+        assert_eq!(moves(&app), known, "nothing is forgotten before YES");
+        // NO goes back, every move kept, the question still up.
+        tap(&mut app, KeyCode::Digit2);
+        assert_eq!(confirm(&app), None);
+        assert_eq!(moves(&app), known);
+        assert_eq!(app.world().resource::<super::Screen>().learn.len(), 1, "the move is still to be learned");
+        // Space on the lit move opens the question; Space on YES forgets it.
+        tap(&mut app, KeyCode::Space);
+        assert_eq!(confirm(&app), Some((2, true)), "A on the lit move opens the question");
+        tap(&mut app, KeyCode::Space);
+        let after = moves(&app);
+        assert!(app.world().resource::<super::Screen>().learn.is_empty(), "the question is answered");
+        assert_eq!(after, [known[0], known[1], new, known[3]], "LEECH SEED is replaced by the new move");
+        let _ = name;
     }
 
     // ---- CH-11: choosing which ball to throw ----
