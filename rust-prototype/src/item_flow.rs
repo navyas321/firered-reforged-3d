@@ -413,7 +413,7 @@ fn tutor_begin(team: &mut Team, state: &mut State, data: &Data, runnable: &Runna
     let name = name_of(data, mon);
     let move_name = super::pokemon_screen::move_name(data, mv);
     // One lesson of each (FLAG_TUTOR_*), and only at friendship 255 (field_specials.c 2237): FireRed's script made sure for the lead, Modern's choice here.
-    let spent = brink && (state.events.flag_get(cape_brink_flag(tutor)) || mon.friendship != 255);
+    let spent = brink && (state.script_flag(cape_brink_flag(tutor)) || mon.friendship != 255);
     if !data.can_learn_tutor_as(mon.species, tutor, finals) || spent {
         say(team, words(data, "gText_PkmnCantLearnMove", &name, &move_name));
     } else if mon.moves.contains(&mv) {
