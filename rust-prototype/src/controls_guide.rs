@@ -51,7 +51,7 @@ pub enum Role {
     BattleMega,
     /// Fullscreen.
     Fullscreen,
-    /// The ride button: a tap rides your POKeMON (or gets off), a hold takes the BICYCLE.
+    /// The ride button (D-565): it rides your POKeMON (or gets off), and only that; the BICYCLE is the BAG's and SELECT's.
     Ride,
     /// Flying up and down (not built yet).
     Fly,
@@ -118,7 +118,7 @@ pub const PAGES: [Page; 7] = [
         intro: None,
         controls: &[
             c(Role::Team, Words::Own("Opens the POKéMON screen with your team.")),
-            c(Role::Ride, Words::Own("Tap to ride your POKéMON, or to get off. Hold for the BICYCLE.")),
+            c(Role::Ride, Words::Own("Ride your POKéMON, or get off. The BICYCLE is used from the BAG or SELECT.")),
             c(Role::Option, Words::Own("Opens OPTION from the field. On a controller, MENU leads to it.")),
             c(Role::Save, Words::Own("Saves at once. On a controller, SAVE is in the MENU.")),
             c(Role::TextBox, Words::Own("Hides the text box, or shows it again.")),

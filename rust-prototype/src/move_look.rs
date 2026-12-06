@@ -185,7 +185,8 @@ pub(super) fn warm_set() -> &'static WarmSet {
         let stats = move_looks::stat_rows();
         // MO-21, MO-31: the ground marks are drawn from the same shared materials as any mesh part, so every mark of every type is in the set.
         let mark_pieces: Vec<Piece> = firered_native_prototype::big_moments::mark_names().into_iter().filter_map(|n| firered_native_prototype::big_moments::mark_part(n, 1.0)).map(Piece::Mesh).collect();
-        let mut rows: Vec<(&str, &[Piece])> = looks.playing().chain(stats.iter()).map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
+        let statuses = firered_native_prototype::status_looks::all();
+        let mut rows: Vec<(&str, &[Piece])> = looks.playing().chain(stats.iter()).chain(statuses.iter()).map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
         // The charge turn is worn by a move of any type: its parts take that move's type's colour.
         let kinds: std::collections::BTreeSet<&str> = looks.moves.values().map(|r| r.kind.as_str()).collect();
         for kind in kinds {
@@ -199,7 +200,7 @@ pub(super) fn warm_set() -> &'static WarmSet {
             for piece in parts {
                 match piece {
                     Piece::Mesh(m) => {
-                        let picture = (m.shape == Shape::Glow).then_some("soft");
+                        let picture = m.picture_name();
                         let v = (Some(m.shape), picture.map(str::to_string), m.additive());
                         if !variants.contains(&v) {
                             variants.push(v);
@@ -882,12 +883,12 @@ fn draw_mesh(
     if lp.core && !part.additive() {
         return None;
     }
-    let picture = (part.shape == Shape::Glow).then_some("soft");
+    let picture = part.picture_name();
     let material = if lp.core { mats.get(assets, kit, move_kit::core_picture(picture), 0, false, tint, alpha * CORE_ALPHA)? } else { mats.get(assets, kit, picture, 0, part.additive(), part.colour(tint), alpha)? };
     // Where: along the mover's path, round a circle for copies, rising.
     let mut p = move_kit::path_point(part.path, part.bend, from, to, w);
     if part.spread > 0. && part.count > 1 {
-        let a = lp.copy as f32 / part.count as f32 * std::f32::consts::TAU;
+        let a = (lp.copy as f32 / part.count as f32 + part.spin * w) * std::f32::consts::TAU;
         p += Vec3::new(a.cos(), 0., a.sin()) * part.spread * height;
     }
     p.y += part.lift * f32::from(row.dir) * height * w + part.offy * height;

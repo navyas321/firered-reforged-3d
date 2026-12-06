@@ -1,0 +1,1362 @@
+{
+ "about": "Made by tools/gen_status_looks.py; never edited by hand. The parts of the status conditions and of the trapped turn: one row each, in the same parts as a move.",
+ "rows": {
+  "B_ANIM_STATUS_BRN": {
+   "recipe": "aura",
+   "type": "FIRE",
+   "size": "small",
+   "start": "user.center",
+   "end": "user.feet",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 48,
+   "length": 48,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_Burn: three flames",
+   "parts": [
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 0.95,
+     "r": 0.5,
+     "ref": "user",
+     "grow": [
+      0.8,
+      1.1
+     ],
+     "alpha": [
+      0.0,
+      0.5
+     ],
+     "min_screen": 0.03,
+     "pulse": true,
+     "white": 0.15
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 0.35,
+     "count": 9,
+     "life": 0.45,
+     "speed": 0.5,
+     "spread": 50,
+     "size": [
+      0.26,
+      0.14
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": -0.4,
+     "picture": "puff",
+     "frames": 4,
+     "trail": false,
+     "white": 0.2,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.35,
+     "min_screen": 0.03
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "start",
+     "t0": 0.14,
+     "t1": 0.49,
+     "count": 9,
+     "life": 0.45,
+     "speed": 0.5,
+     "spread": 50,
+     "size": [
+      0.26,
+      0.14
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": -0.4,
+     "picture": "puff",
+     "frames": 4,
+     "trail": false,
+     "white": 0.2,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.35,
+     "min_screen": 0.03
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "start",
+     "t0": 0.28,
+     "t1": 0.63,
+     "count": 9,
+     "life": 0.45,
+     "speed": 0.5,
+     "spread": 50,
+     "size": [
+      0.26,
+      0.14
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": -0.4,
+     "picture": "puff",
+     "frames": 4,
+     "trail": false,
+     "white": 0.2,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.35,
+     "min_screen": 0.03
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "start",
+     "t0": 0.1,
+     "t1": 0.85,
+     "count": 14,
+     "life": 0.5,
+     "speed": 0.6,
+     "spread": 40,
+     "size": [
+      0.09,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": -0.3,
+     "picture": "spark",
+     "frames": 1,
+     "trail": false,
+     "white": 0.3,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.3,
+     "min_screen": 0.03
+    }
+   ],
+   "view": "user",
+   "push": 0.0
+  },
+  "B_ANIM_STATUS_PSN": {
+   "recipe": "aura",
+   "type": "POISON",
+   "size": "small",
+   "start": "user.center",
+   "end": "user.feet",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 65,
+   "length": 65,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_Poison: a shake and a purple cycle only",
+   "parts": [],
+   "view": "user",
+   "push": 0.0
+  },
+  "B_ANIM_STATUS_PRZ": {
+   "recipe": "aura",
+   "type": "ELECTRIC",
+   "size": "small",
+   "start": "user.over",
+   "end": "user.feet",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 51,
+   "length": 51,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_Paralysis: sparks of electricity",
+   "parts": [
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "mid",
+     "to": "mid",
+     "t0": 0.0,
+     "t1": 0.8,
+     "r": 0.5,
+     "ref": "user",
+     "grow": [
+      0.9,
+      1.1
+     ],
+     "alpha": [
+      0.0,
+      0.35
+     ],
+     "min_screen": 0.03,
+     "pulse": true,
+     "white": 0.3
+    },
+    {
+     "kind": "mesh",
+     "shape": "streak",
+     "from": "start",
+     "to": "end",
+     "t0": 0.03,
+     "t1": 0.17,
+     "r": 0.045,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0.6
+     ],
+     "min_screen": 0.03,
+     "jag": 0.16,
+     "count": 6,
+     "white": 0.7
+    },
+    {
+     "kind": "mesh",
+     "shape": "streak",
+     "from": "start",
+     "to": "end",
+     "t0": 0.22,
+     "t1": 0.36,
+     "r": 0.045,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0.6
+     ],
+     "min_screen": 0.03,
+     "jag": 0.2,
+     "count": 6,
+     "white": 0.7
+    },
+    {
+     "kind": "mesh",
+     "shape": "streak",
+     "from": "start",
+     "to": "end",
+     "t0": 0.41,
+     "t1": 0.55,
+     "r": 0.045,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0.6
+     ],
+     "min_screen": 0.03,
+     "jag": 0.16,
+     "count": 6,
+     "white": 0.7
+    },
+    {
+     "kind": "mesh",
+     "shape": "streak",
+     "from": "start",
+     "to": "end",
+     "t0": 0.6,
+     "t1": 0.74,
+     "r": 0.045,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0.6
+     ],
+     "min_screen": 0.03,
+     "jag": 0.2,
+     "count": 6,
+     "white": 0.7
+    },
+    {
+     "kind": "emitter",
+     "from": "mid",
+     "to": "mid",
+     "t0": 0.0,
+     "t1": 0.85,
+     "count": 22,
+     "life": 0.2,
+     "speed": 1.2,
+     "spread": 180,
+     "size": [
+      0.14,
+      0.03
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "spark",
+     "frames": 1,
+     "trail": false,
+     "white": 0.5,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.35,
+     "min_screen": 0.03
+    }
+   ],
+   "view": "user",
+   "push": 0.0
+  },
+  "B_ANIM_STATUS_SLP": {
+   "recipe": "aura",
+   "type": "FLYING",
+   "size": "small",
+   "start": "user.center",
+   "end": "user.over",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 80,
+   "length": 80,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_Sleep: two Z",
+   "parts": [
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.0,
+     "t1": 0.03,
+     "count": 1,
+     "life": 0.9,
+     "speed": 0.22,
+     "spread": 20,
+     "size": [
+      0.2,
+      0.34
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": 0.0,
+     "picture": "zed",
+     "frames": 1,
+     "trail": false,
+     "white": 0.55,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.05,
+     "min_screen": 0.03
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.45,
+     "t1": 0.48,
+     "count": 1,
+     "life": 0.9,
+     "speed": 0.22,
+     "spread": 20,
+     "size": [
+      0.2,
+      0.34
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": 0.0,
+     "picture": "zed",
+     "frames": 1,
+     "trail": false,
+     "white": 0.55,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.05,
+     "min_screen": 0.03
+    }
+   ],
+   "view": "user",
+   "push": 0.0
+  },
+  "B_ANIM_STATUS_FRZ": {
+   "recipe": "aura",
+   "type": "ICE",
+   "size": "small",
+   "start": "user.center",
+   "end": "user.over",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 70,
+   "length": 70,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_Freeze: an ice cube",
+   "parts": [
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 0.14,
+     "r": 0.9,
+     "ref": "user",
+     "grow": [
+      0.5,
+      1.2
+     ],
+     "alpha": [
+      0.9,
+      0.0
+     ],
+     "min_screen": 0.03,
+     "white": 0.9
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 0.2,
+     "r": 0.62,
+     "ref": "user",
+     "grow": [
+      1.5,
+      1.0
+     ],
+     "alpha": [
+      0.0,
+      0.9
+     ],
+     "min_screen": 0.03,
+     "white": 0.35,
+     "picture": "cube"
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.2,
+     "t1": 1.0,
+     "r": 0.62,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.75
+     ],
+     "min_screen": 0.03,
+     "white": 0.35,
+     "picture": "cube"
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 0.12,
+     "count": 14,
+     "life": 0.4,
+     "speed": 0.9,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.03
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "out",
+     "gravity": 0.6,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.5,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "min_screen": 0.03
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "start",
+     "t0": 0.25,
+     "t1": 0.9,
+     "count": 10,
+     "life": 0.45,
+     "speed": 0.1,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": 0.0,
+     "picture": "spark",
+     "frames": 1,
+     "trail": false,
+     "white": 0.7,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.4,
+     "min_screen": 0.03
+    }
+   ],
+   "view": "user",
+   "push": 0.0
+  },
+  "B_ANIM_STATUS_INFATUATION": {
+   "recipe": "aura",
+   "type": "FAIRY",
+   "size": "small",
+   "start": "user.center",
+   "end": "user.over",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 70,
+   "length": 70,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_Infatuation: three hearts",
+   "parts": [
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.0,
+     "t1": 0.04,
+     "count": 1,
+     "life": 0.8,
+     "speed": 0.2,
+     "spread": 10,
+     "size": [
+      0.2,
+      0.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": 0.0,
+     "picture": "heart",
+     "frames": 1,
+     "trail": false,
+     "white": 0.1,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "min_screen": 0.03
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.22,
+     "t1": 0.26,
+     "count": 1,
+     "life": 0.8,
+     "speed": 0.2,
+     "spread": 10,
+     "size": [
+      0.2,
+      0.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": 0.0,
+     "picture": "heart",
+     "frames": 1,
+     "trail": false,
+     "white": 0.1,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.14,
+     "min_screen": 0.03
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.44,
+     "t1": 0.48,
+     "count": 1,
+     "life": 0.8,
+     "speed": 0.2,
+     "spread": 10,
+     "size": [
+      0.2,
+      0.3
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": 0.0,
+     "picture": "heart",
+     "frames": 1,
+     "trail": false,
+     "white": 0.1,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.14,
+     "min_screen": 0.03
+    }
+   ],
+   "view": "user",
+   "push": 0.0
+  },
+  "B_ANIM_STATUS_CONFUSION": {
+   "recipe": "aura",
+   "type": "ELECTRIC",
+   "size": "small",
+   "start": "user.over",
+   "end": "user.over",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 90,
+   "length": 90,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_Confusion: five ducks circle the head",
+   "parts": [
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 1.0,
+     "r": 0.11,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1.0,
+      1.0
+     ],
+     "min_screen": 0.04,
+     "count": 5,
+     "spread": 0.3,
+     "spin": 1.5,
+     "white": 0.2,
+     "picture": "duck"
+    }
+   ],
+   "view": "user",
+   "push": 0.0
+  },
+  "B_ANIM_STATUS_CURSED": {
+   "recipe": "aura",
+   "type": "GHOST",
+   "size": "small",
+   "start": "user.center",
+   "end": "user.over",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 50,
+   "length": 50,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_Curse: a ghostly spirit",
+   "parts": [
+    {
+     "kind": "mesh",
+     "shape": "sphere",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 1.0,
+     "r": 0.6,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      0.0,
+      0.4
+     ],
+     "min_screen": 0.03,
+     "pulse": true,
+     "blend": "dark"
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.9,
+     "r": 0.3,
+     "ref": "user",
+     "grow": [
+      0.8,
+      1.2
+     ],
+     "alpha": [
+      0.0,
+      1.0
+     ],
+     "min_screen": 0.05,
+     "pulse": true,
+     "white": 0.25,
+     "picture": "ghost"
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "start",
+     "t0": 0.1,
+     "t1": 0.8,
+     "count": 14,
+     "life": 0.5,
+     "speed": 0.35,
+     "spread": 60,
+     "size": [
+      0.16,
+      0.1
+     ],
+     "alpha": [
+      0.7,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": -0.2,
+     "picture": "puff",
+     "frames": 4,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.35,
+     "min_screen": 0.03
+    }
+   ],
+   "view": "user",
+   "push": 0.0
+  },
+  "B_ANIM_STATUS_NIGHTMARE": {
+   "recipe": "aura",
+   "type": "FIGHTING",
+   "size": "small",
+   "start": "user.center",
+   "end": "user.over",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 50,
+   "length": 50,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_Nightmare: a devil",
+   "parts": [
+    {
+     "kind": "mesh",
+     "shape": "sphere",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 1.0,
+     "r": 0.6,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      0.0,
+      0.45
+     ],
+     "min_screen": 0.03,
+     "pulse": true,
+     "blend": "dark"
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "end",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.9,
+     "r": 0.26,
+     "ref": "user",
+     "grow": [
+      0.8,
+      1.1
+     ],
+     "alpha": [
+      0.0,
+      1.0
+     ],
+     "min_screen": 0.05,
+     "pulse": true,
+     "white": 0.15,
+     "picture": "devil"
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "start",
+     "t0": 0.1,
+     "t1": 0.8,
+     "count": 12,
+     "life": 0.45,
+     "speed": 0.3,
+     "spread": 40,
+     "size": [
+      0.1,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "down",
+     "gravity": 0.0,
+     "picture": "spark",
+     "frames": 1,
+     "trail": false,
+     "white": 0.2,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.3,
+     "min_screen": 0.03
+    }
+   ],
+   "view": "user",
+   "push": 0.0
+  },
+  "B_ANIM_TURN_TRAP_BIND": {
+   "recipe": "aura",
+   "type": "GRASS",
+   "size": "small",
+   "start": "user.center",
+   "end": "user.feet",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 45,
+   "length": 45,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_BindWrap: tendrils close round it",
+   "parts": [
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 0.7,
+     "r": 0.62,
+     "ref": "user",
+     "grow": [
+      1.3,
+      0.78
+     ],
+     "alpha": [
+      0.95,
+      0.95
+     ],
+     "min_screen": 0.03,
+     "plane": "ground",
+     "count": 3,
+     "lag": 0.12,
+     "white": 0.1,
+     "lift": 0.0,
+     "offy": 0.0
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 0.7,
+     "r": 0.58,
+     "ref": "user",
+     "grow": [
+      1.3,
+      0.74
+     ],
+     "alpha": [
+      0.95,
+      0.95
+     ],
+     "min_screen": 0.03,
+     "plane": "screen",
+     "count": 2,
+     "lag": 0.2,
+     "white": 0.1
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "start",
+     "t0": 0.2,
+     "t1": 0.7,
+     "count": 10,
+     "life": 0.4,
+     "speed": 0.5,
+     "spread": 120,
+     "size": [
+      0.1,
+      0.03
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "out",
+     "gravity": 0.5,
+     "picture": "leaf",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.3,
+     "min_screen": 0.03
+    }
+   ],
+   "view": "user",
+   "push": 0.0
+  },
+  "B_ANIM_TURN_TRAP_FIRE_SPIN": {
+   "recipe": "aura",
+   "type": "FIRE",
+   "size": "small",
+   "start": "user.feet",
+   "end": "user.over",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 70,
+   "length": 70,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_FireSpin: a ring of fire",
+   "parts": [
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "end",
+     "t0": 0.0,
+     "t1": 1.0,
+     "r": 0.16,
+     "ref": "user",
+     "grow": [
+      1.0,
+      0.8
+     ],
+     "alpha": [
+      0.95,
+      0.95
+     ],
+     "min_screen": 0.04,
+     "pulse": true,
+     "count": 8,
+     "spread": 0.5,
+     "spin": 2.0,
+     "white": 0.2
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.9,
+     "count": 24,
+     "life": 0.5,
+     "speed": 0.4,
+     "spread": 40,
+     "size": [
+      0.2,
+      0.1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": -0.3,
+     "picture": "puff",
+     "frames": 4,
+     "trail": false,
+     "white": 0.2,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.5,
+     "min_screen": 0.03
+    }
+   ],
+   "view": "user",
+   "push": 0.0
+  },
+  "B_ANIM_TURN_TRAP_WHIRLPOOL": {
+   "recipe": "aura",
+   "type": "WATER",
+   "size": "small",
+   "start": "user.feet",
+   "end": "user.over",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 75,
+   "length": 75,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_Whirlpool: a ring of water",
+   "parts": [
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 1.0,
+     "r": 0.6,
+     "ref": "user",
+     "grow": [
+      0.6,
+      1.3
+     ],
+     "alpha": [
+      0.8,
+      0.0
+     ],
+     "min_screen": 0.03,
+     "plane": "ground",
+     "count": 3,
+     "lag": 0.2,
+     "white": 0.2
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "end",
+     "t0": 0.0,
+     "t1": 1.0,
+     "r": 0.15,
+     "ref": "user",
+     "grow": [
+      1.0,
+      0.8
+     ],
+     "alpha": [
+      0.95,
+      0.95
+     ],
+     "min_screen": 0.04,
+     "pulse": true,
+     "count": 8,
+     "spread": 0.5,
+     "spin": 2.5,
+     "white": 0.3,
+     "picture": "soft"
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.9,
+     "count": 22,
+     "life": 0.5,
+     "speed": 0.4,
+     "spread": 40,
+     "size": [
+      0.12,
+      0.05
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": 0.2,
+     "picture": "drop",
+     "frames": 1,
+     "trail": false,
+     "white": 0.2,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.5,
+     "min_screen": 0.03
+    }
+   ],
+   "view": "user",
+   "push": 0.0
+  },
+  "B_ANIM_TURN_TRAP_CLAMP": {
+   "recipe": "aura",
+   "type": "WATER",
+   "size": "small",
+   "start": "user.center",
+   "end": "user.feet",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 45,
+   "length": 45,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_Clamp: two jaws bite",
+   "parts": [
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 0.5,
+     "r": 0.55,
+     "ref": "user",
+     "grow": [
+      1.4,
+      0.7
+     ],
+     "alpha": [
+      0.0,
+      1.0
+     ],
+     "min_screen": 0.03,
+     "count": 2,
+     "spread": 0.4,
+     "white": 0.45,
+     "roll": 0.0
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.22,
+     "t1": 0.6,
+     "r": 0.45,
+     "ref": "user",
+     "grow": [
+      0.4,
+      1.3
+     ],
+     "alpha": [
+      1.0,
+      0.0
+     ],
+     "min_screen": 0.03,
+     "white": 0.8
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "start",
+     "t0": 0.22,
+     "t1": 0.3,
+     "count": 12,
+     "life": 0.3,
+     "speed": 1.8,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.03
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "out",
+     "gravity": 1.5,
+     "picture": "spark",
+     "frames": 1,
+     "trail": false,
+     "white": 0.6,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "min_screen": 0.03
+    }
+   ],
+   "view": "user",
+   "push": 0.0
+  },
+  "B_ANIM_TURN_TRAP_SAND_TOMB": {
+   "recipe": "aura",
+   "type": "GROUND",
+   "size": "small",
+   "start": "user.feet",
+   "end": "user.over",
+   "body": "spot",
+   "motion": "plain",
+   "fast": false,
+   "hit": 75,
+   "length": 75,
+   "dir": 1,
+   "multi": false,
+   "two_turn": false,
+   "why": "Status_SandTomb: swirling dirt",
+   "parts": [
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "end",
+     "t0": 0.0,
+     "t1": 1.0,
+     "r": 0.15,
+     "ref": "user",
+     "grow": [
+      1.0,
+      0.8
+     ],
+     "alpha": [
+      0.9,
+      0.9
+     ],
+     "min_screen": 0.04,
+     "pulse": true,
+     "count": 8,
+     "spread": 0.5,
+     "spin": 2.0,
+     "white": 0.1
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.9,
+     "count": 26,
+     "life": 0.5,
+     "speed": 0.4,
+     "spread": 40,
+     "size": [
+      0.2,
+      0.1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "up",
+     "gravity": -0.2,
+     "picture": "puff",
+     "frames": 4,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.5,
+     "min_screen": 0.03
+    }
+   ],
+   "view": "user",
+   "push": 0.0
+  }
+ }
+}
