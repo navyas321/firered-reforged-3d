@@ -1044,6 +1044,31 @@ pub(super) fn tint_skies(
     }
 }
 
+/// The models sit in the scene's light (`daynight::model_dim`): every person, Pokemon and tree material is drawn that much darker by
+/// the shader (`white.z`), so the floor that holds the models up at night does not make them glow against the ground. Written when the
+/// hour's value changes and onto every model material that does not have it yet.
+pub(super) fn dim_models(look: Res<super::daynight_scene::DayLook>, mut field: ResMut<Assets<FieldMaterial>>, mut seen: Local<(f32, usize)>) {
+    let want = (firered_native_prototype::daynight::model_dim(&look.0).clamp(0., 1.) * 64.).round() / 64.;
+    // Nothing to do while the value and the set of materials are as at the last pass (a new material changes the count).
+    if *seen == (want, field.len()) {
+        return;
+    }
+    let stale: Vec<AssetId<FieldMaterial>> = field
+        .iter()
+        .filter(|(_, m)| {
+            let p = &m.extension.p;
+            (p.kind == KIND_CHAR || p.kind == KIND_TREE || p.flags & F_FOLIAGE != 0) && p.white.z != want
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in stale {
+        if let Some(m) = field.get_mut(id) {
+            m.extension.p.white.z = want;
+        }
+    }
+    *seen = (want, field.len());
+}
+
 pub(super) fn sky(
     mut c: Commands,
     p: Res<Preferences>,

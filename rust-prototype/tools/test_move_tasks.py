@@ -197,7 +197,9 @@ class TheFile(unittest.TestCase):
     def test_the_status_looks_are_their_own_rows(self):
         self.assertEqual(sorted(self.doc['status']), ['B_ANIM_STATUS_BRN', 'B_ANIM_STATUS_CONFUSION', 'B_ANIM_STATUS_CURSED',
                                                       'B_ANIM_STATUS_FRZ', 'B_ANIM_STATUS_INFATUATION', 'B_ANIM_STATUS_NIGHTMARE',
-                                                      'B_ANIM_STATUS_PRZ', 'B_ANIM_STATUS_PSN', 'B_ANIM_STATUS_SLP'])
+                                                      'B_ANIM_STATUS_PRZ', 'B_ANIM_STATUS_PSN', 'B_ANIM_STATUS_SLP',
+                                                      'B_ANIM_TURN_TRAP_BIND', 'B_ANIM_TURN_TRAP_CLAMP', 'B_ANIM_TURN_TRAP_FIRE_SPIN',
+                                                      'B_ANIM_TURN_TRAP_SAND_TOMB', 'B_ANIM_TURN_TRAP_WHIRLPOOL'])
         psn = self.doc['status']['B_ANIM_STATUS_PSN']['turns'][0]['tasks']
         self.assertEqual([(t['kind'], t['task']) for t in psn], [('mon_shake', 'AnimTask_ShakeMon2'), ('colour_wash', 'AnimTask_BlendColorCycle')])
         self.assertEqual(psn[1]['rgb15'], 30 | 0 << 5 | 31 << 10)       # RGB(30, 0, 31) in Status_Poison

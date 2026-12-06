@@ -21,20 +21,17 @@ pub(super) enum Ask {
     Slot(usize),
     /// The BICYCLE, used from the BAG.
     Bicycle,
-    /// The ride button's tap (D-261): the first Pokemon of the party that may carry him, or off again whatever he rides.
+    /// The ride button (D-565, RIDE only): the first Pokemon of the party that may carry him, or off again whatever he rides.
     Ride,
-    /// The ride button's hold: the BICYCLE itself (RD-7), or off again when he is on it.
-    BicycleOnly,
 }
 
 /// The line when the ride button is tapped where riding is allowed and no Pokemon of the party may carry him (RD-2).
 pub(super) const NO_MOUNT: &str = "None of your POK\u{e9}MON can carry you here.";
 
-/// What a press of the ride button asks (D-261).
+/// What a press of the ride button asks (D-565): RIDE, and nothing else.
 pub(super) fn ask_of(press: riding::Press) -> Ask {
     match press {
         riding::Press::Tap => Ask::Ride,
-        riding::Press::Hold => Ask::BicycleOnly,
     }
 }
 
@@ -50,15 +47,34 @@ pub(super) enum Entry {
     GetOff,
 }
 
-/// MAY THIS ONE BE RIDDEN HERE: the one rule. `land_speed(dex)` is the kind's ride-walk speed (metres a second at its made size)
-/// when the made files let it carry him on land, None otherwise. (The game cannot represent an egg yet: there is none to refuse.)
-pub(super) fn may_ride(game: &Game, world: &World, data: &Data, land_speed: &dyn Fn(u16) -> Option<f32>, member: &Pokemon, slot: usize) -> Option<Mount> {
-    if member.hp == 0 || !game.can_ride_here(world) {
+/// The ride-walk speed of a Pokemon that could carry him on land (not fainted, its kind rideable by the made files), wherever he stands: the
+/// one rule `may_ride` (here) and the hint's `any_rideable` (the party) both go through. `land_speed(dex)` is the kind's speed (metres a second at
+/// its made size) when the made files let it carry him, None otherwise. (The game cannot represent an egg yet: there is none to refuse.)
+fn carries(data: &Data, land_speed: &dyn Fn(u16) -> Option<f32>, member: &Pokemon) -> Option<f32> {
+    if member.hp == 0 {
         return None;
     }
     let dex = data.species.get(&member.species).map_or(0, |s| s.dex);
     // (Number 0 is the bicycle's, not a kind's.)
-    land_speed(dex).filter(|_| dex != Mount::BICYCLE).map(|speed| Mount::new(member.species, speed, slot, member.personality))
+    land_speed(dex).filter(|_| dex != Mount::BICYCLE)
+}
+
+/// MAY THIS ONE BE RIDDEN HERE: the one rule, `carries` and riding allowed where he stands (the map's `allow_cycling`, the tile).
+pub(super) fn may_ride(game: &Game, world: &World, data: &Data, land_speed: &dyn Fn(u16) -> Option<f32>, member: &Pokemon, slot: usize) -> Option<Mount> {
+    if !game.can_ride_here(world) {
+        return None;
+    }
+    carries(data, land_speed, member).map(|speed| Mount::new(member.species, speed, slot, member.personality))
+}
+
+/// Whether any Pokemon of the party could carry him somewhere (D-565: the hint says RIDE only then).
+pub(super) fn any_rideable(data: &Data, land_speed: &dyn Fn(u16) -> Option<f32>, party: &[Pokemon]) -> bool {
+    party.iter().any(|m| carries(data, land_speed, m).is_some())
+}
+
+/// The party as the hint reads it (species, form, fainted): it changes when the party does, and the hint is worked out again only then.
+pub(super) fn party_key(party: &[Pokemon]) -> Vec<(u16, u8, bool)> {
+    party.iter().map(|m| (m.species, m.form, m.hp == 0)).collect()
 }
 
 /// The bicycle itself (RD-7), where the made files have it and riding is allowed here: `land_speed(0)` is its speed.
@@ -87,15 +103,15 @@ pub(super) fn answer_on_road(game: &mut Game, world: &World, party: &[Pokemon], 
 }
 
 /// The answer to an ask, the one rule for the BAG and the card: nothing while a script runs or a line is up; the same use that got
-/// him on gets him off (GetOnOffBike: the card's own Pokemon, or the BICYCLE); else he gets on the Pokemon the ask names (the first of
-/// the party that may carry him for the BICYCLE), and where none may FireRed's refusal line is said.
+/// him on gets him off (GetOnOffBike: the card's own Pokemon, or the BICYCLE); else he gets on the Pokemon the ask names (for the BICYCLE always the bicycle itself), and where none may FireRed's refusal line is said.
 pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &Data, land_speed: &dyn Fn(u16) -> Option<f32>, asked: Ask, refusal: String) {
     if game.script_locked || game.dialogue.is_some() || game.pending_script.is_some() {
         return;
     }
     let on = |game: &Game, slot: usize| party.get(slot).and_then(|m| may_ride(game, world, data, land_speed, m, slot));
     match (asked, game.mount) {
-        (Ask::Bicycle, Some(_)) => {
+        // The BICYCLE gets him off the bicycle; on a Pokemon it puts him on the bicycle instead (D-565: the bicycle is only ever the item's).
+        (Ask::Bicycle, Some(m)) if m.species == Mount::BICYCLE => {
             game.mount = None;
             return;
         }
@@ -107,17 +123,12 @@ pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &D
             game.mount = None;
             return;
         }
-        (Ask::BicycleOnly, Some(m)) if m.species == Mount::BICYCLE => {
-            game.mount = None;
-            return;
-        }
         _ => {}
     }
     let mount = match asked {
         Ask::Slot(slot) => on(game, slot),
-        Ask::Bicycle => (0..party.len()).find_map(|slot| on(game, slot)).or_else(|| bicycle(game, world, land_speed)),
+        Ask::Bicycle => bicycle(game, world, land_speed),
         Ask::Ride => (0..party.len()).find_map(|slot| on(game, slot)),
-        Ask::BicycleOnly => bicycle(game, world, land_speed),
     };
     match mount {
         Some(m) => {
@@ -132,6 +143,10 @@ pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &D
 /// Every frame: he is on foot unless the Pokemon he rides is still the one in its slot and has not fainted (a reorder, a faint in the
 /// field by poison, a release, a deposit).
 pub(super) fn keep(mut sim: ResMut<Simulation>, session: Res<persistence::Session>, catalog: Option<Res<models::Catalog>>) {
+    // The boxes' Summary lends the party its copies (persistence::party_lent): nothing reads them as the player's team meanwhile.
+    if session.party_lent {
+        return;
+    }
     let Some(mount) = sim.game.mount else { return };
     // No bicycle model to draw, no bicycle: never an invisible ride (a script that puts him on it, ForcePlayerOntoBike, included).
     if mount.species == Mount::BICYCLE && catalog.as_ref().is_some_and(|c| c.land_mount(Mount::BICYCLE).is_none()) {
@@ -151,16 +166,62 @@ pub(super) const NOTHING_REGISTERED: &str = "An item in the BAG can be registere
 /// uses it; one no longer in the bag is taken off SELECT; with nothing on SELECT FireRed's line says what SELECT is for. The
 /// BICYCLE is the rider's ask (FieldUseFunc_Bike), a rod casts or is refused (FieldUseFunc_Rod), the rest answer as USE does.
 /// Returns the ask the BICYCLE makes.
-fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fishing: &mut fishing_scene::FishingScene, roamers: &roaming::Roamers, itemfinder: &mut itemfinder_scene::ItemfinderScene, seeker: &mut vs_seeker_scene::VsSeekerScene, fame: &mut super::fame_screen::FameScreen) -> Option<Ask> {
-    let item = session.state.registered_item;
-    if item != 0 && !session.state.bag.has(&session.data, item, 1) {
-        session.state.registered_item = 0;
+fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fishing: &mut fishing_scene::FishingScene, roamers: &roaming::Roamers, itemfinder: &mut itemfinder_scene::ItemfinderScene, seeker: &mut vs_seeker_scene::VsSeekerScene, fame: &mut super::fame_screen::FameScreen, picker: &mut SelectPicker) -> Option<Ask> {
+    // An item no longer in the bag comes off SELECT.
+    for id in session.state.registered() {
+        if !session.state.bag.has(&session.data, id, 1) {
+            session.state.drop_registered(id);
+        }
     }
-    let item = session.state.registered_item;
-    if item == 0 {
-        sim.game.dialogue = Some((String::new(), vec![NOTHING_REGISTERED.to_string()], 0));
+    let list = session.state.registered();
+    match list.as_slice() {
+        [] => {
+            sim.game.dialogue = Some((String::new(), vec![NOTHING_REGISTERED.to_string()], 0));
+            None
+        }
+        // One item: FireRed's own SELECT, at once.
+        [item] => use_item(session, sim, fishing, roamers, itemfinder, seeker, fame, *item),
+        // Two to four: the small 4-way picker; the D-pad chooses (`picker_press`).
+        _ => {
+            picker.items = list;
+            picker.open = true;
+            None
+        }
+    }
+}
+
+/// D-565: the small 4-way picker SELECT opens with two to four items on it. The D-pad's up, right, down and left each name one of the items in the order
+/// they were registered; SELECT again or B puts it away. It takes the keys of the field while it is up and the frame it goes (`blocks_field`).
+#[derive(Resource, Default)]
+pub(super) struct SelectPicker {
+    pub items: Vec<u16>,
+    pub open: bool,
+    pub just_closed: bool,
+}
+impl SelectPicker {
+    pub(super) fn blocks_field(&self) -> bool {
+        self.open || self.just_closed
+    }
+}
+/// The D-pad's directions in the order the items are registered: up, right, down, left.
+const PICKER_KEYS: [KeyCode; 4] = [KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowDown, KeyCode::ArrowLeft];
+
+/// What a frame of keys does to the picker: the item chosen (the picker closes), the picker put away (None, closed), or nothing.
+/// `pressed` is each key's `just_pressed`.
+pub(super) fn picker_press(picker: &mut SelectPicker, pressed: impl Fn(KeyCode) -> bool) -> Option<u16> {
+    if !picker.open {
         return None;
     }
+    let chosen = PICKER_KEYS.iter().position(|k| pressed(*k)).and_then(|i| picker.items.get(i).copied());
+    if chosen.is_some() || pressed(KeyCode::KeyN) || pressed(KeyCode::Escape) || pressed(KeyCode::ShiftLeft) {
+        picker.open = false;
+        picker.just_closed = true;
+    }
+    chosen
+}
+
+/// The registered item `item` used as the BAG's USE uses it (the code below the choice of which item).
+fn use_item(session: &mut persistence::Session, sim: &mut Simulation, fishing: &mut fishing_scene::FishingScene, roamers: &roaming::Roamers, itemfinder: &mut itemfinder_scene::ItemfinderScene, seeker: &mut vs_seeker_scene::VsSeekerScene, fame: &mut super::fame_screen::FameScreen, item: u16) -> Option<Ask> {
     let player = session.state.player_name().to_string();
     if session.data.ids.get("ITEM_BICYCLE") == Some(&item) {
         return Some(Ask::Bicycle);
@@ -210,8 +271,9 @@ pub(super) fn handle(
     mut menu: ResMut<start_menu::StartMenu>,
     (keys, prefs, battle, field, director): (Res<ButtonInput<KeyCode>>, Res<Preferences>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<battle_director::Director>),
     (team, bag, boxes, mut fishing, roamers, mut itemfinder, mut seeker, mut fame): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<boxes_screen::BoxesScreen>, ResMut<fishing_scene::FishingScene>, Res<roaming::Roamers>, ResMut<itemfinder_scene::ItemfinderScene>, ResMut<vs_seeker_scene::VsSeekerScene>, ResMut<super::fame_screen::FameScreen>),
-    (time, mut state): (Res<Time<Real>>, Local<(riding::Button, Option<riding::Press>)>),
+    (mut picker, mut state): (ResMut<SelectPicker>, Local<(riding::Button, Option<riding::Press>)>),
 ) {
+    picker.just_closed = false;
     // The keys of the field (SELECT, the ride button) act only where the field takes keys, with no screen up, as FireRed's field controls.
     let quiet = !prefs.menu
         && !prefs.title
@@ -228,14 +290,22 @@ pub(super) fn handle(
         && !itemfinder.busy()
         && !seeker.busy();
     let free = quiet && !sim.game.busy();
-    // SELECT (the registered item): the key is N, LT on a controller.
-    if keys.just_pressed(KeyCode::KeyN) && free {
-        ask.0 = use_registered(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder, &mut seeker, &mut fame);
+    // The picker's own keys come first (it is up only where the field took SELECT).
+    if picker.open {
+        if let Some(item) = picker_press(&mut picker, |k| keys.just_pressed(k)) {
+            ask.0 = use_item(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder, &mut seeker, &mut fame, item);
+        }
+        if ask.0.is_none() {
+            return;
+        }
+    } else if keys.just_pressed(KeyCode::KeyN) && free {
+        // SELECT (the registered items): the key is N, LT on a controller.
+        ask.0 = use_registered(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder, &mut seeker, &mut fame, &mut picker);
     }
-    // The ride button (D-261): X, Y on a controller. A tap rides your Pokemon (the card's RIDE, from the field) or gets off; a hold is the BICYCLE.
+    // The ride button (D-565, RIDE only): X, Y on a controller. A press rides your Pokemon (the card's RIDE, from the field) or gets off.
     // A press is let go or held out between two steps as well as standing still: its answer waits for the step to end.
     let (button, pending) = &mut *state;
-    if let Some(press) = button.update(keys.pressed(KeyCode::KeyX), quiet, time.delta_secs()) {
+    if let Some(press) = button.update(keys.pressed(KeyCode::KeyX), quiet) {
         *pending = Some(press);
     }
     if !quiet {
@@ -283,6 +353,7 @@ mod tests {
         models.insert("arcanine".into(), entry_of(""));
         models.insert("red".into(), models::model_from_entry(&serde_json::json!({"key": "red", "file": "models/red/red.glb"})));
         models.insert("gyarados".into(), models::model_from_entry(&serde_json::json!({"key": "gyarados", "file": "x", "dex": 130, "rideable": true, "ride_medium": "water", "ride_speed": 6.0})));
+        models.insert("thing_bicycle".into(), models::model_from_entry(&serde_json::json!({"key": "thing_bicycle", "file": "models/thing_bicycle/thing_bicycle.glb", "bicycle": true, "rideable": true, "ride_speed": 8.9, "ride_scale": 1.0})));
         let land = |dex: u16| models::land_mount_in(&models, dex).map(|r| r.speed);
         assert!(land(130).is_none() && land(59).is_some(), "the files make GYARADOS a water rider");
         let party = vec![member(&data, "SPECIES_PIDGEY", 7, 20), member(&data, "SPECIES_ARCANINE", 0xBEEF, 30), member(&data, "SPECIES_GYARADOS", 9, 40)];
@@ -324,11 +395,11 @@ mod tests {
             }
             g
         };
-        // The card: RIDE for the ARCANINE only (the PIDGEY has no riding motions here, the GYARADOS swims); the BICYCLE takes the first that may.
+        // The card: RIDE for the ARCANINE only (the PIDGEY has no riding motions here, the GYARADOS swims); the BICYCLE is never a Pokemon (D-565); the ARCANINE is taken from the card.
         let g = fresh(None);
         assert_eq!([entry(&g, &world, &data, &land, &party, 0), entry(&g, &world, &data, &land, &party, 1), entry(&g, &world, &data, &land, &party, 2)], [Entry::None, Entry::Ride, Entry::None]);
-        let mut riding = fresh(Some(Ask::Bicycle));
-        assert_eq!(riding.mount.map(|m| (m.slot, m.pid)), Some((1, 0xBEEF)), "the first that may: the ARCANINE, as that Pokemon");
+        let mut riding = fresh(Some(Ask::Slot(1)));
+        assert_eq!(riding.mount.map(|m| (m.slot, m.pid)), Some((1, 0xBEEF)), "the card's ARCANINE, as that Pokemon");
         assert_eq!(entry(&riding, &world, &data, &land, &party, 1), Entry::GetOff, "while he rides it the entry reads GET OFF");
         let mut on_foot = fresh(None);
         assert_eq!((walk(&mut on_foot, 3).unwrap(), walk(&mut riding, 3).unwrap()), (3 * (16 + 1), 3 * (6 + 1)));
@@ -385,15 +456,15 @@ mod tests {
         g.tick(&world, Input::default());
         assert!(g.mount.is_none());
         let mut g = fresh(Some(Ask::Bicycle));
-        answer(&mut g, &world, &party, &data, &land, Ask::Slot(1), line);
-        assert!(g.mount.is_none() && g.dialogue.is_none(), "the same entry gets him off");
+        answer(&mut g, &world, &party, &data, &land, Ask::Bicycle, line);
+        assert!(g.mount.is_none() && g.dialogue.is_none(), "the same use gets him off");
     }
 
-    /// D-261, through the button's own states: the frames of a tap and of a hold go through `Button` and `ask_of` to the answer the BAG's
-    /// and the card's asks go through. A tap rides the first Pokemon that may carry him (and gets off again), a hold is the BICYCLE itself
-    /// even where a Pokemon could carry him (and gets off it again); a tap where nobody may says so; indoors both give FireRed's line.
+    /// D-565, through the button's own states: a press goes through `Button` and `ask_of` to the answer the BAG's and the card's asks go through. It
+    /// rides the first Pokemon that may carry him (and gets off again, whatever he rides: the BICYCLE too); where nobody may it says so; indoors it
+    /// gives FireRed's line. The BICYCLE is the BAG's and SELECT's (`Ask::Bicycle`), the bicycle alone where no Pokemon may carry him.
     #[test]
-    fn a_tap_rides_a_pokemon_and_a_hold_takes_the_bicycle() {
+    fn a_press_rides_a_pokemon_and_the_bicycle_is_the_bags() {
         let world = World::load(std::path::Path::new("data/world.json")).unwrap();
         let data = Data::source();
         let line = bag_screen::cant_use_line("RED");
@@ -405,13 +476,13 @@ mod tests {
             {"key": "thing_bicycle", "file": "models/thing_bicycle/thing_bicycle.glb", "bicycle": true, "rideable": true, "ride_speed": 8.9, "ride_scale": 1.0})));
         let land = |dex: u16| models::land_mount_in(&models, dex).map(|r| r.speed);
         let party = vec![member(&data, "SPECIES_PIDGEY", 7, 20), member(&data, "SPECIES_ARCANINE", 0xBEEF, 30)];
-        // What a player's key does: the frames down (a tap: 8; a hold: 45, at 60 a second), then up.
+        // What a player's key does: the frames down, then up. However long, it is one RIDE.
         let press_of = |frames_down: usize| -> riding::Press {
             let mut b = riding::Button::default();
-            (0..frames_down + 2).find_map(|f| b.update(f < frames_down, true, 1. / 60.)).expect("the button answers")
+            (0..frames_down + 2).find_map(|f| b.update(f < frames_down, true)).expect("the button answers")
         };
-        let (tap, hold) = (press_of(8), press_of(45));
-        assert_eq!((tap, hold), (riding::Press::Tap, riding::Press::Hold));
+        assert_eq!((press_of(8), press_of(45)), (riding::Press::Tap, riding::Press::Tap));
+        let tap = press_of(8);
         // A cell of Route 1 where riding is allowed (the map's header and the tile).
         let route = world.map("route1");
         let width = route.width() as i32;
@@ -427,40 +498,76 @@ mod tests {
             g
         };
         let who = |g: &Game| g.mount.map(|m| (m.species, m.slot));
-        // A tap: the ARCANINE (the first that may), as the card's RIDE does; the same tap gets off.
+        // A press: the ARCANINE (the first that may), as the card's RIDE does; the same press gets off.
         let mut g = on_route();
         answer(&mut g, &world, &party, &data, &land, ask_of(tap), line.clone());
         assert_eq!(who(&g), Some((party[1].species, 1)));
         answer(&mut g, &world, &party, &data, &land, ask_of(tap), line.clone());
-        assert!(g.mount.is_none() && g.dialogue.is_none(), "a tap gets off again");
-        // A hold: the bicycle itself, though the ARCANINE could carry him; the same hold puts it away. From the ARCANINE a hold changes to the bicycle.
-        answer(&mut g, &world, &party, &data, &land, ask_of(hold), line.clone());
-        assert_eq!(who(&g), Some((Mount::BICYCLE, u8::MAX)));
-        answer(&mut g, &world, &party, &data, &land, ask_of(hold), line.clone());
-        assert!(g.mount.is_none(), "a hold puts the bicycle away");
+        assert!(g.mount.is_none() && g.dialogue.is_none(), "a press gets off again");
+        // The BICYCLE (the BAG's and SELECT's ask) is always the bicycle itself, though the ARCANINE could carry him; used on a Pokemon it
+        // switches him to the bicycle, used again it gets him off.
+        answer(&mut g, &world, &party, &data, &land, Ask::Bicycle, line.clone());
+        assert_eq!(who(&g), Some((Mount::BICYCLE, u8::MAX)), "the BICYCLE's use is the bicycle, never a Pokemon");
         answer(&mut g, &world, &party, &data, &land, ask_of(tap), line.clone());
-        answer(&mut g, &world, &party, &data, &land, ask_of(hold), line.clone());
-        assert_eq!(who(&g), Some((Mount::BICYCLE, u8::MAX)), "a hold on a Pokemon takes the bicycle");
+        assert!(g.mount.is_none(), "the ride button gets him off the bicycle");
         answer(&mut g, &world, &party, &data, &land, ask_of(tap), line.clone());
-        assert!(g.mount.is_none(), "a tap gets off the bicycle too");
-        // Nobody may carry him: the tap says so, the hold still gives the bicycle.
+        assert_eq!(who(&g), Some((party[1].species, 1)));
+        answer(&mut g, &world, &party, &data, &land, Ask::Bicycle, line.clone());
+        assert_eq!(who(&g), Some((Mount::BICYCLE, u8::MAX)), "used on a Pokemon it switches him to the bicycle");
+        answer(&mut g, &world, &party, &data, &land, Ask::Bicycle, line.clone());
+        assert!(g.mount.is_none(), "the same use gets him off");
+        // Nobody may carry him: the press says so; the BICYCLE gives the bicycle.
         let pidgey = vec![party[0].clone()];
         let mut g = on_route();
         answer(&mut g, &world, &pidgey, &data, &land, ask_of(tap), line.clone());
         assert!(g.mount.is_none() && g.dialogue.as_ref().map(|d| d.1[0].as_str()) == Some(NO_MOUNT), "{:?}", g.dialogue);
         let mut g = on_route();
-        answer(&mut g, &world, &pidgey, &data, &land, ask_of(hold), line.clone());
+        answer(&mut g, &world, &pidgey, &data, &land, Ask::Bicycle, line.clone());
         assert_eq!(who(&g), Some((Mount::BICYCLE, u8::MAX)));
         // Indoors both are FireRed's line.
-        for press in [tap, hold] {
+        for ask in [ask_of(tap), Ask::Bicycle] {
             let mut g = Game::new(&world, "viridian_center");
-            answer(&mut g, &world, &party, &data, &land, ask_of(press), line.clone());
+            answer(&mut g, &world, &party, &data, &land, ask, line.clone());
             assert!(g.mount.is_none() && g.dialogue.as_ref().map(|d| d.1[0].as_str()) == Some("OAK: RED! This isn't the time to use that!"));
         }
+        // The hint's rule: a Pokemon of the party that could carry him somewhere, not fainted, not the bicycle.
+        assert!(any_rideable(&data, &land, &party) && !any_rideable(&data, &land, &pidgey) && !any_rideable(&data, &land, &[]));
+    }
+
+    /// D-565: SELECT holds up to four items in the order they were registered; a fifth is refused and an item registered again comes off; the
+    /// first coming off moves the rest up (FireRed's one field stays the first). With two to four the picker opens and the D-pad's up, right,
+    /// down and left name them in that order; SELECT again or B puts it away; a direction with nothing on it chooses nothing.
+    #[test]
+    fn select_holds_four_items_and_the_dpad_picks_one_of_them() {
+        let data = Data::source();
+        let mut state = firered_native_prototype::core::State::new(&data, 1, 1);
+        let (a, b, c, d, e) = (13, 14, 15, 16, 17);
+        for id in [a, b, c, d] {
+            assert!(state.toggle_registered(id));
+        }
+        assert_eq!(state.registered(), vec![a, b, c, d]);
+        assert!(!state.toggle_registered(e), "a fifth is refused");
+        assert_eq!(state.registered(), vec![a, b, c, d]);
+        assert!(state.toggle_registered(a) && state.registered() == vec![b, c, d] && state.registered_item == b, "REGISTER on a registered item takes it off");
+        state.drop_registered(c);
+        assert_eq!(state.registered(), vec![b, d]);
+        // The picker: right is the second item, left a place with nothing on it (two items).
+        let mut picker = SelectPicker { items: state.registered(), open: true, just_closed: false };
+        let press = |k: KeyCode| move |x: KeyCode| x == k;
+        assert_eq!(picker_press(&mut picker, press(KeyCode::ArrowLeft)), None);
+        assert!(picker.open, "a direction with nothing on it chooses nothing and the picker stays");
+        assert_eq!(picker_press(&mut picker, press(KeyCode::ArrowRight)), Some(d));
+        assert!(!picker.open && picker.blocks_field(), "choosing puts it away and the field waits a frame");
+        for away in [KeyCode::KeyN, KeyCode::Escape, KeyCode::ShiftLeft] {
+            let mut picker = SelectPicker { items: state.registered(), open: true, just_closed: false };
+            assert_eq!(picker_press(&mut picker, press(away)), None);
+            assert!(!picker.open);
+        }
+        assert_eq!(picker_press(&mut SelectPicker::default(), press(KeyCode::ArrowUp)), None, "closed, it reads nothing");
     }
 
     /// The Cycling Road (FieldUseFunc_Bike, item_use.c 254-266): with FLAG_SYS_ON_CYCLING_ROAD set, the BICYCLE (the BAG's use, a card's GET
-    /// OFF, the ride button's tap or hold) does not get him off: gText_CantDismountBike, and he is still on it; off the road the same asks get him
+    /// OFF, the ride button) does not get him off: gText_CantDismountBike, and he is still on it; off the road the same asks get him
     /// off as they always do.
     #[test]
     fn on_the_cycling_road_the_rider_cannot_get_off() {
@@ -475,7 +582,7 @@ mod tests {
         let party = vec![member(&data, "SPECIES_PIDGEY", 7, 20)];
         let mut on_the_bike = Game::new(&world, "route17");
         on_the_bike.mount = Some(Mount::bicycle());
-        for ask in [Ask::Bicycle, Ask::Ride, Ask::BicycleOnly] {
+        for ask in [Ask::Bicycle, Ask::Ride] {
             let mut g = on_the_bike.clone();
             answer_on_road(&mut g, &world, &party, &data, &land, ask, line.clone(), true);
             assert!(g.mount.is_some(), "{ask:?}: still on the bicycle");
