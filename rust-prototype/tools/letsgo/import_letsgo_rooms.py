@@ -1184,7 +1184,7 @@ def wall_measure(model, texdir):
         return None
     near = 40.0
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
-    area, span, faces, band = {}, {}, [], {}
+    area, span, faces, band, heights = {}, {}, [], {}, {}
     for mi, f, cols, nr in model.triangles(roots):
         pa, pb, pc = (cols[0][v] for v in f)
         ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
@@ -1213,12 +1213,14 @@ def wall_measure(model, texdir):
         band[t] = (min(lo, low), max(hi, top))
         uv = cols.get(3)
         if uv:
+            # (height in cells, V, the face's area): wall_v takes the slope's sign from the faces that climb, weighted by area.
+            heights.setdefault(t, []).extend((cols[0][v][1] / UNIT, uv[v][1], size / 2) for v in f)
             for a, b in ((f[0], f[1]), (f[1], f[2])):
                 d = math.dist(cols[0][a][:3], cols[0][b][:3])
                 du = math.dist(uv[a][:2], uv[b][:2])
                 if d > 1 and du > 1e-4:
                     span.setdefault(t, []).append(du / d)
-    return (area, span, band) if area else None
+    return (area, span, band, heights) if area else None
 
 
 # 0.17.1 (the Champion's room): a floor picture is a tile; one whose measured repeat is wider than any shipped room's (7.2 cells) was mapped ONCE
@@ -1250,7 +1252,7 @@ def wall_trim(model, texdir, trim_share=0.2):
     m = wall_measure(model, texdir)
     if m is None or len(m[0]) < 2:
         return None
-    area, span, band = m
+    area, span, band, _ = m
     ranked = sorted(area, key=area.get, reverse=True)
     t, total = ranked[1], sum(area.values())
     share = area[t] / total
@@ -1270,9 +1272,42 @@ def wall_texture(model, texdir):
     m = wall_measure(model, texdir)
     if m is None:
         return None, None, 0.0
-    area, span, _ = m
+    area, span, _, _ = m
     t = max(area, key=area.get)
     return t, cells_per_repeat(span, t), round(area[t] / sum(area.values()), 2)
+
+
+def wall_v(model, texdir, t, cells):
+    """0.17.3 (wall tiling): where the wall picture's own height runs, as Let's Go's wall faces map it: [V at the floor, change of V per
+    cell of height]. A wall picture is one tall picture mapped once over the wall and below it (a Pokemon Center's has the ceiling's
+    trim at its top and its bottom under the floor), not a tile to repeat from the floor: the game laid it from V 0 going down, so the
+    wall showed bands of the wrong part of it (Vermilion's Center: red and white stripes). The change per cell is the width's rate
+    (the picture has square texels) with the sign the faces' own V has going up; the V at the floor is the median over the vertices.
+    None when the faces give too little to measure."""
+    m = wall_measure(model, texdir)
+    if m is None or t not in m[3] or not cells:
+        return None
+    pts = m[3][t]
+    if len(pts) < 6:
+        return None
+    # Each face (three vertices in turn): its V against its height. The sign is the area-weighted vote of the faces that climb more
+    # than a tenth of a cell (a pillar's own mapping runs the other way and has little area); the V at the floor is the median over the
+    # vertices of the faces that vote with it.
+    vote, kept = 0.0, []
+    for i in range(0, len(pts) - 2, 3):
+        face = pts[i:i + 3]
+        dy = max(y for y, _, _ in face) - min(y for y, _, _ in face)
+        if dy < 0.1:
+            continue
+        lo, hi = min(face, key=lambda p: p[0]), max(face, key=lambda p: p[0])
+        sign = 1.0 if hi[1] >= lo[1] else -1.0
+        vote += sign * face[0][2]
+        kept.append((sign, face))
+    if not kept:
+        return None
+    k = math.copysign(1.0 / cells, vote if abs(vote) > 1e-9 else -1.0)
+    offs = sorted(v - k * y for sign, face in kept if sign == math.copysign(1.0, k) for y, v, _ in face)
+    return [round(offs[len(offs) // 2], 4), round(k, 4)]
 
 
 def textures_for(romfs, folder, work):
@@ -1702,6 +1737,9 @@ def make_rooms(run, rooms, log=print, announce=None):
             file = f"{own.folder}_{t}.png"
             copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file)))
             entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
+            v = wall_v(own, texdir, t, cells)
+            if v:
+                entry["wall"]["v"] = v
             if tint_of(own, t):
                 entry["wall"]["tint"] = tint_of(own, t)
             # The second picture of the wall (a cabin's wood frame), never on a room released as built (RC-24).

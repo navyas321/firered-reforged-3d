@@ -825,6 +825,10 @@ pub(super) struct RoomLook {
     /// A material and how many cells one repeat of its picture covers.
     pub floor: (Handle<StandardMaterial>, f32),
     pub wall: (Handle<StandardMaterial>, f32),
+    /// Where the wall picture's own height runs (0.17.3, wall tiling): the picture's V at the floor and its change per cell going up, as
+    /// Let's Go's wall faces map it (a Pokemon Center's wall picture is one tall picture: its bottom is not at the floor, and it climbs
+    /// the other way). None for an import from before: the picture runs down from the floor at the width's rate.
+    pub wall_v: Option<(f32, f32)>,
     /// The wall's second picture (a cabin's wood frame), when the room import found one.
     pub trim: Option<RoomTrim>,
     pub pieces: HashMap<String, RoomPiece>,
@@ -1019,7 +1023,8 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .flatten()
             .filter_map(|f| Some((firered_native_prototype::Cell(f["at"][0].as_i64()? as i32, f["at"][1].as_i64()? as i32), f["h"].as_f64()? as f32, f["kind"].as_str()?.to_string())))
             .collect();
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, trim, pieces, panels, fill });
+        let wall_v = r["wall"]["v"].as_array().filter(|a| a.len() == 2).and_then(|a| Some((a[0].as_f64()? as f32, a[1].as_f64()? as f32)));
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_v, trim, pieces, panels, fill });
     }
     out
 }

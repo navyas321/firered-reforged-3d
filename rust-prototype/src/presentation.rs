@@ -2416,9 +2416,20 @@ fn spawn_slot_machines(c: &mut Commands, a: &Art, m: &firered_native_prototype::
         block(c, a, Vec3::new(x, 1.16, z), Vec3::new(0.5, 0.1, 0.5), GOLD);
     }
 }
+/// The V of a wall's foot and of its top at height `h`: the picture's own mapping where the room import measured one, else the picture
+/// running down from the foot at `per` cells to a repeat.
+fn wall_v(own: Option<(f32, f32)>, h: f32, per: f32) -> (f32, f32) {
+    match own {
+        Some((v0, k)) => (v0, v0 + k * h),
+        None => (0., -h / per),
+    }
+}
 /// Quads gathered into one mesh, their texture laid in world space (`per` cells to a repeat).
 #[derive(Default)]
 struct Quads {
+    /// The picture's V at height 0 and its change per cell of height (a wall's own mapping, `RoomLook::wall_v`); None: the picture runs
+    /// down from height 0 at the width's rate.
+    v: Option<(f32, f32)>,
     pos: Vec<[f32; 3]>,
     nrm: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
@@ -2448,7 +2459,8 @@ impl Quads {
     fn block(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32) {
         let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
         let side = |a: Vec2, b: Vec2| [Vec3::new(a.x, 0., a.y), Vec3::new(b.x, 0., b.y), Vec3::new(b.x, h, b.y), Vec3::new(a.x, h, a.y)];
-        let uv = |along0: f32, along1: f32| [[along0 / per, 0.], [along1 / per, 0.], [along1 / per, -h / per], [along0 / per, -h / per]];
+        let (v0, v1) = wall_v(self.v, h, per);
+        let uv = |along0: f32, along1: f32| [[along0 / per, v0], [along1 / per, v0], [along1 / per, v1], [along0 / per, v1]];
         self.quad(side(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1));
         self.quad(side(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0));
         self.quad(side(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0));
@@ -2582,7 +2594,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         marks.spawn(c, meshes, picture.clone());
     }
-    let mut walls = Quads::default();
+    let mut walls = Quads { v: look.wall_v, ..default() };
     let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan);
     for b in &drawn {
         walls.block(b.rect, b.height, look.wall.1);
@@ -4417,6 +4429,21 @@ pub(super) fn animate(
 
 #[cfg(test)]
 mod tests {
+    /// 0.17.3 (wall tiling), through the real path of a wall block: with the room import's own mapping the foot of the wall is the
+    /// picture's V there and the top is `k` further for every cell of height (a wall's picture is not tiled from V 0), and a quad of an
+    /// import from before runs down from V 0 at the width's rate, so no room already shipped changes.
+    #[test]
+    fn a_wall_block_takes_its_pictures_own_height_mapping() {
+        use firered_native_prototype::rooms::Rect;
+        let r = Rect { lo: [1., 1.], hi: [3., 2.] };
+        for (own, want) in [(Some((0.4755, 0.167)), (0.4755, 0.4755 + 0.167 * 2.5)), (None, (0., -2.5 / 6.))] {
+            let mut q = super::Quads { v: own, ..Default::default() };
+            q.block(r, 2.5, 6.);
+            // The first side: two foot corners, then the two at the top.
+            assert!((q.uv[0][1] - want.0).abs() < 1e-5 && (q.uv[1][1] - want.0).abs() < 1e-5, "{own:?}: foot {:?}", q.uv[0]);
+            assert!((q.uv[2][1] - want.1).abs() < 1e-5 && (q.uv[3][1] - want.1).abs() < 1e-5, "{own:?}: top {:?}", q.uv[2]);
+        }
+    }
     /// BS-7, through the real path of the gust: a big hit's mark event is taken into the gust, grass near it leans away and a tree sways, one
     /// beyond the radius is not touched, and when the seconds are over every piece is exactly as the wind alone leaves it.
     #[test]
