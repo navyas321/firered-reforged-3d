@@ -426,7 +426,7 @@ pub(super) fn setup(
             }),
         );
     }
-    let colors = palette
+    let mut colors: Vec<Handle<StandardMaterial>> = palette
         .iter()
         .map(|&(r, g, b)| {
             materials.add(StandardMaterial {
@@ -437,6 +437,7 @@ pub(super) fn setup(
             })
         })
         .collect();
+    colors[WATER] = water_material(&mut materials, &server);
     // Kit ground textures repeat (the ground drawn from FireRed's layout lays them in world space).
     let repeat = |s: &mut bevy::image::ImageLoaderSettings| {
         s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
@@ -1563,18 +1564,64 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
 /// On a map whose ground the game draws from FireRed's cells (`own`), the floor follows that ground a third of a tile
 /// under it, tile by tile (it has no pond), so it also closes the cracks where the border fill's tile-sized quads meet
 /// this ground's finer steps at a ledge: there the line of sight went out under the fill at a shallow angle.
+/// D-564 (water-look): water is Let's Go's own look, not a flat blue block. Its sea normal map (sea01_com_n, from the player's Let's Go
+/// file at Setup, `letsgo/kit/`) gives the ripples, its water colour (col_water) the shallow tint; the surface is see-through at the shore
+/// and deeper out (`shore_tint`) and the ripples slide (`animate_water`). Without the kit files the plain colour water stays, still
+/// see-through and glossy.
+const WATER_TILE: f32 = 0.25;
+fn water_material(materials: &mut Assets<StandardMaterial>, server: &AssetServer) -> Handle<StandardMaterial> {
+    let kit_has = |name: &str| {
+        let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+        base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit").join(name).exists()
+    };
+    let repeat = |s: &mut bevy::image::ImageLoaderSettings| {
+        s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+            address_mode_u: bevy::image::ImageAddressMode::Repeat,
+            address_mode_v: bevy::image::ImageAddressMode::Repeat,
+            ..bevy::image::ImageSamplerDescriptor::linear()
+        })
+    };
+    materials.add(StandardMaterial {
+        base_color: Color::srgba_u8(121, 211, 235, 235),
+        normal_map_texture: kit_has("sea01_com_n.png").then(|| server.load_with_settings("letsgo/kit/sea01_com_n.png".to_owned(), repeat)),
+        perceptual_roughness: 0.12,
+        reflectance: 0.6,
+        alpha_mode: AlphaMode::Blend,
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(WATER_TILE)),
+        ..default()
+    })
+}
+
+/// The ripples slide along the surface (the water material's own uv, shared by every pond, sea and pool).
+pub(super) fn animate_water(art: Option<Res<Art>>, mut materials: ResMut<Assets<StandardMaterial>>, time: Res<Time>) {
+    let Some(art) = art else { return };
+    if let Some(m) = materials.get_mut(&art.colors[WATER]) {
+        let t = time.elapsed_secs();
+        m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::splat(WATER_TILE), 0., Vec2::new(t * 0.012, t * 0.007));
+    }
+}
+
+/// A water vertex's colour: bright and see-through where it touches land (the shore band), deeper and darker out in the water.
+/// `wet` says whether a cell (as a vertex's three neighbours) is water of this body.
+fn shore_tint(wet: impl Fn(i32, i32) -> bool, x: i32, z: i32, dx: i32, dz: i32) -> [f32; 4] {
+    let dry = [(dx, 0), (0, dz), (dx, dz)].iter().any(|&(ox, oz)| !wet(x + ox, z + oz));
+    if dry { [1.0, 1.0, 1.0, 0.78] } else { [0.62, 0.8, 0.92, 0.96] }
+}
 /// S-17: FireRed's water cells on a fitted map, one surface per pond at the pond's own level (the import measures it: one
 /// rim below the lowest ground beside the pond), drawn with the water colour the field's blocks use; the banks are the
 /// ground's faces (spawn_ground).
 fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models::Heights) {
     for (level, cells) in &g.ponds {
         let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+        let mut col = Vec::<[f32; 4]>::new();
+        let wet: std::collections::HashSet<(i32, i32)> = cells.iter().copied().collect();
         for &(x, z) in cells {
             let first = pos.len() as u32;
             for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
                 pos.push([x as f32 + dx, *level, z as f32 + dz]);
                 nrm.push([0., 1., 0.]);
                 uv.push([x as f32 + dx, z as f32 + dz]);
+                col.push(shore_tint(|a, b| wet.contains(&(a, b)), x, z, if dx < 0. { -1 } else { 1 }, if dz < 0. { -1 } else { 1 }));
             }
             idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
         }
@@ -1585,6 +1632,7 @@ fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models:
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
             .with_inserted_indices(Indices::U32(idx));
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
     }
@@ -5024,4 +5072,14 @@ mod tests {
         }
         assert_eq!(crossings, 2, "the walk crosses the border and comes back");
     }
+    /// D-564: a water vertex on the shore is brighter and more see-through than one out in the pond.
+    #[test]
+    fn water_is_clearer_at_the_shore_than_out_in_the_pond() {
+        let pond: std::collections::HashSet<(i32, i32)> = (0..5).flat_map(|x| (0..5).map(move |z| (x, z))).collect();
+        let wet = |a: i32, b: i32| pond.contains(&(a, b));
+        let shore = shore_tint(wet, 0, 0, -1, -1);
+        let deep = shore_tint(wet, 2, 2, 1, 1);
+        assert!(shore[3] < deep[3] && shore[0] > deep[0], "{shore:?} {deep:?}");
+    }
+
 }
