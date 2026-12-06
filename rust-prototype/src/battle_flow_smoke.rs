@@ -1480,8 +1480,11 @@ pub(super) fn drive(
                 keys.press(key);
                 return;
             }
-            // 0.17.2: both battlers asleep, a picture; the foe wakes, two pictures; then the battle is left by running.
-            if case == Case::Sleep && sm.sub < 5 {
+            // 0.17.2: both battlers asleep; the pictures: the main view, then close from the front each resting motion on the foe and on the
+            // Bulbasaur, the foe waking, and the foe awake; then the battle is left by running. A step sets its view and motion, waits for
+            // them to settle, and takes its picture (which is of a later frame: the next step is set only after it).
+            if case == Case::Sleep && sm.sub < 40 {
+                let front = |b: usize| Some(battle_director::View::Front(b));
                 if sm.sub == 0 {
                     sm.sub = 1;
                     sm.sub_since = sm.stage_frames;
@@ -1489,22 +1492,29 @@ pub(super) fn drive(
                     battle.battle.mons[1].status = 3;
                 }
                 let t = sm.stage_frames.saturating_sub(sm.sub_since);
-                if sm.sub == 1 && t > 90 {
-                    shot(&mut c, sm, "sleep-asleep".into());
-                    sm.sub = 2;
-                }
-                if sm.sub == 2 && t > 100 {
-                    battle.battle.mons[1].status = 0;
-                    sm.sub = 3;
-                }
-                if sm.sub == 3 && t > 103 {
-                    shot(&mut c, sm, "sleep-waking".into());
-                    sm.sub = 4;
-                }
-                if sm.sub == 4 && t > 150 {
-                    shot(&mut c, sm, "sleep-woke".into());
-                    sm.sub = 5;
+                // (name, view)
+                let steps: [(&str, Option<battle_director::View>); 5] = [
+                    ("sleep-main", None),
+                    ("sleep-foe", front(1)),
+                    ("sleep-bulbasaur", front(0)),
+                    ("sleep-waking-foe", front(1)),
+                    ("sleep-woke-foe", front(1)),
+                ];
+                let n = ((sm.sub - 1) / 2) as usize;
+                if n >= steps.len() {
+                    sm.sub = 40;
                     sm.then_run = true;
+                } else if sm.sub % 2 == 1 && t > 20 {
+                    director.player.view = steps[n].1;
+                    if steps[n].0 == "sleep-waking-foe" {
+                        battle.battle.mons[1].status = 0;
+                    }
+                    sm.sub += 1;
+                    sm.sub_since = sm.stage_frames;
+                } else if sm.sub % 2 == 0 && t > if steps[n].0 == "sleep-waking-foe" { 4 } else { 80 } {
+                    shot(&mut c, sm, steps[n].0.into());
+                    sm.sub += 1;
+                    sm.sub_since = sm.stage_frames;
                 }
                 return;
             }
@@ -1877,7 +1887,7 @@ pub(super) fn drive(
                     // Every scene was played and the last blow won it.
                     Case::Film => sm.film_scene == FILM_SCENES.len() && has(" fainted!"),
                     // 0.17.2: the three pictures were taken and the battle was left by running.
-                    Case::Sleep => ["sleep-asleep", "sleep-waking", "sleep-woke"].iter().all(|n| sm.shots.iter().any(|s| s == n)),
+                    Case::Sleep => ["sleep-main", "sleep-foe", "sleep-bulbasaur", "sleep-waking-foe", "sleep-woke-foe"].iter().all(|n| sm.shots.iter().any(|s| s == n)),
                     // OAK's first talk was said and the rival's first Pokemon fainted.
                     Case::Oak => has("OAK: Oh, for Pete's sake") && has(" fainted!"),
                     // R-2 D-8: the four pictures were taken and the battle was played to its end.

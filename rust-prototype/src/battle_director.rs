@@ -616,6 +616,8 @@ pub(super) enum View {
     /// Pokemon out of the lens: a Pokemon's `inside` value changes only while the view is the wide one (the break-out returns to
     /// the wide view as the Pokemon starts to come out, as a send-out does), so the close camera never has a Pokemon in front of it.
     Ball,
+    /// A battler seen from the front, close (the sleep look's pictures).
+    Front(usize),
 }
 impl View {
     /// One of the shots of a trainer's opening, which the camera cuts to (the main and the side views ease).
