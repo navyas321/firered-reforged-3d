@@ -52,9 +52,25 @@ def free_memory():
         return 0
 
 
+def start_worker(initializer=None, initargs=()):
+    """What every pool process runs first: it works at below-normal priority (a player's PC is in use while Setup runs; the game or a
+    browser keeps its share), then the caller's own `initializer`."""
+    try:
+        if sys.platform == 'win32':
+            import ctypes
+            ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x4000)   # BELOW_NORMAL_PRIORITY_CLASS
+        else:
+            os.nice(5)
+    except (OSError, AttributeError):
+        pass
+    if initializer:
+        initializer(*initargs)
+
+
 def pool(n, initializer=None, initargs=()):
     """A pool of `n` processes (spawned: the same on Windows and elsewhere, and no forked state); each runs `initializer(*initargs)` once, first."""
-    return concurrent.futures.ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context('spawn'), initializer=initializer, initargs=initargs)
+    return concurrent.futures.ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context('spawn'), initializer=start_worker,
+                                                  initargs=(initializer, initargs))
 
 
 def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=()):

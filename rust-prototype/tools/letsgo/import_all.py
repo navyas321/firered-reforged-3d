@@ -79,7 +79,8 @@ def run(script, *args, started=None, env=None):
     long it took (its log). `started` (a list) is given the process, so a failed run can end the others."""
     say('==', script, *args)
     began = time.time()
-    proc = subprocess.Popen([sys.executable, '-u', os.path.join(HERE, script), *args], cwd=ROOT, env=env)
+    proc = subprocess.Popen([sys.executable, '-u', os.path.join(HERE, script), *args], cwd=ROOT, env=env,
+                            creationflags=0x4000 if sys.platform == 'win32' else 0)   # BELOW_NORMAL: a player's PC is in use during Setup; what a stage starts inherits it
     if started is not None:
         started.append(proc)
     code = proc.wait()
