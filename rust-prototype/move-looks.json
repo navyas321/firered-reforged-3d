@@ -4444,6 +4444,34 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.9,
+     "t1": 1.0,
+     "r": 0.3,
+     "ref": "target",
+     "grow": [
+      0.4,
+      1.5
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "plane": "screen",
+     "pulse": true,
+     "lag": 0.08,
+     "count": 3,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
     }
    ],
    "view": "user",
@@ -4455,7 +4483,7 @@
    "num": 97,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "43179fc03a03"
+   "signature": "31d6d3803a71"
   },
   "MOVE_AIR_CUTTER": {
    "recipe": "slice",
@@ -5307,6 +5335,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.594,
+     "t1": 0.659,
+     "count": 8,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       214,
+       72,
+       52
+      ],
+      [
+       75,
+       25,
+       18
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -5318,7 +5397,7 @@
    "num": 292,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "47c60dbecbdc"
+   "signature": "9170d7698591"
   },
   "MOVE_AROMATHERAPY": {
    "recipe": "screen",
@@ -15135,6 +15214,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.82,
+     "t1": 0.885,
+     "count": 8,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       214,
+       72,
+       52
+      ],
+      [
+       75,
+       25,
+       18
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -15146,7 +15276,7 @@
    "num": 68,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "0e7805cbc7af"
+   "signature": "95ec4808b3c0"
   },
   "MOVE_COVET": {
    "recipe": "strike",
@@ -16506,6 +16636,32 @@
      "blend": "dark",
      "plane": "screen",
      "min_screen": 0.015
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "end",
+     "to": "end",
+     "t0": 0.831,
+     "t1": 1.0,
+     "r": 0.3,
+     "ref": "target",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.0,
+     "pulse": true,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "dark",
+     "min_screen": 0.06,
+     "closing": true
     }
    ],
    "view": "both",
@@ -16517,7 +16673,7 @@
    "num": 174,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "a73a03200ab9"
+   "signature": "e4612b14b54a"
   },
   "MOVE_CUT": {
    "recipe": "slice",
@@ -18236,6 +18392,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.795,
+     "t1": 0.86,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -18247,7 +18454,7 @@
    "num": 146,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "85db2a607e11"
+   "signature": "642dc25f8f12"
   },
   "MOVE_DOOM_DESIRE": {
    "recipe": "beam",
@@ -18837,6 +19044,31 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.708,
+     "t1": 1.0,
+     "r": 0.64,
+     "ref": "target",
+     "grow": [
+      0.2,
+      2.0
+     ],
+     "alpha": [
+      0.9,
+      0
+     ],
+     "plane": "ground",
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
     }
    ],
    "view": "both",
@@ -18848,7 +19080,7 @@
    "num": 38,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "8df642b651a3"
+   "signature": "5a9fde630198"
   },
   "MOVE_DOUBLE_KICK": {
    "recipe": "kick",
@@ -23220,6 +23452,34 @@
      "blend": "add",
      "plane": "screen",
      "min_screen": 0.025
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.96,
+     "t1": 1.0,
+     "r": 0.45,
+     "ref": "target",
+     "grow": [
+      0.4,
+      1.5
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "plane": "screen",
+     "pulse": true,
+     "lag": 0.08,
+     "count": 3,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
     }
    ],
    "view": "both",
@@ -23231,7 +23491,7 @@
    "num": 326,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "68407b1ccdc9"
+   "signature": "142a61144ee1"
   },
   "MOVE_EXTREME_SPEED": {
    "recipe": "strike",
@@ -23448,6 +23708,159 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.483,
+     "t1": 0.548,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.619,
+     "t1": 0.684,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.801,
+     "t1": 0.866,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -23459,7 +23872,7 @@
    "num": 245,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "915439a12d0b"
+   "signature": "a804b3cdef8f"
   },
   "MOVE_FACADE": {
    "recipe": "strike",
@@ -23953,6 +24366,57 @@
      "blend": "dark",
      "min_screen": 0.015,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.673,
+     "t1": 0.738,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       176,
+       32,
+       32
+      ],
+      [
+       112,
+       92,
+       84
+      ],
+      [
+       39,
+       32,
+       29
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "alpha",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -23964,7 +24428,7 @@
    "num": 185,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "6988faa3a5cc"
+   "signature": "ef248c11d993"
   },
   "MOVE_FAKE_OUT": {
    "recipe": "strike",
@@ -27795,6 +28259,56 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.685,
+     "t1": 1.0,
+     "r": 0.64,
+     "ref": "target",
+     "grow": [
+      0.2,
+      2.0
+     ],
+     "alpha": [
+      0.9,
+      0
+     ],
+     "plane": "ground",
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.902,
+     "t1": 1.0,
+     "r": 0.64,
+     "ref": "target",
+     "grow": [
+      0.2,
+      2.0
+     ],
+     "alpha": [
+      0.9,
+      0
+     ],
+     "plane": "ground",
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
     }
    ],
    "view": "both",
@@ -27806,7 +28320,7 @@
    "num": 264,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "57c205c76355"
+   "signature": "2c8f05384d7e"
   },
   "MOVE_FOLLOW_ME": {
    "recipe": "aura",
@@ -28800,6 +29314,56 @@
      "blend": "add",
      "min_screen": 0.015,
      "closing": true
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.746,
+     "t1": 0.789,
+     "r": 0.25,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.822,
+     "t1": 0.865,
+     "r": 0.25,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
     }
    ],
    "view": "both",
@@ -28811,7 +29375,7 @@
    "num": 218,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "cdf7975f0a63"
+   "signature": "eaead3b39baf"
   },
   "MOVE_FURY_ATTACK": {
    "recipe": "strike",
@@ -29002,6 +29566,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.828,
+     "t1": 0.893,
+     "count": 8,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -29013,7 +29628,7 @@
    "num": 31,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "f4a9dabe3f4c"
+   "signature": "67929f44ba36"
   },
   "MOVE_FURY_CUTTER": {
    "recipe": "slice",
@@ -29485,6 +30100,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.862,
+     "t1": 0.97,
+     "count": 10,
+     "life": 0.3,
+     "speed": 0.255,
+     "spread": 30,
+     "size": [
+      0.08,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "soft",
+     "frames": 1,
+     "trail": true,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -29496,7 +30162,7 @@
    "num": 154,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "807183e5ee0c"
+   "signature": "432c6c3be888"
   },
   "MOVE_FUTURE_SIGHT": {
    "recipe": "burst",
@@ -32234,6 +32900,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.938,
+     "t1": 0.97,
+     "count": 10,
+     "life": 0.3,
+     "speed": 0.255,
+     "spread": 30,
+     "size": [
+      0.1,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "soft",
+     "frames": 1,
+     "trail": true,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -32245,7 +32962,7 @@
    "num": 29,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "05c0161a32e6"
+   "signature": "b404037e4d32"
   },
   "MOVE_HEAL_BELL": {
    "recipe": "sound",
@@ -33030,6 +33747,32 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "end",
+     "to": "end",
+     "t0": 0.909,
+     "t1": 1.0,
+     "r": 0.14,
+     "ref": "target",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0.296
+     ],
+     "white": 0.2,
+     "plane": "screen",
+     "count": 3,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
     }
    ],
    "view": "user",
@@ -33041,7 +33784,7 @@
    "num": 270,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "5713bae3d897"
+   "signature": "ff5593c940f6"
   },
   "MOVE_HIDDEN_POWER": {
    "recipe": "projectile",
@@ -37793,6 +38536,34 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.96,
+     "t1": 1.0,
+     "r": 0.3,
+     "ref": "target",
+     "grow": [
+      0.4,
+      1.5
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "plane": "screen",
+     "pulse": true,
+     "lag": 0.08,
+     "count": 3,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
     }
    ],
    "view": "user",
@@ -37804,7 +38575,7 @@
    "num": 286,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "c75ca7ca3dc1"
+   "signature": "5a12281ab1dd"
   },
   "MOVE_INGRAIN": {
    "recipe": "aura",
@@ -42053,6 +42824,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.541,
+     "t1": 0.606,
+     "count": 8,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       214,
+       72,
+       52
+      ],
+      [
+       75,
+       25,
+       18
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -42064,7 +42886,7 @@
    "num": 183,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "897653f1822e"
+   "signature": "a09f59e1b93b"
   },
   "MOVE_MAGICAL_LEAF": {
    "recipe": "projectile",
@@ -43315,6 +44137,31 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.938,
+     "t1": 1.0,
+     "r": 0.64,
+     "ref": "target",
+     "grow": [
+      0.2,
+      2.0
+     ],
+     "alpha": [
+      0.9,
+      0
+     ],
+     "plane": "ground",
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
     }
    ],
    "view": "both",
@@ -43326,7 +44173,7 @@
    "num": 224,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "ebbe9911e769"
+   "signature": "d670e013b5ce"
   },
   "MOVE_MEGA_DRAIN": {
    "recipe": "drain",
@@ -43664,13 +44511,13 @@
    "recipe": "strike",
    "type": "NORMAL",
    "size": "large",
-   "start": "user.front",
+   "start": "user.mouth",
    "end": "target.center",
    "motion": "kick",
    "body": "lunge",
    "fast": false,
    "hit": 38,
-   "length": 96,
+   "length": 109,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -43682,8 +44529,8 @@
      "shape": "cone",
      "from": "start",
      "to": "end",
-     "t0": 0.059,
-     "t1": 0.396,
+     "t0": 0.052,
+     "t1": 0.349,
      "r": 0.44,
      "ref": "user",
      "grow": [
@@ -43706,8 +44553,8 @@
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.396,
+     "t0": 0.044,
+     "t1": 0.349,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -43731,8 +44578,8 @@
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.396,
+     "t0": 0.044,
+     "t1": 0.349,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -43757,7 +44604,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.376,
+     "t1": 0.331,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -43780,8 +44627,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.696,
+     "t0": 0.319,
+     "t1": 0.613,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -43804,8 +44651,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.516,
+     "t0": 0.319,
+     "t1": 0.454,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -43829,8 +44676,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.516,
+     "t0": 0.319,
+     "t1": 0.454,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -43854,8 +44701,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.516,
+     "t0": 0.319,
+     "t1": 0.454,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -43879,8 +44726,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.516,
+     "t0": 0.319,
+     "t1": 0.454,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -43904,8 +44751,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.496,
+     "t0": 0.319,
+     "t1": 0.437,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -43927,8 +44774,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.371,
-     "t1": 0.436,
+     "t0": 0.324,
+     "t1": 0.384,
      "count": 18,
      "life": 0.2,
      "speed": 2.4,
@@ -48536,6 +49383,32 @@
      "min_screen": 0.02,
      "path": "arc",
      "bend": 0.3
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "end",
+     "to": "end",
+     "t0": 0.872,
+     "t1": 1.0,
+     "r": 0.3,
+     "ref": "target",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "pulse": true,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.06,
+     "closing": true
     }
    ],
    "view": "both",
@@ -48547,7 +49420,7 @@
    "num": 267,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "11b67c56c1b4"
+   "signature": "f9f11ac4ff20"
   },
   "MOVE_NEEDLE_ARM": {
    "recipe": "strike",
@@ -56531,6 +57404,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.675,
+     "t1": 0.74,
+     "count": 8,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -56542,7 +57466,7 @@
    "num": 229,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "0b0b63ddf7c1"
+   "signature": "e970da78fdf1"
   },
   "MOVE_RAZOR_LEAF": {
    "recipe": "slice",
@@ -58151,6 +59075,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.605,
+     "t1": 0.67,
+     "count": 8,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -58162,7 +59137,7 @@
    "num": 216,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "fdf0dc1a33aa"
+   "signature": "f08747dafaba"
   },
   "MOVE_REVENGE": {
    "recipe": "kick",
@@ -58410,6 +59385,34 @@
      "lag": 0.056,
      "spread": 0.0,
      "closing": true
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.804,
+     "t1": 0.86,
+     "r": 0.3125,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 2,
+     "lag": 0.056,
+     "spread": 0.0,
+     "closing": true
     }
    ],
    "view": "both",
@@ -58421,7 +59424,7 @@
    "num": 279,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "431a9f394c5c"
+   "signature": "9a361d7a9f5a"
   },
   "MOVE_REVERSAL": {
    "recipe": "kick",
@@ -58614,6 +59617,108 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.385,
+     "t1": 0.45,
+     "count": 8,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       214,
+       72,
+       52
+      ],
+      [
+       75,
+       25,
+       18
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.844,
+     "t1": 0.909,
+     "count": 8,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       214,
+       72,
+       52
+      ],
+      [
+       75,
+       25,
+       18
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -58625,7 +59730,7 @@
    "num": 179,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "7fdf8ee0ded8"
+   "signature": "e1f0d3ba9035"
   },
   "MOVE_ROAR": {
    "recipe": "sound",
@@ -62984,6 +64089,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.689,
+     "t1": 0.754,
+     "count": 8,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       214,
+       72,
+       52
+      ],
+      [
+       75,
+       25,
+       18
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -62995,7 +64151,7 @@
    "num": 69,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "033c6b4c0f07"
+   "signature": "37a615751cdc"
   },
   "MOVE_SELF_DESTRUCT": {
    "recipe": "blast",
@@ -63935,6 +65091,32 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "end",
+     "to": "end",
+     "t0": 0.867,
+     "t1": 1.0,
+     "r": 0.14,
+     "ref": "target",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0.417
+     ],
+     "white": 0.2,
+     "plane": "screen",
+     "count": 3,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
     }
    ],
    "view": "user",
@@ -63946,7 +65128,7 @@
    "num": 159,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "52927551a7f4"
+   "signature": "d70310e1fc31"
   },
   "MOVE_SHEER_COLD": {
    "recipe": "projectile",
@@ -66245,6 +67427,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.633,
+     "t1": 0.698,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       214,
+       72,
+       52
+      ],
+      [
+       75,
+       25,
+       18
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -66256,7 +67489,7 @@
    "num": 327,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "e519d7f193e9"
+   "signature": "939681c34be3"
   },
   "MOVE_SLACK_OFF": {
    "recipe": "heal",
@@ -68387,6 +69620,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.711,
+     "t1": 0.776,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -68398,7 +69682,7 @@
    "num": 265,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "0ce977751efc"
+   "signature": "90392e83139b"
   },
   "MOVE_SMOG": {
    "recipe": "stream",
@@ -72567,6 +73851,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.761,
+     "t1": 0.825,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -72578,7 +73913,7 @@
    "num": 70,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "7601d548976d"
+   "signature": "a500bd7eb522"
   },
   "MOVE_STRING_SHOT": {
    "recipe": "stat_down",
@@ -73605,6 +74940,85 @@
      "lag": 0.063,
      "spread": 0.0,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.497,
+     "t1": 0.561,
+     "count": 15,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       214,
+       72,
+       52
+      ],
+      [
+       75,
+       25,
+       18
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.636,
+     "t1": 0.698,
+     "r": 0.375,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 4,
+     "lag": 0.063,
+     "spread": 0.0,
+     "closing": true
     }
    ],
    "view": "both",
@@ -73616,7 +75030,7 @@
    "num": 66,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "99b8f5ece118"
+   "signature": "ec1888ededff"
   },
   "MOVE_SUBSTITUTE": {
    "recipe": "protect",
@@ -74907,6 +76321,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.817,
+     "t1": 0.882,
+     "count": 8,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -74918,7 +76383,7 @@
    "num": 162,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "5ad83cb12ca6"
+   "signature": "f6185b935e84"
   },
   "MOVE_SURF": {
    "recipe": "wave",
@@ -78250,6 +79715,57 @@
      "dense_kind": "sparks",
      "blend": "alpha",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.958,
+     "t1": 0.97,
+     "count": 10,
+     "life": 0.3,
+     "speed": 0.225,
+     "spread": 30,
+     "size": [
+      0.1,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.2,
+     "picture": "puff",
+     "frames": 4,
+     "trail": true,
+     "white": 0.0,
+     "rises": false,
+     "dense": true,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       176,
+       32,
+       32
+      ],
+      [
+       112,
+       92,
+       84
+      ],
+      [
+       39,
+       32,
+       29
+      ]
+     ],
+     "dense_kind": "smoke",
+     "blend": "alpha",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -78261,19 +79777,19 @@
    "num": 168,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "817d6207439d"
+   "signature": "d0e3158bf88f"
   },
   "MOVE_THRASH": {
    "recipe": "strike",
    "type": "NORMAL",
    "size": "large",
-   "start": "user.mouth",
+   "start": "user.hand",
    "end": "target.center",
    "motion": "plain",
    "body": "lunge",
    "fast": false,
    "hit": 38,
-   "length": 109,
+   "length": 122,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -78285,8 +79801,8 @@
      "shape": "cone",
      "from": "start",
      "to": "end",
-     "t0": 0.044,
-     "t1": 0.349,
+     "t0": 0.039,
+     "t1": 0.312,
      "r": 0.44,
      "ref": "user",
      "grow": [
@@ -78312,8 +79828,8 @@
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.044,
-     "t1": 0.349,
+     "t0": 0.039,
+     "t1": 0.312,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -78337,8 +79853,8 @@
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.044,
-     "t1": 0.349,
+     "t0": 0.039,
+     "t1": 0.312,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -78363,7 +79879,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.331,
+     "t1": 0.296,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -78386,8 +79902,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.319,
-     "t1": 0.613,
+     "t0": 0.281,
+     "t1": 0.548,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -78410,8 +79926,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.319,
-     "t1": 0.454,
+     "t0": 0.281,
+     "t1": 0.406,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -78435,8 +79951,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.319,
-     "t1": 0.454,
+     "t0": 0.281,
+     "t1": 0.406,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -78460,8 +79976,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.319,
-     "t1": 0.454,
+     "t0": 0.281,
+     "t1": 0.406,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -78485,8 +80001,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.319,
-     "t1": 0.454,
+     "t0": 0.281,
+     "t1": 0.406,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -78510,8 +80026,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.319,
-     "t1": 0.437,
+     "t0": 0.281,
+     "t1": 0.39,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -78533,8 +80049,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.324,
-     "t1": 0.389,
+     "t0": 0.286,
+     "t1": 0.348,
      "count": 18,
      "life": 0.2,
      "speed": 2.4,
@@ -80767,6 +82283,57 @@
      "blend": "add",
      "min_screen": 0.02,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.826,
+     "t1": 0.97,
+     "count": 5,
+     "life": 0.208,
+     "speed": 0.52,
+     "spread": 50,
+     "size": [
+      0.06,
+      0.1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "up",
+     "gravity": -0.4,
+     "picture": "ring",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       122,
+       194,
+       74
+      ],
+      [
+       176,
+       78,
+       200
+      ],
+      [
+       62,
+       27,
+       70
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -80778,7 +82345,7 @@
    "num": 92,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "2aaa02954cfa"
+   "signature": "5c95ec9a214f"
   },
   "MOVE_TRANSFORM": {
    "recipe": "cloud",
@@ -83112,6 +84679,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.708,
+     "t1": 0.773,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       214,
+       72,
+       52
+      ],
+      [
+       75,
+       25,
+       18
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -83123,7 +84741,7 @@
    "num": 233,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "3c6450fc588b"
+   "signature": "e9f4785c1ad6"
   },
   "MOVE_VOLT_TACKLE": {
    "recipe": "strike",
@@ -88336,6 +89954,82 @@
      "blend": "add",
      "min_screen": 0.015,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.448,
+     "t1": 0.514,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       150,
+       170,
+       240
+      ],
+      [
+       52,
+       59,
+       84
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.651,
+     "t1": 0.692,
+     "r": 0.375,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
     }
    ],
    "view": "both",
@@ -88348,7 +90042,7 @@
    "num": 403,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "988b852eea8a"
+   "signature": "2415e238e368"
   },
   "MOVE_ALLY_SWITCH": {
    "recipe": "aura",
@@ -89177,6 +90871,57 @@
      "lag": 0.015,
      "spread": 0.0,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.662,
+     "t1": 0.727,
+     "count": 15,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       64,
+       140,
+       255
+      ],
+      [
+       22,
+       49,
+       89
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -89189,7 +90934,7 @@
    "num": 401,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "19d649a7e364"
+   "signature": "7fcfc1defcbf"
   },
   "MOVE_ASSURANCE": {
    "recipe": "strike",
@@ -94742,6 +96487,57 @@
      "blend": "alpha",
      "min_screen": 0.02,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.656,
+     "t1": 0.721,
+     "count": 22,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.24,
+      0.04
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       214,
+       72,
+       52
+      ],
+      [
+       75,
+       25,
+       18
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -94754,7 +96550,7 @@
    "num": 370,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "93ac001424ab"
+   "signature": "908e2d8cea84"
   },
   "MOVE_COIL": {
    "recipe": "stat_up",
@@ -98128,6 +99924,57 @@
      "blend": "add",
      "min_screen": 0.02,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.61,
+     "t1": 0.675,
+     "count": 15,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       224,
+       176,
+       48
+      ],
+      [
+       110,
+       80,
+       240
+      ],
+      [
+       38,
+       28,
+       84
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -98140,7 +99987,7 @@
    "num": 692,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "8d56e101bc5f"
+   "signature": "f3b8eea2ae06"
   },
   "MOVE_DRAGON_PULSE": {
    "recipe": "beam",
@@ -99892,6 +101739,56 @@
      "blend": "add",
      "min_screen": 0.015,
      "closing": true
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.603,
+     "t1": 0.646,
+     "r": 0.375,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.778,
+     "t1": 0.821,
+     "r": 0.375,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
     }
    ],
    "view": "both",
@@ -99904,7 +101801,7 @@
    "num": 529,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "0b4addcb5d1e"
+   "signature": "ad144b64a3c9"
   },
   "MOVE_DUAL_CHOP": {
    "recipe": "strike",
@@ -102552,6 +104449,57 @@
      "blend": "alpha",
      "min_screen": 0.02,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.6,
+     "t1": 0.666,
+     "count": 15,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       224,
+       96
+      ],
+      [
+       255,
+       126,
+       40
+      ],
+      [
+       89,
+       44,
+       14
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -102564,7 +104512,7 @@
    "num": 424,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ef8dfc24156a"
+   "signature": "d20bb9c225be"
   },
   "MOVE_FLAME_CHARGE": {
    "recipe": "strike",
@@ -102816,6 +104764,57 @@
      "blend": "alpha",
      "min_screen": 0.02,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.6,
+     "t1": 0.666,
+     "count": 10,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       224,
+       96
+      ],
+      [
+       255,
+       126,
+       40
+      ],
+      [
+       89,
+       44,
+       14
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -102828,7 +104827,7 @@
    "num": 488,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "6d72415752d5"
+   "signature": "662abf51c512"
   },
   "MOVE_FLARE_BLITZ": {
    "recipe": "strike",
@@ -108433,6 +110432,57 @@
      "blend": "add",
      "min_screen": 0.015,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.719,
+     "t1": 0.784,
+     "count": 10,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       184,
+       190,
+       214
+      ],
+      [
+       64,
+       66,
+       75
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -108445,7 +110495,7 @@
    "num": 484,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "c18893855be0"
+   "signature": "5596ff7aef0b"
   },
   "MOVE_HEX": {
    "recipe": "burst",
@@ -109008,6 +111058,56 @@
      "blend": "add",
      "min_screen": 0.015,
      "closing": true
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.603,
+     "t1": 0.646,
+     "r": 0.375,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.778,
+     "t1": 0.821,
+     "r": 0.375,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
     }
    ],
    "view": "both",
@@ -109020,7 +111120,7 @@
    "num": 667,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "48e167ee3be7"
+   "signature": "33f266d6fa65"
   },
   "MOVE_HONE_CLAWS": {
    "recipe": "stat_up",
@@ -113790,6 +115890,57 @@
      "lag": 0.015,
      "spread": 0.0,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.662,
+     "t1": 0.727,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       64,
+       140,
+       255
+      ],
+      [
+       22,
+       49,
+       89
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -113802,7 +115953,7 @@
    "num": 710,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "1e6e7edac4c4"
+   "signature": "4f2cba49e49c"
   },
   "MOVE_LOW_SWEEP": {
    "recipe": "kick",
@@ -118729,6 +120880,57 @@
      "blend": "add",
      "min_screen": 0.02,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.518,
+     "t1": 0.583,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       122,
+       194,
+       74
+      ],
+      [
+       176,
+       78,
+       200
+      ],
+      [
+       62,
+       27,
+       70
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -118741,7 +120943,7 @@
    "num": 398,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "9350dcde735d"
+   "signature": "8587406d7ce9"
   },
   "MOVE_POWER_GEM": {
    "recipe": "projectile",
@@ -119952,6 +122154,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.541,
+     "t1": 0.606,
+     "count": 8,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.12,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       214,
+       72,
+       52
+      ],
+      [
+       75,
+       25,
+       18
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -119964,7 +122217,7 @@
    "num": 612,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "d773ac4fbca2"
+   "signature": "4cef5afb61a2"
   },
   "MOVE_POWER_WHIP": {
    "recipe": "strike",
@@ -120381,6 +122634,57 @@
      "blend": "alpha",
      "min_screen": 0.02,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.541,
+     "t1": 0.694,
+     "count": 12,
+     "life": 0.26,
+     "speed": 0.88,
+     "spread": 100,
+     "size": [
+      0.22,
+      0.176
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.4,
+     "picture": "leaf",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       232,
+       224,
+       96
+      ],
+      [
+       96,
+       214,
+       84
+      ],
+      [
+       34,
+       75,
+       29
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -120393,7 +122697,7 @@
    "num": 438,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "3c94fc4ab662"
+   "signature": "c1a0c4c0bf17"
   },
   "MOVE_PRECIPICE_BLADES": {
    "recipe": "wave",
@@ -120967,6 +123271,57 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.717,
+     "t1": 0.782,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       144,
+       96,
+       224
+      ],
+      [
+       255,
+       100,
+       170
+      ],
+      [
+       89,
+       35,
+       59
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -120979,7 +123334,7 @@
    "num": 427,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "304b571105b8"
+   "signature": "c568419d7e93"
   },
   "MOVE_PSYCHO_SHIFT": {
    "recipe": "cloud",
@@ -121297,6 +123652,35 @@
      "count": 2,
      "lag": 0.05,
      "spread": 0.0
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.96,
+     "t1": 1.0,
+     "r": 0.45,
+     "ref": "target",
+     "grow": [
+      0.4,
+      1.5
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "plane": "screen",
+     "pulse": true,
+     "lag": 0.08,
+     "count": 3,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "min_screen": 0.015,
+     "spread": 0.0,
+     "closing": true
     }
    ],
    "view": "both",
@@ -121309,7 +123693,7 @@
    "num": 473,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "6629db3515ec"
+   "signature": "b6bcb75f41ab"
   },
   "MOVE_QUASH": {
    "recipe": "cloud",
@@ -122305,6 +124689,57 @@
      "lag": 0.015,
      "spread": 0.0,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.662,
+     "t1": 0.727,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       64,
+       140,
+       255
+      ],
+      [
+       22,
+       49,
+       89
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -122317,7 +124752,7 @@
    "num": 534,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "4c1cd0945313"
+   "signature": "2a04cf2b8135"
   },
   "MOVE_REFLECT_TYPE": {
    "recipe": "cloud",
@@ -126836,6 +129271,56 @@
      "blend": "add",
      "min_screen": 0.015,
      "closing": true
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.603,
+     "t1": 0.646,
+     "r": 0.375,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.778,
+     "t1": 0.821,
+     "r": 0.375,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "closing": true
     }
    ],
    "view": "both",
@@ -126848,7 +129333,7 @@
    "num": 707,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "61aba95a2069"
+   "signature": "57dbab7e6924"
   },
   "MOVE_STONE_EDGE": {
    "recipe": "fall",
@@ -131699,6 +134184,57 @@
      "blend": "add",
      "min_screen": 0.02,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.581,
+     "t1": 0.646,
+     "count": 15,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       255,
+       220,
+       40
+      ],
+      [
+       89,
+       77,
+       14
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -131711,7 +134247,7 @@
    "num": 528,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "95a8bb24cb21"
+   "signature": "e0efec85f83c"
   },
   "MOVE_WONDER_ROOM": {
    "recipe": "weather",
@@ -132292,6 +134828,57 @@
      "blend": "alpha",
      "min_screen": 0.02,
      "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.541,
+     "t1": 0.694,
+     "count": 12,
+     "life": 0.26,
+     "speed": 0.88,
+     "spread": 100,
+     "size": [
+      0.22,
+      0.176
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.4,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       232,
+       224,
+       96
+      ],
+      [
+       96,
+       214,
+       84
+      ],
+      [
+       34,
+       75,
+       29
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -132304,7 +134891,7 @@
    "num": 452,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "3fed6279df6a"
+   "signature": "70e9b86bc80c"
   },
   "MOVE_WORK_UP": {
    "recipe": "stat_up",

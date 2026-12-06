@@ -415,6 +415,57 @@ def close_on_late_sounds(mid, parts, hit, length):
     return new
 
 
+GAP_FRAMES = 3         # a sound this many frames from every live piece falls in a gap
+
+
+def alive_spans(parts, length):
+    """The frames each piece is alive over, as (first, last): an emitter's born pieces live `life` of the look past its end."""
+    spans = []
+    for p in parts:
+        a, b = p['t0'] * length, p['t1'] * length
+        if p['kind'] == 'emitter':
+            b += p.get('life', 0) * length
+        spans.append((a, b))
+    return spans
+
+
+def fill_gap_sounds(mid, parts, length):
+    """THE GAP SOUND RULE (the late sound rule's follow-up, 0.17.3): a sound FireRed's script plays INSIDE the look, where no piece of
+    ours is alive, has the nearest piece drawn again at the target there (born two frames before it, as long as it lived), so a sound
+    never plays over nothing. Sounds a dozen frames apart are one, at most three are drawn, a sound within GAP_FRAMES of a live piece is
+    left alone, and the wind-up's sounds before the first piece are left to the lead-in rule. Returns the copies."""
+    cues = sorted(c for c in cue_frames(mid) if 0 < c <= length)
+    spans = alive_spans(parts, length)
+    if not cues or not parts:
+        return []
+    first = min(a for a, _ in spans)
+    gaps, seen = [], None
+    for c in cues:
+        if c < first or any(a - GAP_FRAMES <= c <= b + GAP_FRAMES for a, b in spans):
+            continue
+        if seen is None or c - seen > 12:
+            gaps.append(c)
+            seen = c
+    copies = []
+    for c in gaps[:3]:
+        # the nearest piece in time that is a drawing (not a stage change or a body motion), the one that ended last before the sound
+        before = [(c - b, i) for i, (a, b) in enumerate(spans) if b < c and parts[i]['kind'] in ('emitter', 'mesh')]
+        if not before:
+            continue
+        source = json.loads(json.dumps(parts[min(before)[1]]))
+        span = max(source['t1'] - source['t0'], 0.04)
+        if source['from'] != 'end':
+            if source['kind'] == 'emitter':
+                source.update({'from': 'end', 'to': 'end', 'ref': 'target', 'aim': 'out'})
+            else:
+                continue
+        source['closing'] = True
+        source['t0'] = round(min(max(c - 2, 0) / length, 0.96), 3)
+        source['t1'] = round(min(0.97 if source['kind'] == 'emitter' else 1.0, max(source['t0'] + span, source['t0'] + 0.04)), 3)
+        copies.append(source)
+    return copies
+
+
 def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=None):
     """The parts, the hit and the length a FireRed move plays: its script's pictures as the table's parts, the type's signature, the
     step's own pieces; the wind-up and aftermath lengthen the look and never cut the script's own (MO-16)."""
@@ -716,6 +767,7 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         base = bases[mid]
         like = fact.get('like')
         parts.extend(LATE.get(mid, [])[:max(0, MAX_PIECES - len(parts))])
+        parts.extend(fill_gap_sounds(mid, parts, length)[:max(0, MAX_PIECES - len(parts))])
         row['parts'], row['hit'], row['length'] = parts, hit, length
         row['step'], row['marks'], row['answer'] = n, step_row['marks'], step_row['answer']
         # MO-7, MO-8 (step O3): the striking part, and the way the target answers.
