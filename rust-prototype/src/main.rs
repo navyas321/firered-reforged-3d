@@ -1425,6 +1425,7 @@ fn main() {
             let battle = match at(8).as_deref() {
                 Some("battle-trainer") => Some(script_stills::BattleKind::Trainer(at(9).and_then(|v| v.parse().ok()).unwrap_or(116))),
                 Some("battle-wild") => Some(script_stills::BattleKind::Wild),
+                Some("battle-roam") => Some(script_stills::BattleKind::WildRoam),
                 _ => None,
             };
             script_stills::ScriptStills::new(dir, place, at(8).as_deref() == Some("played"), at(8).as_deref() == Some("stand"), battle, base.join("roam-smoke-result.json"))

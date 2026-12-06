@@ -434,9 +434,10 @@ pub enum RoamEvent {
 pub struct RoamState {
     pub roamers: Vec<Roamer>,
     next_id: u32,
-    refill: f32,
-    grace: f32,
-    no_spawn: Option<(Cell, f32)>,
+    /// The spawn clocks (the refill, the quiet after a battle and the spot nothing spawns near), read by the hand-over's test.
+    pub refill: f32,
+    pub grace: f32,
+    pub no_spawn: Option<(Cell, f32)>,
     contact: Option<u32>,
     rng: Rng,
     map: String,
@@ -1611,41 +1612,6 @@ mod tests {
         assert_eq!(before, after);
         ctx.frozen = false;
         assert!(st.tick(DT, &ctx).contains(&RoamEvent::Contact(id)));
-    }
-
-    // C23, C26: a battle (every tick frozen for the time it lasts) changes nothing the roaming rules keep: the same seed gives the same spawn and
-    // leave events, in the same ticks counted without the frozen ones, and the roamers it holds are the same ones in the same places.
-    #[test]
-    fn a_battle_in_the_middle_changes_neither_the_roamers_nor_the_spawn_timeline() {
-        let f = Fixture::new();
-        let map = f.world.map("route1");
-        let player = stand(map);
-        let mut ctx = f.ctx("route1", player, &walk, &nobody);
-        let mut timeline = |frozen_for: usize| {
-            let mut st = RoamState::new(42);
-            let mut log = Vec::new();
-            let mut live = 0;
-            for t in 0..6000usize {
-                if t == 2500 {
-                    ctx.frozen = true;
-                    for _ in 0..frozen_for {
-                        assert!(st.tick(DT, &ctx).is_empty());
-                    }
-                    ctx.frozen = false;
-                }
-                for e in st.tick(DT, &ctx) {
-                    if matches!(e, RoamEvent::Contact(_)) {
-                        continue;
-                    }
-                    log.push((live, e));
-                }
-                live += 1;
-            }
-            (log, st.roamers.iter().map(|r| (r.id, r.species.clone(), r.level, r.cell)).collect::<Vec<_>>())
-        };
-        let (none, held) = (timeline(0), timeline(900));
-        assert!(none.0.iter().any(|(_, e)| matches!(e, RoamEvent::Spawned(_))), "something spawns in the run");
-        assert_eq!(none, held);
     }
 
     // Test 10: same seed, same event log.
