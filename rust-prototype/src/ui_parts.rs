@@ -343,7 +343,14 @@ pub fn type_chip(p: &mut ChildSpawnerCommands, kit: &Kit, ty: usize) {
 
 /// A party card: portrait disc, name, gender, status, level, HP bar and numbers.
 pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: CardState, accent: Accent) {
-    let fainted = matches!(state, CardState::Fainted | CardState::FaintedSelected);
+    // A teaching chooser's verdict (ABLE, NOT ABLE, LEARNED) takes the HP row's place; a Pokemon that cannot be taught is dimmed like a fainted one.
+    let verdict = info.tag.and_then(|tag| match tag {
+        "ABLE" => Some((tag, t::VERDICT_ABLE)),
+        "LEARNED" => Some((tag, t::VERDICT_LEARNED)),
+        "NOT ABLE" => Some((tag, t::FAINTED_INK)),
+        _ => None,
+    });
+    let fainted = matches!(state, CardState::Fainted | CardState::FaintedSelected) || matches!(info.tag, Some("NOT ABLE" | "LEARNED"));
     let (bg, ink, disc_mid, disc_edge) =
         if fainted { (t::FAINTED, t::FAINTED_INK, t::FAINTED_DISC, t::FAINTED_DISC) } else { (t::PAPER, t::INK, t::DISC_MID, t::DISC_EDGE) };
     let mut e = p.spawn((
@@ -432,7 +439,9 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
                     });
                 }
             });
-            if !is_egg_card(info) {
+            if let (Some((word, colour)), false) = (verdict, is_egg_card(info)) {
+                b.spawn(Node { align_items: AlignItems::Center, ..default() }).with_child(kit.text(t::VERDICT, word, colour));
+            } else if !is_egg_card(info) {
                 b.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
                     // The tag (FIRST, FOLLOWING, ABLE) stands before the bar, which gives it the room: the name row carries the name, the sign,
                     // the status and the level, and has none to spare.
