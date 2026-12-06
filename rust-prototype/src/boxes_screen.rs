@@ -420,7 +420,7 @@ pub(super) fn draw(
     mut screen: ResMut<BoxesScreen>,
     session: Res<Session>,
     pad: Res<super::gamepad::Pad>,
-    portraits: Res<super::portraits::Portraits>,
+    (portraits, kept): (Res<super::portraits::Portraits>, Res<super::portraits::BoxPortraits>),
     (fonts, icons, server): (Option<Res<Fonts>>, Option<Res<Icons>>, Res<AssetServer>),
 ) {
     let screen = &mut *screen;
@@ -458,7 +458,7 @@ pub(super) fn draw(
         release: screen.release,
         prompts,
     };
-    let state = format!("{shown:?} {}", portraits.done);
+    let state = format!("{shown:?} {} {}", portraits.done, kept.generation);
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -530,7 +530,11 @@ pub(super) fn draw(
                                 grid.spawn(Node { column_gap: px(t::BOX_GAP), ..default() }).with_children(|r| {
                                     for col in 0..COLS {
                                         let k = row * COLS + col;
-                                        let picture = shown_box[k].as_ref().map(|b| portraits.of_kind(&server, &if b.is_egg { "egg".to_string() } else { super::models::box_pokemon_key(data, b) }));
+                                        // The model's picture, kept per kind (D-568); FireRed's 2D one for an egg and for a kind with no model.
+                                        let picture = shown_box[k].as_ref().map(|b| {
+                                            let key = if b.is_egg { "egg".to_string() } else { super::models::box_pokemon_key(data, b) };
+                                            kept.model(&key).unwrap_or_else(|| portraits.of_kind(&server, &key))
+                                        });
                                         parts::box_slot(r, &kit, picture, screen.cursor == Place::Box(k), held_at(Place::Box(k)), accent);
                                     }
                                 });

@@ -1153,7 +1153,9 @@ mod tests {
         // SKILLS: the disc over its stat rows (eight, two apart), whole in one column.
         // The ability stands under them as a card of its own: the label row (the chip) and two lines of FireRed's line.
         let ability_card = 2. * t::ABILITY_PAD + t::TYPE_CHIP_H.max(line(t::NUMBER)) + t::ABILITY_GAP + 2. * line(t::BODY_SMALL);
-        let skills = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(1)) + t::SKILLS_DISC_GAP + rows(7., t::SKILLS_STAT_GAP) + t::SKILLS_STAT_GAP + ability_card;
+        // With the chart the card stands in the right column (identity, card, chart), so the left column is the disc over seven rows;
+        // the right column must hold the card and the identity.
+        let skills = (2. * t::PANEL_PAD + disc_size(&Mode::Summary(1)) + t::SKILLS_DISC_GAP + rows(7., t::SKILLS_STAT_GAP)).max(2. * t::PANEL_PAD + ability_card + 3. * row);
         // MOVES: four rows (the chip, or the name, and the row's padding), then POWER and ACCURACY and up to three lines of FireRed's line.
         let move_row = t::TYPE_CHIP_H.max(line(t::ROW_NAME)) + 2. * t::MOVE_ROW_PAD.1;
         let moves = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(2)) + t::PANEL_ROW_GAP + 4. * move_row + 3. * t::CARD_ROW_GAP + t::CARD_ROW_GAP + line(t::ROW_NAME) + t::CARD_ROW_GAP + 3. * line(t::BODY_SMALL);
