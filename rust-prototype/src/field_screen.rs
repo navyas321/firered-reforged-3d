@@ -2603,6 +2603,9 @@ pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered
     let label = field.script_label.clone();
     field.ended_because = error.to_string();
     eprintln!("Original field script ended early (Y-11) at {label}: {error}");
+    // A release build shows no console: the cause is kept in crash-log.txt beside the saves (the time, version, map and the last input
+    // are the entry's own), so the next stop names it.
+    firered_native_prototype::crash_log::record("script ended early", &format!("{label}: {error} (map {}, cell {}, {})", game.map, game.position.0, game.position.1));
     field.blocked.insert(label);
     field.stop();
     field.entering = false;
@@ -7350,7 +7353,13 @@ mod trainer_battle_tests {
         let money = session.state.money;
         session.state.add_money(50);
         game.script_locked = true;
+        let dir = std::env::temp_dir().join(format!("fr3d-end-early-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        firered_native_prototype::crash_log::set_dir(&dir);
         end_early(&mut field, &session, &mut game, "Unported original command signmsg");
+        let log = std::fs::read_to_string(dir.join(firered_native_prototype::crash_log::FILE)).unwrap_or_default();
+        assert!(log.contains("script ended early") && log.contains("PalletTown_EventScript_Test") && log.contains("Unported original command signmsg") && log.contains("pallet"), "{log}");
+        let _ = std::fs::remove_dir_all(&dir);
         assert!(session.state.events.flag_get(0x2a0) && session.state.money == money + 50, "kept");
         assert!(!game.script_locked && !field.active() && field.before.is_none());
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![ENDS_EARLY.to_string()]));
