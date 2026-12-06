@@ -1681,13 +1681,12 @@
    ],
    "pieces": {
     "counter": {
-     "source": "t004fs01/t004fs01_00:counter_set#lumps11",
+     "source": "t004fs01/t004fs01_00:counter_01",
      "size": [
-      1.213,
-      1.15,
-      1.648
-     ],
-     "grouping": "closed"
+      0.801,
+      0.65,
+      2.8
+     ]
     },
     "display case": {
      "source": "t004fs01/t004fs01_00:showcase_set#lumps1",
@@ -4762,12 +4761,11 @@
    ],
    "pieces": {
     "counter": {
-     "source": "t003fs01/t003fs01_00:counter_set#lumps8",
-     "grouping": "boxes",
+     "source": "t003fs01/t003fs01_00:counter_01",
      "size": [
-      1.193,
-      1.15,
-      1.648
+      0.801,
+      0.65,
+      2.8
      ]
     },
     "display case": {
@@ -5596,9 +5594,9 @@
    ],
    "pieces": {
     "PC": {
-     "source": "r025r01/r025r0101_00:pc_light_alpha,pc01_1#0,pc01_1#1,pc01_1#2,pc01_1#3+bm_desk02_1",
+     "source": "r025r01/r025r0101_00:pc01_1+bm_desk02_1",
      "size": [
-      1.514,
+      1.486,
       1.362,
       0.929
      ]
@@ -5673,11 +5671,11 @@
      ]
     },
     "healing machine": {
-     "source": "r010r01/r010r0101_00:machine_d_00",
+     "source": "t007r06/t007r0601_00:machine#1",
      "size": [
-      2.105,
-      0.945,
-      0.948
+      1.974,
+      1.518,
+      0.939
      ]
     }
    }
@@ -7069,9 +7067,9 @@
    ],
    "pieces": {
     "PC": {
-     "source": "r025r01/r025r0101_00:pc_light_alpha,pc01_1#0,pc01_1#1,pc01_1#2,pc01_1#3+bm_desk02_1",
+     "source": "r025r01/r025r0101_00:pc01_1+bm_desk02_1",
      "size": [
-      1.514,
+      1.486,
       1.362,
       0.929
      ]
@@ -7146,11 +7144,11 @@
      ]
     },
     "healing machine": {
-     "source": "r010r01/r010r0101_00:machine_d_00",
+     "source": "t007r06/t007r0601_00:machine#1",
      "size": [
-      2.105,
-      0.945,
-      0.948
+      1.974,
+      1.518,
+      0.939
      ]
     }
    }
@@ -7779,12 +7777,11 @@
    ],
    "pieces": {
     "counter": {
-     "source": "t002fs01/t002fs01_00:counter_set#lumps8",
-     "grouping": "boxes",
+     "source": "t002fs01/t002fs01_00:counter_01",
      "size": [
-      1.193,
-      1.15,
-      1.648
+      0.801,
+      0.65,
+      2.8
      ]
     },
     "display case": {
@@ -8090,9 +8087,9 @@
    ],
    "pieces": {
     "PC": {
-     "source": "r025r01/r025r0101_00:pc_light_alpha,pc01_1#0,pc01_1#1,pc01_1#2,pc01_1#3+bm_desk02_1",
+     "source": "r025r01/r025r0101_00:pc01_1+bm_desk02_1",
      "size": [
-      1.514,
+      1.486,
       1.362,
       0.929
      ]
@@ -8134,11 +8131,11 @@
      ]
     },
     "healing machine": {
-     "source": "r010r01/r010r0101_00:machine_d_00",
+     "source": "t007r06/t007r0601_00:machine#1",
      "size": [
-      2.105,
-      0.945,
-      0.948
+      1.974,
+      1.518,
+      0.939
      ]
     },
     "monitor": {

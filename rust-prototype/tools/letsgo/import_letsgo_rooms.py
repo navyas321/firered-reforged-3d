@@ -963,6 +963,7 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
+QUARTER = {}    # (model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part: 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
 TIDY = [False]   # set per kind by the selection: a floor piece's triangles are tidied (RC-22, RC-20)
 COVER_WORDS = {"cloth", "tablecloth", "futon", "quilt", "blanket", "bed", "mat", "sofa", "cushion"}
 CHIP = 20.0      # a loose bit lying on the floor under this high and under this wide (units) is a chip, not the piece
@@ -1055,6 +1056,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
             e = ((min(p[0] for p in pts), max(p[0] for p in pts)), (min(p[1] for p in pts), max(p[1] for p in pts)),
                  (min(p[2] for p in pts), max(p[2] for p in pts)))
             q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
+            q = QUARTER.get((mdl.key, mdl.name(bones[0])), q)
             mdl.made_cache[key] = (e, q, drop)
     e, q, drop = mdl.made_cache[key]
     if not tris_wanted:
@@ -1555,6 +1557,10 @@ def scene_room(romfs, room, fr, dest, work, log=print):
 
 def import_rooms(romfs, out, proto=PROTO, log=print):
     rooms_data = load_json(os.path.join(proto, "rooms.json"))
+    QUARTER.clear()
+    for c_ in rooms_data["corrections"]:
+        if "quarter" in c_ and c_.get("piece"):
+            QUARTER[(c_["piece"].split(":")[0], c_["piece"].split(":")[1])] = c_["quarter"]
     plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
     # RC-24: the rooms the newest release shipped as built, as they shipped (room-plans-released.json).
     pinned = load_json(os.path.join(proto, "room-plans-released.json"))["rooms"]

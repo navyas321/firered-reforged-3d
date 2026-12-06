@@ -376,6 +376,9 @@ mod tests {
                 if rooms::built(m) {
                     built_rooms += 1;
                     assert!(rooms::plan(m).pieces.iter().any(|p| p.kind == KIND), "{}: a built Center with a nurse and no healing machine piece", m.source);
+                    // 0.17.2: the PC terminal beside the nurse's counter is drawn too (the owner: the Cerulean Center's machine and PC look great; the
+                    // others' were broken). Which part draws them is tools/letsgo/test_center_pieces.py's (the Cerulean Center's, in every Center).
+                    assert!(rooms::plan(m).pieces.iter().any(|p| p.kind == "PC"), "{}: a built Center with a nurse and no PC piece", m.source);
                 } else {
                     block_rooms += 1;
                     assert!(!blocks(m).is_empty(), "{}: a room with a nurse and no machine drawn (no piece, no FireRed blocks)", m.source);
