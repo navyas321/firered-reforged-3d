@@ -80,6 +80,7 @@ mod story_smoke_marsh;
 mod story_smoke_thunder;
 mod story_smoke_league;
 mod story_smoke_volcano;
+mod story_smoke_rainbow;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
