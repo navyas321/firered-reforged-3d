@@ -1671,6 +1671,10 @@ pub struct State {
     /// gSaveBlock1Ptr->registeredItem (item_menu.c): the key item the BAG's REGISTER put on SELECT; 0 none. Absent in an older save.
     #[serde(default)]
     pub registered_item: u16,
+    /// D-565: the second to fourth items on SELECT (the BAG's REGISTER fills up to `REGISTER_SLOTS`, the first in `registered_item`, FireRed's own
+    /// field, so a save from before and FireRed's own meaning of it are kept). Absent in an older save: none.
+    #[serde(default)]
+    pub registered_more: Vec<u16>,
     /// gSaveBlock1Ptr->coins (coins.c; the Game Corner's COINS). Absent in a save made before the Game Corner: 0 coins.
     #[serde(default)]
     pub coins: u16,
@@ -2196,6 +2200,9 @@ pub enum PlayersScreen {
     Naming,
 }
 
+/// How many items SELECT holds (D-565: FireRed's one, and three more).
+pub const REGISTER_SLOTS: usize = 4;
+
 impl State {
     /// `self` is the snapshot taken when a script began (what an abandoned script goes back to); `now` is the game as a screen
     /// of the player's own inside that script has just left it. The things that screen works on are taken into the snapshot,
@@ -2576,6 +2583,7 @@ impl State {
             pc_items: starting_pc_items(),
             saved_music: 0,
             registered_item: 0,
+            registered_more: Vec::new(),
             coins: 0,
             berry_powder: 0,
             safari_balls: 0,
@@ -2647,6 +2655,33 @@ impl State {
         self.rules.unwrap_or_else(Rules::modern)
     }
     /// NO BAG LIMIT: the bag takes the rule's value (called every frame by the session, and after a rule changes in a test).
+    /// The items on SELECT, in the order they were registered (D-565): the one rule every place that reads the registered items asks.
+    pub fn registered(&self) -> Vec<u16> {
+        std::iter::once(self.registered_item).chain(self.registered_more.iter().copied()).filter(|id| *id != 0).collect()
+    }
+    /// REGISTER and DESELECT (item_menu.c Task_ItemMenuAction_ToggleSelect, for up to `REGISTER_SLOTS`): an item on SELECT comes off it, any other goes
+    /// on it. False when SELECT is full and the item is not on it (nothing changes).
+    pub fn toggle_registered(&mut self, id: u16) -> bool {
+        let mut now = self.registered();
+        if let Some(at) = now.iter().position(|x| *x == id) {
+            now.remove(at);
+        } else if now.len() < REGISTER_SLOTS {
+            now.push(id);
+        } else {
+            return false;
+        }
+        self.set_registered(&now);
+        true
+    }
+    /// Takes an item off SELECT (it is no longer in the bag).
+    pub fn drop_registered(&mut self, id: u16) {
+        let now: Vec<u16> = self.registered().into_iter().filter(|x| *x != id).collect();
+        self.set_registered(&now);
+    }
+    fn set_registered(&mut self, list: &[u16]) {
+        self.registered_item = list.first().copied().unwrap_or(0);
+        self.registered_more = list.iter().skip(1).copied().collect();
+    }
     pub fn follow_bag_rule(&mut self) {
         self.bag.unlimited = self.rules().bag_unlimited();
     }
