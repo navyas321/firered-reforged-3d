@@ -321,12 +321,14 @@ fn turn_trap_look_of(e: &ShowEvent) -> Option<Beat> {
 /// two Pokemon from the animation's argument (the HP receiver, the seeder, is the animation's attacker; the drained one its target) and
 /// goes to Move_ABSORB, so ABSORB's own look plays from the seeder's side to the seeded Pokemon's. The event's side is the drained one.
 fn leech_seed_look_of(e: &ShowEvent) -> Option<Beat> {
-    let ShowEvent::PlayAnimation { side, anim, .. } = e else { return None };
+    let ShowEvent::PlayAnimation { side, anim, arg } = e else { return None };
     if anim != "B_ANIM_LEECH_SEED_DRAIN" {
         return None;
     }
-    let drained = usize::from(*side);
-    Some(Beat::MoveLook { side: 1 - drained, target: drained, move_id: "MOVE_ABSORB".into(), class: AttackClass::Special, at_self: false, plays: true, charging: false, turn: 0, size: 1 })
+    // The seeder is the animation's argument (animArg1 = gBattlerTarget), any of the four battlers of a double.
+    let (drained, seeder) = (usize::from(*side), usize::from(*arg));
+    // Class Status marks the look as the drain's own (no attack clip plays: `is_own_look`).
+    Some(Beat::MoveLook { side: seeder, target: drained, move_id: "MOVE_ABSORB".into(), class: AttackClass::Status, at_self: false, plays: true, charging: false, turn: 0, size: 1 })
 }
 
 fn status_look_of(e: &ShowEvent) -> Option<Beat> {
@@ -892,10 +894,14 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
     let last_hit = if over { events.iter().rposition(|e| matches!(e, ShowEvent::HitAnimation { plays: true, .. })) } else { None };
     for (i, e) in events.iter().enumerate() {
         beats.extend(event_sounds(e));
-        beats.extend(status_look_of(e));
         beats.extend(stat_look_of(e));
-        beats.extend(turn_trap_look_of(e));
-        beats.extend(leech_seed_look_of(e));
+        // FireRed plays a status, trap or drain animation, then the bar, then the faint (BattleScript_PoisonTurnDmg: statusanimation,
+        // healthbarupdate, tryfaintmon): each controller command waits for the one before, so the look is waited for here.
+        let own = [status_look_of(e), turn_trap_look_of(e), leech_seed_look_of(e)];
+        for look in own.into_iter().flatten() {
+            beats.push(look);
+            beats.push(Beat::UntilLookEnd);
+        }
         match e {
             ShowEvent::Line { text, .. } if text.trim().is_empty() => {}
             ShowEvent::Line { text, id } => {
@@ -1722,7 +1728,10 @@ impl Player {
                     self.look_view = Some(self.view);
                 }
                 // A stat change's look is no attack: its Pokemon plays no attack clip.
-                let own = firered_native_prototype::move_looks::is_stat_look(&move_id) || firered_native_prototype::move_looks::is_status_look(&move_id);
+                // The drain of LEECH SEED is ABSORB's look with class Status (a real ABSORB is Special): no clip either.
+                let own = firered_native_prototype::move_looks::is_stat_look(&move_id)
+                    || firered_native_prototype::move_looks::is_status_look(&move_id)
+                    || (move_id == "MOVE_ABSORB" && matches!(class, AttackClass::Status));
                 if !own {
                     self.apply(Beat::Act(Act::Attack { side, class, at_self, move_id: move_id.clone() }));
                 }
@@ -1736,6 +1745,8 @@ impl Player {
                 // The effect leaves the attacker only when the attacker's own clip lets the move go (never at the move's start).
                 let release = self.model_kind(side).and_then(|k| self.attack_release.get(&k).copied()).map_or(0., |r| if matches!(class, AttackClass::Physical) { r[0] } else { r[1] });
                 let delay = match row.as_ref().and_then(|r| r.launch_secs()) {
+                    // No clip plays for a look of its own: nothing to wait for.
+                    _ if own => 0.,
                     Some(launch) if release > launch => (release - launch).min(MAX_LAUNCH_WAIT_SECS),
                     _ => 0.,
                 };
@@ -4233,6 +4244,38 @@ fainted!".into(), id: None },
         p.step(0.6, false, false);
         p.step(0.01, false, false);
         assert!(p.choosing());
+    }
+
+    /// FireRed plays a status animation, then the bar, then the faint (BattleScript_BurnTurnDmg: statusanimation, healthbarupdate,
+    /// tryfaintmon): a burn that knocks a Pokemon out shows the look to its end before the bar and the faint begin.
+    #[test]
+    fn a_burn_s_bar_and_faint_wait_for_its_look() {
+        let ev = vec![
+            ShowEvent::StatusAnimation { side: 1, status: 1 << 4 },
+            ShowEvent::HealthBarUpdate { side: 1, from: 2, to: 0, max: 20, plays: true },
+            ShowEvent::DataHpUpdate { side: 1, from: 2, to: 0, max: 20, substitute: false },
+            ShowEvent::FaintAnimation { side: 1 },
+        ];
+        let beats = turn_beats(&ev, false, "", true);
+        let at = |f: &dyn Fn(&Beat) -> bool| beats.iter().position(|b| f(b)).expect("beat");
+        let look = at(&|b| matches!(b, Beat::MoveLook { move_id, .. } if move_id == "B_ANIM_STATUS_BRN"));
+        let end = at(&|b| matches!(b, Beat::UntilLookEnd));
+        let bar = at(&|b| matches!(b, Beat::Bar { .. }));
+        let faint = at(&|b| matches!(b, Beat::Act(Act::Faint { .. })));
+        assert!(look < end && end < bar && bar < faint, "{beats:?}");
+    }
+
+    /// LEECH SEED's drain names its seeder by the animation's argument (battle_util.c 798), any battler of a double: the look runs from
+    /// battler 3 to the drained battler 2, with no attack clip and no wait for one.
+    #[test]
+    fn leech_seed_s_seeder_is_the_animation_s_argument() {
+        let ev = vec![ShowEvent::PlayAnimation { side: 2, anim: "B_ANIM_LEECH_SEED_DRAIN".into(), arg: 3 }];
+        let beats = turn_beats(&ev, false, "", true);
+        assert!(beats.iter().any(|b| matches!(b, Beat::MoveLook { side: 3, target: 2, move_id, .. } if move_id == "MOVE_ABSORB")), "{beats:?}");
+        let mut p = Player::default();
+        p.begin(vec![Beat::MoveLook { side: 1, target: 0, move_id: "MOVE_ABSORB".into(), class: AttackClass::Status, at_self: false, plays: true, charging: false, turn: 0, size: 1 }, Beat::Choose]);
+        p.step(0.01, false, false);
+        assert_eq!(p.look.as_ref().map(|l| l.delay), Some(0.), "a look of its own waits for no attack clip");
     }
 
     /// The camera is the row's (ML-5) and what ends a look gives back the view the battle had: a look on the user alone keeps the attack's

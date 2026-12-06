@@ -94,7 +94,7 @@ impl Kit {
 /// (colour to 4 bits a channel, opacity to twelfths), made the first time it is wanted and kept. A look makes none of its own.
 #[derive(Resource)]
 pub(super) struct Materials {
-    cache: HashMap<(u8, u8, bool, u8, [u8; 3]), Handle<StandardMaterial>>,
+    cache: HashMap<Key, Handle<StandardMaterial>>,
     /// What a piece wears before it is drawn (and is not drawn in).
     pub clear: Handle<StandardMaterial>,
     /// How many shared materials have been made (none may be made while a look plays: the hidden run asserts it; it is also logged beside a slow frame).
@@ -153,8 +153,8 @@ fn external_names() -> &'static [String] {
     EXTERNAL.get().map_or(&[][..], |v| v.as_slice())
 }
 
-/// A shared material's identity: picture (255 none), sheet frame, additive, opacity step, colour steps.
-pub(super) type Key = (u8, u8, bool, u8, [u8; 3]);
+/// A shared material's identity: picture (65535 none; the kit's and Let's Go's pictures share one numbering, 16 bits wide so that no picture is dropped), sheet frame, additive, opacity step, colour steps.
+pub(super) type Key = (u16, u8, bool, u8, [u8; 3]);
 /// Colour to 2 bits a channel (0 to 3 thirds) and opacity to sixths: a small closed set (all of it made at a battle's start).
 const COLOUR_STEPS: f32 = 3.;
 const ALPHA_STEPS: f32 = 6.;
@@ -166,7 +166,7 @@ pub(super) fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3]
         return None;
     }
     let q = |c: f32| (c.clamp(0., 1.) * COLOUR_STEPS).round() as u8;
-    let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n).or_else(|| external_names().iter().position(|e| e == n).map(|i| PICTURES.len() + i))).filter(|i| *i < 250).map_or(255, |i| i as u8);
+    let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n).or_else(|| external_names().iter().position(|e| e == n).map(|i| PICTURES.len() + i))).filter(|i| *i < usize::from(u16::MAX)).map_or(u16::MAX, |i| i as u16);
     Some((which, frame.min(255) as u8, add, a, [q(rgb[0]), q(rgb[1]), q(rgb[2])]))
 }
 
