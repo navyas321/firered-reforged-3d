@@ -68,7 +68,7 @@ pub(super) fn draw(
     mut pieces: Query<(&Piece, &mut Node, &mut BackgroundColor, &mut Visibility)>,
 ) {
     let view = evo.run.as_ref().filter(|r| r.trade.is_some()).and_then(|r| match r.phase {
-        Phase::Hold(t) => trade_cable::cable(t).map(|v| (r, v)),
+        Phase::Hold(t) => trade_cable::cable(super::evolution_screen::trade_mode(r), t).map(|v| (r, v)),
         _ => None,
     });
     let Some((run, cable)) = view else {

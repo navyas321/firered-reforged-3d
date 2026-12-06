@@ -47,6 +47,7 @@ mod letsgo_material;
 mod evolution_screen;
 mod trade_cable;
 mod trade_cable_screen;
+mod trade_scene;
 mod hatch_screen;
 mod after_catch;
 mod scripted_battle;
@@ -1378,8 +1379,10 @@ fn main() {
         .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
         .init_resource::<trade_cable_screen::CableUi>()
+        .init_resource::<trade_scene::TradeScene>()
         .add_systems(Update, trade_cable_screen::draw.after(evolution_screen::update))
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
+        .add_systems(Update, trade_scene::update.after(evolution_screen::stage))
         .init_resource::<hatch_screen::HatchStage>()
         .add_systems(Update, hatch_screen::update.after(evolution_screen::update))
         .add_systems(Update, hatch_screen::stage.after(hatch_screen::update))
