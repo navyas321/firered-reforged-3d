@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Makes fonts/fr3d-signs-medium.ttf and fonts/fr3d-signs-bold.ttf: this project's own tiny fonts, each with ONE glyph, the
-Poke Dollar sign, at the private-use code point U+E000 (BL-3245).
+"""Makes fonts/fr3d-signs-medium.ttf and fonts/fr3d-signs-bold.ttf: this project's own tiny fonts, each with three glyphs: the
+Poke Dollar sign at the private-use code point U+E000 (BL-3245), and FireRed's male and female signs at U+E001 and U+E002
+(NIDORAN's names carry them; Poppins has neither).
 
 Plain Python, no dependency: it reads the bundled Poppins file of the same weight (unitsPerEm, vertical metrics, the capital
 P's advance, bounding box, stem and bowl) and writes the TrueType tables itself (head, hhea, maxp, OS/2, hmtx, cmap, loca,
@@ -23,6 +24,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONTS = os.path.join(os.path.dirname(HERE), "fonts")
 SIGN = 0xE000
+MALE = 0xE001
+FEMALE = 0xE002
 WEIGHTS = [("Medium", 500, "Poppins-Medium.ttf", "fr3d-signs-medium.ttf"), ("Bold", 700, "Poppins-Bold.ttf", "fr3d-signs-bold.ttf")]
 
 
@@ -200,6 +203,60 @@ def design(m):
     return [ink, counter] + bars
 
 
+def ring(cx, cy, r_out, r_in):
+    """A ring: the outer circle clockwise, the inner one counter-clockwise (ink between)."""
+    outer = [(cx + r_out, cy, True)] + arc(cx, cy, r_out, 0, -360)[:-1]
+    inner = [(cx + r_in, cy, True)] + arc(cx, cy, r_in, 0, 360)[:-1]
+    return [outer, inner]
+
+
+def bar(x0, y0, x1, y1, thick):
+    """A straight bar of `thick` along the line from (x0, y0) to (x1, y1), clockwise."""
+    dx, dy = x1 - x0, y1 - y0
+    n = math.hypot(dx, dy)
+    ux, uy = -dy / n * thick / 2, dx / n * thick / 2
+    return [(x0 - ux, y0 - uy, True), (x0 + ux, y0 + uy, True), (x1 + ux, y1 + uy, True), (x1 - ux, y1 - uy, True)]
+
+
+def design_male(m):
+    """FireRed's male sign (latin_normal.png, glyph 0xB5): a ring with an arrow out of its upper right, the height of the capitals.
+    Overlapping clockwise contours are one shape (the fill is non-zero winding)."""
+    cap = m["cap_height"] or m["outer"][3]
+    stroke = 0.82 * m["stem"]
+    r = 0.30 * cap
+    pad = 0.06 * cap
+    cx, cy = pad + r, r
+    far = cap - cy                           # how far up and to the right the arrow's tip is from the ring's middle
+    tip = (cx + far, cap)
+    head = 0.42 * cap
+    edge = r - stroke / 2
+    k = math.sqrt(0.5)
+    shaft = bar(cx + edge * k, cy + edge * k, tip[0] - stroke / 2, tip[1] - stroke / 2, stroke)
+    arrow = [(tip[0] - head, tip[1], True), (tip[0], tip[1], True), (tip[0], tip[1] - head, True), (tip[0] - stroke, tip[1] - head, True),
+             (tip[0] - stroke, tip[1] - stroke, True), (tip[0] - head, tip[1] - stroke, True)]
+    return ring(cx, cy, r, r - stroke) + [ink(shaft), ink(arrow)], int(round(tip[0] + pad))
+
+
+def design_female(m):
+    """FireRed's female sign (glyph 0xB6): a ring with a cross under it, the height of the capitals."""
+    cap = m["cap_height"] or m["outer"][3]
+    stroke = 0.82 * m["stem"]
+    r = 0.27 * cap
+    pad = 0.07 * cap
+    cx, cy = pad + 0.27 * cap, cap - r
+    arm = 0.25 * cap
+    cross = 0.27 * cap
+    stem = [(cx - stroke / 2, cy - r + stroke / 2, True), (cx + stroke / 2, cy - r + stroke / 2, True), (cx + stroke / 2, 0, True), (cx - stroke / 2, 0, True)]
+    across = [(cx - arm, cross + stroke / 2, True), (cx + arm, cross + stroke / 2, True), (cx + arm, cross - stroke / 2, True), (cx - arm, cross - stroke / 2, True)]
+    return ring(cx, cy, r, r - stroke) + [ink(stem), ink(across)], int(round(cx + max(arm, r) + pad))
+
+
+def ink(c):
+    """The contour wound clockwise, as TrueType ink is."""
+    area = sum(c[i][0] * c[(i + 1) % len(c)][1] - c[(i + 1) % len(c)][0] * c[i][1] for i in range(len(c)))
+    return c if area < 0 else c[::-1]
+
+
 def rounded(contours):
     out = []
     for c in contours:
@@ -265,26 +322,35 @@ def name_table(weight_name, family):
 
 def build(weight_name, weight_class, m):
     upm = m["upm"]
-    contours = rounded(design(m))
-    glyph, (x_min, y_min, x_max, y_max) = glyph_bytes(contours)
-    advance = m["advance"]
-    notdef = b""
-    glyf = notdef + glyph
-    loca = struct.pack(">III", 0, 0, len(glyf))
+    male, male_advance = design_male(m)
+    female, female_advance = design_female(m)
+    # glyph 0 is empty (.notdef); 1 the Poke Dollar sign, 2 the male sign, 3 the female sign
+    glyphs = [(rounded(design(m)), m["advance"]), (rounded(male), male_advance), (rounded(female), female_advance)]
+    glyf, loca, hmtx, boxes = b"", struct.pack(">I", 0), struct.pack(">Hh", 0, 0), []
+    loca += struct.pack(">I", 0)
+    for contours, advance in glyphs:
+        data, box = glyph_bytes(contours)
+        glyf += data
+        loca += struct.pack(">I", len(glyf))
+        hmtx += struct.pack(">Hh", advance, box[0])
+        boxes.append(box)
+    x_min, y_min = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    x_max, y_max = max(b[2] for b in boxes), max(b[3] for b in boxes)
+    advance = max(a for _, a in glyphs)
+    points = max(sum(len(c) for c in cs) for cs, _ in glyphs)
     head = struct.pack(">IIIIHHqqhhhhHHhhh", 0x00010000, 0x00010000, 0, 0x5F0F3CF5, 0x000B, upm, 0, 0, x_min, y_min, x_max, y_max,
                        1 if weight_name == "Bold" else 0, 8, 2, 1, 0)
     hhea = struct.pack(">IhhhHhhhhhhhhhhhH", 0x00010000, m["ascent"], m["descent"], m["line_gap"], advance, x_min, 0,
-                       x_max, 1, 0, 0, 0, 0, 0, 0, 0, 2)
-    maxp = struct.pack(">IHHHHHHHHHHHHHH", 0x00010000, 2, len(contours) and sum(len(c) for c in contours), len(contours), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+                       x_max, 1, 0, 0, 0, 0, 0, 0, 0, 4)
+    maxp = struct.pack(">IHHHHHHHHHHHHHH", 0x00010000, 4, points, max(len(cs) for cs, _ in glyphs), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
     sel = 0x20 if weight_name == "Bold" else 0x40
     os2 = struct.pack(">HhHHH", 4, advance, weight_class, 5, 0) + struct.pack(">8h", *([0] * 8)) + struct.pack(">hhh", 0, 0, 0)
-    os2 += bytes(10) + struct.pack(">IIII", 0, 1 << 28, 0, 0) + b"FR3D" + struct.pack(">HHH", sel, SIGN, SIGN)
+    os2 += bytes(10) + struct.pack(">IIII", 0, 1 << 28, 0, 0) + b"FR3D" + struct.pack(">HHH", sel, SIGN, FEMALE)
     os2 += struct.pack(">hhh", *m["typo"]) + struct.pack(">HH", *m["win"]) + struct.pack(">II", 0, 0)
     os2 += struct.pack(">hhHHH", m["x_height"], m["cap_height"], 0, 0x20, 0)
     assert len(os2) == 96, len(os2)
-    hmtx = struct.pack(">HhHh", 0, 0, advance, x_min)
-    # cmap: one format 4 subtable for the Windows Unicode BMP: U+E000 -> glyph 1.
-    sub = struct.pack(">HHHHHHH", 4, 32, 0, 4, 4, 1, 0) + struct.pack(">HH", SIGN, 0xFFFF) + struct.pack(">H", 0)
+    # cmap: one format 4 subtable for the Windows Unicode BMP: U+E000 to U+E002 -> glyphs 1 to 3.
+    sub = struct.pack(">HHHHHHH", 4, 32, 0, 4, 4, 1, 0) + struct.pack(">HH", FEMALE, 0xFFFF) + struct.pack(">H", 0)
     sub += struct.pack(">HH", SIGN, 0xFFFF) + struct.pack(">HH", (1 - SIGN) & 0xFFFF, 1) + struct.pack(">HH", 0, 0)
     assert len(sub) == 32
     cmap = struct.pack(">HH", 0, 1) + struct.pack(">HHI", 3, 1, 12) + sub

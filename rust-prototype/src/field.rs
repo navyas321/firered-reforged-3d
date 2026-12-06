@@ -962,9 +962,7 @@ impl Vm {
                 let i = self.byte(data)? as usize;
                 let slot = usize::from(self.value(data, state)?);
                 let m = state.party.get(slot).ok_or("Invalid party slot")?;
-                let name = m.nickname.clone().unwrap_or_else(|| {
-                    core.ids.iter().find(|(k, v)| **v == m.species && k.starts_with("SPECIES_")).map_or_else(String::new, |(k, _)| k.trim_start_matches("SPECIES_").replace('_', " "))
-                });
+                let name = m.nickname.clone().unwrap_or_else(|| core.species_label(m.species));
                 *self.strings.get_mut(i).ok_or("Invalid string buffer")? = name;
             }
             "addmoney" | "removemoney" | "checkmoney" => {
