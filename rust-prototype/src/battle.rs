@@ -2533,6 +2533,9 @@ pub struct Battle {
     /// TA-1, TA-2: the TRAINERS and WILD POKEMON rows and this trainer's level (`ai_smart`); a battle from before the rows is ORIGINAL.
     #[serde(default)]
     pub smart_ai: crate::ai_smart::Rules,
+    /// TA-6: what a SMART trainer has seen of the player's side (kinds and the moves they showed), kept when the player switches.
+    #[serde(default)]
+    pub seen: crate::ai_smart::Seen,
     /// BATTLE_TYPE_LEGENDARY (StartLegendaryBattle): the song is MUS_VS_LEGEND and the way in is the blur (battle_blur.rs).
     #[serde(default)]
     pub legendary: bool,
@@ -3026,6 +3029,7 @@ impl Battle {
             ],
             is_wild: false,
             smart_ai: Default::default(),
+            seen: Default::default(),
             legendary: false,
             legendary_song: 0,
             roamer: false,
@@ -3185,6 +3189,7 @@ impl Battle {
             ],
             is_wild: false,
             smart_ai: Default::default(),
+            seen: Default::default(),
             legendary: false,
             legendary_song: 0,
             roamer: false,
@@ -3331,6 +3336,7 @@ impl Battle {
             log: vec![format!("Wild {w_name} appeared! Go, {p_name}!")],
             is_wild: true,
             smart_ai: Default::default(),
+            seen: Default::default(),
             legendary: false,
             legendary_song: 0,
             roamer: false,
@@ -4372,6 +4378,11 @@ impl Battle {
         if self.mons[1].moves.is_empty() {
             return Err("The wild Pok\u{e9}mon has no move".into());
         }
+        // TA-9: an event Pokemon (a legendary, a static or roaming one) thinks like a seasoned trainer under TRAINERS: SMART.
+        if self.is_wild && (self.legendary || self.roamer) && self.smart_ai.smart_trainers && !TELLING.with(std::cell::Cell::get) {
+            let view = self.ai_view();
+            return choose_smart(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split, view, crate::ai_smart::Level::Seasoned);
+        }
         if self.is_wild && self.smart_ai.sensible_wild && !TELLING.with(std::cell::Cell::get) {
             let view = self.ai_view();
             return choose_sensible(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split, view);
@@ -5386,6 +5397,10 @@ impl Battle {
             },
         };
         let slots = [player_slot, enemy_slot];
+        {
+            let (kind, mv) = (self.mons[0].species.clone(), self.mons[0].moves[player_slot].clone());
+            self.seen.see_move(&kind, &mv);
+        }
         self.chosen_move = [Some(self.mons[0].moves[player_slot].clone()), Some(self.mons[1].moves[enemy_slot].clone()), None, None];
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
