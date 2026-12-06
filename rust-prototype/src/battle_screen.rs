@@ -1961,9 +1961,9 @@ pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, int
     }
     match action {
         Action::Move(slot) => slot < own_moves,
-        // CT-5: a ball may be thrown at a trainer's Pokemon too, as FireRed's BAG lets it (the battle says why it is no use: "The TRAINER
-        // blocked the BALL!" and "Don't be a thief!"); running is for a wild one.
-        Action::Catch | Action::BallPrev | Action::BallNext => is_wild || integrated,
+        // The ball's quick button is for a wild battle: a trainer's battle has no such cell (the owner: its button read just "-"); a ball
+        // may still be thrown at a trainer's Pokemon through the BAG (CT-5: "The TRAINER blocked the BALL!"). Running is for a wild one.
+        Action::Catch | Action::BallPrev | Action::BallNext => is_wild,
         Action::Run => is_wild,
         // MG-4: only while a Mega Evolution is on offer.
         Action::Mega => mega,
@@ -2039,6 +2039,13 @@ pub(super) fn command_cells(own_moves: usize, is_wild: bool, integrated: bool, p
     };
     [BAR_CELLS[0].iter().filter(has).copied().collect(), BAR_CELLS[1].iter().filter(has).copied().collect()]
 }
+/// How many columns the button of the second row `cell` takes: in a trainer's battle (no ball's cell, no RUN) the commands share the
+/// row, BAG and POKéMON half each; a wild battle's and the practice battle's cells take one column each. A row whose cells do not
+/// divide the columns evenly keeps one column each, packed from the left.
+pub(super) fn cell_span(row: usize, cells: &[Vec<Cell>; 2], columns: usize, is_wild: bool) -> u16 {
+    let n = cells[row].len();
+    if row == 1 && !is_wild && n > 0 && columns % n == 0 { (columns / n) as u16 } else { 1 }
+}
 /// The columns both rows share: the larger row's count, and never under `MIN_COLUMNS`.
 pub(super) fn grid_columns(rows: &[Vec<Cell>; 2]) -> usize {
     rows.iter().map(Vec::len).max().unwrap_or(0).max(MIN_COLUMNS)
@@ -2088,9 +2095,17 @@ pub(super) fn fit_command_bar(
     // Every button of the bar's table is shown where its cell is and hidden where it is not (the ball's arrows are `draw`'s:
     // they show only when more than one kind of ball is carried).
     let holds = |cells: &[Vec<Cell>], a: &Action| cells.iter().flatten().any(|c| matches!(c, Cell::Button(b) if b == a) || (matches!(c, Cell::Ball) && matches!(a, Action::Catch | Action::BallPrev | Action::BallNext)));
+    let span = cell_span(1, &cells, columns, screen.battle.is_wild);
     for (action, mut node) in &mut buttons {
         if !holds(&BAR_CELLS.map(|r| r.to_vec()), action) {
             continue;
+        }
+        // The second row's buttons take their span of the grid (a trainer's BAG and POKéMON, half the row each).
+        if BAR_CELLS[1].iter().any(|c| matches!(c, Cell::Button(b) if b == action)) {
+            let want = if span > 1 { GridPlacement::span(span) } else { GridPlacement::auto() };
+            if node.grid_column != want {
+                node.grid_column = want;
+            }
         }
         let want = if !holds(&cells, action) {
             Display::None
@@ -3089,8 +3104,8 @@ mod tests {
             let first: Vec<Cell> = (0..moves).map(|i| m(Action::Move(i))).collect();
             let cases = [
                 ("wild", true, true, vec![m(Action::Run), m(Action::Bag), m(Action::Team), Cell::Ball]),
-                // A trainer's battle has the ball's cell too: the throw is refused ("Don't be a thief!").
-                ("trainer", false, true, vec![m(Action::Bag), m(Action::Team), Cell::Ball]),
+                // A trainer's battle has no ball's cell (it read just "-"): BAG and POKéMON, half the row each.
+                ("trainer", false, true, vec![m(Action::Bag), m(Action::Team)]),
                 ("practice", true, false, vec![m(Action::Run), Cell::Ball, m(Action::Reset), m(Action::Close)]),
             ];
             for (what, wild, integrated, second) in cases {
@@ -3124,6 +3139,27 @@ mod tests {
                 }
                 assert!(shown[0] == first && shown[1] == second, "{moves} moves, {what}: {shown:?}");
                 assert!(shown[0] == command_cells(moves, wild, integrated, 0, false, false)[0] && shown[1] == command_cells(moves, wild, integrated, 0, false, false)[1], "{what}: the layout is built from command_cells");
+                // The owner's find: no button of any battle reads empty or "-", and in a trainer's battle the second row is exactly BAG and
+                // POKéMON, each spanning half the row (two of four columns); everywhere else a cell takes one column.
+                {
+                    let mut labels = world.query::<(&super::ButtonLabel, &Text)>();
+                    for (label, text) in labels.iter(world) {
+                        if shown.iter().flatten().any(|c| *c == Cell::Button(label.0)) {
+                            assert!(!text.0.trim().is_empty() && text.0.trim() != "-", "{moves} moves, {what}: a button reads {:?}", text.0);
+                        }
+                    }
+                    let mut buttons = world.query::<(&Action, &Node)>();
+                    for (action, node) in buttons.iter(world) {
+                        if node.display == Display::None || !matches!(action, Action::Bag | Action::Team | Action::Run) {
+                            continue;
+                        }
+                        let want = if what == "trainer" { GridPlacement::span(2) } else { GridPlacement::auto() };
+                        assert!(node.grid_column == want, "{moves} moves, {what}: {action:?} spans {:?}", node.grid_column);
+                    }
+                    if what == "trainer" {
+                        assert!(shown[1] == vec![m(Action::Bag), m(Action::Team)] && grid_columns(&[first.clone(), second.clone()]) == 4, "a trainer's second row holds BAG and POKéMON on four columns");
+                    }
+                }
                 let want = grid_columns(&[first.clone(), second.clone()]);
                 let grid: Vec<bevy::ui::RepeatedGridTrack> = bevy::ui::RepeatedGridTrack::flex(want as u16, 1.);
                 assert!(columns[0] == grid && columns[1] == grid && want >= MIN_COLUMNS, "{moves} moves, {what}: both rows on {want} columns");

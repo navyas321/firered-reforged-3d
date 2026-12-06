@@ -266,7 +266,7 @@ pub(super) fn draw(
                                     n.spawn(kit.text(t::DETAIL_NUMBER, shown.rows[i].1.clone(), t::INK_SOFT));
                                 }
                                 if let Some(bag) = &shown.in_bag {
-                                    n.spawn(kit.text(t::BODY, bag.clone(), t::INK_SOFT));
+                                    n.spawn(kit.text(t::DETAIL_NUMBER, bag.clone(), t::INK));
                                 }
                             });
                         });
@@ -282,7 +282,7 @@ pub(super) fn draw(
                 parts::dim(root);
                 root.spawn(Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() })
                     .with_children(|q| match &shop.mode {
-                        Mode::BuyCount { n, .. } | Mode::SellCount { n, .. } => count_dialog(q, &kit, &question, *n, shown.quantity.as_deref().unwrap_or("")),
+                        Mode::BuyCount { n, .. } | Mode::SellCount { n, .. } => count_dialog(q, &kit, &question, *n, shown.quantity.as_deref().unwrap_or(""), shown.in_bag.as_deref()),
                         Mode::BuyConfirm { yes, .. } | Mode::SellConfirm { yes, .. } => parts::dialog(q, &kit, &question, *yes, None, accent),
                         _ => parts::question_box(q, &kit, &question, t::DIALOG_W, cue),
                     });
@@ -303,14 +303,41 @@ pub(super) fn draw(
     draw.shown = shown;
 }
 
-/// FireRed's quantity box: the question, the amount with what it comes to, in a centred panel.
-fn count_dialog(q: &mut ChildSpawnerCommands, kit: &Kit, question: &str, _n: u16, line: &str) {
+/// The quantity box's own line: the amount with what it comes to, and how many the bag already holds (FireRed's "IN BAG" window beside the
+/// quantity box), so the player sees it while choosing an amount.
+pub(super) fn count_line(line: &str, in_bag: Option<&str>) -> String {
+    match in_bag {
+        Some(bag) => format!("{line}      {bag}"),
+        None => line.to_string(),
+    }
+}
+
+/// FireRed's quantity box: the question, the amount with what it comes to and "IN BAG xx", in a centred panel.
+fn count_dialog(q: &mut ChildSpawnerCommands, kit: &Kit, question: &str, _n: u16, line: &str, in_bag: Option<&str>) {
     parts::panel(
         q,
         Node { width: px(t::DIALOG_W), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() },
         |d| {
             d.spawn(kit.text(t::BODY, question, t::INK));
-            d.spawn(Node { justify_content: JustifyContent::Center, ..default() }).with_child(kit.text(t::DETAIL_NUMBER, line, t::INK));
+            d.spawn(Node { justify_content: JustifyContent::Center, ..default() }).with_child(kit.text(t::DETAIL_NUMBER, count_line(line, in_bag), t::INK));
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count_line;
+    use firered_native_prototype::shops::Shops;
+
+    /// The amount popup says how many the bag already holds, beside the amount and its price (the owner, 12-05; FireRed's "IN BAG" window
+    /// beside the quantity box), from the game's own line.
+    #[test]
+    fn the_amount_popup_says_how_many_are_in_the_bag() {
+        let shops = Shops::load(std::path::Path::new("data/shops.json")).unwrap();
+        let bag = shops.say("gText_InBagVar1", &["5"]);
+        assert!(bag.contains("IN BAG") && bag.contains('5'), "{bag}");
+        let popup = count_line("×01   \u{E000}200", Some(&bag));
+        assert!(popup.contains("×01") && popup.contains(&bag), "{popup}");
+        assert_eq!(count_line("×01", None), "×01");
+    }
 }

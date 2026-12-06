@@ -1391,7 +1391,7 @@ fn give_double_exp(screen: &mut super::battle_screen::Screen, session: &mut Sess
             if by_team {
                 if !shared {
                     // MODERN BATTLES' own line, the same as the single battle's (no FireRed id).
-                    screen.battle.say_all([(TEAM_SHARE_LINE.to_string(), None)]);
+                    screen.battle.say_all([(TEAM_SHARE_LINE.to_string(), Some(TEAM_SHARE_ID))]);
                     shared = true;
                 }
             } else {
@@ -2054,7 +2054,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 // One line for the rest of the team (ES-2), before the first of them grows.
                 if !shared {
                     // MODERN BATTLES' own (the EXP. SHARE row for the whole team).
-                    screen.battle.say(TEAM_SHARE_LINE, None);
+                    screen.battle.say(TEAM_SHARE_LINE, Some(TEAM_SHARE_ID));
                     shared = true;
                 }
             } else {
@@ -2097,6 +2097,9 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
 
 /// ES-2's one line when the EXP. SHARE row shares with the rest of the team.
 pub(super) const TEAM_SHARE_LINE: &str = "The rest of your team gained EXP. Points thanks to the EXP. SHARE!";
+/// Its line's id: a page that waits for A like FireRed's own "Foe fainted!" and "gained EXP. Points!" pages (the owner: it must not pass by
+/// itself). A page id is any id that ends in the page mark (`engine::page_id`).
+pub(super) const TEAM_SHARE_ID: &str = "MODERN_TEAM_SHARE#";
 
 /// The one in battle at a won battle's end: its levels from this battle are on its battle copy; the team
 /// copy takes them, and the moves of those levels are learned, owed or asked (BL-2967, D-57).
@@ -7546,6 +7549,14 @@ mod trainer_battle_tests {
         let (gained, _, log) = run(false);
         assert_eq!(gained[1..], [0, 0, 0, 0], "OFF, the holder's share 0 here: nobody else gains");
         assert!(!log.iter().any(|l| l == TEAM_SHARE_LINE));
+    }
+
+    /// The Modern EXP. SHARE line waits for A (the owner, 12-05): its id is a page id, so the battle director makes it a page that holds for
+    /// the button, not a line that passes by itself.
+    #[test]
+    fn the_exp_share_line_waits_for_a() {
+        assert!(firered_native_prototype::engine::waits_for_button(TEAM_SHARE_ID));
+        assert!(TEAM_SHARE_ID.starts_with("MODERN_"), "not one of FireRed's ids");
     }
 
     /// BL-3234: a team member that did not battle and grows a level from the team's share is told of, in FireRed's own
