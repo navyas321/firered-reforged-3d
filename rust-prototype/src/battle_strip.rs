@@ -257,7 +257,7 @@ fn standing_breaks(frame: Frame, ground: &Ground, st: &Standing) -> Option<Strin
             return Some(format!("the place at {:.1},{:.1} is under solid scenery", w.x, w.z));
         }
         if ((ground.height)(w.x, w.z) - frame.origin.y).abs() > LEVEL_STEP {
-            return Some(format!("the place at {:.1},{:.1} is more than a metre from RED's level", w.x, w.z));
+            return Some(format!("the place at {:.1},{:.1} is more than a metre from the player's level", w.x, w.z));
         }
     }
     for p in st.free {
