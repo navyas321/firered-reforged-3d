@@ -229,6 +229,13 @@ pub fn moon_amount(hour: f32) -> f32 {
     let h = hour.rem_euclid(24.);
     if h >= 12. { smooth(SUNSET, SUNSET + 1.5, h) } else { 1. - smooth(4.5, SUNRISE, h) }
 }
+/// D-562: the colour of the light that fills a room's way out: warm by day, dim blue at night, between across dawn and dusk.
+pub fn exit_light(hour: f32) -> [f32; 3] {
+    const DAY: [f32; 3] = [1., 0.93, 0.72];
+    const NIGHT: [f32; 3] = [0.10, 0.14, 0.30];
+    let t = daylight(hour);
+    [0, 1, 2].map(|i| NIGHT[i] + (DAY[i] - NIGHT[i]) * t)
+}
 /// How much the day's own light is on (0 to 1): the bands of TD-3, dawn 5 to 7 in, dusk 18 to 20 out.
 fn daylight(hour: f32) -> f32 {
     let h = hour.rem_euclid(24.);
@@ -504,5 +511,14 @@ mod tests {
         assert_eq!(serde_json::from_str::<DayNight>("\"always_day\"").unwrap(), DayNight::AlwaysDay);
         assert_eq!(DayNight::GameTime.label(), "GAME TIME");
         assert!(DayNight::GameTime.runs_game_clock() && !DayNight::PcClock.runs_game_clock() && !DayNight::AlwaysDay.runs_game_clock());
+    }
+
+    /// D-562: the light in a way out is warm and bright by day, dim and blue at night, and eases between across dawn and dusk.
+    #[test]
+    fn the_light_in_a_way_out_follows_the_hour() {
+        let (noon, night, dusk) = (exit_light(12.), exit_light(0.), exit_light(19.));
+        assert!(noon[0] > 0.95 && noon[0] > noon[2], "warm by day: {noon:?}");
+        assert!(night[2] > night[0] && night[0] < 0.2, "dim blue at night: {night:?}");
+        assert!(dusk[0] < noon[0] && dusk[0] > night[0], "between at dusk: {dusk:?}");
     }
 }
