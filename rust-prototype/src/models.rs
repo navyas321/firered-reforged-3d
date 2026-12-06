@@ -2115,7 +2115,7 @@ pub(super) fn update(
                 // Every person is drawn where its own movement or a script has it (PA-5: MAP SCENES no
                 // longer decides whether people move).
                 if id != 0 && !field.actors.map.is_empty() {
-                    if let Some((at, facing)) = field.actors.displayed(id) {
+                    if let Some((at, facing)) = field.actors.displayed_apart(id) {
                         // A Pokemon FireRed places in the world never reaches into a solid cell (SLOWBRO's tail into Cerulean's house):
                         // it is turned and nudged within its cell by `settle`, standing still on a cell of the map the player is on.
                         let (at, facing) = match thing.filter(|t| t.pokemon).and_then(|_| firered_native_prototype::people_models::table().foot_of_key(&root.key)) {

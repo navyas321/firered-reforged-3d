@@ -4379,7 +4379,7 @@ pub(super) fn animate(
                 Visibility::Hidden
             };
         }
-        if let Some((at, facing)) = field.actors.displayed(part.id) {
+        if let Some((at, facing)) = field.actors.displayed_apart(part.id) {
             let mut rotation = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
             // The VS SEEKER's marks face the camera (TS-3), and the "X" bars lean over (their tilt).
             if part.emote && part.kind != firered_native_prototype::actors::EMOTE_EXCLAMATION {
