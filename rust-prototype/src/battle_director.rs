@@ -317,6 +317,18 @@ fn turn_trap_look_of(e: &ShowEvent) -> Option<Beat> {
     Some(Beat::MoveLook { side, target: side, move_id: firered_native_prototype::status_looks::trap_id(move_id).into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 })
 }
 
+/// LEECH SEED's drain (BattleScript_LeechSeedTurnDrain: playanimation BS_ATTACKER, B_ANIM_LEECH_SEED_DRAIN): General_LeechSeedDrain takes its
+/// two Pokemon from the animation's argument (the HP receiver, the seeder, is the animation's attacker; the drained one its target) and
+/// goes to Move_ABSORB, so ABSORB's own look plays from the seeder's side to the seeded Pokemon's. The event's side is the drained one.
+fn leech_seed_look_of(e: &ShowEvent) -> Option<Beat> {
+    let ShowEvent::PlayAnimation { side, anim, .. } = e else { return None };
+    if anim != "B_ANIM_LEECH_SEED_DRAIN" {
+        return None;
+    }
+    let drained = usize::from(*side);
+    Some(Beat::MoveLook { side: 1 - drained, target: drained, move_id: "MOVE_ABSORB".into(), class: AttackClass::Special, at_self: false, plays: true, charging: false, turn: 0, size: 1 })
+}
+
 fn status_look_of(e: &ShowEvent) -> Option<Beat> {
     let (side, key) = match e {
         ShowEvent::StatusAnimation { side, status } => {
@@ -883,6 +895,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
         beats.extend(status_look_of(e));
         beats.extend(stat_look_of(e));
         beats.extend(turn_trap_look_of(e));
+        beats.extend(leech_seed_look_of(e));
         match e {
             ShowEvent::Line { text, .. } if text.trim().is_empty() => {}
             ShowEvent::Line { text, id } => {
@@ -4849,6 +4862,9 @@ added to the POKéDEX.".into()), Beat::Flow(FlowStage::Dex), Beat::Flow(FlowStag
         ] {
             assert!(on(&status(e), 0, id), "{id}");
         }
+        // LEECH SEED's drain (General_LeechSeedDrain goes to Move_ABSORB): ABSORB's look runs from the seeder's side to the drained one.
+        let drain = turn_beats(&[ShowEvent::PlayAnimation { side: 1, anim: "B_ANIM_LEECH_SEED_DRAIN".into(), arg: 0 }], false, "", true);
+        assert!(drain.iter().any(|b| matches!(b, Beat::MoveLook { side: 0, target: 1, move_id, plays: true, .. } if move_id == "MOVE_ABSORB")));
         let other = turn_beats(&[ShowEvent::PlayAnimation { side: 1, anim: "B_ANIM_TURN_TRAP".into(), arg: 0 }], false, "", true);
         assert!(!other.iter().any(|b| matches!(b, Beat::MoveLook { .. })));
     }
