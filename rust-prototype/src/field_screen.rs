@@ -428,6 +428,10 @@ impl Field {
     pub(super) fn foe_party_len(&self) -> usize {
         self.trainer_party_len
     }
+    /// The trainer's party slot of the Pokemon in battle.
+    pub(super) fn foe_active_index(&self) -> usize {
+        self.trainer_active_index
+    }
     /// The trainer's party balls (party_balls.rs): the one in battle (its live HP and status), the ones still to come and the fainted ones,
     /// each in its own place of the trainer's party order.
     pub(super) fn foe_balls(&self, hp: u16, status: u32) -> [super::party_balls::Ball; super::party_balls::SLOTS] {
@@ -711,11 +715,9 @@ impl Field {
                     }
                     self.sighting = Some(Sighting::new(id, (distance - 1) as u8, script));
                     simulation.game.script_locked = true;
-                    // TS-5: the player turns to face the trainer, except under FireRed original's rules, where the
-                    // player is never turned (trainer_see.c).
-                    if session.state.rules().preset() != firered_native_prototype::core::Preset::FireRed {
-                        simulation.game.facing = firered_native_prototype::Cell(-facing.0, -facing.1);
-                    }
+                    // TS-5: the player turns to face the trainer, under every preset (the owner: Modern's turn looks right,
+                    // so FireRed original's rules turn him too, where trainer_see.c leaves him facing the way he was).
+                    simulation.game.facing = firered_native_prototype::Cell(-facing.0, -facing.1);
                     return Ok(());
                 }
             }
@@ -985,6 +987,7 @@ pub(super) fn practice_rival(
     battle.set_modern_abilities(state.rules().abilities() && battle_data.modern_numbers);
     set_mega(&mut battle, data, state, battle_data.modern_numbers);
     battle.set_badges(badge_bits(state));
+    battle.set_obedience_badges(real_badge_bits(state));
     battle.set_owner(state.trainer_id, state.player_name());
     battle.flags = 0;
     battle.first_battle = true;
@@ -1092,6 +1095,7 @@ fn start_trainer_battle(
         battle.battle.set_mega_opponent(&t.name);
     }
     battle.battle.set_badges(badge_bits(&session.state));
+    battle.battle.set_obedience_badges(real_badge_bits(&session.state));
     battle.battle.set_owner(session.state.trainer_id, session.state.player_name());
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
     // trainers use the ordinary accuracy and critical paths.
@@ -1166,6 +1170,7 @@ fn start_double_battle(
     battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
     set_mega(&mut battle.battle, &session.data, &session.state, battle.modern);
     battle.battle.set_badges(badge_bits(&session.state));
+    battle.battle.set_obedience_badges(real_badge_bits(&session.state));
     battle.battle.set_owner(session.state.trainer_id, session.state.player_name());
     battle.battle.exp_stops = true;
     battle.battle.begin()?;
@@ -1653,11 +1658,12 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.get(pick)) {
         // One string of two pages (sText_EnemyAboutToSwitchPkmn): the first is followed by "\p" and waits for the button
         // (its id carries the page mark), the question, the string's last page, does not: the chooser opens at once.
-        b.say(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN#"));
-        b.say(format!("Will {} change POKéMON?", session.state.player_name()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
+        let [about, question] = super::battle_screen::shift_pages(&field.trainer_label, &next.name, &session.state.player_name());
+        b.say(about, Some("STRINGID_ENEMYABOUTTOSWITCHPKMN#"));
+        b.say(question, Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
         b.winner = None;
         // The first page stays up above the question while the chooser is open (the owner: which Pokemon is coming next).
-        battle.about = Some(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()));
+        battle.about = Some(super::battle_screen::shift_pages(&field.trainer_label, &next.name, &session.state.player_name())[0].clone());
         field.shift_pending = true;
         // The party screen is not opened yet: the fainted line waits for its button, the two lines follow, then the YES/NO box
         // (Cmd_yesnobox); YES opens the party screen (team_in_battle), NO lets the foe's next Pokémon come in.
@@ -2173,6 +2179,11 @@ pub(super) fn badge_bits(state: &firered_native_prototype::core::State) -> u8 {
     (0..8u16).filter(|n| state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).fold(0, |bits, n| bits | (1 << n))
 }
 
+/// The badges the player holds, whatever the rules say about stat boosts: what a traded Pokemon's obedience reads (IsMonDisobedient), under both presets.
+pub(super) fn real_badge_bits(state: &firered_native_prototype::core::State) -> u8 {
+    (0..8u16).filter(|n| state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).fold(0, |bits, n| bits | (1 << n))
+}
+
 /// MEGA EVOLUTION as a battle starts (MG-1, MG-4): the rules row (on only with MODERN BATTLES' numbers, as every Modern rule here)
 /// and whether the bag holds the KEY STONE. The other side's Key Stone is the trainer logic's, never given here.
 pub(super) fn set_mega(battle: &mut firered_native_prototype::battle::Battle, data: &firered_native_prototype::core::Data, state: &firered_native_prototype::core::State, modern: bool) {
@@ -2358,6 +2369,7 @@ pub(super) fn begin_wild_battle_as(
     battle.battle.set_modern_abilities(state.rules().abilities() && battle.modern);
     set_mega(&mut battle.battle, data, state, battle.modern);
     battle.battle.set_badges(badge_bits(state));
+    battle.battle.set_obedience_badges(real_badge_bits(state));
     battle.battle.set_owner(state.trainer_id, state.player_name());
     battle.battle.set_ghost(ghost);
     battle.battle.begin()?;
@@ -3489,7 +3501,8 @@ pub(super) fn update(
                 };
                 // Where wild Pokémon roam the grass, a battle starts only by touching one (BL-2866):
                 // Repel counting and poison above still run on every step, the hidden roll does not.
-                if roamers.applies && terrain != WATER_TERRAIN {
+                // (Grass that holds none keeps FireRed's step roll at the map's rate: `covers`.)
+                if roamers.applies && terrain != WATER_TERRAIN && roamers.state.covers(&cur_cell.0, cur_cell.1) {
                     return Ok(());
                 }
                 // DoWildEncounterRateTest: 80 percent of the rate while on the bike (here: ridden).
@@ -6363,6 +6376,64 @@ mod map_load_tests {
 }
 
 #[cfg(test)]
+mod sighting_turn_tests {
+    use super::*;
+
+    /// TS-5, through the field's own scene: a trainer who sees the player turns him to face it under every preset, FireRed original's
+    /// rules included (the owner: Modern's turn is the one to keep everywhere).
+    #[test]
+    fn a_trainer_who_sees_him_turns_him_under_every_preset() {
+        use firered_native_prototype::core::{Play, Rules};
+        use firered_native_prototype::Cell;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for (name, rules) in [("FireRed", Rules::firered()), ("Modern", Rules::modern())] {
+            let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+            let mut session = Session::new_game_as(Default::default(), &mut game, &world, Play::Story);
+            session.state.rules = Some(rules);
+            let mut simulation = Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            };
+            let mut field = Field::new(0);
+            field.scene(&mut simulation, &mut session, true).unwrap();
+            let (at, facing, sight) = field
+                .actors
+                .actors
+                .iter()
+                .filter(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+                .map(|a| (a.at, a.facing, a.object.trainer_sight as i32))
+                .next()
+                .expect("a trainer with sight 2 or more in the forest");
+            let player = Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+            // He stands in the trainer's line, looking the way the trainer looks (so the turn is a real one).
+            simulation.place("viridian_forest", player, Some(facing));
+            simulation.game.script_locked = false;
+            simulation.game.pending_script = None;
+            for _ in 0..40 {
+                field.scene(&mut simulation, &mut session, true).unwrap();
+                if field.sighting.is_some() {
+                    break;
+                }
+            }
+            assert!(field.sighting.is_some(), "{name}: the trainer sees him");
+            assert_eq!(simulation.game.facing, Cell(-facing.0, -facing.1), "{name}: he turns to face the trainer");
+        }
+    }
+}
+
+#[cfg(test)]
 mod trainer_battle_tests {
     use super::*;
 
@@ -7721,6 +7792,94 @@ mod chooser_tests {
             app.update();
         }
         app
+    }
+
+    /// A trainer spoken to from behind or from the side turns to the player (faceplayer, trainer_battle.inc: EventScript_TryDoNormalTrainerBattle),
+    /// before the battle and after it, through the real keys: A on the trainer, and he faces the player when his first line is up and
+    /// stays turned while it is open. Every trainer of a few maps, so the kinds of trainer (still, walking, looking around) are all met.
+    #[test]
+    fn a_trainer_talked_to_turns_to_the_player_before_and_after_the_battle() {
+        let (mut bad, mut skipped, mut checked, mut caught) = (Vec::new(), Vec::new(), 0, 0);
+        for source in ["Route3", "ViridianForest", "PewterCity_Gym", "Route24", "Route25"] {
+            let probe = app_in(source, &[("CHARMANDER", 12)], &[], &[]);
+            let scripts: Vec<(String, u16)> = probe
+                .world()
+                .resource::<Field>()
+                .actors
+                .actors
+                .iter()
+                .filter(|a| a.present && a.object.trainer_type != 0)
+                .map(|a| (a.object.script.clone(), a.object.local_id))
+                .collect();
+            drop(probe);
+            for (script, _id) in scripts {
+                for fought in [false, true] {
+                    for side in ["behind", "side"] {
+                        let mut app = app_in(source, &[("CHARMANDER", 12)], &[], &[]);
+                        // The game as played: the map's scenes and the people's own movements are on.
+                        app.world_mut().resource_mut::<Preferences>().actor_scenes = true;
+                        for _ in 0..30 {
+                            app.update();
+                        }
+                        if fought {
+                            // Every trainer has been beaten.
+                            for trainer in 1..1000 {
+                                app.world_mut().resource_mut::<Session>().state.events.flag_set(0x500 + trainer);
+                            }
+                        }
+                        let (at, away) = {
+                            let field = app.world().resource::<Field>();
+                            let a = field.actors.actors.iter().find(|a| a.object.script == script).unwrap();
+                            (a.at, a.facing)
+                        };
+                        let towards = if side == "behind" { Cell(-away.0, -away.1) } else { Cell(-away.1, away.0) };
+                        {
+                            let mut sim = app.world_mut().resource_mut::<Simulation>();
+                            sim.game.position = at.offset(towards);
+                            sim.game.facing = Cell(-towards.0, -towards.1);
+                            let world = sim.world.clone();
+                            sim.game.interact(&world);
+                            if sim.game.pending_script.as_ref().map(|s| s.0.as_str()) != Some(script.as_str()) {
+                                skipped.push(format!("{source} {script} from {side}: A does not reach him"));
+                                continue;
+                            }
+                        }
+                        let mut said = false;
+                        for frame in 0..900 {
+                            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+                            {
+                                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                                keys.reset_all();
+                                if frame % 4 == 0 && said {
+                                    keys.press(KeyCode::Space);
+                                }
+                            }
+                            app.update();
+                            if app.world().resource::<Simulation>().game.dialogue.is_some() {
+                                said = true;
+                                checked += 1;
+                                let field = app.world().resource::<Field>();
+                                let a = field.actors.actors.iter().find(|a| a.object.script == script).unwrap();
+                                // The cell the player was put on can lie in another trainer's line of sight; that trainer's sighting has
+                                // then started (FireRed's own: Red would have been caught stepping in, before he could press A). Counted, few.
+                                if field.sighting.is_some() {
+                                    caught += 1;
+                                } else if a.facing != towards {
+                                    bad.push(format!("{source} {script} (fought {fought}, from {side}): facing {:?}, player at {towards:?}", a.facing));
+                                }
+                                break;
+                            }
+                        }
+                        if !said {
+                            bad.push(format!("{source} {script} (fought {fought}, from {side}): no line"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked >= 20, "{checked} talks checked; skipped {skipped:#?}");
+        assert!(caught <= 2, "{caught} talks were cut by another trainer's sighting");
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     /// What the player and the game did in one talk.

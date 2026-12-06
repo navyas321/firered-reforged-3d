@@ -495,6 +495,8 @@ pub struct Vm {
     /// (sTrainerCantBattleSpeech, ShowTrainerCantBattleSpeech). 0 when the command has none.
     pub battle_not_enough_text: u32,
     intro_stage: u8,
+    /// A trainer not yet beaten has been locked (his command's `lock`) and faces the player next (`faceplayer`).
+    face_pending: bool,
     /// A text the script shows in place of an original one (its address), as raw script text: Oak's aide's last line
     /// under the EXP. SHARE row ON (D-297, A-149). None otherwise.
     pub text_override: Option<(u32, String)>,
@@ -600,6 +602,7 @@ impl Vm {
             battle_intro: 0,
             battle_not_enough_text: 0,
             intro_stage: 0,
+            face_pending: false,
             text_override: None,
             string4: None,
             string_var4: None,
@@ -736,6 +739,10 @@ impl Vm {
             let Some(pc) = self.pc else {
                 return Ok(Step::End);
             };
+            if self.face_pending {
+                self.face_pending = false;
+                return Ok(Step::Host(Host::FacePlayer));
+            }
             let result = self.command(data, core, state);
             match result {
                 Ok(Some(host)) => return Ok(Step::Host(host)),
@@ -894,7 +901,7 @@ impl Vm {
                     "clearflag" => {
                         state.events.flag_clear(id);
                     }
-                    _ => self.comparison = u8::from(state.events.flag_get(id)),
+                    _ => self.comparison = u8::from(state.script_flag(id)),
                 }
             }
             "settrainerflag" | "cleartrainerflag" | "checktrainerflag" => {
@@ -962,9 +969,7 @@ impl Vm {
                 let i = self.byte(data)? as usize;
                 let slot = usize::from(self.value(data, state)?);
                 let m = state.party.get(slot).ok_or("Invalid party slot")?;
-                let name = m.nickname.clone().unwrap_or_else(|| {
-                    core.ids.iter().find(|(k, v)| **v == m.species && k.starts_with("SPECIES_")).map_or_else(String::new, |(k, _)| k.trim_start_matches("SPECIES_").replace('_', " "))
-                });
+                let name = m.nickname.clone().unwrap_or_else(|| core.species_label(m.species));
                 *self.strings.get_mut(i).ok_or("Invalid string buffer")? = name;
             }
             "addmoney" | "removemoney" | "checkmoney" => {
@@ -1799,6 +1804,14 @@ impl Vm {
                         self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
                     }
                     _ => return Err(format!("Unported trainer battle mode {mode}")),
+                }
+                // A trainer not yet beaten turns to the player as he is spoken to: FireRed's EventScript_TryDoNormalTrainerBattle runs
+                // `faceplayer` after `lock` (trainer_battle.inc), whichever way the player stands: he is held where he is, then faces the player. (This engine reaches his intro through
+                // EventScript_DoNoIntroTrainerBattle, which has no `faceplayer`, so the turn is made here. A trainer already beaten
+                // goes through TryDoNormalTrainerBattle itself, which faces him.)
+                if matches!(mode, 0..=2) && !state.events.flag_get(0x500 + trainer) {
+                    self.face_pending = true;
+                    return Ok(Some(Host::Lock(false)));
                 }
             }
             "dotrainerbattle" => {
@@ -3305,7 +3318,7 @@ mod tests {
     /// Pokemon; here the lesson is played into the slot the player chose). The three flags and the last (FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK) come as
     /// FireRed sets them: each move's flag at its lesson, the last when the third is taught.
     #[test]
-    fn the_cape_brink_tutor_of_modern_teaches_a_sceptile_frenzy_plant_once() {
+    fn the_cape_brink_tutor_of_modern_teaches_a_sceptile_frenzy_plant_again() {
         let field = Data::source();
         let core = crate::core::Data::source();
         let mut state = State::new(&core, 42, 1234);
@@ -3319,20 +3332,62 @@ mod tests {
         assert!(state.events.flag_get(crate::core::FLAG_TUTOR_FRENZY_PLANT) && state.party[sceptile].moves.contains(&core.ids["MOVE_FRENZY_PLANT"]));
         assert!(!state.events.flag_get(crate::core::FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK));
         state.events.flag_clear(2); // FLAG_TEMP_2: a new visit
-        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(sceptile)), None, "once: the SCEPTILE is not offered it again");
-        assert!(state.cape_brink_offer(&core).is_none());
-        // The other two moves go to the other two lines' finals; the third lesson ends the tutor.
+        // TUTORS AGAIN (Modern): the lesson's flag reads as unset, so the same SCEPTILE is offered it again, as often as he likes.
+        assert!(state.cape_brink_offer(&core).is_some());
+        assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(sceptile)), Some((15, "FRENZY PLANT".to_string())), "the SCEPTILE is offered it again");
+        // The other two moves go to the other two lines' finals (the offer is the first of the party that qualifies, so the SCEPTILE leaves); he never ends.
+        state.party.remove(sceptile);
         let (blaziken, swampert) = (brink_mon(&core, &mut state, "SPECIES_BLAZIKEN"), brink_mon(&core, &mut state, "SPECIES_SWAMPERT"));
         state.events.flag_clear(2);
         assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(blaziken)).map(|a| a.0), Some(16));
+        state.party.remove(blaziken);
+        let swampert = swampert - 1;
         state.events.flag_clear(2);
         assert_eq!(visit_cape_brink(&field, &core, &mut state, Some(swampert)).map(|a| a.0), Some(17));
-        assert!(state.events.flag_get(crate::core::FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK));
+        assert!(!state.script_flag(crate::core::FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK), "he is never done under Modern");
         // Friendship below 255 is refused under Modern too.
         let mut state = State::new(&core, 42, 1234);
         let low = brink_mon(&core, &mut state, "SPECIES_MEGANIUM");
         state.party[low].friendship = 200;
         assert!(state.cape_brink_offer(&core).is_none());
     }
+    /// TUTORS AGAIN (the owner, 0.17.2): every move tutor teaches any number of times under Modern; under FireRed original each teaches once. The MEGA PUNCH tutor
+    /// of Route 4, through his real script: a lesson twice under Modern, once and then "taught" under FireRed.
+    #[test]
+    fn the_mega_punch_tutor_teaches_twice_under_modern_and_once_under_firered() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let lessons = |rules: crate::core::Rules| {
+            let mut state = State::new(&core, 42, 1234);
+            state.rules = Some(rules);
+            let mut count = 0;
+            for _ in 0..2 {
+                let mut vm = Vm::start(&field, "Route4_EventScript_MegaPunchTutor").unwrap();
+                let mut ended = false;
+                for _ in 0..512 {
+                    match vm.run(&field, &core, &mut state, 64).unwrap() {
+                        Step::End => {
+                            ended = true;
+                            break;
+                        }
+                        Step::Host(Host::Choice(Request::YesNo { .. })) => {
+                            state.events.var_set(0x800d, 1).unwrap();
+                        }
+                        Step::Host(Host::Special { name, .. }) if name == "ChooseMonForMoveTutor" => {
+                            count += 1;
+                            state.events.var_set(0x800d, 1).unwrap();
+                        }
+                        Step::Host(Host::Special { destination, .. }) => {
+                            state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                        }
+                        _ => {}
+                    }
+                }
+                assert!(ended, "the tutor's script ends");
+            }
+            count
+        };
+        assert_eq!(lessons(crate::core::Rules::modern()), 2, "Modern: taught twice");
+        assert_eq!(lessons(crate::core::Rules::firered()), 1, "FireRed original: taught once, refused the second time");
+    }
 }
-

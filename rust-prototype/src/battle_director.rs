@@ -1227,6 +1227,12 @@ pub(super) struct Player {
     ghost_cry: Option<String>,
     /// Each side's Pokemon has fainted and is gone from the stage.
     pub gone: [bool; 4],
+    /// A trainer's Pokemon that has not been sent out yet in the opening: its card is not shown until its send-out begins (FireRed shows the
+    /// healthbox with the Pokemon, after the trainer's ball row).
+    pub unsent: [bool; 4],
+    /// Each side's party ball row is up (FireRed's party status summary, CreatePartyStatusSummarySprites): at a trainer battle's opening and
+    /// before each send-out of a new Pokemon, gone again (Task_HidePartyStatusSummary) once that send-out is over; never for the whole battle.
+    pub summary: [bool; 2],
     /// What the stage was last asked to do (read by the models), counting up with each ask; `acting` is the stage
     /// saying it is still playing it, `taken` the ask it has seen.
     pub act: Option<Act>,
@@ -1370,6 +1376,19 @@ impl Player {
         self.tasks_inexact = inexact;
         self.tasks_not_ours = not_ours;
         self.over_field = matches!(beats.first(), Some(Beat::Fx(Fx::Rings)));
+        // A trainer's opening throws its Pokemon out (a wild foe is on the stage from the start): until then its card stays away, and both ball
+        // rows show.
+        for beat in &beats {
+            let out: Vec<usize> = match beat {
+                Beat::LineOut(_, side) if *side & 1 == 1 => vec![1, 3],
+                Beat::SendOut(m, _) if m.side & 1 == 1 => vec![m.side],
+                _ => continue,
+            };
+            for side in out {
+                self.unsent[side] = true;
+            }
+            self.summary = [true, true];
+        }
         self.queue.extend(beats);
     }
     /// The name of the beat being played (the hidden runs' beat log).
@@ -1974,6 +1993,8 @@ impl Player {
                 // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
                 Some(Beat::LineOut(_, side)) => {
                     for b in self.out_with(side) {
+                        self.unsent[*b] = false;
+                        self.summary[*b & 1] = true;
                         let person = self.person_of(*b);
                         self.throw_serial[person] = self.throw_serial[person].wrapping_add(1);
                     }
@@ -1990,6 +2011,8 @@ impl Player {
                     let side = b.side;
                     let person = self.person_of(side);
                     self.held_gone[side] = false;
+                    self.unsent[side] = false;
+                    self.summary[side & 1] = true;
                     self.throw_serial[person] = self.throw_serial[person].wrapping_add(1);
                     self.balls[side] = ball;
                     self.boxes[side] = Some(b);
@@ -2448,6 +2471,9 @@ impl Player {
         if done {
             match &beat {
                 Beat::LineOut(_, side) => {
+                    for b in self.out_with(*side) {
+                        self.summary[*b & 1] = false;
+                    }
                     self.finish_send_out(self.out_with(*side));
                     self.queue_sparkle(self.out_with(*side));
                     if *side == 1 && self.staged {
@@ -2455,6 +2481,7 @@ impl Player {
                     }
                 }
                 Beat::SendOut(b, _) => {
+                    self.summary[b.side & 1] = false;
                     self.finish_send_out(&[b.side]);
                     self.queue_sparkle(&[b.side]);
                 }
@@ -2520,7 +2547,7 @@ impl Player {
 pub(super) struct Director {
     pub player: Player,
     /// The battle being directed (a world battle) and how much of its event list has been played.
-    directing: bool,
+    pub(super) directing: bool,
     seen: usize,
     starts_seen: u32,
 }
@@ -2529,6 +2556,12 @@ impl Director {
     /// A world battle's buttons are up (actions are taken only then).
     pub fn choosing(&self) -> bool {
         self.directing && self.player.choosing()
+    }
+    /// Whether the battle's opening has covered the screen (the white of the transition, or later): until then the field is what shows, with RED
+    /// where he stands, and nothing of the battle is laid on the world. Always true for a battle whose opening is not over the field.
+    pub fn covered(&self) -> bool {
+        let is_early = |b: &Beat| matches!(b, Beat::Fx(Fx::Rings | Fx::Smear));
+        !self.directing || !self.player.over_field || !self.player.current.as_ref().or(self.player.queue.front()).is_some_and(is_early)
     }
     /// Directing a world battle (start, turns, ending).
     pub fn directing(&self) -> bool {
@@ -3334,8 +3367,8 @@ fainted!".into(), id: None },
         let data = firered_native_prototype::core::Data::source();
         let battle = firered_native_prototype::battle::Data::source();
         // The 386 kinds, and the Alolan forms beside them (FV-1), which find their kind's cry.
-        assert_eq!((battle.species.iter().filter(|s| s.label.is_none()).count(), battle.species.len()), (386, 404));
-        for kind in battle.species.iter().filter(|s| s.label.is_none()) {
+        assert_eq!((battle.species.iter().filter(|s| !s.name.ends_with("_Alola")).count(), battle.species.len()), (386, 404));
+        for kind in battle.species.iter().filter(|s| !s.name.ends_with("_Alola")) {
             let id = cry_species(&data, &kind.name).unwrap_or_else(|e| panic!("{e}"));
             assert!(firered_native_prototype::sound::cry_id(id).is_some(), "{}: no cry number for {id}", kind.name);
         }
@@ -3619,6 +3652,50 @@ fainted!".into(), id: None },
         }
         assert!(q.choosing() && !q.waiting_for_button());
         assert_eq!(q.shown, vec!["CHARMANDER used SCRATCH!".to_string(), "Wild PIDGEY used TACKLE!".to_string()]);
+    }
+
+    /// The card and the ball row of a trainer's Pokemon (owner finds 0.17.1): the foe's card is hidden every frame until its send-out begins; the ball
+    /// rows are up only from the opening until the send-outs are over, and again around a later send-out, never in between; a ball is grey only
+    /// at or after the faint beat, not while the finishing move's look and the bar's run are still playing.
+    #[test]
+    fn the_foe_card_and_the_ball_rows_follow_the_send_outs_and_a_ball_greys_with_the_faint() {
+        let dt = 1. / 60.;
+        let mut p = Player::default();
+        p.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
+        p.release = [1.27, 1., 1.];
+        p.inside = [1., 1., 1., 1.];
+        assert_eq!((p.unsent[1], p.summary), (true, [true, true]), "the opening begins with the rows up and the foe's card away");
+        let mut frames = 0;
+        while !p.choosing() {
+            p.step(dt, p.waiting_for_button(), false);
+            frames += 1;
+            assert!(frames < 4000, "the opening ends");
+            // The card is away until the throw (its send-out) has begun, and only then.
+            assert_eq!(p.unsent[1], p.throw_serial[1] == 0, "the foe's card shows with its send-out, frame {frames}");
+        }
+        assert_eq!(p.summary, [false, false], "the rows are gone once the opening's send-outs are over");
+        // A later send-out of the trainer's next Pokemon: the row is up for it and gone after.
+        let mon = BoxMon { side: 1, name: "KAKUNA".into(), species: "kakuna".into(), level: 6, hp: 20, max: 20, status: 0, form: None };
+        p.chosen(vec![Beat::SendOut(mon, 4), Beat::Choose]);
+        let mut up = false;
+        while !p.choosing() {
+            p.step(dt, p.waiting_for_button(), false);
+            up |= p.summary[1];
+        }
+        assert!(up && p.summary == [false, false]);
+        // The faint: the box runs down to 0 first; the ball is grey only once the faint beat has played.
+        p.chosen(vec![Beat::Hp { side: 1, to: 0, max: 20 }, Beat::Gone(1), Beat::Choose]);
+        let mut greyed = false;
+        for _ in 0..600 {
+            let ball = crate::party_balls::active_ball(p.boxes[1].as_ref().map_or(1, |b| b.hp), 0, p.gone[1]);
+            assert_eq!(ball == crate::party_balls::Ball::Fainted, p.gone[1], "grey exactly when the faint has played");
+            greyed |= ball == crate::party_balls::Ball::Fainted;
+            if p.choosing() {
+                break;
+            }
+            p.step(dt, p.waiting_for_button(), false);
+        }
+        assert!(greyed, "the faint greys its ball");
     }
 
     /// A trainer's send-out is a throw (BL-3231, BL-3189), through the real path (the opening's beats, the director's steps):

@@ -830,6 +830,10 @@ pub(super) struct RoomLook {
     pub pieces: HashMap<String, RoomPiece>,
     /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
     pub panels: HashMap<String, Handle<StandardMaterial>>,
+    /// 0.17.2: blocking cells whose piece leaves them open (the room import's measure, tools/letsgo/room_cover.py), each with the kind
+    /// of the piece that blocks it: the game stands that kind's own Let's Go piece over the cell (a counter's run lengthened with its own
+    /// mesh and material, a desk, plant or machine as the room's piece of that kind): a cell that blocks the player is never drawn as open floor.
+    pub fill: Vec<(firered_native_prototype::Cell, f32, String)>,
 }
 /// The wall's second picture: laid over the wall's sides in the `band` (cells above the wall's foot), as a strip `post` cells
 /// wide at each end of a side and, when the band does not reach the wall's height, along the whole side.
@@ -871,6 +875,8 @@ pub(super) struct RoomPiece {
     /// 0.12.0: the box of the lamp the import left out of the piece (the machine's dome), in the piece's own frame, in cells: the game
     /// draws it lit in the scene's colour.
     pub lamp: Option<(Vec3, Vec3)>,
+    /// 0.17.2: a straight bar of this piece's own mesh and material (the import cuts it from its straight part), for a run of blocking cells the piece's curved or large shape leaves open: its made size.
+    pub run: Option<(Handle<Scene>, Vec3)>,
 }
 /// A door cut from its piece: its scene, and its box in the piece's own frame (made facing south, floor at y=0,
 /// centred on x and z), in cells.
@@ -947,9 +953,10 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .into_iter()
             .flatten()
             .filter_map(|(kind, p)| {
-                let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
+                let scene_of = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
+                let scene = |k: &str| p[k].as_str().map(scene_of);
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -972,6 +979,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                         Some(RoomDoor { scene: server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), lo: a.0, hi: a.1 })
                     }),
                     lamp: box_of(&p["lamp"]),
+                    run: p["run"]["path"].as_str().map(|f| (scene_of(f), Vec3::new(p["run"]["size"][0].as_f64().unwrap_or(1.) as f32, p["run"]["size"][1].as_f64().unwrap_or(1.) as f32, p["run"]["size"][2].as_f64().unwrap_or(1.) as f32))),
                 }))
             })
             .collect();
@@ -999,7 +1007,13 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                 post: f("post", 0.25),
             }
         });
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, trim, pieces, panels });
+        let fill = r["fill"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| Some((firered_native_prototype::Cell(f["at"][0].as_i64()? as i32, f["at"][1].as_i64()? as i32), f["h"].as_f64()? as f32, f["kind"].as_str()?.to_string())))
+            .collect();
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, trim, pieces, panels, fill });
     }
     out
 }
@@ -3091,7 +3105,7 @@ mod tests {
         let core = firered_native_prototype::core::Data::source();
         let battle = firered_native_prototype::battle::Data::source();
         let mut ids = std::collections::BTreeSet::new();
-        for kind in battle.species.iter().filter(|s| s.label.is_none()) {
+        for kind in battle.species.iter().filter(|s| !s.name.ends_with("_Alola")) {
             let id = core.ids[&format!("SPECIES_{}", kind.name.to_ascii_uppercase())];
             assert_eq!(kind_key_of(&kind.name), super::species_key(&core, id), "{}", kind.name);
             ids.insert(id);

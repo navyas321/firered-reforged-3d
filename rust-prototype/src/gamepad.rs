@@ -942,7 +942,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 82;
+const EXPECTED_CHECKS: usize = 88;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -1079,7 +1079,8 @@ pub(super) fn pad_smoke(
     }
     // D-50: once controller prompts have been up for a quarter of a second, no shown text names a key.
     t.pad_frames = if pad.shows_pad() { t.pad_frames + 1 } else { 0 };
-    if t.pad_frames > 15 {
+    // The name entry's letter grid is the screen's own keyboard (the players's letters), not a key prompt: it is not scanned.
+    if t.pad_frames > 15 && !team.naming() {
         t.scanned += 1;
         let (p, _, battle, _, menu) = &state;
         t.screens.insert(if p.menu { "OPTION" } else if menu.asking.is_some() { "SAVE question" } else if menu.open { "start menu" } else if battle.active { "battle" } else { "field" });

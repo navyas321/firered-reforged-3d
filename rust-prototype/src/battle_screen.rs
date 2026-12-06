@@ -230,6 +230,18 @@ const NEXT_SHAPE: Shape = firered_native_prototype::list_move::YES_NO;
 /// The question's line (battle_message.c sText_UseNextPkmn).
 pub(super) const USE_NEXT_LINE: &str = "Use next POKéMON?";
 
+/// The trainer's SHIFT question as FireRed words it (STRINGID_TRAINER1ABOUTTOUSE / sText_EnemyAboutToSwitchPkmn, battle_message.c): its first page
+/// names the Pokemon the trainer is about to send out, its last asks the player; "Use next POKéMON?" is only the question after the player's own
+/// Pokemon faints.
+pub(super) fn shift_pages(trainer: &str, next: &str, player: &str) -> [String; 2] {
+    [format!("{trainer} is about to use {}.", next.to_uppercase()), format!("Will {player} change POKéMON?")]
+}
+/// The line a question shows by itself under the pages above it: "Use next POKéMON?" for the player's own faint, none for the SHIFT question
+/// (its words are the two pages).
+fn next_question(ask: &UseNext) -> Option<&'static str> {
+    (!ask.shift).then_some(USE_NEXT_LINE)
+}
+
 /// The open team chooser.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct TeamPick {
@@ -1263,7 +1275,8 @@ pub(super) fn cards(
         if moved.translation != away {
             moved.translation = away;
         }
-        let seen = if share >= 1. { Visibility::Hidden } else { Visibility::Inherited };
+        // (A trainer's Pokemon that has not been sent out yet has no card: the ball row comes first.)
+        let seen = if share >= 1. || director.player.unsent[b] { Visibility::Hidden } else { Visibility::Inherited };
         if *visibility != seen {
             *visibility = seen;
         }
@@ -2564,10 +2577,12 @@ pub(super) fn draw(
         format!("{}   {back}", summary_text(&session.data, m))
     });
     // The question alone: its controls are in the bottom bar (`chooser_hint`), never in the message.
-    let next_prompt = asking.as_ref().map(|_| USE_NEXT_LINE.to_string());
+    let next_prompt = asking.as_ref().and_then(next_question).map(str::to_string);
     // The chooser's question stands alone in the message box (its controls are `chooser_hint`'s pill under it); while BATTLE STYLE SHIFT's
     // question is up, the box holds its two pages, "X is about to use Y." above "Will RED change POKéMON?" (`about`).
-    let about = picking.as_ref().and(screen.about.clone());
+    // (The same two pages are up while its YES/NO is asked, before the chooser opens.)
+    let shift_asked = asking.as_ref().is_some_and(|u| u.shift);
+    let about = if picking.is_some() || shift_asked { screen.about.clone() } else { None };
     let (stats_none, forget_alone) = (stats.is_none(), forget.clone());
     let prompt = stats.or(forget).or(restoring).or(next_prompt).or_else(|| picking.as_ref().filter(|_| about.is_none()).map(|team| {
         if team.item.is_some() {
@@ -3561,7 +3576,7 @@ mod tests {
         use firered_native_prototype::core::{OtId, Pokemon, Rng, Rules};
         let mut s = session(Some(0));
         let mut rng = Rng { state: 1, calls: 0 };
-        let mut pinsir = Pokemon::create(&s.data, &mut rng, 127, 40, 31, Some(0), OtId::Player, 1).unwrap();
+        let mut pinsir = Pokemon::create(&s.data, &mut rng, 127, 40, 31, Some(0), OtId::Player, s.state.trainer_id).unwrap();
         pinsir.moves = [s.data.ids["MOVE_TACKLE"], 0, 0, 0];
         pinsir.pp = [35, 0, 0, 0];
         pinsir.held_item = s.data.ids["ITEM_PINSIRITE"];
@@ -4283,5 +4298,15 @@ mod tests {
         for bad in ["ITEM_POKE_BALL", "ITEM_GREAT_BALL", "ITEM_ULTRA_BALL", "ITEM_MASTER_BALL", "ITEM_PREMIER_BALL"] {
             assert!(!code.contains(bad), "battle_screen.rs names {bad}");
         }
+    }
+    /// The owner's find (0.17.1): the trainer's SHIFT question read "Will ASH change POKéMON? Use next POKéMON?". It is FireRed's two pages, naming the
+    /// Pokemon the trainer is about to send out, and "Use next POKéMON?" belongs only to the question after the player's own Pokemon faints.
+    #[test]
+    fn the_shift_question_names_the_next_pokemon_and_never_says_use_next() {
+        let pages = crate::battle_screen::shift_pages("BUG CATCHER RICK", "Kakuna", "ASH");
+        assert_eq!(pages, ["BUG CATCHER RICK is about to use KAKUNA.".to_string(), "Will ASH change POKéMON?".to_string()]);
+        let ask = |shift| crate::battle_screen::UseNext { cursor: 0, answer: None, first: 1, single: false, shift };
+        assert_eq!(crate::battle_screen::next_question(&ask(true)), None, "the SHIFT question has no \"Use next\" line");
+        assert_eq!(crate::battle_screen::next_question(&ask(false)), Some("Use next POKéMON?"));
     }
 }
