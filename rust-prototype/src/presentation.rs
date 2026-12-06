@@ -1568,7 +1568,7 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
 /// file at Setup, `letsgo/kit/`) gives the ripples, its water colour (col_water) the shallow tint; the surface is see-through at the shore
 /// and deeper out (`shore_tint`) and the ripples slide (`animate_water`). Without the kit files the plain colour water stays, still
 /// see-through and glossy.
-const WATER_TILE: f32 = 0.25;
+const WATER_TILE: f32 = 0.4;
 fn water_material(materials: &mut Assets<StandardMaterial>, server: &AssetServer) -> Handle<StandardMaterial> {
     let kit_has = |name: &str| {
         let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
@@ -1582,10 +1582,10 @@ fn water_material(materials: &mut Assets<StandardMaterial>, server: &AssetServer
         })
     };
     materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(121, 211, 235, 235),
+        base_color: Color::srgba_u8(28, 128, 196, 230),
         normal_map_texture: kit_has("sea01_com_n.png").then(|| server.load_with_settings("letsgo/kit/sea01_com_n.png".to_owned(), repeat)),
-        perceptual_roughness: 0.12,
-        reflectance: 0.6,
+        perceptual_roughness: 0.05,
+        reflectance: 0.9,
         alpha_mode: AlphaMode::Blend,
         uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(WATER_TILE)),
         ..default()
@@ -1597,16 +1597,38 @@ pub(super) fn animate_water(art: Option<Res<Art>>, mut materials: ResMut<Assets<
     let Some(art) = art else { return };
     if let Some(m) = materials.get_mut(&art.colors[WATER]) {
         let t = time.elapsed_secs();
-        m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::splat(WATER_TILE), 0., Vec2::new(t * 0.012, t * 0.007));
+        m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::splat(WATER_TILE), 0., Vec2::new(t * 0.03, t * 0.018));
     }
 }
 
 /// A water vertex's colour: bright and see-through where it touches land (the shore band), deeper and darker out in the water.
 /// `wet` says whether a cell (as a vertex's three neighbours) is water of this body.
-fn shore_tint(wet: impl Fn(i32, i32) -> bool, x: i32, z: i32, dx: i32, dz: i32) -> [f32; 4] {
-    let dry = [(dx, 0), (0, dz), (dx, dz)].iter().any(|&(ox, oz)| !wet(x + ox, z + oz));
-    if dry { [1.0, 1.0, 1.0, 0.78] } else { [0.62, 0.8, 0.92, 0.96] }
+/// How far (in tiles) the point `(px, pz)` of the water cell `(x, z)` is from the nearest land cell around it (a cell is a unit square on its
+/// centre); a point beside a lake's bank is 0, one in the middle of a small pond is still a tile or more from any bank.
+fn shore_distance(wet: impl Fn(i32, i32) -> bool, x: i32, z: i32, px: f32, pz: f32) -> f32 {
+    let mut best = f32::MAX;
+    for ox in -1..=1 {
+        for oz in -1..=1 {
+            if wet(x + ox, z + oz) {
+                continue;
+            }
+            let (cx, cz) = ((x + ox) as f32, (z + oz) as f32);
+            let (ddx, ddz) = (((px - cx).abs() - 0.5).max(0.), ((pz - cz).abs() - 0.5).max(0.));
+            best = best.min((ddx * ddx + ddz * ddz).sqrt());
+        }
+    }
+    best
 }
+/// A water vertex's colour from its distance to the bank: the body of the water, saturated blue-green, and a thin bright line of shallows
+/// where it meets the land (the first 0.3 of a tile, fading out).
+fn shore_tint(distance: f32) -> [f32; 4] {
+    let t = (1. - distance / SHORE_WIDTH).clamp(0., 1.);
+    let t = t * t * (3. - 2. * t);
+    [1.0 + 1.1 * t, 1.0 + 1.0 * t, 1.0 + 0.8 * t, 0.9 - 0.25 * t]
+}
+/// The shore line's width in tiles, and how finely each water cell is cut so the line can be that thin.
+const SHORE_WIDTH: f32 = 0.3;
+const WATER_CUT: usize = 4;
 /// S-17: FireRed's water cells on a fitted map, one surface per pond at the pond's own level (the import measures it: one
 /// rim below the lowest ground beside the pond), drawn with the water colour the field's blocks use; the banks are the
 /// ground's faces (spawn_ground).
@@ -1617,13 +1639,25 @@ fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models:
         let wet: std::collections::HashSet<(i32, i32)> = cells.iter().copied().collect();
         for &(x, z) in cells {
             let first = pos.len() as u32;
-            for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
-                pos.push([x as f32 + dx, *level, z as f32 + dz]);
-                nrm.push([0., 1., 0.]);
-                uv.push([x as f32 + dx, z as f32 + dz]);
-                col.push(shore_tint(|a, b| wet.contains(&(a, b)), x, z, if dx < 0. { -1 } else { 1 }, if dz < 0. { -1 } else { 1 }));
+            let n = WATER_CUT + 1;
+            for i in 0..n {
+                for j in 0..n {
+                    let (px, pz) = (x as f32 - 0.5 + i as f32 / WATER_CUT as f32, z as f32 - 0.5 + j as f32 / WATER_CUT as f32);
+                    pos.push([px, *level, pz]);
+                    nrm.push([0., 1., 0.]);
+                    uv.push([px, pz]);
+                    col.push(shore_tint(shore_distance(|a, b| wet.contains(&(a, b)), x, z, px, pz)));
+                }
             }
-            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            for i in 0..WATER_CUT as u32 {
+                for j in 0..WATER_CUT as u32 {
+                    let a = first + i * n as u32 + j;
+                    let b = a + 1;
+                    let c = a + n as u32 + 1;
+                    let d = a + n as u32;
+                    idx.extend([a, b, c, a, c, d]);
+                }
+            }
         }
         if idx.is_empty() {
             continue;
@@ -5121,9 +5155,15 @@ mod tests {
     fn water_is_clearer_at_the_shore_than_out_in_the_pond() {
         let pond: std::collections::HashSet<(i32, i32)> = (0..5).flat_map(|x| (0..5).map(move |z| (x, z))).collect();
         let wet = |a: i32, b: i32| pond.contains(&(a, b));
-        let shore = shore_tint(wet, 0, 0, -1, -1);
-        let deep = shore_tint(wet, 2, 2, 1, 1);
-        assert!(shore[3] < deep[3] && shore[0] > deep[0], "{shore:?} {deep:?}");
+        let at_bank = shore_tint(shore_distance(wet, 0, 0, -0.5, -0.5));
+        let out = shore_tint(shore_distance(wet, 2, 2, 2.0, 2.0));
+        assert!(at_bank[3] < out[3] && at_bank[0] > out[0], "{at_bank:?} {out:?}");
+        // a small pond is mostly body, not all shore: a vertex 0.5 tile in from its bank is already the deep colour
+        let small: std::collections::HashSet<(i32, i32)> = (0..4).flat_map(|x| (0..4).map(move |z| (x, z))).collect();
+        let wet = |a: i32, b: i32| small.contains(&(a, b));
+        assert_eq!(shore_tint(shore_distance(wet, 1, 1, 1.0, 1.0)), shore_tint(1.0));
+        assert_eq!(shore_tint(1.0), [1.0, 1.0, 1.0, 0.9]);
+        assert!(shore_distance(wet, 0, 0, 0.0, 0.0) > SHORE_WIDTH);
     }
 
 }
