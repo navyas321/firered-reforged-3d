@@ -2094,13 +2094,15 @@ pub(super) fn update(
                 // Every person is drawn where its own movement or a script has it (PA-5: MAP SCENES no
                 // longer decides whether people move).
                 if id != 0 && !field.actors.map.is_empty() {
-                    if let Some((at, facing)) = field.actors.displayed(id) {
+                    if let Some((at, facing)) = field.actors.displayed_apart(id) {
                         // A Pokemon FireRed places in the world never reaches into a solid cell (SLOWBRO's tail into Cerulean's house):
-                        // it is turned and nudged within its cell by `settle`, standing still on a cell of the map the player is on.
+                        // it is turned and nudged within its cell by `settle`, standing still on a cell of the map the player is on. That
+                        // asks the cell it stands on, so it takes the undisplaced place; the spacing of two people (C35) is for the rest.
+                        let raw = field.actors.displayed(id).unwrap_or((at, facing));
                         let (at, facing) = match thing.filter(|t| t.pokemon).and_then(|_| firered_native_prototype::people_models::table().foot_of_key(&root.key)) {
-                            Some(foot) if (at[0] - at[0].round()).abs() < 0.01 && (at[1] - at[1].round()).abs() < 0.01 => {
-                                let r = firered_native_prototype::people_models::settle_in(s.world.map(&s.game.map), foot, firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32), facing);
-                                ([at[0] + r.shift.0, at[1] + r.shift.1], firered_native_prototype::Cell(r.facing.0, r.facing.1))
+                            Some(foot) if (raw.0[0] - raw.0[0].round()).abs() < 0.01 && (raw.0[1] - raw.0[1].round()).abs() < 0.01 => {
+                                let r = firered_native_prototype::people_models::settle_in(s.world.map(&s.game.map), foot, firered_native_prototype::Cell(raw.0[0].round() as i32, raw.0[1].round() as i32), raw.1);
+                                ([raw.0[0] + r.shift.0, raw.0[1] + r.shift.1], firered_native_prototype::Cell(r.facing.0, r.facing.1))
                             }
                             _ => (at, facing),
                         };
