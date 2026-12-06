@@ -4840,7 +4840,7 @@ pub(super) fn update(
                             let slot = usize::from(session.state.events.var_get(0x8005)?);
                             let index = usize::from(session.state.events.var_get(0x8008)?);
                             let wanted = session.data.in_game_trades.get(index).map_or(0, |row| row.requested_form);
-                            let sent = trade_sent(field, &session, slot);
+                            let sent = trade_sent(&field, &session, slot);
                             let species = sent.filter(|m| m.form == wanted && !m.is_egg).map_or(0, |m| m.species);
                             session.state.events.var_set(destination.unwrap_or(0x800d), species)?;
                         }
@@ -4856,7 +4856,7 @@ pub(super) fn update(
                         "DoInGameTradeScene" => {
                             let (index, slot) = (usize::from(session.state.events.var_get(0x8004)?), usize::from(session.state.events.var_get(0x8005)?));
                             let mon = field.trade_mon.take().ok_or("DoInGameTradeScene before CreateInGameTradePokemon")?;
-                            let sent = trade_sent(field, &session, slot).ok_or_else(|| format!("No Pokemon in slot {slot} to trade"))?;
+                            let sent = trade_sent(&field, &session, slot).ok_or_else(|| format!("No Pokemon in slot {slot} to trade"))?;
                             let sent = &sent;
                             let row = session.data.in_game_trades.get(index).ok_or_else(|| format!("There is no in-game trade {index}"))?;
                             let name = sent.nickname.clone().unwrap_or_else(|| session.data.species_label(sent.species));

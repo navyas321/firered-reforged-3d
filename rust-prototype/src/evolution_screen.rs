@@ -356,7 +356,7 @@ pub(super) struct Run {
 /// What an in-game trade's scene says and shows besides the Pokémon sent: the other trainer's name, the nickname of the Pokémon that
 /// comes (STR_VAR_1 and STR_VAR_3 of TradeBufferOTnameAndNicknames) and the balls of the two (the player's own, and the POKe BALL
 /// of the one coming).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(super) struct Trade {
     pub ot_name: String,
     pub new_name: String,
@@ -365,6 +365,14 @@ pub(super) struct Trade {
     pub into_form: u8,
     /// The sent Pokémon sits in a box (box, place) and is a copy here (D-566): it is read and replaced there, never in the party.
     pub boxed: Option<(usize, usize, firered_native_prototype::core::Pokemon)>,
+}
+
+/// Two trades are the same when everything but the boxed copy's body is: it is told by where it sits and its species and level.
+impl PartialEq for Trade {
+    fn eq(&self, other: &Self) -> bool {
+        let boxed = |t: &Trade| t.boxed.as_ref().map(|(b, p, m)| (*b, *p, m.species, m.level));
+        self.ot_name == other.ot_name && self.new_name == other.new_name && self.balls == other.balls && self.into_form == other.into_form && boxed(self) == boxed(other)
+    }
 }
 
 /// The Pokémon a run is about: a trade's boxed one, else the party's in the run's slot.
@@ -1106,7 +1114,7 @@ pub(super) fn draw(
         return;
     };
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
-    let from = sent(run, &session).map_or(run.into, |m| m.species);
+    let from = sent(&run, &session).map_or(run.into, |m| m.species);
     // The new kind from the swap.
     let kind = match run.phase {
         Phase::Hold(s) if s >= SWAP_AT => run.into,
