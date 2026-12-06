@@ -55,7 +55,7 @@ MAPS = {
     'route22': dict(),
     'route4': dict(),
     'cerulean': dict(),
-    'route24': dict(north=True),      # R24: Routes 24 and 25 take the rules marked `north` below (the maps made before keep theirs, byte for byte)
+    'route24': dict(north=True, bridge_frame='road024_00'),      # R24: Routes 24 and 25 take the rules marked `north` below (the maps made before keep theirs, byte for byte)
     'route25': dict(north=True),
     'route5': dict(north=True),       # V-1: Vermilion City and Routes 5, 6 and 11 take the same rules (hedge cards by cell, whole rocks, bridge heights)
     'vermilion': dict(north=True),
@@ -1070,11 +1070,20 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         rec = models.get(r['area'], r['model'], root)
         res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')))
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
+    # C37: Nugget Bridge is drawn by road024_00 and town004_00, two models of ONE Let's Go frame, each registered at a root of its own (the settled
+    # one and the carried one are 1.5 cells apart): the second model's bridge pieces take the first model's root, so the halves are one bridge.
+    frame_of = MAPS.get(mid, {}).get('bridge_frame')
+    lead = next((m for m in md_list if m['row']['model'] == frame_of), None) if frame_of else None
+    for md in md_list:
+        md['bridge_rec'] = md['rec']
+        if lead is not None and md is not lead and md['area'] == lead['area'] and md['root'] != lead['root']:
+            md['bridge_move'] = ((lead['root'][0] - md['root'][0]) / SCALE, (lead['root'][1] - md['root'][1]) / SCALE)
+            md['bridge_rec'] = models.get(md['area'], md['row']['model'], lead['root'])
     # CE-3: a bridge's deck is the ground of the cells one walks on over it: it goes into the model's height map (where the model has
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
     for md in md_list:
         md['bridge_skip'] = lambda x, z: False      # CE-10: a bridge piece is never cut at a seam between two models of one frame
-        for (j, i), y in deck_surface(models.aparts(md['rec']), maps[mid], md['res'], md['bridge_skip']).items():
+        for (j, i), y in deck_surface(models.aparts(md['bridge_rec']), maps[mid], md['res'], md['bridge_skip']).items():
             md['grid'][j][i] = y
             md['holes'][j][i] = False
     cave = any(md['cave'] for md in md_list)
@@ -1101,7 +1110,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         dshift = 0.0
         decks = {}
         for md in md_list:
-            decks.update(deck_surface(models.aparts(md['rec']), fm, res, md['bridge_skip']))
+            decks.update(deck_surface(models.aparts(md['bridge_rec']), fm, res, md['bridge_skip']))
         if decks:
             dshift = deck_shift(fm, md_list[0]['grid'], md_list[0]['res'], new, res)
             for (j, i), y in decks.items():
@@ -1175,7 +1184,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     # under it. CE-5: FireRed's water cells that the models and the area's water files leave dry become ponds (a model-ground map).
     bridge_cells = set()
     for md in md_list:
-        bridge_cells |= bridge_footprint(models.aparts(md['rec']), md['bridge_skip'])
+        bridge_cells |= bridge_footprint(models.aparts(md['bridge_rec']), md['bridge_skip'])
     dry = set(W_cells) if not firered else set()
     model_wet = set()
     for md in md_list:
@@ -1435,7 +1444,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         seat = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: terrain.sample(mres, old, x * s + tx, z * s + tz) / s
         seat_keys = {(p['group'], p['first']) for p in rec['wparts'] if world_fit.is_sign(p, md['cave'])}
         info = gf2glb.convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
-                              flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
+                              flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
                               thing_lift=thing_lift, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
                                          (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None)
