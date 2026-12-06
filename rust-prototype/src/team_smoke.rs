@@ -1992,7 +1992,7 @@ pub(super) fn drive(
                         && session.state.events.flag_get(0x248),
                     format!("{:?}", got.map(|m| (m.species, m.nickname.clone(), m.ot_name.clone(), m.friendship))),
                 );
-                sm.step = if sm.lesson { 420 } else { 99 };
+                sm.step = 5080;
                 sm.wait = 5;
                 return;
             };
@@ -2019,6 +2019,73 @@ pub(super) fn drive(
                 keys.press(KeyCode::Space);
             }
             sm.wait = 1;
+        }
+        // D-566, an in-game trade of a BOXED Pokemon through the real path (Vermilion's ELYSSA wants a SPEAROW for her FARFETCH'D): a SPEAROW is
+        // put in box 1's last place, the script asks (YES), X on the chooser opens the boxes, A on the SPEAROW chooses it, the scene runs,
+        // A ends it: the FARFETCH'D sits in that box place, the party is as it was, and the trade's flag is set.
+        5080 => {
+            let persistence::Session { data, state, .. } = &mut *session;
+            match firered_native_prototype::encounter::create_land_mon(data, state, "SPEAROW", 9) {
+                Ok(spearow) => {
+                    state.storage.boxes[0][29] = Some(firered_native_prototype::core::BoxPokemon::from(spearow));
+                    sm.trade_slot = state.party.len();
+                    s.game.pending_script = Some(("VermilionCity_House2_EventScript_Elyssa".into(), "ELYSSA".into()));
+                    s.game.script_locked = true;
+                    prefs.field_scripts = true;
+                    prefs.actor_scenes = true;
+                    sm.strip_shot = 0;
+                    sm.step_frames = 0;
+                    sm.step = 5081;
+                }
+                Err(e) => {
+                    sm.check("a SPEAROW to box", false, e);
+                    sm.step = if sm.lesson { 420 } else { 99 };
+                }
+            }
+            sm.wait = 1;
+        }
+        5081 => {
+            // The boxes, opened by the chooser: the cursor on the SPEAROW, A.
+            if boxes.open && boxes.choosing {
+                boxes.box_id = 0;
+                boxes.cursor = super::boxes_screen::Place::Box(29);
+                keys.press(KeyCode::Space);
+                sm.wait = 6;
+                return;
+            }
+            if team.open && team.mode == team_screen::Mode::Choose {
+                sm.check("a trade's chooser offers the boxes (X BOXES)", team.trade_boxes && shown.prompts.iter().any(|(_, a)| a == "BOXES"), format!("{} {:?}", team.trade_boxes, shown.prompts));
+                keys.press(KeyCode::KeyX);
+                sm.wait = 6;
+                return;
+            }
+            if let Some(run) = evo.run.clone() {
+                sm.strip_shot = 1;
+                if matches!(run.phase, evolution_screen::Phase::Done) {
+                    keys.press(KeyCode::Space);
+                }
+                sm.wait = 4;
+                return;
+            }
+            if sm.strip_shot == 0 || s.game.script_locked || s.game.dialogue.is_some() {
+                sm.step_frames += 1;
+                if sm.step_frames % 4 == 0 {
+                    keys.press(KeyCode::Space);
+                }
+                sm.wait = 1;
+                return;
+            }
+            let farfetchd = session.data.ids["SPECIES_FARFETCHD"];
+            let boxed = session.state.storage.boxes[0][29].clone().and_then(|b| b.into_pokemon(&session.data).ok());
+            sm.check(
+                "the boxed SPEAROW is traded in its place: the FARFETCH'D sits in box 1's last place, the trade's flag is set",
+                boxed.as_ref().is_some_and(|m| m.species == farfetchd && session.state.is_other_trainer(m)) && session.state.events.flag_get(0x24D),
+                format!("{:?}", boxed.map(|m| (m.species, m.nickname.clone()))),
+            );
+            sm.check("the party is as it was: no one came in, no one left", session.state.party.len() == sm.trade_slot && !session.state.party.iter().any(|m| m.species == farfetchd), format!("{} in the party", session.state.party.len()));
+            sm.check("the save holds it as one step", s.game.dialogue.is_none() && session.snapshot(&s.game).is_ok(), String::new());
+            sm.step = if sm.lesson { 420 } else { 99 };
+            sm.wait = 5;
         }
         // A on a person runs that person's own script (BL-3248, rule 16): from the real A key (Space) through the key table and the field's update
         // to the person's script label having started. Nothing is named: the first people of the world's maps that have a script and no service.
