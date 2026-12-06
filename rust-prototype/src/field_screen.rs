@@ -65,6 +65,15 @@ fn button_wait(waiting: Option<&Host>) -> bool {
 /// carries no tag. Never a label of the game's own.
 const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
 
+/// Whom a script names by its command (D-569): the person an `applymovement` moves or a `turnobject` turns; nothing else names anyone.
+fn host_speaker(map: &firered_native_prototype::Map, host: &Host) -> Option<String> {
+    match host {
+        Host::ApplyMovement { id, .. } => person_name(map, *id),
+        Host::Object { command, id, .. } if command == "turnobject" => person_name(map, *id),
+        _ => None,
+    }
+}
+
 /// The name of the person with this local id on the map (None for the player, the camera, no one, or a person with no name).
 fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
     (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
@@ -3948,7 +3957,7 @@ pub(super) fn update(
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
                         if field.name_auto {
-                            if let Some(who) = person_name(simulation.world.map(&simulation.game.map), id) {
+                            if let Some(who) = host_speaker(simulation.world.map(&simulation.game.map), &Host::ApplyMovement { id, address, map }) {
                                 field.name = who;
                             }
                         }
@@ -3984,8 +3993,8 @@ pub(super) fn update(
                         if !field.actors.scripted() {
                             return Err("Original actor subsystem disabled".into());
                         }
-                        if field.name_auto && command == "turnobject" {
-                            if let Some(who) = person_name(simulation.world.map(&simulation.game.map), id) {
+                        if field.name_auto {
+                            if let Some(who) = host_speaker(simulation.world.map(&simulation.game.map), &Host::Object { command: command.clone(), id, values: values.clone(), map }) {
                                 field.name = who;
                             }
                         }
@@ -6794,6 +6803,40 @@ mod trainer_battle_tests {
         for line in code.lines().filter(|l| l.contains("pending_script = Some((") && !l.trim_start().starts_with("//")) {
             assert!(!line.contains("Original map scene"), "{line}");
         }
+    }
+    /// D-569 (the owner: "that original map scene as the speaker in a LOT of places"): a scene that starts by itself names who speaks from its own
+    /// script, as the game plays it: the Vermilion pier's ticket check gives the SAILOR it turns, a trainer's sighting gives the trainer's class, a
+    /// sign (no person in it) gives no tag.
+    #[test]
+    fn a_scene_s_speaker_is_taken_from_its_own_script() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let field = firered_native_prototype::field::Data::source();
+        let core = firered_native_prototype::core::Data::source();
+        // The speaker as the field's update names it: the first person a command names before the first message.
+        let speaker = |map: &str, label: &str| {
+            let mut state = firered_native_prototype::core::State::new(&core, 42, 1234);
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut said = None;
+            for _ in 0..64 {
+                match vm.run(&field, &core, &mut state, 64).unwrap() {
+                    Step::End => break,
+                    Step::Host(Host::Message(_)) => break,
+                    Step::Host(host) => {
+                        said = said.or_else(|| host_speaker(world.map(map), &host));
+                    }
+                    _ => {}
+                }
+            }
+            said
+        };
+        assert_eq!(speaker("vermilion", "VermilionCity_EventScript_CheckTicket").as_deref(), Some("Sailor"), "the pier's ticket check");
+        let sign = world.maps.iter().find_map(|m| m.signs.iter().find(|s| !s.script.is_empty() && Vm::start(&field, &s.script).is_ok()).map(|s| (m.id.clone(), s.script.clone()))).expect("a sign of some map");
+        assert_eq!(speaker(&sign.0, &sign.1), None, "a sign has no one to name");
+        // A sighting's speaker is the trainer, by its local id: its class name, as its talk names it.
+        let map = world.map("viridian_forest");
+        let objects = &ActorData::source().maps["viridian_forest"].objects;
+        let seen = objects.iter().find(|o| o.trainer_type != 0).expect("a trainer of Viridian Forest");
+        assert!(person_name(map, seen.local_id).is_some_and(|n| !n.is_empty()), "the trainer who sees him is named");
     }
     /// R-2 D-6 (B-11): the Route 8 Twins' own two (trainer 484, built as the field builds them) decide in a double battle
     /// as the decomp draws. For each foe battler, from the generator's state as it stands: the four `simulatedRNG` draws,
