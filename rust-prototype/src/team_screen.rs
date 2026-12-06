@@ -1425,7 +1425,7 @@ mod tests {
         assert!(rules.remember_moves, "the default rules have MOVE MEMORY");
         let pad = super::super::gamepad::Pad::default();
         let runnable: super::super::item_flow::Runnable = d.ids.iter().filter(|(k, _)| k.starts_with("MOVE_")).map(|(_, v)| *v).collect();
-        let keys = |team: &Team| -> String {
+        let keys = |team: &Team, session: &persistence::Session| -> String {
             let m = &session.state.party[team.cursor];
             let help = team.note.clone().unwrap_or_else(|| ps::help(team, &session.data, &session.state.party));
             let prompts = ps::prompts(team, true, &pad, rules, false, true);
@@ -1433,7 +1433,7 @@ mod tests {
         };
         // One press of a key as `controls` takes it, and the state it leaves.
         let mut press = |team: &mut Team, session: &mut persistence::Session, key: KeyCode, why: &str, said: &mut Vec<String>| {
-            let before = if team.open { keys(team) } else { String::new() };
+            let before = if team.open { keys(team, session) } else { String::new() };
             if team.item.is_some() {
                 let p = item_presses().iter().find(|(k, _)| *k == key).unwrap().1;
                 let persistence::Session { data, state, .. } = &mut *session;
@@ -1450,7 +1450,7 @@ mod tests {
                 said.push(format!("{why}: closed"));
                 return;
             }
-            let after = keys(team);
+            let after = keys(team, session);
             assert_ne!(before, after, "{why}: the press changed nothing the screen shows ({said:?})");
             let help = team.note.clone().unwrap_or_else(|| ps::help(team, &session.data, &session.state.party));
             assert!(!help.trim().is_empty(), "{why}: no help line in {:?}", team.mode);
@@ -1538,8 +1538,12 @@ mod tests {
         press(&mut team, &mut session, a, "A on NO", &mut said);
         assert_eq!(team.mode, Mode::TeachStop(true));
         press(&mut team, &mut session, b, "B on the stop question", &mut said);
-        assert_eq!(team.mode, Mode::TeachAsk(true));
+        while team.note.is_some() {
+            press(&mut team, &mut session, a, "A on the question's lines", &mut said);
+        }
+        assert_eq!(team.mode, Mode::TeachAsk(true), "{said:?}");
         press(&mut team, &mut session, b, "B on the question", &mut said);
+        assert_eq!(team.mode, Mode::TeachStop(true));
         press(&mut team, &mut session, a, "A on YES to stop", &mut said);
         while team.open {
             press(&mut team, &mut session, a, "A on a line", &mut said);

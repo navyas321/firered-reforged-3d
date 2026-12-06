@@ -953,13 +953,10 @@ pub(super) fn draw(
                                         let new = k == 4;
                                         low.spawn((
                                             Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), padding: UiRect::axes(px(t::MOVE_ROW_PAD.0), px(t::MOVE_ROW_PAD.1)), ..default() },
-                                            BackgroundColor(if k == cursor { t::PAPER_2 } else { Color::NONE }),
+                                            BackgroundColor(if k == cursor { t::PAPER_2 } else if new { t::GOLD.with_alpha(0.28) } else { Color::NONE }),
                                             BorderRadius::all(px(t::MOVE_ROW_PAD.0)),
                                         ))
                                         .with_children(|r| {
-                                            if new {
-                                                parts::small_chip(r, &kit, "NEW", t::GOLD);
-                                            }
                                             parts::type_chip(r, &kit, move_type(data, *id));
                                             if let Some((word, colour)) = category_chip(data, *id, rules.split) {
                                                 parts::small_chip(r, &kit, word, colour);
@@ -967,7 +964,7 @@ pub(super) fn draw(
                                             r.spawn(kit.text(t::ROW_NAME, move_name(data, *id), t::INK));
                                             r.spawn(Node { flex_grow: 1., ..default() });
                                             let count = if new {
-                                                if k == cursor { "DO NOT LEARN".to_string() } else { format!("PP {}", data.moves.get(id).map_or(0, |x| x.pp)) }
+                                                if k == cursor { "DO NOT LEARN".to_string() } else { format!("PP {0}/{0}", data.moves.get(id).map_or(0, |x| x.pp)) }
                                             } else {
                                                 format!("PP {}/{}", m.pp[k], max_pp(data, m, k))
                                             };
@@ -1143,6 +1140,35 @@ mod tests {
         for value in [widest_ball.as_str(), "WWWWWWWWWW", "99999", "MODEST", "13'09\" XL", "9999.9 lbs."] {
             let need = t::INFO_LABEL_W + t::PANEL_PAD + width(value, t::ROW_NAME.size);
             assert!(need <= half, "{value:?} needs {need} of the half row's {half}");
+        }
+    }
+
+    /// The owner's tutor photo: pressing A led to a screen whose rows ran past the card. The teaching chooser (the compact disc, the move being
+    /// taught, the four known moves) and "Forget which move?" (the name, five rows, the compare panel with FireRed's line at three rows) are
+    /// no taller than the card, at the window sizes the game lays out; and the cards' ABLE / NOT ABLE / LEARNED fit their row.
+    #[test]
+    fn the_teaching_chooser_and_the_forget_screen_fit_the_card() {
+        use super::super::display::ui_scale;
+        let line = |ty: t::Type| ty.size * t::DIALOGUE_LINE;
+        let move_row = t::TYPE_CHIP_H.max(line(t::ROW_NAME));
+        let chooser = 2. * t::PANEL_PAD + t::COMPACT_DISC + t::PANEL_ROW_GAP + (move_row + t::CARD_ROW_GAP + 3. * line(t::BODY_SMALL)) + t::CARD_ROW_GAP + 4. * move_row + 3. * t::CARD_ROW_GAP;
+        let pad_row = move_row + 2. * t::MOVE_ROW_PAD.1;
+        let compare = line(t::NUMBER) + t::CARD_ROW_GAP + move_row + t::CARD_ROW_GAP + line(t::NUMBER) + t::CARD_ROW_GAP + 3. * line(t::BODY_SMALL);
+        let forget = 2. * t::PANEL_PAD + line(t::DETAIL_NAME) + t::PANEL_ROW_GAP + 5. * pad_row + 4. * t::CARD_ROW_GAP + t::CARD_ROW_GAP + t::CARD_ROW_GAP + compare;
+        for (w, h) in [(1280., 720.), (1280., 800.), (1920., 1080.), (1920., 1200.)] {
+            let card = h / ui_scale(w, h) - t::HEADER_H - t::SCREEN_TOP_GAP - t::SCREEN_BOTTOM_GAP;
+            assert!(chooser <= card, "{w}x{h}: the teaching chooser is {chooser} tall in a card {card} tall");
+            assert!(forget <= card, "{w}x{h}: FORGET A MOVE is {forget} tall in a card {card} tall");
+        }
+        let faces: Vec<ttf_parser::Face> = [t::POPPINS_MEDIUM, t::POPPINS_BOLD].iter().map(|f| ttf_parser::Face::parse(f, 0).unwrap()).collect();
+        let width = |text: &str, size: f32| -> f32 {
+            faces.iter().map(|face| text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / f32::from(face.units_per_em()) * size).fold(0., f32::max)
+        };
+        let column = t::CARD_W - t::PAD_DISC - t::PAD_END - t::CARD_DISC - t::CARD_GAP;
+        let (name, level) = (width("CHARIZARD", t::CARD_NAME.size), width("Lv", t::LEVEL_LABEL.size) + t::LEVEL_GAP + width("100", t::LEVEL.size));
+        for word in ["ABLE", "NOT ABLE", "LEARNED"] {
+            assert!(width(word, t::VERDICT.size) <= column, "{word} fits the HP row");
+            assert!(name + level + t::CHIP_GAP * 2. + t::SMALL_CHIP_H <= column);
         }
     }
 
