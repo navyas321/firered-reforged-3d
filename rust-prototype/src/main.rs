@@ -67,6 +67,7 @@ mod files;
 mod imports;
 mod launcher;
 mod launcher_smoke;
+mod party_balls;
 mod title_gate;
 mod battle_blur;
 mod story_smoke;
@@ -544,6 +545,8 @@ fn main() {
                 std::thread::park();
             }
         }
+        // An entry in crash-log.txt first (a windowed game's standard error is seen by nobody), then the default report.
+        firered_native_prototype::crash_log::record_panic(info);
         default_hook(info);
     }));
     let base = std::env::current_exe()
@@ -551,6 +554,7 @@ fn main() {
         .parent()
         .unwrap()
         .to_path_buf();
+    firered_native_prototype::crash_log::set_dir(&base);
     // BL-3107: Setup at work in this folder: say so and close, before any window (never in a test run).
     if setup_marker::stop_if_updating(&base, test_run(&args)) {
         return;
@@ -1359,6 +1363,7 @@ fn main() {
         .init_resource::<town_map_screen::TownMapScreen>()
         .init_resource::<hall_of_fame_screen::HallOfFameScreen>()
         .add_systems(Update, hall_of_fame_screen::draw)
+        .add_systems(Update, party_balls::draw.after(battle_screen::cards))
         .add_systems(Update, league_light::apply)
         .init_resource::<pokedex_screen::PokedexScreen>()
         .init_resource::<option_screen::OptionScreen>()
@@ -1422,6 +1427,7 @@ fn main() {
         })
         .add_systems(PreUpdate, script_stills::drive.after(gamepad::translate))
         .add_systems(Update, script_stills::capture.after(models::update))
+        .add_systems(Update, battle_stage::strip_census_run)
         .insert_resource(talk_stills::TalkStills::new((roam_mode == roam_smoke::Mode::Talk).then(|| {
             args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("talk-stills"), PathBuf::from)
         }), base.join("roam-smoke-result.json")))
@@ -1536,6 +1542,13 @@ fn main() {
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, models::ride_mount.after(models::update))
+        .add_systems(Update, |sim: Res<Simulation>, mut last: Local<String>| {
+            // crash-log.txt says which map the player was on.
+            if *last != sim.game.map {
+                last.clone_from(&sim.game.map);
+                firered_native_prototype::crash_log::set_map(&last);
+            }
+        })
         .init_resource::<follow_field::Follow>()
         .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
         .add_systems(Update, follow_field::talk.after(input).before(advance))
@@ -1589,7 +1602,7 @@ fn main() {
                 models::update,
                 (music::update, sound_device::output).chain(),
                 hud,
-                (battle_screen::draw, battle_screen::log_box_fit, battle_screen::forget_panel, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
+                (battle_screen::draw, battle_screen::log_box_fit, battle_screen::forget_panel, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::chooser_hint, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
                 (
                     font_safe_text,
                     font_safe_spans,

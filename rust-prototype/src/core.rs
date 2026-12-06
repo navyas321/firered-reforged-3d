@@ -2694,8 +2694,10 @@ impl State {
         let Some(free) = self.storage.boxes.get(box_id).and_then(|b| b.iter().position(Option::is_none)) else {
             return Ok(Err(BoxRefusal::BoxFull));
         };
-        let mon = self.party.remove(slot);
-        self.storage.boxes[box_id][free] = Some(self.boxed(data, mon, keep)?);
+        // All or nothing: the boxed copy is made first, the party loses the Pokemon only once it cannot fail.
+        let boxed = self.boxed(data, self.party[slot].clone(), keep)?;
+        self.party.remove(slot);
+        self.storage.boxes[box_id][free] = Some(boxed);
         Ok(Ok(free))
     }
     /// WITHDRAW: the box slot's Pokémon to the end of the party.
@@ -2707,8 +2709,10 @@ impl State {
         if self.party.len() >= 6 {
             return Ok(Err(BoxRefusal::PartyFull));
         }
-        let b = self.storage.boxes[box_id][index].take().expect("checked");
-        self.party.push(b.into_pokemon(data)?);
+        // All or nothing: converted before it leaves the box, so a failure leaves it where it was.
+        let mon = self.storage.boxes[box_id][index].clone().expect("checked").into_pokemon(data)?;
+        self.storage.boxes[box_id][index] = None;
+        self.party.push(mon);
         Ok(Ok(self.party.len() - 1))
     }
     /// MOVE between a party slot and a box slot: a swap, or a plain deposit into an empty box slot.
@@ -2723,12 +2727,31 @@ impl State {
         if !self.fighter_left(slot, incoming.as_ref().map(|m| m.hp)) {
             return Ok(Err(BoxRefusal::LastFighter));
         }
-        let out = match incoming {
-            Some(m) => std::mem::replace(&mut self.party[slot], m),
-            None => self.party.remove(slot),
-        };
-        self.storage.boxes[box_id][index] = Some(self.boxed(data, out, keep)?);
+        // All or nothing: the boxed copy is made before anything moves.
+        let boxed = self.boxed(data, self.party[slot].clone(), keep)?;
+        match incoming {
+            Some(m) => self.party[slot] = m,
+            None => {
+                self.party.remove(slot);
+            }
+        }
+        self.storage.boxes[box_id][index] = Some(boxed);
         Ok(Ok(()))
+    }
+    /// MOVE inside the boxes: a swap of two places, or a plain move into an empty one. The same place is
+    /// a no-op (it used to empty the place: the Pokemon was taken out, put back and then overwritten).
+    pub fn swap_box_slots(&mut self, from: (usize, usize), to: (usize, usize)) -> Result<(), BoxRefusal> {
+        let valid = |(b, i): (usize, usize)| self.storage.boxes.get(b).is_some_and(|b| i < b.len());
+        if !valid(from) || !valid(to) {
+            return Err(BoxRefusal::Empty);
+        }
+        if from == to {
+            return Ok(());
+        }
+        let a = self.storage.boxes[from.0][from.1].take();
+        let b = std::mem::replace(&mut self.storage.boxes[to.0][to.1], a);
+        self.storage.boxes[from.0][from.1] = b;
+        Ok(())
     }
     pub fn add_party(&mut self, mon: Pokemon) -> Result<(), String> {
         if self.party.len() >= 6 {
@@ -2741,6 +2764,8 @@ impl State {
     /// (SetPCBoxToSendMon, field_specials.c 1975: GetPCBoxToSendMon answers it).
     pub fn give_mon(&mut self, data: &Data, mut mon: Pokemon) -> Result<GiveMonResult, String> {
         mon.ot_id = self.trainer_id;
+        // Anything that can fail comes before the Pokemon changes hands.
+        mon.clone().restore_pp(data)?;
         if self.party.len() < 6 {
             self.party.push(mon);
             return Ok(GiveMonResult::Party);

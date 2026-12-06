@@ -20,6 +20,7 @@ pub mod added_moves;
 pub mod mega;
 pub mod mega_teams;
 pub mod shiny;
+pub mod crash_log;
 pub mod size;
 pub mod league;
 pub mod battle;

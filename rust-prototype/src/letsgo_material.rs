@@ -962,12 +962,38 @@ pub(super) fn outside(indoor: bool, cave: bool) -> Color {
 pub(super) fn outside_at(indoor: bool, cave: bool, sky: Color) -> Color {
     if indoor || cave { Color::BLACK } else { sky }
 }
+/// Whether the map's own black stands round the picture: a room or a cave on the field, and in a battle too when the battle stands on the
+/// map's world (the far stage draws its own set).
+pub(super) fn black_round(indoor: bool, battle_active: bool, world_battle: bool) -> bool {
+    indoor && (!battle_active || world_battle)
+}
 #[cfg(test)]
 mod outside_tests {
     #[test]
     fn no_sky_round_a_room_or_a_cave() {
         use super::*;
         assert_eq!((outside(true, false), outside(false, true), outside(false, false)), (Color::BLACK, Color::BLACK, crate::FIELD_SKY));
+    }
+
+    /// C8: a battle in any room or cave never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
+    /// rock or a room's walls).
+    #[test]
+    fn no_battle_under_the_ground_shows_sky() {
+        use super::*;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut under = 0;
+        for map in world.maps.iter().filter(|m| m.indoor || m.map_type == "MAP_TYPE_UNDERGROUND") {
+            under += 1;
+            for world_battle in [true, false] {
+                if world_battle {
+                    let clear = outside_at(black_round(true, true, true), false, crate::FIELD_SKY);
+                    assert_eq!(clear, Color::BLACK, "{}: a battle on the world shows the sky colour", map.id);
+                } else {
+                    assert_ne!(super::super::battle_stage::far_set(map), super::super::battle_stage::FarSet::Outdoor, "{}: the far stage is the outdoor set (its sky)", map.id);
+                }
+            }
+        }
+        assert!(under > 100, "the rooms and caves are read: {under}");
     }
 }
 
@@ -1039,8 +1065,8 @@ pub(super) fn sky(
     let map = s.world.map(&s.game.map);
     let indoor = map.indoor || map.map_type == "MAP_TYPE_UNDERGROUND";
     if !shots.probe() {
-        // A battle has its own stage and sky.
-        let want = outside_at(indoor && !battle.active, cave, look.sky());
+        // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
+        let want = outside_at(black_round(indoor, battle.active, super::battle_stage::world_battle()), cave, look.sky());
         if clear.0 != want {
             clear.0 = want;
         }
