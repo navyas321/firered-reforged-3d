@@ -4251,7 +4251,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "playanimation" => {
                 let side = who(&r, arg(0));
                 let anim_arg = if arg(2) == "sB_ANIM_ARG1" { r.anim_arg1 } else { 0 };
-                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned(), arg: anim_arg });
+                // B_ANIM_TURN_TRAP plays the trapping move's own look (General_TurnTrap reads gBattleStruct->wrappedMove).
+                let anim = match (arg(1), b.wrapped_move[side].as_ref()) {
+                    ("B_ANIM_TURN_TRAP", Some(m)) => format!("B_ANIM_TURN_TRAP:{m}"),
+                    (a, _) => a.to_owned(),
+                };
+                b.show(ShowEvent::PlayAnimation { side: side as u8, anim, arg: anim_arg });
             }
             "makevisible" => {
                 let side = who(&r, arg(0));
@@ -4532,7 +4537,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "playanimation_var" => {
                 let side = who(&r, arg(0));
                 let anim_arg = if arg(2) == "sB_ANIM_ARG1" { r.anim_arg1 } else { 0 };
-                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned(), arg: anim_arg });
+                // B_ANIM_TURN_TRAP plays the trapping move's own look (General_TurnTrap reads gBattleStruct->wrappedMove).
+                let anim = match (arg(1), b.wrapped_move[side].as_ref()) {
+                    ("B_ANIM_TURN_TRAP", Some(m)) => format!("B_ANIM_TURN_TRAP:{m}"),
+                    (a, _) => a.to_owned(),
+                };
+                b.show(ShowEvent::PlayAnimation { side: side as u8, anim, arg: anim_arg });
             }
             // Two byte counters against gBattlersCount (2 in a single battle, 4 in a double).
             "jumpifbytenotequal" => {
@@ -6633,7 +6643,10 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         // loses an eighth, the one that seeded it gains what it lost (LIQUID OOZE: loses it instead).
         let seed = b.mons[side].status3;
         if seed & (1 << 2) != 0 && b.mons[(seed & 3) as usize].hp != 0 && b.mons[side].hp != 0 {
-            run_script(b, data, "BattleScript_LeechSeedTurnDrain", side, (max / 8).max(1))?;
+            // battle_util.c 798: gBattleScripting.animArg1 = gBattlerTarget (the seeder), the animation's other Pokemon.
+            let mut r = script_run(data, "BattleScript_LeechSeedTurnDrain", side, (max / 8).max(1))?;
+            r.anim_arg1 = (seed & 3) as u8;
+            interpret(b, data, r, 0)?;
         }
         if b.mons[side].status & (1 << 3) != 0 && b.mons[side].hp != 0 {
             run_script(b, data, "BattleScript_PoisonTurnDmg", side, (max / 8).max(1))?;
@@ -8892,6 +8905,12 @@ mod tests {
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!((b.mons[1].hp, b.mons[0].hp), (hp1 - eighth, 1 + eighth));
         assert_eq!(b.log, vec!["Foe PIDGEY's health is sapped by LEECH SEED!".to_string()]);
+        // The animation names the seeder in its argument (battle_util.c 798: animArg1 = gBattlerTarget), side 0 here.
+        assert!(
+            b.show_events().iter().any(|e| matches!(e, crate::show::ShowEvent::PlayAnimation { side: 1, anim, arg: 0 } if anim == "B_ANIM_LEECH_SEED_DRAIN")),
+            "{:?}",
+            b.show_events()
+        );
         // LIQUID OOZE (64): the user loses it instead.
         b.mons[1].ability = 64;
         b.mons[0].hp = 30;

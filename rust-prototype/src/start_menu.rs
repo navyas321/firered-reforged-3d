@@ -441,7 +441,8 @@ pub(super) fn controls(
             menu.play_fraction -= whole;
             // JE-5: a game day (an hour of play, pokerus::GAME_DAY_SECONDS) counts the team's POKeRUS down; Pokemon in the PC keep theirs.
             let days = firered_native_prototype::pokerus::days_between(before, session.state.play_seconds);
-            if days > 0 && session.state.rules().modern_extras() {
+            // The boxes' Summary lends the party its copies: the days count the player's own team, not them.
+            if days > 0 && session.state.rules().modern_extras() && !session.party_lent {
                 firered_native_prototype::pokerus::new_days(&mut session.state.party, days);
             }
         }
@@ -450,7 +451,8 @@ pub(super) fn controls(
     }
     // Back from a screen the menu opened.
     match menu.back_to {
-        Some(Back::Team) if !team.open => {
+        // Not while the boxes' Summary has the POKéMON screen: its B closes the screen for the frame before the boxes put it back.
+        Some(Back::Team) if !team.open && !boxes.viewing() => {
             menu.back_to = None;
             menu.open = true;
             menu.just_changed = true;
