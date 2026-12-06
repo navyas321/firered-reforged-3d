@@ -269,6 +269,82 @@ def town_map_symbols(path):
         if len(f)>=3 and not line.startswith('#'):every.setdefault(f[-1],[]).append(int(f[0],16)-0x08000000)
     return every
 # ---- town map end ------------------------------------------------------------------------------------------------------------------
+# ---- trade art begin ------------------------------------------------------------------------------------------------------------------
+# The cable trade scene's pictures (FireRed's trade_scene.c, graphics/trade): the GBA and its cable as the scene's BG layer puts them together,
+# the cable's close-up, and the sprites (the link Pokemon's glow, the cable's end, the GBA's screen, the trade ball). All raw (not packed).
+# The scene's statics share names with other files', so each is the first of its name at or after sPokeball_Pal; the two GBA pieces in
+# graphics.c (gTradeGba_Gfx, gTradeGba2_Pal) have their own names.
+TRADE_FILES=('trade_gba_map.png','trade_cable_closeup.png','trade_link_glow.png','trade_cable_end.png','trade_gba_screen.png','trade_pokeball.png')
+TRADE_SYMBOLS=(('sPokeball_Pal',32),('sPokeball_Gfx',0x600),('sCableCloseup_Map',0x800),('sGba_Pal',32),('sLinkMon_Pal',32),('sLinkMonGlow_Gfx',0x200),
+    ('sCableEnd_Gfx',0x200),('sGbaScreen_Gfx',0x1000),('sGbaMapCable',0x1000))
+TRADE_GRAPHICS=(('gTradeGba_Gfx',0x1400),('gTradeGba2_Pal',0x60))
+TRADE_SPAN=0x10000  # how far past sPokeball_Pal the scene's data goes
+def trade_art(rom,symbols,out):
+    """The trade scene's pictures from the file as PNG files in `out`: `symbols` maps a symbol name to every address (ROM offset) it has.
+    Returns the record of them."""
+    lo=min(symbols['sPokeball_Pal'])
+    where={}
+    for name,size in TRADE_SYMBOLS:
+        found=[a for a in symbols.get(name,()) if lo<=a<lo+TRADE_SPAN]
+        assert found,f'{name} is not in the symbol map near the trade scene'
+        where[name]=min(found)
+    for name,size in TRADE_GRAPHICS:
+        assert len(symbols.get(name,()))==1,f'{name}: {len(symbols.get(name,()))} addresses'
+        where[name]=symbols[name][0]
+    def colour(v,alpha=255):return tuple(((v>>sh)&31)*255//31 for sh in (0,5,10))+(alpha,)
+    def palette(name,bank=0):return struct.unpack_from('<16H',rom,where[name]+32*bank)
+    def data(name,size):return bytes(rom[where[name]:where[name]+size])
+    def tiles(raw):
+        sheet=[]
+        for t in range(len(raw)//32):
+            px=[]
+            for byte in raw[t*32:t*32+32]:px.extend((byte&15,byte>>4))
+            sheet.append(px)
+        return sheet
+    def png(width,height,rows):
+        def ch(kind,body):return struct.pack('>I',len(body))+kind+body+struct.pack('>I',zlib.crc32(kind+body))
+        raw=bytearray()
+        for row in rows:
+            raw.append(0)
+            for px in row:raw.extend(px)
+        return b'\x89PNG\r\n\x1a\n'+ch(b'IHDR',struct.pack('>2I5B',width,height,8,6,0,0,0))+ch(b'IDAT',zlib.compress(bytes(raw)))+ch(b'IEND',b'')
+    def sheet_png(raw,pal,wide):
+        """The tiles in a sheet `wide` tiles across, as the files graphics/trade/*.png hold them; colour 0 clear."""
+        t=tiles(raw);high=len(t)//wide
+        assert len(t)==wide*high
+        return png(wide*8,high*8,[[colour(pal[t[(y//8)*wide+x//8][(y%8)*8+x%8]],255 if t[(y//8)*wide+x//8][(y%8)*8+x%8] else 0) for x in range(wide*8)] for y in range(high*8)])
+    def map_png(entries,wide,high,sheet,pals):
+        """A 4 bit tile map (tile, flips and palette number in each entry) drawn: colour 0 clear."""
+        rows=[[(0,0,0,0)]*(wide*8) for _ in range(high*8)]
+        for i,entry in enumerate(entries):
+            tile,hflip,vflip,pn=entry&0x3FF,entry&0x400,entry&0x800,entry>>12
+            assert tile<len(sheet) and pn in pals,f'tilemap entry {i}: tile {tile} of {len(sheet)}, palette {pn}'
+            for y in range(8):
+                for x in range(8):
+                    v=sheet[tile][(7-y if vflip else y)*8+(7-x if hflip else x)]
+                    if v:rows[(i//wide)*8+y][(i%wide)*8+x]=colour(pals[pn][v])
+        return png(wide*8,high*8,rows)
+    gba=tiles(data('gTradeGba_Gfx',0x1400))
+    # The scene loads gTradeGba2_Pal into the BG palettes from 1 (three of them); palette 0 is gTradeGba_Pal, the same colours as sGba_Pal.
+    pals={0:palette('sGba_Pal'),1:struct.unpack_from('<16H',rom,where['gTradeGba2_Pal']),2:struct.unpack_from('<16H',rom,where['gTradeGba2_Pal']+32),
+        3:struct.unpack_from('<16H',rom,where['gTradeGba2_Pal']+64)}
+    cable=struct.unpack('<2048H',data('sGbaMapCable',0x1000))
+    close=struct.unpack('<1024H',data('sCableCloseup_Map',0x800))
+    pictures={
+        'trade_gba_map.png':map_png(cable,32,64,gba,pals),
+        'trade_cable_closeup.png':map_png(close,32,32,gba,pals),
+        'trade_link_glow.png':sheet_png(data('sLinkMonGlow_Gfx',0x200),palette('sLinkMon_Pal'),4),
+        'trade_cable_end.png':sheet_png(data('sCableEnd_Gfx',0x200),palette('sLinkMon_Pal'),2),
+        'trade_gba_screen.png':sheet_png(data('sGbaScreen_Gfx',0x1000),palette('sGba_Pal'),8),
+        'trade_pokeball.png':sheet_png(data('sPokeball_Gfx',0x600),palette('sPokeball_Pal'),2),
+    }
+    assert tuple(pictures)==TRADE_FILES
+    out.mkdir(parents=True,exist_ok=True)
+    for name,body in pictures.items():(out/name).write_bytes(body)
+    return dict(source='the cable trade scene as FireRed draws it',symbols={n:hex(where[n]+0x08000000) for n,_ in TRADE_SYMBOLS+TRADE_GRAPHICS},
+        files={n:hashlib.sha256(pictures[n]).hexdigest() for n in TRADE_FILES})
+# ---- trade art end --------------------------------------------------------------------------------------------------------------------
+
 
 # ---- The Game Corner's slot machines (FireRed's slot machine source and its graphics/slot_machine/firered) ------------------------------------------
 # The machine's pictures are `static const` data of that source, so the symbol map names them (several statics share a name:
@@ -399,8 +475,9 @@ def main():
     slot_path=out/'slot_machine.json';slot_path.write_text(json.dumps(slot,separators=(',',':'))+'\n')
     # BL-3157: every record comes from the player's own file, so the record is untracked (no tracked provenance file).
     town_map=town_map_art(rom,town_map_symbols(ROOT/'data/symbols'/SYMBOLS),out)
-    (ROOT/'data/rom-check-battle-art.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),sprites=records,mails=mails,town_map=town_map,
+    trade=trade_art(rom,town_map_symbols(ROOT/'data/symbols'/SYMBOLS),out)
+    (ROOT/'data/rom-check-battle-art.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),sprites=records,mails=mails,town_map=town_map,trade=trade,
         slot_machine=dict(symbols=slot['symbols'],output_sha256=hashlib.sha256(slot_path.read_bytes()).hexdigest())),indent=2)+'\n')
-    print(f'Extracted {len(records)} original battle pictures, {len(mails)} mail cards, the slot machine pictures and the town map; transparent native UI art.')
+    print(f'Extracted {len(records)} original battle pictures, {len(mails)} mail cards, the slot machine pictures, the town map and the trade scene pictures; transparent native UI art.')
 
 if __name__=='__main__':main()
