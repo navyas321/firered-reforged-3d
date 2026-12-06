@@ -7795,8 +7795,9 @@ mod chooser_tests {
     /// BattleRocket) runs: the Nugget and its line, the offer, the ROCKET song (MUS_ENCOUNTER_ROCKET, 283) from the offer to the battle with the
     /// Rocket (trainer 356, the script's last step the field takes; the lines after it are run by the script trace in field.rs). The sound clock
     /// runs, as in the game. Returns what the player saw and heard, and whether the battle began.
-    fn rocket_scene_from(start: Cell, key: Cell, free: bool) -> (bool, Vec<String>, Vec<&'static str>, String, u16, bool) {
-        let mut app = app_in("Route24", &[("CHARMANDER", 12)], &[], &[]);
+    fn rocket_scene_from(start: Cell, key: Cell, free: bool, run: bool) -> (bool, Vec<String>, Vec<&'static str>, String, u16, bool) {
+        // A PIKACHU leads the team and follows him, as the owner plays (follow_field.rs: drawn from the trail, it is no object on the map).
+        let mut app = app_in("Route24", &[("PIKACHU", 12)], &[], &[]);
         let world = app.world().resource::<Simulation>().world.clone();
         let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
         let dir = std::env::temp_dir().join(format!("fr3d-route24-rocket-{}-{}-{}", std::process::id(), start.0, start.1));
@@ -7809,6 +7810,8 @@ mod chooser_tests {
         app.insert_resource(super::super::music::Music::new(dir.clone(), true))
             .init_resource::<super::super::battle_director::Director>()
             .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
+            .init_resource::<super::super::follow_field::Follow>()
+            .add_systems(Update, super::super::follow_field::observe)
             .add_systems(Update, super::super::music::update.after(update));
         app.add_systems(Update, super::super::sound_device::advance);
         app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
@@ -7853,7 +7856,7 @@ mod chooser_tests {
                 let sim = &mut *sim;
                 if free {
                     let Simulation { game, world, free, .. } = sim;
-                    free.tick(game, world, [key.0 as f32, key.1 as f32], false, false);
+                    free.tick(game, world, [key.0 as f32, key.1 as f32], run, false);
                 } else if !sim.game.script_locked && sim.game.pending_script.is_none() && sim.game.dialogue.is_none() {
                     sim.game.tick(&sim.world, Input { direction: Some(key), ..Default::default() });
                 }
@@ -7931,8 +7934,8 @@ mod chooser_tests {
     #[test]
     fn route24_rocket_scene_from_the_bridge_to_the_battle_with_its_song() {
         let rocket_song = super::super::music::encounter_file(283).unwrap();
-        for (what, start, key, free) in [("from the west", Cell(9, 15), Cell(1, 0), false), ("from the south", Cell(11, 16), Cell(0, -1), false), ("from the west, free", Cell(9, 15), Cell(1, 0), true), ("from the south, free", Cell(11, 16), Cell(0, -1), true)] {
-            let (began, lines, heard, because, scene, free_again) = rocket_scene_from(start, key, free);
+        for (what, start, key, free) in [("from the west", Cell(9, 15), Cell(1, 0), false), ("from the south", Cell(11, 16), Cell(0, -1), false), ("from the west, free", Cell(9, 15), Cell(1, 0), true), ("from the south, free", Cell(11, 16), Cell(0, -1), true), ("from the west, free, running", Cell(6, 15), Cell(1, 0), true)] {
+            let (began, lines, heard, because, scene, free_again) = rocket_scene_from(start, key, free, what.ends_with("running"));
             assert!(began, "{what}: the Rocket's battle never began: {lines:?} {heard:?} {because}");
             assert!(lines.iter().any(|l| l.contains("RED received a NUGGET")), "{what}: {lines:?}");
             assert!(lines.iter().any(|l| l.contains("join TEAM ROCKET")), "{what}: {lines:?}");
