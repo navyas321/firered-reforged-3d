@@ -190,12 +190,8 @@ pub(super) fn fits_pass(frame: Frame, double: bool, ground: &Ground, pass: &Pass
 const SLIDE_MAX: f32 = 5.;
 const SLIDE_COST: f32 = 0.7;
 
-/// The strip finder (BS-2): RED stands at `red` (feet, in the world) at `red_local` of the frame; the row should run along `way` (world
-/// x, z: the way he faces, or the way the foe's person stands). Among the turns of the row (steps of `TURN_STEP`, both sides) and
-/// the slides along it (a metre at a time, up to `SLIDE_MAX`), the cheapest that fits (a turn costs a step each, a slide `SLIDE_COST` a
-/// metre; none and none costs nothing); None when none fits (the far stage is used, BS-3).
-pub(super) fn find(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: &Ground) -> Option<Frame> {
-    let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
+/// Every turn (steps of `TURN_STEP`, both sides) and slide along the row the finders try, cheapest first: (cost, turn steps, slide metres).
+fn turn_options() -> Vec<(f32, i32, i32)> {
     let steps = (360. / TURN_STEP) as i32;
     let mut options: Vec<(f32, i32, i32)> = Vec::new();
     for k in -(steps / 2)..=(steps / 2) {
@@ -207,6 +203,16 @@ pub(super) fn find(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: 
         }
     }
     options.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.abs().cmp(&b.1.abs())).then(a.2.abs().cmp(&b.2.abs())));
+    options
+}
+
+/// The strip finder (BS-2): RED stands at `red` (feet, in the world) at `red_local` of the frame; the row should run along `way` (world
+/// x, z: the way he faces, or the way the foe's person stands). Among the turns of the row (steps of `TURN_STEP`, both sides) and
+/// the slides along it (a metre at a time, up to `SLIDE_MAX`), the cheapest that fits (a turn costs a step each, a slide `SLIDE_COST` a
+/// metre; none and none costs nothing); None when none fits (the far stage is used, BS-3).
+pub(super) fn find(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: &Ground) -> Option<Frame> {
+    let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
+    let options = turn_options();
     PASSES.iter().find_map(|pass| options.iter().find_map(|&(_, k, slide)| {
         let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
         // RED's place slides along the row (towards the foe when positive): the frame is laid so he stands where he is, then its origin
@@ -216,6 +222,83 @@ pub(super) fn find(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: 
         let frame = Frame { origin: base.origin + along * slide as f32, yaw };
         fits_pass(frame, double, ground, pass).then_some(frame)
     }))
+}
+
+/// What a battle needs of the world when no whole row fits (C38, "battles possible pretty much anywhere"): only the places something stands
+/// on need ground. `points` are the places of RED, his Pokemon and the foe's Pokemon (frame coordinates); each cell must be walkable, clear of
+/// solid scenery and within `LEVEL_STEP` of the origin's height (each is lifted to the surface under it, `lift`). `free` are places that need
+/// only be clear of solid scenery (the foe's person in a trainer battle, who stands where his own script put him). The line from RED to the
+/// foe (his person, or in a wild battle the Pokemon) must be clear of solid scenery; the camera behind needs nothing (the boom shortens, `clear_view`).
+pub(super) struct Standing<'a> {
+    pub points: &'a [Vec3],
+    pub free: &'a [Vec3],
+    /// How far along the row (the frame's z) the line from RED has to be clear: the foe's person in a trainer battle, else the foe's Pokemon.
+    pub line_end: f32,
+}
+
+/// Whether the places of `st`, laid by `frame`, stand on `ground`; the first that does not, as a reason.
+fn standing_breaks(frame: Frame, ground: &Ground, st: &Standing) -> Option<String> {
+    for p in st.points {
+        let w = frame.world(*p);
+        if !(ground.walkable)(w.x.round() as i32, w.z.round() as i32) {
+            return Some(format!("the place at {:.1},{:.1} is not walkable", w.x, w.z));
+        }
+        if (ground.solid)(w.x, w.z) {
+            return Some(format!("the place at {:.1},{:.1} is under solid scenery", w.x, w.z));
+        }
+        if ((ground.height)(w.x, w.z) - frame.origin.y).abs() > LEVEL_STEP {
+            return Some(format!("the place at {:.1},{:.1} is more than a metre from RED's level", w.x, w.z));
+        }
+    }
+    for p in st.free {
+        let w = frame.world(*p);
+        if (ground.solid)(w.x, w.z) {
+            return Some(format!("the foe's person at {:.1},{:.1} is under solid scenery", w.x, w.z));
+        }
+    }
+    // The line between RED and the foe's person (the middle of the row): nothing solid on it.
+    let (from, to) = (REACH_RED_Z, st.line_end);
+    let mut z = from;
+    while z >= to {
+        let w = frame.world(Vec3::new(0., 0., z));
+        if (ground.solid)(w.x, w.z) {
+            return Some(format!("solid scenery stands on the line between them at {:.1},{:.1}", w.x, w.z));
+        }
+        z -= 0.5;
+    }
+    None
+}
+/// RED's place along the row (z in the frame's metres): where the line between the two starts.
+const REACH_RED_Z: f32 = 3.9;
+
+/// The finder of last resort before the far set: the turn and slide nearest the wanted way on which only the standing places need ground.
+pub(super) fn find_standing(red: Vec3, red_local: Vec3, way: Vec2, ground: &Ground, st: &Standing) -> Option<Frame> {
+    let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
+    turn_options().iter().find_map(|&(_, k, slide)| {
+        let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
+        let base = Frame::at_red(red, red_local, yaw);
+        let along = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
+        let frame = Frame { origin: base.origin + along * slide as f32, yaw };
+        standing_breaks(frame, ground, st).is_none().then_some(frame)
+    })
+}
+
+/// Why not even the standing places fit (the census's reason): the break nearest to fitting, over every turn and slide.
+pub(super) fn standing_refusal(red: Vec3, red_local: Vec3, way: Vec2, ground: &Ground, st: &Standing) -> String {
+    let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
+    let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+    for (_, k, slide) in turn_options() {
+        let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
+        let base = Frame::at_red(red, red_local, yaw);
+        let along = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
+        let frame = Frame { origin: base.origin + along * slide as f32, yaw };
+        if let Some(why) = standing_breaks(frame, ground, st) {
+            // The words of the break without its coordinates, so the turns count together.
+            let kind = why.split_once(" at ").map_or(why.clone(), |(a, rest)| format!("{a} {}", rest.split_once(' ').map_or("", |r| r.1)));
+            *counts.entry(kind).or_default() += 1;
+        }
+    }
+    counts.into_iter().max_by_key(|c| c.1).map_or_else(String::new, |(why, n)| format!("{n} turns/slides break it, most by: {why}"))
 }
 
 /// Why no turn of the row fits (the log line of a fallback to the far stage): over every turn and slide the one that breaks the fewest of its
@@ -311,5 +394,25 @@ mod tests {
         // Ground that rises away from him on every side does not fit either.
         let hill = |x: f32, z: f32| ((x - 16.).abs() + (z - 9.).abs()).min(3.) * 0.5;
         assert!(find(red, local, Vec2::new(1., 0.), false, &open(&|_, _| true, &|_, _| false, &hill)).is_none());
+    }
+    #[test]
+    fn a_bridge_with_water_on_both_sides_still_holds_the_battle() {
+        // A bridge one cell wide along z (x = 16): no whole row fits (the water beside it is not walkable), yet RED, his Pokemon and the foe's
+        // stand on the deck, so the battle stands on it, running along the bridge.
+        let red = Vec3::new(16., 0.5, 9.);
+        let local = Vec3::new(-0.3, 0., 3.9);
+        let deck = |x: i32, _z: i32| x == 16;
+        let g = open(&deck, &|_, _| false, &|_, _| 0.5);
+        assert!(find(red, local, Vec2::new(0., -1.), false, &g).is_none(), "a whole row needs more than the bridge");
+        let points = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), local];
+        let st = Standing { points: &points, free: &[], line_end: -2.2 };
+        let f = find_standing(red, local, Vec2::new(0., -1.), &g, &st).expect("the standing places fit on the deck");
+        assert!(standing_breaks(f, &g, &st).is_none());
+        // Every place is on the deck's line: a row across it fails.
+        assert!((f.yaw - Frame::yaw_towards(Vec2::new(0., -1.))).abs() < 0.3 || (f.yaw - Frame::yaw_towards(Vec2::new(0., 1.))).abs() < 0.3, "the row runs along the bridge: {}", f.yaw);
+        // Solid scenery on the deck both ways from him stops it.
+        let post = |x: f32, z: f32| (x - 16.).abs() < 0.6 && (z - 9.).abs() > 1.5;
+        let blocked = open(&deck, &post, &|_, _| 0.5);
+        assert!(find_standing(red, local, Vec2::new(0., -1.), &blocked, &st).is_none());
     }
 }

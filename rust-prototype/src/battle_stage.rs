@@ -1529,10 +1529,10 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     let person = (screen.trainer_graphics.is_some() && field.selected_person() != 0).then(|| field.actors.displayed(field.selected_person())).flatten();
     let way = person.map(|(at, _)| Vec2::new(at[0] - red.x, at[1] - red.z)).filter(|w| w.length() > 0.5).unwrap_or(facing);
     let double = screen.battle.double;
-    let found = strip_for(map, p.letsgo_scenery, scenery, red, way, double);
+    let found = strip_for(map, p.letsgo_scenery, scenery, red, way, double, person.is_some());
     eprintln!("[battle-strip] {} ({}): {}", map.id, map.map_type, match &found {
         Some(_) => "the row stands on the world".to_string(),
-        None => format!("no row fits, the far {:?} set is used: {}", far_set(map), strip_ground(map, p.letsgo_scenery, scenery, |g| battle_strip::refusal(red, Layout::red_local(double), way, double, g))),
+        None => format!("no row fits, the far {:?} set is used: {}", far_set(map), strip_ground(map, p.letsgo_scenery, scenery, |g| battle_strip::refusal(red, Layout::red_local(double), way, double, g) + "; " + &standing_refusal_for(red, way, double, person.is_some(), g))),
     });
     found
 }
@@ -1554,13 +1554,43 @@ fn strip_ground<T>(map: &firered_native_prototype::Map, letsgo: bool, scenery: &
     f(&battle_strip::Ground { walkable: &walkable, solid: &solid, height: &height })
 }
 
-/// The one rule of where a battle stands: the strip finder on the map's own ground, for RED at `red` and the row running along `way`.
-pub(super) fn strip_for(map: &firered_native_prototype::Map, letsgo: bool, scenery: &models::Scenery, red: Vec3, way: Vec2, double: bool) -> Option<Frame> {
-    strip_ground(map, letsgo, scenery, |g| battle_strip::find(red, Layout::red_local(double), way, double, g))
+/// The places something stands on in a battle (C38), in the frame's own metres: RED, his Pokemon and the foe's need ground; the foe's person
+/// in a trainer battle stands where his own script put him, so only solid scenery rules him out.
+fn standing_places(double: bool, trainer: bool) -> (Vec<Vec3>, Vec<Vec3>, f32) {
+    let (mut points, people): (Vec<Vec3>, Vec<Vec3>) = if double {
+        (DOUBLE_SPOTS.to_vec(), vec![DOUBLE_PEOPLE[0], DOUBLE_LONE_PERSON])
+    } else {
+        (SINGLE_SPOTS.to_vec(), vec![SINGLE_PEOPLE[0], SINGLE_PEOPLE[1]])
+    };
+    points.push(people[0]);
+    // A wild battle has no foe person; a trainer's stands where his own script put him.
+    if trainer {
+        (points, vec![people[1]], people[1].z)
+    } else {
+        let end = points.iter().map(|p| p.z).fold(f32::MAX, f32::min);
+        (points, Vec::new(), end)
+    }
 }
 
-/// One map's row in the census of where wild battles stand: how many land-encounter cells it has, how many (cell, way RED faces) pairs have no
-/// row that fits the world (the far set is used), and how many cells have none whichever way he faces.
+fn standing_refusal_for(red: Vec3, way: Vec2, double: bool, trainer: bool, g: &battle_strip::Ground) -> String {
+    let (points, free, line_end) = standing_places(double, trainer);
+    format!("standing places: {}", battle_strip::standing_refusal(red, Layout::red_local(double), way, g, &battle_strip::Standing { points: &points, free: &free, line_end }))
+}
+
+/// The one rule of where a battle stands: the strip finder on the map's own ground, for RED at `red` and the row running along `way`; where no
+/// whole row fits, the turn on which only the standing places need ground (C38). None sends the battle to the far set.
+pub(super) fn strip_for(map: &firered_native_prototype::Map, letsgo: bool, scenery: &models::Scenery, red: Vec3, way: Vec2, double: bool, trainer: bool) -> Option<Frame> {
+    strip_ground(map, letsgo, scenery, |g| {
+        battle_strip::find(red, Layout::red_local(double), way, double, g).or_else(|| {
+            let (points, free, line_end) = standing_places(double, trainer);
+            battle_strip::find_standing(red, Layout::red_local(double), way, g, &battle_strip::Standing { points: &points, free: &free, line_end })
+        })
+    })
+}
+
+/// One map's row in the census of where battles stand (C38): its land-encounter cells and how many (cell, way RED faces) pairs have no
+/// place for the battle (the far set is used), how many cells have none whichever way he faces; and the same for the places RED stands
+/// when a trainer battle begins (every walkable cell on the four lines out of each trainer, as far as his sight, the way pointing at him).
 #[derive(Clone, Debug, serde::Serialize)]
 pub(super) struct Census {
     pub map: String,
@@ -1569,30 +1599,54 @@ pub(super) struct Census {
     pub pairs_far: usize,
     pub cells_far: usize,
     pub why: String,
+    pub trainer_spots: usize,
+    pub trainer_far: usize,
+    pub trainer_why: String,
 }
 
-/// The census of every map's land-encounter cells, by the one rule (`strip_for`) on the ground as the game reads it (`scenery` empty: the
-/// collision alone).
-pub(super) fn census(world: &firered_native_prototype::World, letsgo: bool, scenery: &models::Scenery) -> Vec<Census> {
+/// The census of every map's battle places, by the one rule (`strip_for`) on the ground as the game reads it (`scenery` empty: the collision
+/// alone). `trainers` are the maps' trainer objects (cell, sight in cells), by map id.
+pub(super) fn census(world: &firered_native_prototype::World, letsgo: bool, scenery: &models::Scenery, trainers: &std::collections::HashMap<String, Vec<(firered_native_prototype::Cell, u8)>>) -> Vec<Census> {
     use firered_native_prototype::Cell;
     let ways = [Vec2::new(0., 1.), Vec2::new(0., -1.), Vec2::new(1., 0.), Vec2::new(-1., 0.)];
     world
         .maps
         .iter()
         .map(|map| {
-            let mut row = Census { map: map.id.clone(), kind: format!("{:?}", far_set(map)), cells: 0, pairs_far: 0, cells_far: 0, why: String::new() };
+            let mut row = Census { map: map.id.clone(), kind: format!("{:?}", far_set(map)), cells: 0, pairs_far: 0, cells_far: 0, why: String::new(), trainer_spots: 0, trainer_far: 0, trainer_why: String::new() };
+            let at = |x: i32, z: i32| Vec3::new(x as f32, scenery.ground(letsgo, &map.id, x as f32, z as f32) + 0.025, z as f32);
             for z in 0..map.height() as i32 {
                 for x in 0..map.width() as i32 {
                     if map.encounter_type(Cell(x, z)) != 1 || !map.terrain_walkable(Cell(x, z)) {
                         continue;
                     }
                     row.cells += 1;
-                    let red = Vec3::new(x as f32, scenery.ground(letsgo, &map.id, x as f32, z as f32) + 0.025, z as f32);
-                    let far = ways.iter().filter(|w| strip_for(map, letsgo, scenery, red, **w, false).is_none()).count();
+                    let red = at(x, z);
+                    let far = ways.iter().filter(|w| strip_for(map, letsgo, scenery, red, **w, false, false).is_none()).count();
                     row.pairs_far += far;
                     row.cells_far += usize::from(far == ways.len());
                     if far > 0 && row.why.is_empty() {
-                        row.why = format!("cell {x},{z}: {}", strip_ground(map, letsgo, scenery, |g| battle_strip::refusal(red, Layout::red_local(false), ways[0], false, g)));
+                        row.why = format!("cell {x},{z}: {}", strip_ground(map, letsgo, scenery, |g| battle_strip::refusal(red, Layout::red_local(false), ways[0], false, g)) + "; " + &strip_ground(map, letsgo, scenery, |g| standing_refusal_for(red, ways[0], false, false, g)));
+                    }
+                }
+            }
+            let mut seen = std::collections::HashSet::new();
+            for &(t, sight) in trainers.get(&map.id).map(|v| v.as_slice()).unwrap_or(&[]) {
+                for w in ways {
+                    for d in 1..=(sight.max(1) as i32) {
+                        let c = Cell(t.0 + w.x as i32 * d, t.1 + w.y as i32 * d);
+                        if !map.terrain_walkable(c) || !seen.insert((c.0, c.1, t.0, t.1)) {
+                            continue;
+                        }
+                        row.trainer_spots += 1;
+                        let red = at(c.0, c.1);
+                        let toward = Vec2::new(-w.x, -w.y);
+                        if strip_for(map, letsgo, scenery, red, toward, false, true).is_none() {
+                            row.trainer_far += 1;
+                            if row.trainer_why.is_empty() {
+                                row.trainer_why = format!("trainer at {},{} seen from {},{}: {}", t.0, t.1, c.0, c.1, strip_ground(map, letsgo, scenery, |g| battle_strip::refusal(red, Layout::red_local(false), toward, false, g)) + "; " + &strip_ground(map, letsgo, scenery, |g| standing_refusal_for(red, toward, false, true, g)));
+                            }
+                        }
                     }
                 }
             }
@@ -1601,15 +1655,20 @@ pub(super) fn census(world: &firered_native_prototype::World, letsgo: bool, scen
         .collect()
 }
 
+/// The trainers of each map (cell, sight) as the actor data holds them.
+pub(super) fn trainers_of(data: &firered_native_prototype::actors::Data) -> std::collections::HashMap<String, Vec<(firered_native_prototype::Cell, u8)>> {
+    data.maps.iter().map(|(id, m)| (id.clone(), m.objects.iter().filter(|o| o.trainer_type != 0).map(|o| (o.at, o.trainer_sight)).collect())).collect()
+}
+
 /// `--battle-strip-census <file>` (a hidden run): writes the census on the game's own scenery, then ends.
-pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery: Res<models::Scenery>, mut exit: MessageWriter<AppExit>, mut frames: Local<u32>) {
+pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery: Res<models::Scenery>, field: Res<field_screen::Field>, mut exit: MessageWriter<AppExit>, mut frames: Local<u32>) {
     let args: Vec<String> = std::env::args().collect();
     let Some(file) = args.iter().position(|a| a == "--battle-strip-census").and_then(|i| args.get(i + 1)) else { return };
     *frames += 1;
     if *frames < 120 {
         return;
     }
-    let rows = census(&s.world, p.letsgo_scenery, &scenery);
+    let rows = census(&s.world, p.letsgo_scenery, &scenery, &trainers_of(&field.actor_data));
     let _ = std::fs::write(file, serde_json::to_string_pretty(&rows).unwrap_or_default());
     exit.write(AppExit::Success);
 }
@@ -2182,7 +2241,8 @@ mod tests {
     fn every_map_a_wild_battle_stands_on_has_its_row_or_a_far_set_of_its_own_kind() {
         use firered_native_prototype::World;
         let world = World::load(std::path::Path::new("data/world.json")).unwrap();
-        let rows = census(&world, true, &models::Scenery::default());
+        let trainers = trainers_of(&firered_native_prototype::actors::Data::source());
+        let rows = census(&world, true, &models::Scenery::default(), &trainers);
         let (cells, far): (usize, usize) = (rows.iter().map(|r| r.cells).sum(), rows.iter().map(|r| r.cells_far).sum());
         assert!(cells > 1000, "the census reads the encounter cells: {cells}");
         for r in rows.iter().filter(|r| r.cells_far > 0) {
@@ -2197,8 +2257,16 @@ mod tests {
         for r in rows.iter().filter(|r| r.cells_far > 0) {
             assert!(!r.why.is_empty(), "{} sends {} cells to the far set with no reason logged", r.map, r.cells_far);
         }
-        assert!(far <= 6600, "{far} cells fall back to the far set (the ceiling is 6600 on the collision alone)");
-        eprintln!("{far} of {cells} cells have no row on the collision alone");
+        // C38: a battle stands where only its standing places have ground, so at least 99% of the encounter cells and of the places RED stands
+        // when a trainer sees him have a place on the world; every other one is listed above with its reason.
+        let (spots, trainer_far): (usize, usize) = (rows.iter().map(|r| r.trainer_spots).sum(), rows.iter().map(|r| r.trainer_far).sum());
+        for r in rows.iter().filter(|r| r.trainer_far > 0) {
+            eprintln!("{} ({}): {} of {} trainer spots have no place: {}", r.map, r.kind, r.trainer_far, r.trainer_spots, r.trainer_why);
+        }
+        assert!(spots > 1000, "the census reads the trainers' places: {spots}");
+        assert!(far * 100 <= cells, "{far} of {cells} encounter cells fall back to the far set (at most 1%)");
+        assert!(trainer_far * 100 <= spots, "{trainer_far} of {spots} trainer spots fall back to the far set (at most 1%)");
+        eprintln!("{far} of {cells} cells and {trainer_far} of {spots} trainer spots have no place on the collision alone");
     }
 }
 
