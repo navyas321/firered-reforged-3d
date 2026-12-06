@@ -144,6 +144,10 @@ impl BoxPortraits {
     pub fn model(&self, key: &str) -> Option<Portrait> {
         self.cache.get(key).map(|h| Portrait::Model(h.clone()))
     }
+    /// A set is being drawn.
+    pub fn busy(&self) -> bool {
+        !self.batch.is_empty()
+    }
     fn settled(&self, key: &str) -> bool {
         self.cache.contains_key(key) || self.none.contains(key)
     }
