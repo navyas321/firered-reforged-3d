@@ -7934,7 +7934,7 @@ mod chooser_tests {
     #[test]
     fn route24_rocket_scene_from_the_bridge_to_the_battle_with_its_song() {
         let rocket_song = super::super::music::encounter_file(283).unwrap();
-        for (what, start, key, free) in [("from the west", Cell(9, 15), Cell(1, 0), false), ("from the south", Cell(11, 16), Cell(0, -1), false), ("from the west, free", Cell(9, 15), Cell(1, 0), true), ("from the south, free", Cell(11, 16), Cell(0, -1), true), ("from the west, free, running", Cell(6, 15), Cell(1, 0), true)] {
+        for (what, start, key, free) in [("from the west", Cell(9, 15), Cell(1, 0), false), ("from the south", Cell(11, 16), Cell(0, -1), false), ("from the west, free", Cell(9, 15), Cell(1, 0), true), ("from the south, free", Cell(11, 16), Cell(0, -1), true), ("from the west, free, running", Cell(6, 15), Cell(1, 0), true), ("from the far south, along the bridge", Cell(11, 33), Cell(0, -1), false), ("from the far south, along the bridge, free", Cell(11, 33), Cell(0, -1), true)] {
             let (began, lines, heard, because, scene, free_again) = rocket_scene_from(start, key, free, what.ends_with("running"));
             assert!(began, "{what}: the Rocket's battle never began: {lines:?} {heard:?} {because}");
             assert!(lines.iter().any(|l| l.contains("RED received a NUGGET")), "{what}: {lines:?}");
