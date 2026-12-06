@@ -1801,6 +1801,7 @@ pub(super) fn drive(
             sm.wait = 30;
         }
         1364 => {
+            sm.check("RIGHT turns the box summary to SKILLS, still over the boxes", boxes.viewing() && team.open && matches!(team.mode, team_screen::Mode::Summary(1)), format!("{:?} viewing {} open {}", team.mode, boxes.viewing(), team.open));
             shot(sm, &mut c, "box-summary-skills");
             keys.press(KeyCode::ShiftLeft);
             sm.step = 1365;
