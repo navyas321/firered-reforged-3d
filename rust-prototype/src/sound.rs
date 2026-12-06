@@ -1388,6 +1388,7 @@ mod tests {
         // Without a mark it ends.
         let mut once = Mixer::new();
         once.play(play(bank.effect(2).unwrap()));
+        let mut out = vec![0i16; 2 * 1000];
         once.mix(&mut out);
         assert_eq!(out[2 * 500], 0);
         drop(s);
