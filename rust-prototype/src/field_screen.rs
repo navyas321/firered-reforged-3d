@@ -8226,6 +8226,8 @@ mod chooser_tests {
     pub(super) struct Talk {
         /// Every line the box and the trade's scene said, in order.
         pub(super) said: Vec<String>,
+        /// The lines said while a script's fade held the screen black (nobody sees them: FireRed's field fades in first).
+        pub(super) dark: Vec<String>,
         /// The kind in the traded slot when the scene's last line waited for A: still the one sent (the C swaps when A ends it).
         at_a: Option<u16>,
     }
@@ -8248,6 +8250,7 @@ mod chooser_tests {
             assert_eq!(sim.game.pending_script.as_ref().map(|s| s.0.as_str()), Some(script), "A on the person starts their script");
         }
         let (mut said, mut started, mut answered, mut at_a) = (Vec::new(), false, 0, None);
+        let mut dark = Vec::new();
         for frame in 0..6000 {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
             {
@@ -8263,8 +8266,12 @@ mod chooser_tests {
             if app.world().resource::<Field>().active() {
                 started = true;
             }
+            let black = app.world().resource::<Field>().fade.is_held();
             let mut note = |line: String| {
                 if said.last() != Some(&line) {
+                    if black {
+                        dark.push(line.clone());
+                    }
                     said.push(line);
                 }
             };
@@ -8340,7 +8347,7 @@ mod chooser_tests {
             }
             let sim = app.world().resource::<Simulation>();
             if started && !app.world().resource::<Field>().active() && sim.game.dialogue.is_none() && app.world().resource::<Evolution>().run.is_none() {
-                return Talk { said, at_a };
+                return Talk { said, dark, at_a };
             }
         }
         panic!("{script} did not end: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
