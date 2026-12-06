@@ -23,7 +23,131 @@ pub struct Data {
     /// How many bytes of the archive are FireRed's: the game's own scenes' scripts follow them (own_scenes.rs).
     #[serde(skip)]
     pub firered_len: usize,
+    /// The addresses of the texts that are the game's own words, not a person's (`SYSTEM_TEXTS`): they carry no speaker's name.
+    #[serde(skip)]
+    pub system: std::collections::HashSet<u32>,
 }
+
+/// FireRed's system texts: the labels of data/text/ pc_transfer.inc, obtain_item.inc, itemfinder.inc, surf.inc, save.inc, white_out.inc,
+/// pc.inc, berries.inc and trainer_card.inc ("It was placed in BOX ...", "{PLAYER} found ...", "Obtained the ...", the PC's, the berry
+/// tree's, the SAVE's). The game says them over whoever's script runs them (a shop man's, a nurse's): no name tag is theirs.
+pub const SYSTEM_TEXTS: &[&str] = &[
+    "Text_MonSentToBoxInSomeonesPC",
+    "Text_MonSentToBoxInBillsPC",
+    "Text_MonSentToBoxSomeonesBoxFull",
+    "Text_MonSentToBoxBillsBoxFull",
+    "Text_PlayerObtainedTheMon",
+    "Text_MonSentToBoxInPC",
+    "Text_NoMoreRoomForPokemon",
+    "Text_ObtainedTheX",
+    "Text_BagIsFull",
+    "Text_PutItemAway",
+    "Text_FoundOneItem",
+    "Text_TooBadBagFull",
+    "Text_FoundXCoins",
+    "Text_PutCoinsAwayInCoinCase",
+    "Text_CoinCaseIsFull",
+    "Text_NothingToPutThemIn",
+    "Text_FoundXItems",
+    "Text_ObtainedTheDecor",
+    "Text_NoRoomForAnotherDecor",
+    "Text_DecorTransferredToPC",
+    "Text_ItemfinderResponding",
+    "Text_DugUpItemFromGround",
+    "Text_WantToSurf",
+    "Text_UsedSurf",
+    "Text_CurrentTooFast",
+    "gText_WouldYouLikeToSaveTheGame",
+    "gText_AlreadySaveFile_WouldLikeToOverwrite",
+    "gText_SavingDontTurnOffThePower",
+    "gText_PlayerSavedTheGame",
+    "gText_SaveFailed2",
+    "gText_DifferentGameFile",
+    "Text_FirstShouldRestoreMonsHealth",
+    "Text_MonsHealedShouldBuyPotions",
+    "Text_MonsHealed",
+    "Text_HadQuiteAnExperienceTakeRest",
+    "Text_MomExplainHPGetPotions",
+    "Text_WhitedOutLostMoney",
+    "Text_WhitedOut",
+    "Text_BootedUpPC",
+    "Text_AccessWhichPC",
+    "Text_AccessedSomeonesPC",
+    "Text_OpenedPkmnStorage",
+    "Text_AccessedPlayersPC",
+    "Text_AccessedBillsPC",
+    "PetalburgCity_Gym_Text_GiveEnigmaBerry",
+    "Route104_Text_PlantBerriesInSoilTakeThis",
+    "Route104_Text_TrainersOftenMakeMonHoldBerries",
+    "Route111_Text_WateredPlantsEveryDayTakeBerry",
+    "Route111_Text_TryToMakeRedPokeblock",
+    "Route111_Text_WhatColorBerriesToLookForToday",
+    "Route114_Text_GatheringBerriesForContest",
+    "Route114_Text_GoodLuckToYouToo",
+    "Route114_Text_WhatBerriesShouldIPlantToday",
+    "Route120_Text_PokeblocksExpressionOfLove",
+    "Route120_Text_YouUnderstandTakeThis",
+    "Route120_Text_OwnImpressionsImportantTakeThis",
+    "Route120_Text_BerryIsRareRaiseItWithCare",
+    "Route120_Text_IllGetMoreBerriesFromBerryMaster",
+    "LilycoveCity_Text_BerrySuitsYou",
+    "LilycoveCity_Text_BecauseYoureTrainer",
+    "LilycoveCity_Text_PokeblocksSuitPokemon",
+    "Route123_BerryMastersHouse_Text_YoureDeservingOfBerry",
+    "Route123_BerryMastersHouse_Text_WhyBeStingyTakeAnother",
+    "Route123_BerryMastersHouse_Text_VisitPrettyPetalFlowerShop",
+    "Route123_BerryMastersHouse_Text_DoneForToday",
+    "Route123_BerryMastersHouse_Text_HeardAGoodSayingLately",
+    "Route123_BerryMastersHouse_Text_InspirationalTakeThis",
+    "Route123_BerryMastersHouse_Text_GoodSayingTakeThis",
+    "Route123_BerryMastersHouse_Text_JoyNeverGoesOutOfMyLife",
+    "Route123_BerryMastersHouse_Text_Ah",
+    "Route104_PrettyPetalFlowerShop_Text_ThisIsPrettyPetalFlowerShop",
+    "Route104_PrettyPetalFlowerShop_Text_LearnAboutBerries",
+    "Route104_PrettyPetalFlowerShop_Text_IntroLearnAboutBerries",
+    "Route104_PrettyPetalFlowerShop_Text_BerriesExplanation",
+    "Route104_PrettyPetalFlowerShop_Text_FlowersBringHappiness",
+    "Route104_PrettyPetalFlowerShop_Text_YouCanHaveThis",
+    "Route104_PrettyPetalFlowerShop_Text_WailmerPailExplanation",
+    "Route104_PrettyPetalFlowerShop_Text_ImGrowingFlowers",
+    "Route104_PrettyPetalFlowerShop_Text_MachineMixesBerries",
+    "SootopolisCity_Text_NameIsKiriHaveOneOfThese",
+    "SootopolisCity_Text_GiveYouThisBerryToo",
+    "SootopolisCity_Text_WhatKindOfWishInYourName",
+    "SootopolisCity_Text_LikeSeasonBornIn",
+    "SootopolisCity_Text_ThenILoveAutumn",
+    "SootopolisCity_Text_OhDoesntMatter",
+    "CeladonCity_GameCorner_Text_TryPokemonPrinter",
+    "CeladonCity_GameCorner_Text_DontHaveEnoughMoney",
+    "CeladonCity_GameCorner_Text_ChoosePrintType",
+    "CeladonCity_GameCorner_Text_BigSmileForPhoto",
+    "CeladonCity_GameCorner_Text_PrintIsReadyCheckTrainerCard",
+    "FourIsland_House2_Text_WishICouldShowOffStickers",
+    "FourIsland_House2_Text_GiveYouStickerIfYouBrag",
+    "FourIsland_House2_Text_BragAboutSomethingForMe",
+    "FourIsland_House2_Text_BragAboutWhatToday",
+    "FourIsland_House2_Text_WowHoFLowest",
+    "FourIsland_House2_Text_WowHoFLow",
+    "FourIsland_House2_Text_WowHoFHigh",
+    "FourIsland_House2_Text_WowHoFHighest",
+    "FourIsland_House2_Text_HoFStickerApplied",
+    "FourIsland_House2_Text_ComeBackWithBetterStoryHoF",
+    "FourIsland_House2_Text_LivingLegendHoF",
+    "FourIsland_House2_Text_WowEggsLowest",
+    "FourIsland_House2_Text_WowEggsLow",
+    "FourIsland_House2_Text_WowEggsHigh",
+    "FourIsland_House2_Text_WowEggsHighest",
+    "FourIsland_House2_Text_EggStickerApplied",
+    "FourIsland_House2_Text_ComeBackWithBetterStoryEggs",
+    "FourIsland_House2_Text_LivingLegendEggs",
+    "FourIsland_House2_Text_WowLinkWinsLowest",
+    "FourIsland_House2_Text_WowLinkWinsLow",
+    "FourIsland_House2_Text_WowLinkWinsHigh",
+    "FourIsland_House2_Text_WowLinkWinsHighest",
+    "FourIsland_House2_Text_VictoryStickerApplied",
+    "FourIsland_House2_Text_ComeBackWithBetterStoryLinkWins",
+    "FourIsland_House2_Text_LivingLegendLinkWins",
+];
 
 /// GetProfOaksRatingMessageByCount's table (prof_pc.c 38-104): the text below each count, the text for all of Kanto but
 /// MEW with MEW caught, the complete text, and the text for any other count.
@@ -145,7 +269,12 @@ impl Data {
             data.own.insert(at, row.line);
         }
         crate::own_scenes::merge_scripts(&mut data);
+        data.system = SYSTEM_TEXTS.iter().filter_map(|l| data.labels.get(*l).copied()).collect();
         data
+    }
+    /// Whether the text at `address` is one of FireRed's system texts: said by the game, not by the person whose script shows it.
+    pub fn is_system_text(&self, address: u32) -> bool {
+        self.system.contains(&address)
     }
     /// The game's own line for FireRed's text at `address`, when the table has one (OW-1).
     pub fn own_line(&self, address: u32) -> Option<&str> {
@@ -2093,6 +2222,19 @@ mod tests {
         // A sign's frame and a cry: no request, the script runs on to its end.
         assert!(!reach("PalletTown_EventScript_SignLadyShowSign", &|_| false));
         assert!(!reach("ViridianCity_House_EventScript_Speary", &|_| false));
+    }
+
+    /// The owner's 0.17.0 photo: "It was placed in BOX ..." carried the shop man's name tag. A system text (FireRed's pc_transfer.inc,
+    /// obtain_item.inc, ...) is the game's, so no name tag is its; a person's own line, said just before it, keeps the tag.
+    #[test]
+    fn a_system_text_carries_no_speakers_name() {
+        let field = Data::source();
+        for label in ["Text_MonSentToBoxInSomeonesPC", "Text_MonSentToBoxInBillsPC", "Text_ObtainedTheX", "Text_FoundOneItem", "Text_BagIsFull", "Text_NoMoreRoomForPokemon"] {
+            assert!(field.is_system_text(field.labels[label]), "{label}");
+        }
+        for label in ["Route15_WestEntrance_2F_Text_ExplainExpShare", "Route11_EastEntrance_2F_Text_ExplainItemfinder"] {
+            assert!(!field.is_system_text(field.labels[label]), "{label} is a person's line");
+        }
     }
 
     /// OW-4: every label of the own-words table is a text of FireRed's, and the field shows the table's line for it: the bedroom's

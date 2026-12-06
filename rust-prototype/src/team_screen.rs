@@ -1,10 +1,10 @@
 //! The POKéMON screen (menu look step L3, BL-2978; designs BL-2961 section 5 and BL-2871 5.1; team design
 //! BL-2861 4.3, 15 and 16; decisions D-40, D-13). The six cards on the left, the highlighted Pokemon's panel
-//! on the right with SUMMARY, SWITCH, NICKNAME and CANCEL. A on a card opens those actions; SWITCH picks the
+//! on the right with SUMMARY and ITEM. A on a card opens those actions; SELECT picks the
 //! card up and A on another swaps the two (the order decides who fights first, D-39). Summary shows three
 //! pages (Info, Skills, Moves): LB and RB (Q and E) and left and right turn them, up and down step to the team's
 //! previous and next Pokemon (on Moves, to the other moves); A on Moves, with MOVE MEMORY on, opens REMEMBER A MOVE,
-//! FORGET A MOVE and CANCEL (0.10.5, D-454). On the other screens LB and RB (Q and E) step to the next Pokemon. NICKNAME opens the name entry (name_entry.rs). From the start menu's POKéMON;
+//! FORGET A MOVE and CANCEL (0.10.5, D-454). On the other screens LB and RB (Q and E) step to the next Pokemon. NICKNAME has its own button (RT, F on the keyboard) on the list and opens the name entry (name_entry.rs). From the start menu's POKéMON;
 //! X on a controller or T on the keyboard opens it straight into party order, where A picks a card up at
 //! once (D-40). Only where you can walk; the world stands still while it is open. B goes back a step (puts a
 //! picked-up card back, leaves the actions or the summary, or closes); Esc closes. Drawn by pokemon_screen.rs.
@@ -15,13 +15,10 @@ use bevy::prelude::*;
 use firered_native_prototype::list_move::{Shape, Wrap, YES_NO, answer};
 use firered_native_prototype::core::Pokemon;
 
-/// The actions of the panel, in FireRed's order (ITEM, held items GIVE and TAKE, stands after NICKNAME here, so that SUMMARY, SWITCH
-/// and NICKNAME keep their places).
+/// The actions of the panel, in FireRed's order. There is no CANCEL (B goes back) and no NICKNAME (its own button, NICKNAME_KEY).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Summary,
-    Switch,
-    Nickname,
     /// ITEM: its small menu GIVE, TAKE, CANCEL (party_menu.c CursorCB_Item).
     Item,
     /// RIDE (R6): in the list of a Pokemon that may carry him here, before CANCEL; GET OFF in its place while he rides that one.
@@ -31,14 +28,18 @@ pub(super) enum Action {
     /// a follower (Rules::following_pokemon), after ITEM.
     Follow,
     WalkAlone,
-    Cancel,
     /// A field move the Pokemon knows (field_move.rs): its number in FIELD_MOVES, listed after SUMMARY as FireRed lists it.
     Field(usize),
 }
-pub(super) const ACTIONS: [Action; 5] = [Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Cancel];
+pub(super) const ACTIONS: [Action; 2] = [Action::Summary, Action::Item];
+/// NICKNAME's own key on the list (RT on a controller, keys_for): it opens the name entry for the highlighted Pokemon.
+pub(super) const NICKNAME_KEY: KeyCode = KeyCode::KeyF;
+/// SELECT of the game (the key item's key in the field, LT on a controller): on the party's cards it picks the highlighted Pokemon up to
+/// switch it with another (FireRed's party menu: SELECT starts the swap); A on another card puts it there, B puts it back.
+pub(super) const SELECT_KEY: KeyCode = KeyCode::KeyN;
 /// The same with RIDE, for a Pokemon that may carry RED here (ride_field::may_ride), and with GET OFF while he rides it.
-pub(super) const ACTIONS_RIDE: [Action; 6] = [Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Ride, Action::Cancel];
-pub(super) const ACTIONS_GET_OFF: [Action; 6] = [Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::GetOff, Action::Cancel];
+pub(super) const ACTIONS_RIDE: [Action; 3] = [Action::Summary, Action::Item, Action::Ride];
+pub(super) const ACTIONS_GET_OFF: [Action; 3] = [Action::Summary, Action::Item, Action::GetOff];
 /// The ITEM menu's choices, in order (party_menu.c sItemMenuActions).
 pub(super) const ITEM_MENU: [&str; 3] = ["GIVE", "TAKE", "CANCEL"];
 /// The actions of the highlighted Pokemon's panel.
@@ -53,14 +54,11 @@ impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Action::Summary => "SUMMARY",
-            Action::Switch => "SWITCH",
-            Action::Nickname => "NICKNAME",
             Action::Item => "ITEM",
             Action::Ride => "RIDE",
             Action::GetOff => "GET OFF",
             Action::Follow => "FOLLOW",
             Action::WalkAlone => "WALK ALONE",
-            Action::Cancel => "CANCEL",
             Action::Field(k) => firered_native_prototype::field_move::FIELD_MOVES[k].1,
         }
     }
@@ -354,7 +352,7 @@ impl Team {
         self.deleter = false;
     }
     /// Applies a press on a team of `len`; `name` is the highlighted Pokemon's shown name (for NICKNAME).
-    pub fn press(&mut self, press: Press, len: usize, name: &str) -> Effect {
+    pub fn press(&mut self, press: Press, len: usize, _name: &str) -> Effect {
         let len = len.max(1);
         let step = |cursor: usize, back: bool| if back { (cursor + len - 1) % len } else { (cursor + 1) % len };
         // A script waits on the chooser: whatever closes it (B, Esc) answers "nothing chosen"; A answers the highlighted card.
@@ -396,7 +394,7 @@ impl Team {
                 }
             }
             (Mode::List, Press::Left | Press::Right) => {}
-            // SUMMARY, SWITCH, NICKNAME (RIDE) and CANCEL are drawn side by side: left and right move them (BL-3244).
+            // SUMMARY, SWITCH, ITEM (RIDE) are drawn side by side: left and right move them (BL-3244).
             (Mode::Actions(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
                 if let (Some(d), Some(shape)) = (press.dir(), shape) {
                     *i = shape.step(*i, actions.len(), d, Wrap::Stops);
@@ -404,28 +402,24 @@ impl Team {
             }
             (Mode::Actions(_), Press::Prev) => self.cursor = step(self.cursor, true),
             (Mode::Actions(_), Press::Next) => self.cursor = step(self.cursor, false),
-            (Mode::Actions(i), Press::Confirm) => match actions.get(*i).copied().unwrap_or(Action::Cancel) {
-                Action::Field(k) => return Effect::FieldMove(k),
-                Action::Summary => {
+            (Mode::Actions(i), Press::Confirm) => match actions.get(*i).copied() {
+                // A choice that is not in the row (the row changed under the press) goes back to the cards, as CANCEL did.
+                None => self.mode = Mode::List,
+                Some(Action::Field(k)) => return Effect::FieldMove(k),
+                Some(Action::Summary) => {
                     self.mode = Mode::Summary(0);
                     self.move_cursor = 0;
                 }
-                Action::Switch => {
-                    self.picked = Some(self.cursor);
-                    self.mode = Mode::List;
-                }
-                Action::Nickname => self.mode = Mode::Name(Entry::new(name, name_entry::POKEMON_NAME_MAX)),
-                Action::Item => self.mode = Mode::ItemMenu(0),
-                Action::Ride | Action::GetOff => {
+                Some(Action::Item) => self.mode = Mode::ItemMenu(0),
+                Some(Action::Ride | Action::GetOff) => {
                     let slot = self.cursor;
                     self.close();
                     return Effect::Ride(slot);
                 }
-                Action::Follow | Action::WalkAlone => {
+                Some(Action::Follow | Action::WalkAlone) => {
                     self.mode = Mode::List;
                     return Effect::Follow(self.cursor);
                 }
-                Action::Cancel => self.mode = Mode::List,
             },
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
             // ITEM's menu: GIVE, TAKE, CANCEL side by side; B goes back to the actions, on ITEM.
@@ -483,18 +477,28 @@ impl Team {
         let n = known.max(1);
         self.move_cursor = if back { (self.move_cursor.min(n - 1) + n - 1) % n } else { (self.move_cursor.min(n - 1) + 1) % n };
     }
-    /// A press on the name entry; finishing renames the highlighted Pokemon and goes back to the actions.
+    /// SELECT on the list: the highlighted card is picked up ("Move to where?"); A on another card swaps the two, B puts it back.
+    pub fn pick_up(&mut self) {
+        if matches!(self.mode, Mode::List) && self.picked.is_none() {
+            self.picked = Some(self.cursor);
+        }
+    }
+    /// NICKNAME (its own button on the list): the name entry opens with the Pokemon's shown name.
+    pub fn start_nickname(&mut self, name: &str) {
+        self.mode = Mode::Name(Entry::new(name, name_entry::POKEMON_NAME_MAX));
+    }
+    /// A press on the name entry; finishing renames the highlighted Pokemon and goes back to the list.
     pub fn name_press(&mut self, press: name_entry::Press) -> Effect {
         let Mode::Name(entry) = &mut self.mode else { return Effect::None };
         match entry.press(press) {
             name_entry::Outcome::Open => Effect::None,
             name_entry::Outcome::Cancelled => {
-                self.mode = Mode::Actions(self.list().iter().position(|a| *a == Action::Nickname).unwrap_or(0));
+                self.mode = Mode::List;
                 self.end_script_name();
                 Effect::None
             }
             name_entry::Outcome::Done(name) => {
-                self.mode = Mode::Actions(self.list().iter().position(|a| *a == Action::Nickname).unwrap_or(0));
+                self.mode = Mode::List;
                 self.end_script_name();
                 Effect::Rename(self.cursor, name)
             }
@@ -681,6 +685,29 @@ pub(super) fn controls(
         }
         return;
     }
+    // SWITCH is SELECT's: from the list with nothing picked up, on any Pokemon (an egg too).
+    if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(SELECT_KEY) {
+        team.pick_up();
+        return;
+    }
+    // NICKNAME has its own button: from the list with nothing picked up, on a Pokemon that is not an egg.
+    if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(NICKNAME_KEY) {
+        let cursor = team.cursor;
+        if let Some(m) = session.state.party.get(cursor).filter(|m| !m.is_egg) {
+            let name = m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species));
+            // NICKNAME of a Pokemon that is not the player's: FireRed's Name Rater refuses (LavenderTown_House2_EventScript_CheckCanRateMon:
+            // IsMonOTIDNotPlayers, IsMonOTNameNotPlayers -> ..._CantNicknameTradeMon) and says the first two lines of
+            // LavenderTown_House2_Text_TrulyImpeccableName, in its words; the third ("Take good care of X!") is left out.
+            if session.state.is_other_trainer(m) {
+                super::sound_device::ask("menu.refuse");
+                team.note = Some(format!("{name}, is it?
+That is a truly impeccable name!"));
+            } else {
+                team.start_nickname(&name);
+            }
+        }
+        return;
+    }
     // BOXES (BL-3011): X on the keyboard, Y on a controller, from the list with nothing picked up.
     if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(KeyCode::KeyX) && session.state.rules().boxes_from_menu {
         boxes.open_from_menu();
@@ -727,17 +754,6 @@ pub(super) fn controls(
             break;
         }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
-        // NICKNAME of a Pokemon that is not the player's: FireRed's Name Rater refuses (LavenderTown_House2_EventScript_CheckCanRateMon:
-        // IsMonOTIDNotPlayers, IsMonOTNameNotPlayers -> ..._CantNicknameTradeMon) and says the first two lines of
-        // LavenderTown_House2_Text_TrulyImpeccableName, in its words; the third ("Take good care of X!") is left out.
-        if press == Press::Confirm
-            && matches!(team.mode, Mode::Actions(i) if team.list().get(i) == Some(&Action::Nickname))
-            && session.state.party.get(team.cursor).is_some_and(|m| session.state.is_other_trainer(m))
-        {
-            super::sound_device::ask("menu.refuse");
-            team.note = Some(format!("{name}, is it?\nThat is a truly impeccable name!"));
-            break;
-        }
         // RIDE is in the list of a Pokemon the made files let carry RED on land (R6).
         team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
         match team.press(press, len, &name) {
@@ -798,19 +814,18 @@ pub(super) fn controls(
 }
 
 /// The card's choices for a Pokemon as FireRed lists them (party_menu.c SetPartyMonFieldSelectionActions): SUMMARY, the field
-/// moves it knows (and the techniques the player has that are chosen here, field_move.rs), SWITCH, NICKNAME, RIDE or GET OFF when the files let him, CANCEL.
+/// moves it knows (and the techniques the player has that are chosen here, field_move.rs), ITEM, RIDE or GET OFF when the files let him. No CANCEL, no NICKNAME and no SWITCH: those have their own buttons (SELECT_KEY, NICKNAME_KEY).
 pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon, ride: super::ride_field::Entry, techniques: &[usize], follow: Option<bool>) -> Vec<Action> {
     let mut list = vec![Action::Summary];
-    // BR-9: an egg's card lists SUMMARY, SWITCH and CANCEL only (party_menu.c SetPartyMonSelectionActions: no field moves, no item, no nickname).
+    // BR-9: an egg's card lists SUMMARY only (party_menu.c SetPartyMonSelectionActions: no field moves, no item, no nickname).
     if m.is_egg {
-        list.extend([Action::Switch, Action::Cancel]);
         return list;
     }
     let own = firered_native_prototype::field_move::listed(data, m);
     // The player's own techniques that need a card to be chosen from (FLY), after the Pokemon's own field moves, each once.
     let extra: Vec<usize> = techniques.iter().copied().filter(|k| !own.contains(k)).collect();
     list.extend(own.into_iter().chain(extra).map(Action::Field));
-    list.extend([Action::Switch, Action::Nickname, Action::Item]);
+    list.push(Action::Item);
     // FP-1: FOLLOW, or WALK ALONE on the one that follows (None: the rules have no follower).
     match follow {
         Some(false) => list.push(Action::Follow),
@@ -822,7 +837,6 @@ pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Poke
         super::ride_field::Entry::Ride => list.push(Action::Ride),
         super::ride_field::Entry::GetOff => list.push(Action::GetOff),
     }
-    list.push(Action::Cancel);
     list
 }
 
@@ -1149,18 +1163,17 @@ mod tests {
         t.open_at(true);
         assert_eq!(t.press(Press::Confirm, 3, "A"), Effect::None);
         assert_eq!((t.mode.clone(), t.picked, t.list()[0]), (Mode::Actions(0), None, Action::Summary), "A on a card focuses SUMMARY");
-        t.press(Press::Right, 3, "A");
-        assert_eq!(t.list()[1], Action::Switch);
-        t.press(Press::Confirm, 3, "A");
-        assert_eq!((t.mode.clone(), t.picked), (Mode::List, Some(0)), "SWITCH picks it up");
+        assert_eq!(t.list(), vec![Action::Summary, Action::Item], "the row has no SWITCH, NICKNAME or CANCEL");
+        t.press(Press::Back, 3, "A");
+        assert_eq!(t.mode, Mode::List);
+        t.pick_up();
+        assert_eq!((t.mode.clone(), t.picked), (Mode::List, Some(0)), "SELECT picks it up");
         t.press(Press::Down, 3, "A");
         t.press(Press::Down, 3, "A");
         assert_eq!(t.press(Press::Confirm, 3, "A"), Effect::Swap(0, 2));
         assert_eq!(t.picked, None);
         // B with a slot picked up puts it back and keeps the screen open; B again closes.
-        t.press(Press::Confirm, 3, "A");
-        t.press(Press::Right, 3, "A");
-        t.press(Press::Confirm, 3, "A");
+        t.pick_up();
         assert!(t.picked.is_some());
         t.press(Press::Back, 3, "A");
         assert!(t.open && t.picked.is_none());
@@ -1170,9 +1183,7 @@ mod tests {
         t.open_at(true);
         t.press(Press::Up, 6, "A");
         assert_eq!(t.cursor, 5);
-        t.press(Press::Confirm, 6, "A");
-        t.press(Press::Right, 6, "A");
-        t.press(Press::Confirm, 6, "A");
+        t.pick_up();
         assert_eq!(t.picked, Some(5));
         t.press(Press::Close, 6, "A");
         assert!(!t.open && t.picked.is_none());
@@ -1207,7 +1218,7 @@ mod tests {
     }
 
     /// The card's entry for a field move (T-3): a Pokemon that knows CUT lists it after SUMMARY and before SWITCH, as
-    /// FireRed's party menu does; A on it is the effect that runs the tree's script; the end of the row is still CANCEL.
+    /// FireRed's party menu does; A on it is the effect that runs the tree's script.
     #[test]
     fn a_pokemon_that_knows_cut_lists_it_after_summary_and_a_on_it_is_the_field_move() {
         use firered_native_prototype::{core, field_move};
@@ -1216,12 +1227,12 @@ mod tests {
         let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
         m.moves = [d.ids["MOVE_TACKLE"], d.ids["MOVE_CUT"], 0, 0];
         let list = card_actions(&d, &m, super::super::ride_field::Entry::None, &[], None);
-        assert_eq!(list, vec![Action::Summary, Action::Field(field_move::CUT), Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
+        assert_eq!(list, vec![Action::Summary, Action::Field(field_move::CUT), Action::Item]);
         assert_eq!(list[1].label(), "CUT");
         m.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
-        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[], None), vec![Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[], None), vec![Action::Summary, Action::Item]);
         // A technique the player has that is chosen from a card (FLY) is listed after the Pokemon's own field moves, once.
-        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY], None), vec![Action::Summary, Action::Field(field_move::FLY), Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY], None), vec![Action::Summary, Action::Field(field_move::FLY), Action::Item]);
         m.moves = [d.ids["MOVE_FLY"], 0, 0, 0];
         assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY], None).iter().filter(|a| **a == Action::Field(field_move::FLY)).count(), 1);
         let mut t = Team::default();
@@ -1334,48 +1345,44 @@ mod tests {
         assert_eq!(t.mode, Mode::Summary(1), "A does nothing on INFO and SKILLS");
         t.press(Press::Back, 3, "SKY");
         assert_eq!(t.mode, Mode::Actions(0));
-        // SWITCH picks the card up; A on another swaps.
+        // SELECT picks the card up (from the cards); A on another swaps.
         t.press(Press::Down, 3, "SKY");
         assert_eq!(t.mode, Mode::Actions(0), "a row is not moved by up and down");
-        t.press(Press::Right, 3, "SKY");
-        t.press(Press::Confirm, 3, "SKY");
+        t.press(Press::Back, 3, "SKY");
+        t.pick_up();
         assert_eq!((t.mode.clone(), t.picked), (Mode::List, Some(1)));
         t.press(Press::Up, 3, "SKY");
         assert_eq!(t.press(Press::Confirm, 3, "SKY"), Effect::Swap(1, 0));
-        // NICKNAME: the entry opens with the shown name; Esc there leaves it, not the screen.
-        t.press(Press::Confirm, 3, "SKY");
-        t.press(Press::Right, 3, "SKY");
-        t.press(Press::Right, 3, "SKY");
-        t.press(Press::Confirm, 3, "SKY");
+        // NICKNAME (its own button on the list; `controls` calls start_nickname): the entry opens with the shown name; Esc there leaves it, not the screen.
+        assert_eq!(t.mode, Mode::List);
+        t.start_nickname("SKY");
         assert!(t.naming());
         t.press(Press::Close, 3, "SKY");
         assert!(t.naming(), "Esc and T go to the entry, not the screen");
         assert_eq!(t.name_press(name_entry::Press::Delete), Effect::None);
         assert_eq!(t.name_press(name_entry::Press::Type('E')), Effect::None);
         assert_eq!(t.name_press(name_entry::Press::Finish), Effect::Rename(0, Some("SKE".into())));
-        assert_eq!(t.mode, Mode::Actions(2));
-        // ITEM opens its small menu (GIVE, TAKE, CANCEL); CANCEL there and B come back to the actions, on ITEM.
+        assert_eq!(t.mode, Mode::List, "the cards come back, not the row of choices");
+        // ITEM (the row's end now) opens its small menu (GIVE, TAKE, CANCEL); B comes back to the actions, on ITEM.
+        t.press(Press::Confirm, 3, "SKE");
         t.press(Press::Right, 3, "SKE");
         t.press(Press::Confirm, 3, "SKE");
         assert_eq!(t.mode, Mode::ItemMenu(0));
         t.press(Press::Back, 3, "SKE");
-        assert_eq!(t.mode, Mode::Actions(3));
+        assert_eq!(t.mode, Mode::Actions(1));
         t.press(Press::Confirm, 3, "SKE");
         t.press(Press::Right, 3, "SKE");
         assert_eq!(t.press(Press::Confirm, 3, "SKE"), Effect::Take(0));
         assert_eq!(t.mode, Mode::List);
+        // CANCEL of the ITEM menu goes back to the actions; B there goes back to the cards (the row has no CANCEL).
         t.press(Press::Confirm, 3, "SKE");
-        for _ in 0..3 {
-            t.press(Press::Right, 3, "SKE");
-        }
+        t.press(Press::Right, 3, "SKE");
         t.press(Press::Confirm, 3, "SKE");
         t.press(Press::Right, 3, "SKE");
         t.press(Press::Right, 3, "SKE");
         t.press(Press::Confirm, 3, "SKE");
-        assert_eq!(t.mode, Mode::Actions(3));
-        // CANCEL goes back to the cards.
-        t.press(Press::Right, 3, "SKE");
-        t.press(Press::Confirm, 3, "SKE");
+        assert_eq!(t.mode, Mode::Actions(1));
+        t.press(Press::Back, 3, "SKE");
         assert_eq!(t.mode, Mode::List);
     }
 

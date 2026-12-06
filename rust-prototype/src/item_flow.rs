@@ -791,6 +791,29 @@ mod tests {
         assert!(!team.open && team.item.is_none());
     }
 
+    /// The owner's report: an ANTIDOTE used outside battle may have put a poisoned POKeMON to sleep. Through the real path (BAG, USE, the
+    /// Pokemon), a poisoned one (as the battle leaves it and as the field's poison steps keep it) and a badly poisoned one (the toxic
+    /// counter in the high bits) are cured and the card's word is none: never SLP, whatever bits were beside the poison.
+    #[test]
+    fn an_antidote_cures_poison_and_never_puts_the_pokemon_to_sleep() {
+        for (status, who) in [(1u32 << 3, "poisoned"), ((1 << 7) | (3 << 8), "badly poisoned"), ((1 << 3) | (5 << 8), "poisoned with a counter left over")] {
+            let (data, mut state, run) = setup();
+            let antidote = give(&mut state, &data, "ITEM_ANTIDOTE", 1);
+            state.party[1].status = status;
+            state.party[1].hp = 7;
+            assert_eq!(firered_native_prototype::pokerus::ailment(7, status, 0), Some("PSN"), "{who}");
+            let mut team = Team::default();
+            begin(&mut team, &mut state, &data, antidote);
+            press(&mut team, Press::Down, &mut state, &data, &run);
+            assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
+            let mon = &state.party[1];
+            assert_eq!(mon.status, 0, "{who}: the status after the ANTIDOTE");
+            assert_eq!(firered_native_prototype::pokerus::ailment(mon.hp, mon.status, mon.pokerus), None, "{who}: the card's word");
+            assert_eq!(state.party[0].status, 0, "the other Pokemon is not touched");
+            assert!(!state.bag.has(&data, antidote, 1), "{who}: used up");
+        }
+    }
+
     #[test]
     fn an_item_that_would_do_nothing_says_so_and_is_kept() {
         let (data, mut state, run) = setup();

@@ -459,7 +459,10 @@ pub const BOX_ACTIONS_W: f32 = 300.;
 pub const REMEMBER_ROW_W: f32 = 600.;
 /// The SKILLS page's two columns: the gap between them, and INFO's label column (a value stands right beside its label).
 pub const SKILLS_COLUMN_GAP: f32 = 32.;
-pub const INFO_LABEL_W: f32 = 170.;
+pub const INFO_LABEL_W: f32 = 110.;
+/// The big disc on the pages that carry many rows under it (INFO, MOVES and what opens from MOVES): smaller, so every row stands
+/// inside the card at 1280x720 (the owner's 0.17.0 photos: INFO's WEIGHT and MOVES' last row ran past the card's foot).
+pub const COMPACT_DISC: f32 = 190.;
 /// The MOVES page: a move row's padding (across, down) and MOVE MEMORY's small menu's row width.
 pub const MOVE_ROW_PAD: (f32, f32) = (12., 5.);
 pub const MOVES_MENU_LEFT: f32 = 55.;
