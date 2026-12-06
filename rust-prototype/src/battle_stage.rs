@@ -2315,14 +2315,21 @@ mod tests {
         let ground = battle_strip::Ground { walkable: &walkable, solid: &|_, _| false, height: &|_, _| 0. };
         let red = Vec3::new(15., 0., 9.);
         let way = Vec2::new(janice.0 as f32 - red.x, janice.1 as f32 - red.z);
-        let frame = battle_strip::find(red, Layout::red_local(false), way, false, &ground, &|_| true).expect("the row fits on Route 3 at the owner's spot");
+        // (A whole row, else the standing places with the people and Pokemon as the stage spaces them, else closer together: the rows turn under a quarter turn only.)
+        let (points, free, line_end) = standing_places(false, true);
+        let standing = battle_strip::Standing { points: &points, free: &free, line_end, trainer_at: Some(Vec2::new(janice.0 as f32, janice.1 as f32)) };
+        let frame = battle_strip::find(red, Layout::red_local(false), way, false, &ground, &|_| true)
+            .or_else(|| battle_strip::find_standing(red, Layout::red_local(false), way, &ground, &standing))
+            .or_else(|| battle_strip::find_squeezed(red, Layout::red_local(false), way, &ground, &standing))
+            .expect("a row fits on Route 3 at the owner's spot");
         let layout = Layout { frame, ..Layout::SINGLE };
         for (what, p) in [("the player's Pokemon", layout.battler(0)), ("the foe's Pokemon", layout.battler(1)), ("RED", layout.person(0)), ("the foe's person", layout.person(1)), ("the camera", layout.eye())] {
             assert!(walkable(p.x.round() as i32, p.z.round() as i32), "{what} stands at {p:?}, not on a cell of Route 3 a person can stand on");
         }
         // The row runs the way JANICE stands, and RED stays within the finder's reach of where he stood.
         let ahead = layout.battler(1) - layout.battler(0);
-        assert!(ahead.x > 3.5 && ahead.z.abs() < 0.5, "the foe's Pokemon is {ahead:?} from the player's, JANICE stands east");
+        assert!(ahead.x > 0., "the foe's Pokemon is {ahead:?} from the player's, JANICE stands east");
+        assert!(ahead.x * way.x + ahead.z * way.y > 0., "the foe's side faces JANICE, never turned behind RED");
         assert!((layout.person(0) - red).length() <= 5.1, "RED was put {:?} from where he stood", layout.person(0) - red);
         // The camera's own shots are worked out in the far stage's frame and laid on the world: the same lengths either way.
         let local = layout.local();

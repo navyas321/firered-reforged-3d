@@ -132,6 +132,10 @@ pub(super) const HALF_WIDTH_NARROW: f32 = 1.0;
 pub(super) const HALF_WIDTH_DOUBLE_NARROW: f32 = 2.2;
 /// The steps the row is turned in, in degrees, tried from the wanted way outwards, both sides.
 const TURN_STEP: f32 = 15.;
+/// The most the row may turn from the wanted way (the way he faces or the line to the trainer's own place), in steps of `TURN_STEP`: under a quarter
+/// turn, so the foe's side always faces the way the foe stands and the row is never flipped behind RED (owner, 0.17.2; CI: JANICE stands east and the
+/// foe's Pokemon stood west). The squeezed and forced turns follow the same rule.
+const MAX_TURN_STEPS: i32 = 5;
 
 /// What the finder asks of the place: the world as the game draws it, in map cells (a cell's middle is at its own x, z).
 pub(super) struct Ground<'a> {
@@ -205,7 +209,7 @@ fn turn_options() -> Vec<(f32, i32, i32)> {
     let steps = (360. / TURN_STEP) as i32;
     let mut options: Vec<(f32, i32, i32)> = Vec::new();
     for k in -(steps / 2)..=(steps / 2) {
-        if k == -(steps / 2) {
+        if k.abs() > MAX_TURN_STEPS {
             continue;
         }
         options.push((k.abs() as f32, k, 0));
@@ -434,8 +438,8 @@ mod tests {
     fn a_blocked_way_turns_the_row_and_a_closed_place_gives_none() {
         let red = Vec3::new(16., 0., 9.);
         let local = Vec3::new(-0.3, 0., 3.9);
-        // Solid scenery all round to the east, from 3 m on, as far as the row can slide: the row turns to the nearest free way.
-        let wall = |x: f32, _z: f32| x > 19. && x < 60.;
+        // Solid scenery to the east and north-east, from 3 m on: the row turns (under a quarter turn, the foe's side still toward the way) to the nearest free way.
+        let wall = |x: f32, z: f32| x > 19. && x < 60. && z < 12.;
         let g = open(&|_, _| true, &wall, &|_, _| 0.);
         let f = find(red, local, Vec2::new(1., 0.), false, &g, &|_| true).unwrap();
         assert!(f.yaw != Frame::yaw_towards(Vec2::new(1., 0.)));
