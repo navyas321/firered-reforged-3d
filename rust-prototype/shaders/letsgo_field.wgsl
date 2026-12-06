@@ -500,7 +500,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (lg.kind != KIND_SKY && on && !toon) {
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
         let strength = clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep;
-        let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;
+        // The rim is light too: at night it follows the light (as the toon path's does through `level`), never past what the day gives it.
+        let dark = clamp(dot(char_light(pbr_input).full, LUMA) / lg.light_ref, 0.0, 1.0);
+        let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength * dark;
         var lit = out.color.rgb;
         var edge = rim;
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
