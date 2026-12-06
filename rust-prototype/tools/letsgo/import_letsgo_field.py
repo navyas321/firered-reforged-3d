@@ -2019,7 +2019,10 @@ def main(romfs, out, work, only=None, log=print):
             return subprocess.Popen([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, part_out] + part, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True, encoding='utf-8', errors='replace', bufsize=1, env=env)
         maps_ = world()
-        two_pass = len(planned) > 1
+        # OFF unless FR3D_FIELD_TWO_PASS=1: the plan pass leaves an empty file for each scene, but a map's cover, buildings and fences are read back
+        # from those files (node_tris), so a plan pass stops on its first map (the real Setup run of 0.17.2 found it). It needs the scenes' triangles
+        # without their files before it can be on; until then the first part is one process, as before.
+        two_pass = len(planned) > 1 and os.environ.get('FR3D_FIELD_TWO_PASS') == '1'
         field_parts.run_parts(parts, {m: {c['map'] for c in maps_[m]['connections']} for m in order}, out, work, launch,
                               say=lambda line: print(line, flush=True), workers=None if two_pass else count,
                               released=[m for m, v in MAPS.items() if v.get('released')], plan=(planned, plan_out, run_plan) if two_pass else None)
