@@ -1,10 +1,10 @@
 //! The POKéMON screen (menu look step L3, BL-2978; designs BL-2961 section 5 and BL-2871 5.1; team design
 //! BL-2861 4.3, 15 and 16; decisions D-40, D-13). The six cards on the left, the highlighted Pokemon's panel
-//! on the right with SUMMARY, SWITCH, NICKNAME and CANCEL. A on a card opens those actions; SWITCH picks the
+//! on the right with SUMMARY and ITEM. A on a card opens those actions; SELECT picks the
 //! card up and A on another swaps the two (the order decides who fights first, D-39). Summary shows three
 //! pages (Info, Skills, Moves): LB and RB (Q and E) and left and right turn them, up and down step to the team's
 //! previous and next Pokemon (on Moves, to the other moves); A on Moves, with MOVE MEMORY on, opens REMEMBER A MOVE,
-//! FORGET A MOVE and CANCEL (0.10.5, D-454). On the other screens LB and RB (Q and E) step to the next Pokemon. NICKNAME opens the name entry (name_entry.rs). From the start menu's POKéMON;
+//! FORGET A MOVE and CANCEL (0.10.5, D-454). On the other screens LB and RB (Q and E) step to the next Pokemon. NICKNAME has its own button (RT, F on the keyboard) on the list and opens the name entry (name_entry.rs). From the start menu's POKéMON;
 //! X on a controller or T on the keyboard opens it straight into party order, where A picks a card up at
 //! once (D-40). Only where you can walk; the world stands still while it is open. B goes back a step (puts a
 //! picked-up card back, leaves the actions or the summary, or closes); Esc closes. Drawn by pokemon_screen.rs.
@@ -15,13 +15,10 @@ use bevy::prelude::*;
 use firered_native_prototype::list_move::{Shape, Wrap, YES_NO, answer};
 use firered_native_prototype::core::Pokemon;
 
-/// The actions of the panel, in FireRed's order (ITEM, held items GIVE and TAKE, stands after NICKNAME here, so that SUMMARY, SWITCH
-/// and NICKNAME keep their places).
+/// The actions of the panel, in FireRed's order. There is no CANCEL (B goes back) and no NICKNAME (its own button, NICKNAME_KEY).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Summary,
-    Switch,
-    Nickname,
     /// ITEM: its small menu GIVE, TAKE, CANCEL (party_menu.c CursorCB_Item).
     Item,
     /// RIDE (R6): in the list of a Pokemon that may carry him here, before CANCEL; GET OFF in its place while he rides that one.
@@ -31,14 +28,19 @@ pub(super) enum Action {
     /// a follower (Rules::following_pokemon), after ITEM.
     Follow,
     WalkAlone,
-    Cancel,
     /// A field move the Pokemon knows (field_move.rs): its number in FIELD_MOVES, listed after SUMMARY as FireRed lists it.
     Field(usize),
 }
-pub(super) const ACTIONS: [Action; 5] = [Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Cancel];
+pub(super) const ACTIONS: [Action; 2] = [Action::Summary, Action::Item];
+/// NICKNAME's own key on the list (RT on a controller, keys_for): it opens the name entry for the highlighted Pokemon.
+pub(super) const NICKNAME_KEY: KeyCode = KeyCode::KeyF;
+/// SELECT of the game (the key item's key in the field, LT on a controller): on the party's cards it picks the highlighted Pokemon up to
+/// switch it with another (FireRed's party menu: SELECT starts the swap); A on another card puts it there, B puts it back. On the MOVES
+/// page it picks a move up to switch it with another (pokemon_summary_screen.c SwapMonMoveSlots), the same gesture.
+pub(super) const SELECT_KEY: KeyCode = KeyCode::KeyN;
 /// The same with RIDE, for a Pokemon that may carry RED here (ride_field::may_ride), and with GET OFF while he rides it.
-pub(super) const ACTIONS_RIDE: [Action; 6] = [Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Ride, Action::Cancel];
-pub(super) const ACTIONS_GET_OFF: [Action; 6] = [Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::GetOff, Action::Cancel];
+pub(super) const ACTIONS_RIDE: [Action; 3] = [Action::Summary, Action::Item, Action::Ride];
+pub(super) const ACTIONS_GET_OFF: [Action; 3] = [Action::Summary, Action::Item, Action::GetOff];
 /// The ITEM menu's choices, in order (party_menu.c sItemMenuActions).
 pub(super) const ITEM_MENU: [&str; 3] = ["GIVE", "TAKE", "CANCEL"];
 /// The actions of the highlighted Pokemon's panel.
@@ -53,14 +55,11 @@ impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Action::Summary => "SUMMARY",
-            Action::Switch => "SWITCH",
-            Action::Nickname => "NICKNAME",
             Action::Item => "ITEM",
             Action::Ride => "RIDE",
             Action::GetOff => "GET OFF",
             Action::Follow => "FOLLOW",
             Action::WalkAlone => "WALK ALONE",
-            Action::Cancel => "CANCEL",
             Action::Field(k) => firered_native_prototype::field_move::FIELD_MOVES[k].1,
         }
     }
@@ -125,6 +124,8 @@ pub(super) struct Team {
     pub actions: Vec<Action>,
     /// The highlighted move on the Summary's MOVES page (SU-2): its numbers and line show under the four.
     pub move_cursor: usize,
+    /// SELECT on the MOVES page picked this move (a place in the list of known moves) up to be switched with another (SwapMonMoveSlots).
+    pub swapping: Option<usize>,
     /// Opened by X / T (D-40). A on a card opens its actions as everywhere (the owner, 2026-12-04); only the BOXES key reads it.
     pub order: bool,
     /// Closed this frame: the key that closed it (Esc, B, T) must not also act on the field.
@@ -166,6 +167,11 @@ pub(super) struct Team {
     /// The JUDGE is on (JE-1): the SKILLS page shows each stat's word in place of its number. A on SKILLS turns it on and off (once
     /// `judge::unlocked`); any other page, or closing the screen, ends it.
     pub judge: bool,
+    /// Opened by the boxes' SUMMARY (boxes_screen.rs): the Summary of a party or a boxed Pokemon, up and down stepping through them,
+    /// B back to the boxes. Nothing on it changes the Pokemon (a boxed one is a copy): no MOVE MEMORY, no move switching.
+    pub boxed: bool,
+    /// A trade's chooser under rules that have the boxes (D-566): X (Y on a pad) opens them to choose a boxed Pokemon.
+    pub trade_boxes: bool,
 }
 
 /// One press on the open screen.
@@ -204,7 +210,7 @@ impl Mode {
 }
 
 /// The keys of the open screen, in the order they are looked at: the one table of the game's input and of its test.
-const KEY_PRESSES: [(KeyCode, Press); 16] = [
+pub(super) const KEY_PRESSES: [(KeyCode, Press); 16] = [
     (KeyCode::ArrowUp, Press::Up),
     (KeyCode::KeyW, Press::Up),
     (KeyCode::ArrowDown, Press::Down),
@@ -297,6 +303,7 @@ impl Team {
         self.from_party = false;
         self.deleter = false;
         self.deleter_answer = None;
+        self.boxed = false;
     }
     /// A script's Move Deleter (`special SelectMoveDeleterMove`, party_menu_specials.c 44): the moves of the Pokemon in `slot`, "Which
     /// move should be forgotten?", the cursor on the first.
@@ -354,7 +361,7 @@ impl Team {
         self.deleter = false;
     }
     /// Applies a press on a team of `len`; `name` is the highlighted Pokemon's shown name (for NICKNAME).
-    pub fn press(&mut self, press: Press, len: usize, name: &str) -> Effect {
+    pub fn press(&mut self, press: Press, len: usize, _name: &str) -> Effect {
         let len = len.max(1);
         let step = |cursor: usize, back: bool| if back { (cursor + len - 1) % len } else { (cursor + 1) % len };
         // A script waits on the chooser: whatever closes it (B, Esc) answers "nothing chosen"; A answers the highlighted card.
@@ -396,7 +403,7 @@ impl Team {
                 }
             }
             (Mode::List, Press::Left | Press::Right) => {}
-            // SUMMARY, SWITCH, NICKNAME (RIDE) and CANCEL are drawn side by side: left and right move them (BL-3244).
+            // SUMMARY, SWITCH, ITEM (RIDE) are drawn side by side: left and right move them (BL-3244).
             (Mode::Actions(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
                 if let (Some(d), Some(shape)) = (press.dir(), shape) {
                     *i = shape.step(*i, actions.len(), d, Wrap::Stops);
@@ -404,28 +411,24 @@ impl Team {
             }
             (Mode::Actions(_), Press::Prev) => self.cursor = step(self.cursor, true),
             (Mode::Actions(_), Press::Next) => self.cursor = step(self.cursor, false),
-            (Mode::Actions(i), Press::Confirm) => match actions.get(*i).copied().unwrap_or(Action::Cancel) {
-                Action::Field(k) => return Effect::FieldMove(k),
-                Action::Summary => {
+            (Mode::Actions(i), Press::Confirm) => match actions.get(*i).copied() {
+                // A choice that is not in the row (the row changed under the press) goes back to the cards, as CANCEL did.
+                None => self.mode = Mode::List,
+                Some(Action::Field(k)) => return Effect::FieldMove(k),
+                Some(Action::Summary) => {
                     self.mode = Mode::Summary(0);
                     self.move_cursor = 0;
                 }
-                Action::Switch => {
-                    self.picked = Some(self.cursor);
-                    self.mode = Mode::List;
-                }
-                Action::Nickname => self.mode = Mode::Name(Entry::new(name, name_entry::POKEMON_NAME_MAX)),
-                Action::Item => self.mode = Mode::ItemMenu(0),
-                Action::Ride | Action::GetOff => {
+                Some(Action::Item) => self.mode = Mode::ItemMenu(0),
+                Some(Action::Ride | Action::GetOff) => {
                     let slot = self.cursor;
                     self.close();
                     return Effect::Ride(slot);
                 }
-                Action::Follow | Action::WalkAlone => {
+                Some(Action::Follow | Action::WalkAlone) => {
                     self.mode = Mode::List;
                     return Effect::Follow(self.cursor);
                 }
-                Action::Cancel => self.mode = Mode::List,
             },
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
             // ITEM's menu: GIVE, TAKE, CANCEL side by side; B goes back to the actions, on ITEM.
@@ -463,8 +466,9 @@ impl Team {
                 self.move_cursor = 0;
             }
             // A on the MOVES page opens the small menu (SU-3; the caller leaves A out when MOVE MEMORY is off).
-            (Mode::Summary(2), Press::Confirm) => self.mode = Mode::MovesMenu(0),
+            (Mode::Summary(2), Press::Confirm) if !self.boxed => self.mode = Mode::MovesMenu(0),
             (Mode::Summary(_), Press::Confirm) => {}
+            (Mode::Summary(_), Press::Back) if self.boxed => self.close(),
             (Mode::Summary(_), Press::Back) => self.mode = Mode::Actions(0),
             // The keys of the small menu, REMEMBER A MOVE and FORGET A MOVE need the Pokemon's moves: `menu_press`, `remember_press`.
             (Mode::MovesMenu(_) | Mode::Forget(..) | Mode::ForgetAsk(..) | Mode::Remember(_) | Mode::RememberForget(..), _) => {}
@@ -483,18 +487,46 @@ impl Team {
         let n = known.max(1);
         self.move_cursor = if back { (self.move_cursor.min(n - 1) + n - 1) % n } else { (self.move_cursor.min(n - 1) + 1) % n };
     }
-    /// A press on the name entry; finishing renames the highlighted Pokemon and goes back to the actions.
+    /// SELECT on the list: the highlighted card is picked up ("Move to where?"); A on another card swaps the two, B puts it back.
+    pub fn pick_up(&mut self) {
+        if matches!(self.mode, Mode::List) && self.picked.is_none() {
+            self.picked = Some(self.cursor);
+        }
+    }
+    /// NICKNAME (its own button on the list): the name entry opens with the Pokemon's shown name.
+    pub fn start_nickname(&mut self, name: &str) {
+        self.mode = Mode::Name(Entry::new(name, name_entry::POKEMON_NAME_MAX));
+    }
+    /// SELECT (or A while a move is picked up) on the MOVES page: the first press picks the highlighted move up, the second puts it where
+    /// the cursor is, switching the two with their PP and PP UPs (SwapMonMoveSlots); the same place puts it back. Returns whether the
+    /// moves changed.
+    pub fn switch_moves(&mut self, m: &mut Pokemon) -> bool {
+        let slots = known_slots(m);
+        if slots.len() < 2 {
+            self.swapping = None;
+            return false;
+        }
+        let here = self.move_cursor.min(slots.len() - 1);
+        match self.swapping.take() {
+            None => {
+                self.swapping = Some(here);
+                false
+            }
+            Some(from) => from != here && from < slots.len() && m.swap_moves(slots[from], slots[here]),
+        }
+    }
+    /// A press on the name entry; finishing renames the highlighted Pokemon and goes back to the list.
     pub fn name_press(&mut self, press: name_entry::Press) -> Effect {
         let Mode::Name(entry) = &mut self.mode else { return Effect::None };
         match entry.press(press) {
             name_entry::Outcome::Open => Effect::None,
             name_entry::Outcome::Cancelled => {
-                self.mode = Mode::Actions(self.list().iter().position(|a| *a == Action::Nickname).unwrap_or(0));
+                self.mode = Mode::List;
                 self.end_script_name();
                 Effect::None
             }
             name_entry::Outcome::Done(name) => {
-                self.mode = Mode::Actions(self.list().iter().position(|a| *a == Action::Nickname).unwrap_or(0));
+                self.mode = Mode::List;
                 self.end_script_name();
                 Effect::Rename(self.cursor, name)
             }
@@ -617,8 +649,25 @@ pub(super) fn controls(
     team.just_closed = false;
     team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
     // The boxes have the keys while they are open; the POKéMON screen waits under them.
-    if team.open && boxes.blocks_field() {
+    if team.open && boxes.blocks_field() && !boxes.viewing() {
         return;
+    }
+    // D-566: the boxes took a Pokemon for a trade's chooser: the answer is the party slot, or (a boxed one) the first slot with the
+    // box place told to the field, and the chooser ends as it does for a card.
+    if team.open && matches!(team.mode, Mode::Choose) {
+        if let Some(pick) = boxes.picked.take() {
+            match pick {
+                super::boxes_screen::Pick::Party(i) => answer_choice(&mut session.state, &Effect::Chosen(i)),
+                super::boxes_screen::Pick::Box(b, i) => {
+                    field.set_trade_from(b, i);
+                    answer_choice(&mut session.state, &Effect::Chosen(0));
+                }
+            }
+            team.close();
+            team.just_closed = true;
+            hand.by_key();
+            return;
+        }
     }
     if !team.open {
         if keys.just_pressed(KeyCode::KeyT) && !boxes.blocks_field() && can_open(&p, &s, &battle, director.returning(), &field, &session) {
@@ -681,6 +730,42 @@ pub(super) fn controls(
         }
         return;
     }
+    // A move picked up to be switched stays picked up only on the MOVES page.
+    if team.mode != Mode::Summary(2) {
+        team.swapping = None;
+    }
+    if team.mode == Mode::Summary(2) && !team.boxed && keys.just_pressed(SELECT_KEY) {
+        select_moves(&mut team, &mut session);
+        return;
+    }
+    // SWITCH is SELECT's: from the list with nothing picked up, on any Pokemon (an egg too), however the screen was opened (T, X or the start menu).
+    if matches!(team.mode, Mode::List) && team.picked.is_none() && keys.just_pressed(SELECT_KEY) {
+        team.pick_up();
+        return;
+    }
+    // NICKNAME has its own button: from the list with nothing picked up, on a Pokemon that is not an egg.
+    if matches!(team.mode, Mode::List) && team.picked.is_none() && keys.just_pressed(NICKNAME_KEY) {
+        let cursor = team.cursor;
+        if let Some(m) = session.state.party.get(cursor).filter(|m| !m.is_egg) {
+            let name = m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species));
+            // NICKNAME of a Pokemon that is not the player's: FireRed's Name Rater refuses (LavenderTown_House2_EventScript_CheckCanRateMon:
+            // IsMonOTIDNotPlayers, IsMonOTNameNotPlayers -> ..._CantNicknameTradeMon) and says the first two lines of
+            // LavenderTown_House2_Text_TrulyImpeccableName, in its words; the third ("Take good care of X!") is left out.
+            if session.state.is_other_trainer(m) {
+                super::sound_device::ask("menu.refuse");
+                team.note = Some(format!("{name}, is it?
+That is a truly impeccable name!"));
+            } else {
+                team.start_nickname(&name);
+            }
+        }
+        return;
+    }
+    // D-566: a trade's chooser can go to the boxes and take a boxed Pokemon from there (the same key as the list's BOXES).
+    if matches!(team.mode, Mode::Choose) && team.trade_boxes && keys.just_pressed(KeyCode::KeyX) {
+        boxes.open_for_choice();
+        return;
+    }
     // BOXES (BL-3011): X on the keyboard, Y on a controller, from the list with nothing picked up.
     if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(KeyCode::KeyX) && session.state.rules().boxes_from_menu {
         boxes.open_from_menu();
@@ -693,51 +778,10 @@ pub(super) fn controls(
         if !keys.just_pressed(key) {
             continue;
         }
-        // JE-1: A on SKILLS is the JUDGE's button once the aide has given it (Modern); before that A does nothing there.
-        if team.mode == Mode::Summary(1) && press == Press::Confirm && firered_native_prototype::judge::unlocked(&session.state) {
-            team.judge = !team.judge;
-            break;
-        }
-        // A line that replaces the help line (what was forgotten, or why not) goes at the next key; A or B only dismiss it.
-        if matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Actions(_) | Mode::List) && team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
-            break;
-        }
-        // MOVE MEMORY (the rule, BL-2989 G1; SU-3, SU-5): A on the MOVES page opens its menu only with the rule on; with it
-        // off A does nothing on any page (the prompt bar shows no A either).
-        if matches!(team.mode, Mode::Summary(_)) && press == Press::Confirm && !(team.mode == Mode::Summary(2) && session.state.rules().remember_moves) {
-            break;
-        }
-        // On the MOVES page up and down move the highlighted move.
-        if team.mode == Mode::Summary(2) && matches!(press, Press::Up | Press::Down) {
-            let known = session.state.party.get(team.cursor).map_or(0, |m| m.moves.iter().filter(|&&x| x != 0).count());
-            team.step_move(known, press == Press::Up);
-            break;
-        }
-        if matches!(team.mode, Mode::Remember(_) | Mode::RememberForget(..)) && press != Press::Close {
-            remember_press(&mut team, press, &mut session, &battle);
-            break;
-        }
-        if matches!(team.mode, Mode::MovesMenu(_) | Mode::Forget(..) | Mode::ForgetAsk(..)) && press != Press::Close {
-            let persistence::Session { data, state, .. } = &mut *session;
-            if let Some(m) = state.party.get_mut(team.cursor) {
-                let name = m.nickname.clone().unwrap_or_else(|| species_name(data, m.species));
-                menu_press(&mut team, press, m, &name, data);
-            }
-            answer_deleter(&mut session.state, &mut team);
+        if mode_press(&mut team, press, &mut session, &battle) {
             break;
         }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
-        // NICKNAME of a Pokemon that is not the player's: FireRed's Name Rater refuses (LavenderTown_House2_EventScript_CheckCanRateMon:
-        // IsMonOTIDNotPlayers, IsMonOTNameNotPlayers -> ..._CantNicknameTradeMon) and says the first two lines of
-        // LavenderTown_House2_Text_TrulyImpeccableName, in its words; the third ("Take good care of X!") is left out.
-        if press == Press::Confirm
-            && matches!(team.mode, Mode::Actions(i) if team.list().get(i) == Some(&Action::Nickname))
-            && session.state.party.get(team.cursor).is_some_and(|m| session.state.is_other_trainer(m))
-        {
-            super::sound_device::ask("menu.refuse");
-            team.note = Some(format!("{name}, is it?\nThat is a truly impeccable name!"));
-            break;
-        }
         // RIDE is in the list of a Pokemon the made files let carry RED on land (R6).
         team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
         match team.press(press, len, &name) {
@@ -798,19 +842,18 @@ pub(super) fn controls(
 }
 
 /// The card's choices for a Pokemon as FireRed lists them (party_menu.c SetPartyMonFieldSelectionActions): SUMMARY, the field
-/// moves it knows (and the techniques the player has that are chosen here, field_move.rs), SWITCH, NICKNAME, RIDE or GET OFF when the files let him, CANCEL.
+/// moves it knows (and the techniques the player has that are chosen here, field_move.rs), ITEM, RIDE or GET OFF when the files let him. No CANCEL, no NICKNAME and no SWITCH: those have their own buttons (SELECT_KEY, NICKNAME_KEY).
 pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon, ride: super::ride_field::Entry, techniques: &[usize], follow: Option<bool>) -> Vec<Action> {
     let mut list = vec![Action::Summary];
-    // BR-9: an egg's card lists SUMMARY, SWITCH and CANCEL only (party_menu.c SetPartyMonSelectionActions: no field moves, no item, no nickname).
+    // BR-9: an egg's card lists SUMMARY only (party_menu.c SetPartyMonSelectionActions: no field moves, no item, no nickname).
     if m.is_egg {
-        list.extend([Action::Switch, Action::Cancel]);
         return list;
     }
     let own = firered_native_prototype::field_move::listed(data, m);
     // The player's own techniques that need a card to be chosen from (FLY), after the Pokemon's own field moves, each once.
     let extra: Vec<usize> = techniques.iter().copied().filter(|k| !own.contains(k)).collect();
     list.extend(own.into_iter().chain(extra).map(Action::Field));
-    list.extend([Action::Switch, Action::Nickname, Action::Item]);
+    list.push(Action::Item);
     // FP-1: FOLLOW, or WALK ALONE on the one that follows (None: the rules have no follower).
     match follow {
         Some(false) => list.push(Action::Follow),
@@ -822,7 +865,6 @@ pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Poke
         super::ride_field::Entry::Ride => list.push(Action::Ride),
         super::ride_field::Entry::GetOff => list.push(Action::GetOff),
     }
-    list.push(Action::Cancel);
     list
 }
 
@@ -983,7 +1025,7 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
 }
 
 /// The keys of an item's chooser: A, B, the arrows and LB / RB.
-fn item_presses() -> [(KeyCode, Press); 16] {
+pub(super) fn item_presses() -> [(KeyCode, Press); 16] {
     [
         (KeyCode::ArrowUp, Press::Up),
         (KeyCode::KeyW, Press::Up),
@@ -1085,6 +1127,63 @@ pub(super) fn menu_press(team: &mut Team, press: Press, m: &mut Pokemon, name: &
     }
 }
 
+/// SELECT (or A with a move picked up) on the MOVES page: picks the highlighted move up, or puts it where the cursor is, the two switching
+/// with their PP and PP UPs.
+fn select_moves(team: &mut Team, session: &mut persistence::Session) {
+    let cursor = team.cursor;
+    if let Some(m) = session.state.party.get_mut(cursor) {
+        team.switch_moves(m);
+    }
+}
+
+/// The keys the modes with their own lists share (SKILLS' JUDGE, the dismissed line, MOVES, MOVE MEMORY's menus and REMEMBER A MOVE): true when
+/// the press was theirs. One function for the screen's `controls` and for the test that walks every flow press by press.
+fn mode_press(team: &mut Team, press: Press, session: &mut persistence::Session, battle: &battle_screen::Screen) -> bool {
+    // A move is picked up: A puts it down where the cursor is (as FireRed's A does), B puts it back; nothing else leaves the page.
+    if team.swapping.is_some() && team.mode == Mode::Summary(2) && matches!(press, Press::Confirm | Press::Back) {
+        if press == Press::Confirm {
+            select_moves(team, session);
+        } else {
+            team.swapping = None;
+        }
+        return true;
+    }
+    // JE-1: A on SKILLS is the JUDGE's button once the aide has given it (Modern); before that A does nothing there.
+    if team.mode == Mode::Summary(1) && press == Press::Confirm && firered_native_prototype::judge::unlocked(&session.state) {
+        team.judge = !team.judge;
+        return true;
+    }
+    // A line that replaces the help line (what was forgotten, or why not) goes at the next key; A or B only dismiss it.
+    if matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Actions(_) | Mode::List) && team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
+        return true;
+    }
+    // MOVE MEMORY (the rule, BL-2989 G1; SU-3, SU-5): A on the MOVES page opens its menu only with the rule on; with it
+    // off A does nothing on any page (the prompt bar shows no A either).
+    if matches!(team.mode, Mode::Summary(_)) && press == Press::Confirm && !(team.mode == Mode::Summary(2) && session.state.rules().remember_moves && !team.boxed) {
+        return true;
+    }
+    // On the MOVES page up and down move the highlighted move.
+    if team.mode == Mode::Summary(2) && matches!(press, Press::Up | Press::Down) {
+        let known = session.state.party.get(team.cursor).map_or(0, |m| m.moves.iter().filter(|&&x| x != 0).count());
+        team.step_move(known, press == Press::Up);
+        return true;
+    }
+    if matches!(team.mode, Mode::Remember(_) | Mode::RememberForget(..)) && press != Press::Close {
+        remember_press(team, press, session, battle);
+        return true;
+    }
+    if matches!(team.mode, Mode::MovesMenu(_) | Mode::Forget(..) | Mode::ForgetAsk(..)) && press != Press::Close {
+        let persistence::Session { data, state, .. } = &mut *session;
+        if let Some(m) = state.party.get_mut(team.cursor) {
+            let name = m.nickname.clone().unwrap_or_else(|| species_name(data, m.species));
+            menu_press(team, press, m, &name, data);
+        }
+        answer_deleter(&mut session.state, team);
+        return true;
+    }
+    false
+}
+
 /// REMEMBER MOVES' keys (BL-3012): up and down through the list, A remembers the highlighted move (into a
 /// free slot, else "Forget which move?"), B goes back; a move the battles can't run yet says so instead.
 fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Session, battle: &battle_screen::Screen) {
@@ -1149,18 +1248,17 @@ mod tests {
         t.open_at(true);
         assert_eq!(t.press(Press::Confirm, 3, "A"), Effect::None);
         assert_eq!((t.mode.clone(), t.picked, t.list()[0]), (Mode::Actions(0), None, Action::Summary), "A on a card focuses SUMMARY");
-        t.press(Press::Right, 3, "A");
-        assert_eq!(t.list()[1], Action::Switch);
-        t.press(Press::Confirm, 3, "A");
-        assert_eq!((t.mode.clone(), t.picked), (Mode::List, Some(0)), "SWITCH picks it up");
+        assert_eq!(t.list(), vec![Action::Summary, Action::Item], "the row has no SWITCH, NICKNAME or CANCEL");
+        t.press(Press::Back, 3, "A");
+        assert_eq!(t.mode, Mode::List);
+        t.pick_up();
+        assert_eq!((t.mode.clone(), t.picked), (Mode::List, Some(0)), "SELECT picks it up");
         t.press(Press::Down, 3, "A");
         t.press(Press::Down, 3, "A");
         assert_eq!(t.press(Press::Confirm, 3, "A"), Effect::Swap(0, 2));
         assert_eq!(t.picked, None);
         // B with a slot picked up puts it back and keeps the screen open; B again closes.
-        t.press(Press::Confirm, 3, "A");
-        t.press(Press::Right, 3, "A");
-        t.press(Press::Confirm, 3, "A");
+        t.pick_up();
         assert!(t.picked.is_some());
         t.press(Press::Back, 3, "A");
         assert!(t.open && t.picked.is_none());
@@ -1170,9 +1268,7 @@ mod tests {
         t.open_at(true);
         t.press(Press::Up, 6, "A");
         assert_eq!(t.cursor, 5);
-        t.press(Press::Confirm, 6, "A");
-        t.press(Press::Right, 6, "A");
-        t.press(Press::Confirm, 6, "A");
+        t.pick_up();
         assert_eq!(t.picked, Some(5));
         t.press(Press::Close, 6, "A");
         assert!(!t.open && t.picked.is_none());
@@ -1207,7 +1303,7 @@ mod tests {
     }
 
     /// The card's entry for a field move (T-3): a Pokemon that knows CUT lists it after SUMMARY and before SWITCH, as
-    /// FireRed's party menu does; A on it is the effect that runs the tree's script; the end of the row is still CANCEL.
+    /// FireRed's party menu does; A on it is the effect that runs the tree's script.
     #[test]
     fn a_pokemon_that_knows_cut_lists_it_after_summary_and_a_on_it_is_the_field_move() {
         use firered_native_prototype::{core, field_move};
@@ -1216,12 +1312,12 @@ mod tests {
         let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
         m.moves = [d.ids["MOVE_TACKLE"], d.ids["MOVE_CUT"], 0, 0];
         let list = card_actions(&d, &m, super::super::ride_field::Entry::None, &[], None);
-        assert_eq!(list, vec![Action::Summary, Action::Field(field_move::CUT), Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
+        assert_eq!(list, vec![Action::Summary, Action::Field(field_move::CUT), Action::Item]);
         assert_eq!(list[1].label(), "CUT");
         m.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
-        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[], None), vec![Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[], None), vec![Action::Summary, Action::Item]);
         // A technique the player has that is chosen from a card (FLY) is listed after the Pokemon's own field moves, once.
-        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY], None), vec![Action::Summary, Action::Field(field_move::FLY), Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY], None), vec![Action::Summary, Action::Field(field_move::FLY), Action::Item]);
         m.moves = [d.ids["MOVE_FLY"], 0, 0, 0];
         assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY], None).iter().filter(|a| **a == Action::Field(field_move::FLY)).count(), 1);
         let mut t = Team::default();
@@ -1334,49 +1430,312 @@ mod tests {
         assert_eq!(t.mode, Mode::Summary(1), "A does nothing on INFO and SKILLS");
         t.press(Press::Back, 3, "SKY");
         assert_eq!(t.mode, Mode::Actions(0));
-        // SWITCH picks the card up; A on another swaps.
+        // SELECT picks the card up (from the cards); A on another swaps.
         t.press(Press::Down, 3, "SKY");
         assert_eq!(t.mode, Mode::Actions(0), "a row is not moved by up and down");
-        t.press(Press::Right, 3, "SKY");
-        t.press(Press::Confirm, 3, "SKY");
+        t.press(Press::Back, 3, "SKY");
+        t.pick_up();
         assert_eq!((t.mode.clone(), t.picked), (Mode::List, Some(1)));
         t.press(Press::Up, 3, "SKY");
         assert_eq!(t.press(Press::Confirm, 3, "SKY"), Effect::Swap(1, 0));
-        // NICKNAME: the entry opens with the shown name; Esc there leaves it, not the screen.
-        t.press(Press::Confirm, 3, "SKY");
-        t.press(Press::Right, 3, "SKY");
-        t.press(Press::Right, 3, "SKY");
-        t.press(Press::Confirm, 3, "SKY");
+        // NICKNAME (its own button on the list; `controls` calls start_nickname): the entry opens with the shown name; Esc there leaves it, not the screen.
+        assert_eq!(t.mode, Mode::List);
+        t.start_nickname("SKY");
         assert!(t.naming());
         t.press(Press::Close, 3, "SKY");
         assert!(t.naming(), "Esc and T go to the entry, not the screen");
         assert_eq!(t.name_press(name_entry::Press::Delete), Effect::None);
         assert_eq!(t.name_press(name_entry::Press::Type('E')), Effect::None);
         assert_eq!(t.name_press(name_entry::Press::Finish), Effect::Rename(0, Some("SKE".into())));
-        assert_eq!(t.mode, Mode::Actions(2));
-        // ITEM opens its small menu (GIVE, TAKE, CANCEL); CANCEL there and B come back to the actions, on ITEM.
+        assert_eq!(t.mode, Mode::List, "the cards come back, not the row of choices");
+        // ITEM (the row's end now) opens its small menu (GIVE, TAKE, CANCEL); B comes back to the actions, on ITEM.
+        t.press(Press::Confirm, 3, "SKE");
         t.press(Press::Right, 3, "SKE");
         t.press(Press::Confirm, 3, "SKE");
         assert_eq!(t.mode, Mode::ItemMenu(0));
         t.press(Press::Back, 3, "SKE");
-        assert_eq!(t.mode, Mode::Actions(3));
+        assert_eq!(t.mode, Mode::Actions(1));
         t.press(Press::Confirm, 3, "SKE");
         t.press(Press::Right, 3, "SKE");
         assert_eq!(t.press(Press::Confirm, 3, "SKE"), Effect::Take(0));
         assert_eq!(t.mode, Mode::List);
+        // CANCEL of the ITEM menu goes back to the actions; B there goes back to the cards (the row has no CANCEL).
         t.press(Press::Confirm, 3, "SKE");
-        for _ in 0..3 {
-            t.press(Press::Right, 3, "SKE");
-        }
+        t.press(Press::Right, 3, "SKE");
         t.press(Press::Confirm, 3, "SKE");
         t.press(Press::Right, 3, "SKE");
         t.press(Press::Right, 3, "SKE");
         t.press(Press::Confirm, 3, "SKE");
-        assert_eq!(t.mode, Mode::Actions(3));
-        // CANCEL goes back to the cards.
-        t.press(Press::Right, 3, "SKE");
-        t.press(Press::Confirm, 3, "SKE");
+        assert_eq!(t.mode, Mode::Actions(1));
+        t.press(Press::Back, 3, "SKE");
         assert_eq!(t.mode, Mode::List);
+    }
+
+    /// The teach, remember and forget flows through the game's own keys, press by press (owner photo 2026-12-05, common-issue rows C30, C31):
+    /// the tutor and the TM (ABLE, NOT ABLE, LEARNED, four moves known), MOVE MEMORY's REMEMBER A MOVE and FORGET A MOVE. Every press changes
+    /// what the screen shows (no dead press, no press that opens a menu nobody sees), and every state it stands in has a help line, a prompt
+    /// bar, and, where it asks, its YES / NO or its five moves. The keys are the ones the pad's A, B and d-pad give in the field (gamepad.rs).
+    #[test]
+    fn every_press_of_the_teach_remember_and_forget_flows_leads_to_a_drawn_state() {
+        use super::super::pokemon_screen as ps;
+        use firered_native_prototype::{Game, World, core, tm_case};
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let battle = battle_screen::Screen::new(true);
+        let d = core::Data::source();
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mut mon = |name: &str, level: u8| {
+            let mut m = Pokemon::create(&d, &mut rng, d.ids[name], level, 31, Some(0), core::OtId::Player, 1).unwrap();
+            m.hp = m.stats[0];
+            m
+        };
+        // A tutor CHARMELEON can learn and PIDGEY cannot.
+        let tutor = (0..d.tutor_moves.len()).find(|t| d.can_learn_tutor(d.ids["SPECIES_CHARMELEON"], *t) && !d.can_learn_tutor(d.ids["SPECIES_PIDGEY"], *t)).expect("a tutor for CHARMELEON only");
+        let lesson = d.tutor_move(tutor).unwrap();
+        let four = [d.ids["MOVE_SCRATCH"], d.ids["MOVE_METAL_CLAW"], d.ids["MOVE_FIRE_FANG"], d.ids["MOVE_EMBER"]];
+        let mut charm = mon("SPECIES_CHARMELEON", 23);
+        charm.moves = four;
+        let mut knows = mon("SPECIES_CHARMELEON", 23);
+        knows.moves = [lesson, d.ids["MOVE_SCRATCH"], 0, 0];
+        session.state.party = vec![charm, mon("SPECIES_PIDGEY", 20), knows];
+        let rules = session.state.rules();
+        assert!(rules.remember_moves, "the default rules have MOVE MEMORY");
+        let pad = super::super::gamepad::Pad::default();
+        let runnable: super::super::item_flow::Runnable = d.ids.iter().filter(|(k, _)| k.starts_with("MOVE_")).map(|(_, v)| *v).collect();
+        let keys = |team: &Team, session: &persistence::Session| -> String {
+            let m = &session.state.party[team.cursor];
+            let help = team.note.clone().unwrap_or_else(|| ps::help(team, &session.data, &session.state.party));
+            let prompts = ps::prompts(team, true, &pad, rules, false, true, 4);
+            format!("{:?}|{:?}|{:?}|{}|{:?}|{}|{:?}|{:?}", team.mode, team.note, team.pages, help, prompts, team.cursor, ps::panel_lines(team, &session.data, m, "RED"), session.state.party.iter().map(|p| ps::verdict(team, &session.data, p, rules)).collect::<Vec<_>>())
+        };
+        // One press of a key as `controls` takes it, and the state it leaves.
+        let mut press = |team: &mut Team, session: &mut persistence::Session, key: KeyCode, why: &str, said: &mut Vec<String>| {
+            let before = if team.open { keys(team, session) } else { String::new() };
+            if team.item.is_some() {
+                let p = item_presses().iter().find(|(k, _)| *k == key).unwrap().1;
+                let persistence::Session { data, state, .. } = &mut *session;
+                super::super::item_flow::press(team, p, state, data, &runnable);
+            } else {
+                let p = KEY_PRESSES.iter().find(|(k, _)| *k == key).unwrap().1;
+                if !mode_press(team, p, session, &battle) {
+                    let name = String::from("X");
+                    let len = session.state.party.len();
+                    team.press(p, len, &name);
+                }
+            }
+            if !team.open {
+                said.push(format!("{why}: closed"));
+                return;
+            }
+            let after = keys(team, session);
+            assert_ne!(before, after, "{why}: the press changed nothing the screen shows ({said:?})");
+            let help = team.note.clone().unwrap_or_else(|| ps::help(team, &session.data, &session.state.party));
+            assert!(!help.trim().is_empty(), "{why}: no help line in {:?}", team.mode);
+            let bar = ps::prompts(team, true, &pad, rules, false, true, 4);
+            assert!(!bar.is_empty(), "{why}: no prompt bar in {:?}", team.mode);
+            if team.note.is_some() {
+                assert_eq!(bar.len(), 1, "{why}: a line waits, the bar is A OK: {bar:?}");
+            } else if matches!(team.mode, Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::ForgetAsk(..) | Mode::SwitchAsk(_)) {
+                assert_eq!(team.mode.shape(), Some(YES_NO), "{why}");
+                assert!(bar.iter().any(|(_, w)| w == "CHOOSE"), "{why}: {bar:?}");
+            }
+            if let Mode::Teach(mv, _) | Mode::RememberForget(mv, _) = team.mode {
+                assert_eq!(ps::forget_cards(&session.data, &session.state.party[team.cursor], mv).len(), 5, "{why}: the four moves and the new one");
+            }
+            if team.mode == Mode::UseItem {
+                assert!(session.state.party.iter().all(|p| ps::verdict(team, &session.data, p, rules).is_some()), "{why}: every card says ABLE, NOT ABLE or LEARNED");
+            }
+            said.push(format!("{why}: {:?} {:?}", team.mode, team.note));
+        };
+        let (a, b, down, right) = (KeyCode::Space, KeyCode::ShiftLeft, KeyCode::ArrowDown, KeyCode::ArrowRight);
+        // The pad gives these keys in the field.
+        assert!([a, b, down, right].iter().all(|k| KEY_PRESSES.iter().any(|(key, _)| key == k)));
+
+        // 1. TUTOR, ABLE, four moves known: lines, the question, YES, the lines, FORGET A MOVE (five moves), the second move, the lines, closed.
+        let mut said = Vec::new();
+        let mut team = Team::default();
+        team.open_for_tutor(tutor);
+        assert_eq!(ps::verdict(&team, &session.data, &session.state.party[0], rules), Some("ABLE"));
+        assert_eq!(ps::verdict(&team, &session.data, &session.state.party[1], rules), Some("NOT ABLE"));
+        assert_eq!(ps::verdict(&team, &session.data, &session.state.party[2], rules), Some("LEARNED"));
+        assert_eq!(ps::teaching_move(&team, &session.data, &session.state.party[0], rules), Some(lesson));
+        press(&mut team, &mut session, a, "A on ABLE", &mut said);
+        assert!(team.note.is_some(), "A on ABLE says FireRed's first line");
+        let mut guard = 0;
+        while team.note.is_some() && team.mode == Mode::UseItem && guard < 8 {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+            guard += 1;
+        }
+        assert_eq!(team.mode, Mode::TeachAsk(true), "{said:?}");
+        press(&mut team, &mut session, a, "A on YES", &mut said);
+        while team.note.is_some() {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+        }
+        assert!(matches!(team.mode, Mode::Teach(_, 0)), "{:?} {said:?}", team.mode);
+        press(&mut team, &mut session, down, "down on the moves", &mut said);
+        press(&mut team, &mut session, a, "A forgets the second move", &mut said);
+        while team.open {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+        }
+        assert_eq!(session.state.party[0].moves[1], lesson, "the lesson took the second move's place");
+        assert!(team.tutor.is_none() && team.item.is_none());
+
+        // 2. TUTOR, NOT ABLE: A gives FireRed's two lines and the screen closes.
+        let known_before = session.state.party[1].moves;
+        session.state.party[0].moves = four;
+        let mut team = Team::default();
+        team.open_for_tutor(tutor);
+        press(&mut team, &mut session, down, "down to PIDGEY", &mut said);
+        press(&mut team, &mut session, a, "A on NOT ABLE", &mut said);
+        assert!(team.note.as_deref().is_some_and(|n| n.contains("not compatible")), "{:?}", team.note);
+        while team.open {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+        }
+        assert_eq!(session.state.party[1].moves, known_before, "NOT ABLE taught nothing");
+
+        // 3. TUTOR, LEARNED: the "already knows" line and the screen closes.
+        let mut team = Team::default();
+        team.open_for_tutor(tutor);
+        press(&mut team, &mut session, down, "down", &mut said);
+        press(&mut team, &mut session, down, "down to the one that knows it", &mut said);
+        press(&mut team, &mut session, a, "A on LEARNED", &mut said);
+        assert!(team.note.as_deref().is_some_and(|n| n.contains("already knows")), "{:?}", team.note);
+        while team.open {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+        }
+
+        // 4. TUTOR, ABLE, B on the question's NO and "Stop trying to teach?": back through every state.
+        let mut team = Team::default();
+        team.open_for_tutor(tutor);
+        press(&mut team, &mut session, a, "A on ABLE", &mut said);
+        while team.note.is_some() {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+        }
+        assert_eq!(team.mode, Mode::TeachAsk(true));
+        press(&mut team, &mut session, right, "right to NO", &mut said);
+        press(&mut team, &mut session, a, "A on NO", &mut said);
+        assert_eq!(team.mode, Mode::TeachStop(true));
+        press(&mut team, &mut session, b, "B on the stop question", &mut said);
+        while team.note.is_some() {
+            press(&mut team, &mut session, a, "A on the question's lines", &mut said);
+        }
+        assert_eq!(team.mode, Mode::TeachAsk(true), "{said:?}");
+        press(&mut team, &mut session, b, "B on the question", &mut said);
+        assert_eq!(team.mode, Mode::TeachStop(true));
+        press(&mut team, &mut session, a, "A on YES to stop", &mut said);
+        while team.open {
+            press(&mut team, &mut session, a, "A on a line", &mut said);
+        }
+        assert_eq!(session.state.party[0].moves, four, "nothing was taught");
+
+        // 5. TM, ABLE, four moves: the same flow as the tutor's (the cards say ABLE / NOT ABLE / LEARNED, the move shows on the panel).
+        let first = d.ids["ITEM_TM01"];
+        let tm = (first..first + 50).find(|i| matches!(tm_case::check(&d, &session.state.party[0], *i), Some((tm_case::Teach::Can(_), _))) && matches!(tm_case::check(&d, &session.state.party[1], *i), Some((tm_case::Teach::Cannot, _)))).expect("a TM for CHARMELEON only");
+        let mut team = Team::default();
+        team.open_for_item(tm);
+        assert_eq!(ps::verdict(&team, &session.data, &session.state.party[0], rules), Some("ABLE"));
+        assert_eq!(ps::verdict(&team, &session.data, &session.state.party[1], rules), Some("NOT ABLE"));
+        assert_eq!(ps::teaching_move(&team, &session.data, &session.state.party[0], rules), d.tm_hm_move(tm));
+        press(&mut team, &mut session, a, "A on ABLE (TM)", &mut said);
+        while team.note.is_some() && team.mode == Mode::UseItem {
+            press(&mut team, &mut session, a, "A on a line (TM)", &mut said);
+        }
+        assert_eq!(team.mode, Mode::TeachAsk(true), "{said:?}");
+        press(&mut team, &mut session, a, "A on YES (TM)", &mut said);
+        while team.note.is_some() {
+            press(&mut team, &mut session, a, "A on a line (TM)", &mut said);
+        }
+        assert!(matches!(team.mode, Mode::Teach(_, 0)));
+        press(&mut team, &mut session, b, "B on the moves (TM): stop teaching?", &mut said);
+        assert_eq!(team.mode, Mode::TeachStop(true));
+        press(&mut team, &mut session, a, "A on YES (stop)", &mut said);
+        while team.open {
+            press(&mut team, &mut session, a, "A on a line (TM)", &mut said);
+        }
+
+        // 6. REMEMBER A MOVE and FORGET A MOVE from the summary's MOVES page (MOVE MEMORY on): A opens the menu, REMEMBER lists, A on a move.
+        session.state.party[0].moves = four;
+        let mut team = Team::default();
+        team.open_at(false);
+        team.mode = Mode::Summary(2);
+        press(&mut team, &mut session, a, "A on MOVES opens MOVE MEMORY", &mut said);
+        assert_eq!(team.mode, Mode::MovesMenu(0), "{said:?}");
+        press(&mut team, &mut session, a, "A on REMEMBER A MOVE", &mut said);
+        assert!(matches!(team.mode, Mode::Remember(0)), "{:?}", team.mode);
+        press(&mut team, &mut session, a, "A on a move to remember", &mut said);
+        if let Mode::RememberForget(..) = team.mode {
+            press(&mut team, &mut session, down, "down on the five moves", &mut said);
+            press(&mut team, &mut session, b, "B on the five moves", &mut said);
+            assert!(matches!(team.mode, Mode::Remember(0)));
+        } else {
+            // A move the battles cannot run yet is said, and the list stays.
+            assert!(team.note.is_some(), "{:?}", team.mode);
+            press(&mut team, &mut session, a, "A on the line", &mut said);
+        }
+        press(&mut team, &mut session, b, "B on the list", &mut said);
+        assert_eq!(team.mode, Mode::MovesMenu(0));
+        press(&mut team, &mut session, down, "down to FORGET A MOVE", &mut said);
+        press(&mut team, &mut session, a, "A on FORGET A MOVE", &mut said);
+        assert!(matches!(team.mode, Mode::Forget(0)), "{:?}", team.mode);
+        press(&mut team, &mut session, a, "A on the first move", &mut said);
+        assert!(matches!(team.mode, Mode::ForgetAsk(0, true)), "{:?}", team.mode);
+        press(&mut team, &mut session, a, "A on YES", &mut said);
+        assert_eq!(team.mode, Mode::Summary(2), "{said:?}");
+        assert!(team.note.is_some(), "FireRed's line about the forgotten move");
+        assert_eq!(session.state.party[0].moves.iter().filter(|m| **m != 0).count(), 3);
+
+        // 7. The Move Deleter's chooser: A on a move answers at once and closes; B closes with none.
+        let mut team = Team::default();
+        team.open_for_deleter(0);
+        press(&mut team, &mut session, down, "down on the Deleter's moves", &mut said);
+        press(&mut team, &mut session, a, "A on a move for the Deleter", &mut said);
+        assert!(!team.open);
+        let mut team = Team::default();
+        team.open_for_deleter(0);
+        press(&mut team, &mut session, b, "B on the Deleter's moves", &mut said);
+        assert!(!team.open);
+    }
+
+    /// Switching two moves on the MOVES page through the game's keys (SELECT = N, which a controller's LT gives in the field; then A or B), for a
+    /// Pokemon with PP spent and a PP UP: the moves switch with their PP and PP UPs, B puts the move back, and a Pokemon with one move picks nothing up.
+    #[test]
+    fn select_switches_two_moves_with_their_pp_and_pp_ups() {
+        use firered_native_prototype::{Game, World, core};
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let battle = battle_screen::Screen::new(true);
+        let d = core::Data::source();
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_CHARMELEON"], 23, 31, Some(0), core::OtId::Player, 1).unwrap();
+        let four = [d.ids["MOVE_SCRATCH"], d.ids["MOVE_METAL_CLAW"], d.ids["MOVE_FIRE_FANG"], d.ids["MOVE_EMBER"]];
+        m.moves = four;
+        m.pp = [33, 31, 2, 9];
+        m.pp_bonuses = 0b01_00_00_00;
+        session.state.party = vec![m];
+        let mut team = Team::default();
+        team.open_at(false);
+        team.mode = Mode::Summary(2);
+        // SELECT on the first move picks it up; DOWN twice; A puts it on the third: they switch with their PP, and the fourth's PP UP stays.
+        select_moves(&mut team, &mut session);
+        assert_eq!(team.swapping, Some(0));
+        for _ in 0..2 {
+            assert!(mode_press(&mut team, Press::Down, &mut session, &battle));
+        }
+        assert!(mode_press(&mut team, Press::Confirm, &mut session, &battle));
+        let m = &session.state.party[0];
+        assert_eq!((m.moves, m.pp), ([four[2], four[1], four[0], four[3]], [2, 31, 33, 9]));
+        assert_eq!(m.pp_bonuses, 0b01_00_00_00, "the fourth move's PP UP did not move");
+        assert_eq!(team.swapping, None);
+        // B puts a picked-up move back and nothing changes.
+        select_moves(&mut team, &mut session);
+        assert!(mode_press(&mut team, Press::Back, &mut session, &battle));
+        assert_eq!((team.swapping, session.state.party[0].moves), (None, [four[2], four[1], four[0], four[3]]));
+        // One move known: nothing to switch.
+        session.state.party[0].moves = [four[0], 0, 0, 0];
+        select_moves(&mut team, &mut session);
+        assert_eq!(team.swapping, None);
     }
 
     /// MOVE MEMORY's small menu and FORGET A MOVE (SU-3, SU-4) through the keys: A on MOVES opens the menu, FORGET A MOVE asks

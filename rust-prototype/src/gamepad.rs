@@ -174,6 +174,9 @@ pub(super) enum Ctx {
     /// "Forget which move?": D-pad and A pick, B highlights "Do not learn"; X, Y, LB, RB highlight a move,
     /// and the same button again forgets it (CB-4).
     BattleLearn,
+    /// A battle's YES/NO ("Use next POKéMON?", "Will X change POKéMON?"): D-pad left/right moves the cursor, A answers the lit one,
+    /// B is NO. (Before, the plain battle keys gave A the key 1 = YES whatever the cursor said.)
+    BattleAsk,
     /// SAVE's question in the start menu: D-pad moves, A answers, B and Menu go back (Menu never answers YES).
     SaveQuestion,
     /// The start menu (BL-2977): D-pad moves, A chooses, B closes, X party order, Menu closes.
@@ -417,6 +420,11 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::LeftTrigger2 => vec![KeyCode::KeyI],
             b => SEND_BUTTONS.iter().position(|s| *s == b).map(|i| vec![SEND_JUMP[i]]).unwrap_or_default(),
         },
+        Ctx::BattleAsk => match button {
+            B::South => vec![KeyCode::Space],
+            B::East => vec![KeyCode::ShiftLeft],
+            _ => vec![],
+        },
         Ctx::BattleLearn => match button {
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::ShiftLeft],
@@ -458,6 +466,8 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::LeftTrigger => vec![KeyCode::KeyQ],
             B::RightTrigger => vec![KeyCode::KeyE],
             B::RightThumb => vec![KeyCode::KeyR],
+            // RT: NICKNAME on the POKéMON screen's list (team_screen.rs NICKNAME_KEY).
+            B::RightTrigger2 if ctx == Ctx::Field => vec![super::team_screen::NICKNAME_KEY],
             // SELECT as FireRed has it: the key item on SELECT (ride_field.rs).
             B::LeftTrigger2 if ctx == Ctx::Field => vec![KeyCode::KeyN],
             // L3 changes game speed only when held (hold gesture in translate(), D-24): pushing the
@@ -578,6 +588,8 @@ pub(super) fn context(
         Ctx::Boxes
     } else if battle.active && !battle.learn.is_empty() {
         Ctx::BattleLearn
+    } else if battle.active && battle.use_next.as_ref().is_some_and(|u| u.answer.is_none()) {
+        Ctx::BattleAsk
     } else if battle.active && battle.item_move.is_none() && battle.team.is_some() {
         Ctx::BattleSend
     } else if battle.active && (battle.bag.is_some() || battle.item_move.is_some()) {
@@ -794,7 +806,7 @@ pub(super) fn translate(
     let view = Source::Button(GamepadButton::Select);
     let view_held = down.iter().any(|(_, s)| *s == view);
     let view_pressed_now = down.iter().any(|k| k.1 == view && !pad.held.contains_key(k));
-    let in_battle = matches!(ctx, Ctx::Battle { .. } | Ctx::BattlePage | Ctx::BattleTeam | Ctx::BattleSend | Ctx::BattleLearn);
+    let in_battle = matches!(ctx, Ctx::Battle { .. } | Ctx::BattlePage | Ctx::BattleTeam | Ctx::BattleSend | Ctx::BattleLearn | Ctx::BattleAsk);
     if let Some(key) = view_gesture(&mut pad.view_since, &mut pad.view_fired, view_pressed_now, view_held, in_battle, time.elapsed_secs()) {
         keys.press(key);
         pad.pulse.push(key);
@@ -894,21 +906,7 @@ fn write_trail(file: &mut Option<std::fs::File>, written: &mut usize, config: &s
 
 /// "YYYY-MM-DD HH:MM:SS.mmm" in UTC, from the system clock.
 fn utc_now() -> String {
-    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let (secs, millis) = (d.as_secs(), d.subsec_millis());
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}.{millis:03}", rem / 3600, rem % 3600 / 60, rem % 60)
+    firered_native_prototype::crash_log::utc_now()
 }
 
 fn style_of(gamepad: &Gamepad) -> Style {
@@ -944,7 +942,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 82;
+const EXPECTED_CHECKS: usize = 88;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -1065,7 +1063,7 @@ pub(super) fn pad_smoke(
     mut commands: Commands,
     mut w: Writers,
     (time, option, field_hud): (Res<Time>, Res<super::option_screen::OptionScreen>, Res<super::field_hud::FieldHud>),
-    (team, team_shown): (Res<super::team_screen::Team>, Res<super::pokemon_screen::PokemonScreen>),
+    (team, team_shown, boxes): (Res<super::team_screen::Team>, Res<super::pokemon_screen::PokemonScreen>, Res<super::boxes_screen::BoxesScreen>),
     shown_texts: Query<(&Text, &InheritedVisibility, &ComputedNode)>,
     cursor: Single<&bevy::window::CursorOptions, With<PrimaryWindow>>,
 ) {
@@ -1081,7 +1079,8 @@ pub(super) fn pad_smoke(
     }
     // D-50: once controller prompts have been up for a quarter of a second, no shown text names a key.
     t.pad_frames = if pad.shows_pad() { t.pad_frames + 1 } else { 0 };
-    if t.pad_frames > 15 {
+    // The name entry's letter grid is the screen's own keyboard (the players's letters), not a key prompt: it is not scanned.
+    if t.pad_frames > 15 && !team.naming() {
         t.scanned += 1;
         let (p, _, battle, _, menu) = &state;
         t.screens.insert(if p.menu { "OPTION" } else if menu.asking.is_some() { "SAVE question" } else if menu.open { "start menu" } else if battle.active { "battle" } else { "field" });
@@ -1292,7 +1291,7 @@ pub(super) fn pad_smoke(
             // BL-3244: first the POKeMON screen's row of choices (steps 170 to 180), then back to the walk down to SAVE.
             t.step = 168;
         }
-        // The team screen's SUMMARY, SWITCH, NICKNAME, CANCEL are drawn in one row: the d-pad's right and left walk it, up and
+        // The team screen's SUMMARY and ITEM are drawn in one row: the d-pad's right and left walk it, up and
         // down do nothing there. Each press is a release in one frame and a press in a later one (BL-3139).
         168 => {
             out.push(b(B::DPadDown, 1.0));
@@ -1319,34 +1318,74 @@ pub(super) fn pad_smoke(
             out.push(b(B::South, 0.0));
             t.wait = 15;
         }
-        174 | 176 | 178 | 180 | 182 => {
+        174 | 176 | 178 | 180 => {
             use super::team_screen::Mode as M;
             let (want, button) = match step {
                 174 => (M::Actions(0), B::DPadRight),
-                176 => (M::Actions(1), B::DPadRight),
-                178 => (M::Actions(2), B::DPadLeft),
-                180 => (M::Actions(1), B::DPadDown),
-                _ => (M::Actions(1), B::East),
+                176 => (M::Actions(1), B::DPadLeft),
+                178 => (M::Actions(0), B::DPadDown),
+                _ => (M::Actions(0), B::East),
             };
             let what = match step {
                 174 => "A twice on the start menu's POKeMON opens the choices on SUMMARY",
-                176 => "d-pad right on the team's row of choices moves to SWITCH",
-                178 => "d-pad right again moves to NICKNAME",
-                180 => "d-pad left moves back to SWITCH",
+                176 => "d-pad right on the team's row of choices moves to ITEM",
+                178 => "d-pad left moves back to SUMMARY",
                 _ => "d-pad down does nothing on a row of choices",
             };
             t.check(what, team.open && team.mode == want, format!("open {}, mode {:?}", team.open, team.mode));
             if step == 176 {
-                // The row with SWITCH highlighted after one RIGHT.
+                // The row with ITEM highlighted after one RIGHT.
                 commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-team-row.png")));
             }
             out.push(b(button, 1.0));
             t.wait = 4;
         }
-        184 => {
+        // SELECT (LT) on the cards picks the highlighted card up; B puts it back (the team's SWITCH, FireRed's party menu).
+        182 => {
             t.check("B on the row of choices goes back to the team's cards", team.open && team.mode == super::team_screen::Mode::List, format!("open {}, mode {:?}", team.open, team.mode));
+            t.check("the row of choices has no SWITCH, CANCEL or NICKNAME", !team.list().iter().any(|a| matches!(a.label(), "SWITCH" | "CANCEL" | "NICKNAME")), format!("{:?}", team.list().iter().map(|a| a.label()).collect::<Vec<_>>()));
+            out.push(b(B::LeftTrigger2, 1.0));
+            t.wait = 4;
+        }
+        183 => {
+            out.push(b(B::LeftTrigger2, 0.0));
+            t.wait = 15;
+        }
+        184 => {
+            t.check("LT (SELECT) on the cards picks the highlighted card up", team.open && team.mode == super::team_screen::Mode::List && team.picked == Some(team.cursor), format!("open {}, mode {:?}, picked {:?}, cursor {}", team.open, team.mode, team.picked, team.cursor));
             out.push(b(B::East, 1.0));
             t.wait = 4;
+            t.step = 191;
+        }
+        191 => {
+            out.push(b(B::East, 0.0));
+            t.wait = 15;
+        }
+        192 => {
+            t.check("B puts the picked-up card back and the cards stay open", team.open && team.mode == super::team_screen::Mode::List && team.picked.is_none(), format!("open {}, mode {:?}, picked {:?}", team.open, team.mode, team.picked));
+            // NICKNAME has its own button, RT, on the cards: it opens the name entry.
+            out.push(b(B::RightTrigger2, 1.0));
+            t.wait = 4;
+            t.step = 187;
+        }
+        187 => {
+            out.push(b(B::RightTrigger2, 0.0));
+            t.wait = 15;
+        }
+        188 => {
+            t.check("RT on the cards opens the name entry (NICKNAME)", team.open && team.naming(), format!("open {}, mode {:?}", team.open, team.mode));
+            out.push(b(B::Start, 1.0));
+            t.wait = 4;
+        }
+        189 => {
+            out.push(b(B::Start, 0.0));
+            t.wait = 15;
+        }
+        190 => {
+            t.check("OK on the name entry goes back to the cards", team.open && team.mode == super::team_screen::Mode::List, format!("open {}, mode {:?}", team.open, team.mode));
+            out.push(b(B::East, 1.0));
+            t.wait = 4;
+            t.step = 185;
         }
         185 => {
             out.push(b(B::East, 0.0));
@@ -1356,11 +1395,11 @@ pub(super) fn pad_smoke(
             t.check("B on the cards closes the team and the start menu comes back", !team.open && menu.open, format!("team {}, start menu {}", team.open, menu.open));
             t.step = 18;
         }
-        175 | 177 | 179 | 181 | 183 => {
+        175 | 177 | 179 | 181 => {
             let button = match step {
-                175 | 177 => B::DPadRight,
-                179 => B::DPadLeft,
-                181 => B::DPadDown,
+                175 => B::DPadRight,
+                177 => B::DPadLeft,
+                179 => B::DPadDown,
                 _ => B::East,
             };
             out.push(b(button, 0.0));
@@ -1807,9 +1846,57 @@ pub(super) fn pad_smoke(
             out.push(b(B::South, 0.0));
             t.wait = 20;
         }
-        63 => {
-            t.check("A on POKéMON in the start menu opens the POKéMON screen", team.open && !menu.open, format!("team {}, start menu {}", team.open, menu.open));
-        }
+        63 => match t.mark.as_str() {
+            "" => {
+                t.check("A on POKéMON in the start menu opens the POKéMON screen", team.open && !menu.open, format!("team {}, start menu {}", team.open, menu.open));
+                // Y on the POKéMON screen, from the start menu, opens the BOXES (the hint reads "Y BOXES"; BL-3011). What the conditions of
+                // team_screen.rs's BOXES line are is logged with the check, so a failure says which one.
+                t.step = 63;
+                out.push(b(B::North, 1.0));
+                t.mark = "y".into();
+                t.wait = 3;
+            }
+            "y" => {
+                t.step = 63;
+                out.push(b(B::North, 0.0));
+                t.mark = "after".into();
+                t.wait = 12;
+            }
+            "after" => {
+                let rules = session.state.rules();
+                let bar: Vec<String> = team_shown.shown.prompts.iter().map(|(g, a)| format!("{g} {a}")).collect();
+                t.check(
+                    "Y on the POKéMON screen opens the BOXES",
+                    boxes.open,
+                    format!(
+                        "boxes open {}; team open {}, mode {:?}, picked {:?}, order {}, boxes_from_menu {}; pad.held {:?}; bar {bar:?}",
+                        boxes.open, team.open, team.mode, team.picked, team.order, rules.boxes_from_menu, pad.held
+                    ),
+                );
+                t.step = 63;
+                if boxes.open {
+                    // B leaves the BOXES: the POKéMON screen is back for the walk that follows.
+                    out.push(b(B::East, 1.0));
+                    t.mark = "back".into();
+                    t.wait = 3;
+                } else {
+                    t.mark = "done".into();
+                }
+            }
+            "back" => {
+                t.step = 63;
+                out.push(b(B::East, 0.0));
+                t.mark = "back2".into();
+                t.wait = 12;
+            }
+            "back2" => {
+                t.check("B closes the BOXES and the POKéMON screen is back", !boxes.open && team.open && team.mode == super::team_screen::Mode::List, format!("boxes {}, team {}, mode {:?}", boxes.open, team.open, team.mode));
+                t.mark.clear();
+            }
+            _ => {
+                t.mark.clear();
+            }
+        },
         // One button at a time: pressed, released a few frames later, then the screen's state checked (BL-3139: never two
         // changes of one button in a frame).
         64 if t.mark_n < SUMMARY_WALK.len() => {
@@ -2017,6 +2104,9 @@ mod tests {
         assert_eq!(map(Ctx::Field, B::LeftTrigger), [K::KeyQ]);
         assert_eq!(map(Ctx::Field, B::RightTrigger), [K::KeyE]);
         assert_eq!(map(Ctx::Field, B::RightThumb), [K::KeyR]);
+        // RT is NICKNAME on the POKéMON screen's list (Y stays BOXES, X closes).
+        assert_eq!(map(Ctx::Field, B::RightTrigger2), [crate::team_screen::NICKNAME_KEY]);
+        assert_eq!(map(Ctx::Field, B::LeftTrigger2), [crate::team_screen::SELECT_KEY], "SELECT starts a switch on the cards");
         assert_eq!(map(Ctx::Field, B::West), [K::KeyT]);
         assert_eq!(map(Ctx::Field, B::DPadLeft), [K::ArrowLeft]);
         assert_eq!(keys_for(Ctx::Field, Source::Stick(Dir::Down), true, &mut 0), [K::ArrowDown]);
@@ -2030,6 +2120,16 @@ mod tests {
         assert_eq!(map(yes_no, B::South), [K::Space]);
         assert_eq!(map(yes_no, B::East), [K::Backspace]);
         assert_eq!(map(yes_no, B::West), [K::Digit2]);
+        // The battle's YES/NO: A answers the lit one (Space), B is NO, the D-pad moves the cursor; never A = the key 1 (YES).
+        assert_eq!(map(Ctx::BattleAsk, B::South), [K::Space]);
+        assert_eq!(map(Ctx::BattleAsk, B::East), [K::ShiftLeft]);
+        assert_eq!(map(Ctx::BattleAsk, B::DPadLeft), [K::ArrowLeft]);
+        // Every other question (save, return to title, the PC's counts, a script's YES/NO list, the nickname, a shop's amount):
+        // A is Space, the lit answer, never the key 1 that means YES whatever the cursor says.
+        for ctx in [Ctx::SaveQuestion, Ctx::Dialogue, Ctx::List { back: true, direct: true }, Ctx::List { back: true, direct: false }, Ctx::List { back: false, direct: false }, Ctx::List { back: false, direct: true }] {
+            let a_keys = map(ctx, B::South);
+            assert!(a_keys.contains(&K::Space) && !a_keys.contains(&K::Digit1), "A in {ctx:?} answers the lit one: {a_keys:?}");
+        }
         let fight = Ctx::Battle { over: false };
         assert_eq!(map(fight, B::South), [K::Digit1]);
         assert_eq!(map(fight, B::East), [K::Digit2]);

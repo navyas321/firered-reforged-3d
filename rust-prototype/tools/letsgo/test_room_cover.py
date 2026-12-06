@@ -1,0 +1,113 @@
+"""0.17.2 "no invisible walls in rooms": a cell that blocks the player is never drawn as open floor.
+
+The one test over the real import (needs the room import's rooms.json and its piece files; without them it is SKIPPED, and the skip
+says why, pytest -rs): in every built room, every blocking cell is under a wall the room draws, the footprint of its piece, or a block
+the import wrote for it (`fill`). The cells that are known and owned elsewhere are named in KNOWN: a test never skips one silently.
+usage: python tools/letsgo/test_room_cover.py   (ROOMS_MANIFEST=<rooms.json> to name the import)
+"""
+import json
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROTO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import room_cover  # noqa: E402
+
+# (room, cell) -> why it stays as it is. Empty: every bare blocking cell of a built room is covered.
+KNOWN = {}
+
+# room -> why its way up is not whole / not full height. Named, never skipped silently: the import found no stairs part of that kind that reaches the
+# height and stands whole, so it keeps the nearest one (the import says so in the room's `why`).
+WAYS_KNOWN = {"SSAnne_CaptainsOffice": "no stairs part reaches 2.5 m and stands whole; the 1.2 m flight is kept (a short cabin ladder-stair)"}
+
+
+def load(name):
+    with open(os.path.join(PROTO, name), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def import_folder():
+    for path in (os.environ.get("ROOMS_MANIFEST"), os.path.join(PROTO, "assets", "letsgo", "rooms", "rooms.json")):
+        if path and os.path.exists(path):
+            return os.path.dirname(path)
+    raise unittest.SkipTest("no room import here: the real-data check of every built room runs where Setup's room import has run")
+
+
+class NoInvisibleWalls(unittest.TestCase):
+    def test_every_blocking_cell_of_every_built_room_is_drawn(self):
+        folder = import_folder()
+        rooms = json.load(open(os.path.join(folder, "rooms.json"), encoding="utf-8"))["rooms"]
+        plans = load("room-plans.json")["rooms"]
+        kinds = load("room-kinds.json")["kinds"]
+        world = {m["source"]: m for m in json.load(open(os.path.join(PROTO, "data", "world.json"), encoding="utf-8"))["maps"]}
+        checked = 0
+        for name, entry in sorted(rooms.items()):
+            if "pieces" not in entry or name not in plans or name not in world:
+                continue
+            bare = room_cover.bare_cells(world[name], plans[name], entry, kinds, folder)
+            filled = {tuple(f["at"]) for f in entry.get("fill", [])}
+            left = sorted(c for c in bare if c not in filled and (name, c) not in KNOWN and bare[c][0] not in room_cover.NOT_FILLED)
+            for c in sorted(c for c in bare if bare[c][0] in room_cover.NOT_FILLED):
+                print(f"known, not filled: {name} {c}: {bare[c][0]}: {room_cover.NOT_FILLED[bare[c][0]]}")
+            self.assertEqual(left, [], f"{name}: bare blocking cells with nothing drawn {left}")
+            # The game covers a filled cell with the room's own piece of that kind (never a flat block): the kind has a piece of its own.
+            for f in entry.get("fill", []):
+                art = entry["pieces"].get(f.get("kind"), {})
+                joined = any(a.get("joined_into") == f.get("kind") or a.get("joins") == f.get("kind") for a in entry["pieces"].values())
+                self.assertTrue(art.get("path") or joined, f"{name}: the fill at {f['at']} names {f.get('kind')}, a kind with no piece to stand")
+                self.assertNotIn("color", f, f"{name}: a fill carries a flat colour")
+            checked += 1
+        self.assertGreater(checked, 50)
+
+    def test_every_way_up_reaches_its_height_and_is_whole(self):
+        folder = import_folder()
+        rooms = json.load(open(os.path.join(folder, "rooms.json"), encoding="utf-8"))["rooms"]
+        plans = load("room-plans.json")["rooms"]
+        world = {m["source"]: m for m in json.load(open(os.path.join(PROTO, "data", "world.json"), encoding="utf-8"))["maps"]}
+        for name, entry in sorted(rooms.items()):
+            if "pieces" not in entry or name not in plans or name not in world:
+                continue
+            blocked = room_cover.blocked_cells(world[name])
+            cache = {}
+            for p in plans[name]:
+                if p["kind"] not in ("stairs up", "stairs"):
+                    continue
+                art = entry["pieces"].get(p["kind"], {})
+                cover = room_cover.piece_cover(entry, p, "structure", folder, cache, blocked)
+                cells = [tuple(c) for c in p["cells"] if tuple(c) in blocked]
+                share = sum(cover.values()) / len(cells) if cover and cells else 0.0
+                if name in WAYS_KNOWN:
+                    print(f"known way up: {name} {p['kind']}: {WAYS_KNOWN[name]}")
+                    continue
+                self.assertGreaterEqual(art["size"][1], 0.9 * 2.8, f"{name} {p['kind']}: {art.get('source')} does not reach the height a way up leads to")
+                self.assertGreaterEqual(share, 0.5, f"{name} {p['kind']}: {art.get('source')} stands over {share:.2f} of its cells (a rail or a pole, not stairs)")
+
+    def test_a_counter_shorter_than_its_cells_is_covered_where_it_falls_short(self):
+        """The Pewter Museum's reception counter (FireRed's wall between the two halves): one whole counter over a 3 x 8 group whose own
+        geometry stands over only part of it. With a stand-in counter piece (a box 1 m wide, 5 m deep, 0.7 high, laid over the group as
+        the import lays it) the cells it does not stand over are bare, and the import covers each of them."""
+        plans = load("room-plans.json")["rooms"]
+        world = {m["source"]: m for m in json.load(open(os.path.join(PROTO, "data", "world.json"), encoding="utf-8"))["maps"]}
+        kinds = load("room-kinds.json")["kinds"]
+        name = "PewterCity_Museum_1F"
+        box = lambda x0, x1, z0, z1, h: [((x0, 0.0, z0), (x1, 0.0, z0), (x1, h, z1)), ((x0, 0.0, z0), (x1, h, z1), (x0, h, z1))]
+        # a thin slab down the middle of a piece 2.8 wide, 5 deep, standing 0.7 high
+        tris = box(-0.5, 0.5, -2.5, 2.5, 0.7)
+        real = room_cover.read_glb
+        room_cover.read_glb = lambda path: tris
+        try:
+            entry = {"pieces": {"counter": {"path": "x/counter.glb", "size": [2.8, 0.7, 5.0], "whole": True, "squeeze": [1.0, 1.0]}}}
+            only = [p for p in plans[name] if p["kind"] == "counter"]
+            bare = room_cover.bare_cells(world[name], only, entry, kinds, "x")
+        finally:
+            room_cover.read_glb = real
+        self.assertTrue(bare, "a counter whose geometry leaves its cells open has bare cells")
+        self.assertTrue(all(k == "counter" for k, _ in bare.values()))
+        # the cells it falls short of are those at the group's ends, away from the centre rows
+        self.assertIn((15, 2), bare)
+
+
+if __name__ == "__main__":
+    unittest.main()

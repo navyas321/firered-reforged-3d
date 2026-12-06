@@ -185,7 +185,8 @@ pub(super) fn warm_set() -> &'static WarmSet {
         let stats = move_looks::stat_rows();
         // MO-21, MO-31: the ground marks are drawn from the same shared materials as any mesh part, so every mark of every type is in the set.
         let mark_pieces: Vec<Piece> = firered_native_prototype::big_moments::mark_names().into_iter().filter_map(|n| firered_native_prototype::big_moments::mark_part(n, 1.0)).map(Piece::Mesh).collect();
-        let mut rows: Vec<(&str, &[Piece])> = looks.playing().chain(stats.iter()).map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
+        let statuses = firered_native_prototype::status_looks::all();
+        let mut rows: Vec<(&str, &[Piece])> = looks.playing().chain(stats.iter()).chain(statuses.iter()).map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
         // The charge turn is worn by a move of any type: its parts take that move's type's colour.
         let kinds: std::collections::BTreeSet<&str> = looks.moves.values().map(|r| r.kind.as_str()).collect();
         for kind in kinds {
@@ -199,7 +200,7 @@ pub(super) fn warm_set() -> &'static WarmSet {
             for piece in parts {
                 match piece {
                     Piece::Mesh(m) => {
-                        let picture = (m.shape == Shape::Glow).then_some("soft");
+                        let picture = m.picture_name();
                         let v = (Some(m.shape), picture.map(str::to_string), m.additive());
                         if !variants.contains(&v) {
                             variants.push(v);
@@ -210,11 +211,11 @@ pub(super) fn warm_set() -> &'static WarmSet {
                             keys.extend(move_kit::key_of(picture, 0, m.additive(), rgb, alpha));
                             // THE CORE RULE: the piece's alpha-blended core, in the type's own colour.
                             if m.additive() {
-                                keys.extend(move_kit::key_of(picture, 0, false, ramp[1], alpha * CORE_ALPHA));
+                                keys.extend(move_kit::key_of(move_kit::core_picture(picture), 0, false, ramp[1], alpha * CORE_ALPHA));
                             }
                         }
                         if m.additive() {
-                            let core = (Some(m.shape), picture.map(str::to_string), false);
+                            let core = (Some(m.shape), move_kit::core_picture(picture).map(str::to_string), false);
                             if !variants.contains(&core) {
                                 variants.push(core);
                             }
@@ -222,12 +223,12 @@ pub(super) fn warm_set() -> &'static WarmSet {
                     }
                     Piece::Emitter(e) => {
                         let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
-                        let v = (None, Some(e.picture.clone()), e.blend != "alpha");
+                        let v = (None, move_kit::picture_for(Some(e.picture.as_str()), e.blend != "alpha").map(str::to_string), e.blend != "alpha");
                         if !variants.contains(&v) {
                             variants.push(v);
                         }
                         if e.blend != "alpha" {
-                            let core = (None, Some(e.picture.clone()), false);
+                            let core = (None, move_kit::core_picture(Some(e.picture.as_str())).map(str::to_string), false);
                             if !variants.contains(&core) {
                                 variants.push(core);
                             }
@@ -238,9 +239,10 @@ pub(super) fn warm_set() -> &'static WarmSet {
                             let rgb = move_kit::ramp_colour(&ramp, age, e.white);
                             // (The emitter's own count of frames, held to the picture's sheet, as draw_particle does.)
                             let frame = move_kit::emitter_frame(e, age).min(frames.saturating_sub(1));
-                            keys.extend(move_kit::key_of(Some(e.picture.as_str()), frame, e.blend != "alpha", rgb, move_kit::emitter_alpha(e, age)));
+                            let own = move_kit::picture_for(Some(e.picture.as_str()), e.blend != "alpha");
+                            keys.extend(move_kit::key_of(own, frame, e.blend != "alpha", rgb, move_kit::emitter_alpha(e, age)));
                             if e.blend != "alpha" {
-                                keys.extend(move_kit::key_of(Some(e.picture.as_str()), frame, false, ramp[1], move_kit::emitter_alpha(e, age) * CORE_ALPHA));
+                                keys.extend(move_kit::key_of(move_kit::core_picture(Some(e.picture.as_str())), frame, false, ramp[1], move_kit::emitter_alpha(e, age) * CORE_ALPHA));
                             }
                         }
                     }
@@ -797,7 +799,7 @@ pub(super) fn draw(
                     }
                     None => {
                         let land = if e.on == Side::Target && e.from == Place::End && e.to == Place::End { reach_m(end) } else { 0. };
-                        let mut spec = dense_spec_of(e, &ramp, (own_of(e.on).max(land), size_of(e.on).max(land)), secs, to - from, kit.picture(&e.picture));
+                        let mut spec = dense_spec_of(e, &ramp, (own_of(e.on).max(land), size_of(e.on).max(land)), secs, to - from, kit.picture(move_kit::picture_for(Some(e.picture.as_str()), e.blend != "alpha").unwrap_or("soft")));
                         // Never smaller on the screen than the kit's own quad would be (a far or small Pokemon's particles are still seen).
                         let least = floor(place, e.min_screen) * 0.6;
                         spec.size = (spec.size.0.max(least), spec.size.1.max(least));
@@ -846,9 +848,11 @@ fn draw_particle(
     let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
     // THE CORE RULE: the core is alpha-blended, in the ramp's own colour, a part of the particle's size and opacity.
     let material = if core {
-        mats.get(assets, kit, Some(e.picture.as_str()), pt.frame.min(frames - 1), false, ramp[1], pt.alpha * CORE_ALPHA)?
+        mats.get(assets, kit, move_kit::core_picture(Some(e.picture.as_str())), pt.frame.min(frames - 1), false, ramp[1], pt.alpha * CORE_ALPHA)?
     } else {
-        mats.get(assets, kit, Some(e.picture.as_str()), pt.frame.min(frames - 1), additive, move_kit::ramp_colour(&ramp, pt.age, e.white), pt.alpha)?
+        // A particle blended by alpha (smoke) wears a picture with an alpha too: a Let's Go picture has none (black stands for empty).
+        let picture = move_kit::picture_for(Some(e.picture.as_str()), additive);
+        mats.get(assets, kit, picture, pt.frame.min(frames - 1), additive, move_kit::ramp_colour(&ramp, pt.age, e.white), pt.alpha)?
     };
     let radius = pt.radius.max(floor).min(1.8f32.max(floor)) * if core { CORE_SCALE } else { 1. };
     Some((Transform::from_translation(pt.pos).with_rotation(facing).with_scale(Vec3::splat(2. * radius)), material))
@@ -879,12 +883,12 @@ fn draw_mesh(
     if lp.core && !part.additive() {
         return None;
     }
-    let picture = (part.shape == Shape::Glow).then_some("soft");
-    let material = if lp.core { mats.get(assets, kit, picture, 0, false, tint, alpha * CORE_ALPHA)? } else { mats.get(assets, kit, picture, 0, part.additive(), part.colour(tint), alpha)? };
+    let picture = part.picture_name();
+    let material = if lp.core { mats.get(assets, kit, move_kit::core_picture(picture), 0, false, tint, alpha * CORE_ALPHA)? } else { mats.get(assets, kit, picture, 0, part.additive(), part.colour(tint), alpha)? };
     // Where: along the mover's path, round a circle for copies, rising.
     let mut p = move_kit::path_point(part.path, part.bend, from, to, w);
     if part.spread > 0. && part.count > 1 {
-        let a = lp.copy as f32 / part.count as f32 * std::f32::consts::TAU;
+        let a = (lp.copy as f32 / part.count as f32 + part.spin * w) * std::f32::consts::TAU;
         p += Vec3::new(a.cos(), 0., a.sin()) * part.spread * height;
     }
     p.y += part.lift * f32::from(row.dir) * height * w + part.offy * height;
@@ -942,6 +946,7 @@ pub(super) struct LookMark {
     born: f32,
     at: Vec3,
     tint: [f32; 3],
+    side: usize,
 }
 
 /// The marks a hit leaves (the director's `mark`, once for each): a scorch, a puddle, frost, a crack, cut grass, dust. They are the one thing
@@ -969,6 +974,14 @@ pub(super) fn marks(
         let layout = battle_stage::Layout::of(&screen);
         let at = layout.battler(ev.side.min(layout.count() - 1));
         let tint = move_looks::type_ramp(if ev.kind.is_empty() { "NORMAL" } else { ev.kind.as_str() })[1];
+        if ev.clear {
+            for (e, m, ..) in &live {
+                if m.side == ev.side {
+                    c.entity(e).despawn();
+                }
+            }
+            return;
+        }
         // MO-30: at most six alive; the oldest go first.
         let mut alive: Vec<(f32, Entity)> = live.iter().map(|(e, m, ..)| (m.born, e)).collect();
         alive.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -980,7 +993,7 @@ pub(super) fn marks(
         for (name, scale) in &ev.marks {
             let Some(part) = big_moments::mark_part(name, *scale) else { continue };
             c.spawn((
-                LookMark { part, born: now, at, tint },
+                LookMark { part, born: now, at, tint, side: ev.side },
                 Mesh3d(kit.ring.clone()),
                 MeshMaterial3d(mats.clear.clone()),
                 Transform::default(),

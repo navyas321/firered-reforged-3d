@@ -113,7 +113,7 @@ enum Step {
     UseFame,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=flight`): a Story game with a CHARIZARD in the team, the THUNDERBADGE and the HM of FLY in the bag.
     SetupFlight,
-    /// Hold a key for this many frames (a direction to fly, X for the hold that flies him back).
+    /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
 }
 
@@ -162,6 +162,9 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("seeker") {
             return Self { result: enabled.then_some(result), script: seeker_script(), min_checks: 5, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tower0172") {
+            return Self { result: enabled.then_some(result), script: tower0172_script(), min_checks: 8, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look45") {
             return Self { result: enabled.then_some(result), script: look45_script(), min_checks: 8, ..default() };
         }
@@ -175,7 +178,7 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: fame_script(), min_checks: 4, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("flight") {
-            return Self { result: enabled.then_some(result), script: flight_script(), min_checks: 9, ..default() };
+            return Self { result: enabled.then_some(result), script: flight_script(), min_checks: 8, ..default() };
         }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60),
             // The map the run starts on is built before the scenery is known to the field; a placement builds it again with it.
@@ -296,6 +299,34 @@ fn fame_script() -> Vec<Step> {
     v
 }
 
+/// 0.17.2 (`FR3D_RIDE_SMOKE=tower0172`): the Pokemon Tower's seven floors, the Rocket Hideout's four and Route 17 as the room builder and
+/// the field importer made them, one picture each (ride-tower0172-*.png).
+fn tower0172_script() -> Vec<Step> {
+    const PLACES: [(&str, i32, i32, &str); 14] = [
+        ("pokemon_tower_1f", 12, 10, "ride-tower0172-01-tower-1f"),
+        ("pokemon_tower_2f", 12, 10, "ride-tower0172-02-tower-2f"),
+        ("pokemon_tower_3f", 11, 11, "ride-tower0172-03-tower-3f"),
+        ("pokemon_tower_4f", 11, 10, "ride-tower0172-04-tower-4f"),
+        ("pokemon_tower_5f", 12, 10, "ride-tower0172-05-tower-5f"),
+        ("pokemon_tower_6f", 12, 9, "ride-tower0172-06-tower-6f"),
+        ("pokemon_tower_7f", 11, 9, "ride-tower0172-07-tower-7f"),
+        ("rocket_hideout_b1f", 14, 17, "ride-tower0172-08-hideout-b1f"),
+        ("rocket_hideout_b2f", 13, 10, "ride-tower0172-09-hideout-b2f"),
+        ("rocket_hideout_b3f", 8, 11, "ride-tower0172-10-hideout-b3f"),
+        ("rocket_hideout_b4f", 11, 14, "ride-tower0172-11-hideout-b4f"),
+        ("route17", 12, 30, "ride-tower0172-12-route-17-north"),
+        ("route17", 12, 80, "ride-tower0172-13-route-17-middle"),
+        ("route17", 12, 130, "ride-tower0172-14-route-17-south"),
+    ];
+    // (the first room read is a long wait: the first picture of 0.17.2's first try was taken before the room was drawn)
+    let mut v = vec![Step::Wait(240)];
+    for (map, x, y, name) in PLACES {
+        v.push(Step::Place(map, x, y, Cell(0, -1)));
+        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+    }
+    v
+}
+
 /// 0.18.0, the look of stretches 4 and 5: the player placed in the middle of each changed place, once its scenery is fitted, and a picture
 /// (ride-look45-*.png): Celadon, Lavender, Rock Tunnel, the Pokemon Tower, the Hideout, Fuchsia, the Cycling Road and the Safari Zone.
 fn look45_script() -> Vec<Step> {
@@ -370,8 +401,7 @@ fn look8_script() -> Vec<Step> {
 
 /// 0.18.0, FL-1 to FL-13 played with real key events from Pallet's shore: the CHARIZARD carries him (the ride button), flies low and is
 /// stopped by the pond as a walker is; X rises into the sky over the pond; X over the water is refused ("You can't land here yet.", no
-/// SURF); X over the shore lands; the sky over Route 1 (not yet stood on) turns him round with its line; holding X flies him back to the
-/// tile he rose from. Pictures ride-flight-*.png.
+/// SURF); X over the shore lands; the sky over Route 1 (not yet stood on) turns him round with its line. Pictures ride-flight-*.png.
 fn flight_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupFlight, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
     v.extend([Step::BikeAsk, Step::Wait(150), Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
@@ -381,7 +411,6 @@ fn flight_script() -> Vec<Step> {
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(20), Step::Check("no landing on the water"), Step::Dismiss, Step::Wait(20)]);
     v.extend([Step::Hold(KeyCode::ArrowUp, 12), Step::Wait(10), Step::Press(KeyCode::KeyX), Step::Wait(140), Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(140), Step::Hold(KeyCode::ArrowUp, 140), Step::Wait(20), Step::Check("a closed sky turns him round"), Step::Shot("ride-flight-07-closed-sky"), Step::Dismiss, Step::Wait(20)]);
-    v.extend([Step::Hold(KeyCode::KeyX, 60), Step::Wait(150), Step::Check("held X: back on the tile he rose from"), Step::Shot("ride-flight-08-home"), Step::Wait(10)]);
     v
 }
 

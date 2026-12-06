@@ -11,6 +11,12 @@ every clip of every model): run it hidden, on the PC, under the shared machine's
 
     powershell -WindowStyle Hidden -Command "python -I tools/letsgo/foot_slide.py <models> --out foot-slide.json --md foot-slide.md"
 
+WHAT "PLANTED" MEANS HERE (0.17.1, stride_speed.foot_stances; the metric, the stride speed, the warp and the foot plan all use that one
+function): a foot is planted only in the clip's STANCE, the one stretch of the cycle in which the foot is level, down at its lowest and
+carried BACKWARD by the ground (height near its lowest AND vertical speed near zero AND not travelling forward). A swing foot that skims
+the ground is low and level but travels forward, so it is not planted and adds no slide. Slide is measured over the stance only. Numbers
+made before 0.17.1 (proof-0170) counted the skimming swing and are not comparable with these.
+
 What a row holds (one per model and clip that has a planted foot):
   pace          the ground speed it is measured at (cells, metres, a second): FireRed's walk for a Walk clip and a person, its run
                 for a Run clip, the manifest's roam_speed for a wild Pokemon's walk
@@ -148,7 +154,8 @@ def rows_for(models_dir, entry, step, S, bound=DEFAULT_BOUND_CM):
             gains = S.gains_of_knots(warp['knots']) if warp else S.np.ones(S.SAMPLES)
             if plan:
                 held, rep = S.planted_paths(paths, rig, clip, plan, dur, pace, game_rate, gains)
-                row['slide_ik'] = round(S.slide_cm_warped(held, dur, pace, game_rate, gains), 2)
+                held_cm = S.slide_cm_warped(held, dur, pace, game_rate, gains)
+                row['slide_ik'] = round(held_cm, 2) if held_cm is not None else row['slide_after']
                 row['ik_legs'], row['ik_short'], row['ik_stretch_pct'], row['ik_flip_deg'] = len(plan), rep['short'], round(100 * rep['stretch'], 1), round(rep['flip_deg'], 1)
         ideal = pace / stride
         row['ideal_rate'] = round(ideal, 3)

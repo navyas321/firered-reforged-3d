@@ -41,7 +41,6 @@ const TINT_DISTANCE: f32 = 0.3;
 #[derive(Default)]
 pub(super) struct Last {
     serial: Option<u32>,
-    status_serial: Option<u32>,
     side: usize,
     charging: bool,
     ends_hidden: bool,
@@ -76,7 +75,6 @@ fn ctx_for(side: usize, target: usize, heights: [f32; move_tasks::SIDES], m: Mea
 /// This is the whole rule of the restore (the system below only draws it), so a test drives it through the real beats.
 pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights: [f32; move_tasks::SIDES], m: Measure, last: &mut Last) -> move_tasks::Out {
     let look = player.look.clone().filter(|l| active && l.delay <= 0.);
-    let status = player.status_look.clone().filter(|_| active);
     let rest_out = |player: &mut battle_director::Player| {
         let held = player.held_gone;
         let rest = held.map(|h| if h { move_tasks::Pose::GONE } else { move_tasks::Pose::REST });
@@ -92,26 +90,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
                 player.held_gone[last.side] = last.charging && last.ends_hidden;
             }
         }
-        let Some(st) = status else { return rest_out(player) };
-        // A status condition's row: the same drawing on the one afflicted Pokemon.
-        let ctx = ctx_for(st.side, st.side, heights, m);
-        if last.status_serial != Some(st.serial) {
-            for (kind, n) in move_tasks::kind_counts(st.key, 0) {
-                *player.tasks_played.entry(kind).or_default() += n;
-            }
-            player.tasks_inexact += move_tasks::inexact_count(st.key, 0);
-            player.tasks_not_ours += move_tasks::not_ours_count(st.key, 0);
-            last.status_serial = Some(st.serial);
-        }
-        let mut out = move_tasks::evaluate(st.key, 0, &ctx, st.t * move_tasks::FRAMES_PER_SEC, false, st.length * move_tasks::FRAMES_PER_SEC);
-        for side in 0..move_tasks::SIDES {
-            if player.held_gone[side] {
-                out.pose[side] = move_tasks::Pose::GONE;
-            }
-        }
-        player.mon_pose = out.pose;
-        player.screen_fx = battle_director::ScreenFx { tint: out.tint, battler_tint: out.battler_tint, camera: out.camera, ground: out.ground, backdrop: out.backdrop, stripe: None };
-        return out;
+        return rest_out(player);
     };
     let target_side = if look.at_self { look.side } else { look.target };
     let ctx = ctx_for(look.side, target_side, heights, m);

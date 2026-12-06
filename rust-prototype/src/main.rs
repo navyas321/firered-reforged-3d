@@ -36,6 +36,7 @@ mod sound_proof;
 mod battle_screen;
 mod hand_back;
 mod item_flow;
+mod gpu_surface;
 mod gpu_watch;
 mod battle_stage;
 mod move_look;
@@ -67,6 +68,8 @@ mod files;
 mod imports;
 mod launcher;
 mod launcher_smoke;
+mod party_balls;
+mod title_gate;
 mod battle_blur;
 mod story_smoke;
 mod state_maker;
@@ -123,6 +126,7 @@ mod style_sheet;
 mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
+mod list_window;
 mod name_entry;
 mod mon_pic;
 mod money_sign;
@@ -552,6 +556,18 @@ fn main() {
                 std::thread::park();
             }
         }
+        // The guard of the swap chain texture runs Bevy's acquire and names its panic itself (`gpu_surface`).
+        if gpu_surface::guarding() {
+            return;
+        }
+        // A panic of presenting the texture, or of a surface torn down under a frame (wgpu's `Surface::present`): written down, and the game ends
+        // with the exit code of a lost device, never an abort.
+        let text = gpu_surface::panic_text(info.payload());
+        if firered_native_prototype::surface_guard::is_surface_panic(&text) {
+            gpu_surface::end(&format!("the surface failed: {text}"));
+        }
+        // An entry in crash-log.txt first (a windowed game's standard error is seen by nobody), then the default report.
+        firered_native_prototype::crash_log::record_panic(info);
         default_hook(info);
     }));
     let base = std::env::current_exe()
@@ -559,6 +575,7 @@ fn main() {
         .parent()
         .unwrap()
         .to_path_buf();
+    firered_native_prototype::crash_log::set_dir(&base);
     // The play test's watcher: a story-smoke run's panic is written down (story-fault.json) before the game dies.
     if args.iter().any(|a| a == "--story-smoke") {
         story_watch::arm_panic_hook(&base);
@@ -1308,6 +1325,9 @@ fn main() {
         .register_type::<bevy::gltf::GltfSceneExtras>()
         .add_systems(Startup, gpu_watch::watch)
         .add_plugins(gpu_watch::PipelineLog)
+        .add_plugins(gpu_surface::SurfaceGuard)
+        // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
+        .add_plugins(title_gate::TitleGatePlugin(!qa && !launcher_smoke && !args.iter().any(|a| a == "--launcher")))
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
@@ -1375,6 +1395,7 @@ fn main() {
         .init_resource::<town_map_screen::TownMapScreen>()
         .init_resource::<hall_of_fame_screen::HallOfFameScreen>()
         .add_systems(Update, hall_of_fame_screen::draw)
+        .add_systems(Update, party_balls::draw.after(battle_screen::cards))
         .add_systems(Update, league_light::apply)
         .init_resource::<pokedex_screen::PokedexScreen>()
         .init_resource::<option_screen::OptionScreen>()
@@ -1392,6 +1413,7 @@ fn main() {
         .add_systems(Update, hatch_screen::draw.after(evolution_screen::draw))
         .init_resource::<boxes_screen::BoxesScreen>()
         .init_resource::<ride_field::RideAsk>()
+        .init_resource::<ride_field::SelectPicker>()
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, fame_screen::draw, town_map_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
@@ -1438,6 +1460,7 @@ fn main() {
         })
         .add_systems(PreUpdate, script_stills::drive.after(gamepad::translate))
         .add_systems(Update, script_stills::capture.after(models::update))
+        .add_systems(Update, battle_stage::strip_census_run)
         .insert_resource(talk_stills::TalkStills::new((roam_mode == roam_smoke::Mode::Talk).then(|| {
             args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("talk-stills"), PathBuf::from)
         }), base.join("roam-smoke-result.json")))
@@ -1453,7 +1476,7 @@ fn main() {
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,
-            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, letsgo_material::tint_skies)
+            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, letsgo_material::tint_skies, letsgo_material::dim_models)
                 .chain()
                 .after(field_screen::update)
                 .after(exhibit::drive)
@@ -1488,7 +1511,8 @@ fn main() {
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
         .init_resource::<portraits::Portraits>()
-        .add_systems(Update, portraits::update)
+        .init_resource::<portraits::BoxPortraits>()
+        .add_systems(Update, (portraits::update, portraits::box_feed, portraits::box_update))
         .add_systems(PreUpdate, style_sheet::drive.after(gamepad::translate))
         .add_systems(PreUpdate, look_sheet::drive.after(gamepad::translate))
         .add_systems(PreUpdate, roam_smoke::drive.after(gamepad::translate))
@@ -1552,6 +1576,13 @@ fn main() {
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, models::ride_mount.after(models::update))
+        .add_systems(Update, |sim: Res<Simulation>, mut last: Local<String>| {
+            // crash-log.txt says which map the player was on.
+            if *last != sim.game.map {
+                last.clone_from(&sim.game.map);
+                firered_native_prototype::crash_log::set_map(&last);
+            }
+        })
         .init_resource::<follow_field::Follow>()
         .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
         .add_systems(Update, follow_field::talk.after(input).before(advance))
@@ -1559,7 +1590,8 @@ fn main() {
         .add_systems(Update, ride_field::keep.before(models::update))
         .add_systems(Update, surf_field::drive.after(advance).before(models::update))
         .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::widen.before(presentation::rebuild), flight_field::frame_log))
-        .add_systems(Update, models::fill_bases)
+        .add_systems(Update, models::follow_scenery_flag.before(field_screen::update))
+        .add_systems(Update, models::fill_bases.after(models::follow_scenery_flag))
         .insert_resource(report::game_log().clone())
         .add_systems(Update, (report::press, report::draw))
         .init_resource::<report::ReportScreen>()
@@ -1604,7 +1636,7 @@ fn main() {
                 models::update,
                 (music::update, sound_device::output).chain(),
                 hud,
-                (battle_screen::draw, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
+                (battle_screen::draw, battle_screen::log_box_fit, battle_screen::forget_panel, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::chooser_hint, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
                 (
                     font_safe_text,
                     font_safe_spans,
@@ -1633,7 +1665,7 @@ fn input(
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
-    (mut title_screen, mut welcome, fame): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>),
+    (mut title_screen, mut welcome, fame, picker): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1711,7 +1743,7 @@ fn input(
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() {
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;
@@ -1754,9 +1786,8 @@ fn input(
             p.menu = false;
         } else if p.third_person && p.captured {
             p.captured = false;
-        } else {
-            exit.write(AppExit::Success);
         }
+        // Nothing else: Esc (or a controller's B) with nothing open never closes the game; only EXIT's own question does.
     }
     if buttons.just_pressed(MouseButton::Left) && !p.menu {
         p.captured = true;
@@ -2484,14 +2515,14 @@ fn font_safe_text(mut q: Query<&mut Text, Changed<Text>>) {
 }
 /// The text with the characters the UI font (Poppins, BL-2961 U-3) lacks replaced. Poppins writes é,
 /// the ellipsis and curly quotes, so "POKéMON" is written as FireRed writes it; only the gender signs
-/// (drawn as chips in the menus, U-4) have no glyph and become " F" and " M" in running text.
+/// have no glyph there and become the signs fonts' own male and female signs.
 fn font_safe(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
-            // No glyph in Poppins: "NIDORAN F", "NIDORAN M".
-            '\u{2640}' => out.push_str(" F"),
-            '\u{2642}' => out.push_str(" M"),
+            // No glyph in Poppins: the signs fonts draw them as FireRed does (make_signs_font.py).
+            '\u{2640}' => out.push(firered_native_prototype::FEMALE_SIGN),
+            '\u{2642}' => out.push(firered_native_prototype::MALE_SIGN),
             _ => out.push(c),
         }
     }
@@ -2621,9 +2652,11 @@ mod font_safe_tests {
         // The sign is a glyph of the signs fonts (money_sign.rs), in both weights.
         let signs_bold = ttf_parser::Face::parse(super::money_sign::SIGNS_BOLD, 0).unwrap();
         let signs_medium = ttf_parser::Face::parse(super::money_sign::SIGNS_MEDIUM, 0).unwrap();
-        assert!(signs_bold.glyph_index(firered_native_prototype::POKE_DOLLAR).is_some() && signs_medium.glyph_index(firered_native_prototype::POKE_DOLLAR).is_some());
+        for sign in [firered_native_prototype::POKE_DOLLAR, firered_native_prototype::MALE_SIGN, firered_native_prototype::FEMALE_SIGN] {
+            assert!(signs_bold.glyph_index(sign).is_some() && signs_medium.glyph_index(sign).is_some(), "{sign:?}");
+        }
         let mut check = |text: &str, from: &str| {
-            let lacks = |c: &char| *c != firered_native_prototype::POKE_DOLLAR && !c.is_control() && (bold.glyph_index(*c).is_none() || medium.glyph_index(*c).is_none());
+            let lacks = |c: &char| ![firered_native_prototype::POKE_DOLLAR, firered_native_prototype::MALE_SIGN, firered_native_prototype::FEMALE_SIGN].contains(c) && !c.is_control() && (bold.glyph_index(*c).is_none() || medium.glyph_index(*c).is_none());
             for c in super::font_safe(text).chars().filter(lacks) {
                 bad.entry(c).or_insert_with(|| format!("{from}: {text}"));
             }
@@ -2698,7 +2731,7 @@ mod font_safe_tests {
         assert_eq!(super::font_safe("Here, take some POKé BALLS."), "Here, take some POKé BALLS.");
         assert_eq!(super::font_safe("POKéMON and Pokémon…"), "POKéMON and Pokémon…");
         assert_eq!(super::font_safe("“Hi” ‘there’"), "“Hi” ‘there’");
-        assert_eq!(super::font_safe("It cost 500! NIDORAN\u{2640} and NIDORAN\u{2642}"), "It cost 500! NIDORAN F and NIDORAN M");
+        assert_eq!(super::font_safe("It cost 500! NIDORAN\u{2640} and NIDORAN\u{2642}"), "It cost 500! NIDORAN\u{E002} and NIDORAN\u{E001}");
     }
 }
 /// `--no-hud` (screenshots, store art): hide every UI panel (text box, battle panels) so only the

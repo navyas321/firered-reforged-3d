@@ -20,6 +20,7 @@ pub mod added_moves;
 pub mod mega;
 pub mod mega_teams;
 pub mod shiny;
+pub mod crash_log;
 pub mod size;
 pub mod league;
 pub mod battle;
@@ -69,7 +70,9 @@ pub mod ma0;
 pub mod answers;
 pub mod letsgo_dress;
 pub mod big_moments;
+pub mod surface_guard;
 pub mod move_looks;
+pub mod status_looks;
 pub mod move_sounds;
 pub mod move_tasks;
 pub mod roam;
@@ -168,6 +171,9 @@ impl Npc {
 /// (money_sign.rs, BL-3245). FireRed's own texts have its money character (U+00A5); `made` writes the sign for it as the
 /// data is read, and `money` writes it.
 pub const POKE_DOLLAR: char = '\u{E000}';
+/// The male and female signs, drawn by the signs fonts (Poppins has neither), so NIDORAN keeps its sign.
+pub const MALE_SIGN: char = '\u{E001}';
+pub const FEMALE_SIGN: char = '\u{E002}';
 
 /// FireRed's own money character, as the importers write it in the data's texts.
 const FIRERED_MONEY: char = '\u{a5}';
@@ -241,9 +247,10 @@ pub enum Marker {
 }
 
 /// The marker of every way through on an indoor map, one per warp; none outdoors (doors there are drawn
-/// on the buildings). A plain tile beside an exit mat (the second half of a wide mat) takes its side.
+/// on the buildings). A plain tile beside an exit mat (the second half of a wide mat) takes its side. A map FireRed marks indoor keeps its
+/// markers when the game draws it outdoors (the S.S. ANNE's dock: no building has a door there).
 pub fn markers(map: &Map) -> Vec<(Cell, Marker)> {
-    if !map.indoor {
+    if !map.indoor && map.map_type != "MAP_TYPE_INDOOR" {
         return Vec::new();
     }
     let behavior = |c: Cell| if map.in_bounds(c) { map.behaviors[c.1 as usize * map.width() + c.0 as usize] } else { 0 };

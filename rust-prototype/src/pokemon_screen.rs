@@ -1,7 +1,7 @@
 //! Draws the POKéMON screen (menu look step L3, BL-2978; design BL-2961 section 5, mock-up 2). The logic is
 //! team_screen.rs. A light full screen with a flame header; the six cards on the left (selected, picked up,
 //! fainted); on the right a panel for the highlighted Pokémon: big disc, name, gender, level, types, HP,
-//! experience and what the next level needs, its four moves with PP, and SUMMARY, SWITCH, NICKNAME, CANCEL.
+//! experience and what the next level needs, its four moves with PP, and SUMMARY and ITEM (SWITCH and NICKNAME have their own buttons).
 //! Summary replaces the lower half of the panel with its three pages as tabs. NICKNAME shows the name entry.
 //! What was drawn is kept in `Shown`, so the Team smoke can check it without reading pixels.
 use super::team_screen::{self, Mode, PAGES, Team};
@@ -23,8 +23,6 @@ pub(super) struct Shown {
     pub help: String,
     /// The prompt bar: glyph and action.
     pub prompts: Vec<(String, String)>,
-    /// "1 in the PC", from 1 up (D-40: a new player isn't told about a PC they don't have yet).
-    pub pc: Option<String>,
     /// SKILLS under the JUDGE (JE-1): each stat's label and the word its IV gets; empty while the numbers show.
     pub judge: Vec<(String, String)>,
     /// SKILLS' EV chart (JE-3, Modern only): each spoke's label, its EVs and whether it is at its limit; empty under FireRed original.
@@ -65,10 +63,13 @@ fn max_pp(data: &Data, m: &Pokemon, slot: usize) -> u8 {
     data.max_pp(m.moves[slot], m.pp_bonuses, slot)
 }
 
-/// A move's power and accuracy as FireRed's summary shows them: "---" for none.
+/// What a move's power or accuracy reads when it has none (a status move's power): one dash.
+pub(super) const NO_NUMBER: &str = "\u{2014}";
+
+/// A move's power and accuracy as FireRed's summary shows them: a dash for none.
 fn power_accuracy(data: &Data, id: u16) -> (String, String) {
     let field = |k: &str| data.moves.get(&id).and_then(|mv| mv.fields.get(k)).and_then(|v| v.trim().parse::<u16>().ok()).filter(|v| *v > 1);
-    (field("power").map_or("---".into(), |v| v.to_string()), field("accuracy").map_or("---".into(), |v| v.to_string()))
+    (field("power").map_or(NO_NUMBER.into(), |v| v.to_string()), field("accuracy").map_or(NO_NUMBER.into(), |v| v.to_string()))
 }
 
 /// A move's type index.
@@ -84,21 +85,71 @@ fn move_type(data: &Data, id: u16) -> usize {
 pub(super) struct ForgetCard {
     /// The move being learned (the fifth card): marked NEW, in its own colour, and its button is "do not learn".
     pub new: bool,
+    /// The move's name alone; the NEW card's mark is `title`'s (or the battle's tag).
     pub name: String,
     /// The type and the PP: "FLYING  PP 35/35" (the new move shows its full PP).
     pub count: String,
-    /// The move's POWER, ACCURACY and FireRed's description line, shown for the focused card and the NEW one.
-    pub detail: String,
+    /// The type word alone, and the PP as (now, full): the battle's card colours the PP by its fraction, as a move button does.
+    pub kind: String,
+    pub pp: (u8, u8),
 }
 impl ForgetCard {
+    /// The name as a list row says it: the NEW card carries its mark.
+    pub fn title(&self) -> String {
+        self.name.clone()
+    }
     /// The card's words on one line.
     pub fn words(&self) -> String {
-        format!("{}  {}", self.name, self.count)
+        format!("{}  {}", self.title(), self.count)
     }
 }
-fn move_detail(data: &Data, id: u16) -> String {
+
+/// One move as the compare panel shows it: its name, type, POWER, ACCURACY, PP and FireRed's line.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct MoveFacts {
+    pub name: String,
+    /// FireRed's type index.
+    pub ty: usize,
+    pub power: String,
+    pub accuracy: String,
+    /// The PP as the card says it: "29/30" for a known move, the full "30/30" for the new one.
+    pub pp: String,
+    /// The same PP as (now, full), for its colour.
+    pub pp_pair: (u8, u8),
+    pub line: String,
+}
+impl MoveFacts {
+    /// The numbers' row: "POWER 40   ACCURACY 100   PP 29/30".
+    pub fn numbers(&self) -> String {
+        format!("{}   PP {}", self.numbers_before_pp(), self.pp)
+    }
+    /// The numbers' row without its PP (the battle's compare panel draws the PP as its own coloured span).
+    pub fn numbers_before_pp(&self) -> String {
+        format!("POWER {}   ACCURACY {}", self.power, self.accuracy)
+    }
+}
+/// The compare panel's two columns: FORGET (the focused old move) and LEARN (the new one). `forget` is None while the
+/// NEW card itself is focused: nothing is forgotten and `learn_name` is not learned.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Compare {
+    pub forget: Option<MoveFacts>,
+    pub learn: MoveFacts,
+    /// What the FORGET column says when no move is chosen to go.
+    pub kept: String,
+}
+fn move_facts(data: &Data, id: u16, pp: (u8, u8)) -> MoveFacts {
     let (power, accuracy) = power_accuracy(data, id);
-    format!("{}: POWER {power}  ACCURACY {accuracy}  {}", move_name(data, id), data.text.move_description(id).unwrap_or_default())
+    MoveFacts { name: move_name(data, id), ty: move_type(data, id), power, accuracy, pp: format!("{}/{}", pp.0, pp.1), pp_pair: pp, line: data.text.move_description(id).unwrap_or_default().to_string() }
+}
+/// The compare panel for `m` learning `new_id` with card `cursor` focused (0-3 an old move, 4 the new one). The one function
+/// the battle's screen and the team screen's both read, so the two say the same.
+pub(super) fn forget_compare(data: &Data, m: &Pokemon, new_id: u16, cursor: usize) -> Compare {
+    // The new move's PP is full, said as the other four say theirs (x/y), (the new move never says NEW: its own colour sets it apart).
+    let full = data.moves.get(&new_id).map_or(0, |x| x.pp);
+    let mut learn = move_facts(data, new_id, (full, full));
+    let forget = (cursor < 4 && m.moves[cursor] != 0).then(|| move_facts(data, m.moves[cursor], (m.pp[cursor], max_pp(data, m, cursor))));
+    let kept = format!("{} keeps all four of its moves, and {} is not learned.", super::battle_screen::party_name_of(data, m), learn.name);
+    Compare { forget, learn, kept }
 }
 fn move_type_word(data: &Data, id: u16) -> &'static str {
     t::TYPE_NAMES[move_type(data, id).min(18)]
@@ -108,15 +159,12 @@ pub(super) fn forget_cards(data: &Data, m: &Pokemon, new_id: u16) -> Vec<ForgetC
     let mut cards: Vec<ForgetCard> = (0..4)
         .map(|slot| {
             let id = m.moves[slot];
-            ForgetCard { new: false, name: move_name(data, id), count: format!("{}  PP {}/{}", move_type_word(data, id), m.pp[slot], max_pp(data, m, slot)), detail: move_detail(data, id) }
+            let pp = (m.pp[slot], max_pp(data, m, slot));
+            ForgetCard { new: false, name: move_name(data, id), count: format!("{}  PP {}/{}", move_type_word(data, id), pp.0, pp.1), kind: move_type_word(data, id).to_string(), pp }
         })
         .collect();
-    cards.push(ForgetCard {
-        new: true,
-        name: format!("NEW  {}", move_name(data, new_id)),
-        count: format!("{}  PP {}", move_type_word(data, new_id), data.moves.get(&new_id).map_or(0, |x| x.pp)),
-        detail: format!("NEW {}", move_detail(data, new_id)),
-    });
+    let full = data.moves.get(&new_id).map_or(0, |x| x.pp);
+    cards.push(ForgetCard { new: true, name: move_name(data, new_id), count: format!("{}  PP {full}/{full}", move_type_word(data, new_id)), kind: move_type_word(data, new_id).to_string(), pp: (full, full) });
     cards
 }
 
@@ -202,8 +250,8 @@ fn pair_row(p: &mut ChildSpawnerCommands, kit: &Kit, label: String, value: Strin
 
 /// INFO's row: the label in a column of its own width and its value right beside it, so a fact reads as one line
 /// (the value used to sit at the far end of the panel, a whole panel away from its label).
-fn info_row(p: &mut ChildSpawnerCommands, kit: &Kit, label: String, value: String) {
-    p.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::PANEL_PAD), ..default() }).with_children(|r| {
+fn info_row(p: &mut ChildSpawnerCommands, kit: &Kit, label: String, value: String, width: Val) {
+    p.spawn(Node { width, align_items: AlignItems::Center, column_gap: px(t::PANEL_PAD), ..default() }).with_children(|r| {
         r.spawn((Node { width: px(t::INFO_LABEL_W), flex_shrink: 0., ..default() }, kit.text(t::BODY, label, t::INK_SOFT)));
         r.spawn(kit.text(t::ROW_NAME, value, t::INK));
     });
@@ -255,20 +303,34 @@ fn chart_bar(from: (f32, f32), to: (f32, f32), thick: f32, colour: Color) -> imp
 
 /// The EV chart of SKILLS (JE-3, STATS ST-6): a six-pointed chart, each spoke its stat's EVs out of 252 inside the ring that is the
 /// limit, a sparkle at the tip of a stat at its limit, and the stats' names round it.
+/// The EV chart's box on the SKILLS page (the smoke checks nothing covers it).
+#[derive(Component)]
+pub(super) struct EvChartBox;
+
 fn ev_chart(p: &mut ChildSpawnerCommands, kit: &Kit, evs: [u8; 6]) {
     use firered_native_prototype::judge::{CHART_LABELS, point, spokes};
     let half = t::EV_CHART_BOX / 2.;
     let spokes = spokes(evs);
-    p.spawn(Node { width: px(t::EV_CHART_BOX), height: px(t::EV_CHART_BOX), flex_shrink: 0., ..default() }).with_children(|chart| {
+    p.spawn((EvChartBox, Node { width: px(t::EV_CHART_BOX), height: px(t::EV_CHART_BOX), flex_shrink: 0., ..default() })).with_children(|chart| {
         // The ring: the limit, six sides each as long as the radius.
         for k in 0..6 {
             let (a, b) = (point(spokes[k].angle, t::EV_CHART_RADIUS), point(spokes[(k + 1) % 6].angle, t::EV_CHART_RADIUS));
             chart.spawn(chart_bar(a, b, t::EV_RING_W, t::INK_SOFT));
         }
-        for s in &spokes {
-            if s.reach > 0. {
-                chart.spawn(chart_bar((0., 0.), point(s.angle, s.reach * t::EV_CHART_RADIUS), t::EV_SPOKE_W, if s.at_limit { t::GOLD } else { t::EV_SPOKE }));
+        // The fill: the whole polygon from the centre through the six tips, as rows (never a spoke that is missing at 0 EVs), the line over it.
+        let tips = firered_native_prototype::judge::fill(evs, t::EV_CHART_RADIUS);
+        for tri in &tips {
+            for (x, y, w) in firered_native_prototype::judge::strips(tri, t::EV_FILL_ROW) {
+                chart.spawn((
+                    Node { position_type: PositionType::Absolute, left: px(half + x), top: px(half + y), width: px(w + 0.5), height: px(t::EV_FILL_ROW + 0.5), ..default() },
+                    BackgroundColor(t::EV_FILL),
+                ));
             }
+        }
+        for tri in &tips {
+            chart.spawn(chart_bar(tri[1], tri[2], t::EV_OUTLINE_W, t::EV_SPOKE));
+        }
+        for s in &spokes {
             let label = point(s.angle, t::EV_LABEL_AT);
             chart
                 .spawn(Node {
@@ -307,6 +369,82 @@ fn ev_chart(p: &mut ChildSpawnerCommands, kit: &Kit, evs: [u8; 6]) {
     });
 }
 
+/// One column of the compare panel: the head word, then the move's name with its type badge, its numbers and its line, wrapped in
+/// the column. `facts` None is the FORGET column of the NEW card: `kept` says nothing is forgotten.
+fn compare_column(p: &mut ChildSpawnerCommands, kit: &Kit, head: &str, facts: Option<&MoveFacts>, kept: &str) {
+    p.spawn(Node { flex_grow: 1., flex_basis: px(0.), min_width: px(0.), flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|col| {
+        col.spawn(kit.text(t::NUMBER, head, t::INK_SOFT));
+        match facts {
+            Some(f) => {
+                col.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
+                    r.spawn(kit.text(t::ROW_NAME, f.name.clone(), t::INK));
+                    parts::type_chip(r, kit, f.ty);
+                });
+                col.spawn(kit.text(t::NUMBER, f.numbers(), t::INK));
+                col.spawn(kit.text(t::BODY_SMALL, f.line.clone(), t::INK_SOFT));
+            }
+            None => {
+                col.spawn(kit.text(t::BODY_SMALL, kept.to_string(), t::INK_SOFT));
+            }
+        }
+    });
+}
+
+/// The word a party card shows beside the name (GetMonAilment: FNT, a status, else PKRS): the badge the battle's boxes draw, by the
+/// one part (`ui_parts::status_badge`).
+fn card_status(p: &Pokemon) -> Option<&'static str> {
+    firered_native_prototype::pokerus::ailment(p.hp, p.status, p.pokerus)
+}
+
+/// A teaching chooser's word for a party member (party_menu.c GetTutorTextForMon / GetTmHmCompatibilityText): ABLE, NOT ABLE, or LEARNED when it
+/// already knows the move. None outside a tutor's or a TM's chooser.
+pub(super) fn verdict(team: &Team, data: &Data, p: &Pokemon, rules: firered_native_prototype::core::Rules) -> Option<&'static str> {
+    use firered_native_prototype::core::{MOVETUTOR_FRENZY_PLANT, MOVETUTOR_HYDRO_CANNON};
+    use firered_native_prototype::tm_case::{self, Teach};
+    if !matches!(team.mode, Mode::UseItem) || team.give {
+        return None;
+    }
+    if let Some(tutor) = team.tutor {
+        let finals = rules.ultimate_finals();
+        if p.is_egg || !data.can_learn_tutor_as(p.species, tutor, finals) {
+            return Some("NOT ABLE");
+        }
+        let brink = (MOVETUTOR_FRENZY_PLANT..=MOVETUTOR_HYDRO_CANNON).contains(&tutor);
+        let tutor = if brink && finals { data.cape_brink_tutor_of(p.species, true).unwrap_or(tutor) } else { tutor };
+        return Some(if data.tutor_move(tutor).is_some_and(|mv| p.moves.contains(&mv)) { "LEARNED" } else { "ABLE" });
+    }
+    let (v, _) = tm_case::check(data, p, team.item?)?;
+    Some(match v {
+        _ if p.is_egg => "NOT ABLE",
+        Teach::Cannot => "NOT ABLE",
+        Teach::Knows => "LEARNED",
+        Teach::Can(_) => "ABLE",
+    })
+}
+
+/// The move a tutor or a TM chooser is teaching (the one the highlighted Pokemon would learn): shown on the right panel.
+pub(super) fn teaching_move(team: &Team, data: &Data, p: &Pokemon, rules: firered_native_prototype::core::Rules) -> Option<u16> {
+    use firered_native_prototype::core::{MOVETUTOR_FRENZY_PLANT, MOVETUTOR_HYDRO_CANNON};
+    if !matches!(team.mode, Mode::UseItem) || team.give {
+        return None;
+    }
+    if let Some(tutor) = team.tutor {
+        let finals = rules.ultimate_finals();
+        let brink = (MOVETUTOR_FRENZY_PLANT..=MOVETUTOR_HYDRO_CANNON).contains(&tutor);
+        let tutor = if brink && finals { data.cape_brink_tutor_of(p.species, true).unwrap_or(tutor) } else { tutor };
+        return data.tutor_move(tutor);
+    }
+    data.tm_hm_move(team.item?)
+}
+
+/// The big disc's size on a mode's page: the smaller one where many rows stand under it.
+fn disc_size(mode: &Mode) -> f32 {
+    match mode {
+        Mode::Summary(0) | Mode::Summary(2) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::ForgetAsk(..) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Teach(..) => t::COMPACT_DISC,
+        _ => t::BIG_DISC,
+    }
+}
+
 /// The highlighted move on the MOVES page and its menus: the Summary's own cursor, or the one FORGET A MOVE is on.
 fn highlighted(team: &Team, known: usize) -> usize {
     match team.mode {
@@ -314,6 +452,11 @@ fn highlighted(team: &Team, known: usize) -> usize {
         _ => team.move_cursor,
     }
     .min(known.saturating_sub(1))
+}
+
+/// The ability's name and FireRed's line, from the one line `panel_lines` makes of them ("BLAZE: Ups FIRE moves in a pinch.").
+fn ability_parts(line: &str) -> (&str, &str) {
+    line.split_once(": ").unwrap_or((line, ""))
 }
 
 /// The ability the Pokémon has (its kind's first or second, by its ability bit) and FireRed's line for it.
@@ -329,7 +472,7 @@ fn tab_keys(pad_ui: bool, lb: &str, rb: &str) -> String {
 }
 
 /// The prompt bar for the mode and the device in use (D-47, D-50: no keyboard key with controller prompts).
-fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules, judge_ready: bool) -> Vec<(String, String)> {
+pub(super) fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules, judge_ready: bool, can_nickname: bool, moves_known: usize) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let (a, b, _x, lb, rb) = if pad_ui {
         (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::West), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
@@ -337,13 +480,22 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         // Esc closes the whole screen here, so BACK is Shift alone.
         (super::prompt_keys::OK, "Shift", "T", "Q", "E")
     };
+    let select = if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" };
     let updown = if pad_ui { "D-pad Up / Down" } else { "Up / Down" };
+    // A line waits (item_flow: "wants to learn", "not compatible"): A goes on, whatever the mode under it.
+    if team.note.is_some() {
+        return vec![p(a, "OK")];
+    }
     match &team.mode {
         Mode::Name(_) if pad_ui => vec![p(a, "TYPE"), p(b, "DELETE"), p(lb, "PAGE"), p(pad.name(Gb::Start), "OK")],
         Mode::Name(_) => vec![p("Type", "NAME"), p("Backspace", "DELETE"), p("Enter", "OK"), p("Esc", "CANCEL")],
         // SU-1: the bar names the keys that work. LB / RB turn the tabs (left and right too); up and down go to the
         // team's other Pokemon, on the MOVES page to its other moves. A only where it does something (SU-3).
-        Mode::Summary(2) if rules.remember_moves => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(a, "MOVE MEMORY"), p(b, "BACK")],
+        // A move is picked up: up and down choose the place, A or SELECT puts it there, B puts it back.
+        Mode::Summary(2) if team.swapping.is_some() => vec![p(updown, "CHOOSE"), p(a, "SWITCH HERE"), p(b, "PUT BACK")],
+        Mode::Summary(2) if rules.remember_moves && moves_known > 1 && !team.boxed => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(a, "MOVE MEMORY"), p(select, "SWITCH"), p(b, "BACK")],
+        Mode::Summary(2) if moves_known > 1 && !team.boxed => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(select, "SWITCH"), p(b, "BACK")],
+        Mode::Summary(2) if rules.remember_moves && !team.boxed => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(a, "MOVE MEMORY"), p(b, "BACK")],
         Mode::Summary(2) => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(b, "BACK")],
         // JE-1: the JUDGE's key on SKILLS once the aide has given it (Modern); it turns the numbers into words and back.
         Mode::Summary(1) if judge_ready => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "POKéMON"), p(a, if team.judge { "STATS" } else { "JUDGE" }), p(b, "BACK")],
@@ -355,7 +507,14 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::SwitchAsk(_) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
         Mode::UseItem if team.give => vec![p(a, "GIVE"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::ItemMenu(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK")],
-        Mode::Choose => vec![p(a, "CHOOSE"), p(b, "CANCEL"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
+        Mode::Choose => {
+            let mut bar = vec![p(a, "CHOOSE"), p(b, "CANCEL"), p(lb, "PREVIOUS"), p(rb, "NEXT")];
+            // D-566: a trade's chooser offers the boxes too.
+            if team.trade_boxes {
+                bar.push(p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"));
+            }
+            bar
+        }
         Mode::UseItem => vec![p(a, "USE"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::UseMove(_) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Teach(..) => vec![p(a, "FORGET"), p(b, "DO NOT LEARN")],
@@ -363,13 +522,26 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::RememberForget(..) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::Actions(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::List if team.picked.is_some() => vec![p(a, "MOVE HERE"), p(b, "PUT BACK")],
-        Mode::List if rules.boxes_from_menu => vec![p(a, "OK"), p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"), p(b, "BACK")],
-        Mode::List => vec![p(a, "OK"), p(b, "BACK")],
+        Mode::List => {
+            let mut bar = vec![p(a, "OK")];
+            // SELECT (LT on a pad, N on keys) starts a switch on the highlighted card (FireRed's party menu), as the game's SELECT does elsewhere.
+            if !team.order {
+                bar.push(p(if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" }, "SWITCH"));
+            }
+            if rules.boxes_from_menu {
+                bar.push(p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"));
+            }
+            if can_nickname && !team.order {
+                bar.push(p(if pad_ui { pad.name(Gb::RightTrigger2) } else { "F" }, "NICKNAME"));
+            }
+            bar.push(p(b, "BACK"));
+            bar
+        }
     }
 }
 
 /// FireRed's help line for the mode (party_menu.c gText_ChoosePokemon and friends).
-fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
+pub(super) fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
     let name = party.get(team.cursor).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default();
     let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(data, w), "", "");
     match &team.mode {
@@ -391,18 +563,21 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
             let boost = team.item.and_then(|i| firered_native_prototype::item_use::row(data, i)).is_some_and(|r| firered_native_prototype::item_use::kind(r) != firered_native_prototype::item_use::Kind::HealPp);
             words(if boost { "gText_BoostPp" } else { "gText_RestoreWhichMove" })
         }
+        // The item flow has just said "{1} wants to learn the move {2}." and FireRed asks only this (item_flow's own line).
         Mode::Teach(..) => "Which move should be forgotten?".into(),
+        Mode::RememberForget(new_id, _) => format!("{name} wants to learn {}. Which move should it forget?", move_name(data, *new_id)),
         Mode::List if team.picked.is_some() => "Move to where?".into(),
         // gText_ChoosePokemon (strings.c 309): the line of the list and of the script's chooser.
         Mode::List | Mode::Choose => "Choose a POKéMON.".into(),
         Mode::Actions(_) => format!("Do what with {name}?"),
         // Up and down move the highlighted move here, so the way to the other Pokemon is said (SU-1).
+        Mode::Summary(2) if team.swapping.is_some() => "Switch which?".to_string(),
         Mode::Summary(2) => format!("{name}'s moves. INFO or SKILLS: Up / Down change POKéMON."),
         Mode::Summary(1) if team.judge => format!("The JUDGE rates each of {name}'s stats."),
         Mode::Summary(_) => format!("{name}'s summary."),
         Mode::Name(_) => format!("{name}'s nickname?"),
         Mode::Remember(_) => format!("Which move should {name} remember?"),
-        Mode::RememberForget(..) | Mode::Forget(_) => "Which move should be forgotten?".into(),
+        Mode::Forget(_) => "Which move should be forgotten?".into(),
         Mode::MovesMenu(_) => format!("Do what with {name}'s moves?"),
         // FireRed's question (FuchsiaCity_House3_Text_MonsMoveShouldBeForgotten).
         Mode::ForgetAsk(c, _) => {
@@ -413,7 +588,7 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
 }
 
 /// The panel's lines for the highlighted Pokémon (also what `Shown` records).
-fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<String> {
+pub(super) fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<String> {
     let mut out = vec![format!("{} Lv{}", super::battle_screen::party_name_of(data, m), m.level), format!("HP {}/{}", m.hp, m.stats[0])];
     match &team.mode {
         Mode::Summary(0) => {
@@ -462,7 +637,9 @@ fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<Strin
             let cards = forget_cards(data, m, *new_id);
             let cursor = *cursor;
             out.extend(cards.iter().map(ForgetCard::words));
-            out.extend(cards.iter().enumerate().filter(|(i, c)| *i == cursor || c.new).map(|(_, c)| c.detail.clone()));
+            let compare = forget_compare(data, m, *new_id, cursor);
+            out.push(compare.forget.as_ref().map_or_else(|| compare.kept.clone(), |f| format!("{}  {}  {}  {}", f.name, f.numbers(), t::TYPE_NAMES[f.ty.min(18)], f.line)));
+            out.push(format!("{}  {}  {}  {}", compare.learn.name, compare.learn.numbers(), t::TYPE_NAMES[compare.learn.ty.min(18)], compare.learn.line));
         }
         _ => {
             for slot in (0..4).filter(|s| m.moves[*s] != 0) {
@@ -495,6 +672,11 @@ fn kit_on_header(accent: Accent) -> Color {
 
 /// Draws the screen while it is open; redraws when what it shows changes.
 #[allow(clippy::too_many_arguments)]
+/// The key a party slot's picture is kept under (start_menu.rs): the kind's model, or "egg".
+fn slot_key(data: &Data, m: &Pokemon) -> String {
+    if m.is_egg { "egg".to_string() } else { super::models::pokemon_key(data, m) }
+}
+
 pub(super) fn draw(
     mut c: Commands,
     mut screen: ResMut<PokemonScreen>,
@@ -505,6 +687,8 @@ pub(super) fn draw(
     pad: Res<super::gamepad::Pad>,
     portraits: Res<portraits::Portraits>,
     battle: Res<super::battle_screen::Screen>,
+    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
+    server: Res<AssetServer>,
 ) {
     let screen = &mut *screen;
     if !team.open {
@@ -524,6 +708,7 @@ pub(super) fn draw(
     let rules = session.state.rules();
     let judge_ready = firered_native_prototype::judge::unlocked(&session.state);
     let on_skills = matches!(team.mode, Mode::Summary(1));
+    let teaching = teaching_move(&team, data, m, rules);
     let shown = Shown {
         cards: party
             .iter()
@@ -532,8 +717,7 @@ pub(super) fn draw(
             .collect(),
         panel: panel_lines(&team, data, m, session.state.player_name()),
         help: team.note.clone().unwrap_or_else(|| help(&team, data, party)),
-        prompts: prompts(&team, pad_ui, &pad, rules, judge_ready),
-        pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),
+        prompts: prompts(&team, pad_ui, &pad, rules, judge_ready, !m.is_egg, team_screen::known_slots(m).len()),
         judge: if on_skills && team.judge && judge_ready {
             firered_native_prototype::judge::STAT_LABELS.iter().zip(firered_native_prototype::judge::words(m.ivs)).map(|(label, word)| (label.to_string(), word.to_string())).collect()
         } else {
@@ -546,7 +730,8 @@ pub(super) fn draw(
         },
         pokerus: party.iter().map(|p| pokerus_word(p.pokerus)).collect(),
     };
-    let state = format!("{shown:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}/{}", p.species, p.held_item, p.follows)).collect::<Vec<_>>().join(","));
+    let swapping = team.swapping;
+    let state = format!("{shown:?} {swapping:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}/{}", p.species, p.held_item, p.follows)).collect::<Vec<_>>().join(","));
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -568,18 +753,13 @@ pub(super) fn draw(
                 max_hp: p.stats[0],
                 gender: start_menu::gender(data, p),
                 // GetMonAilment (party_menu.c 1755-1768): FNT, a status, else PKRS (JE-6).
-                status: firered_native_prototype::pokerus::ailment(p.hp, p.status, p.pokerus),
-                portrait: Some(portraits.picture(i)),
+                status: card_status(p),
+                portrait: Some(portraits.picture_of(&server, i, &slot_key(data, p))),
                 // A move tutor's chooser marks each card ABLE or NOT ABLE (party_menu.c, CanLearnTutorMove), as FireRed's boxes do.
-                tag: match team.tutor {
-                    Some(tutor) => Some(if data.can_learn_tutor_as(p.species, tutor, rules.ultimate_finals()) { "ABLE" } else { "NOT ABLE" }),
-                    // FP-1: a small FOLLOWING chip on the card of the Pokemon that walks behind the player (with FIRST when it is both).
-                    None => match (lead == Some(i) && party.len() > 1, p.follows && rules.following_pokemon()) {
-                        (true, true) => Some("FIRST + FOLLOWING"),
-                        (true, false) => Some("FIRST"),
-                        (false, true) => Some("FOLLOWING"),
-                        (false, false) => None,
-                    },
+                tag: match verdict(&team, data, p, rules) {
+                    Some(word) => Some(word),
+                    // FP-1: a small FOLLOWING chip on the card of the Pokemon that walks behind the player. The top card needs no FIRST tag.
+                    None => (p.follows && rules.following_pokemon()).then_some("FOLLOWING"),
                 },
                 held: firered_native_prototype::held_items::mark(data, p.held_item),
             };
@@ -610,8 +790,6 @@ pub(super) fn draw(
                 if let (Mode::Summary(page), false) = (&team.mode, m.is_egg) {
                     let (lb, rb) = if pad_ui { (pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { ("Q", "E") };
                     parts::tabs(r, &kit, accent, &PAGES, *page, lb, rb);
-                } else if let Some(pc) = &shown.pc {
-                    r.spawn(kit.text(t::CHIP, pc.clone(), kit_on_header(accent)));
                 }
             });
             root.spawn(Node {
@@ -623,8 +801,20 @@ pub(super) fn draw(
             .with_children(|body| {
                 // The six cards.
                 body.spawn(Node { width: px(t::CARD_W), flex_shrink: 0., flex_direction: FlexDirection::Column, row_gap: px(t::GAP_CARDS), ..default() }).with_children(|col| {
-                    for (info, state) in &cards {
+                    // The cards that fit above the text box, the window sliding with the cursor (list_window.rs): the box's Summary steps
+                    // through a whole box, which is taller than the screen, and a taller column would push the panel's bottom off it.
+                    let height = super::list_window::layout_height(window.width(), window.height());
+                    let at_once = super::list_window::rows_shown(height, cards.len(), t::CARD_H, t::GAP_CARDS);
+                    let top = super::list_window::window_top(team.cursor, at_once, cards.len());
+                    let (above, below) = super::list_window::hints(top, at_once, cards.len());
+                    if let Some(h) = above {
+                        col.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
+                    }
+                    for (info, state) in cards.iter().skip(top).take(at_once) {
                         parts::card(col, &kit, info, *state, accent);
+                    }
+                    if let Some(h) = below {
+                        col.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
                     }
                 });
                 // The panel for the highlighted Pokémon.
@@ -633,13 +823,13 @@ pub(super) fn draw(
                     Node { flex_grow: 1., padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() },
                     |p| {
                         if let Mode::Name(entry) = &team.mode {
-                            parts::text_entry(p, &kit, entry, accent, Some(portraits.picture(team.cursor)));
+                            parts::text_entry(p, &kit, entry, accent, Some(portraits.picture_of(&server, team.cursor, &slot_key(data, m))));
                             return;
                         }
                         // BR-9: an egg's panel is its name and FireRed's two lines (how long it will be, where it came from): no level, HP, moves or item.
                         if m.is_egg {
                             p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
-                                parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
+                                parts::big_disc(top, &kit, Some(portraits.picture_of(&server, team.cursor, &slot_key(data, m))));
                                 top.spawn(kit.text(t::DETAIL_NAME, "EGG", t::INK));
                             });
                             p.spawn(kit.text(t::BODY, firered_native_prototype::breeding::hatch_line(data, m.friendship), t::INK));
@@ -703,7 +893,7 @@ pub(super) fn draw(
                             let lines = &shown.panel[2..];
                             p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), flex_grow: 1., ..default() }).with_children(|cols| {
                                 cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::SKILLS_DISC_GAP), flex_shrink: 0., ..default() }).with_children(|left| {
-                                    parts::big_disc(left, &kit, Some(portraits.picture(team.cursor)));
+                                    parts::big_disc(left, &kit, Some(portraits.picture_of(&server, team.cursor, &slot_key(data, m))));
                                     left.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::SKILLS_STAT_GAP), ..default() }).with_children(|grid| {
                                         for (label, value) in skill_pairs(m.hp, m.stats[0], &lines[..lines.len().min(7)]) {
                                             let change = nature_change(data, m, &label);
@@ -716,23 +906,45 @@ pub(super) fn draw(
                                 cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|right| {
                                     right.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|id| identity(id));
                                     if let Some(line) = lines.get(7) {
-                                        right.spawn(kit.text(t::BODY, line.clone(), t::INK));
+                                        let (name, said) = ability_parts(line);
+                                        parts::ability_card(right, &kit, name, said);
                                     }
                                     right.spawn(Node { flex_grow: 1., justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }).with_children(|mid| ev_chart(mid, &kit, m.evs));
                                 });
                             });
                             return;
                         }
-                        p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
-                            parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
-                            top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| identity(id));
-                        });
+                        // "Forget which move?" has no picture: the five moves and the compare panel need the panel's height.
+                        if matches!(team.mode, Mode::Teach(..) | Mode::RememberForget(..)) {
+                            p.spawn(kit.text(t::DETAIL_NAME, super::battle_screen::party_name_of(data, m), t::INK));
+                        } else {
+                            let size = if teaching.is_some() { t::COMPACT_DISC } else { disc_size(&team.mode) };
+                            p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
+                                parts::big_disc_sized(top, &kit, Some(portraits.picture_of(&server, team.cursor, &slot_key(data, m))), size);
+                                top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| identity(id));
+                            });
+                        }
                         // The lower half: moves and actions, or a Summary page.
                         p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|low| {
                             let lines = &shown.panel[2..];
                             match team.mode {
                                 // Moves: a type chip, the move's name and its PP.
                                 Mode::List | Mode::Actions(_) | Mode::ItemMenu(_) | Mode::SwitchAsk(_) | Mode::Choose | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
+                                    // The move being taught, above the Pokemon's own: its type, class, name, numbers and FireRed's line.
+                                    if let Some(id) = teaching {
+                                        let (power, accuracy) = power_accuracy(data, id);
+                                        low.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
+                                            parts::small_chip(r, &kit, "TEACHING", t::GOLD);
+                                            parts::type_chip(r, &kit, move_type(data, id));
+                                            if let Some((word, colour)) = category_chip(data, id, rules.split) {
+                                                parts::small_chip(r, &kit, word, colour);
+                                            }
+                                            r.spawn(kit.text(t::ROW_NAME, move_name(data, id), t::INK));
+                                            r.spawn(Node { flex_grow: 1., ..default() });
+                                            r.spawn(kit.text(t::NUMBER, format!("POWER {power}  ACCURACY {accuracy}"), t::INK_SOFT));
+                                        });
+                                        low.spawn(kit.text(t::BODY_SMALL, data.text.move_description(id).unwrap_or_default().to_string(), t::INK_SOFT));
+                                    }
                                     for slot in team_screen::known_slots(m) {
                                         let id = m.moves[slot];
                                         low.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
@@ -742,7 +954,7 @@ pub(super) fn draw(
                                             }
                                             r.spawn(kit.text(t::ROW_NAME, move_name(data, id), t::INK));
                                             r.spawn(Node { flex_grow: 1., ..default() });
-                                            r.spawn(kit.text(t::NUMBER, format!("PP {}/{}", m.pp[slot], max_pp(data, m, slot)), t::INK));
+                                            r.spawn(kit.text(t::NUMBER, format!("PP {}/{}", m.pp[slot], max_pp(data, m, slot)), t::pp_colour(t::pp_state(m.pp[slot], max_pp(data, m, slot)), false, t::INK)));
                                         });
                                     }
                                 }
@@ -756,7 +968,7 @@ pub(super) fn draw(
                                         let id = m.moves[*slot];
                                         low.spawn((
                                             Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), padding: UiRect::axes(px(t::MOVE_ROW_PAD.0), px(t::MOVE_ROW_PAD.1)), ..default() },
-                                            BackgroundColor(if k == hl { t::PAPER_2 } else { Color::NONE }),
+                                            BackgroundColor(if team.swapping == Some(k) { accent.main().with_alpha(0.35) } else if k == hl { t::PAPER_2 } else { Color::NONE }),
                                             BorderRadius::all(px(t::MOVE_ROW_PAD.0)),
                                         ))
                                         .with_children(|r| {
@@ -766,7 +978,7 @@ pub(super) fn draw(
                                             }
                                             r.spawn(kit.text(t::ROW_NAME, move_name(data, id), t::INK));
                                             r.spawn(Node { flex_grow: 1., ..default() });
-                                            r.spawn(kit.text(t::NUMBER, format!("PP {}/{}", m.pp[*slot], max_pp(data, m, *slot)), t::INK));
+                                            r.spawn(kit.text(t::NUMBER, format!("PP {}/{}", m.pp[*slot], max_pp(data, m, *slot)), t::pp_colour(t::pp_state(m.pp[*slot], max_pp(data, m, *slot)), false, t::INK)));
                                         });
                                     }
                                     if let [numbers, line] = &lines[slots.len().min(lines.len())..] {
@@ -797,17 +1009,37 @@ pub(super) fn draw(
                                     }
                                 }
                                 Mode::Teach(new_id, cursor) | Mode::RememberForget(new_id, cursor) => {
-                                    let cards = forget_cards(data, m, new_id);
-                                    for (k, card) in cards.iter().enumerate() {
-                                        // The NEW card keeps its own colour (gold); "do not learn" is B, or A on it.
-                                        let count = if card.new && k == cursor { "DO NOT LEARN".to_string() } else { card.count.clone() };
-                                        parts::list_row(low, &kit, super::ui_icons::Icon::Tm, &card.name, &count, card.new || k == cursor, if card.new { Accent::Gold } else { accent }, t::REMEMBER_ROW_W);
+                                    // The four old moves and the NEW one as the MOVES page's rows, the focused one marked; "do not learn" is B, or A on NEW.
+                                    let ids = [m.moves[0], m.moves[1], m.moves[2], m.moves[3], new_id];
+                                    for (k, id) in ids.iter().enumerate() {
+                                        let new = k == 4;
+                                        low.spawn((
+                                            Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), padding: UiRect::axes(px(t::MOVE_ROW_PAD.0), px(t::MOVE_ROW_PAD.1)), ..default() },
+                                            BackgroundColor(if k == cursor { t::PAPER_2 } else if new { t::GOLD.with_alpha(0.28) } else { Color::NONE }),
+                                            BorderRadius::all(px(t::MOVE_ROW_PAD.0)),
+                                        ))
+                                        .with_children(|r| {
+                                            parts::type_chip(r, &kit, move_type(data, *id));
+                                            if let Some((word, colour)) = category_chip(data, *id, rules.split) {
+                                                parts::small_chip(r, &kit, word, colour);
+                                            }
+                                            r.spawn(kit.text(t::ROW_NAME, move_name(data, *id), t::INK));
+                                            r.spawn(Node { flex_grow: 1., ..default() });
+                                            let count = if new {
+                                                if k == cursor { "DO NOT LEARN".to_string() } else { format!("PP {0}/{0}", data.moves.get(id).map_or(0, |x| x.pp)) }
+                                            } else {
+                                                format!("PP {}/{}", m.pp[k], max_pp(data, m, k))
+                                            };
+                                            let colour = if new { t::INK } else { t::pp_colour(t::pp_state(m.pp[k], max_pp(data, m, k)), false, t::INK) };
+                                            r.spawn(kit.text(t::NUMBER, count, colour));
+                                        });
                                     }
-                                    for (k, card) in cards.iter().enumerate() {
-                                        if k == cursor || card.new {
-                                            low.spawn(kit.text(t::BODY_SMALL, card.detail.clone(), t::INK_SOFT));
-                                        }
-                                    }
+                                    // One compare panel: FORGET the focused old move, LEARN the new one, two aligned columns.
+                                    let compare = forget_compare(data, m, new_id, cursor);
+                                    low.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), margin: UiRect::top(px(t::CARD_ROW_GAP)), ..default() }).with_children(|cols| {
+                                        compare_column(cols, &kit, "FORGET", compare.forget.as_ref(), &compare.kept);
+                                        compare_column(cols, &kit, "LEARN", Some(&compare.learn), "");
+                                    });
                                 }
                                 Mode::UseMove(cursor) => {
                                     for slot in 0..4 {
@@ -819,9 +1051,12 @@ pub(super) fn draw(
                                 }
                                 // INFO (BL-3025 point 1): each fact as a label and its value, one per row.
                                 Mode::Summary(0) => {
-                                    for (label, value) in info_pairs(data, m, session.state.player_name(), rules.wild_size()) {
-                                        info_row(low, &kit, label, value);
-                                    }
+                                    // KIND, the longest value, has a row to itself; the rest stand two to a row, so the page is five rows, not eight.
+                                    low.spawn(Node { width: percent(100.), flex_wrap: FlexWrap::Wrap, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|grid| {
+                                        for (i, (label, value)) in info_pairs(data, m, session.state.player_name(), rules.wild_size()).into_iter().enumerate() {
+                                            info_row(grid, &kit, label, value, if i == 0 { percent(100.) } else { percent(50.) });
+                                        }
+                                    });
                                 }
                                 // SKILLS (BL-3025 point 1): HP and the five stats, then experience, as label and number
                                 // pairs in two even columns; the ability under them.
@@ -839,7 +1074,8 @@ pub(super) fn draw(
                                                 }
                                             });
                                             if let Some(line) = lines.get(7) {
-                                                left.spawn(kit.text(t::BODY, line.clone(), t::INK));
+                                                let (name, said) = ability_parts(line);
+                                                parts::ability_card(left, &kit, name, said);
                                             }
                                         });
                                         if !shown.chart.is_empty() {
@@ -875,7 +1111,10 @@ pub(super) fn draw(
                     },
                 );
             });
-            parts::help_line(root, &kit, &shown.help);
+            // FireRed's Summary has no text box: nothing covers the panel there, unless it has something to say (a note).
+            if !matches!(team.mode, Mode::Summary(_)) || team.note.is_some() {
+                parts::help_line(root, &kit, &shown.help);
+            }
             let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
             parts::prompt_bar(root, &kit, &pr);
         })
@@ -887,6 +1126,165 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NICKNAME has its own button (RT, F on the keyboard) on the list, named in the bar for the device in use, and the bar names it only
+    /// for a Pokemon that is not an egg; the button's key is the one the team screen reads.
+    #[test]
+    fn the_lists_bar_names_nicknames_own_button() {
+        use bevy::input::gamepad::GamepadButton as Gb;
+        let team = Team::default();
+        let pad = super::super::gamepad::Pad::default();
+        let rules = firered_native_prototype::core::Rules::modern();
+        let nick = |pad_ui: bool, can: bool| prompts(&team, pad_ui, &pad, rules, false, can, 4).into_iter().find(|(_, w)| w == "NICKNAME");
+        assert_eq!(nick(true, true), Some((pad.name(Gb::RightTrigger2).to_string(), "NICKNAME".to_string())));
+        assert_eq!(nick(false, true).map(|(k, _)| k), Some("F".to_string()));
+        assert_eq!(super::super::team_screen::NICKNAME_KEY, KeyCode::KeyF);
+        assert_eq!(nick(true, false), None, "an egg cannot be named");
+    }
+
+    /// The list's prompt bar names SWITCH on SELECT (LT on a pad, N on keys) and, with every cue the list can show, fits the 1280-wide layout
+    /// (16:9 and 16:10 both lay out 1280 wide).
+    #[test]
+    fn the_lists_bar_names_switch_and_fits_the_screen() {
+        use bevy::input::gamepad::GamepadButton as Gb;
+        let faces: Vec<ttf_parser::Face> = [t::POPPINS_MEDIUM, t::POPPINS_BOLD].iter().map(|f| ttf_parser::Face::parse(f, 0).unwrap()).collect();
+        let width = |text: &str, size: f32| -> f32 {
+            faces.iter().map(|face| text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / f32::from(face.units_per_em()) * size).fold(0., f32::max)
+        };
+        let team = Team::default();
+        let pad = super::super::gamepad::Pad::default();
+        let rules = firered_native_prototype::core::Rules::modern();
+        for pad_ui in [true, false] {
+            let bar = prompts(&team, pad_ui, &pad, rules, false, true, 4);
+            let switch = bar.iter().find(|(_, w)| w == "SWITCH").expect("the list names SWITCH");
+            assert_eq!(switch.0, if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" });
+            assert_eq!(super::super::team_screen::SELECT_KEY, KeyCode::KeyN);
+            let need: f32 = 2. * t::MARGIN
+                + bar.iter().map(|(g, a)| {
+                    let glyph = if g.chars().count() == 1 { t::GLYPH } else { t::GLYPH.max(width(g, t::GLYPH_WIDE_TEXT.size) + 2. * t::GLYPH_PAD) };
+                    glyph + t::PROMPT_INNER_GAP + width(a, t::PROMPT.size)
+                }).sum::<f32>()
+                + (bar.len() - 1) as f32 * t::PROMPT_GAP
+                + 260.; // the version mark's room at the left end
+            assert!(need <= 1280., "the list's bar needs {need} of 1280 (pad {pad_ui})");
+        }
+        let held = Team { picked: Some(0), ..Team::default() };
+        assert!(prompts(&held, true, &pad, rules, false, true, 4).iter().all(|(_, w)| w != "SWITCH"), "a picked-up card shows MOVE HERE, not SWITCH");
+    }
+
+    /// The owner's 0.17.0 photos (INFO's WEIGHT on the card's edge, MOVES' last row into the description): on each summary page the
+    /// content (the panel's padding, the disc over its rows, the rows) is no taller than the card, at the window sizes the game lays out
+    /// (the UI scale makes 1280x720 and 1920x1080 one layout, 1280x800 and 1920x1200 another), and INFO's widest value fits its half row.
+    #[test]
+    fn every_summary_pages_content_fits_its_card() {
+        use super::super::display::ui_scale;
+        let line = |ty: t::Type| ty.size * t::DIALOGUE_LINE;
+        let row = line(t::BODY).max(line(t::ROW_NAME));
+        let rows = |n: f32, gap: f32| n * row + (n - 1.) * gap;
+        let info_rows = 1. + (8f32 - 1.) / 2.;
+        let info = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(0)) + t::PANEL_ROW_GAP + rows(info_rows.ceil(), t::CARD_ROW_GAP);
+        // SKILLS: the disc over its stat rows (eight, two apart), whole in one column.
+        // The ability stands under them as a card of its own: the label row (the chip) and two lines of FireRed's line.
+        let ability_card = 2. * t::ABILITY_PAD + t::TYPE_CHIP_H.max(line(t::NUMBER)) + t::ABILITY_GAP + 2. * line(t::BODY_SMALL);
+        // With the chart the card stands in the right column (identity, card, chart), so the left column is the disc over seven rows;
+        // the right column must hold the card and the identity.
+        let skills = (2. * t::PANEL_PAD + disc_size(&Mode::Summary(1)) + t::SKILLS_DISC_GAP + rows(7., t::SKILLS_STAT_GAP)).max(2. * t::PANEL_PAD + ability_card + 3. * row);
+        // MOVES: four rows (the chip, or the name, and the row's padding), then POWER and ACCURACY and up to three lines of FireRed's line.
+        let move_row = t::TYPE_CHIP_H.max(line(t::ROW_NAME)) + 2. * t::MOVE_ROW_PAD.1;
+        let moves = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(2)) + t::PANEL_ROW_GAP + 4. * move_row + 3. * t::CARD_ROW_GAP + t::CARD_ROW_GAP + line(t::ROW_NAME) + t::CARD_ROW_GAP + 3. * line(t::BODY_SMALL);
+        for (w, h) in [(1280., 720.), (1280., 800.), (1920., 1080.), (1920., 1200.)] {
+            let logical_h = h / ui_scale(w, h);
+            let card = logical_h - t::HEADER_H - t::SCREEN_TOP_GAP - t::SCREEN_BOTTOM_GAP;
+            for (page, content) in [("INFO", info), ("SKILLS", skills), ("MOVES", moves)] {
+                assert!(content <= card, "{w}x{h}: {page} is {content} tall in a card {card} tall");
+            }
+        }
+        // INFO's half row: the label, the gap and the widest value, in the game's fonts, inside half the panel's width.
+        let faces: Vec<ttf_parser::Face> = [t::POPPINS_MEDIUM, t::POPPINS_BOLD].iter().map(|f| ttf_parser::Face::parse(f, 0).unwrap()).collect();
+        let width = |text: &str, size: f32| -> f32 {
+            faces.iter().map(|face| text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / f32::from(face.units_per_em()) * size).fold(0., f32::max)
+        };
+        let half = (1280. - 2. * t::MARGIN - t::CARD_W - t::SCREEN_COLUMN_GAP - 2. * t::PANEL_PAD) / 2.;
+        let data = Data::source();
+        let widest_ball = (1..=100u16).map(|i| firered_native_prototype::held_items::item_name(&data, i)).max_by(|a, b| width(a, t::ROW_NAME.size).total_cmp(&width(b, t::ROW_NAME.size))).unwrap_or_default();
+        for value in [widest_ball.as_str(), "WWWWWWWWWW", "99999", "MODEST", "13'09\" XL", "9999.9 lbs."] {
+            let need = t::INFO_LABEL_W + t::PANEL_PAD + width(value, t::ROW_NAME.size);
+            assert!(need <= half, "{value:?} needs {need} of the half row's {half}");
+        }
+    }
+
+    /// The owner's tutor photo: pressing A led to a screen whose rows ran past the card. The teaching chooser (the compact disc, the move being
+    /// taught, the four known moves) and "Forget which move?" (the name, five rows, the compare panel with FireRed's line at three rows) are
+    /// no taller than the card, at the window sizes the game lays out; and the cards' ABLE / NOT ABLE / LEARNED fit their row.
+    #[test]
+    fn the_teaching_chooser_and_the_forget_screen_fit_the_card() {
+        use super::super::display::ui_scale;
+        let line = |ty: t::Type| ty.size * t::DIALOGUE_LINE;
+        let move_row = t::TYPE_CHIP_H.max(line(t::ROW_NAME));
+        let chooser = 2. * t::PANEL_PAD + t::COMPACT_DISC + t::PANEL_ROW_GAP + (move_row + t::CARD_ROW_GAP + 3. * line(t::BODY_SMALL)) + t::CARD_ROW_GAP + 4. * move_row + 3. * t::CARD_ROW_GAP;
+        let pad_row = move_row + 2. * t::MOVE_ROW_PAD.1;
+        let compare = line(t::NUMBER) + t::CARD_ROW_GAP + move_row + t::CARD_ROW_GAP + line(t::NUMBER) + t::CARD_ROW_GAP + 3. * line(t::BODY_SMALL);
+        let forget = 2. * t::PANEL_PAD + line(t::DETAIL_NAME) + t::PANEL_ROW_GAP + 5. * pad_row + 4. * t::CARD_ROW_GAP + t::CARD_ROW_GAP + t::CARD_ROW_GAP + compare;
+        for (w, h) in [(1280., 720.), (1280., 800.), (1920., 1080.), (1920., 1200.)] {
+            let card = h / ui_scale(w, h) - t::HEADER_H - t::SCREEN_TOP_GAP - t::SCREEN_BOTTOM_GAP;
+            assert!(chooser <= card, "{w}x{h}: the teaching chooser is {chooser} tall in a card {card} tall");
+            assert!(forget <= card, "{w}x{h}: FORGET A MOVE is {forget} tall in a card {card} tall");
+        }
+        let faces: Vec<ttf_parser::Face> = [t::POPPINS_MEDIUM, t::POPPINS_BOLD].iter().map(|f| ttf_parser::Face::parse(f, 0).unwrap()).collect();
+        let width = |text: &str, size: f32| -> f32 {
+            faces.iter().map(|face| text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / f32::from(face.units_per_em()) * size).fold(0., f32::max)
+        };
+        let column = t::CARD_W - t::PAD_DISC - t::PAD_END - t::CARD_DISC - t::CARD_GAP;
+        let (name, level) = (width("CHARIZARD", t::CARD_NAME.size), width("Lv", t::LEVEL_LABEL.size) + t::LEVEL_GAP + width("100", t::LEVEL.size));
+        for word in ["ABLE", "NOT ABLE", "LEARNED"] {
+            assert!(width(word, t::VERDICT.size) <= column, "{word} fits the HP row");
+            assert!(name + level + t::CHIP_GAP * 2. + t::SMALL_CHIP_H <= column);
+        }
+    }
+
+    /// The owner's 0.17.0 photo: FIRST + FOLLOWING ran past the card. Every pill a card can carry, with the longest name, a gender sign, a status
+    /// badge and a three-digit level, fits the card's text column, in the game's fonts.
+    #[test]
+    fn every_pill_a_card_can_carry_fits_the_card() {
+        let faces: Vec<ttf_parser::Face> = [t::POPPINS_MEDIUM, t::POPPINS_BOLD].iter().map(|f| ttf_parser::Face::parse(f, 0).unwrap()).collect();
+        let width = |text: &str, size: f32| -> f32 {
+            faces.iter().map(|face| text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / f32::from(face.units_per_em()) * size).fold(0., f32::max)
+        };
+        let data = Data::source();
+        let longest = data.ids.iter().filter(|(k, _)| k.starts_with("SPECIES_")).map(|(_, id)| super::team_screen::species_name(&data, *id)).filter(|n| !n.contains(' ') || n.len() <= 10).max_by(|a, b| width(a, t::CARD_NAME.size).total_cmp(&width(b, t::CARD_NAME.size))).unwrap_or_default();
+        let column = t::CARD_W - t::PAD_DISC - t::PAD_END - t::CARD_DISC - t::CARD_GAP;
+        let level = width("Lv", t::LEVEL_LABEL.size) + t::LEVEL_GAP + width("100", t::LEVEL.size);
+        let badge = t::CARD_BADGE_H * t::BADGE_ASPECT;
+        const MIN_BAR: f32 = 80.;
+        for tag in ["ABLE", "NOT ABLE", "FOLLOWING"] {
+            let chip = width(tag, t::SMALL_CHIP.size) + 2. * t::SMALL_CHIP_PAD;
+            // The name row: the name, the sign, the status and the level. The HP row: the tag, the bar (at least this wide) and the numbers.
+            let name_row = width(&longest, t::CARD_NAME.size) + 2. * t::CHIP_GAP + t::SMALL_CHIP_H + badge + t::CHIP_GAP + level;
+            let hp_row = chip + 2. * t::CHIP_GAP + MIN_BAR + t::HP_NUMBERS_W;
+            assert!(name_row <= column, "the name row needs {name_row} of the card's {column} ({longest:?})");
+            assert!(hp_row <= column, "{tag:?}: the HP row needs {hp_row} of the card's {column}");
+        }
+    }
+
+    /// The owner's 0.17.0 photo: a poisoned CHARMELEON's row showed no status. A poisoned party member's card, built as the screen builds
+    /// it (`card_status`), draws the PSN badge, and a healthy one draws none.
+    #[test]
+    fn a_poisoned_party_members_row_draws_the_psn_badge() {
+        let data = Data::source();
+        let mut rng = firered_native_prototype::core::Rng { state: 1, calls: 0 };
+        let mut mon = Pokemon::create(&data, &mut rng, data.ids["SPECIES_CHARMELEON"], 19, 31, Some(0), firered_native_prototype::core::OtId::Player, 1).unwrap();
+        let (fonts, icons) = (Fonts { bold: Handle::default(), medium: Handle::default() }, Icons::default());
+        let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
+        for (status, want) in [(1u32 << 3, true), (0, false)] {
+            mon.status = status;
+            let info = CardInfo { name: "CHARMELEON".into(), level: mon.level, hp: mon.hp, max_hp: mon.stats[0], gender: None, status: card_status(&mon), portrait: None, tag: None, held: firered_native_prototype::held_items::Mark::None };
+            let mut world = World::new();
+            world.commands().spawn(Node::default()).with_children(|b| parts::card(b, &kit, &info, CardState::Normal, Accent::Flame));
+            world.flush();
+            let words: Vec<String> = world.query::<&Text>().iter(&world).map(|t| t.0.clone()).collect();
+            assert_eq!(words.iter().any(|w| w == "PSN"), want, "status {status:#x}: {words:?}");
+        }
+    }
 
     /// E-2b point 2 (D-360): the Summary and the moves screen show the rules' own numbers: a kind's types, a move's
     /// type, power, accuracy and class, from the data the save's MODERN BATTLES row chose (core::Data::use_modern_numbers,
@@ -936,7 +1334,7 @@ mod tests {
             assert_eq!(power_accuracy(&data, air), ("75".to_string(), "95".to_string()));
             assert_eq!(max_pp(&data, &p, 0), 18, "15 and one PP UP");
             assert_eq!(move_type(&data, moon), 18, "MOONBLAST FAIRY");
-            assert_eq!(power_accuracy(&data, plot), ("---".to_string(), "---".to_string()));
+            assert_eq!(power_accuracy(&data, plot), (NO_NUMBER.to_string(), NO_NUMBER.to_string()));
             assert_eq!(max_pp(&data, &p, 2), 20);
             assert!(data.text.move_description(air).is_some_and(|l| !l.is_empty()));
             let class = |m| category_chip(&data, m, modern).map(|c| c.0);

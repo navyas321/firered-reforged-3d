@@ -494,8 +494,9 @@ pub(super) fn setup(
             let file = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/tree3.glb");
             file.exists().then(|| scene("letsgo/kit/tree3.glb"))
         },
+        // 0.17.1: a ledge's lip is Let's Go's own: the ground's grass turned over the rock's edge (the pale cream rim was the game's).
         kit_lip: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.96, 0.9, 0.7),
+            base_color_texture: Some(server.load_with_settings("letsgo/kit/grass01_com.png".to_owned(), repeat)),
             double_sided: true,
             cull_mode: None,
             perceptual_roughness: 1.,
@@ -1238,6 +1239,89 @@ pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
     let (d, tan_v) = (-local.z, 30_f32.to_radians().tan());
     (local.y / d).abs() < tan_v && (local.x / d).abs() < tan_v * 16. / 9.
 }
+/// 0.17.2: the pieces that cover the blocking cells their kind's piece leaves open (RoomLook::fill): see spawn_room.
+fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook) {
+    use firered_native_prototype::rooms::{Class, Rect, Side};
+    let mut kinds: Vec<&str> = look.fill.iter().map(|(_, _, k)| k.as_str()).collect();
+    kinds.sort();
+    kinds.dedup();
+    let floor_mid = {
+        let n = plan.floor.len().max(1) as f32;
+        (plan.floor.iter().map(|q| q.0 as f32).sum::<f32>() / n, plan.floor.iter().map(|q| q.1 as f32).sum::<f32>() / n)
+    };
+    for kind in kinds {
+        let cells: Vec<Cell> = look.fill.iter().filter(|(_, _, k)| k == kind).map(|(q, _, _)| *q).collect();
+        // The scene of the kind: its own, or that of the kind it is drawn with (a desk under a PC).
+        let art = look.pieces.get(kind);
+        let scene = art.and_then(|p| p.scene.clone()).or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind)).and_then(|p| p.scene.clone()));
+        let (Some(art), Some(scene)) = (art, scene) else {
+            for q in &cells {
+                let r = Rect::of_cell(*q);
+                walls.block(Rect { lo: [r.lo[0] + 0.02, r.lo[1] + 0.02], hi: [r.hi[0] - 0.02, r.hi[1] - 0.02] }, 0.9, look.wall.1);
+            }
+            continue;
+        };
+        let art = look.pieces.get(kind).filter(|p| p.scene.is_some()).unwrap_or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind) && p.scene.is_some()).unwrap_or(art));
+        let fit = art.run.as_ref().map_or(art.size, |(_, sz)| *sz);
+        // The side of the room's nearest piece of the kind (a single cell stands as it does).
+        let nearest = |q: Cell| plan.pieces.iter().filter(|p| p.kind == kind).min_by_key(|p| p.cells.iter().map(|o| (o.0 - q.0).abs() + (o.1 - q.1).abs()).min().unwrap_or(99)).map(|p| p.stairs.map_or(p.front, |(_, e)| e)).unwrap_or(Side::South);
+        let counter = plan.pieces.iter().any(|p| p.kind == kind && p.class == Class::Piece) && (art.run.is_some() || art.size.z.max(art.size.x) > 1.6 * art.size.z.min(art.size.x));
+        // Runs: cells that touch along a line, in one row or column.
+        let mut left: Vec<Cell> = cells.clone();
+        left.sort_by_key(|q| (q.1, q.0));
+        let mut done: Vec<Cell> = Vec::new();
+        for start in left.clone() {
+            if done.contains(&start) {
+                continue;
+            }
+            let mut run = vec![start];
+            if counter {
+                for step in [Cell(1, 0), Cell(0, 1)] {
+                    let mut n = vec![start];
+                    let mut q = start.offset(step);
+                    while cells.contains(&q) && !done.contains(&q) {
+                        n.push(q);
+                        q = q.offset(step);
+                    }
+                    if n.len() > run.len() {
+                        run = n;
+                    }
+                }
+            }
+            done.extend(run.iter().copied());
+            let (x0, x1) = (run.iter().map(|q| q.0).min().unwrap_or(0), run.iter().map(|q| q.0).max().unwrap_or(0));
+            let (z0, z1) = (run.iter().map(|q| q.1).min().unwrap_or(0), run.iter().map(|q| q.1).max().unwrap_or(0));
+            let rect = Rect { lo: [x0 as f32 - 0.5 + 0.04, z0 as f32 - 0.5 + 0.04], hi: [x1 as f32 + 0.5 - 0.04, z1 as f32 + 0.5 - 0.04] };
+            let [w, d] = rect.size();
+            let [cx, cz] = rect.centre();
+            let side = if run.len() > 1 {
+                // A run turns its counter to run along it: the side whose turn fits the run's width and length best, its front to the room.
+                let cost = |s: Side| {
+                    let (ww, dd) = if matches!(s, Side::South | Side::North) { (w, d) } else { (d, w) };
+                    (ww / fit.x.max(0.01)).ln().abs() + (dd / fit.z.max(0.01)).ln().abs()
+                };
+                let mut sides = [Side::South, Side::East, Side::North, Side::West];
+                sides.sort_by(|p, q| {
+                    let toward = |s: Side| { let st = s.step(); (floor_mid.0 - cx) * st.0 as f32 + (floor_mid.1 - cz) * st.1 as f32 };
+                    (cost(*p) - 0.01 * toward(*p).signum()).total_cmp(&(cost(*q) - 0.01 * toward(*q).signum()))
+                });
+                sides[0]
+            } else {
+                nearest(start)
+            };
+            let rotation = Quat::from_rotation_y(side.yaw());
+            let (ww, dd) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
+            {
+                // The counter's run is one stretched bar; a single cell is one piece squeezed to it. Height kept.
+                let (scene, size) = art.run.as_ref().map_or((scene.clone(), art.size), |(sc, sz)| (sc.clone(), *sz));
+                let scale = Vec3::new(ww / size.x.max(0.01), 1., dd / size.z.max(0.01));
+                c.spawn((geo(), SceneRoot(scene), Transform::from_translation(Vec3::new(cx, 0., cz) + origin()).with_rotation(rotation).with_scale(scale)));
+            }
+        }
+    }
+    let _ = m;
+}
+
 
 /// FireRed block scenery for one map, offset by the current ORIGIN.
 /// FireRed's own ground on a Let's Go-dressed route (BL-3047 option B, D-184): a lattice at the height map's
@@ -1276,18 +1360,24 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
             }
         }
     }
+    // 0.17.1: a map on FireRed's own ground wears its area's measured ground colour away from any seam.
+    let base = ground_base(scenery.heights.get(id).and_then(|g| g.ground_tint), cave);
     move |x: f32, z: f32| {
         let depth = |dir: &str| match dir { "up" => z + 0.5, "down" => h - 0.5 - z, "left" => x + 0.5, _ => w - 0.5 - x };
         let nearest = edges.iter().min_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
         match nearest {
-            None => if cave { cave_tint } else { [1., 1., 1.] },
+            None => if cave { cave_tint } else { base },
             Some((_, t, false)) => *t,
             Some((dir, t, true)) => {
                 let k = (1. - depth(dir) / ROWS).clamp(0., 1.);
-                [1. + (t[0] - 1.) * k, 1. + (t[1] - 1.) * k, 1. + (t[2] - 1.) * k]
+                [base[0] + (t[0] - base[0]) * k, base[1] + (t[1] - base[1]) * k, base[2] + (t[2] - base[2]) * k]
             }
         }
     }
+}
+/// The tint of a map's grass away from every seam: its area's measured ground colour when the import made one, else none (white). A cave has its own.
+pub(crate) fn ground_base(measured: Option<[f32; 3]>, cave: bool) -> [f32; 3] {
+    if cave { [1., 1., 1.] } else { measured.unwrap_or([1., 1., 1.]) }
 }
 /// Which of spawn_ground's three pictures a quad wears: 2 the cliff picture for a face, else 1 the soil for a cave's floor, else 0 the grass.
 /// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
@@ -1364,10 +1454,13 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             let normal = Vec3::new(-dx, 1., -dz).normalize();
             let part = &mut parts[k];
             let first = part.0.len() as u32;
+            // A face's picture hangs from the top of its terrace (cliff_v), so the moss band sits at the face's top and its foot at the bottom.
+            let uphill = Vec2::new(dx, dz).normalize_or_zero();
+            let top = if k == 2 { Some(g.at((x0 + x1) / 2. + uphill.x * CLIFF_BACK, (z0 + z1) / 2. + uphill.y * CLIFF_BACK)) } else { None };
             for p in corners {
                 part.0.push(p.to_array());
                 part.1.push(normal.to_array());
-                part.2.push(if k == 2 { [p.x + p.z, -p.y * 2.] } else { [p.x, p.z] });
+                part.2.push(match top { Some(top) => [p.x + p.z, cliff_v(top, p.y)], None => [p.x, p.z] });
                 let t = if k == 2 { [1., 1., 1.] } else { tint(p.x, p.z) };
                 part.4.push([t[0], t[1], t[2], 1.]);
             }
@@ -1427,6 +1520,37 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     if cave {
         let standable = |x: i32, z: i32| m.in_bounds(Cell(x, z)) && !matches!(m.tiles[z as usize].as_bytes()[x as usize], b'X' | b'W' | b'L');
         super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &standable);
+    } else {
+        // 0.17.1: a cell with no Let's Go ground under it gets FireRed's own ground, never over water (the sea round a dock stays open sea).
+        let dry = |x: i32, z: i32| !g.neighbour.contains(&(x, z)) && (!m.in_bounds(Cell(x, z)) || m.tiles[z as usize].as_bytes()[x as usize] != b'W');
+        let all = fill.clone();
+        super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &dry);
+        // A water cell the model's ground leaves bare is sea at the harbour's own level, never a hole one sees black through.
+        if let Some(level) = g.water {
+            let step = 1. / g.res();
+            let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+            for (n, wet) in all.iter().enumerate() {
+                if !*wet || fill[n] {
+                    continue;
+                }
+                let (x, z) = (((n % cols.max(1)) as f32 + 0.5) * step - 0.5, ((n / cols.max(1)) as f32 + 0.5) * step - 0.5);
+                let first = pos.len() as u32;
+                for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+                    pos.push([x + dx * step, level - 0.03, z + dz * step]);
+                    nrm.push([0., 1., 0.]);
+                    uv.push([x + dx * step, z + dz * step]);
+                }
+                idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            }
+            if !idx.is_empty() {
+                let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+                    .with_inserted_indices(Indices::U32(idx));
+                c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
+            }
+        }
     }
     spawn_ground(c, a, meshes, m, g, Some(&fill), cave, 0.012, tint, beyond);
 }
@@ -1549,6 +1673,16 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
         .with_inserted_indices(Indices::U32(idx));
     c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::from_translation(origin()), NotShadowCaster));
 }
+/// How far back up a face (tiles) the terrace's top is sampled, to hang the cliff picture from it.
+const CLIFF_BACK: f32 = 0.75;
+/// The cliff picture's v at height `y` on a face whose terrace top is `top`: one picture per ledge step (FireRed's drop, half a tile), the moss
+/// band at the top and the foot at the bottom, whatever height the map stands at (the picture was tiled by world height, so its band fell
+/// anywhere on a face). A taller face repeats the picture downward.
+pub(crate) fn cliff_v(top: f32, y: f32) -> f32 {
+    (top - y).max(0.) / CLIFF_STEP
+}
+/// FireRed's ledge: one step of half a tile.
+const CLIFF_STEP: f32 = 0.5;
 /// The least fall across a ledge, in tiles, for which a lip is drawn on the drawn ground.
 const LIP_MIN_DROP: f32 = 0.2;
 /// How far past the map's edge the own-ground floor reaches (tiles), and how far under the lowest corner of its tile it lies.
@@ -1774,11 +1908,13 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
 /// dressed with the kit alone); `inset`: how far short of a run's ends the lip stops (where a ridge slopes down);
 /// `min_drop`: the lip is drawn only where the ground really falls at least this far across the ledge (a ledge
 /// FireRed has and the drawn ground has no face under stays without a lip).
-fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, front: f32, inset: f32, min_drop: f32) {
+fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, tint: &dyn Fn(f32, f32) -> [f32; 3], front: f32, inset: f32, min_drop: f32) {
     const R: f32 = 0.09;
     const RING: usize = 7;
     const STEP: f32 = 0.125;
     let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+    // The lip wears the ground's own tint (the grass beside it), vertex by vertex.
+    let mut colour = Vec::<[f32; 4]>::new();
     for run in super::world_fill::ledge_runs(m) {
         // In the run's own frame: u along it, v toward the drop. The lip sits on the high side, its outer face over
         // the drop; a mirrored frame (a north or an east drop) turns its triangles round.
@@ -1809,7 +1945,9 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 let q = at(u, vc + sv * R);
                 pos.push([q.x, y + sy * R * 0.8, q.z]);
                 nrm.push((Vec3::Y * sy + d * sv).normalize().to_array());
-                uv.push([u, r as f32 / (RING - 1) as f32]);
+                uv.push([q.x, q.z]);
+                let t = tint(q.x, q.z);
+                colour.push([t[0], t[1], t[2], 1.]);
             }
         }
         for k in 0..n as u32 {
@@ -1834,6 +1972,7 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colour)
         .with_inserted_indices(Indices::U32(idx));
     c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_lip.clone()), Transform::from_translation(origin())));
 }
@@ -2444,20 +2583,26 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         marks.spawn(c, meshes, picture.clone());
     }
     let mut walls = Quads::default();
-    for b in &plan.walls {
+    let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan);
+    for b in &drawn {
         walls.block(b.rect, b.height, look.wall.1);
     }
+    // 0.17.2: a cell that blocks the player is never drawn as open floor. A blocking cell its piece leaves open (a counter shorter than
+    // its group, the corner of a reception counter, a desk of legs) is covered by the room's own piece of that kind: a counter's run is
+    // lengthened with the counter's own mesh and material (turning the corner as FireRed's tiles do), anything else stands as the room's
+    // piece of its kind, one to a cell. Only a kind with no piece to stand gets a block of the room's wall, in its own picture.
+    spawn_fill(c, a, &mut walls, m, plan, look);
     walls.spawn(c, meshes, look.wall.0.clone());
     // The wall's second picture (a cabin's wood frame), over the sides of the wall blocks that reach the band.
     if let Some(trim) = &look.trim {
         let mut frame = Quads::default();
-        for b in plan.walls.iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH) - 0.01) {
+        for b in drawn.iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH) - 0.01) {
             frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
         }
         frame.spawn(c, meshes, trim.material.clone());
     }
     // RC-11g: the wall's foot is capped.
-    for b in plan.walls.iter().filter(|b| b.height == firered_native_prototype::rooms::LEDGE) {
+    for b in drawn.iter().filter(|b| b.height == firered_native_prototype::rooms::LEDGE) {
         let [cx, cz] = b.rect.centre();
         let [w, d] = b.rect.size();
         block(c, a, Vec3::new(cx, b.height + 0.02, cz), Vec3::new(w, 0.04, d + 0.04), WOOD);
@@ -3165,7 +3310,7 @@ fn spawn_scenery(
     if kit_on && !lg {
         use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
         timed!(sp.scenery, spawn_fillers(c, a, map, None, true, &bodies, &[]));
-        timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.));
+        timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|_, _| KIT_LEDGE_TOP, &|_, _| [1., 1., 1.], KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.));
     }
     // The kit's door table, on every map dressed with kit pieces (BL-3104).
     if kit_on && (!lg || overlay) {
@@ -3186,7 +3331,10 @@ fn spawn_scenery(
         if let (false, Some(g)) = (overlay, ground) {
             timed!(sp.terrain, spawn_hole_ground(c, a, meshes, map, g, &tint, &beyond));
         }
-        timed!(sp.scenery, spawn_fillers(c, a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
+        // A map with neither a height map nor FireRed's own ground (a dock the import drew whole) has nothing the fill stands on.
+        if ground.is_some() || overlay {
+            timed!(sp.scenery, spawn_fillers(c, a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
+        }
         if let (false, Some(cells)) = (overlay, ground.and_then(|g| g.grass_missing.as_ref())) {
             // SF-8: a map drawn by its own model gets the kit's grass on the tall-grass cells it has none on.
             timed!(sp.scenery, for &(x, z) in cells {
@@ -3196,7 +3344,7 @@ fn spawn_scenery(
         }
         // (a map made before the new importer keeps its old rule: lips only on its own ground)
         if let Some(g) = ground.filter(|g| own || g.walked_ground) {
-            timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|x, z| g.at(x, z), 0.5, 0., LIP_MIN_DROP));
+            timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|x, z| g.at(x, z), &tint, 0.5, 0., LIP_MIN_DROP));
         }
     }
     // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).
@@ -3383,6 +3531,10 @@ pub(super) struct LetsGoScene(pub String, pub usize);
 /// flag is set (Vermilion's S.S. ANNE, whose `removeobject` sets it when the ship leaves). With MAP SCENES off the fixture shows everyone.
 fn scene_gone(scenery: &models::Scenery, field: &field_screen::Field, session: &super::persistence::Session, p: &Preferences, id: &str, i: usize) -> bool {
     let Some((map, graphics)) = scenery.gone_with.get(&(id.to_string(), i)) else { return false };
+    // The harbour's own ship is taken away when the ship sails: ss_anne_screen draws the sailing one (never two ships).
+    if id == map && field.departure.begun() {
+        return true;
+    }
     if !(p.actor_scenes && p.field_scripts) {
         return false;
     }
@@ -3483,6 +3635,24 @@ pub(super) fn clear_view(world: &firered_native_prototype::World, map: &str, sce
         }
     }
     (pitch.max(PITCH_MOST), MIN_BOOM)
+}
+
+/// C40 (owner: the edge camera takes over too hard): how far toward the camera the view is looked at ahead, in tiles.
+const EDGE_EASE_TILES: f32 = 3.;
+
+/// `clear_view`, eased in over the last tiles before it bites: the view that player would have one and two tiles nearer to what
+/// stands behind him counts for 2/3 and 1/3 of the way, so the lift and the shorter boom begin early and meet the full guard at the
+/// wall instead of snapping there. Never less than `clear_view` at his own place, so RED is kept whole exactly as before.
+pub(super) fn eased_view(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, angle: f32, pitch: f32, longest: f32) -> (f32, f32) {
+    let (mut lifted, mut boom) = clear_view(world, map, scenery, letsgo, target, angle, pitch, longest);
+    let toward = Vec3::new(angle.sin(), 0., angle.cos());
+    for ring in [1., 2.] {
+        let w = 1. - ring / EDGE_EASE_TILES;
+        let (l, b) = clear_view(world, map, scenery, letsgo, target + toward * ring, angle, pitch, longest);
+        lifted = lifted.max(pitch + (l - pitch) * w);
+        boom = boom.min(longest + (b - longest) * w);
+    }
+    (lifted, boom.max(MIN_BOOM))
 }
 
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
@@ -3737,7 +3907,7 @@ pub(super) fn keep_instances(
         }
         // One file a frame (a scene's entities are all made in the frame its root is added).
         let i = missing[0];
-        c.spawn((SceneRoot(handles[i].clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), Visibility::Hidden, LetsGoScene(id.clone(), i)));
+        c.spawn((SceneRoot(handles[i].clone()), scenery.scene_transform(id, *o), Visibility::Hidden, LetsGoScene(id.clone(), i)));
         return;
     }
 }
@@ -3859,7 +4029,7 @@ pub(super) fn rebuild(
         match place {
             Some(_) if scene_gone(&scenery, &field, &session, &preferences, &scene.0, scene.1) => c.entity(e).despawn(),
             Some(((_, o), in_view)) if preferences.letsgo_scenery => {
-                transform.translation = *o + Vec3::Y * scenery.level(&scene.0);
+                *transform = scenery.scene_transform(&scene.0, *o);
                 *visibility = if in_view { Visibility::Inherited } else { Visibility::Hidden };
                 kept.push((scene.0.clone(), scene.1));
             }
@@ -3883,7 +4053,7 @@ pub(super) fn rebuild(
                 }
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
                     made_scenes += 1;
-                    c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), LetsGoScene(id.clone(), i)));
+                    c.spawn((SceneRoot(h.clone()), scenery.scene_transform(id, *o), LetsGoScene(id.clone(), i)));
                 }
             }
         }
@@ -3943,7 +4113,7 @@ pub(super) fn rebuild(
         Some((_, plan)) => {
             // RC-15: a stairs' own first step (the cell that warps beside the stairwell) is drawn as stairs, not as a mat.
             let steps = firered_native_prototype::rooms::stair_steps(m, &plan);
-            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).copied().chain(steps.iter().map(|(c, _)| *c)).collect();
+            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).chain(plan.door_cells.iter()).copied().chain(steps.iter().map(|(c, _)| *c)).collect();
             // RC-15a: a way that leads to a place the game does not have gets no mat.
             let leads = |x: &firered_native_prototype::Mat| x.cells.iter().all(|c| m.warps.iter().filter(|w| w.at == *c).all(|w| s.world.maps.iter().any(|n| n.id == w.map)));
             let rest: Vec<firered_native_prototype::Mat> = firered_native_prototype::mats(m).into_iter().filter(|x| !x.cells.iter().any(|c| door.contains(c)) && leads(x) && !firered_native_prototype::rooms::room(m).is_some_and(|r| x.cells.iter().any(|c| r.bare.contains(c)))).collect();
@@ -4199,9 +4369,9 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, pitch, frame_boom);
+        let (lifted, distance) = eased_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, pitch, frame_boom);
         let lift = lifted - pitch;
-        rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 12. } else { 3.5 }) * dt).exp()) };
+        rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(p.angle, pitch + rig.3);
         // While it is still being lifted the boom is what that way gives.
         let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
@@ -4273,7 +4443,7 @@ mod tests {
         let grass = Sway { base: Quat::IDENTITY, phase: 0., amount: 0.07 };
         let tree = Sway { base: Quat::IDENTITY, phase: 0., amount: 0.012 };
         let mut gust = Gust::default();
-        let ev = MarkEvent { serial: 1, marks: vec![("scorch".into(), 1.0)], side: 1, kind: "FIRE".into() };
+        let ev = MarkEvent { serial: 1, marks: vec![("scorch".into(), 1.0)], side: 1, kind: "FIRE".into(), clear: false };
         take_mark(&mut gust, Some(&ev), |side| {
             assert_eq!(side, 1);
             Vec3::new(10., 0., 10.)
@@ -4311,6 +4481,26 @@ mod tests {
         assert_eq!(map_light(true, "MAP_TYPE_INDOOR"), closed);
         for kind in ["MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"] {
             assert_eq!(map_light(false, kind), open, "{kind}");
+        }
+    }
+
+    /// 0.17.1: a map with a measured area ground colour wears it; one without (an older import) and a cave stay white.
+    #[test]
+    fn the_grass_wears_its_areas_measured_colour() {
+        assert_eq!(ground_base(Some([1.2, 0.9, 0.8]), false), [1.2, 0.9, 0.8]);
+        assert_eq!(ground_base(None, false), [1., 1., 1.]);
+        assert_eq!(ground_base(Some([1.2, 0.9, 0.8]), true), [1., 1., 1.]);
+    }
+
+    /// 0.17.1: a ledge face's cliff picture hangs from its terrace top: the same face at any height the map stands at wears the picture the same
+    /// way (top of the picture at the top edge, one whole picture over FireRed's half-tile drop).
+    #[test]
+    fn a_ledge_faces_picture_hangs_from_its_top_at_any_height() {
+        for top in [0.0f32, 1.5, 7.25] {
+            assert_eq!(cliff_v(top, top), 0.);
+            assert_eq!(cliff_v(top, top - 0.5), 1.);
+            assert_eq!(cliff_v(top, top - 0.25), 0.5);
+            assert_eq!(cliff_v(top, top + 0.1), 0., "never above the top");
         }
     }
 
@@ -4400,6 +4590,32 @@ mod tests {
         assert_eq!(squeeze_scale(7., 3., 6.85, 4.2), Vec3::new(1., 1., 3. / 4.2), "the Centers' counter: depth alone");
         assert_eq!(squeeze_scale(0.6, 2., 1., 1.), Vec3::new(0.6, 1., 1.), "width alone, never stretched");
         assert_eq!(squeeze_scale(0.4, 0.4, 1., 1.), Vec3::new(0.4, 1., 0.4), "both, past a half: counted, height kept");
+    }
+
+    /// C40: walking at what stands behind him, the camera's lift and boom move a little each tile (the pull eases in), never
+    /// less than the guard at his own place.
+    #[test]
+    fn the_edge_pull_eases_in_and_keeps_the_guard() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let scenery = models::Scenery::default();
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        // Pewter's south edge, the trees of row 24, a player walking south down column 45 toward them (the camera is south of him).
+        let mut last: Option<(f32, f32)> = None;
+        let mut worst_exact = 0f32;
+        let mut worst_eased = 0f32;
+        let mut prev_exact: Option<f32> = None;
+        for row in 14..=23 {
+            let target = Vec3::new(45., 0., row as f32) + Vec3::Y * 1.15;
+            let (el, eb) = eased_view(&world, "pewter", &scenery, false, target, 0., 0.42, longest);
+            let (xl, xb) = clear_view(&world, "pewter", &scenery, false, target, 0., 0.42, longest);
+            assert!(el >= xl - 1e-4 && eb <= xb + 1e-4, "row {row}: the guard holds ({el} {xl} {eb} {xb})");
+            assert!(eb >= MIN_BOOM, "row {row}: {eb}");
+            if let Some((pl, _)) = last { worst_eased = worst_eased.max(el - pl); }
+            if let Some(px) = prev_exact { worst_exact = worst_exact.max(xl - px); }
+            last = Some((el, eb));
+            prev_exact = Some(xl);
+        }
+        assert!(worst_exact == 0. || worst_eased < worst_exact, "eased {worst_eased} exact {worst_exact}");
     }
 
     /// What stands behind him never pulls the camera under the floor that keeps him whole in the frame: it is lifted over it

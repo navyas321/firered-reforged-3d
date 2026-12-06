@@ -4713,6 +4713,17 @@
    "note": "0.17.1: the top of the opened door (setmetatile)"
   },
   {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2ce",
+    "2cf",
+    "2d6",
+    "2d7"
+   ],
+   "kind": "shutter",
+   "note": "0.17.2: the Hideout's barrier while shut (set by the map's script with collision), drawn as Let's Go's shutter"
+  },
+  {
    "tileset": "secondary/pokemon_tower",
    "ids": [
     "285"

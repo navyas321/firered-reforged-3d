@@ -13,6 +13,7 @@
 //!
 //! - `window`: optional, true takes the whole window (the field's HUD and the darkness of a dark map, darkness.rs, which are
 //!   not part of the scene's own picture) instead of the scene's picture;
+//! - `ship`: optional, true puts the S.S. ANNE at her berth (FLAG_HIDE_SS_ANNE cleared) before the shot.
 //! - `lit`: optional, true or false sets FLASH's light (FLAG_SYS_FLASH_ACTIVE) before the shot: a dark map is lit or dark.
 //!
 //! `--sky-probe` (with `--shots`): wherever nothing of the world is drawn the picture is pure magenta (the clear
@@ -46,6 +47,8 @@ pub(super) struct Shot {
     pub through: bool,
     pub window: bool,
     pub lit: Option<bool>,
+    /// The S.S. ANNE is at her berth (FLAG_HIDE_SS_ANNE cleared before the shot, as with the ticket in hand).
+    pub ship: bool,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -94,6 +97,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 through: s["through"].as_bool() == Some(true),
                 window: s["window"].as_bool().unwrap_or(false),
                 lit: s["lit"].as_bool(),
+                ship: s["ship"].as_bool().unwrap_or(false),
             })
         })
         .collect()
@@ -167,6 +171,12 @@ pub(super) fn drive(
     if !w.placed {
         // A place past the map's edge is a place of the map beyond it (the player never stands past an edge: the game crosses it).
         let (map, x, z) = resolve(&s.world, &shot.map, shot.x, shot.z);
+        if shot.ship {
+            let data = firered_native_prototype::actors::Data::source();
+            for o in data.maps["ssanne_exterior"].objects.iter().filter(|o| o.graphics == "OBJ_EVENT_GFX_SS_ANNE") {
+                session.state.events.flag_clear(o.flag);
+            }
+        }
         let new_map = s.game.map != map;
         if new_map {
             s.place(&map, Cell(x.round() as i32, z.round() as i32), Some(Cell(0, -1)));

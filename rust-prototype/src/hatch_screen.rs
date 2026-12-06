@@ -407,6 +407,7 @@ pub(super) fn draw(
     mut white: Query<&mut BackgroundColor, (With<HatchWhite>, Without<HatchBlack>)>,
     (fonts, icons): (Option<Res<Fonts>>, Option<Res<Icons>>),
     mut shown: Local<Option<(Entity, String)>>,
+    pad: Res<super::gamepad::Pad>,
     portraits: Res<super::portraits::Portraits>,
     server: Res<AssetServer>,
 ) {
@@ -427,7 +428,8 @@ pub(super) fn draw(
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let line = run.line(&session.data);
-    let state = format!("{:?} {line} {}", run.step, stage.image().is_some());
+    let cue = super::field_hud::confirm_key(pad.shows_pad(), &pad);
+    let state = format!("{:?} {line} {} {cue}", run.step, stage.image().is_some());
     if shown.as_ref().is_some_and(|(_, s)| *s == state) {
         return;
     }
@@ -450,7 +452,7 @@ pub(super) fn draw(
                 Step::Scene => {}
                 Step::Hatched => {
                     root.spawn(Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), bottom: px(t::TEXT_BOX_BOTTOM), justify_content: JustifyContent::Center, ..default() })
-                        .with_children(|b| parts::text_box(b, &kit, None, &line, t::TEXT_BOX_W, Some(super::prompt_keys::OK)));
+                        .with_children(|b| parts::text_box(b, &kit, None, &line, t::TEXT_BOX_W, Some(&cue)));
                 }
                 Step::Ask(cursor) => {
                     root.spawn(Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), bottom: px(t::TEXT_BOX_BOTTOM), justify_content: JustifyContent::Center, ..default() })
