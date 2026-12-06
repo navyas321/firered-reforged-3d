@@ -313,10 +313,20 @@ fn ev_chart(p: &mut ChildSpawnerCommands, kit: &Kit, evs: [u8; 6]) {
             let (a, b) = (point(spokes[k].angle, t::EV_CHART_RADIUS), point(spokes[(k + 1) % 6].angle, t::EV_CHART_RADIUS));
             chart.spawn(chart_bar(a, b, t::EV_RING_W, t::INK_SOFT));
         }
-        for s in &spokes {
-            if s.reach > 0. {
-                chart.spawn(chart_bar((0., 0.), point(s.angle, s.reach * t::EV_CHART_RADIUS), t::EV_SPOKE_W, if s.at_limit { t::GOLD } else { t::EV_SPOKE }));
+        // The fill: the whole polygon from the centre through the six tips, as rows (never a spoke that is missing at 0 EVs), the line over it.
+        let tips = firered_native_prototype::judge::fill(evs, t::EV_CHART_RADIUS);
+        for tri in &tips {
+            for (x, y, w) in firered_native_prototype::judge::strips(tri, t::EV_FILL_ROW) {
+                chart.spawn((
+                    Node { position_type: PositionType::Absolute, left: px(half + x), top: px(half + y), width: px(w + 0.5), height: px(t::EV_FILL_ROW + 0.5), ..default() },
+                    BackgroundColor(t::EV_FILL),
+                ));
             }
+        }
+        for tri in &tips {
+            chart.spawn(chart_bar(tri[1], tri[2], t::EV_OUTLINE_W, t::EV_SPOKE));
+        }
+        for s in &spokes {
             let label = point(s.angle, t::EV_LABEL_AT);
             chart
                 .spawn(Node {
@@ -461,6 +471,11 @@ fn highlighted(team: &Team, known: usize) -> usize {
     .min(known.saturating_sub(1))
 }
 
+/// The ability's name and FireRed's line, from the one line `panel_lines` makes of them ("BLAZE: Ups FIRE moves in a pinch.").
+fn ability_parts(line: &str) -> (&str, &str) {
+    line.split_once(": ").unwrap_or((line, ""))
+}
+
 /// The ability the Pokémon has (its kind's first or second, by its ability bit) and FireRed's line for it.
 fn ability(data: &Data, m: &Pokemon) -> (String, String) {
     let Some(info) = data.kind_row(m.species, m.form) else { return Default::default() };
@@ -495,9 +510,9 @@ pub(super) fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rule
         // team's other Pokemon, on the MOVES page to its other moves. A only where it does something (SU-3).
         // A move is picked up: up and down choose the place, A or SELECT puts it there, B puts it back.
         Mode::Summary(2) if team.swapping.is_some() => vec![p(updown, "CHOOSE"), p(a, "SWITCH HERE"), p(b, "PUT BACK")],
-        Mode::Summary(2) if rules.remember_moves && moves_known > 1 => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(a, "MOVE MEMORY"), p(select, "SWITCH"), p(b, "BACK")],
-        Mode::Summary(2) if moves_known > 1 => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(select, "SWITCH"), p(b, "BACK")],
-        Mode::Summary(2) if rules.remember_moves => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(a, "MOVE MEMORY"), p(b, "BACK")],
+        Mode::Summary(2) if rules.remember_moves && moves_known > 1 && !team.boxed => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(a, "MOVE MEMORY"), p(select, "SWITCH"), p(b, "BACK")],
+        Mode::Summary(2) if moves_known > 1 && !team.boxed => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(select, "SWITCH"), p(b, "BACK")],
+        Mode::Summary(2) if rules.remember_moves && !team.boxed => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(a, "MOVE MEMORY"), p(b, "BACK")],
         Mode::Summary(2) => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(b, "BACK")],
         // JE-1: the JUDGE's key on SKILLS once the aide has given it (Modern); it turns the numbers into words and back.
         Mode::Summary(1) if judge_ready => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "POKéMON"), p(a, if team.judge { "STATS" } else { "JUDGE" }), p(b, "BACK")],
@@ -882,7 +897,8 @@ pub(super) fn draw(
                                 cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|right| {
                                     right.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|id| identity(id));
                                     if let Some(line) = lines.get(7) {
-                                        right.spawn(kit.text(t::BODY, line.clone(), t::INK));
+                                        let (name, said) = ability_parts(line);
+                                        parts::ability_card(right, &kit, name, said);
                                     }
                                     right.spawn(Node { flex_grow: 1., justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }).with_children(|mid| ev_chart(mid, &kit, m.evs));
                                 });
@@ -1049,7 +1065,8 @@ pub(super) fn draw(
                                                 }
                                             });
                                             if let Some(line) = lines.get(7) {
-                                                left.spawn(kit.text(t::BODY, line.clone(), t::INK));
+                                                let (name, said) = ability_parts(line);
+                                                parts::ability_card(left, &kit, name, said);
                                             }
                                         });
                                         if !shown.chart.is_empty() {
@@ -1155,7 +1172,9 @@ mod tests {
         let info_rows = 1. + (8f32 - 1.) / 2.;
         let info = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(0)) + t::PANEL_ROW_GAP + rows(info_rows.ceil(), t::CARD_ROW_GAP);
         // SKILLS: the disc over its stat rows (eight, two apart), whole in one column.
-        let skills = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(1)) + t::SKILLS_DISC_GAP + rows(8., t::SKILLS_STAT_GAP);
+        // The ability stands under them as a card of its own: the label row (the chip) and two lines of FireRed's line.
+        let ability_card = 2. * t::ABILITY_PAD + t::TYPE_CHIP_H.max(line(t::NUMBER)) + t::ABILITY_GAP + 2. * line(t::BODY_SMALL);
+        let skills = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(1)) + t::SKILLS_DISC_GAP + rows(7., t::SKILLS_STAT_GAP) + t::SKILLS_STAT_GAP + ability_card;
         // MOVES: four rows (the chip, or the name, and the row's padding), then POWER and ACCURACY and up to three lines of FireRed's line.
         let move_row = t::TYPE_CHIP_H.max(line(t::ROW_NAME)) + 2. * t::MOVE_ROW_PAD.1;
         let moves = 2. * t::PANEL_PAD + disc_size(&Mode::Summary(2)) + t::PANEL_ROW_GAP + 4. * move_row + 3. * t::CARD_ROW_GAP + t::CARD_ROW_GAP + line(t::ROW_NAME) + t::CARD_ROW_GAP + 3. * line(t::BODY_SMALL);

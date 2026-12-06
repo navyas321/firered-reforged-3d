@@ -484,6 +484,16 @@ pub const SKILLS_STAT_GAP: f32 = 2.;
 pub const EV_LABEL_H: f32 = 22.;
 pub const EV_SPARKLE: f32 = 22.;
 pub const EV_SPOKE: Color = Color::srgb_u8(0x3E, 0x86, 0xD8);
+/// The ability card of SKILLS: its padding, the gap between its label row and its line, its corners and its chip's colour.
+pub const ABILITY_PAD: f32 = 10.;
+pub const ABILITY_GAP: f32 = 4.;
+pub const ABILITY_RADIUS: f32 = 12.;
+pub const ABILITY_CHIP: Color = Color::srgb_u8(0x5D, 0x6C, 0x82);
+/// The chart's fill (the whole polygon) and the line round it.
+pub const EV_FILL: Color = Color::srgb_u8(0x9C, 0xC6, 0xF2);
+pub const EV_OUTLINE_W: f32 = 4.;
+/// The fill is laid in rows this tall (the UI has no polygon).
+pub const EV_FILL_ROW: f32 = 2.;
 /// The category chips (BL-2989 G2): physical, special, status.
 pub const CATEGORY_PHYSICAL: Color = Color::srgb_u8(0xC0, 0x3A, 0x1E);
 pub const CATEGORY_SPECIAL: Color = Color::srgb_u8(0x2C, 0x5C, 0xB8);

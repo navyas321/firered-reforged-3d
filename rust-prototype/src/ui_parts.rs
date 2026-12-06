@@ -296,6 +296,27 @@ pub fn small_chip(p: &mut ChildSpawnerCommands, kit: &Kit, word: &str, colour: C
     .with_child(kit.text(t::SMALL_CHIP, word, t::on_colour(colour)));
 }
 
+/// The ability as a small card of its own (SKILLS): the word ABILITY and the name in a chip like a type's, FireRed's line beneath it.
+pub fn ability_card(p: &mut ChildSpawnerCommands, kit: &Kit, name: &str, line: &str) {
+    p.spawn((
+        Node { width: percent(100.), flex_direction: FlexDirection::Column, row_gap: px(t::ABILITY_GAP), padding: UiRect::all(px(t::ABILITY_PAD)), ..default() },
+        BackgroundColor(t::PAPER_2),
+        round(t::ABILITY_RADIUS),
+    ))
+    .with_children(|card| {
+        card.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|row| {
+            row.spawn(kit.text(t::NUMBER, "ABILITY", t::INK_SOFT));
+            row.spawn((
+                Node { height: px(t::TYPE_CHIP_H), padding: UiRect::horizontal(px(t::TYPE_CHIP_PAD)), align_items: AlignItems::Center, ..default() },
+                BackgroundColor(t::ABILITY_CHIP),
+                round(t::TYPE_CHIP_H / 2.),
+            ))
+            .with_child(kit.text(t::TYPE_CHIP, name, t::on_colour(t::ABILITY_CHIP)));
+        });
+        card.spawn(kit.text(t::BODY_SMALL, line, t::INK_SOFT));
+    });
+}
+
 /// A gender sign, drawn (U-4).
 pub fn gender_chip(p: &mut ChildSpawnerCommands, kit: &Kit, g: Gender) {
     let (icon, colour) = match g {

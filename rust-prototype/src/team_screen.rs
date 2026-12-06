@@ -167,6 +167,9 @@ pub(super) struct Team {
     /// The JUDGE is on (JE-1): the SKILLS page shows each stat's word in place of its number. A on SKILLS turns it on and off (once
     /// `judge::unlocked`); any other page, or closing the screen, ends it.
     pub judge: bool,
+    /// Opened by the boxes' SUMMARY (boxes_screen.rs): the Summary of a party or a boxed Pokemon, up and down stepping through them,
+    /// B back to the boxes. Nothing on it changes the Pokemon (a boxed one is a copy): no MOVE MEMORY, no move switching.
+    pub boxed: bool,
 }
 
 /// One press on the open screen.
@@ -298,6 +301,7 @@ impl Team {
         self.from_party = false;
         self.deleter = false;
         self.deleter_answer = None;
+        self.boxed = false;
     }
     /// A script's Move Deleter (`special SelectMoveDeleterMove`, party_menu_specials.c 44): the moves of the Pokemon in `slot`, "Which
     /// move should be forgotten?", the cursor on the first.
@@ -460,8 +464,9 @@ impl Team {
                 self.move_cursor = 0;
             }
             // A on the MOVES page opens the small menu (SU-3; the caller leaves A out when MOVE MEMORY is off).
-            (Mode::Summary(2), Press::Confirm) => self.mode = Mode::MovesMenu(0),
+            (Mode::Summary(2), Press::Confirm) if !self.boxed => self.mode = Mode::MovesMenu(0),
             (Mode::Summary(_), Press::Confirm) => {}
+            (Mode::Summary(_), Press::Back) if self.boxed => self.close(),
             (Mode::Summary(_), Press::Back) => self.mode = Mode::Actions(0),
             // The keys of the small menu, REMEMBER A MOVE and FORGET A MOVE need the Pokemon's moves: `menu_press`, `remember_press`.
             (Mode::MovesMenu(_) | Mode::Forget(..) | Mode::ForgetAsk(..) | Mode::Remember(_) | Mode::RememberForget(..), _) => {}
@@ -642,7 +647,7 @@ pub(super) fn controls(
     team.just_closed = false;
     team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
     // The boxes have the keys while they are open; the POKéMON screen waits under them.
-    if team.open && boxes.blocks_field() {
+    if team.open && boxes.blocks_field() && !boxes.viewing() {
         return;
     }
     if !team.open {
@@ -710,7 +715,7 @@ pub(super) fn controls(
     if team.mode != Mode::Summary(2) {
         team.swapping = None;
     }
-    if team.mode == Mode::Summary(2) && keys.just_pressed(SELECT_KEY) {
+    if team.mode == Mode::Summary(2) && !team.boxed && keys.just_pressed(SELECT_KEY) {
         select_moves(&mut team, &mut session);
         return;
     }
@@ -1130,7 +1135,7 @@ fn mode_press(team: &mut Team, press: Press, session: &mut persistence::Session,
     }
     // MOVE MEMORY (the rule, BL-2989 G1; SU-3, SU-5): A on the MOVES page opens its menu only with the rule on; with it
     // off A does nothing on any page (the prompt bar shows no A either).
-    if matches!(team.mode, Mode::Summary(_)) && press == Press::Confirm && !(team.mode == Mode::Summary(2) && session.state.rules().remember_moves) {
+    if matches!(team.mode, Mode::Summary(_)) && press == Press::Confirm && !(team.mode == Mode::Summary(2) && session.state.rules().remember_moves && !team.boxed) {
         return true;
     }
     // On the MOVES page up and down move the highlighted move.

@@ -2715,6 +2715,31 @@ impl State {
         self.party.push(mon);
         Ok(Ok(self.party.len() - 1))
     }
+    /// Whether RELEASE may take the party's slot (never the last Pokémon that can fight).
+    pub fn can_release_party(&self, slot: usize) -> bool {
+        slot < self.party.len() && self.fighter_left(slot, None)
+    }
+    /// RELEASE (FireRed's box menu) of a party Pokémon: gone for good, except the last one that can fight.
+    pub fn release_party(&mut self, slot: usize) -> Result<(), BoxRefusal> {
+        if slot >= self.party.len() {
+            return Err(BoxRefusal::Empty);
+        }
+        if !self.fighter_left(slot, None) {
+            return Err(BoxRefusal::LastFighter);
+        }
+        self.party.remove(slot);
+        Ok(())
+    }
+    /// RELEASE of a boxed Pokémon: gone for good.
+    pub fn release_box(&mut self, box_id: usize, index: usize) -> Result<(), BoxRefusal> {
+        match self.storage.boxes.get_mut(box_id).and_then(|b| b.get_mut(index)) {
+            Some(slot @ Some(_)) => {
+                *slot = None;
+                Ok(())
+            }
+            _ => Err(BoxRefusal::Empty),
+        }
+    }
     /// MOVE between a party slot and a box slot: a swap, or a plain deposit into an empty box slot.
     pub fn swap_party_box(&mut self, data: &Data, slot: usize, box_id: usize, index: usize, keep: bool) -> Result<Result<(), BoxRefusal>, String> {
         if slot >= self.party.len() || self.storage.boxes.get(box_id).and_then(|b| b.get(index)).is_none() {
