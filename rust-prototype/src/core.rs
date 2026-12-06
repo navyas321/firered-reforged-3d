@@ -1106,11 +1106,23 @@ impl BoxPokemon {
         Ok(mon)
     }
 }
+/// Where RELEASE takes a Pokémon from: a party slot, or a place (box, slot) of a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleaseAt {
+    Party(usize),
+    Box(usize, usize),
+}
 /// Why a box action is refused (FireRed's lines, `boxes_line`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoxRefusal {
     /// The last Pokémon that can fight would leave the party.
     LastFighter,
+    /// RELEASE of an EGG ("You can't release an EGG.").
+    Egg,
+    /// RELEASE of a Pokémon holding MAIL ("Please remove the MAIL.").
+    Mail,
+    /// RELEASE of the last Pokémon that knows SURF or DIVE: FireRed lets it go and gives it back.
+    HmUser,
     PartyFull,
     BoxFull,
     Empty,
@@ -2729,30 +2741,75 @@ impl State {
         self.party.push(mon);
         Ok(Ok(self.party.len() - 1))
     }
-    /// Whether RELEASE may take the party's slot (never the last Pokémon that can fight).
-    pub fn can_release_party(&self, slot: usize) -> bool {
-        slot < self.party.len() && self.fighter_left(slot, None)
-    }
-    /// RELEASE (FireRed's box menu) of a party Pokémon: gone for good, except the last one that can fight.
-    pub fn release_party(&mut self, slot: usize) -> Result<(), BoxRefusal> {
-        if slot >= self.party.len() {
-            return Err(BoxRefusal::Empty);
-        }
-        if !self.fighter_left(slot, None) {
-            return Err(BoxRefusal::LastFighter);
-        }
-        self.party.remove(slot);
-        Ok(())
-    }
-    /// RELEASE of a boxed Pokémon: gone for good.
-    pub fn release_box(&mut self, box_id: usize, index: usize) -> Result<(), BoxRefusal> {
-        match self.storage.boxes.get_mut(box_id).and_then(|b| b.get_mut(index)) {
-            Some(slot @ Some(_)) => {
-                *slot = None;
-                Ok(())
+    /// What RELEASE checks before it asks (pokemon_storage_system_tasks.c, Task_PokeStorageMain MENU_TEXT_RELEASE): the last Pokémon that can
+    /// fight stays (party only), an EGG cannot be released, nor a Pokémon holding MAIL. `None` when the question may be asked.
+    pub fn release_refusal(&self, data: &Data, at: ReleaseAt) -> Option<BoxRefusal> {
+        let (egg, held) = match at {
+            ReleaseAt::Party(slot) => {
+                let Some(m) = self.party.get(slot) else { return Some(BoxRefusal::Empty) };
+                if !self.fighter_left(slot, None) {
+                    return Some(BoxRefusal::LastFighter);
+                }
+                (m.is_egg, m.held_item)
             }
-            _ => Err(BoxRefusal::Empty),
+            ReleaseAt::Box(b, i) => {
+                let Some(Some(m)) = self.storage.boxes.get(b).and_then(|bx| bx.get(i)) else { return Some(BoxRefusal::Empty) };
+                (m.is_egg, m.held_item)
+            }
+        };
+        if egg {
+            return Some(BoxRefusal::Egg);
         }
+        if held != 0 && crate::held_items::is_mail(data, held) {
+            return Some(BoxRefusal::Mail);
+        }
+        None
+    }
+    /// RunCanReleaseMon (pokemon_storage_system_data.c 784): a Pokémon that knows SURF or DIVE may go only when another Pokémon, in the party
+    /// or in any box, knows each of them it knows; else FireRed lets it go and gives it back ("Surprise!").
+    fn hm_user_left(&self, data: &Data, at: ReleaseAt) -> bool {
+        let (surf, dive) = (data.ids.get("MOVE_SURF").copied().unwrap_or(u16::MAX), data.ids.get("MOVE_DIVE").copied().unwrap_or(u16::MAX));
+        let knows = |moves: &[u16; 4], id: u16| moves.contains(&id);
+        let own = match at {
+            ReleaseAt::Party(slot) => self.party.get(slot).map(|m| m.moves),
+            ReleaseAt::Box(b, i) => self.storage.boxes.get(b).and_then(|bx| bx.get(i)).and_then(|m| m.as_ref().map(|m| m.moves)),
+        };
+        let Some(own) = own else { return true };
+        let (mut surf_only, mut dive_only) = (knows(&own, surf), knows(&own, dive));
+        if !(surf_only || dive_only) {
+            return true;
+        }
+        for (i, m) in self.party.iter().enumerate() {
+            if at != ReleaseAt::Party(i) {
+                surf_only &= !knows(&m.moves, surf);
+                dive_only &= !knows(&m.moves, dive);
+            }
+        }
+        for (b, bx) in self.storage.boxes.iter().enumerate() {
+            for (i, m) in bx.iter().enumerate() {
+                if let Some(m) = m.as_ref().filter(|_| at != ReleaseAt::Box(b, i)) {
+                    surf_only &= !knows(&m.moves, surf);
+                    dive_only &= !knows(&m.moves, dive);
+                }
+            }
+        }
+        !(surf_only || dive_only)
+    }
+    /// RELEASE (FireRed's box menu): gone for good unless one of `release_refusal`'s or RunCanReleaseMon's checks says no.
+    pub fn release(&mut self, data: &Data, at: ReleaseAt) -> Result<(), BoxRefusal> {
+        if let Some(r) = self.release_refusal(data, at) {
+            return Err(r);
+        }
+        if !self.hm_user_left(data, at) {
+            return Err(BoxRefusal::HmUser);
+        }
+        match at {
+            ReleaseAt::Party(slot) => {
+                self.party.remove(slot);
+            }
+            ReleaseAt::Box(b, i) => self.storage.boxes[b][i] = None,
+        }
+        Ok(())
     }
     /// MOVE between a party slot and a box slot: a swap, or a plain deposit into an empty box slot.
     pub fn swap_party_box(&mut self, data: &Data, slot: usize, box_id: usize, index: usize, keep: bool) -> Result<Result<(), BoxRefusal>, String> {
@@ -3704,7 +3761,57 @@ mod evolution_tests {
 
 #[cfg(test)]
 mod box_tests {
-    use super::{BoxRefusal, Data, OtId, Pokemon, State};
+    use super::{BoxRefusal, Data, OtId, Pokemon, ReleaseAt, State};
+
+    /// RELEASE's checks (pokemon_storage_system_tasks.c MENU_TEXT_RELEASE, RunCanReleaseMon), one rule for the party and the boxes: an EGG is
+    /// refused, MAIL is refused, the last fighter stays, and the last Pokemon that knows SURF or DIVE is "released" and comes back; with another
+    /// that knows it (party or box) it goes.
+    #[test]
+    fn release_follows_runcanreleasemon() {
+        let (data, mut s) = team(3);
+        let (surf, dive) = (data.ids["MOVE_SURF"], data.ids["MOVE_DIVE"]);
+        // An EGG, in the party and in a box.
+        s.party[1].is_egg = true;
+        assert_eq!(s.release(&data, ReleaseAt::Party(1)), Err(BoxRefusal::Egg));
+        s.party[1].is_egg = false;
+        let mut egg = s.party[2].clone();
+        egg.is_egg = true;
+        s.storage.boxes[0][0] = Some(egg.into());
+        assert_eq!(s.release(&data, ReleaseAt::Box(0, 0)), Err(BoxRefusal::Egg));
+        assert_eq!(s.storage.boxes[0][0].is_some(), true);
+        // MAIL.
+        s.party[1].held_item = data.ids["ITEM_RETRO_MAIL"];
+        assert_eq!(s.release(&data, ReleaseAt::Party(1)), Err(BoxRefusal::Mail));
+        s.party[1].held_item = 0;
+        let mut mailed = s.party[2].clone();
+        mailed.held_item = data.ids["ITEM_RETRO_MAIL"];
+        s.storage.boxes[0][1] = Some(mailed.into());
+        assert_eq!(s.release(&data, ReleaseAt::Box(0, 1)), Err(BoxRefusal::Mail));
+        // The last Pokemon that can fight stays.
+        for m in s.party.iter_mut().skip(1) {
+            m.hp = 0;
+        }
+        assert_eq!(s.release(&data, ReleaseAt::Party(0)), Err(BoxRefusal::LastFighter));
+        for m in s.party.iter_mut() {
+            m.hp = 10;
+        }
+        // The last that knows SURF comes back; DIVE too; with a second that knows it, it goes.
+        s.party[1].moves[0] = surf;
+        assert_eq!(s.release(&data, ReleaseAt::Party(1)), Err(BoxRefusal::HmUser));
+        assert_eq!(s.party.len(), 3);
+        let mut other = s.party[2].clone();
+        other.moves[0] = surf;
+        s.storage.boxes[1][5] = Some(other.into());
+        assert_eq!(s.release(&data, ReleaseAt::Party(1)), Ok(()));
+        assert_eq!(s.party.len(), 2);
+        s.party[1].moves[1] = dive;
+        assert_eq!(s.release(&data, ReleaseAt::Party(1)), Err(BoxRefusal::HmUser), "the box's one knows SURF, not DIVE");
+        // A boxed one is the same rule, and a box's own copy does not count for itself.
+        assert_eq!(s.release(&data, ReleaseAt::Box(1, 5)), Err(BoxRefusal::HmUser), "now the boxed one is the last that knows SURF");
+        s.party[0].moves[0] = surf;
+        assert_eq!(s.release(&data, ReleaseAt::Box(1, 5)), Ok(()), "a party member knows SURF too");
+        assert!(s.storage.boxes[1][5].is_none());
+    }
 
     fn team(n: usize) -> (Data, State) {
         let data = Data::source();

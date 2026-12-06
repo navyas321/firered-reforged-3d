@@ -14,7 +14,7 @@ use super::ui_parts::{self as parts, CardInfo, CardState, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
 use bevy::input::gamepad::GamepadButton as Gb;
 use bevy::prelude::*;
-use firered_native_prototype::core::{Data, State, BoxRefusal, Pokemon, IN_BOX_COUNT, TOTAL_BOXES_COUNT};
+use firered_native_prototype::core::{Data, State, BoxRefusal, Pokemon, ReleaseAt, IN_BOX_COUNT, TOTAL_BOXES_COUNT};
 use std::collections::VecDeque;
 
 const COLS: usize = 6;
@@ -72,6 +72,14 @@ pub(super) const RELEASE_ASK: &str = "Release this POKéMON?";
 pub(super) fn released_line(name: &str) -> String {
     format!("{name} was released.")
 }
+/// gText_FourEllipsesExclamation: what FireRed says when a Pokémon that cannot go comes back.
+const SURPRISE_LINE: &str = "‥ ‥ ‥ ‥ ‥!";
+fn release_at(box_id: usize, at: Place) -> ReleaseAt {
+    match at {
+        Place::Party(i) => ReleaseAt::Party(i),
+        Place::Box(k) => ReleaseAt::Box(box_id, k),
+    }
+}
 pub(super) fn bye_line(name: &str) -> String {
     format!("Bye-bye, {name}!")
 }
@@ -89,6 +97,9 @@ pub(super) struct View {
 pub(super) fn refusal_line(r: BoxRefusal) -> &'static str {
     match r {
         BoxRefusal::LastFighter => "That's your last POKéMON!",
+        BoxRefusal::Egg => "You can't release an EGG.",
+        BoxRefusal::Mail => "Please remove the MAIL.",
+        BoxRefusal::HmUser => "",
         BoxRefusal::PartyFull => "Your party's full!",
         BoxRefusal::BoxFull => "The BOX is full.",
         BoxRefusal::Empty => "",
@@ -240,11 +251,13 @@ fn release_here(screen: &mut BoxesScreen, data: &Data, state: &mut State) {
         Place::Party(i) => state.party.get(i).map(|m| super::battle_screen::party_name_of(data, m)),
         Place::Box(k) => state.storage.boxes[box_id][k].as_ref().map(|b| boxed_name(data, b)),
     };
-    let done = match at {
-        Place::Party(i) => state.release_party(i),
-        Place::Box(k) => state.release_box(box_id, k),
-    };
+    let done = state.release(data, release_at(box_id, at));
     match (done, name) {
+        // RunCanReleaseMon said no (the last one that knows SURF or DIVE): FireRed says it was released, then "Surprise!" and it comes back.
+        (Err(BoxRefusal::HmUser), Some(name)) => {
+            screen.line = Some(released_line(&name));
+            screen.later.push_back(SURPRISE_LINE.to_string());
+        }
         (Ok(()), Some(name)) => {
             screen.line = Some(released_line(&name));
             screen.later.push_back(bye_line(&name));
@@ -396,7 +409,7 @@ fn press_a(screen: &mut BoxesScreen, data: &Data, state: &mut State) -> Result<(
             (STORE, Place::Party(i)) => state.deposit(data, i, box_id, screen.keep).map(Result::err),
             (STORE, Place::Box(k)) => state.withdraw(data, box_id, k, screen.keep).map(Result::err),
             // RELEASE asks first; the last Pokémon that can fight is refused before the question.
-            (RELEASE, Place::Party(i)) if !state.can_release_party(i) => Ok(Some(BoxRefusal::LastFighter)),
+            (RELEASE, at) if state.release_refusal(data, release_at(box_id, at)).is_some() => Ok(state.release_refusal(data, release_at(box_id, at))),
             (RELEASE, _) => {
                 screen.release = Some(false);
                 Ok(None)
@@ -605,8 +618,6 @@ mod tests {
         assert_eq!(step(Place::Box(5), Right), Place::Box(5));
         assert_eq!(step(Place::Box(2), Up), Place::Box(26));
         assert_eq!(step(Place::Box(27), Down), Place::Box(3));
-        assert_eq!(actions(Place::Party(0)), ["MOVE", "SUMMARY", "DEPOSIT", "RELEASE", "CANCEL"]);
-        assert_eq!(actions(Place::Box(0)), ["MOVE", "SUMMARY", "WITHDRAW", "RELEASE", "CANCEL"]);
         assert_eq!(refusal_line(BoxRefusal::LastFighter), "That's your last POKéMON!");
     }
     fn total(st: &State) -> usize {

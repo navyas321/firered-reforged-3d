@@ -1558,6 +1558,7 @@ mod tests {
         assert!(team.tutor.is_none() && team.item.is_none());
 
         // 2. TUTOR, NOT ABLE: A gives FireRed's two lines and the screen closes.
+        let known_before = session.state.party[1].moves;
         session.state.party[0].moves = four;
         let mut team = Team::default();
         team.open_for_tutor(tutor);
@@ -1567,7 +1568,7 @@ mod tests {
         while team.open {
             press(&mut team, &mut session, a, "A on a line", &mut said);
         }
-        assert_eq!(session.state.party[1].moves.iter().filter(|m| **m != 0).count(), session.state.party[1].moves.iter().filter(|m| **m != 0).count());
+        assert_eq!(session.state.party[1].moves, known_before, "NOT ABLE taught nothing");
 
         // 3. TUTOR, LEARNED: the "already knows" line and the screen closes.
         let mut team = Team::default();

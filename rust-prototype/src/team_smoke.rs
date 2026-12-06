@@ -1829,6 +1829,7 @@ pub(super) fn drive(
         }
         1365 => {
             sm.check("B closes the box's summary and the box is back where it was", !boxes.viewing() && boxes.open && boxes.cursor == super::boxes_screen::Place::Box(0), format!("viewing {} cursor {:?}", boxes.viewing(), boxes.cursor));
+            sm.check("the START menu did not open over the boxes when the summary closed", !menu.open && boxes.open && !session.party_lent, format!("menu {}, lent {}", menu.open, session.party_lent));
             keys.press(KeyCode::ShiftLeft);
             sm.step = 137;
             sm.wait = 20;
