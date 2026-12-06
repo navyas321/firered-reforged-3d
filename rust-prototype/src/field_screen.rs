@@ -1127,6 +1127,7 @@ fn start_trainer_battle(
     );
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
+    set_ai(&mut battle.battle, &session.state, Some(t.cls.as_str()));
     set_mega(&mut battle.battle, &session.data, &session.state, battle.modern);
     if mega.is_some() {
         battle.battle.set_mega_opponent(&t.name);
@@ -1205,6 +1206,7 @@ fn start_double_battle(
     battle.battle = Battle::from_double(&battle.data, mine, foes, session.state.rng.state)?;
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
+    set_ai(&mut battle.battle, &session.state, Some(t.cls.as_str()));
     set_mega(&mut battle.battle, &session.data, &session.state, battle.modern);
     battle.battle.set_badges(badge_bits(&session.state));
     battle.battle.set_obedience_badges(real_badge_bits(&session.state));
@@ -2226,6 +2228,16 @@ pub(super) fn real_badge_bits(state: &firered_native_prototype::core::State) -> 
 
 /// MEGA EVOLUTION as a battle starts (MG-1, MG-4): the rules row (on only with MODERN BATTLES' numbers, as every Modern rule here)
 /// and whether the bag holds the KEY STONE. The other side's Key Stone is the trainer logic's, never given here.
+/// TRAINERS and WILD POKEMON (0.19.0 TA-1, TA-2): how this battle's foes choose their moves, from the rows and the trainer's class (`class`, None
+/// for a wild Pokemon).
+pub(super) fn set_ai(battle: &mut firered_native_prototype::battle::Battle, state: &firered_native_prototype::core::State, class: Option<&str>) {
+    let rules = state.rules();
+    battle.smart_ai = firered_native_prototype::ai_smart::Rules {
+        smart_trainers: rules.smart_trainers(),
+        sensible_wild: rules.sensible_wild(),
+        level: class.map(firered_native_prototype::ai_smart::level_of_class).unwrap_or_default(),
+    };
+}
 pub(super) fn set_mega(battle: &mut firered_native_prototype::battle::Battle, data: &firered_native_prototype::core::Data, state: &firered_native_prototype::core::State, modern: bool) {
     battle.set_mega_rule(state.rules().mega_evolution() && modern);
     battle.set_key_stone(0, state.bag.has(data, firered_native_prototype::mega::KEY_STONE_ITEM, 1));
@@ -2407,6 +2419,7 @@ pub(super) fn begin_wild_battle_as(
     battle.battle.ground = rule_ground(simulation);
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.set_modern_abilities(state.rules().abilities() && battle.modern);
+    set_ai(&mut battle.battle, state, None);
     set_mega(&mut battle.battle, data, state, battle.modern);
     battle.battle.set_badges(badge_bits(state));
     battle.battle.set_obedience_badges(real_badge_bits(state));

@@ -2007,12 +2007,58 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
     // (battle_ai_script_commands.c 326-330).
     choose_picking(data, user, rng, split, |_| (foe, view))
 }
+/// TA-8: a wild Pokemon under SENSIBLE chooses at random among the moves FireRed's BAD MOVE script lets stand (never a turn wasted while a
+/// move works); with none left, any it can use. The draw is the battle's own.
+pub fn choose_sensible(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool, view: AiView) -> Result<usize, String> {
+    let roots = vec!["AI_CheckBadMove".to_string()];
+    let ai = choose_picking_roots(data, &roots, user, rng, split, |_| (foe, view))?;
+    let allowed = crate::ai_smart::sensible_allowed(&ai.scores, user.moves.len());
+    if allowed.is_empty() {
+        return Ok(ai.slot);
+    }
+    Ok(allowed[rng.next() as usize % allowed.len()])
+}
+/// TA-3 to TA-7: a SMART trainer's choice. FireRed's own scripts of its level score the moves (`ai_smart::roots`), the two-hit knock-out is
+/// counted from the engine's own damage (`typed_damage_as`, the low roll), and a beginner errs one time in four (`ai_smart::refine`). It reads
+/// only what FireRed's scripts read (TA-6: the foe's kind, types, HP, status and what it has shown).
+pub fn choose_smart(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool, view: AiView, level: crate::ai_smart::Level) -> Result<usize, String> {
+    let roots: Vec<String> = crate::ai_smart::roots(level).iter().map(|r| r.to_string()).collect();
+    let ai = choose_picking_roots(data, &roots, user, rng, split, |_| (foe, view))?;
+    let mut damage = [0u32; 4];
+    for slot in 0..user.moves.len().min(4) {
+        if user.pp[slot] == 0 || ai.scores[slot] == 0 {
+            continue;
+        }
+        if let Some(mv) = ai_move(data, &user.moves[slot]) {
+            if mv.power >= 2 {
+                // the lowest roll of the damage range: 85 percent (the simulated roll of FireRed's own check is 100 to 85)
+                damage[slot] = typed_damage_as(user, foe, mv.power, mv.move_type, false, is_physical(split, &mv)).0 * 85 / 100;
+            }
+        }
+    }
+    let one_hit = (0..4).any(|i| damage[i] != 0 && damage[i] >= foe.hp as u32);
+    let bonus: [i16; 4] = std::array::from_fn(|i| crate::ai_smart::two_hit_bonus(level, damage[i], foe.hp as u32, one_hit));
+    let (mistake, tie) = (rng.next(), rng.next());
+    Ok(crate::ai_smart::refine(&ai.scores, &bonus, level, user.moves.len(), mistake, tie))
+}
 /// `choose_in` for a decision whose target is picked after the four simulated rolls, as BattleAI_SetupAIData does
 /// (battle_ai_script_commands.c 302-324: the loop draws `simulatedRNG` for each move, then in a double battle
 /// `gBattlerTarget = Random() & BIT_FLANK`). `pick` runs at that point, with the battle's generator, and answers the
 /// target and what the decision sees; in a single battle it draws nothing.
 pub fn choose_picking<'a>(
     data: &Data,
+    user: &Mon,
+    rng: &mut Rng,
+    split: bool,
+    pick: impl FnOnce(&mut Rng) -> (&'a Mon, AiView),
+) -> Result<AiDecision, String> {
+    choose_picking_roots(data, &data.ai_roots, user, rng, split, pick)
+}
+/// `choose_picking` with the decision scripts it runs named (TA-3: SMART gives a trainer the scripts of its level, a wild Pokemon under
+/// SENSIBLE only BAD MOVE). A name the data has no script for is left out.
+pub fn choose_picking_roots<'a>(
+    data: &Data,
+    roots: &[String],
     user: &Mon,
     rng: &mut Rng,
     split: bool,
@@ -2031,7 +2077,7 @@ pub fn choose_picking<'a>(
     // AI_THINKING_STRUCT->funcResult (zeroed by BattleAI_SetupAIData): kept from move to move and from script to
     // script (the scripts run outer, the moves inner, 362-373); only count_alive_pokemon sets it afresh.
     let mut result = String::from("0");
-    for root in &data.ai_roots {
+    for root in roots.iter().filter(|r| data.labels.contains_key(r.as_str())) {
         for slot in 0..user.moves.len() {
             if user.pp[slot] == 0 {
                 scores[slot] = 0;
@@ -2445,6 +2491,9 @@ pub struct Battle {
     pub foe_decided: Option<usize>,
     #[serde(default)]
     pub is_wild: bool,
+    /// TA-1, TA-2: the TRAINERS and WILD POKEMON rows and this trainer's level (`ai_smart`); a battle from before the rows is ORIGINAL.
+    #[serde(default)]
+    pub smart_ai: crate::ai_smart::Rules,
     /// BATTLE_TYPE_LEGENDARY (StartLegendaryBattle): the song is MUS_VS_LEGEND and the way in is the blur (battle_blur.rs).
     #[serde(default)]
     pub legendary: bool,
@@ -2937,6 +2986,7 @@ impl Battle {
                 "OAK: A battle is won by reducing your opponent's HP to zero.".into(),
             ],
             is_wild: false,
+            smart_ai: Default::default(),
             legendary: false,
             legendary_song: 0,
             roamer: false,
@@ -3095,6 +3145,7 @@ impl Battle {
                 "OAK: A battle is won by reducing your opponent's HP to zero.".into(),
             ],
             is_wild: false,
+            smart_ai: Default::default(),
             legendary: false,
             legendary_song: 0,
             roamer: false,
@@ -3240,6 +3291,7 @@ impl Battle {
             foe_decided: None,
             log: vec![format!("Wild {w_name} appeared! Go, {p_name}!")],
             is_wild: true,
+            smart_ai: Default::default(),
             legendary: false,
             legendary_song: 0,
             roamer: false,
@@ -4264,6 +4316,12 @@ impl Battle {
     fn foe_choice(&mut self, data: &Data) -> Result<usize, String> {
         // A trainer's Pokemon chooses by FireRed's decision scripts; while a comparison case is told (MA-0), the case
         // names the choice for a trainer too ("foe_slot"), as the simulator's battles have no decision scripts.
+        if !self.is_wild && !TELLING.with(std::cell::Cell::get) && self.smart_ai.smart_trainers {
+            let view = self.ai_view();
+            let slot = choose_smart(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split, view, self.smart_ai.level)?;
+            self.last_ai = None;
+            return Ok(slot);
+        }
         if !self.is_wild && !TELLING.with(std::cell::Cell::get) {
             let view = self.ai_view();
             let ai = choose_in(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split, view)?;
@@ -4274,6 +4332,10 @@ impl Battle {
         self.last_ai = None;
         if self.mons[1].moves.is_empty() {
             return Err("The wild Pok\u{e9}mon has no move".into());
+        }
+        if self.is_wild && self.smart_ai.sensible_wild && !TELLING.with(std::cell::Cell::get) {
+            let view = self.ai_view();
+            return choose_sensible(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split, view);
         }
         loop {
             // MA-0: a case names the foe's choice ("foe_slot", the slot of its "move N").
@@ -6517,6 +6579,39 @@ mod tests {
         m.moves = moves.iter().map(|s| s.to_string()).collect();
         m.pp = moves.iter().map(|s| data.moves[*s].pp).collect();
         m
+    }
+
+    /// TA-8, TA-5: through FireRed's own scripts on a real position. A wild Pokemon under SENSIBLE never uses the status move that cannot work on a
+    /// sleeper while TACKLE can; a trainer with the foe on 1 HP always takes the move that knocks out, an expert every time and a beginner
+    /// except on the one draw in four it errs.
+    #[test]
+    fn sensible_wild_and_smart_trainer_choices_follow_the_scripts() {
+        let data = Data::source();
+        let user = kind(&data, "Rattata", 20, &["MOVE_SLEEP_POWDER", "MOVE_TACKLE"]);
+        let mut sleeper = kind(&data, "Pidgey", 10, &["MOVE_GROWL"]);
+        sleeper.status = 3;
+        let mut picks = [0; 2];
+        for seed in 0..300 {
+            let mut rng = Rng { state: seed, calls: 0 };
+            picks[choose_sensible(&data, &user, &sleeper, &mut rng, false, AiView::default()).unwrap()] += 1;
+        }
+        assert_eq!(picks, [0, 300], "SLEEP POWDER at a sleeper is the turn BAD MOVE refuses");
+        let user = kind(&data, "Rattata", 20, &["MOVE_GROWL", "MOVE_TACKLE"]);
+        let mut weak = kind(&data, "Pidgey", 3, &["MOVE_GROWL"]);
+        weak.hp = 1;
+        let mut errs = 0;
+        for seed in 0..400 {
+            for level in [crate::ai_smart::Level::Expert, crate::ai_smart::Level::Beginner] {
+                let mut rng = Rng { state: seed, calls: 0 };
+                let slot = choose_smart(&data, &user, &weak, &mut rng, false, AiView::default(), level).unwrap();
+                if level == crate::ai_smart::Level::Expert {
+                    assert_eq!(slot, 1, "an expert takes the knock-out every time (seed {seed})");
+                } else if slot != 1 {
+                    errs += 1;
+                }
+            }
+        }
+        assert!(errs <= 400 / 3, "a beginner errs at most about one time in four: {errs}");
     }
 
     /// PR #69 review: after a STRUGGLE, a trainer's decision scripts read the target's last move (AI_CV_DefenseUp4

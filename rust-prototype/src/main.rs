@@ -1922,6 +1922,17 @@ fn input(
             r.wild_size = Some(!r.wild_size());
             session.state.rules = Some(r);
         }
+        // TRAINERS and WILD POKEMON (0.19.0 TA-1, TA-2): SMART or ORIGINAL, SENSIBLE or ORIGINAL.
+        if pick == Some(KeyCode::KanaMode) {
+            let mut r = session.state.rules();
+            r.smart_trainers = Some(!r.smart_trainers());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::IntlYen) {
+            let mut r = session.state.rules();
+            r.sensible_wild = Some(!r.sensible_wild());
+            session.state.rules = Some(r);
+        }
         // DAY AND NIGHT (0.20.0, TD-1): GAME TIME, PC CLOCK, ALWAYS DAY; left goes back, right and A go on.
         if pick == Some(KeyCode::F9) {
             let mut r = session.state.rules();

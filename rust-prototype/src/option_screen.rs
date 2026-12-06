@@ -64,6 +64,9 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F28, "POISON IN THE FIELD", "ON: as in FireRed, a poisoned POKéMON loses 1 HP every few steps, with a sound and a screen flicker, and may faint. OFF: walking never hurts."),
         // SZ-6 (0.18.0): wild Pokemon's size and aura, or every wild Pokemon average.
         row(KeyCode::F10, "WILD SIZE AND AURA", "ON: as in Let's Go, wild POKéMON are XS to XL: the largest glow red, the smallest blue, and give 4 times the EXP (S and L 1.5). OFF: all average, as in FireRed."),
+        // 0.19.0 TA-1, TA-2: how trainers and wild POKéMON choose their moves.
+        row(KeyCode::KanaMode, "TRAINERS", "SMART: a trainer thinks as its class would (a Gym Leader plans, a Youngster sometimes errs), using FireRed's own decision scripts and never reading your moves. ORIGINAL: exactly FireRed's trainers."),
+        row(KeyCode::IntlYen, "WILD POKEMON", "SENSIBLE: a wild POKéMON still picks at random but never a move that cannot work this turn. ORIGINAL: as in FireRed, any move at random."),
         // 0.20.0 (TD-1): the game's own clock, the PC's, or FireRed's midday that never ends.
         row(KeyCode::F9, "DAY AND NIGHT", "GAME TIME: one day lasts an hour of play, and the sun and sky follow it. PC CLOCK: the PC's hour. ALWAYS DAY: as in FireRed, always midday."),
         // MT-1 (0.25.0): Let's Go's Master Trainers after the Hall of Fame, or none.
@@ -144,7 +147,7 @@ pub(super) const SECTIONS: [(&str, &[&str]); 7] = [
     ("CATCHING", &["CATCH FORMULA", "NICKNAME AFTER A CATCH", "FREE PREMIER BALL"]),
     ("BAG", &["TMS NOT USED UP", "NO BAG LIMIT", "REPEL: USE ANOTHER"]),
     ("TEAM", &["BOXES FROM THE MENU", "MOVE MEMORY", "REGIONAL FORMS"]),
-    ("THE FIELD", &["POISON IN THE FIELD", "WILD SIZE AND AURA", "DAY AND NIGHT", "MASTER TRAINERS"]),
+    ("THE FIELD", &["POISON IN THE FIELD", "WILD SIZE AND AURA", "DAY AND NIGHT", "MASTER TRAINERS", "TRAINERS", "WILD POKEMON"]),
     ("SAVING", &["AUTOSAVE"]),
     ("BREEDING", &["EGG NATURE", "EGG IVS", "EGG MOVES FROM THE MOTHER", "EGG BALL", "EGG ABILITY", "EGG CYCLES"]),
 ];
@@ -179,6 +182,8 @@ fn rule_value(label: &str, r: firered_native_prototype::core::Rules) -> Option<b
         "MASTER TRAINERS" => r.master_trainers(),
         "BADGE STAT BOOSTS" => r.badge_boost(),
         "WILD SIZE AND AURA" => r.wild_size(),
+        "TRAINERS" => r.smart_trainers(),
+        "WILD POKEMON" => r.sensible_wild(),
         // The row has three values; the dot and the CUSTOM comparison ask whether it is Modern's (GAME TIME).
         "DAY AND NIGHT" => r.day_night() == firered_native_prototype::daynight::DayNight::GameTime,
         "BATTLE SCENES" => r.battle_scenes() == 0,
@@ -414,6 +419,8 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "MASTER TRAINERS" => Some(on_off(rules.master_trainers())),
         "BADGE STAT BOOSTS" => Some(on_off(rules.badge_boost())),
         "WILD SIZE AND AURA" => Some(on_off(rules.wild_size())),
+        "TRAINERS" => Some(if rules.smart_trainers() { "SMART" } else { "ORIGINAL" }.into()),
+        "WILD POKEMON" => Some(if rules.sensible_wild() { "SENSIBLE" } else { "ORIGINAL" }.into()),
         "DAY AND NIGHT" => Some(rules.day_night().label().into()),
         "BATTLE SCENES" => Some(firered_native_prototype::big_moments::Scenes::from_index(rules.battle_scenes()).label().into()),
         _ => None,
