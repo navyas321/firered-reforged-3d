@@ -357,6 +357,13 @@ impl Portraits {
         }
     }
 
+    /// Team slot `i`'s picture when the set holds the kind `key` there, else the kind's own fallback (FireRed's battle picture, else its
+    /// letter): a screen that shows a party the set has not been drawn for yet (the boxes' Summary lends the party) never shows
+    /// another kind's picture on a card.
+    pub fn picture_of(&self, server: &AssetServer, i: usize, key: &str) -> Portrait {
+        if self.keys.get(i).is_some_and(|k| k == key) { self.picture(i) } else { fallback(server, key) }
+    }
+
     /// A kind's picture on any screen (BL-3025): the team's model picture when a team member is that kind
     /// and it is drawn, else the kind's fallback (FireRed's battle picture, else its letter).
     pub fn of_kind(&self, server: &AssetServer, key: &str) -> Portrait {

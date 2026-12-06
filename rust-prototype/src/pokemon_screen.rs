@@ -665,6 +665,11 @@ fn kit_on_header(accent: Accent) -> Color {
 
 /// Draws the screen while it is open; redraws when what it shows changes.
 #[allow(clippy::too_many_arguments)]
+/// The key a party slot's picture is kept under (start_menu.rs): the kind's model, or "egg".
+fn slot_key(data: &Data, m: &Pokemon) -> String {
+    if m.is_egg { "egg".to_string() } else { super::models::pokemon_key(data, m) }
+}
+
 pub(super) fn draw(
     mut c: Commands,
     mut screen: ResMut<PokemonScreen>,
@@ -676,6 +681,7 @@ pub(super) fn draw(
     portraits: Res<portraits::Portraits>,
     battle: Res<super::battle_screen::Screen>,
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
+    server: Res<AssetServer>,
 ) {
     let screen = &mut *screen;
     if !team.open {
@@ -741,7 +747,7 @@ pub(super) fn draw(
                 gender: start_menu::gender(data, p),
                 // GetMonAilment (party_menu.c 1755-1768): FNT, a status, else PKRS (JE-6).
                 status: card_status(p),
-                portrait: Some(portraits.picture(i)),
+                portrait: Some(portraits.picture_of(&server, i, &slot_key(data, p))),
                 // A move tutor's chooser marks each card ABLE or NOT ABLE (party_menu.c, CanLearnTutorMove), as FireRed's boxes do.
                 tag: match verdict(&team, data, p, rules) {
                     Some(word) => Some(word),
@@ -810,13 +816,13 @@ pub(super) fn draw(
                     Node { flex_grow: 1., padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() },
                     |p| {
                         if let Mode::Name(entry) = &team.mode {
-                            parts::text_entry(p, &kit, entry, accent, Some(portraits.picture(team.cursor)));
+                            parts::text_entry(p, &kit, entry, accent, Some(portraits.picture_of(&server, team.cursor, &slot_key(data, m))));
                             return;
                         }
                         // BR-9: an egg's panel is its name and FireRed's two lines (how long it will be, where it came from): no level, HP, moves or item.
                         if m.is_egg {
                             p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
-                                parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
+                                parts::big_disc(top, &kit, Some(portraits.picture_of(&server, team.cursor, &slot_key(data, m))));
                                 top.spawn(kit.text(t::DETAIL_NAME, "EGG", t::INK));
                             });
                             p.spawn(kit.text(t::BODY, firered_native_prototype::breeding::hatch_line(data, m.friendship), t::INK));
@@ -880,7 +886,7 @@ pub(super) fn draw(
                             let lines = &shown.panel[2..];
                             p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), flex_grow: 1., ..default() }).with_children(|cols| {
                                 cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::SKILLS_DISC_GAP), flex_shrink: 0., ..default() }).with_children(|left| {
-                                    parts::big_disc(left, &kit, Some(portraits.picture(team.cursor)));
+                                    parts::big_disc(left, &kit, Some(portraits.picture_of(&server, team.cursor, &slot_key(data, m))));
                                     left.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::SKILLS_STAT_GAP), ..default() }).with_children(|grid| {
                                         for (label, value) in skill_pairs(m.hp, m.stats[0], &lines[..lines.len().min(7)]) {
                                             let change = nature_change(data, m, &label);
@@ -907,7 +913,7 @@ pub(super) fn draw(
                         } else {
                             let size = if teaching.is_some() { t::COMPACT_DISC } else { disc_size(&team.mode) };
                             p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
-                                parts::big_disc_sized(top, &kit, Some(portraits.picture(team.cursor)), size);
+                                parts::big_disc_sized(top, &kit, Some(portraits.picture_of(&server, team.cursor, &slot_key(data, m))), size);
                                 top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| identity(id));
                             });
                         }
