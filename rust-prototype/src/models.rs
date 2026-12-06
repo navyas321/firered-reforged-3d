@@ -345,12 +345,12 @@ impl Catalog {
     /// ride-walk clip at native size, riding.json's line), the factor the mount is drawn at, how high the rider's origin goes and the
     /// ride-walk speed in metres a second at that size.
     pub(super) fn land_mount(&self, dex: u16) -> Option<LandMount> {
-        mount_in(&self.0, dex, false)
+        mount_with_file(&self.0, dex, false, &|path| asset_root().join(path).is_file())
     }
     /// RD-8: the same for the water: the kind whose made files make it a water rider (the importer's `ride_medium`), as he rides it
     /// when he surfs. The one lookup of land_mount, asked for the other medium.
     pub(super) fn water_mount(&self, dex: u16) -> Option<LandMount> {
-        mount_in(&self.0, dex, true)
+        mount_with_file(&self.0, dex, true, &|path| asset_root().join(path).is_file())
     }
     /// The Pokemon he is on now and how it is drawn: the surfer under him on the water (RD-8), else the one he rides on land.
     pub(super) fn carrier(&self, game: &firered_native_prototype::Game) -> Option<(u16, LandMount)> {
@@ -1702,6 +1702,12 @@ pub(super) struct LandMount {
 /// The land mount of a Pokedex number over the catalog's models (the made files' land riders).
 pub(super) fn land_mount_in(models: &HashMap<String, Model>, dex: u16) -> Option<LandMount> {
     mount_in(models, dex, false)
+}
+/// `mount_in`, only where the mount's model file is there (`file_there`, asked of the manifest's path): a mount whose model is in the manifest
+/// but not on the disk is drawn as nothing, so he would ride an invisible bicycle (owner, 0.17.2): there is no such mount.
+pub(super) fn mount_with_file(models: &HashMap<String, Model>, dex: u16, water: bool, file_there: &dyn Fn(&str) -> bool) -> Option<LandMount> {
+    let mount = mount_in(models, dex, water)?;
+    models.get(&mount.key).is_some_and(|m| file_there(&m.path)).then_some(mount)
 }
 /// The mount of a Pokedex number for one medium (`water`: the files make it a water rider; else a land one) over the catalog's models.
 pub(super) fn mount_in(models: &HashMap<String, Model>, dex: u16, water: bool) -> Option<LandMount> {

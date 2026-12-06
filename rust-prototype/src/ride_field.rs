@@ -131,8 +131,13 @@ pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &D
 
 /// Every frame: he is on foot unless the Pokemon he rides is still the one in its slot and has not fainted (a reorder, a faint in the
 /// field by poison, a release, a deposit).
-pub(super) fn keep(mut sim: ResMut<Simulation>, session: Res<persistence::Session>) {
+pub(super) fn keep(mut sim: ResMut<Simulation>, session: Res<persistence::Session>, catalog: Option<Res<models::Catalog>>) {
     let Some(mount) = sim.game.mount else { return };
+    // No bicycle model to draw, no bicycle: never an invisible ride (a script that puts him on it, ForcePlayerOntoBike, included).
+    if mount.species == Mount::BICYCLE && catalog.as_ref().is_some_and(|c| c.land_mount(Mount::BICYCLE).is_none()) {
+        sim.game.mount = None;
+        return;
+    }
     let party: Vec<(u16, u32, u16)> = session.state.party.iter().map(|m| (m.species, m.personality, m.hp)).collect();
     if !mount.still_ridden(&party) {
         sim.game.mount = None;
@@ -497,6 +502,16 @@ mod tests {
         made.insert("thing_bicycle".into(), models::model_from_entry(&serde_json::json!(
             {"key": "thing_bicycle", "file": "models/thing_bicycle/thing_bicycle.glb", "bicycle": true, "rideable": true, "ride_speed": 8.9, "ride_scale": 1.0})));
         let (none, some) = (|dex: u16| models::land_mount_in(&lacking, dex).map(|r| r.speed), |dex: u16| models::land_mount_in(&made, dex).map(|r| r.speed));
+        // 0.17.2 (owner: RED rode with no bicycle drawn): the manifest holds the bicycle but its model file is not on the disk: no bicycle to ride,
+        // FireRed's refusal line, and the same through the real USE; with the file there, the bicycle as before.
+        let broken = |dex: u16| models::mount_with_file(&made, dex, false, &|_| false).map(|r| r.speed);
+        let there = |dex: u16| models::mount_with_file(&made, dex, false, &|p| p == "models/thing_bicycle/thing_bicycle.glb").map(|r| r.speed);
+        let mut g = Game::new(&world, "route1");
+        answer(&mut g, &world, &[], &data, &broken, Ask::Bicycle, line.clone());
+        assert!(g.mount.is_none() && g.dialogue.is_some(), "no model file: no invisible ride, the refusal line");
+        let mut g = Game::new(&world, "route1");
+        answer(&mut g, &world, &[], &data, &there, Ask::Bicycle, line.clone());
+        assert_eq!(g.mount, Some(Mount::bicycle()), "the file is there: he rides it");
         assert!(none(0).is_none() && some(0) == Some(8.9) && some(16).is_none(), "number 0 is the bicycle's, and only where it was made");
         let party = vec![member(&data, "SPECIES_PIDGEY", 7, 20)];
         let route = |ask: Ask, land: &dyn Fn(u16) -> Option<f32>, map: &str, game: Option<Game>| {
