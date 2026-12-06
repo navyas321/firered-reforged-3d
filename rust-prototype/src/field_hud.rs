@@ -38,6 +38,8 @@ pub(super) struct Shown {
     pub powder: Option<u32>,
     /// The sun or the moon beside the place name (TD-14), none under ALWAYS DAY.
     pub mark: Option<Icon>,
+    /// D-565: SELECT's picker while it is open: the name of the item on each of the D-pad's up, right, down and left (none where nothing is).
+    pub picker: Option<[Option<String>; 4]>,
 }
 
 #[derive(Resource, Default)]
@@ -48,6 +50,10 @@ pub(super) struct FieldHud {
     /// The map last entered and when (real seconds), for the hint.
     map: String,
     entered: f32,
+    /// D-565: the party the ride hint was last worked out for (`ride_field::party_key`), and whether any of it could carry him: the hint is
+    /// worked out again only when the party changes, never every frame.
+    ride_party: Option<Vec<(u16, u8, bool)>>,
+    ride_ok: bool,
 }
 
 /// The map's hint in Free play: only where there is something true to say.
@@ -65,7 +71,7 @@ pub(super) fn hint(s: &Simulation) -> Option<&'static str> {
 }
 
 /// The prompt bar's items while walking. `ride`: None where riding is not allowed (no item), Some(false) on foot (the ride button: a
-/// tap rides, a hold takes the BICYCLE, D-261), Some(true) while he rides (the same button gets off).
+/// rides, D-565: only that), Some(true) while he rides (the same button gets off).
 pub(super) fn prompts(pad_ui: bool, pad: &Pad, look: bool, ride: Option<bool>, shoes: bool) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let mut v = if pad_ui {
@@ -78,7 +84,7 @@ pub(super) fn prompts(pad_ui: bool, pad: &Pad, look: bool, ride: Option<bool>, s
         v.retain(|(_, a)| a != "RUN");
     }
     if let Some(riding) = ride {
-        let action = if riding { "GET OFF" } else { "RIDE, HOLD BICYCLE" };
+        let action = if riding { "GET OFF" } else { "RIDE" };
         v.push(if pad_ui { p(pad.name(Gb::North), action) } else { p("X", action) });
     }
     if look {
@@ -142,8 +148,17 @@ pub(super) fn draw(
     ),
     (fonts, icons, time): (Option<Res<Fonts>>, Option<Res<Icons>>, Res<Time<Real>>),
     shop: Res<super::shop_screen::ShopScreen>,
+    (catalog, picker): (Option<Res<super::models::Catalog>>, Res<super::ride_field::SelectPicker>),
 ) {
     let hud = &mut *hud;
+    // D-565: the ride hint reads RIDE only while the party holds a Pokemon that could carry him; worked out when the party changes.
+    let key = super::ride_field::party_key(&session.state.party);
+    if hud.ride_party.as_ref() != Some(&key) {
+        if let Some(catalog) = &catalog {
+            hud.ride_ok = super::ride_field::any_rideable(&session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), &session.state.party);
+            hud.ride_party = Some(key);
+        }
+    }
     if hud.map != s.game.map {
         hud.map = s.game.map.clone();
         hud.entered = time.elapsed_secs();
@@ -167,7 +182,8 @@ pub(super) fn draw(
         prompts: match speaking {
             Some(items) => items,
             None if visible && free => {
-                let mut items = prompts(pad_ui, &pad, p.third_person, s.game.can_ride_here(&s.world).then_some(s.game.mount.is_some()), s.game.running_shoes);
+                let ride = (s.game.mount.is_some() || (hud.ride_ok && s.game.can_ride_here(&s.world))).then_some(s.game.mount.is_some());
+                let mut items = prompts(pad_ui, &pad, p.third_person, ride, s.game.running_shoes);
                 // A flyer under him: the ride button rises and lands (flight.rs FL-6).
                 if let Some(word) = firered_native_prototype::flight::prompt(&s.game, &s.world) {
                     if let Some(item) = items.iter_mut().find(|(_, action)| action == "GET OFF") {
@@ -186,6 +202,10 @@ pub(super) fn draw(
         coins: field.coins_box.then_some(session.state.coins).filter(|_| !screen_over),
         powder: field.powder_box.then_some(session.state.berry_powder).filter(|_| !screen_over),
         mark: day_mark(&session),
+        picker: picker.open.then(|| {
+            let name = |i: usize| picker.items.get(i).map(|id| super::bag_screen::item_name(&session.data, *id));
+            [name(0), name(1), name(2), name(3)]
+        }),
     };
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let state = format!("{shown:?}");
@@ -238,6 +258,33 @@ pub(super) fn draw(
                     }
                 });
             }
+            // D-565: SELECT's picker, the D-pad's four directions around the middle of the screen.
+            if let Some(names) = &shown.picker {
+                root.spawn(Node {
+                    position_type: PositionType::Absolute,
+                    left: percent(50.),
+                    top: percent(45.),
+                    margin: UiRect { left: px(-160.), top: px(-90.), ..default() },
+                    width: px(320.),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(8.),
+                    ..default()
+                })
+                .with_children(|x| {
+                    let chip = |x: &mut ChildSpawnerCommands, arrow: &str, name: &Option<String>| {
+                        if let Some(n) = name {
+                            parts::info_chip(x, &kit, Icon::Place, &format!("{arrow} {n}"), None);
+                        }
+                    };
+                    chip(x, "UP", &names[0]);
+                    x.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(24.), ..default() }).with_children(|r| {
+                        chip(r, "LEFT", &names[3]);
+                        chip(r, "RIGHT", &names[1]);
+                    });
+                    chip(x, "DOWN", &names[2]);
+                });
+            }
             if let Some(h) = &shown.hint {
                 parts::help_line(root, &kit, h);
             }
@@ -266,8 +313,8 @@ mod tests {
         }
         // The ride button where riding is allowed (D-261): X on the keyboard, Y on the controller; GET OFF while he rides.
         let riding = |pad_ui: bool, on: bool| prompts(pad_ui, &Pad::default(), false, Some(on), true).pop().unwrap();
-        assert_eq!(riding(false, false), ("X".to_string(), "RIDE, HOLD BICYCLE".to_string()));
-        assert_eq!(riding(true, false), ("Y".to_string(), "RIDE, HOLD BICYCLE".to_string()));
+        assert_eq!(riding(false, false), ("X".to_string(), "RIDE".to_string()));
+        assert_eq!(riding(true, false), ("Y".to_string(), "RIDE".to_string()));
         assert_eq!(riding(true, true).1, "GET OFF");
     }
 

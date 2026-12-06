@@ -56,6 +56,9 @@ impl Action {
     }
 }
 
+/// REGISTER with SELECT full (D-565's four slots; FireRed has one, so the line is the game's own).
+pub(super) const SELECT_FULL: &str = "SELECT already holds four items.\nDESELECT one first.";
+
 /// The actions for an item in a pocket: Key Items cannot be tossed (D-61); they are used, registered and left (item_menu.c, the key
 /// items' context menu: USE, REGISTER, CANCEL).
 pub(super) fn actions(pocket: usize) -> Vec<Action> {
@@ -474,7 +477,7 @@ pub(super) fn controls(
         let list = items(&session, bag.pocket);
         let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
         let current = list.get(cursor).copied();
-        bag.registered_here = current.is_some_and(|(id, _)| session.state.registered_item == id);
+        bag.registered_here = current.is_some_and(|(id, _)| session.state.registered().contains(&id));
         let name = current.map(|(id, _)| item_name(&session.data, id)).unwrap_or_default();
         let says = current.map(|(id, _)| use_line(&session.data, id, session.state.player_name())).unwrap_or_default();
         // A REPEL (FieldUseFunc_Repel, item_use.c 550-571): its line is said in the BAG, which stays open.
@@ -624,8 +627,10 @@ pub(super) fn controls(
             }
         }
         if let (Effect::Register, Some((id, _))) = (effect.clone(), current) {
-            // The item on SELECT is this one, or none when it was.
-            session.state.registered_item = if session.state.registered_item == id { 0 } else { id };
+            // The item is on SELECT or off it (D-565: up to four); with four on it already, the BAG says so and nothing changes.
+            if !session.state.toggle_registered(id) {
+                bag.mode = Mode::Message(SELECT_FULL.to_string());
+            }
         }
         if let (Effect::Toss(n), Some((id, _))) = (effect.clone(), current) {
             let persistence::Session { data, state, .. } = &mut *session;
