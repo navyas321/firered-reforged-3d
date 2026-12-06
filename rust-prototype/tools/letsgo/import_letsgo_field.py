@@ -931,6 +931,35 @@ def building_of(models, rec, door):
     _BUILDINGS[key] = (rec, keep)       # (the record is kept so its id stays its own)
     return keep
 
+WALL_KINDS = (('bldg_pc_', 'pc'), ('bldg_shop_', 'shop'), ('bldg_gym_', 'gym'))     # a landmark's walls are drawn from its own materials
+
+
+def wall_kind(door, parts):
+    """The kind of a drawn door: its node's name says (doorway_01_shop), and where the name says only 'house' (every door of Viridian's
+    model is town002_00_doorway) the walls the door is set in say: a Mart's, a Center's or a Gym's own materials. Never a house for them,
+    never a Mart or Center for a house: a stand-in is chosen by this kind (Bill's Sea Cottage was drawn as Viridian's Mart)."""
+    kind = door['kind']
+    if kind not in (None, 'house'):
+        return kind
+    x0, x1, z0, z1 = door['bbox']
+    seen = set(door.get('parts', []))
+    for p in parts:
+        b = p['bbox']
+        if p['kind'] in ('building', 'door') and (p['key'] in seen or (b[0] <= x1 + 0.3 and b[1] >= x0 - 0.3 and b[2] <= z1 + 0.3 and b[3] >= z0 - 0.3)):
+            for name, _ in p['tris']:
+                for prefix, k in WALL_KINDS:
+                    if (name or '').lower().startswith(prefix):
+                        return k
+    return kind
+
+
+def mislabelled(buildings):
+    """The census: every placed building (a manifest's `buildings`, each with the kind of its entry and `wall` the kind of the door it is drawn
+    from) whose entry is not a Mart or Center but whose model is one, or the other way round. [] when none."""
+    heavy = ('pc', 'shop')
+    return [b for b in buildings if b.get('wall') and ((b['kind'] in heavy) != (b['wall'] in heavy) or (b['wall'] in ('gym',) and b['kind'] != 'gym'))]
+
+
 class Models:
     """Every model read in a run, loaded once: the model, its file in the work folder, its parts and doors."""
 
@@ -958,6 +987,9 @@ class Models:
             wparts = world_fit.parts(m, root, gf2glb.decode_vertices)
             self.cache[key] = dict(area=area, name=name, m=m, tmp=tmp, root=root, wparts=wparts,
                                    doors=world_fit.doors(wparts), texdir=self.texdir(area))
+            # A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls.
+            for d in self.cache[key]['doors']:
+                d['kind'] = wall_kind(d, self.aparts(self.cache[key]))
         return self.cache[key]
 
     def aparts(self, rec):
@@ -1025,6 +1057,13 @@ def landmark(entry):
     return entry['kind'] in ('gym', 'pc', 'shop', 'museum') or 'lab' in entry['map']
 
 
+def in_front_of(part, door, reach=0.3):
+    """Whether a part of a building lies wholly outside the wall its door is set in, on the side the door opens to (a porch, steps, an awning)."""
+    x0, x1, z0, z1 = part['bbox']
+    cx, cz = door['centre']
+    return {'down': z0 >= cz + reach, 'up': z1 <= cz - reach, 'right': x0 >= cx + reach, 'left': x1 <= cx - reach}.get(door['opening'], False)
+
+
 def fence_off(parts, keep, src, dst, k, ground, fm, free):
     """SF-5a for fences: a part of a placed building with fence in it that stands on a cell one walks on is dropped
     (the part, not the cell)."""
@@ -1069,8 +1108,20 @@ def place_building(models, cands, entry, fm, ground, log=print):
             cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'])
             if not cells:
                 return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
+            if own and cand is cands[0]:
+                # S-24: a porch, steps or awning of the model's own building that stand out in front of its door, over the cells one walks up to it
+                # by, are not walls (Bill's Sea Cottage kept three path cells under its porch and was passed over for a stand-in): the building without
+                # them is the same building, and fits where the whole did not.
+                front = {p['key'] for p in kept if in_front_of(p, d)}
+                if front:
+                    keep_f = keep_k - front
+                    cells_f, dy_f = area_rules.placed_cells([p for p in parts if p['key'] in keep_f], src, dst, k, ground, fm, entry['cells'])
+                    if not cells_f:
+                        return dict(rec=rec, door=d, keep=keep_f, scale=k, dy=dy_f, src=src, dst=dst, cells=[], shrunk=False)
             if own and cand is cands[0] and (best is None or len(cells) < len(best['cells'])):
                 best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False)
+        if own and cand is cands[0] and best is not None:
+            log(f'entry {entry["at"]} ({entry["kind"]}): its own building keeps {len(best["cells"])} cell(s) one walks on under its walls at best scale {best["scale"]}: {best["cells"][:8]}')
         if best is not None and len(best['cells']) <= 1 and not landmark(entry):
             # S-23: the model's own building for this way in, paired by door, that edges one cell one walks on at its best scale is
             # kept before any other building is tried: the kind's stand-in stood over the path itself.
@@ -1079,6 +1130,8 @@ def place_building(models, cands, entry, fm, ground, log=print):
     # own building at the scale of a quarter or more that leaves the fewest cells one walks on under its walls (the larger on a tie),
     # those cells listed (`cells`); a Gym half its size, a Center at six tenths, was a toy. Any other way in no building fits
     # keeps the kind's stand-in, the game's own door.
+    if own and best is not None:
+        log(f'entry {entry["at"]} ({entry["kind"]}): its own building keeps {len(best["cells"])} cell(s) one walks on under its walls at its best scale {best["scale"]}: {best["cells"][:6]}')
     if landmark(entry) and best is not None:
         return best
     return None
@@ -1243,6 +1296,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         # whatever its door node is called; only an entry with none that near gets a stand-in of its kind.
         fn, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, log, entry_list=md['entries'], limit=PAIR_REACH, cave=cave)
         md['fit'] = fit
+        for d_ in list(fit['unmatched_door_list']) + [d for d, _ in fit['paired']]:
+            d_['kind'] = wall_kind(d_, models.aparts(rec))      # these are doors read afresh by fit_moves
         md['shift'] = {}
         for p in rec['wparts']:
             dx, dz = fn(p)
@@ -1301,7 +1356,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), building=True, **info))
         moved = round(math.hypot(pl['dst'][0] - pl['src'][0], pl['dst'][1] - pl['src'][1]), 2) if rec['name'] in {m2['row']['model'] for m2 in md_list} else None
-        b = dict(tile=list(e['at']), kind=e['kind'], model=rec['name'], door=d['node'], scale=k, own=mine, moved=moved,
+        b = dict(tile=list(e['at']), kind=e['kind'], wall=d['kind'], model=rec['name'], door=d['node'], scale=k, own=mine, moved=moved,
                  shrunk=pl['shrunk'], walls_on_walkable=[list(c) for c in pl['cells']])
         # How far the placed door's middle stands from its warp cell along the wall (cells): a door off its warp by more than a tenth is listed.
         axis = 0 if d['opening'] in ('down', 'up') else 1

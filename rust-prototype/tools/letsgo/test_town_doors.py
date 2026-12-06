@@ -54,6 +54,45 @@ def test_doors_into_the_same_place_stay_one_building():
     assert a == {'da', 'wa', 'ra', 'db', 'wb', 'rb'}, a
 
 
+def test_no_house_is_drawn_with_a_mart_or_center_model():
+    """Viridian's model calls every door town002_00_doorway (so 'house'): Bill's Sea Cottage took its Mart (the smallest 'house'). The walls
+    say what a door is, and the census (mislabelled) over every placed building is empty."""
+    def wall(key, x0, x1, material):
+        p = part(key, x0, x1, 0, 4)
+        p['tris'] = [(material, None)]
+        return p
+    def named(node, cx, parts):
+        d = door(node, cx, 4.5, parts)
+        d['bbox'] = (cx - 0.5, cx + 0.5, 4.1, 4.9)
+        return d
+    parts = [wall('h', 0, 6, 'house03_01_area02'), wall('m', 10, 16, 'bldg_shop_wall01_com'), wall('c', 20, 26, 'bldg_pc_wall01_com'),
+             wall('g', 30, 36, 'bldg_gym_wall01_com')]
+    doors = [named('town002_00_doorway', 3.0, ['h']), named('town002_00_doorway', 13.0, ['m']), named('town002_00_doorway', 23.0, ['c']),
+             named('town002_00_doorway', 33.0, ['g']), named('doorway_01_minka01', 3.0, []), named('doorway_01_shop', 13.0, [])]
+    got = [f.wall_kind(d, parts) for d in doors]
+    assert got == ['house', 'shop', 'pc', 'gym', 'house', 'shop'], got
+    placed = [dict(kind='house', wall='house'), dict(kind='shop', wall='shop'), dict(kind='pc', wall='pc'), dict(kind='gym', wall='gym'), dict(kind='house')]
+    assert f.mislabelled(placed) == []
+    assert len(f.mislabelled([dict(kind='house', wall='shop'), dict(kind='house', wall='pc'), dict(kind='shop', wall='house')])) == 3
+    # A real run's census (Setup's own output), when one is named: the list is empty.
+    out = os.environ.get('FR3D_LETSGO_OUT')
+    if out and os.path.exists(os.path.join(out, 'scenery.json')):
+        import json
+        manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
+        every = [dict(b, map=m) for m, e in manifest.items() for b in e.get('fit', {}).get('buildings', [])]
+        assert f.mislabelled(every) == [], f.mislabelled(every)
+
+
+def test_a_porch_in_front_of_the_door_is_not_a_wall():
+    """Bill's Sea Cottage: its steps and porch stand out in front of the door over the path cells; they are cut off the building, the walls stay."""
+    d = door('doorway_01', 51.0, 4.1, [])
+    d['opening'] = 'down'
+    assert f.in_front_of(part('porch', 50, 53, 4.6, 5.75), d) and f.in_front_of(part('steps', 50.5, 51.5, 5.75, 6.4), d)
+    assert not f.in_front_of(part('wall', 49, 53, 1.5, 4.5), d) and not f.in_front_of(part('door', 50.5, 51.5, 3.9, 4.3), d)
+    d['opening'] = 'up'
+    assert f.in_front_of(part('back', 50, 53, 1.0, 3.5), d) and not f.in_front_of(part('porch', 50, 53, 4.6, 5.75), d)
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):
