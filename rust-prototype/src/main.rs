@@ -36,6 +36,7 @@ mod sound_proof;
 mod battle_screen;
 mod hand_back;
 mod item_flow;
+mod gpu_surface;
 mod gpu_watch;
 mod battle_stage;
 mod move_look;
@@ -545,6 +546,16 @@ fn main() {
             loop {
                 std::thread::park();
             }
+        }
+        // The guard of the swap chain texture runs Bevy's acquire and names its panic itself (`gpu_surface`).
+        if gpu_surface::guarding() {
+            return;
+        }
+        // A panic of presenting the texture, or of a surface torn down under a frame (wgpu's `Surface::present`): written down, and the game ends
+        // with the exit code of a lost device, never an abort.
+        let text = gpu_surface::panic_text(info.payload());
+        if firered_native_prototype::surface_guard::is_surface_panic(&text) {
+            gpu_surface::end(&format!("the surface failed: {text}"));
         }
         // An entry in crash-log.txt first (a windowed game's standard error is seen by nobody), then the default report.
         firered_native_prototype::crash_log::record_panic(info);
@@ -1295,6 +1306,7 @@ fn main() {
         .register_type::<bevy::gltf::GltfSceneExtras>()
         .add_systems(Startup, gpu_watch::watch)
         .add_plugins(gpu_watch::PipelineLog)
+        .add_plugins(gpu_surface::SurfaceGuard)
         // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
         .add_plugins(title_gate::TitleGatePlugin(!qa && !launcher_smoke && !args.iter().any(|a| a == "--launcher")))
         .insert_resource(gpu_watch::Forced(

@@ -70,6 +70,7 @@ pub mod ma0;
 pub mod answers;
 pub mod letsgo_dress;
 pub mod big_moments;
+pub mod surface_guard;
 pub mod move_looks;
 pub mod status_looks;
 pub mod move_sounds;
