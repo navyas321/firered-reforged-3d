@@ -33,6 +33,17 @@ pub(super) fn dense_or_own(e: &Emitter, dense_on: bool) -> Emitting {
 pub(super) const PICTURES: [(&str, u32); 10] = [("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1), ("arrow_up", 1), ("arrow_down", 1)];
 const N: usize = 64;
 
+/// The picture a CORE is drawn with (THE CORE RULE: an alpha-blended core beside every additive piece). The kit's own pictures are white with
+/// a real alpha, so their core wears the same one; a Let's Go picture (`lg:...`) is made to be ADDED: its opaque black stands for "nothing", it
+/// has no alpha (295 of Setup's 307 are 255 all over), and blended as it is, its black square shows as a box. Its core is the kit's soft round
+/// picture instead: a core never wears a picture without an alpha source.
+pub(super) fn core_picture(picture: Option<&str>) -> Option<&str> {
+    match picture {
+        Some(name) if !PICTURES.iter().any(|(p, _)| *p == name) => Some("soft"),
+        other => other,
+    }
+}
+
 /// The shared shapes and pictures, made once (at the game's start: setup in move_look.rs).
 #[derive(Resource)]
 pub(super) struct Kit {
@@ -459,5 +470,23 @@ mod tests {
             let alphas: Vec<u8> = data.chunks(4).map(|p| p[3]).collect();
             assert!(alphas.iter().any(|a| *a > 100) && alphas.iter().any(|a| *a < 20), "{name}");
         }
+    }
+
+    /// THE CORE RULE draws an alpha-blended core beside every additive piece. A picture made to be ADDED (a Let's Go picture: opaque black
+    /// where it is empty, no alpha) blended as it is shows its black square as a box (the owner's EMBER photo, 0.17.1). So no core wears one:
+    /// every picture a core can be asked in is a kit picture with a real alpha (clear somewhere, solid somewhere).
+    #[test]
+    fn a_core_never_wears_a_picture_without_an_alpha_source() {
+        let mut asked: Vec<String> = PICTURES.iter().map(|(n, _)| (*n).to_string()).collect();
+        asked.extend(["lg:fxpt_0_ring001_m", "lg:fxpt_0_fire001_m", "lg:anything", ""].map(String::from));
+        for name in &asked {
+            let core = core_picture(Some(name)).expect("a picture stays a picture");
+            let (_, frames) = PICTURES.iter().find(|(p, _)| *p == core).unwrap_or_else(|| panic!("{name}: the core wears {core}, which is not a kit picture"));
+            let img = picture(core, *frames);
+            let alphas: Vec<u8> = img.data.as_ref().unwrap().chunks(4).map(|p| p[3]).collect();
+            assert!(alphas.iter().any(|a| *a < 20) && alphas.iter().any(|a| *a > 100), "{name}: its core picture {core} has no real alpha");
+        }
+        assert_eq!(core_picture(None), None, "a plain piece has a plain core");
+        assert_eq!(core_picture(Some("puff")), Some("puff"), "a kit picture's core is its own");
     }
 }

@@ -210,11 +210,11 @@ pub(super) fn warm_set() -> &'static WarmSet {
                             keys.extend(move_kit::key_of(picture, 0, m.additive(), rgb, alpha));
                             // THE CORE RULE: the piece's alpha-blended core, in the type's own colour.
                             if m.additive() {
-                                keys.extend(move_kit::key_of(picture, 0, false, ramp[1], alpha * CORE_ALPHA));
+                                keys.extend(move_kit::key_of(move_kit::core_picture(picture), 0, false, ramp[1], alpha * CORE_ALPHA));
                             }
                         }
                         if m.additive() {
-                            let core = (Some(m.shape), picture.map(str::to_string), false);
+                            let core = (Some(m.shape), move_kit::core_picture(picture).map(str::to_string), false);
                             if !variants.contains(&core) {
                                 variants.push(core);
                             }
@@ -227,7 +227,7 @@ pub(super) fn warm_set() -> &'static WarmSet {
                             variants.push(v);
                         }
                         if e.blend != "alpha" {
-                            let core = (None, Some(e.picture.clone()), false);
+                            let core = (None, move_kit::core_picture(Some(e.picture.as_str())).map(str::to_string), false);
                             if !variants.contains(&core) {
                                 variants.push(core);
                             }
@@ -240,7 +240,7 @@ pub(super) fn warm_set() -> &'static WarmSet {
                             let frame = move_kit::emitter_frame(e, age).min(frames.saturating_sub(1));
                             keys.extend(move_kit::key_of(Some(e.picture.as_str()), frame, e.blend != "alpha", rgb, move_kit::emitter_alpha(e, age)));
                             if e.blend != "alpha" {
-                                keys.extend(move_kit::key_of(Some(e.picture.as_str()), frame, false, ramp[1], move_kit::emitter_alpha(e, age) * CORE_ALPHA));
+                                keys.extend(move_kit::key_of(move_kit::core_picture(Some(e.picture.as_str())), frame, false, ramp[1], move_kit::emitter_alpha(e, age) * CORE_ALPHA));
                             }
                         }
                     }
@@ -846,7 +846,7 @@ fn draw_particle(
     let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
     // THE CORE RULE: the core is alpha-blended, in the ramp's own colour, a part of the particle's size and opacity.
     let material = if core {
-        mats.get(assets, kit, Some(e.picture.as_str()), pt.frame.min(frames - 1), false, ramp[1], pt.alpha * CORE_ALPHA)?
+        mats.get(assets, kit, move_kit::core_picture(Some(e.picture.as_str())), pt.frame.min(frames - 1), false, ramp[1], pt.alpha * CORE_ALPHA)?
     } else {
         mats.get(assets, kit, Some(e.picture.as_str()), pt.frame.min(frames - 1), additive, move_kit::ramp_colour(&ramp, pt.age, e.white), pt.alpha)?
     };
@@ -880,7 +880,7 @@ fn draw_mesh(
         return None;
     }
     let picture = (part.shape == Shape::Glow).then_some("soft");
-    let material = if lp.core { mats.get(assets, kit, picture, 0, false, tint, alpha * CORE_ALPHA)? } else { mats.get(assets, kit, picture, 0, part.additive(), part.colour(tint), alpha)? };
+    let material = if lp.core { mats.get(assets, kit, move_kit::core_picture(picture), 0, false, tint, alpha * CORE_ALPHA)? } else { mats.get(assets, kit, picture, 0, part.additive(), part.colour(tint), alpha)? };
     // Where: along the mover's path, round a circle for copies, rising.
     let mut p = move_kit::path_point(part.path, part.bend, from, to, w);
     if part.spread > 0. && part.count > 1 {
