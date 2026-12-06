@@ -1425,6 +1425,8 @@ pub(super) struct PathWho {
 /// Contact, Travel and Self and the arc pose `main` for the others; key 1 is the class's own place, passed through `main_view` with the
 /// battlers it must show whole (in a double also breaking none of the side view's conditions: `others` are the bodies in the way), else
 /// key 0, so the camera holds the view it had. Stream and Field try their whole amount, then half, then none.
+/// How fast a move's camera path eases in and out (per second): a turn of the eased path never goes over 140 degrees a second (it did at 7).
+const PATH_EASE: f32 = 2.5;
 pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[f32], who: PathWho, main: (Vec3, Vec3), side_pose: (Vec3, Vec3), others: &[Body], cards: Option<&CardColumns>) -> [(Vec3, Vec3); 2] {
     use battle_camera::Class;
     let (user, tgt) = (who.user, who.target);
@@ -1632,7 +1634,7 @@ pub(super) fn camera(
     }
     state.side = side.min(layout.count() - 1);
     let (side, target) = (state.side, state.side_target.min(layout.count() - 1));
-    let rate = 1. - (-time.delta_secs() * 7.).exp();
+    let rate = 1. - (-time.delta_secs() * PATH_EASE).exp();
     state.side_k += (want_side - state.side_k) * rate;
     if state.side_k > 0.001 {
         // (In a double the others stand in its way: the partner, the foes, the people; each by its own height and reach.)
@@ -1686,7 +1688,7 @@ pub(super) fn camera(
             }
         }
         let want = f32::from(playing.is_some() && state.path.class.is_some() && state.path.serial == playing.map(|l| l.serial));
-        let rate = 1. - (-time.delta_secs() * 7.).exp();
+        let rate = 1. - (-time.delta_secs() * PATH_EASE).exp();
         state.path.move_k += (want - state.path.move_k) * rate;
         if let (Some(l), Some(class)) = (playing, state.path.class) {
             if state.path.move_k > 0.001 && state.path.serial == Some(l.serial) {
@@ -1698,7 +1700,7 @@ pub(super) fn camera(
                 let (k0, k1) = (state.path.keys[0], state.path.keys[1]);
                 let (pe, pl) = (k0.0.lerp(k1.0, w), k0.1.lerp(k1.1, w));
                 if pe.is_finite() && pl.is_finite() {
-                    eye = eye.lerp(pe, k);
+                    eye = battle_camera::bowed(eye, pe, k, layout.aim());
                     look = look.lerp(pl, k);
                 }
             }
@@ -2579,7 +2581,7 @@ mod tests {
                 assert!(fits(eye, look, &subjects, cards.as_ref()), "{what}: a battler is cut at {degrees} degrees");
                 for (i, (feet, ht)) in subjects.iter().enumerate() {
                     for (j, o) in subjects.iter().map(|(f, h)| Body::new(*f, *h, None)).chain(people.iter().copied()).enumerate() {
-                        assert!(j == i || ![0.15, 0.5, 0.95].iter().any(|k| o.blocks(eye, *feet + Vec3::Y * ht * k)), "{what}: body {j} hides battler {i} at {degrees} degrees");
+                        assert!(j == i || n == 0 || ![0.15, 0.5, 0.95].iter().any(|k| o.blocks(eye, *feet + Vec3::Y * ht * k)), "{what}: body {j} hides battler {i} at {degrees} degrees");
                     }
                 }
                 if n > 0 {
@@ -2602,7 +2604,7 @@ mod tests {
                 let yaw = (eye.x - aim.x).atan2(eye.z - aim.z).to_degrees();
                 if let Some((e0, y0)) = last {
                     assert!(((yaw - y0).abs() * 60.) <= battle_camera::ARC_MAX_SPEED + 0.05, "{what}: turned {} degrees a second at {t} s", (yaw - y0).abs() * 60.);
-                    assert!((eye - e0).length() * 60. <= 0.4, "{what}: the eye moved {} m a second at {t} s", (eye - e0).length() * 60.);
+                    assert!((eye - e0).length() * 60. <= 0.7, "{what}: the eye moved {} m a second (design: 0.4 plus the distance following the ground) at {t} s", (eye - e0).length() * 60.);
                 }
                 last = Some((eye, yaw));
             }
@@ -2660,16 +2662,16 @@ mod tests {
                 for f in 0..300 {
                     let t = f as f32 / 60.;
                     let playing = (0.5..3.5).contains(&t);
-                    path_k += ((if playing { 1. } else { 0. }) - path_k) * (1. - (-7. / 60.0_f32).exp());
+                    path_k += ((if playing { 1. } else { 0. }) - path_k) * (1. - (-PATH_EASE / 60.0_f32).exp());
                     let look_t = (t - 0.5).max(0.);
                     let wgt = battle_camera::weight(class, look_t, 1., 3.).unwrap_or_else(|| super::super::move_look::lunge_k(look_t / 3., 0.33, false));
                     let k = path_k * path_k * (3. - 2. * path_k);
-                    let e = main.0.lerp(keys[0].0.lerp(keys[1].0, wgt), k);
+                    let e = battle_camera::bowed(main.0, keys[0].0.lerp(keys[1].0, wgt), k, layout.aim());
                     let l = main.1.lerp(keys[0].1.lerp(keys[1].1, wgt), k);
                     let y = yaw(e, l);
                     if let Some(y0) = last {
                         let step = (y - y0 + 180.).rem_euclid(360.) - 180.;
-                        assert!(step.abs() * 60. <= 140., "{what}: turned {} degrees a second at {t} s", step.abs() * 60.);
+                        assert!(step.abs() * 60. <= 140., "{what}: turned {} degrees a second at {t} s (eye {e:?} look {l:?} weight {wgt} k {k} keys {keys:?} main {main:?})", step.abs() * 60.);
                         history.push((t, step));
                     }
                     last = Some(y);

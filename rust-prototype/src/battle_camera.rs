@@ -128,6 +128,21 @@ pub fn smoothstep(x: f32) -> f32 {
 
 /// How far a class's path has gone from its first key to its second (0 to 1) `t` seconds into a look `length` seconds long whose hit is at
 /// `hit` seconds (BC-11 to BC-15). None for Contact: its weight is the body's own lunge curve.
+/// The eye's way from `from` to `to` at `k` (0 to 1): a straight line bowed sideways by up to a third of its length, the bow growing from nothing
+/// (its square, so it has no speed of its own at the ends), so a run that would fly straight through the subject sweeps round it instead and
+/// never turns the view faster than BC allows. The side is the one `from` stands on, seen from `aim`.
+pub fn bowed(from: bevy::math::Vec3, to: bevy::math::Vec3, k: f32, aim: bevy::math::Vec3) -> bevy::math::Vec3 {
+    let line = from.lerp(to, k);
+    let d = bevy::math::Vec3::new(to.x - from.x, 0., to.z - from.z);
+    let side = bevy::math::Vec3::new(-d.z, 0., d.x);
+    if side.length() < 1e-3 {
+        return line;
+    }
+    let side = side.normalize();
+    let sign = if (from - aim).dot(side) >= 0. { 1. } else { -1. };
+    let shape = 4. * k * (1. - k);
+    line + side * sign * d.length() * 0.33 * shape * shape
+}
 pub fn weight(class: Class, t: f32, hit: f32, length: f32) -> Option<f32> {
     let p = if length > 0. { t / length } else { 1. };
     match class {
