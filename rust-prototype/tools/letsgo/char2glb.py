@@ -67,7 +67,12 @@ def char_extras(g, m, mat, texdir, base_tex):
                     base_color=list(c.get('BaseColor0', (1, 0.1, 0))), deep_color=list(c.get('LayerColor0', (1, 0.6, 0))), scroll=[0] * 8)
     base = g.image(os.path.join(texdir, base_tex + '.png')) if base_tex and os.path.exists(os.path.join(texdir, base_tex + '.png')) else -1
     base = g.wrapped(base, mat.get('wraps', {}).get('L0ColTex') or mat.get('wraps', {}).get('Col0Tex'))
-    return dict(kind=KIND_CHAR, shader=shader, tex=[base, tex('ColSdw0Tex'), tex('AmbientTex'), tex('LightTblTex'), -1, -1], cloud=-1,
+    shade = tex('ColSdw0Tex')
+    if base_tex in SHADE_OF:
+        # The layer baked into the colour picture is baked into its shadow picture too (eye_shade_layered): the shaded side shows the eye whole.
+        path = os.path.join(texdir, SHADE_OF[base_tex] + '.png')
+        shade = g.wrapped(g.image(path), mat.get('wraps', {}).get('ColSdw0Tex'))
+    return dict(kind=KIND_CHAR, shader=shader, tex=[base, shade, tex('AmbientTex'), tex('LightTblTex'), -1, -1], cloud=-1,
                 discard=0.0, blend5=False, side_uv=0, rim=[0.55, 1.0, 0.35], shadow=list(c.get('ShadowColor', (0.5, 0.5, 0.5))),
                 rim_color=list(c.get('RimColor', (1, 1, 1))), base_color=[1, 1, 1],
                 deep_color=list(c.get('DeepShadowColor', (0.49, 0.52, 0.7))), scroll=[0] * 8)
@@ -766,6 +771,26 @@ def eye_pair_rests(m, texdir, flip_v, decoded=None, pack=None):
     return out, report
 
 
+SHADE_OF = {}   # a baked colour picture's name -> the name of its shadow picture baked with the same layer (eye_shade_layered)
+
+
+def eye_shade_layered(m, mat, texdir, tn, layer, raw, flip_v, rest):
+    """The shadow picture (ColSdw0Tex) of a material whose colour picture got its layer baked (`eye_layered`): the same layer, the same way,
+    into the shadow picture. The shader draws the shaded side from the shadow picture, and that has the same clear texels where the layer
+    shows through: unbaked, the shaded side of such an eye showed the colour of what lay under the clear texels (a dark hole in NIDORAN M's
+    eye in the shade; the census over every pack: research/nido-eyes-census). Left alone where the pack has no shadow picture of the
+    colour picture's size. Records it for `char_extras`."""
+    sdw = tex_name(m, mat, 'ColSdw0Tex')
+    if not sdw or sdw.startswith('dummy') or not os.path.exists(os.path.join(texdir, sdw + '.png')):
+        return
+    from PIL import Image
+    base = tex_name(m, mat, 'L0ColTex') or tex_name(m, mat, 'Col0Tex')
+    with Image.open(os.path.join(texdir, sdw + '.png')) as a, Image.open(os.path.join(texdir, base + '.png')) as b:
+        if a.size != b.size:
+            return
+    SHADE_OF[tn] = eye_layered(texdir, sdw, layer, mat, raw, flip_v, rest)
+
+
 def material_rules(m, mat, texdir, tn, poly, cols, flip_v, rest=None):
     """The colour map, the colour translate, and whether the material is cut out or blended, by the rules that run on
     this model (MR-8). rest: the translate EY-10 moved this eye to (a Pokemon's eye pair), else None.
@@ -784,6 +809,7 @@ def material_rules(m, mat, texdir, tn, poly, cols, flip_v, rest=None):
     # copy of the colour map. Without Layer1Enable there is no layer, whatever the sampler names (EY-3).
     if has_layer and sw.get('Layer1Enable'):
         tn = eye_layered(texdir, tn, layer, mat, raw, flip_v, rest)
+        eye_shade_layered(m, mat, texdir, tn, layer, raw, flip_v, rest)
     # An eye with a second picture rests at EY-4's translate, the same one its picture was baked for; an eye of a pair
     # EY-10 moved rests where it was moved to (its picture baked there too).
     if rest is not None:
