@@ -75,12 +75,6 @@ fn prompts(shop: &Shop, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(String,
     }
 }
 
-/// The first row shown of a list of `len` rows `rows` at a time, the cursor kept in view (FireRed's list scrolls
-/// with the cursor at the bottom row).
-pub(super) fn window_top(cursor: usize, rows: usize) -> usize {
-    (cursor + 1).saturating_sub(rows)
-}
-
 /// What the screen shows for the shop as it stands.
 pub(super) fn shown(shop: &Shop, shops: &Shops, data: &Data, state: &State, money: u32, pad_ui: bool, pad: &super::gamepad::Pad) -> Shown {
     let name = |id: u16| shops::item_name(data, id);
@@ -159,6 +153,7 @@ pub(super) fn draw(
     fonts: Option<Res<Fonts>>,
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
+    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let draw = &mut *draw;
     if !screen.shop.open {
@@ -172,7 +167,9 @@ pub(super) fn draw(
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let (shop, shops_data, data, state) = (&screen.shop, &screen.shops, &session.data, &session.state);
     let shown = shown(shop, shops_data, data, state, screen.shown(), pad.shows_pad(), &pad);
-    let signature = format!("{shown:?} {:?} {}", shop.mode, shop.menu_cursor);
+    let height = super::list_window::layout_height(window.width(), window.height());
+    let fits = super::list_window::rows_shown(height, shown.rows.len(), t::ROW_H, t::GAP_CARDS);
+    let signature = format!("{shown:?} {:?} {} {fits}", shop.mode, shop.menu_cursor);
     if draw.drawn.as_ref() == Some(&signature) {
         return;
     }
@@ -182,9 +179,9 @@ pub(super) fn draw(
     draw.drawn = Some(signature);
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Teal;
-    let rows_at_once = shop.rows(shops_data).max(1);
+    let rows_at_once = shop.rows(shops_data).max(1).min(fits);
     let cursor = shown.cursor;
-    let top = window_top(cursor.unwrap_or(0), rows_at_once);
+    let top = super::list_window::window_top(cursor.unwrap_or(0), rows_at_once, shown.rows.len());
     // The id behind a row, for its picture.
     let selling = !shown.tabs.is_empty();
     let sell_list = shop.sell_items(state, shop.pocket);

@@ -76,6 +76,7 @@ pub(super) fn draw(
     pad: Res<super::gamepad::Pad>,
     shops: Res<super::shop_screen::ShopScreen>,
     server: Res<AssetServer>,
+    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let draw = &mut *draw;
     if !bag.open || bag.hidden {
@@ -115,7 +116,9 @@ pub(super) fn draw(
         dialog,
         prompts: prompts(&bag, pad.shows_pad(), &pad),
     };
-    let state = format!("{shown:?} {:?} {cursor} {:?}", bag.mode, bag.give);
+    let height = super::list_window::layout_height(window.width(), window.height());
+    let rows_at_once = super::list_window::rows_shown(height, list.len(), t::ROW_H, t::GAP_CARDS);
+    let state = format!("{shown:?} {:?} {cursor} {:?} {rows_at_once}", bag.mode, bag.give);
     if draw.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -154,9 +157,17 @@ pub(super) fn draw(
                     if list.is_empty() {
                         col.spawn(kit.text(t::BODY, "There are no items.", t::INK_SOFT));
                     }
-                    for (i, (id, q)) in list.iter().enumerate() {
+                    let top = super::list_window::window_top(cursor, rows_at_once, list.len());
+                    let (above, below) = super::list_window::hints(top, rows_at_once, list.len());
+                    if let Some(h) = above {
+                        col.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
+                    }
+                    for (i, (id, q)) in list.iter().enumerate().skip(top).take(rows_at_once) {
                         let count = if bag.pocket == 1 { String::new() } else { format!("×{q}") };
                         parts::list_row(col, &kit, icon_for(data, *id, bag.pocket), &name_of(*id), &count, i == cursor, accent, t::CARD_W);
+                    }
+                    if let Some(h) = below {
+                        col.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
                     }
                 });
                 // The highlighted item.
