@@ -44,6 +44,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("team_screen.rs", "change the tab; step through the team", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::LeftTrigger))),
     ("team_screen.rs", "open the team; party order", &[K::KeyT], Key(FIELD, b(B::West))),
     ("team_screen.rs", "open the boxes", &[K::KeyX], Key(FIELD, b(B::North))),
+    ("team_screen.rs", "nickname the highlighted Pokemon", &[K::KeyF], Key(FIELD, b(B::RightTrigger2))),
     ("pokedex_screen.rs", "show the kind's next form (FV-8)", &[K::KeyX], Key(FIELD, b(B::North))),
     // The boxes.
     ("boxes_screen.rs", "move the cursor; the action buttons", &MOVE, Key(FIELD, b(B::DPadLeft))),
@@ -137,6 +138,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("main.rs", "the practice battle (hidden runs only: battle_slice is off in a player's game)", &[K::KeyB], Key(FIELD, b(B::North))),
     ("main.rs", "save", &[K::F5], Via("SAVE in the start menu")),
     ("main.rs", "reset the camera", &[K::KeyR], Key(FIELD, b(B::RightThumb))),
+    ("team_screen.rs", "SELECT starts a switch", &[K::KeyN], Key(FIELD, b(B::LeftTrigger2))),
     ("ride_field.rs", "use the item on SELECT", &[K::KeyN], Key(FIELD, b(B::LeftTrigger2))),
     ("ride_field.rs", "ride; hold for the bicycle", &[K::KeyX], Key(FIELD, b(B::North))),
     ("main.rs", "turn the camera", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
@@ -297,4 +299,34 @@ fn every_player_facing_binding_is_on_the_guide() {
         }
     }
     assert!(missing.is_empty(), "bindings the controls guide should show (add them to bindings.rs, or to LEFT_OUT with why):\n{}", missing.join("\n"));
+}
+
+/// BL-3292 (the owner's photo: the Pokedex card after a catch showed "Space / Enter" on a controller): the button a line waits for is
+/// named in the cue (`wait_cue`, and the `cue` of `text_box` and `question_box`) for the device in use, through `field_hud::confirm_key`;
+/// no screen hands the cue a keyboard constant or a key word. Every source file is read, so a new screen that spawns a cue is covered.
+#[test]
+fn no_screen_gives_a_wait_cue_a_keyboard_label() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut bad = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path).unwrap();
+        // The code before the file's own tests module.
+        let src = src.replace("\r\n", "\n");
+        let body = src.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(&src);
+        for (n, line) in body.lines().enumerate() {
+            let l = line.trim_start();
+            let cue_call = l.contains("wait_cue(") || l.contains("text_box(") || l.contains("question_box(");
+            if l.starts_with("//") || l.contains("fn wait_cue") || !cue_call {
+                continue;
+            }
+            if l.contains("prompt_keys::") || ["\"Space", "\"Enter", "\"Esc", "\"Shift"].iter().any(|k| l.contains(k)) {
+                bad.push(format!("{}:{}: {}", path.file_name().unwrap().to_string_lossy(), n + 1, l));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "a cue names a keyboard key on a controller; use field_hud::confirm_key(pad_ui, &pad):\n{}", bad.join("\n"));
 }

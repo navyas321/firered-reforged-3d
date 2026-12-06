@@ -60,12 +60,24 @@ fn button_wait(waiting: Option<&Host>) -> bool {
     matches!(waiting, None | Some(Host::WaitMessage | Host::WaitButton | Host::Choice(_)))
 }
 
+/// A scene that starts by itself (a trainer's sighting, a story tile, an entry script) has no one to name when it starts: its speaker is the
+/// person the script itself deals with (`person_name`), said at its first command that names one; until then, and if none does, the line
+/// carries no tag. Never a label of the game's own.
+const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
+
+/// The name of the person with this local id on the map (None for the player, the camera, no one, or a person with no name).
+fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
+    (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
+}
+
 #[derive(Resource)]
 pub(super) struct Field {
     pub(super) data: Data,
     vm: Option<Vm>,
     before: Option<State>,
     name: String,
+    /// The speaker follows the script (`SPEAKER_FROM_SCRIPT`): each person it moves or turns becomes the one named.
+    name_auto: bool,
     pub(super) waiting: Option<Host>,
     /// The scripted battle `special StartOldManTutorialBattle` plays (the old man's lesson unless a test names another row).
     pub(super) lesson_row: Option<&'static super::scripted_battle::Row>,
@@ -77,6 +89,8 @@ pub(super) struct Field {
     buttons: std::collections::HashMap<String, String>,
     remaining: f64,
     message_ack: bool,
+    /// The name tag of the line in the box: the person whose script it is, none for a system text (`field::SYSTEM_TEXTS`).
+    speaker: String,
     /// What the line in the box waits for: a button (the default: the wait mark and the Continue prompt show, #255) or
     /// nothing (fishing's dots: neither shows).
     pub(super) text_wait: TextWait,
@@ -313,6 +327,7 @@ impl Field {
             vm: None,
             before: None,
             name: String::new(),
+            name_auto: false,
             waiting: None,
             lesson_row: None,
             choice: None,
@@ -320,6 +335,7 @@ impl Field {
             buttons: Default::default(),
             remaining: 0.,
             message_ack: false,
+            speaker: String::new(),
             text_wait: TextWait::Button,
             wild_on_water: false,
             battle_outcome: 0,
@@ -411,6 +427,10 @@ impl Field {
     /// The size of the trainer's party in the battle that is on (0 before any trainer battle), for the party balls.
     pub(super) fn foe_party_len(&self) -> usize {
         self.trainer_party_len
+    }
+    /// The trainer's party slot of the Pokemon in battle.
+    pub(super) fn foe_active_index(&self) -> usize {
+        self.trainer_active_index
     }
     /// The trainer's party balls (party_balls.rs): the one in battle (its live HP and status), the ones still to come and the fainted ones,
     /// each in its own place of the trainer's party order.
@@ -656,7 +676,7 @@ impl Field {
             if let Some(label) = sighting.advance(&mut self.actors) {
                 self.sighting = None;
                 if !self.blocked.contains(&label) && simulation.game.pending_script.is_none() {
-                    simulation.game.pending_script = Some((label, "Original map scene".into()));
+                    simulation.game.pending_script = Some((label, SPEAKER_FROM_SCRIPT.into()));
                 }
             }
             return Ok(());
@@ -695,11 +715,9 @@ impl Field {
                     }
                     self.sighting = Some(Sighting::new(id, (distance - 1) as u8, script));
                     simulation.game.script_locked = true;
-                    // TS-5: the player turns to face the trainer, except under FireRed original's rules, where the
-                    // player is never turned (trainer_see.c).
-                    if session.state.rules().preset() != firered_native_prototype::core::Preset::FireRed {
-                        simulation.game.facing = firered_native_prototype::Cell(-facing.0, -facing.1);
-                    }
+                    // TS-5: the player turns to face the trainer, under every preset (the owner: Modern's turn looks right,
+                    // so FireRed original's rules turn him too, where trainer_see.c leaves him facing the way he was).
+                    simulation.game.facing = firered_native_prototype::Cell(-facing.0, -facing.1);
                     return Ok(());
                 }
             }
@@ -713,7 +731,7 @@ impl Field {
                 .map(|(s, _)| s.clone())
                 .ok_or("Unlabelled scene")?;
             if !self.blocked.contains(&label) && simulation.game.pending_script.is_none() {
-                simulation.game.pending_script = Some((label, "Original map scene".into()));
+                simulation.game.pending_script = Some((label, SPEAKER_FROM_SCRIPT.into()));
                 simulation.game.script_locked = true;
                 // Tag 3 is MAP_SCRIPT_ON_TRANSITION.
                 self.transition = entry_tag == Some(3);
@@ -969,6 +987,7 @@ pub(super) fn practice_rival(
     battle.set_modern_abilities(state.rules().abilities() && battle_data.modern_numbers);
     set_mega(&mut battle, data, state, battle_data.modern_numbers);
     battle.set_badges(badge_bits(state));
+    battle.set_obedience_badges(real_badge_bits(state));
     battle.set_owner(state.trainer_id, state.player_name());
     battle.flags = 0;
     battle.first_battle = true;
@@ -1076,6 +1095,7 @@ fn start_trainer_battle(
         battle.battle.set_mega_opponent(&t.name);
     }
     battle.battle.set_badges(badge_bits(&session.state));
+    battle.battle.set_obedience_badges(real_badge_bits(&session.state));
     battle.battle.set_owner(session.state.trainer_id, session.state.player_name());
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
     // trainers use the ordinary accuracy and critical paths.
@@ -1150,6 +1170,7 @@ fn start_double_battle(
     battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
     set_mega(&mut battle.battle, &session.data, &session.state, battle.modern);
     battle.battle.set_badges(badge_bits(&session.state));
+    battle.battle.set_obedience_badges(real_badge_bits(&session.state));
     battle.battle.set_owner(session.state.trainer_id, session.state.player_name());
     battle.battle.exp_stops = true;
     battle.battle.begin()?;
@@ -1637,11 +1658,12 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.get(pick)) {
         // One string of two pages (sText_EnemyAboutToSwitchPkmn): the first is followed by "\p" and waits for the button
         // (its id carries the page mark), the question, the string's last page, does not: the chooser opens at once.
-        b.say(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN#"));
-        b.say(format!("Will {} change POKéMON?", session.state.player_name()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
+        let [about, question] = super::battle_screen::shift_pages(&field.trainer_label, &next.name, &session.state.player_name());
+        b.say(about, Some("STRINGID_ENEMYABOUTTOSWITCHPKMN#"));
+        b.say(question, Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
         b.winner = None;
         // The first page stays up above the question while the chooser is open (the owner: which Pokemon is coming next).
-        battle.about = Some(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()));
+        battle.about = Some(super::battle_screen::shift_pages(&field.trainer_label, &next.name, &session.state.player_name())[0].clone());
         field.shift_pending = true;
         // The party screen is not opened yet: the fainted line waits for its button, the two lines follow, then the YES/NO box
         // (Cmd_yesnobox); YES opens the party screen (team_in_battle), NO lets the foe's next Pokémon come in.
@@ -2157,6 +2179,11 @@ pub(super) fn badge_bits(state: &firered_native_prototype::core::State) -> u8 {
     (0..8u16).filter(|n| state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).fold(0, |bits, n| bits | (1 << n))
 }
 
+/// The badges the player holds, whatever the rules say about stat boosts: what a traded Pokemon's obedience reads (IsMonDisobedient), under both presets.
+pub(super) fn real_badge_bits(state: &firered_native_prototype::core::State) -> u8 {
+    (0..8u16).filter(|n| state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).fold(0, |bits, n| bits | (1 << n))
+}
+
 /// MEGA EVOLUTION as a battle starts (MG-1, MG-4): the rules row (on only with MODERN BATTLES' numbers, as every Modern rule here)
 /// and whether the bag holds the KEY STONE. The other side's Key Stone is the trainer logic's, never given here.
 pub(super) fn set_mega(battle: &mut firered_native_prototype::battle::Battle, data: &firered_native_prototype::core::Data, state: &firered_native_prototype::core::State, modern: bool) {
@@ -2342,6 +2369,7 @@ pub(super) fn begin_wild_battle_as(
     battle.battle.set_modern_abilities(state.rules().abilities() && battle.modern);
     set_mega(&mut battle.battle, data, state, battle.modern);
     battle.battle.set_badges(badge_bits(state));
+    battle.battle.set_obedience_badges(real_badge_bits(state));
     battle.battle.set_owner(state.trainer_id, state.player_name());
     battle.battle.set_ghost(ghost);
     battle.battle.begin()?;
@@ -2967,7 +2995,8 @@ pub(super) fn update(
             }
         }
         field.script_label = script.clone();
-        field.name = name;
+        field.name_auto = name == SPEAKER_FROM_SCRIPT;
+        field.name = if field.name_auto { person_name(simulation.world.map(&simulation.game.map), field.selected).unwrap_or_default() } else { name };
         match Vm::start(&field.data, &script) {
             Ok(mut vm) => {
                 // InitScriptContext clears locals/stack, but preserves comparisonResult.
@@ -3472,7 +3501,8 @@ pub(super) fn update(
                 };
                 // Where wild Pokémon roam the grass, a battle starts only by touching one (BL-2866):
                 // Repel counting and poison above still run on every step, the hidden roll does not.
-                if roamers.applies && terrain != WATER_TERRAIN {
+                // (Grass that holds none keeps FireRed's step roll at the map's rate: `covers`.)
+                if roamers.applies && terrain != WATER_TERRAIN && roamers.state.covers(&cur_cell.0, cur_cell.1) {
                     return Ok(());
                 }
                 // DoWildEncounterRateTest: 80 percent of the rate while on the bike (here: ridden).
@@ -3914,6 +3944,11 @@ pub(super) fn update(
                 Step::Host(host) => match host {
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
+                        if field.name_auto {
+                            if let Some(who) = person_name(simulation.world.map(&simulation.game.map), id) {
+                                field.name = who;
+                            }
+                        }
                         field.count_bows(id, address);
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
@@ -3945,6 +3980,11 @@ pub(super) fn update(
                         field.target(map)?;
                         if !field.actors.scripted() {
                             return Err("Original actor subsystem disabled".into());
+                        }
+                        if field.name_auto && command == "turnobject" {
+                            if let Some(who) = person_name(simulation.world.map(&simulation.game.map), id) {
+                                field.name = who;
+                            }
                         }
                         if id == 0xff && command == "turnobject" {
                             simulation.game.facing =
@@ -4006,7 +4046,7 @@ pub(super) fn update(
                         sound.sounds.heal_effect(session.state.party.len().max(1));
                         // FireRed's script closes no message before the effect: the line said last stays in the box through it.
                         if !field.last_page.is_empty() {
-                            simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                            simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                         }
                     }
                     Host::WaitFieldEffect(effect @ (FLDEFF_POKECENTER_HEAL | FLDEFF_HALL_OF_FAME_RECORD)) => {
@@ -4071,7 +4111,9 @@ pub(super) fn update(
                     Host::Message(address) => {
                         let pages = field.text(address)?;
                         field.text_song = field.song_of_text(address);
-                        simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                        // A system text ("It was placed in BOX ...") is the game's, not the person's whose script shows it: no name tag.
+                        field.speaker = if field.data.is_system_text(address) { String::new() } else { field.name.clone() };
+                        simulation.game.dialogue = Some((field.speaker.clone(), pages, 0));
                         field.message_ack = false;
                     }
                     Host::CloseMessage => {
@@ -4103,7 +4145,7 @@ pub(super) fn update(
                         if field.choice.as_mut().is_some_and(ChoiceList::resume) {
                             field.choice_answer = None;
                             if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
-                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                             }
                             field.waiting = Some(Host::Choice(Request::ReturnToListMenu));
                             return Ok(());
@@ -4121,7 +4163,7 @@ pub(super) fn update(
                             }
                             Opened::List(list) => {
                                 if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
-                                    simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                    simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                                 }
                                 field.choice = Some(list);
                                 field.choice_answer = None;
@@ -4332,7 +4374,7 @@ pub(super) fn update(
                         "CreatePCMenu" => {
                             session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
                             if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
-                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                             }
                             field.choice = Some(firered_native_prototype::pc_menu::menu(&session.state));
                             field.choice_answer = None;
@@ -4703,7 +4745,7 @@ pub(super) fn update(
                         "ShowDaycareLevelMenu" => {
                             session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
                             if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
-                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                             }
                             field.choice = Some(firered_native_prototype::breeding::level_menu(&session.data, &session.state)?);
                             field.choice_answer = None;
@@ -6334,6 +6376,64 @@ mod map_load_tests {
 }
 
 #[cfg(test)]
+mod sighting_turn_tests {
+    use super::*;
+
+    /// TS-5, through the field's own scene: a trainer who sees the player turns him to face it under every preset, FireRed original's
+    /// rules included (the owner: Modern's turn is the one to keep everywhere).
+    #[test]
+    fn a_trainer_who_sees_him_turns_him_under_every_preset() {
+        use firered_native_prototype::core::{Play, Rules};
+        use firered_native_prototype::Cell;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for (name, rules) in [("FireRed", Rules::firered()), ("Modern", Rules::modern())] {
+            let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+            let mut session = Session::new_game_as(Default::default(), &mut game, &world, Play::Story);
+            session.state.rules = Some(rules);
+            let mut simulation = Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            };
+            let mut field = Field::new(0);
+            field.scene(&mut simulation, &mut session, true).unwrap();
+            let (at, facing, sight) = field
+                .actors
+                .actors
+                .iter()
+                .filter(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+                .map(|a| (a.at, a.facing, a.object.trainer_sight as i32))
+                .next()
+                .expect("a trainer with sight 2 or more in the forest");
+            let player = Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+            // He stands in the trainer's line, looking the way the trainer looks (so the turn is a real one).
+            simulation.place("viridian_forest", player, Some(facing));
+            simulation.game.script_locked = false;
+            simulation.game.pending_script = None;
+            for _ in 0..40 {
+                field.scene(&mut simulation, &mut session, true).unwrap();
+                if field.sighting.is_some() {
+                    break;
+                }
+            }
+            assert!(field.sighting.is_some(), "{name}: the trainer sees him");
+            assert_eq!(simulation.game.facing, Cell(-facing.0, -facing.1), "{name}: he turns to face the trainer");
+        }
+    }
+}
+
+#[cfg(test)]
 mod trainer_battle_tests {
     use super::*;
 
@@ -6660,6 +6760,37 @@ mod trainer_battle_tests {
         assert_eq!((a.at, a.facing), (firered_native_prototype::Cell(player.0 - facing.0, player.1 - facing.1), facing), "beside the player, facing it");
         let walk = 16 * (sight - 1);
         assert!((60 + walk..=63 + walk).contains(&frames), "{frames} frames: 60 for the mark, {walk} for the walk (16 a tile), and the hand-overs");
+    }
+    /// The owner's photo: a Rocket grunt's sighting line tagged "Original map scene". A scene that starts by itself (a sighting, a story
+    /// tile, an entry script) names no label of the game's own: a sighting's speaker is the seeing trainer, by its local id, and no map
+    /// has a person with an internal label for a name.
+    #[test]
+    fn a_scene_that_starts_by_itself_never_tags_a_line_with_an_internal_label() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0);
+        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let map = world.map("viridian_forest");
+        let trainers: Vec<u16> = field.actors.actors.iter().filter(|a| a.present && a.object.trainer_type != 0).map(|a| a.object.local_id).collect();
+        assert!(!trainers.is_empty());
+        for id in trainers {
+            let npc = map.npcs.iter().find(|n| n.local_id == id).expect("the trainer is a person of the map");
+            assert_eq!(person_name(map, id), Some(npc.name.clone()).filter(|n| !n.is_empty()), "a sighting names the trainer who saw the player");
+        }
+        assert_eq!(person_name(map, 0), None, "no one is no name");
+        // Nowhere is a person named by a label of the game's own, and no scene starts with one.
+        let internal = ["Original map scene", "Safari", "Repel"];
+        for m in &world.maps {
+            for n in &m.npcs {
+                assert!(!internal.contains(&n.name.as_str()), "{}: {}", m.id, n.name);
+            }
+        }
+        let source = include_str!("field_screen.rs").replace("\r\n", "\n");
+        let code = source.split("\n#[cfg(test)]\nmod tests").next().unwrap();
+        for line in code.lines().filter(|l| l.contains("pending_script = Some((") && !l.trim_start().starts_with("//")) {
+            assert!(!line.contains("Original map scene"), "{line}");
+        }
     }
     /// R-2 D-6 (B-11): the Route 8 Twins' own two (trainer 484, built as the field builds them) decide in a double battle
     /// as the decomp draws. For each foe battler, from the generator's state as it stands: the four `simulatedRNG` draws,
@@ -7661,6 +7792,94 @@ mod chooser_tests {
             app.update();
         }
         app
+    }
+
+    /// A trainer spoken to from behind or from the side turns to the player (faceplayer, trainer_battle.inc: EventScript_TryDoNormalTrainerBattle),
+    /// before the battle and after it, through the real keys: A on the trainer, and he faces the player when his first line is up and
+    /// stays turned while it is open. Every trainer of a few maps, so the kinds of trainer (still, walking, looking around) are all met.
+    #[test]
+    fn a_trainer_talked_to_turns_to_the_player_before_and_after_the_battle() {
+        let (mut bad, mut skipped, mut checked, mut caught) = (Vec::new(), Vec::new(), 0, 0);
+        for source in ["Route3", "ViridianForest", "PewterCity_Gym", "Route24", "Route25"] {
+            let probe = app_in(source, &[("CHARMANDER", 12)], &[], &[]);
+            let scripts: Vec<(String, u16)> = probe
+                .world()
+                .resource::<Field>()
+                .actors
+                .actors
+                .iter()
+                .filter(|a| a.present && a.object.trainer_type != 0)
+                .map(|a| (a.object.script.clone(), a.object.local_id))
+                .collect();
+            drop(probe);
+            for (script, _id) in scripts {
+                for fought in [false, true] {
+                    for side in ["behind", "side"] {
+                        let mut app = app_in(source, &[("CHARMANDER", 12)], &[], &[]);
+                        // The game as played: the map's scenes and the people's own movements are on.
+                        app.world_mut().resource_mut::<Preferences>().actor_scenes = true;
+                        for _ in 0..30 {
+                            app.update();
+                        }
+                        if fought {
+                            // Every trainer has been beaten.
+                            for trainer in 1..1000 {
+                                app.world_mut().resource_mut::<Session>().state.events.flag_set(0x500 + trainer);
+                            }
+                        }
+                        let (at, away) = {
+                            let field = app.world().resource::<Field>();
+                            let a = field.actors.actors.iter().find(|a| a.object.script == script).unwrap();
+                            (a.at, a.facing)
+                        };
+                        let towards = if side == "behind" { Cell(-away.0, -away.1) } else { Cell(-away.1, away.0) };
+                        {
+                            let mut sim = app.world_mut().resource_mut::<Simulation>();
+                            sim.game.position = at.offset(towards);
+                            sim.game.facing = Cell(-towards.0, -towards.1);
+                            let world = sim.world.clone();
+                            sim.game.interact(&world);
+                            if sim.game.pending_script.as_ref().map(|s| s.0.as_str()) != Some(script.as_str()) {
+                                skipped.push(format!("{source} {script} from {side}: A does not reach him"));
+                                continue;
+                            }
+                        }
+                        let mut said = false;
+                        for frame in 0..900 {
+                            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+                            {
+                                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                                keys.reset_all();
+                                if frame % 4 == 0 && said {
+                                    keys.press(KeyCode::Space);
+                                }
+                            }
+                            app.update();
+                            if app.world().resource::<Simulation>().game.dialogue.is_some() {
+                                said = true;
+                                checked += 1;
+                                let field = app.world().resource::<Field>();
+                                let a = field.actors.actors.iter().find(|a| a.object.script == script).unwrap();
+                                // The cell the player was put on can lie in another trainer's line of sight; that trainer's sighting has
+                                // then started (FireRed's own: Red would have been caught stepping in, before he could press A). Counted, few.
+                                if field.sighting.is_some() {
+                                    caught += 1;
+                                } else if a.facing != towards {
+                                    bad.push(format!("{source} {script} (fought {fought}, from {side}): facing {:?}, player at {towards:?}", a.facing));
+                                }
+                                break;
+                            }
+                        }
+                        if !said {
+                            bad.push(format!("{source} {script} (fought {fought}, from {side}): no line"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked >= 20, "{checked} talks checked; skipped {skipped:#?}");
+        assert!(caught <= 2, "{caught} talks were cut by another trainer's sighting");
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     /// What the player and the game did in one talk.

@@ -1042,10 +1042,22 @@ const POKEMON_STAGE: &str = "Pokémon";
 const FIELD_STAGE: &str = "scenery";
 
 /// The Let's Go import stage the output has reached among the scripts this run makes (`running`, in their order):
-/// (1-based index among them, plain name).
+/// (1-based index among them, plain name). The stages that need nothing of each other run at once (0.17.2): import_all.py prints
+/// "== <script> ..." as one begins and "== <script> took N s" as it ends, so the stage shown is the first of them that has begun
+/// and not ended (the long one; one after another, the only one running), else the last that was printed.
 fn letsgo_stage(output: &str, running: &[&str]) -> Option<(usize, &'static str)> {
-    let last = output.lines().rev().find(|l| l.starts_with("== "))?;
-    let i = running.iter().position(|script| last.contains(script))?;
+    let (mut began, mut ended, mut last) = (vec![false; running.len()], vec![false; running.len()], None);
+    for line in output.lines().filter(|l| l.starts_with("== ")) {
+        if let Some(i) = running.iter().position(|script| line.contains(script)) {
+            last = Some(i);
+            if line.contains(" took ") {
+                ended[i] = true;
+            } else {
+                began[i] = true;
+            }
+        }
+    }
+    let i = (0..running.len()).find(|&i| began[i] && !ended[i]).or(last)?;
     STAGES.iter().find(|(script, _)| script == &running[i]).map(|(_, name)| (i + 1, *name))
 }
 
@@ -1251,8 +1263,13 @@ mod tests {
         let all = &super::LETSGO_SCRIPTS[..];
         assert_eq!(letsgo_stage("", all), None);
         assert_eq!(letsgo_stage("model manifest: 16 keys\n== import_letsgo_field.py C:/romfs out\nPAL...\n", all), Some((1, "scenery")));
-        let later = "== import_letsgo_field.py r o\n...\n== import_letsgo_kit.py r o\n== import_letsgo_battle.py r o\nbattle ok\n";
+        let later = "== import_letsgo_field.py r o\n...\n== import_letsgo_field.py took 9 s\n== import_letsgo_kit.py r o\n== import_letsgo_kit.py took 1 s\n== import_letsgo_rooms.py r o\n== import_letsgo_rooms.py took 5 s\n== import_letsgo_battle.py r o\nbattle ok\n";
         assert_eq!(letsgo_stage(later, all), Some((4, "battle arenas")));
+        // Stages that run at once: the first that has begun and not ended is shown, whatever began after it.
+        let together = "== import_letsgo_field.py r o\n== import_letsgo_rooms.py r o\n== import_letsgo_effects.py r o\n== import_letsgo_rooms.py took 40 s\nrooms: x (3 of 9)\n";
+        assert_eq!(letsgo_stage(together, all), Some((1, "scenery")));
+        let after = format!("{together}== import_letsgo_field.py took 800 s\n== import_letsgo_kit.py r o\n== import_letsgo_kit.py took 1 s\n== import_letsgo_trainers.py r o\n");
+        assert_eq!(letsgo_stage(&after, all), Some((6, "people")), "the scenery has ended: of the people and the move effects, still running, the people come first");
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n", all), Some((7, "Pokémon")));
         assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n", all), Some((3, "rooms")));
         assert_eq!(letsgo_stage("== import_letsgo_effects.py r o\n", all), Some((8, "move effects")));

@@ -13,9 +13,11 @@ Then copy those folders into the assets/ folder next to the game exe (see README
 Order matters: the field importer unpacks the textures the kit importer reuses, the people importer
 lists the kit's pieces, and the manifest assets/models/slice-models.json is seeded first. Needs Python 3.10+ with numpy, lz4, texture2ddecoder and Pillow.
 """
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import par  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(HERE))
 ASSETS = os.path.join(ROOT, 'assets')
 MODELS = os.path.join(ASSETS, 'models')
@@ -64,13 +66,27 @@ def seed_manifest():
     print('model manifest:', len(existing), 'keys')
 
 
-def run(script, *args):
+PRINT = threading.Lock()
+
+
+def say(*words):
+    with PRINT:
+        print(*words, flush=True)
+
+
+def run(script, *args, started=None, env=None):
     """One stage. Setup reads the "== <script>" lines: the first says the stage began (its progress), the second how
-    long it took (its log)."""
-    print('==', script, *args, flush=True)
+    long it took (its log). `started` (a list) is given the process, so a failed run can end the others."""
+    say('==', script, *args)
     began = time.time()
-    subprocess.run([sys.executable, '-u', os.path.join(HERE, script), *args], cwd=ROOT, check=True)
-    print('==', script, 'took', round(time.time() - began), 's', flush=True)
+    proc = subprocess.Popen([sys.executable, '-u', os.path.join(HERE, script), *args], cwd=ROOT, env=env,
+                            creationflags=0x4000 if sys.platform == 'win32' else 0)   # BELOW_NORMAL: a player's PC is in use during Setup; what a stage starts inherits it
+    if started is not None:
+        started.append(proc)
+    code = proc.wait()
+    if code:
+        raise subprocess.CalledProcessError(code, [script, *args])
+    say('==', script, 'took', round(time.time() - began), 's')
 
 
 # The stages in the order they run, and the folder each takes as its second argument: True the scenery's (assets/letsgo),
@@ -85,6 +101,21 @@ STAGES = [
     ('import_letsgo_pokemon.py', False),
     ('import_letsgo_effects.py', 'effects'),
 ]
+
+
+# What a stage needs made first (0.17.2: the stages that need nothing of each other run at once). The kit reads the textures the
+# scenery importer exports early in its run (area02's, once the released maps are made: the file RELEASED_MARK says so), the people list
+# the kit's pieces, and the people and the Pokemon both read and write assets/models/slice-models.json (so one after the other, in
+# the order they always had: its entries come out in that order). The rooms, the battle arenas, the spawns and the move effects
+# read the RomFS alone and write files of their own.
+AFTER = {
+    'import_letsgo_kit.py': 'import_letsgo_field.py',
+    'import_letsgo_trainers.py': 'import_letsgo_kit.py',
+    'import_letsgo_pokemon.py': 'import_letsgo_trainers.py',
+}
+RELEASED_MARK = os.path.join(HERE, 'work', 'field-released.done')    # made by import_letsgo_field.py in its work folder
+# The share of the memory free at the start each stage's workers may hold (the scenery's parts are the biggest; par.workers reads it).
+MEMORY_SHARE = {'import_letsgo_field.py': 0.65, 'import_letsgo_rooms.py': 0.3}
 
 
 def chosen(only):
@@ -111,9 +142,64 @@ def main(romfs, only=None):
     seed_manifest()
     out = os.path.join(ASSETS, 'letsgo')
     effects = os.path.join(ASSETS, 'letsgo_effects')
-    for script, takes_out in stages:
-        run(script, romfs, *([effects] if takes_out == 'effects' else [out] if takes_out else []))
+    arguments = {script: [romfs, *([effects] if takes_out == 'effects' else [out] if takes_out else [])] for script, takes_out in stages}
+    if par.workers() <= 1:
+        for script, _ in stages:       # one core (FR3D_IMPORT_WORKERS=1, or a PC with one): the stages one after another, as they always were
+            run(script, *arguments[script])
+    else:
+        run_together([s for s, _ in stages], arguments)
     print('done: copy', out, ',', MODELS, 'and', effects, 'into the assets folder next to the game exe')
+
+
+def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
+    """The stages at once, each as soon as the stage it needs (AFTER) is made, one thread to a stage. A stage that fails ends the others (and
+    their helpers), and its error is raised. Each stage gets its share of the memory free now (MEMORY_SHARE), for the workers it starts.
+    `runner` (default `run`) starts one stage; `mark` is the file the scenery importer makes when the kit may begin."""
+    runner = runner or run
+    try:
+        os.remove(mark)
+    except OSError:
+        pass
+    free = par.free_memory()
+    finished = {s: threading.Event() for s in scripts}
+    processes, failures = [], []
+
+    def work(script):
+        env = dict(os.environ)
+        if free:
+            env['FR3D_IMPORT_MEMORY'] = str(int(free * MEMORY_SHARE.get(script, 0.25)))
+        need = AFTER.get(script)
+        if need in finished:
+            # the kit needs only what the scenery importer makes first: wait for that, or for the whole stage
+            while not finished[need].is_set() and not (script == 'import_letsgo_kit.py' and os.path.exists(mark)) and not failures:
+                finished[need].wait(0.5)
+        if failures:
+            return
+        try:
+            runner(script, *arguments[script], started=processes, env=env)
+        except BaseException as e:  # noqa: BLE001
+            failures.append(e)
+            for proc in list(processes):
+                end_tree(proc)
+        finished[script].set()
+
+    threads = [threading.Thread(target=work, args=(s,)) for s in scripts]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if failures:
+        raise failures[0]
+
+
+def end_tree(proc):
+    """Ends a stage's process and the helpers it started (Windows: taskkill /T; elsewhere the process itself)."""
+    if proc.poll() is not None:
+        return
+    if sys.platform == 'win32':
+        subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'], capture_output=True)
+    else:
+        proc.kill()
 
 
 if __name__ == '__main__':
