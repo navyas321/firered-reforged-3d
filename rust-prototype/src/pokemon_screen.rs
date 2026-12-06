@@ -89,6 +89,9 @@ pub(super) struct ForgetCard {
     pub name: String,
     /// The type and the PP: "FLYING  PP 35/35" (the new move shows its full PP).
     pub count: String,
+    /// The type word alone, and the PP as (now, full): the battle's card colours the PP by its fraction, as a move button does.
+    pub kind: String,
+    pub pp: (u8, u8),
 }
 impl ForgetCard {
     /// The name as a list row says it: the NEW card carries its mark.
@@ -111,12 +114,18 @@ pub(super) struct MoveFacts {
     pub accuracy: String,
     /// The PP as the card says it: "29/30" for a known move, the full "30/30" for the new one.
     pub pp: String,
+    /// The same PP as (now, full), for its colour.
+    pub pp_pair: (u8, u8),
     pub line: String,
 }
 impl MoveFacts {
     /// The numbers' row: "POWER 40   ACCURACY 100   PP 29/30".
     pub fn numbers(&self) -> String {
-        format!("POWER {}   ACCURACY {}   PP {}", self.power, self.accuracy, self.pp)
+        format!("{}   PP {}", self.numbers_before_pp(), self.pp)
+    }
+    /// The numbers' row without its PP (the battle's compare panel draws the PP as its own coloured span).
+    pub fn numbers_before_pp(&self) -> String {
+        format!("POWER {}   ACCURACY {}", self.power, self.accuracy)
     }
 }
 /// The compare panel's two columns: FORGET (the focused old move) and LEARN (the new one). `forget` is None while the
@@ -128,17 +137,17 @@ pub(super) struct Compare {
     /// What the FORGET column says when no move is chosen to go.
     pub kept: String,
 }
-fn move_facts(data: &Data, id: u16, pp: String) -> MoveFacts {
+fn move_facts(data: &Data, id: u16, pp: (u8, u8)) -> MoveFacts {
     let (power, accuracy) = power_accuracy(data, id);
-    MoveFacts { name: move_name(data, id), ty: move_type(data, id), power, accuracy, pp, line: data.text.move_description(id).unwrap_or_default().to_string() }
+    MoveFacts { name: move_name(data, id), ty: move_type(data, id), power, accuracy, pp: format!("{}/{}", pp.0, pp.1), pp_pair: pp, line: data.text.move_description(id).unwrap_or_default().to_string() }
 }
 /// The compare panel for `m` learning `new_id` with card `cursor` focused (0-3 an old move, 4 the new one). The one function
 /// the battle's screen and the team screen's both read, so the two say the same.
 pub(super) fn forget_compare(data: &Data, m: &Pokemon, new_id: u16, cursor: usize) -> Compare {
     // The new move's PP is full, said as the other four say theirs (x/y), (the new move never says NEW: its own colour sets it apart).
     let full = data.moves.get(&new_id).map_or(0, |x| x.pp);
-    let mut learn = move_facts(data, new_id, format!("{full}/{full}"));
-    let forget = (cursor < 4 && m.moves[cursor] != 0).then(|| move_facts(data, m.moves[cursor], format!("{}/{}", m.pp[cursor], max_pp(data, m, cursor))));
+    let mut learn = move_facts(data, new_id, (full, full));
+    let forget = (cursor < 4 && m.moves[cursor] != 0).then(|| move_facts(data, m.moves[cursor], (m.pp[cursor], max_pp(data, m, cursor))));
     let kept = format!("{} keeps all four of its moves, and {} is not learned.", super::battle_screen::party_name_of(data, m), learn.name);
     Compare { forget, learn, kept }
 }
@@ -150,14 +159,12 @@ pub(super) fn forget_cards(data: &Data, m: &Pokemon, new_id: u16) -> Vec<ForgetC
     let mut cards: Vec<ForgetCard> = (0..4)
         .map(|slot| {
             let id = m.moves[slot];
-            ForgetCard { new: false, name: move_name(data, id), count: format!("{}  PP {}/{}", move_type_word(data, id), m.pp[slot], max_pp(data, m, slot)) }
+            let pp = (m.pp[slot], max_pp(data, m, slot));
+            ForgetCard { new: false, name: move_name(data, id), count: format!("{}  PP {}/{}", move_type_word(data, id), pp.0, pp.1), kind: move_type_word(data, id).to_string(), pp }
         })
         .collect();
-    cards.push(ForgetCard {
-        new: true,
-        name: move_name(data, new_id),
-        count: format!("{}  PP {}/{}", move_type_word(data, new_id), data.moves.get(&new_id).map_or(0, |x| x.pp), data.moves.get(&new_id).map_or(0, |x| x.pp)),
-    });
+    let full = data.moves.get(&new_id).map_or(0, |x| x.pp);
+    cards.push(ForgetCard { new: true, name: move_name(data, new_id), count: format!("{}  PP {full}/{full}", move_type_word(data, new_id)), kind: move_type_word(data, new_id).to_string(), pp: (full, full) });
     cards
 }
 
@@ -424,6 +431,27 @@ fn disc_size(mode: &Mode) -> f32 {
     }
 }
 
+/// One column of the compare panel: the head word, then the move's name with its type badge, its numbers and its line, wrapped in
+/// the column. `facts` None is the FORGET column of the NEW card: `kept` says nothing is forgotten.
+fn compare_column(p: &mut ChildSpawnerCommands, kit: &Kit, head: &str, facts: Option<&MoveFacts>, kept: &str) {
+    p.spawn(Node { flex_grow: 1., flex_basis: px(0.), min_width: px(0.), flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|col| {
+        col.spawn(kit.text(t::NUMBER, head, t::INK_SOFT));
+        match facts {
+            Some(f) => {
+                col.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
+                    r.spawn(kit.text(t::ROW_NAME, f.name.clone(), t::INK));
+                    parts::type_chip(r, kit, f.ty);
+                });
+                col.spawn(kit.text(t::NUMBER, f.numbers(), t::INK));
+                col.spawn(kit.text(t::BODY_SMALL, f.line.clone(), t::INK_SOFT));
+            }
+            None => {
+                col.spawn(kit.text(t::BODY_SMALL, kept.to_string(), t::INK_SOFT));
+            }
+        }
+    });
+}
+
 /// The highlighted move on the MOVES page and its menus: the Summary's own cursor, or the one FORGET A MOVE is on.
 fn highlighted(team: &Team, known: usize) -> usize {
     match team.mode {
@@ -530,7 +558,9 @@ pub(super) fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
             let boost = team.item.and_then(|i| firered_native_prototype::item_use::row(data, i)).is_some_and(|r| firered_native_prototype::item_use::kind(r) != firered_native_prototype::item_use::Kind::HealPp);
             words(if boost { "gText_BoostPp" } else { "gText_RestoreWhichMove" })
         }
-        Mode::Teach(new_id, _) | Mode::RememberForget(new_id, _) => format!("{name} wants to learn {}. Which move should it forget?", move_name(data, *new_id)),
+        // The item flow has just said "{1} wants to learn the move {2}." and FireRed asks only this (item_flow's own line).
+        Mode::Teach(..) => "Which move should be forgotten?".into(),
+        Mode::RememberForget(new_id, _) => format!("{name} wants to learn {}. Which move should it forget?", move_name(data, *new_id)),
         Mode::List if team.picked.is_some() => "Move to where?".into(),
         // gText_ChoosePokemon (strings.c 309): the line of the list and of the script's chooser.
         Mode::List | Mode::Choose => "Choose a POKéMON.".into(),

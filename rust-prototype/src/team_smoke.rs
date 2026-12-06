@@ -201,7 +201,7 @@ pub(super) fn drive(
         return;
     }
     sm.frames += 1;
-    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1, KeyCode::KeyX] {
+    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1, KeyCode::KeyX, team_screen::SELECT_KEY, team_screen::NICKNAME_KEY] {
         keys.release(k);
     }
     // Down is held on purpose in three steps; a tap everywhere else.
@@ -397,7 +397,7 @@ pub(super) fn drive(
             sm.step = 50;
             sm.wait = 10;
         }
-        // A on slot 1 opens its actions (SUMMARY first); right to SWITCH; A picks it up (after the picture, so it shows the team as it opens).
+        // A on slot 1 opens its actions (SUMMARY first); B back to the cards; SELECT (N) picks it up (after the picture, so it shows the team as it opens).
         50 => {
             keys.press(KeyCode::Space);
             sm.step = 36;
@@ -405,13 +405,14 @@ pub(super) fn drive(
         }
         36 => {
             sm.check("A on a card focuses SUMMARY, it does not pick up", team.mode == team_screen::Mode::Actions(0) && team.picked.is_none(), format!("{:?}, picked {:?}", team.mode, team.picked));
-            keys.press(KeyCode::ArrowRight);
+            keys.press(KeyCode::ShiftLeft);
             sm.step = 37;
             sm.wait = 4;
         }
         37 => {
-            keys.release(KeyCode::ArrowRight);
-            keys.press(KeyCode::Space);
+            keys.release(KeyCode::ShiftLeft);
+            sm.check("B on the row of choices goes back to the cards", team.mode == team_screen::Mode::List, format!("{:?}", team.mode));
+            keys.press(team_screen::SELECT_KEY);
             sm.step = 6;
             sm.wait = 4;
         }
@@ -423,7 +424,7 @@ pub(super) fn drive(
         // Released between presses.
         8 => {
             keys.release(KeyCode::ArrowDown);
-            sm.check("SWITCH picks slot 1 up", team.picked == Some(0) && team.cursor == 2, format!("picked {:?}, cursor {}", team.picked, team.cursor));
+            sm.check("SELECT picks slot 1 up", team.picked == Some(0) && team.cursor == 2, format!("picked {:?}, cursor {}", team.picked, team.cursor));
             // The picture of the screen mid-move: the picked card in its own halo, the selector ring on slot 3.
             shot(sm, &mut c, "team-move");
             sm.step = 54;
@@ -663,7 +664,7 @@ pub(super) fn drive(
             sm.step = 40;
             sm.wait = 30;
         }
-        // A opens SUMMARY, SWITCH, NICKNAME, CANCEL; A on SUMMARY opens its first page.
+        // A opens SUMMARY and ITEM; A on SUMMARY opens its first page.
         40 => {
             sm.check("A on a card opens its actions", team.mode == team_screen::Mode::Actions(0) && shown.help.starts_with("Do what with"), format!("{:?}, help {:?}", team.mode, shown.help));
             shot(sm, &mut c, "team-actions");
@@ -905,17 +906,20 @@ pub(super) fn drive(
             sm.step = 44;
             sm.wait = 20;
         }
-        // B back to the actions; down twice to NICKNAME; A opens the name entry.
+        // B back to the actions, B again to the cards; NICKNAME's own key (F) opens the name entry.
         44 | 45 => {
             if sm.step == 44 {
                 sm.check("B leaves the summary for the actions", team.mode == team_screen::Mode::Actions(0), format!("{:?}", team.mode));
+                keys.press(KeyCode::ShiftLeft);
+            } else {
+                keys.release(KeyCode::ShiftLeft);
             }
-            keys.press(KeyCode::ArrowRight);
             sm.step += 1;
             sm.wait = 8;
         }
         46 => {
-            keys.press(KeyCode::Space);
+            sm.check("B on the row of choices goes back to the cards", team.mode == team_screen::Mode::List, format!("{:?}", team.mode));
+            keys.press(team_screen::NICKNAME_KEY);
             sm.step = 47;
             sm.wait = 20;
         }
@@ -1373,7 +1377,9 @@ pub(super) fn drive(
         346 => {
             let b = session.state.party.iter().find(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).cloned();
             let toxic = session.data.ids["MOVE_TOXIC"];
-            sm.check("TOXIC is learned in GROWL's place and the TM is used up", shown.help.ends_with("learned TOXIC!") && b.as_ref().is_some_and(|m| m.moves[2] == toxic) && !session.state.bag.has(&session.data, session.data.ids["ITEM_TM06"], 1), format!("{:?} {:?}", shown.help, b.map(|m| m.moves)));
+            // The rules decide what happens to the TM: TMS NOT USED UP (Modern) keeps it, FireRed's uses it up.
+            let kept = session.state.rules().tms_kept();
+            sm.check("TOXIC is learned in GROWL's place and the TM is kept or used up as the rules say", shown.help.ends_with("learned TOXIC!") && b.as_ref().is_some_and(|m| m.moves[2] == toxic) && session.state.bag.has(&session.data, session.data.ids["ITEM_TM06"], 1) == kept, format!("{:?} {:?}", shown.help, b.map(|m| m.moves)));
             shot(sm, &mut c, "team-case-learned");
             sm.step = 347;
             sm.wait = 15;
@@ -1385,7 +1391,9 @@ pub(super) fn drive(
         }
         348 => {
             let names: Vec<String> = bag_shown.shown.rows.iter().map(|r| r.0.clone()).collect();
-            sm.check("back on the TM CASE with only the HM left", !team.open && bag_shown.shown.pocket == "TM CASE" && names == ["No.1 CUT"], format!("{} {names:?}", bag_shown.shown.pocket));
+            let kept = session.state.rules().tms_kept();
+            let want: Vec<&str> = if kept { vec!["No.1 CUT", "No.06 TOXIC"] } else { vec!["No.1 CUT"] };
+            sm.check("back on the TM CASE: the HM, and the TM too when the rules keep it", !team.open && bag_shown.shown.pocket == "TM CASE" && names == want, format!("{} {names:?}", bag_shown.shown.pocket));
             keys.press(KeyCode::ShiftLeft);
             sm.step = 349;
             sm.wait = 10;
@@ -1632,7 +1640,7 @@ pub(super) fn drive(
         }
         608 => {
             let on = option.shown.rows.iter().find(|r| r.2).map(|r| r.0.clone()).unwrap_or_default();
-            sm.check("RULES: up from PRESET is the last rule, AUTOSAVE, with rules hidden above", on == "AUTOSAVE" && option.shown.more_above && !option.shown.more_below, format!("{:?}", option.shown));
+            sm.check("RULES: up from PRESET is the last rule, EGG CYCLES, with rules hidden above", on == "EGG CYCLES" && option.shown.more_above && !option.shown.more_below, format!("{:?}", option.shown));
             let wide = overflow(option.root);
             sm.check("RULES: the list's end, no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             keys.press(KeyCode::ArrowDown);
@@ -2050,8 +2058,8 @@ pub(super) fn drive(
                 let (a, b) = (serde_json::to_value(&expected).unwrap_or_default(), serde_json::to_value(&*state).unwrap_or_default());
                 let mut diffs = Vec::new();
                 json_diff("state", &a, &b, &mut diffs);
-                // The play clock runs on while the lesson plays: it is time, not the player's state.
-                diffs.retain(|d| !d.starts_with("state.play_seconds"));
+                // The play clock and the day's clock run on while the lesson plays: they are time, not the player's state.
+                diffs.retain(|d| !d.starts_with("state.play_seconds") && !d.starts_with("state.day_time"));
                 sm.check("nothing of the player's changed but what the script sets (party, bag, POKeDEX, money, counters)", diffs.is_empty(), format!("{diffs:?}"));
                 sm.check("the TEACHY TV was given and the scene is over", state.events.var_get(scene).is_ok_and(|v| v == 2) && state.bag.has(data, tv, 1), String::new());
             }
