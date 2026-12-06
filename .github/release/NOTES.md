@@ -6,30 +6,28 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.17.1: the play-test fixes, and the League's look
+### What's new in 0.17.2: faster Setup, and the play-test fixes
 
-- **Fixes from playing 0.17.0**:
-  - Esc no longer closes the game: only EXIT's question does, and it saves first.
-  - Moving a Pokémon onto its own place in the boxes no longer deletes it.
-  - Quitting to the title screen works when you don't save.
-  - The title screen waits until it is ready.
-  - Route 3 meets Pewter City at one level, with no wall and no line in the sky.
-  - No ring under a Pokémon as it faints.
+- **Faster Setup**: the import uses every core, and stages that don't depend on each other run side by side. A first import from scratch took about 25 minutes on the test PC, against about 45 before. The files it makes are the same.
+- **Rooms**: no invisible walls (real furniture stands where FireRed's blocks were), and every Pokémon Center has its healing machine.
 - **Battles**:
-  - The hit sound, the blink and the HP bar follow FireRed's order and timing.
-  - Trainer party balls.
-  - On a controller, A answers the highlighted YES or NO, and B is always NO.
-  - Every kind can battle (386), with the abilities of the kinds past 151.
-  - Moves draw at the battle camera's size.
-  - MELTAN and MELMETAL.
-- **Places**: the look of Victory Road, the Indigo Plateau and the League; the Pokémon Tower and Route 17; the S.S. ANNE outside and its walkway; Route 24's ledges; the post-game's missing pieces; the maps of a ring load before you cross.
-- **A crash log**: if the game ever closes by itself, `crash-log.txt` beside your saves says why.
-- **Setup**: clearer progress, and a long import that is still working is never stopped.
+  - Battles happen almost anywhere on the map's own ground, bridge decks and narrow spots included.
+  - The forget-move screen shows PP and a side-by-side compare.
+  - Trainer cards and the row of Poké Balls appear when FireRed shows them.
+  - "TRAINER is about to use..." names the Pokémon.
+  - Traded Pokémon above your badges' level may disobey, as in FireRed.
+- **Trainers**: RED turns to face a trainer who spots him, and a trainer you talk to turns to face you.
+- **Party screen**: SELECT moves a Pokémon, and the SUMMARY and ITEM row and status badges are back.
+- **Moves**: under Modern, move tutors teach again and again, as TMs do.
+- **Places**: Nugget Bridge drawn whole; wild Pokémon stay out of narrow grass patches.
+- **Names**: both NIDORAN, MR. MIME and FARFETCH'D by their own names everywhere, with their marks.
 
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept.
 
-**Not yet verified in play (fixed in 0.17.x):** story stretches 6 to 8 end to end; the Sevii Islands, MEWTWO's end and the Master Trainers; flight and day and night; some wild Pokémon's feet still slide when they walk.
+**Not yet verified in play (fixed in 0.17.x):** story stretches 6 to 8 end to end; the Sevii Islands, MEWTWO's end and the Master Trainers; flight and day and night.
 
-**Next:** 0.17.2 brings the invisible walls in rooms, the healing machine in every Pokémon Center, the battle screens' fixes (a steady text box, the forget-move screen, PP x/y on the moves, the HP bar leaving as a Pokémon faints), the battle standing on the map's own ground, and faster Setup.
+**Next:** 0.17.3 fixes the black box behind move animations, then brings the inside of the S.S. ANNE and more rooms, FireRed's cable trade scene, trading straight from the boxes, 3D Pokémon in the boxes, and RIDE and REGISTER reworked.
+
+See the [README](https://github.com/navyas321/firered-reforged-3d#readme) for controls and questions.
 
 See the [README](https://github.com/navyas321/firered-reforged-3d#readme) for controls and questions.
