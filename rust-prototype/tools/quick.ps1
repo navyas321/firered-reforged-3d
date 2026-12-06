@@ -19,6 +19,7 @@ param(
     [switch]$List
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'verdict.ps1')
 $root = Split-Path $PSScriptRoot -Parent
 $repo = Split-Path $root -Parent
 $t0 = Get-Date
@@ -34,6 +35,11 @@ $changed = @(git -C $repo diff --name-only $Base --) + @(git -C $repo ls-files -
 if ($LASTEXITCODE) { throw "quick.ps1: git could not compare with $Base" }
 $changed = @($changed | Where-Object { $_ } | Sort-Object -Unique)
 if (!$changed) { Step "nothing changed since $Base"; exit 0 }
+
+# The game maps the change touches (audit T1: tools/code_map.py --touched): a picture tour runs on these only, read from FR3D_TOUR_MAPS.
+$tourMaps = @(& python -I (Join-Path $PSScriptRoot 'code_map.py') --touched @changed --base $Base 2>$null | Where-Object { $_ })
+$env:FR3D_TOUR_MAPS = $tourMaps -join ','
+Step "tour maps: $(if ($tourMaps) { $tourMaps -join ', ' } else { 'none (no picture tour needed)' })"
 
 # Which smokes: every rule a file matches adds its smokes; a file no rule matches means all of them.
 $map = Get-Content (Join-Path $PSScriptRoot 'smoke-map.json') -Raw | ConvertFrom-Json
@@ -114,13 +120,16 @@ if ($needBuild) {
 if ($wanted -and $exe) {
     $how = @{ Only = $wanted; Quick = $true; Exe = $exe; Parallel = $Parallel }
     if ($Assets) { $how.Assets = $Assets }
-    & (Join-Path $PSScriptRoot 'smokes.ps1') @how | ForEach-Object { "         $_" }
-    if ($LASTEXITCODE) { $failed += 'smokes' }
+    $smokeLines = @(& (Join-Path $PSScriptRoot 'smokes.ps1') @how | ForEach-Object { "         $_" })
+    $smokeLines
+    if ($LASTEXITCODE) { $failed += 'smokes'; $firstFailure = ($smokeLines | Where-Object { $_ -match 'VERDICT smokes: FAIL' } | Select-Object -First 1) -replace '^\s*VERDICT smokes: FAIL - ', '' }
 }
 $seconds = [int]((Get-Date) - $t0).TotalSeconds
 if ($failed) {
     Write-Output "quick gate FAILED in $seconds s: $($failed -join ', ')"
+    Write-Output (Get-VerdictLine 'quick' $true "failed in $seconds s: $($failed -join ', ')" $firstFailure)
     exit 1
 }
 Write-Output "quick gate passed in $seconds s$(if ($skipped) { " (not run, release build only: $($skipped -join ', '))" })"
+Write-Output (Get-VerdictLine 'quick' $false "passed in $seconds s" $null)
 } finally { Exit-PcLock $pcLock }

@@ -409,6 +409,9 @@ jobs:
           # has (or a gap listed with why); a stand-in listed in STUBS stays true the same way (T-2).
           python -I tools/test_script_coverage.py
           if ($LASTEXITCODE) { throw 'a covered script uses a command, special or movement action the runner lacks (test_script_coverage.py)' }
+          # The code map's tool (audit I1, T1) holds its own tests; CODE-MAP.md itself is generated and never committed (two pull requests would both rewrite it).
+          python -I tools/code_map.py --test
+          if ($LASTEXITCODE) { throw 'the code map tool fails its tests (code_map.py --test)' }
           # The town map's pictures come out of a made-up file naming every piece of FireRed's region map the screen draws.
           python -I tools/test_town_map_art.py
           if ($LASTEXITCODE) { throw 'the town map import does not name every piece (test_town_map_art.py)' }

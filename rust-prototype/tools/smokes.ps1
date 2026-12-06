@@ -24,6 +24,7 @@ param(
     [switch]$ListLabels
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'verdict.ps1')
 $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
 $root = Split-Path $PSScriptRoot -Parent
 # The battle-flow smoke plays 24 battles; it is split into four parts that
@@ -137,6 +138,7 @@ $job = {
     }
 }
 $failed = 0
+$firstFailure = $null   # the first line that says a smoke failed: the verdict line names it
 $oom = 0
 $rows = @()
 $runDir = $null
@@ -203,9 +205,11 @@ while ($pending.Count -or $running) {
             $line = "$($s.Label) OUT OF MEMORY (not a smoke result; free commit $($entry.free) GB at its start, $(Get-FreeCommitGB) GB now): $($row.message)"
             $row.out_of_memory = $true
             $oom++
+            if (!$firstFailure) { $firstFailure = $line }
         } else {
             $line = "$($s.Label) FAILED: $($row.message)"
             $failed++
+            if (!$firstFailure) { $firstFailure = $line }
         }
     }
     $row.seconds = [int]((Get-Date) - $entry.t0).TotalSeconds
@@ -232,6 +236,7 @@ if ($flowRows.Count -eq $flow.Count) {
         $unknown = @($played | Where-Object { $_ -notin $known })
         if ($missing -or $twice -or $unknown) {
             $failed++
+            if (!$firstFailure) { $firstFailure = 'battle-flow cases do not play every case once' }
             Write-Output "battle-flow cases FAILED: missing [$($missing -join ', ')], twice [$($twice -join ', ')], unknown [$($unknown -join ', ')]"
         } else {
             Write-Output "battle-flow cases: all $($known.Count) played once ($($known -join ', '))"
@@ -260,4 +265,6 @@ $file = Join-Path $runDir 'smokes-summary.json'
 Write-Output "out of memory (not smoke results): $oom"
 Write-Output "smokes failed: $failed of $($smokes.Count) in $($summary.seconds) s, $Parallel at a time (summary: $file)"
 } finally { Exit-PcLock $pcLock }
+# One verdict line, the last thing the tool prints: what a builder reads, with the first failure (the rest is in the summary file).
+Write-Output (Get-VerdictLine 'smokes' ($failed -or $oom) "$failed of $($smokes.Count) failed" $firstFailure)
 if ($failed -or $oom) { exit 1 }
