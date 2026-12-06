@@ -947,6 +947,34 @@ pub(super) struct LookMark {
     at: Vec3,
     tint: [f32; 3],
     side: usize,
+    /// A hit's mark on the ground is drawn in this colour as a torn scuff, turned and stretched its own way; none: a ring (the Mega scene's light).
+    ground: Option<([f32; 3], f32)>,
+    name: String,
+}
+
+/// The shared material of a ground mark's colour and opacity step (made the first time it is wanted: the same unlit blended pipeline as every kit piece).
+fn ground_material(cache: &mut std::collections::HashMap<(String, u8), Handle<StandardMaterial>>, assets: &mut Assets<StandardMaterial>, kit: &Kit, name: &str, rgb: [f32; 3], alpha: f32) -> Option<Handle<StandardMaterial>> {
+    let step = (alpha.clamp(0., 1.) * 6.).round() as u8;
+    if step == 0 {
+        return None;
+    }
+    Some(
+        cache
+            .entry((name.to_string(), step))
+            .or_insert_with(|| {
+                assets.add(StandardMaterial {
+                    base_color: Color::srgba(rgb[0], rgb[1], rgb[2], f32::from(step) / 6.),
+                    base_color_texture: Some(kit.picture("scuff")),
+                    unlit: true,
+                    alpha_mode: AlphaMode::Blend,
+                    cull_mode: None,
+                    double_sided: true,
+                    fog_enabled: false,
+                    ..default()
+                })
+            })
+            .clone(),
+    )
 }
 
 /// The marks a hit leaves (the director's `mark`, once for each): a scorch, a puddle, frost, a crack, cut grass, dust. They are the one thing
@@ -959,6 +987,7 @@ pub(super) fn marks(
     (kit, mut mats, mut assets): (Res<Kit>, ResMut<Materials>, ResMut<Assets<StandardMaterial>>),
     mut live: Query<(Entity, &LookMark, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility)>,
     mut seen: Local<u32>,
+    mut ground: Local<std::collections::HashMap<(String, u8), Handle<StandardMaterial>>>,
 ) {
     use firered_native_prototype::big_moments;
     let now = time.elapsed_secs();
@@ -990,11 +1019,14 @@ pub(super) fn marks(
             let (_, e) = alive.remove(0);
             c.entity(e).despawn();
         }
-        for (name, scale) in &ev.marks {
+        for (n, (name, scale)) in ev.marks.iter().enumerate() {
             let Some(part) = big_moments::mark_part(name, *scale) else { continue };
+            // Each is turned its own way (by the event's number and its place in it), so two of a kind never lie alike.
+            let spin = ((ev.serial as f32 * 2.399 + n as f32 * 1.7).sin() * 0.5 + 0.5) * std::f32::consts::TAU;
+            let rgb = big_moments::mark_rgb(name).map(|c| (c, spin));
             c.spawn((
-                LookMark { part, born: now, at, tint, side: ev.side },
-                Mesh3d(if big_moments::mark_is_ring(name) { kit.ring.clone() } else { kit.disc.clone() }),
+                LookMark { part, born: now, at, tint, side: ev.side, ground: rgb, name: name.clone() },
+                Mesh3d(if rgb.is_some() { kit.scuff.clone() } else { kit.ring.clone() }),
                 MeshMaterial3d(mats.clear.clone()),
                 Transform::default(),
                 GlobalTransform::default(),
@@ -1014,7 +1046,11 @@ pub(super) fn marks(
         }
         let w = move_kit::age_step(w);
         let grow = mark.part.grow[0] + (mark.part.grow[1] - mark.part.grow[0]) * w;
-        let material = mats.get(&mut assets, &kit, None, 0, mark.part.additive(), mark.part.colour(mark.tint), mesh_alpha(&mark.part, w));
+        let alpha = mesh_alpha(&mark.part, w);
+        let material = match mark.ground {
+            Some((rgb, _)) => ground_material(&mut ground, &mut assets, &kit, &mark.name, rgb, alpha),
+            None => mats.get(&mut assets, &kit, None, 0, mark.part.additive(), mark.part.colour(mark.tint), alpha),
+        };
         match material {
             Some(m) => {
                 *handle = MeshMaterial3d(m);
@@ -1022,7 +1058,14 @@ pub(super) fn marks(
             }
             None => *vis = Visibility::Hidden,
         }
-        *tr = Transform::from_translation(mark.at + Vec3::Y * 0.04).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)).with_scale(Vec3::splat(mark.part.r * 0.8 * grow));
+        let size = mark.part.r * 0.8 * grow;
+        *tr = match mark.ground {
+            // A scuff lies flat on the ground, turned its own way and not round: a little longer than it is wide.
+            Some((_, spin)) => Transform::from_translation(mark.at + Vec3::Y * 0.03)
+                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(spin))
+                .with_scale(Vec3::new(size * 1.1, size * 0.8, 1.)),
+            None => Transform::from_translation(mark.at + Vec3::Y * 0.04).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)).with_scale(Vec3::splat(size)),
+        };
     }
 }
 

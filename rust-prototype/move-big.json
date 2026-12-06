@@ -1,7 +1,7 @@
 {
  "format": 1,
  "about": "Made by tools/gen_move_big.py (run by tools/gen_move_looks.py); never edited by hand. The big moves of MO-18 by rule, with the staging of design section 5 (camera style, hold in frames, wind-up and aftermath in seconds, the mark left on the ground), the marks, and the three other moments (a critical hit, a faint, the hit that ends a battle).",
- "fade_secs": 8.0,
+ "fade_secs": 2.0,
  "most_marks": 6,
  "ease_secs": 0.3,
  "moments": {
@@ -36,46 +36,71 @@
    "r": 0.7,
    "blend": "dark",
    "alpha": [
-    0.75,
+    0.7,
     0.0
    ],
-   "white": 0.0
+   "white": 0.0,
+   "rgb": [
+    0.1,
+    0.07,
+    0.05
+   ]
   },
   "scorch_long": {
    "r": 1.1,
    "blend": "dark",
    "alpha": [
-    0.75,
+    0.7,
     0.0
    ],
-   "white": 0.0
+   "white": 0.0,
+   "rgb": [
+    0.1,
+    0.07,
+    0.05
+   ]
   },
   "scorch_sign": {
    "r": 0.9,
    "blend": "dark",
    "alpha": [
-    0.8,
+    0.75,
     0.0
    ],
-   "white": 0.0
+   "white": 0.0,
+   "rgb": [
+    0.1,
+    0.07,
+    0.05
+   ]
   },
   "puddle": {
    "r": 0.6,
-   "blend": "add",
+   "blend": "dark",
    "alpha": [
     0.55,
     0.0
    ],
-   "white": 0.3
+   "white": 0.0,
+   "rgb": [
+    0.1,
+    0.2,
+    0.32
+   ]
   },
   "frost": {
    "r": 0.8,
-   "blend": "add",
+   "blend": "dark",
    "alpha": [
-    0.7,
+    0.6,
     0.0
    ],
-   "white": 0.7
+   "white": 0.0,
+   "rgb": [
+    0.3,
+    0.42,
+    0.52
+   ]
   },
   "crack": {
    "r": 0.8,
@@ -84,25 +109,40 @@
     0.7,
     0.0
    ],
-   "white": 0.0
+   "white": 0.0,
+   "rgb": [
+    0.12,
+    0.1,
+    0.09
+   ]
   },
   "cut_grass": {
    "r": 0.7,
-   "blend": "add",
-   "alpha": [
-    0.5,
-    0.0
-   ],
-   "white": 0.1
-  },
-  "static": {
-   "r": 0.6,
-   "blend": "add",
+   "blend": "dark",
    "alpha": [
     0.6,
     0.0
    ],
-   "white": 0.5
+   "white": 0.0,
+   "rgb": [
+    0.17,
+    0.31,
+    0.09
+   ]
+  },
+  "static": {
+   "r": 0.6,
+   "blend": "dark",
+   "alpha": [
+    0.65,
+    0.0
+   ],
+   "white": 0.0,
+   "rgb": [
+    0.13,
+    0.11,
+    0.05
+   ]
   },
   "shadow": {
    "r": 0.7,
@@ -111,26 +151,26 @@
     0.6,
     0.0
    ],
-   "white": 0.0
+   "white": 0.0,
+   "rgb": [
+    0.09,
+    0.06,
+    0.13
+   ]
   },
-  "ring": {
-   "r": 0.6,
-   "blend": "add",
+  "dust": {
+   "r": 0.5,
+   "blend": "dark",
    "alpha": [
     0.5,
     0.0
    ],
-   "white": 0.4,
-   "ring": true
-  },
-  "dust": {
-   "r": 0.5,
-   "blend": "add",
-   "alpha": [
-    0.45,
-    0.0
-   ],
-   "white": 0.6
+   "white": 0.0,
+   "rgb": [
+    0.42,
+    0.33,
+    0.24
+   ]
   },
   "light": {
    "r": 1.1,
@@ -148,8 +188,7 @@
     0.35,
     0.0
    ],
-   "white": 0.5,
-   "ring": true
+   "white": 0.5
   }
  },
  "mark_of_type": {
@@ -163,10 +202,10 @@
   "DARK": "shadow",
   "GHOST": "shadow",
   "POISON": "puddle",
-  "PSYCHIC": "ring",
+  "PSYCHIC": "dust",
   "DRAGON": "scorch",
   "STEEL": "static",
-  "FAIRY": "ring",
+  "FAIRY": "dust",
   "NORMAL": "dust",
   "FIGHTING": "crack",
   "FLYING": "dust",
@@ -255,7 +294,7 @@
    "hold": 4,
    "windup": 0.18,
    "aftermath": 0.27,
-   "mark": "ring",
+   "mark": "dust",
    "face": false,
    "type": "PSYCHIC"
   },
@@ -355,7 +394,7 @@
    "hold": 4,
    "windup": 0.24,
    "aftermath": 0.36,
-   "mark": "ring",
+   "mark": "dust",
    "face": false,
    "type": "PSYCHIC"
   },
@@ -445,7 +484,7 @@
    "hold": 4,
    "windup": 0.24,
    "aftermath": 0.36,
-   "mark": "ring",
+   "mark": "dust",
    "face": true,
    "type": "PSYCHIC",
    "legend": [
@@ -478,7 +517,7 @@
    "hold": 4,
    "windup": 0.24,
    "aftermath": 0.36,
-   "mark": "ring",
+   "mark": "dust",
    "face": true,
    "type": "PSYCHIC",
    "legend": [
@@ -521,7 +560,7 @@
    "hold": 4,
    "windup": 0.24,
    "aftermath": 0.36,
-   "mark": "ring",
+   "mark": "dust",
    "face": true,
    "type": "PSYCHIC",
    "legend": [
