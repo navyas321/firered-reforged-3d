@@ -685,13 +685,13 @@ pub(super) fn controls(
         }
         return;
     }
-    // SWITCH is SELECT's: from the list with nothing picked up, on any Pokemon (an egg too).
-    if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(SELECT_KEY) {
+    // SWITCH is SELECT's: from the list with nothing picked up, on any Pokemon (an egg too), however the screen was opened (T, X or the start menu).
+    if matches!(team.mode, Mode::List) && team.picked.is_none() && keys.just_pressed(SELECT_KEY) {
         team.pick_up();
         return;
     }
     // NICKNAME has its own button: from the list with nothing picked up, on a Pokemon that is not an egg.
-    if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(NICKNAME_KEY) {
+    if matches!(team.mode, Mode::List) && team.picked.is_none() && keys.just_pressed(NICKNAME_KEY) {
         let cursor = team.cursor;
         if let Some(m) = session.state.party.get(cursor).filter(|m| !m.is_egg) {
             let name = m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species));
