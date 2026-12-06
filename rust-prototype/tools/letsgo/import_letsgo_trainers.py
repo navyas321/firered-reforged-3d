@@ -14,7 +14,7 @@ world. Each stands its usual lowest point in its standing clip on its origin, wh
 """
 import os, sys, json, shutil, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import char2glb, gfpak, anim_names, stride_speed, ride_rule, bike_rule
+import char2glb, gfpak, anim_names, stride_speed, ride_rule, bike_rule, par
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TABLE = os.path.join(ROOT, 'people-models.json')
@@ -99,6 +99,92 @@ def battle_clips(pack_path):
     return {name: named[label] for name, label in BATTLE_CLIPS if label in named}
 
 
+def make_person(job):
+    """One person's (or thing's) model, in a process of its own when several run at once: its file, and what it does to its manifest
+    entry. It touches no file and no entry another row has, so the rows can be made in any order and the manifest built after, in the
+    rows' order, is the one a single core makes. job = (romfs, models, key, row, entry or None, player row, dev checkout).
+    Returns dict(key, entry, info, lines, error): `error` is why it was not made ("drawn as the stand-in"), else `entry` is the new entry."""
+    romfs, models, key, row, entry, player, dev = job
+    lines = []
+    entry = json.loads(json.dumps(entry)) if entry else {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}
+    folder = 'ob' if row['pack'].startswith('ob') else 'tr'
+    src = os.path.join(romfs, 'bin', 'archive', 'chara', 'data', folder, row['pack'] + '.gfpak')
+    dst = os.path.join(models, entry['file'].split('/', 1)[1])
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp = dst + '.new'
+    try:
+        battle = {} if folder == 'ob' else battle_clips(src)
+        # The player's own model also gets the rider's motions of every kind the rider's pack holds (RD-6, ride_rule).
+        # A failure here stops this step in plain words: without them no kind is rideable, and that must not pass quietly.
+        sea = None
+        if key == player['key'] and player.get('rider'):
+            try:
+                rider_pack = os.path.join(romfs, 'bin', 'archive', 'chara', 'data', 'tr', player['rider'] + '.gfpak')
+                motions, sea = ride_rule.rider(rider_pack, src)
+            except Exception as e:
+                raise SystemExit("people: RED's riding motions could not be made (%s): %s" % (player['rider'], str(e) or type(e).__name__))
+            battle.update(motions)
+            # RD-7: and RED on Let's Go's bicycle (bike_rule.py), baked into two more of his motions, Ride0000Idle and Ride0000Walk
+            # (species 0 is the bicycle). Without it the BICYCLE keeps FireRed's refusal line, and this says why.
+            bike = None
+            try:
+                bike_motions, bike = bike_rule.rider_clips(romfs, ROOT, motions, sea, src)
+                battle.update(bike_motions)
+            except Exception as e:
+                lines.append("people: no bicycle look for RED (%s): the BICYCLE keeps FireRed's refusal line" % (str(e) or type(e).__name__))
+        try:
+            info = char2glb.convert(src, tmp, clips=clips_for(src, row), stand=True, battle_clips=battle)
+        except ValueError as e:
+            if 'no walk/run loops' not in str(e):
+                raise
+            info = char2glb.convert(src, tmp, clips=clips_for(src, row, by_name=True), stand=True, battle_clips=battle)
+            lines.append('%s clips by name: %s' % (key, info['clips']))
+    except Exception as e:
+        if os.path.exists(tmp): os.remove(tmp)
+        return dict(key=key, entry=None, lines=lines, error=e)
+    # The model this one replaces is kept beside it once, for a developer to compare with: only in a developers'
+    # checkout (the repository's root holds .git). Setup's import keeps none: when Setup runs this stage alone
+    # over the game's own folder (import_all.py --only), the copy would double every person's model in the
+    # player's install.
+    if dev:
+        keep = os.path.join(os.path.dirname(dst), 'source', key + '_previous.glb')
+        os.makedirs(os.path.dirname(keep), exist_ok=True)
+        if os.path.exists(dst) and not os.path.exists(keep):
+            shutil.copy2(dst, keep)
+    os.replace(tmp, dst)
+    entry.update(letsgo_pack='bin/archive/chara/data/%s/%s.gfpak' % (folder, row['pack']), clips=info['clips'], lift_m=info['lift_m'],
+                 clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],
+                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
+    # BL-3183: the speed the ground must pass for a planted foot to stand still, and where a walk starts, measured
+    # from the made clips (stride_speed.py); the game plays a walk at its pace over this.
+    entry.pop('stride_speed', None)
+    entry.pop('plant_start_s', None)
+    entry.pop('clip_warp', None)   # a curve made by an older stance rule is never kept
+    entry.update(stride_speed.import_fields(dst, key))
+    entry.pop('height', None)
+    # Where the throw lets the ball go (seconds into the Throw clip): the model file's own data, one rule for every pack.
+    entry.pop('throw_release', None)
+    if info.get('throw_release') is not None:
+        entry['throw_release'] = info['throw_release']
+    # The row's size (PM-9): the game draws the model at that factor (models.rs spawn); its floor lift, made at
+    # the file's own size, scales with it, so it still stands on the floor.
+    entry.pop('scale', None)
+    if row.get('size') is not None:
+        entry['scale'] = row['size']
+    # The kinds the files make water riders (a sea-jump state in the rider's config), for ride_rule.mark_rideable.
+    entry.pop('ride_sea', None)
+    if sea is not None:
+        entry['ride_sea'] = sorted(sea)
+    # What the bicycle's look made (the things importer reads it to make the bicycle's own model and entry).
+    entry.pop('bicycle', None)
+    if key == player['key'] and player.get('rider') and bike:
+        entry['bicycle'] = bike
+    if folder == 'ob':
+        entry['moves'] = 'static'
+    lines.append('%s %s' % (key, info))
+    return dict(key=key, entry=entry, lines=lines, error=None)
+
+
 def main(romfs):
     table = json.load(open(TABLE, encoding='utf8'))
     models = os.path.join(ROOT, 'assets', 'models')
@@ -107,6 +193,17 @@ def main(romfs):
     manifest = json.load(open(manifest_path, encoding='utf8'))
     entries = {e['key']: e for e in manifest}
     made, failed = 0, []
+    dev = os.path.exists(os.path.join(os.path.dirname(ROOT), '.git'))
+    # The models are made by every core but one (FR3D_IMPORT_WORKERS=1: by this one, in order): each row is its own file and its own
+    # entry, and what each does to the manifest is applied after, in the rows' own order, so the manifest is the one a single core makes.
+    rows = [(key, row) for key, row in wanted(table).items() if not row.get('object') and not row.get('kit')]
+    jobs = [(romfs, models, key, row, entries.get(key), table['player'], dev) for key, row in rows]
+
+    def said(i, job, result):
+        for line in result['lines']:
+            print(line, flush=True)
+
+    results = dict(zip((k for k, _ in rows), par.run_ordered(make_person, jobs, par.workers(len(jobs), memory_each=1 << 30), finished=said)))
     for key, row in wanted(table).items():
         if row.get('object'):
             continue  # made after the people by import_letsgo_things.py
@@ -124,85 +221,12 @@ def main(romfs):
             made += 1
             print(key, 'kit piece', row['kit'], 'size', row.get('size', 1))
             continue
-        folder = 'ob' if row['pack'].startswith('ob') else 'tr'
-        src = os.path.join(romfs, 'bin', 'archive', 'chara', 'data', folder, row['pack'] + '.gfpak')
-        entry = entries.get(key) or {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}
-        dst = os.path.join(models, entry['file'].split('/', 1)[1])
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        tmp = dst + '.new'
-        try:
-            battle = {} if folder == 'ob' else battle_clips(src)
-            # The player's own model also gets the rider's motions of every kind the rider's pack holds (RD-6, ride_rule).
-            # A failure here stops this step in plain words: without them no kind is rideable, and that must not pass quietly.
-            sea = None
-            if key == table['player']['key'] and table['player'].get('rider'):
-                try:
-                    rider_pack = os.path.join(romfs, 'bin', 'archive', 'chara', 'data', 'tr', table['player']['rider'] + '.gfpak')
-                    motions, sea = ride_rule.rider(rider_pack, src)
-                except Exception as e:
-                    raise SystemExit("people: RED's riding motions could not be made (%s): %s" % (table['player']['rider'], str(e) or type(e).__name__))
-                battle.update(motions)
-                # RD-7: and RED on Let's Go's bicycle (bike_rule.py), baked into two more of his motions, Ride0000Idle and Ride0000Walk
-                # (species 0 is the bicycle). Without it the BICYCLE keeps FireRed's refusal line, and this says why.
-                bike = None
-                try:
-                    bike_motions, bike = bike_rule.rider_clips(romfs, ROOT, motions, sea, src)
-                    battle.update(bike_motions)
-                except Exception as e:
-                    print("people: no bicycle look for RED (%s): the BICYCLE keeps FireRed's refusal line" % (str(e) or type(e).__name__))
-            try:
-                info = char2glb.convert(src, tmp, clips=clips_for(src, row), stand=True, battle_clips=battle)
-            except ValueError as e:
-                if 'no walk/run loops' not in str(e):
-                    raise
-                info = char2glb.convert(src, tmp, clips=clips_for(src, row, by_name=True), stand=True, battle_clips=battle)
-                print(key, 'clips by name:', info['clips'])
-        except Exception as e:
-            failed.append((key, e))
-            if os.path.exists(tmp): os.remove(tmp)
+        got = results[key]
+        if got['error'] is not None:
+            failed.append((key, got['error']))
             continue
-        # The model this one replaces is kept beside it once, for a developer to compare with: only in a developers'
-        # checkout (the repository's root holds .git). Setup's import keeps none: when Setup runs this stage alone
-        # over the game's own folder (import_all.py --only), the copy would double every person's model in the
-        # player's install.
-        if os.path.exists(os.path.join(os.path.dirname(ROOT), '.git')):
-            keep = os.path.join(os.path.dirname(dst), 'source', key + '_previous.glb')
-            os.makedirs(os.path.dirname(keep), exist_ok=True)
-            if os.path.exists(dst) and not os.path.exists(keep):
-                shutil.copy2(dst, keep)
-        os.replace(tmp, dst)
-        entry.update(letsgo_pack='bin/archive/chara/data/%s/%s.gfpak' % (folder, row['pack']), clips=info['clips'], lift_m=info['lift_m'],
-                     clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],
-                     sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
-        # BL-3183: the speed the ground must pass for a planted foot to stand still, and where a walk starts, measured
-        # from the made clips (stride_speed.py); the game plays a walk at its pace over this.
-        entry.pop('stride_speed', None)
-        entry.pop('plant_start_s', None)
-        entry.pop('clip_warp', None)   # a curve made by an older stance rule is never kept
-        entry.update(stride_speed.import_fields(dst, key))
-        entry.pop('height', None)
-        # Where the throw lets the ball go (seconds into the Throw clip): the model file's own data, one rule for every pack.
-        entry.pop('throw_release', None)
-        if info.get('throw_release') is not None:
-            entry['throw_release'] = info['throw_release']
-        # The row's size (PM-9): the game draws the model at that factor (models.rs spawn); its floor lift, made at
-        # the file's own size, scales with it, so it still stands on the floor.
-        entry.pop('scale', None)
-        if row.get('size') is not None:
-            entry['scale'] = row['size']
-        # The kinds the files make water riders (a sea-jump state in the rider's config), for ride_rule.mark_rideable.
-        entry.pop('ride_sea', None)
-        if sea is not None:
-            entry['ride_sea'] = sorted(sea)
-        # What the bicycle's look made (the things importer reads it to make the bicycle's own model and entry).
-        entry.pop('bicycle', None)
-        if key == table['player']['key'] and table['player'].get('rider') and bike:
-            entry['bicycle'] = bike
-        if folder == 'ob':
-            entry['moves'] = 'static'
-        entries[key] = entry
+        entries[key] = got['entry']
         made += 1
-        print(key, info)
     # People keys of the older import (before the table) are dropped: nothing looks them up any more.
     old = {'blue', 'brock', 'youngster', 'camper', 'woman', 'fat_man', 'scientist', 'clerk', 'girl', 'old_man'}
     manifest = [e for e in entries.values() if e['key'] not in old or e['key'] in wanted(table)]
