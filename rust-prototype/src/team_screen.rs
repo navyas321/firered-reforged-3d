@@ -170,6 +170,8 @@ pub(super) struct Team {
     /// Opened by the boxes' SUMMARY (boxes_screen.rs): the Summary of a party or a boxed Pokemon, up and down stepping through them,
     /// B back to the boxes. Nothing on it changes the Pokemon (a boxed one is a copy): no MOVE MEMORY, no move switching.
     pub boxed: bool,
+    /// A trade's chooser under rules that have the boxes (D-566): X (Y on a pad) opens them to choose a boxed Pokemon.
+    pub trade_boxes: bool,
 }
 
 /// One press on the open screen.
@@ -650,6 +652,23 @@ pub(super) fn controls(
     if team.open && boxes.blocks_field() && !boxes.viewing() {
         return;
     }
+    // D-566: the boxes took a Pokemon for a trade's chooser: the answer is the party slot, or (a boxed one) the first slot with the
+    // box place told to the field, and the chooser ends as it does for a card.
+    if team.open && matches!(team.mode, Mode::Choose) {
+        if let Some(pick) = boxes.picked.take() {
+            match pick {
+                super::boxes_screen::Pick::Party(i) => answer_choice(&mut session.state, &Effect::Chosen(i)),
+                super::boxes_screen::Pick::Box(b, i) => {
+                    field.set_trade_from(b, i);
+                    answer_choice(&mut session.state, &Effect::Chosen(0));
+                }
+            }
+            team.close();
+            team.just_closed = true;
+            hand.by_key();
+            return;
+        }
+    }
     if !team.open {
         if keys.just_pressed(KeyCode::KeyT) && !boxes.blocks_field() && can_open(&p, &s, &battle, director.returning(), &field, &session) {
             team.open_at(true);
@@ -740,6 +759,11 @@ That is a truly impeccable name!"));
                 team.start_nickname(&name);
             }
         }
+        return;
+    }
+    // D-566: a trade's chooser can go to the boxes and take a boxed Pokemon from there (the same key as the list's BOXES).
+    if matches!(team.mode, Mode::Choose) && team.trade_boxes && keys.just_pressed(KeyCode::KeyX) {
+        boxes.open_for_choice();
         return;
     }
     // BOXES (BL-3011): X on the keyboard, Y on a controller, from the list with nothing picked up.

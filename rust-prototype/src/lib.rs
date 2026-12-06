@@ -71,6 +71,7 @@ pub mod answers;
 pub mod letsgo_dress;
 pub mod big_moments;
 pub mod move_looks;
+pub mod status_looks;
 pub mod move_sounds;
 pub mod move_tasks;
 pub mod roam;
