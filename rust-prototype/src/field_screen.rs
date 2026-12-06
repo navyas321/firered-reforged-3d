@@ -7719,6 +7719,94 @@ mod chooser_tests {
         app
     }
 
+    /// A trainer spoken to from behind or from the side turns to the player (faceplayer, trainer_battle.inc: EventScript_TryDoNormalTrainerBattle),
+    /// before the battle and after it, through the real keys: A on the trainer, and he faces the player when his first line is up and
+    /// stays turned while it is open. Every trainer of a few maps, so the kinds of trainer (still, walking, looking around) are all met.
+    #[test]
+    fn a_trainer_talked_to_turns_to_the_player_before_and_after_the_battle() {
+        let (mut bad, mut skipped, mut checked, mut caught) = (Vec::new(), Vec::new(), 0, 0);
+        for source in ["Route3", "ViridianForest", "PewterCity_Gym", "Route24", "Route25"] {
+            let probe = app_in(source, &[("CHARMANDER", 12)], &[], &[]);
+            let scripts: Vec<(String, u16)> = probe
+                .world()
+                .resource::<Field>()
+                .actors
+                .actors
+                .iter()
+                .filter(|a| a.present && a.object.trainer_type != 0)
+                .map(|a| (a.object.script.clone(), a.object.local_id))
+                .collect();
+            drop(probe);
+            for (script, _id) in scripts {
+                for fought in [false, true] {
+                    for side in ["behind", "side"] {
+                        let mut app = app_in(source, &[("CHARMANDER", 12)], &[], &[]);
+                        // The game as played: the map's scenes and the people's own movements are on.
+                        app.world_mut().resource_mut::<Preferences>().actor_scenes = true;
+                        for _ in 0..30 {
+                            app.update();
+                        }
+                        if fought {
+                            // Every trainer has been beaten.
+                            for trainer in 1..1000 {
+                                app.world_mut().resource_mut::<Session>().state.events.flag_set(0x500 + trainer);
+                            }
+                        }
+                        let (at, away) = {
+                            let field = app.world().resource::<Field>();
+                            let a = field.actors.actors.iter().find(|a| a.object.script == script).unwrap();
+                            (a.at, a.facing)
+                        };
+                        let towards = if side == "behind" { Cell(-away.0, -away.1) } else { Cell(-away.1, away.0) };
+                        {
+                            let mut sim = app.world_mut().resource_mut::<Simulation>();
+                            sim.game.position = at.offset(towards);
+                            sim.game.facing = Cell(-towards.0, -towards.1);
+                            let world = sim.world.clone();
+                            sim.game.interact(&world);
+                            if sim.game.pending_script.as_ref().map(|s| s.0.as_str()) != Some(script.as_str()) {
+                                skipped.push(format!("{source} {script} from {side}: A does not reach him"));
+                                continue;
+                            }
+                        }
+                        let mut said = false;
+                        for frame in 0..900 {
+                            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+                            {
+                                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                                keys.reset_all();
+                                if frame % 4 == 0 && said {
+                                    keys.press(KeyCode::Space);
+                                }
+                            }
+                            app.update();
+                            if app.world().resource::<Simulation>().game.dialogue.is_some() {
+                                said = true;
+                                checked += 1;
+                                let field = app.world().resource::<Field>();
+                                let a = field.actors.actors.iter().find(|a| a.object.script == script).unwrap();
+                                // The cell the player was put on can lie in another trainer's line of sight; that trainer's sighting has
+                                // then started (FireRed's own: Red would have been caught stepping in, before he could press A). Counted, few.
+                                if field.sighting.is_some() {
+                                    caught += 1;
+                                } else if a.facing != towards {
+                                    bad.push(format!("{source} {script} (fought {fought}, from {side}): facing {:?}, player at {towards:?}", a.facing));
+                                }
+                                break;
+                            }
+                        }
+                        if !said {
+                            bad.push(format!("{source} {script} (fought {fought}, from {side}): no line"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked >= 20, "{checked} talks checked; skipped {skipped:#?}");
+        assert!(caught <= 2, "{caught} talks were cut by another trainer's sighting");
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     /// What the player and the game did in one talk.
     pub(super) struct Talk {
         /// Every line the box and the trade's scene said, in order.

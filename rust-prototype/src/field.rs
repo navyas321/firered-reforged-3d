@@ -366,6 +366,8 @@ pub struct Vm {
     /// (sTrainerCantBattleSpeech, ShowTrainerCantBattleSpeech). 0 when the command has none.
     pub battle_not_enough_text: u32,
     intro_stage: u8,
+    /// A trainer not yet beaten has been locked (his command's `lock`) and faces the player next (`faceplayer`).
+    face_pending: bool,
     /// A text the script shows in place of an original one (its address), as raw script text: Oak's aide's last line
     /// under the EXP. SHARE row ON (D-297, A-149). None otherwise.
     pub text_override: Option<(u32, String)>,
@@ -471,6 +473,7 @@ impl Vm {
             battle_intro: 0,
             battle_not_enough_text: 0,
             intro_stage: 0,
+            face_pending: false,
             text_override: None,
             string4: None,
             string_var4: None,
@@ -607,6 +610,10 @@ impl Vm {
             let Some(pc) = self.pc else {
                 return Ok(Step::End);
             };
+            if self.face_pending {
+                self.face_pending = false;
+                return Ok(Step::Host(Host::FacePlayer));
+            }
             let result = self.command(data, core, state);
             match result {
                 Ok(Some(host)) => return Ok(Step::Host(host)),
@@ -1670,6 +1677,14 @@ impl Vm {
                         self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
                     }
                     _ => return Err(format!("Unported trainer battle mode {mode}")),
+                }
+                // A trainer not yet beaten turns to the player as he is spoken to: FireRed's EventScript_TryDoNormalTrainerBattle runs
+                // `faceplayer` after `lock` (trainer_battle.inc), whichever way the player stands: he is held where he is, then faces the player. (This engine reaches his intro through
+                // EventScript_DoNoIntroTrainerBattle, which has no `faceplayer`, so the turn is made here. A trainer already beaten
+                // goes through TryDoNormalTrainerBattle itself, which faces him.)
+                if matches!(mode, 0..=2) && !state.events.flag_get(0x500 + trainer) {
+                    self.face_pending = true;
+                    return Ok(Some(Host::Lock(false)));
                 }
             }
             "dotrainerbattle" => {
