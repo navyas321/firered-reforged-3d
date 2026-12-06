@@ -54,7 +54,7 @@ MAPS = {
     'route1': dict(released=True),
     'route22': dict(),
     'route4': dict(),
-    'cerulean': dict(),
+    'cerulean': dict(bridge_shift=(1.5, 1.25)),      # C37: Cerulean carries Nugget Bridge's south half beyond its own cells at its own root, 1.5 / 1.25 cells from road024_00's (letsgo_roots.json): moved onto Route 24's bridge
     'route24': dict(north=True, bridge_frame='road024_00'),      # R24: Routes 24 and 25 take the rules marked `north` below (the maps made before keep theirs, byte for byte)
     'route25': dict(north=True),
     'route5': dict(north=True),       # V-1: Vermilion City and Routes 5, 6 and 11 take the same rules (hedge cards by cell, whole rocks, bridge heights)
@@ -1076,6 +1076,10 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     lead = next((m for m in md_list if m['row']['model'] == frame_of), None) if frame_of else None
     for md in md_list:
         md['bridge_rec'] = md['rec']
+        shift = MAPS.get(mid, {}).get('bridge_shift')
+        if shift:
+            md['bridge_move'] = (shift[0] / SCALE, shift[1] / SCALE)
+            md['bridge_rec'] = models.get(md['area'], md['row']['model'], (md['root'][0] + shift[0], md['root'][1] + shift[1], SCALE))
         if lead is not None and md is not lead and md['area'] == lead['area'] and md['root'] != lead['root']:
             md['bridge_move'] = ((lead['root'][0] - md['root'][0]) / SCALE, (lead['root'][1] - md['root'][1]) / SCALE)
             md['bridge_rec'] = models.get(md['area'], md['row']['model'], lead['root'])

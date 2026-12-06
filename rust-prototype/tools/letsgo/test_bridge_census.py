@@ -50,6 +50,7 @@ def test_a_railing_inside_the_deck_is_a_fault_and_one_at_the_edge_is_not():
 def test_the_bridge_of_route_24_takes_its_frame_from_one_model():
     src = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf8').read()
     assert "'route24': dict(north=True, bridge_frame='road024_00')" in src
+    assert "'cerulean': dict(bridge_shift=(1.5, 1.25))" in src      # Cerulean's copy of the bridge's south half, drawn beyond its cells, takes the same root
 
 
 def test_every_imported_bridge_is_one_piece():
