@@ -1,7 +1,7 @@
 //! The cable part of an in-game trade, drawn (D-567): FireRed's trade_scene.c screens for the states trade_cable.rs lists, in the GBA's
 //! 240 by 160 pixels scaled to the window's height. The GBA, its cable, the link-mon glows and the two crossing pictures are drawn
-//! from plain shapes in FireRed's layout (the design's plain-shapes fallback, used when the ROM's trade art is not there) and
-//! each frame's place comes from `trade_cable::cable`. Fades go over everything, the stage included.
+//! from FireRed's own pictures (import_battle_art.py trade_art: assets/battle/trade_*.png, read from the player's file) or, when the file
+//! gave none, from plain shapes in the same layout; each frame's place comes from `trade_cable::cable`. Fades go over everything, the stage included.
 use super::evolution_screen::{Evolution, Phase};
 use super::persistence::Session;
 use super::trade_cable::{self, Art};
@@ -36,12 +36,22 @@ pub(super) enum Piece {
 #[derive(Resource, Default)]
 pub(super) struct CableUi {
     root: Option<Entity>,
+    /// Whether the pieces were made from FireRed's pictures.
+    art: bool,
 }
 
 const GBA: Vec2 = Vec2::new(240., 160.);
 /// The GBA's body and its screen in pixels at one-to-one.
 const BODY: Vec2 = Vec2::new(64., 40.);
 const SCREEN: Vec2 = Vec2::new(44., 28.);
+
+/// The scene's BG map as one picture (the GBA and its cable) is this many pixels across and down, and the GBA's centre is in it here.
+const MAP: Vec2 = Vec2::new(256., 512.);
+const MAP_BODY: Vec2 = Vec2::new(120., 429.5);
+/// Whether the player's file gave the trade scene's pictures: without them the plain shapes are drawn.
+fn has_art() -> bool {
+    super::models::asset_root().join("battle/trade_gba_map.png").is_file()
+}
 
 fn percent_x(px: f32) -> Val {
     percent(px / GBA.x * 100.)
@@ -90,10 +100,30 @@ pub(super) fn draw(
                 // The GBA's 240 by 160 box, the window's height, in the middle.
                 root.spawn(Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, ..default() }).with_children(|w| {
                     w.spawn(Node { height: percent(100.), aspect_ratio: Some(GBA.x / GBA.y), overflow: Overflow::clip(), ..default() }).with_children(|b| {
+                        let art = has_art();
                         let part = |b: &mut ChildSpawnerCommands, p: Piece, color: Color, round: bool| {
                             let n = Node { position_type: PositionType::Absolute, ..default() };
                             let radius = if round { BorderRadius::all(percent(50.)) } else { BorderRadius::ZERO };
-                            b.spawn((p, n, BackgroundColor(color), radius, Visibility::Hidden));
+                            // FireRed's picture of the piece, if the player's file gave it.
+                            let file = match p {
+                                Piece::Body => Some("battle/trade_gba_map.png"),
+                                Piece::Band => Some("battle/trade_cable_closeup.png"),
+                                Piece::Plug => Some("battle/trade_cable_end.png"),
+                                Piece::Glow | Piece::Link(_) => Some("battle/trade_link_glow.png"),
+                                _ => None,
+                            };
+                            match file.filter(|_| art) {
+                                Some(f) => {
+                                    let mut image = ImageNode::new(server.load(f));
+                                    if p == Piece::Plug {
+                                        image = image.with_rect(Rect::new(0., 0., 16., 16.));
+                                    }
+                                    b.spawn((p, n, image, Visibility::Hidden));
+                                }
+                                None => {
+                                    b.spawn((p, n, BackgroundColor(color), radius, Visibility::Hidden));
+                                }
+                            }
                         };
                         part(b, Piece::Band, Color::srgb(0.32, 0.36, 0.45), false);
                         part(b, Piece::Cable, Color::srgb(0.30, 0.33, 0.42), false);
@@ -123,18 +153,25 @@ pub(super) fn draw(
             })
             .id();
         ui.root = Some(root);
+        ui.art = has_art();
         return;
     }
+    let art = ui.art;
     for (piece, mut node, mut color, mut vis) in &mut pieces {
         let mut shown = false;
         match (*piece, cable.art) {
             (Piece::Backdrop, art) => color.0 = Color::srgba(0., 0., 0., if art == Art::None { 0. } else { 1. }),
             (Piece::Cover, _) => color.0 = Color::srgba(0., 0., 0., cable.cover),
+            (Piece::Body, Art::Close { mag, .. }) if art => {
+                // The GBA's picture magnified about the middle of the GBA (BG2's affine zoom).
+                shown = true;
+                place(&mut node, 120. + (MAP.x / 2. - MAP_BODY.x) * mag, 80. + (MAP.y / 2. - MAP_BODY.y) * mag, MAP * mag);
+            }
             (Piece::Body, Art::Close { mag, .. }) => {
                 shown = true;
                 place(&mut node, 120., 80., BODY * mag);
             }
-            (Piece::Screen, Art::Close { mag, .. }) => {
+            (Piece::Screen, Art::Close { mag, .. }) if !art => {
                 shown = true;
                 place(&mut node, 120., 80., SCREEN * mag);
             }
@@ -143,11 +180,16 @@ pub(super) fn draw(
                 place(&mut node, 120., 80., SCREEN * mag);
                 color.0 = Color::srgba(1., 1., 1., flash);
             }
+            (Piece::Body, Art::Map { scroll, .. }) if art => {
+                // The BG map (the GBA at its foot, the cable above) with the GBA's middle `scroll` pixels below the screen's.
+                shown = true;
+                place(&mut node, MAP.x / 2., 80. + scroll + MAP.y / 2. - MAP_BODY.y, MAP);
+            }
             (Piece::Body, Art::Map { scroll, .. }) => {
                 shown = true;
                 place(&mut node, 120., 80. + scroll, BODY);
             }
-            (Piece::Screen, Art::Map { scroll, .. }) => {
+            (Piece::Screen, Art::Map { scroll, .. }) if !art => {
                 shown = true;
                 place(&mut node, 120., 80. + scroll, SCREEN);
             }
@@ -156,7 +198,7 @@ pub(super) fn draw(
                 place(&mut node, 120., 80. + scroll, SCREEN);
                 color.0 = Color::srgba(1., 1., 1., flash);
             }
-            (Piece::Cable, Art::Map { scroll, .. }) => {
+            (Piece::Cable, Art::Map { scroll, .. }) if !art => {
                 // The cable comes down from above the screen to the GBA's top edge.
                 shown = true;
                 let bottom = 80. + scroll - BODY.y / 2.;
@@ -164,11 +206,16 @@ pub(super) fn draw(
             }
             (Piece::Plug, Art::Map { scroll, plug: Some(y), .. }) => {
                 shown = true;
-                place(&mut node, 128., y + scroll, Vec2::new(8., 12.));
+                place(&mut node, 128., y + scroll, if art { Vec2::splat(16.) } else { Vec2::new(8., 12.) });
             }
             (Piece::Glow, Art::Map { glow: Some(y), .. }) => {
                 shown = true;
-                place(&mut node, 128., y, Vec2::splat(16.));
+                place(&mut node, 128., y, Vec2::splat(if art { 32. } else { 16. }));
+            }
+            (Piece::Band, Art::Cross { .. }) if art => {
+                // The cable's close-up map (256 by 256) from the top left, as BG1 at no scroll shows it.
+                shown = true;
+                place(&mut node, 128., 128., Vec2::splat(256.));
             }
             (Piece::Band, Art::Cross { .. }) => {
                 shown = true;
@@ -176,7 +223,7 @@ pub(super) fn draw(
             }
             (Piece::Link(i), Art::Cross { glows, .. }) => {
                 shown = true;
-                place(&mut node, glows[i].0, glows[i].1, Vec2::splat(20.));
+                place(&mut node, glows[i].0, glows[i].1, Vec2::splat(if art { 32. } else { 20. }));
             }
             (Piece::Pic(i), Art::Cross { pics: Some(p), .. }) => {
                 shown = true;
