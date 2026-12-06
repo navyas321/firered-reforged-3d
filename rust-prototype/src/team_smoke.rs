@@ -201,7 +201,7 @@ pub(super) fn drive(
         return;
     }
     sm.frames += 1;
-    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1, KeyCode::KeyX] {
+    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1, KeyCode::KeyX, team_screen::SELECT_KEY, team_screen::NICKNAME_KEY] {
         keys.release(k);
     }
     // Down is held on purpose in three steps; a tap everywhere else.
