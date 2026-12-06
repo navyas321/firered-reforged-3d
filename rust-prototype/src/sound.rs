@@ -161,6 +161,8 @@ pub struct Clip {
     pub rate: u32,
     pub channels: u8,
     pub samples: Vec<i16>,
+    /// Where a looping effect repeats (frames; WS-8): played on to the end of it, it goes back to its start, until it is stopped. None: plays once.
+    pub repeat: Option<std::ops::Range<usize>>,
 }
 impl Clip {
     pub fn frames(&self) -> usize {
@@ -191,7 +193,7 @@ impl Clip {
             return None;
         }
         let samples = bytes[data].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
-        Some(Clip { rate, channels: channels as u8, samples })
+        Some(Clip { rate, channels: channels as u8, samples, repeat: None })
     }
 }
 
@@ -410,6 +412,12 @@ impl Mixer {
                     sum[f * 2] += l * v.left * v.level;
                     sum[f * 2 + 1] += r * v.right * v.level;
                     h.pos += h.step;
+                    // WS-8: an effect whose song loops goes back to the start of its repeat, for as long as it sounds.
+                    if let Some(r) = &v.clip.repeat {
+                        if h.step > 0.0 && h.pos >= r.end as f64 {
+                            h.pos -= (r.end - r.start) as f64;
+                        }
+                    }
                 }
                 if !alive {
                     v.heads.clear();
@@ -452,6 +460,14 @@ impl Mixer {
     }
 }
 
+/// The repeat an effect's mark names (`repeat_start`, `repeat_end` in frames at the file's rate), when it fits the file.
+fn marked_repeat(clip: &Clip, mark: &str) -> Option<std::ops::Range<usize>> {
+    let mark: serde_json::Value = serde_json::from_str(mark).ok()?;
+    let (start, end) = (mark["repeat_start"].as_u64()? as usize, mark["repeat_end"].as_u64()? as usize);
+    let fits = mark["sample_rate"].as_u64() == Some(u64::from(clip.rate)) && end <= clip.frames() && start < end;
+    fits.then_some(start..end)
+}
+
 /// Where the recorded sounds are read from, and the clips already read.
 pub struct Bank {
     dir: Option<PathBuf>,
@@ -474,7 +490,13 @@ impl Bank {
             .entry((cry, number))
             .or_insert_with(|| {
                 let name = if cry { format!("cry-{number}.wav") } else { format!("se-{number}.wav") };
-                std::fs::read(dir.join(name)).ok().and_then(|b| Clip::from_wav(&b)).map(Arc::new)
+                let mut clip = std::fs::read(dir.join(&name)).ok().and_then(|b| Clip::from_wav(&b))?;
+                // WS-8: Setup marks an effect whose own song loops (`se-N.loop.json`, as a theme's repeat is marked).
+                if !cry {
+                    let mark = std::fs::read_to_string(dir.join(format!("se-{number}.loop.json"))).ok();
+                    clip.repeat = mark.and_then(|m| marked_repeat(&clip, &m));
+                }
+                Some(Arc::new(clip))
             })
             .clone()
     }
@@ -831,7 +853,7 @@ mod tests {
     use super::*;
 
     fn clip(frames: usize, rate: u32) -> Arc<Clip> {
-        Arc::new(Clip { rate, channels: 1, samples: vec![8000; frames] })
+        Arc::new(Clip { rate, channels: 1, samples: vec![8000; frames], repeat: None })
     }
     fn play(key: u32, clip: &Arc<Clip>) -> Play {
         Play { key, kind: Kind::Effect, clip: clip.clone(), gain: 1.0, pan: 0, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false }
@@ -979,7 +1001,7 @@ mod tests {
 
     #[test]
     fn the_mixer_makes_the_samples_a_voice_holds_and_a_voice_ends() {
-        let c = Arc::new(Clip { rate: 32768, channels: 1, samples: (0..1000).map(|i| i as i16).collect() });
+        let c = Arc::new(Clip { rate: 32768, channels: 1, samples: (0..1000).map(|i| i as i16).collect(), repeat: None });
         let mut m = Mixer::new();
         m.begin_frame();
         m.play(play(1, &c));
@@ -1008,7 +1030,7 @@ mod tests {
         m.mix(&mut out);
         assert_eq!((out[0], out[2], out[4]), (999, 998, 997));
         // Sounds add, and saturate rather than wrap.
-        let loud = Arc::new(Clip { rate: 32768, channels: 1, samples: vec![30000; 10] });
+        let loud = Arc::new(Clip { rate: 32768, channels: 1, samples: vec![30000; 10], repeat: None });
         let mut m = Mixer::new();
         m.begin_frame();
         m.play(play(1, &loud));
@@ -1261,7 +1283,7 @@ mod tests {
     /// follows the music row and a cry, smoothly.
     #[test]
     fn the_song_plays_its_opening_once_then_its_repeat_and_holds_its_place() {
-        let clip = Arc::new(Clip { rate: 32768, channels: 1, samples: (0..100).map(|i| (i * 100) as i16).collect() });
+        let clip = Arc::new(Clip { rate: 32768, channels: 1, samples: (0..100).map(|i| (i * 100) as i16).collect(), repeat: None });
         let mut m = Mixer::new();
         m.set_song_level(1.0);
         m.set_song(clip.clone(), 20..100);
@@ -1286,7 +1308,7 @@ mod tests {
         m.mix(&mut out);
         assert!(out.iter().any(|v| *v != 0));
         // The level changes smoothly: a full change takes 2048 frames.
-        let long = Arc::new(Clip { rate: 32768, channels: 1, samples: vec![10000; 30000] });
+        let long = Arc::new(Clip { rate: 32768, channels: 1, samples: vec![10000; 30000], repeat: None });
         let mut m = Mixer::new();
         m.set_song_level(1.0);
         m.set_song(long, 0..0);
@@ -1298,7 +1320,7 @@ mod tests {
         m.mix(&mut out);
         assert!(out[2] > 9000 && out[2 * 1024] > 4000 && out[2 * 1024] < 6000 && out[2 * 2100] == 0, "{} {} {}", out[2], out[2 * 1024], out[2 * 2100]);
         // A song with no repeat ends at its end.
-        let short = Arc::new(Clip { rate: 32768, channels: 1, samples: vec![1000; 10] });
+        let short = Arc::new(Clip { rate: 32768, channels: 1, samples: vec![1000; 10], repeat: None });
         let mut m = Mixer::new();
         m.set_song_level(1.0);
         m.set_song(short, 0..0);
@@ -1312,7 +1334,7 @@ mod tests {
     fn the_music_row_the_cry_and_the_fanfare_drive_the_song() {
         let heal = format!("se-{}.wav", song_number("MUS_HEAL").unwrap());
         let (mut s, dir) = sounds_with(&[(&heal, vec![100; 100], 32768), ("cry-0.wav", vec![1000; 40000], 32768)]);
-        let long = Arc::new(Clip { rate: 32768, channels: 1, samples: vec![10000; 200_000] });
+        let long = Arc::new(Clip { rate: 32768, channels: 1, samples: vec![10000; 200_000], repeat: None });
         s.start_song(long, 0..200_000);
         let sample = |s: &mut Sounds, frames: usize| {
             let mut out = vec![0i16; 2 * frames];
@@ -1336,11 +1358,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// WS-8: an effect whose song loops (its `se-N.loop.json`) sounds until it is stopped, going back to its repeat's start; one without a mark
+    /// plays once; a mark that does not fit its file is ignored.
+    #[test]
+    fn an_effect_with_a_repeat_sounds_until_it_is_stopped() {
+        let samples: Vec<i16> = (0..100).map(|i| (i * 100) as i16).collect();
+        let (s, dir) = sounds_with(&[("se-1.wav", samples.clone(), OUT_RATE), ("se-2.wav", samples.clone(), OUT_RATE), ("se-3.wav", samples, OUT_RATE)]);
+        let mark = |start: usize, end: usize, rate: u32| format!(r#"{{"repeat_start": {start}, "repeat_end": {end}, "sample_rate": {rate}}}"#);
+        std::fs::write(dir.join("se-1.loop.json"), mark(20, 100, OUT_RATE)).unwrap();
+        std::fs::write(dir.join("se-3.loop.json"), mark(20, 500, OUT_RATE)).unwrap();
+        let mut bank = Bank::new(Some(dir.clone()));
+        assert_eq!(bank.effect(1).unwrap().repeat, Some(20..100));
+        assert_eq!(bank.effect(2).unwrap().repeat, None, "no mark, no loop");
+        assert_eq!(bank.effect(3).unwrap().repeat, None, "a mark past the file's end is ignored");
+        // On the mixer: frame 100 is frame 20 again, and it still sounds long after the file's length, until stopped.
+        let mut m = Mixer::new();
+        let play = |clip: Arc<Clip>| Play { key: 1, kind: Kind::Effect, clip, gain: 1.0, pan: 0, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false };
+        m.play(play(bank.effect(1).unwrap()));
+        let mut out = vec![0i16; 2 * 1000];
+        m.mix(&mut out);
+        assert!(out[2 * 99] > 5000 && out[2 * 100] < out[2 * 99], "the repeat starts over at its start");
+        assert_eq!(out[2 * 100], out[2 * 20], "frame 100 is frame 20");
+        assert_eq!(out[2 * 180], out[2 * 20], "and again after one more pass");
+        assert_ne!(out[2 * 990], 0, "still sounding 10 passes on");
+        m.stop_key(1);
+        let mut after = vec![0i16; 2 * 10];
+        m.mix(&mut after);
+        assert!(after.iter().all(|v| *v == 0), "stopped");
+        // Without a mark it ends.
+        let mut once = Mixer::new();
+        once.play(play(bank.effect(2).unwrap()));
+        once.mix(&mut out);
+        assert_eq!(out[2 * 500], 0);
+        drop(s);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn a_wav_is_read_and_anything_else_is_refused() {
         let (s, dir) = sounds_with(&[("se-1.wav", vec![1, -2, 3], 8000)]);
         let mut bank = Bank::new(Some(dir.clone()));
-        assert_eq!(bank.effect(1).as_deref(), Some(&Clip { rate: 8000, channels: 1, samples: vec![1, -2, 3] }));
+        assert_eq!(bank.effect(1).as_deref(), Some(&Clip { rate: 8000, channels: 1, samples: vec![1, -2, 3], repeat: None }));
         assert_eq!(bank.effect(2), None);
         assert_eq!(Clip::from_wav(b"RIFF"), None);
         assert_eq!(Clip::from_wav(&[]), None);
