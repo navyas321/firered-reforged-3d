@@ -1696,7 +1696,8 @@ pub(super) fn camera(
                     Some(w) => w,
                     None => super::move_look::lunge_k((l.t / l.length.max(0.05)).clamp(0., 1.), state.path.hit, state.path.fast),
                 };
-                let k = state.path.move_k * state.path.move_k * (3. - 2. * state.path.move_k);
+                let m = state.path.move_k;
+                let k = m * m * m * (m * (m * 6. - 15.) + 10.);
                 let (k0, k1) = (state.path.keys[0], state.path.keys[1]);
                 let (pe, pl) = (k0.0.lerp(k1.0, w), k0.1.lerp(k1.1, w));
                 if pe.is_finite() && pl.is_finite() {
@@ -2665,7 +2666,7 @@ mod tests {
                     path_k += ((if playing { 1. } else { 0. }) - path_k) * (1. - (-PATH_EASE / 60.0_f32).exp());
                     let look_t = (t - 0.5).max(0.);
                     let wgt = battle_camera::weight(class, look_t, 1., 3.).unwrap_or_else(|| super::super::move_look::lunge_k(look_t / 3., 0.33, false));
-                    let k = path_k * path_k * (3. - 2. * path_k);
+                    let k = path_k * path_k * path_k * (path_k * (path_k * 6. - 15.) + 10.);
                     let e = battle_camera::bowed(main.0, keys[0].0.lerp(keys[1].0, wgt), k, layout.aim());
                     let l = main.1.lerp(keys[0].1.lerp(keys[1].1, wgt), k);
                     let y = yaw(e, l);

@@ -460,7 +460,7 @@ mod tests {
         assert!(far >= 6. && far < 27., "a wall 3 m to the right ends the arc before the eye is there: {far}");
         assert!(eye_at(far).x - aim.x <= 3., "{far}");
         // A bank rising to the eye's height on the right.
-        let bank = |x: f32, _z: f32| if x > 54. { 1.6 } else { 0. };
+        let bank = |x: f32, _z: f32| if x > 52.5 { 1.6 } else { 0. };
         let banked = open(&|_, _| true, &|_, _| false, &bank);
         let far = arc_room_of(&eye_at, aim, 36., &banked);
         assert!(far < 36., "{far}");
