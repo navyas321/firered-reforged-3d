@@ -1598,7 +1598,9 @@ pub(super) fn strip_for(map: &firered_native_prototype::Map, letsgo: bool, scene
         };
         battle_strip::find(red, Layout::red_local(double), way, double, g, &exact).or_else(|| {
             let (points, free, line_end) = standing_places(double, trainer.is_some());
-            battle_strip::find_standing(red, Layout::red_local(double), way, g, &battle_strip::Standing { points: &points, free: &free, line_end, trainer_at: trainer })
+            let standing = battle_strip::Standing { points: &points, free: &free, line_end, trainer_at: trainer };
+            // The stage's own spacing first, then the people and Pokemon drawn closer together (Let's Go's indoor battles stand close).
+            battle_strip::find_standing(red, Layout::red_local(double), way, g, &standing).or_else(|| battle_strip::find_squeezed(red, Layout::red_local(double), way, g, &standing))
         })
     })
 }
@@ -1649,6 +1651,8 @@ pub(super) struct Census {
     /// Of the forced places (no rule's place fits), the standing points that still land on a cell nobody can stand on after the best turn is chosen,
     /// and the first cells they happen at.
     pub forced_water: usize,
+    /// Battles placed with the people and Pokemon drawn closer together (the row's spacing below the stage's own).
+    pub squeezed: usize,
     pub forced_water_cells: Vec<String>,
 }
 
@@ -1661,7 +1665,7 @@ pub(super) fn census(world: &firered_native_prototype::World, letsgo: bool, scen
         .maps
         .iter()
         .map(|map| {
-            let mut row = Census { map: map.id.clone(), kind: format!("{:?}", far_set(map)), cells: 0, pairs_far: 0, cells_far: 0, why: String::new(), trainer_spots: 0, trainer_far: 0, trainer_why: String::new(), bad_points: 0, red_moved: 0, default_bg: 0, forced_water: 0, forced_water_cells: Vec::new() };
+            let mut row = Census { map: map.id.clone(), kind: format!("{:?}", far_set(map)), cells: 0, pairs_far: 0, cells_far: 0, why: String::new(), trainer_spots: 0, trainer_far: 0, trainer_why: String::new(), bad_points: 0, red_moved: 0, default_bg: 0, forced_water: 0, squeezed: 0, forced_water_cells: Vec::new() };
             let at = |x: i32, z: i32| Vec3::new(x as f32, scenery.ground(letsgo, &map.id, x as f32, z as f32) + 0.025, z as f32);
             for z in 0..map.height() as i32 {
                 for x in 0..map.width() as i32 {
@@ -1675,6 +1679,7 @@ pub(super) fn census(world: &firered_native_prototype::World, letsgo: bool, scen
                         .filter(|w| match strip_for(map, letsgo, scenery, red, **w, false, None) {
                             Some(frame) => {
                                 row.bad_points += bad_points(map, letsgo, scenery, frame, false, None);
+                                row.squeezed += usize::from(frame.scale < 1.);
                                 row.red_moved += usize::from((frame.world(Layout::red_local(false)) - red).length() > 0.01);
                                 false
                             }
@@ -1711,6 +1716,7 @@ pub(super) fn census(world: &firered_native_prototype::World, letsgo: bool, scen
                         let placed = strip_for(map, letsgo, scenery, red, toward, false, trainer);
                         if let Some(frame) = placed {
                             row.bad_points += bad_points(map, letsgo, scenery, frame, false, trainer);
+                            row.squeezed += usize::from(frame.scale < 1.);
                             row.red_moved += usize::from((frame.world(Layout::red_local(false)) - red).length() > 0.01);
                         }
                         if placed.is_none() {
@@ -2366,7 +2372,7 @@ mod tests {
         for r in rows.iter().filter(|r| r.forced_water > 0) {
             eprintln!("{}: {} forced standing points on water, e.g. {:?}", r.map, r.forced_water, r.forced_water_cells);
         }
-        eprintln!("{} forced standing points still land on water", rows.iter().map(|r| r.forced_water).sum::<usize>());
+        eprintln!("{} forced standing points still land on water; {} battles stand with the row squeezed", rows.iter().map(|r| r.forced_water).sum::<usize>(), rows.iter().map(|r| r.squeezed).sum::<usize>());
         eprintln!("{far} of {cells} cells and {trainer_far} of {spots} trainer spots have no place on the collision alone");
     }
     /// The owner's find (Route 24, beside Nugget Bridge): a trainer and his Pokemon stood IN the river, where the row's old rule let the foe's person
@@ -2431,5 +2437,11 @@ mod tests {
             }
         }
         assert!(covered_at.is_some(), "the scene draws once the opening has covered the field");
+        // A trainer's sighting: the battle is set up (active, integrated) on the frames its words are still on the field's text box, before the
+        // director has begun: the scene stays away for every one of them.
+        let waiting = Director::default();
+        for frame in 0..120 {
+            assert!(!scene_is_up(true, true, waiting.directing(), waiting.player.over_field), "frame {frame} of the trainer's words");
+        }
     }
 }

@@ -19,16 +19,19 @@ pub(super) const STAGE: Vec3 = Vec3::new(4000., 0., 4000.);
 pub(super) struct Frame {
     pub origin: Vec3,
     pub yaw: f32,
+    /// How the row's places are drawn together along the ground (1 the stage's own spacing; less where the world has no room for it: the people
+    /// and Pokemon stand closer, as in Let's Go's indoor battles). Heights are not scaled.
+    pub scale: f32,
 }
 impl Frame {
     /// The far stage: no turn.
-    pub const STAGE: Frame = Frame { origin: STAGE, yaw: 0. };
+    pub const STAGE: Frame = Frame { origin: STAGE, yaw: 0., scale: 1. };
     pub fn rot(self) -> Quat {
         Quat::from_rotation_y(self.yaw)
     }
     /// A point written in the frame (metres from its origin), in the world.
     pub fn world(self, local: Vec3) -> Vec3 {
-        self.origin + self.rot() * local
+        self.origin + self.rot() * Vec3::new(local.x * self.scale, local.y, local.z * self.scale)
     }
     /// A direction written in the frame, in the world.
     pub fn dir(self, local: Vec3) -> Vec3 {
@@ -40,7 +43,8 @@ impl Frame {
     }
     /// A point of the world, as the far stage's own places would write it.
     pub fn to_stage(self, p: Vec3) -> Vec3 {
-        STAGE + self.rot().inverse() * (p - self.origin)
+        let q = self.rot().inverse() * (p - self.origin);
+        STAGE + Vec3::new(q.x / self.scale, q.y, q.z / self.scale)
     }
     /// The turn that carries the row's far end (-Z) round to point along `way` (world x, z).
     pub fn yaw_towards(way: Vec2) -> f32 {
@@ -48,9 +52,13 @@ impl Frame {
     }
     /// The frame that stands RED's own place (`red_local`, in the frame) on `red` (his feet in the world) with the row turned by `yaw`.
     pub fn at_red(red: Vec3, red_local: Vec3, yaw: f32) -> Frame {
+        Frame::at_red_scaled(red, red_local, yaw, 1.)
+    }
+    /// The same with the row's places drawn together by `scale`.
+    pub fn at_red_scaled(red: Vec3, red_local: Vec3, yaw: f32, scale: f32) -> Frame {
         let turn = Quat::from_rotation_y(yaw);
-        let shift = turn * red_local;
-        Frame { origin: Vec3::new(red.x - shift.x, red.y, red.z - shift.z), yaw }
+        let shift = turn * Vec3::new(red_local.x * scale, red_local.y, red_local.z * scale);
+        Frame { origin: Vec3::new(red.x - shift.x, red.y, red.z - shift.z), yaw, scale }
     }
 }
 
@@ -78,7 +86,7 @@ pub(super) fn set_world_battle(on: bool) {
 
 /// The frame now in use (bits of its origin and turn) and whether it is a world one; no world frame is the far stage.
 static WORLD: AtomicBool = AtomicBool::new(false);
-static BITS: [AtomicU32; 4] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
+static BITS: [AtomicU32; 5] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0x3f80_0000)];
 
 /// The frame the battle's places are in this frame.
 pub(super) fn current() -> Frame {
@@ -86,7 +94,7 @@ pub(super) fn current() -> Frame {
         return Frame::STAGE;
     }
     let f = |i: usize| f32::from_bits(BITS[i].load(Ordering::Relaxed));
-    Frame { origin: Vec3::new(f(0), f(1), f(2)), yaw: f(3) }
+    Frame { origin: Vec3::new(f(0), f(1), f(2)), yaw: f(3), scale: f(4) }
 }
 /// Whether the battle's places are on the world (not on the far stage).
 pub(super) fn in_world() -> bool {
@@ -96,7 +104,7 @@ pub(super) fn in_world() -> bool {
 pub(super) fn set(frame: Option<Frame>) {
     match frame {
         Some(f) => {
-            for (b, v) in BITS.iter().zip([f.origin.x, f.origin.y, f.origin.z, f.yaw]) {
+            for (b, v) in BITS.iter().zip([f.origin.x, f.origin.y, f.origin.z, f.yaw, f.scale]) {
                 b.store(v.to_bits(), Ordering::Relaxed);
             }
             WORLD.store(true, Ordering::Relaxed);
@@ -219,7 +227,7 @@ pub(super) fn find(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: 
         // moves by the slide, so the row (and its camera) lies elsewhere and he is moved to his own place on it.
         let base = Frame::at_red(red, red_local, yaw);
         let along = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
-        let frame = Frame { origin: base.origin + along * slide as f32, yaw };
+        let frame = Frame { origin: base.origin + along * slide as f32, yaw, scale: 1. };
         (fits_pass(frame, double, ground, pass) && accept(frame)).then_some(frame)
     }))
 }
@@ -288,8 +296,22 @@ pub(super) fn find_standing(red: Vec3, red_local: Vec3, way: Vec2, ground: &Grou
         let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
         let base = Frame::at_red(red, red_local, yaw);
         let along = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
-        let frame = Frame { origin: base.origin + along * slide as f32, yaw };
+        let frame = Frame { origin: base.origin + along * slide as f32, yaw, scale: 1. };
         standing_breaks(frame, ground, st).is_none().then_some(frame)
+    })
+}
+
+/// How much the row's places may be drawn together, from the stage's own spacing down (Let's Go's indoor battles stand close).
+pub(super) const SQUEEZES: [f32; 5] = [1., 0.85, 0.7, 0.55, 0.4];
+
+/// The roomiest spacing and the nearest turn at which every standing place is on ground, RED where he stands: like `find_standing` over the squeezes.
+pub(super) fn find_squeezed(red: Vec3, red_local: Vec3, way: Vec2, ground: &Ground, st: &Standing) -> Option<Frame> {
+    let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
+    SQUEEZES.iter().find_map(|&scale| {
+        turn_options().iter().find_map(|&(_, k, _)| {
+            let frame = Frame::at_red_scaled(red, red_local, wanted + (k as f32 * TURN_STEP).to_radians(), scale);
+            standing_breaks(frame, ground, st).is_none().then_some(frame)
+        })
     })
 }
 
@@ -306,12 +328,9 @@ pub(super) fn find_forced(red: Vec3, red_local: Vec3, way: Vec2, ground: &Ground
         }
         s
     };
-    turn_options()
+    SQUEEZES
         .iter()
-        .map(|&(_, k, _)| {
-            let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
-            Frame::at_red(red, red_local, yaw)
-        })
+        .flat_map(|&scale| turn_options().into_iter().map(move |(_, k, _)| Frame::at_red_scaled(red, red_local, wanted + (k as f32 * TURN_STEP).to_radians(), scale)))
         .min_by_key(|f| score(*f))
         .unwrap_or_else(|| Frame::at_red(red, red_local, wanted))
 }
@@ -324,7 +343,7 @@ pub(super) fn standing_refusal(red: Vec3, red_local: Vec3, way: Vec2, ground: &G
         let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
         let base = Frame::at_red(red, red_local, yaw);
         let along = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
-        let frame = Frame { origin: base.origin + along * slide as f32, yaw };
+        let frame = Frame { origin: base.origin + along * slide as f32, yaw, scale: 1. };
         if let Some(why) = standing_breaks(frame, ground, st) {
             // The words of the break without its coordinates, so the turns count together.
             let kind = why.split_once(" at ").map_or(why.clone(), |(a, rest)| format!("{a} {}", rest.split_once(' ').map_or("", |r| r.1)));
@@ -344,7 +363,7 @@ pub(super) fn refusal(red: Vec3, red_local: Vec3, way: Vec2, double: bool, groun
         for slide in 0..=0 {
             let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
             let base = Frame::at_red(red, red_local, yaw);
-            let frame = Frame { origin: base.origin + Quat::from_rotation_y(yaw) * Vec3::NEG_Z * slide as f32, yaw };
+            let frame = Frame { origin: base.origin + Quat::from_rotation_y(yaw) * Vec3::NEG_Z * slide as f32, yaw, scale: 1. };
             let (mut total, mut walk, mut solid, mut height) = (0, 0, 0, 0);
             let mut z = REACH_FRONT;
             while z <= REACH_BACK + 1e-3 {
@@ -377,12 +396,12 @@ mod tests {
 
     #[test]
     fn a_frames_points_go_out_and_come_back() {
-        let f = Frame { origin: Vec3::new(10., 2., 7.), yaw: 0.9 };
+        let f = Frame { origin: Vec3::new(10., 2., 7.), yaw: 0.9, scale: 1. };
         let p = Vec3::new(1.5, 0.3, -2.);
         assert!((f.to_stage(f.from_stage(STAGE + p)) - (STAGE + p)).length() < 1e-4);
         // The row's far end (-Z) points the way the yaw was asked for.
         let way = Vec2::new(1., 0.);
-        let g = Frame { origin: Vec3::ZERO, yaw: Frame::yaw_towards(way) };
+        let g = Frame { origin: Vec3::ZERO, yaw: Frame::yaw_towards(way), scale: 1. };
         let far = g.dir(Vec3::NEG_Z);
         assert!((far.x - 1.).abs() < 1e-5 && far.z.abs() < 1e-5, "{far:?}");
     }
@@ -460,5 +479,18 @@ mod tests {
         assert!(find_standing(red, local, Vec2::new(1., 0.), &g, &st).is_none());
         let f = find_forced(red, local, Vec2::new(1., 0.), &g, &st);
         assert!((f.world(local) - red).length() < 1e-4, "RED has not moved");
+    }
+    #[test]
+    fn a_narrow_room_squeezes_the_row_before_it_stands_anyone_in_a_wall() {
+        // A corridor three cells long along z (x = 16): the stage's spacing does not fit, a closer one does, RED where he stands.
+        let red = Vec3::new(16., 0., 12.);
+        let local = Vec3::new(-0.3, 0., 3.9);
+        let hall = |x: i32, z: i32| x == 16 && (9..=13).contains(&z);
+        let g = open(&hall, &|_, _| false, &|_, _| 0.);
+        let points = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), local];
+        let st = Standing { points: &points, free: &[], line_end: -2.2, trainer_at: None };
+        assert!(find_standing(red, local, Vec2::new(0., -1.), &g, &st).is_none(), "the stage's own spacing needs more than five cells");
+        let f = find_squeezed(red, local, Vec2::new(0., -1.), &g, &st).expect("a closer row fits");
+        assert!(f.scale < 1. && (f.world(local) - red).length() < 1e-4);
     }
 }
