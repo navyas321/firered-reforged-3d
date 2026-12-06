@@ -53,12 +53,12 @@ pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// Taken since: 0x0B0 to 0x0B5 and 0x0B7 to 0x0BA (the ten Alolan traders; 0x0B6 is skipped, the scan finds a false hit on it).
 /// 0.17.0: 0x0BB to 0x0BE, 0x0C0 and 0x0C1 (the JUDGE from OAK's aide on Route 11, 0.18.0 JE-2, is 0x0C2; 0x0BF is a number FireRed's scripts happen to hold; the six Mega Stones given by people of the Fuchsia stretch, mega_stones in own-scenes.json).
 /// 0.19.0: 0x0C4 (the second fossil, given by the man in Mt. Moon after the League; the scan finds nothing on it).
-/// 0.25.0: 0x0C5 (MELTAN, given by the SILPH CO. PRESIDENT after the Hall of Fame; the scan test must find nothing on it).
+/// 0.25.0: 0x0C5 (MELTAN, the POKe BALL in the POWER PLANT after the Hall of Fame; the scan test must find nothing on it).
 /// 0.24.0: 0x0D0 and 0x0D1 (MEWTWO's two stones, given by BLUE in Cerulean Cave); 0x0C6, 0x0C7 and 0x0C9 to 0x0CF (the nine legends of the later games, gone for good once caught or beaten; the scan of FireRed's scripts finds a false hit on
 /// 0x0C8, which is left).
 /// 0.23.0 (SV-12 to SV-14): 0x0E0 to 0x0E5, the three starters CELIO gave, the two fossils taken in Ruin Valley and the event tickets (0x0C2 to 0x0DF are left
 /// for the work of the other branches; the scan finds a false hit on 0x0C8, 0x0D3, 0x0DC and 0x0DE).
-pub const EXTRA_FLAGS: [u16; 37] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C2, 0x0C4, 0x0C5, 0x0C6, 0x0C7, 0x0C9, 0x0CA, 0x0CB, 0x0CC, 0x0CD, 0x0CE, 0x0CF, 0x0D0, 0x0D1, 0x0E0, 0x0E1, 0x0E2, 0x0E3, 0x0E4, 0x0E5];
+pub const EXTRA_FLAGS: [u16; 38] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C2, 0x0C4, 0x0C5, 0x0C6, 0x0C7, 0x0C9, 0x0CA, 0x0CB, 0x0CC, 0x0CD, 0x0CE, 0x0CF, 0x0D0, 0x0D1, 0x0E0, 0x0E1, 0x0E2, 0x0E3, 0x0E4, 0x0E5, 0x0E6];
 /// Whether a number is one of the game's own flags' places (the range or the list beside it).
 pub fn is_reserved_flag(n: u16) -> bool {
     FLAGS.contains(&n) || EXTRA_FLAGS.contains(&n)
@@ -73,8 +73,12 @@ pub const VARIABLES: std::ops::RangeInclusive<u16> = 0x40BD..=0x40C6;
 /// 0.23.0: VAR_GAME_MODERN_WORLD, 1 where the preset has what FireRed does not (`Rules::beyond_kanto`), written by the runner at every run so that an own
 /// script can tell the two worlds apart; VAR_GAME_CELIO_MARK, how many kinds the player owned when CELIO gave the last starter (the next comes 20 more later);
 /// VAR_GAME_CELIO_GIFTS, how many of his three starters he has given, 0 to 3.
-/// 0.20.0 (PX-10): VAR_GAME_JOHTO_STARTER_CHIKORITA, _CYNDAQUIL and _TOTODILE, 1 once OAK has given that starter (0x40C0 to 0x40C2; 0x40BF is held for stretch 8).
-pub const TAKEN_VARIABLES: [(&str, u16); 8] = [("VAR_GAME_MEGA_GIFT_STEP", 0x40BD), ("VAR_GAME_LANCE_LAST_MEGA", 0x40BE), ("VAR_GAME_JOHTO_STARTER_CHIKORITA", 0x40C0), ("VAR_GAME_JOHTO_STARTER_CYNDAQUIL", 0x40C1), ("VAR_GAME_JOHTO_STARTER_TOTODILE", 0x40C2), ("VAR_GAME_MODERN_WORLD", VAR_GAME_MODERN_WORLD), ("VAR_GAME_CELIO_MARK", 0x40C4), ("VAR_GAME_CELIO_GIFTS", 0x40C5)];
+/// 0.17.x (PX-9): VAR_GAME_ALTERING_CAVE, which of the ALTERING CAVE's nine tables it holds, 0 to 8: each boat arrival at Six Island after the National
+/// Pokedex under Modern steps it (the arrival script in own-scenes.json); read by `encounter::altering_variant`.
+/// 0.20.0 (PX-10): VAR_GAME_JOHTO_STARTER_CHIKORITA, _CYNDAQUIL and _TOTODILE, 1 once OAK has given that starter (0x40C0 to 0x40C2; 0x40BF is the ALTERING CAVE's, below).
+pub const TAKEN_VARIABLES: [(&str, u16); 9] = [("VAR_GAME_MEGA_GIFT_STEP", 0x40BD), ("VAR_GAME_LANCE_LAST_MEGA", 0x40BE), ("VAR_GAME_JOHTO_STARTER_CHIKORITA", 0x40C0), ("VAR_GAME_JOHTO_STARTER_CYNDAQUIL", 0x40C1), ("VAR_GAME_JOHTO_STARTER_TOTODILE", 0x40C2), ("VAR_GAME_MODERN_WORLD", VAR_GAME_MODERN_WORLD), ("VAR_GAME_CELIO_MARK", 0x40C4), ("VAR_GAME_CELIO_GIFTS", 0x40C5), ("VAR_GAME_ALTERING_CAVE", VAR_GAME_ALTERING_CAVE)];
+/// VAR_GAME_ALTERING_CAVE's number.
+pub const VAR_GAME_ALTERING_CAVE: u16 = 0x40BF;
 /// VAR_GAME_MODERN_WORLD's number (the runner writes it: field.rs `Vm::run`).
 pub const VAR_GAME_MODERN_WORLD: u16 = 0x40C3;
 /// PX-10: how many of Oak's Johto starters he can give now. None before the National POKéDEX; one with it, and one more for every 20
@@ -430,6 +434,14 @@ impl Asm<'_> {
                 let (x, y) = (term16(args[2], &[Constant], "a cell")?, term16(args[3], &[Constant], "a cell")?);
                 self.half(x);
                 self.half(y);
+            }
+            "multichoice" => {
+                want(4)?;
+                self.op(cmd)?;
+                for a in &args {
+                    let n = term16(a, &[Constant], "a number")?;
+                    self.bytes.push(n as u8);
+                }
             }
             "waitstate" | "waitmoncry" => {
                 want(0)?;
@@ -1372,7 +1384,6 @@ mod tests {
 
     /// The names the Mega scenes give numbers to are the item table's own (mega.rs numbers them from 400 in `KEYS` order).
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the item count is 19, the test holds 15"]
     fn the_mega_item_names_are_the_item_table_s_numbers() {
         let core = CoreData::source();
         let mut seen = 0;
@@ -1380,7 +1391,7 @@ mod tests {
             assert_eq!(u32::from(core.ids[&n.name]), term(&n.name).unwrap().0, "{}", n.name);
             seen += 1;
         }
-        assert_eq!(seen, 15, "the KEY STONE, twelve stones and the two fossils");
+        assert_eq!(seen, 20, "the KEY STONE, twelve stones, the four fossils, the two tickets and the METAL COAT or PRISM SCALE the later scenes name");
     }
 
     fn has(core: &CoreData, state: &State, item: &str) -> bool {
@@ -1899,7 +1910,6 @@ mod tests {
     /// ship's flag and the ticket in the bag, both. Without both the RAINBOW PASS's list is the only one the sailor shows; with both the sailor
     /// asks SEVII ISLANDS or the ticket's place, and that place sails with its own boat's number.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the flag list differs"]
     fn the_tickets_open_navel_rock_and_birth_island_behind_the_ships_flags() {
         let (field, core) = (Scripts::source(), CoreData::source());
         let ferry = "VermilionCity_EventScript_FerrySailor";
@@ -1919,9 +1929,10 @@ mod tests {
             }
             state
         };
-        for (flag, item, place, row) in [
-            (SYS_FLAGS + 0x4A, "ITEM_MYSTIC_TICKET", crate::seagallop::NAVEL_ROCK, "NAVEL ROCK"),
-            (SYS_FLAGS + 0x4B, "ITEM_AURORA_TICKET", crate::seagallop::BIRTH_ISLAND, "BIRTH ISLAND"),
+        // Each ticket's boat has its own departing line (EventScript_SailToNavelRock, _SailToBirthIsland: the 10 and the 12), not the ferries' "All aboard".
+        for (flag, item, place, row, departing) in [
+            (SYS_FLAGS + 0x4A, "ITEM_MYSTIC_TICKET", crate::seagallop::NAVEL_ROCK, "NAVEL ROCK", "VermilionCity_Text_Seagallop10Departing"),
+            (SYS_FLAGS + 0x4B, "ITEM_AURORA_TICKET", crate::seagallop::BIRTH_ISLAND, "BIRTH ISLAND", "VermilionCity_Text_Seagallop12Departing"),
         ] {
             // The ticket without the ship's flag, the flag without the ticket, and the other ticket's pair: the paged list, no ticket's list.
             for mut state in [ready(None, Some(item)), ready(Some(flag), None)] {
@@ -1932,7 +1943,7 @@ mod tests {
             let (shown, menus, sailing) = sail(&field, &core, &mut state, ferry, &[1], "vermilion", 23);
             assert_eq!(menus, [["SEVII ISLANDS", row, "EXIT"].map(String::from).to_vec()], "{flag:#x}");
             assert_eq!(sailing, Some((crate::seagallop::VERMILION_CITY, place)), "{row}");
-            assert!(shown.contains(&field.labels["Text_AllAboardSeagallopNum"]), "{shown:?}");
+            assert!(shown.contains(&field.labels[departing]), "{shown:?}");
         }
     }
     /// NAVEL ROCK's harbour (MAP_NAVEL_ROCK_HARBOR, 8, 5) and BIRTH ISLAND's (MAP_BIRTH_ISLAND_HARBOR, 8, 5), 0.24.0.
@@ -2049,6 +2060,71 @@ mod tests {
         assert_eq!(state.bag.pockets[1].iter().filter(|s| s.item == core.ids["ITEM_MYSTIC_TICKET"]).map(|s| s.quantity).sum::<u16>(), 1, "the tickets once");
     }
 
+    /// PX-3: at the link Celio also hands over one PRISM SCALE (Modern), once, with the starter and the tickets; none under FireRed original.
+    #[test]
+    fn celio_hands_over_the_prism_scale_once_under_modern_and_never_under_firered_original() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let flag = |n: &str| term(n).unwrap().0 as u16;
+        let scales = |state: &State| state.bag.pockets[0].iter().filter(|s| s.item == core.ids["ITEM_PRISM_SCALE"]).map(|s| s.quantity).sum::<u16>();
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        own_kinds(&mut state, 30);
+        let shown = run_script(&field, &core, &mut state, CELIO_LINK, &[true, false]);
+        assert!(shown.contains(&field.labels["OwnScene_Text_CelioPrismScale"]), "{shown:?}");
+        assert!(scales(&state) == 1 && state.events.flag_get(flag("FLAG_GAME_PRISM_SCALE")));
+        run_script(&field, &core, &mut state, CELIO_TALK, &[true, false]);
+        assert_eq!(scales(&state), 1, "once");
+        let mut original = game(&core, Rules::firered(), &[], 0, 1);
+        own_kinds(&mut original, 30);
+        run_script(&field, &core, &mut original, CELIO_LINK, &[true, false]);
+        assert_eq!(scales(&original), 0, "FireRed original has no scale");
+    }
+
+    /// PX-4: the Game Corner's Pokemon prize clerk. Under Modern his list holds both versions' prizes (PINSIR, LeafGreen's, between DRATINI and
+    /// SCYTHER) and PINSIR is bought for 2,500 coins at level 18 through FireRed's own confirm and give scripts; under FireRed original he asks
+    /// FireRed's list (set 14) as ever.
+    #[test]
+    fn the_prize_clerk_offers_pinsir_beside_scyther_under_modern_and_firereds_list_under_firered_original() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        const CLERK: &str = "CeladonCity_GameCorner_PrizeRoom_EventScript_PrizeClerkMons";
+        let buy = |rules: Rules, row: u16| {
+            let mut state = game(&core, rules, &[], 0, 0);
+            state.events.flag_set(0x243);
+            state.coins = 3000;
+            let (mut vm, mut sets, mut asked) = (Vm::start(&field, CLERK).unwrap(), Vec::new(), 0);
+            for _ in 0..4096 {
+                match vm.run(&field, &core, &mut state, 64) {
+                    Err(e) => panic!("the clerk's script stopped: {e}"),
+                    Ok(Step::End) => break,
+                    Ok(Step::Host(Host::Choice(crate::field::Request::Multichoice { id, .. }))) => {
+                        sets.push(id);
+                        state.events.var_set(0x800d, row).unwrap();
+                    }
+                    // The first question is "You want this prize?" (YES); the nickname after it is answered NO.
+                    Ok(Step::Host(Host::Choice(crate::field::Request::YesNo { .. }))) => {
+                        state.events.var_set(0x800d, u16::from(asked == 0)).unwrap();
+                        asked += 1;
+                    }
+                    Ok(_) => {}
+                }
+            }
+            (state, sets)
+        };
+        // Modern: row 3 is PINSIR for 2,500 coins.
+        let (state, sets) = buy(Rules::modern(), 3);
+        assert_eq!(sets, vec![crate::added_items::PRIZES_BOTH_SET]);
+        assert_eq!((state.coins, state.party.len()), (500, 1));
+        assert_eq!((state.party[0].species, state.party[0].level), (core.ids["SPECIES_PINSIR"], 18));
+        // Row 4 is SCYTHER, which stays 5,500 coins and level 25 (3,000 coins are not enough: nothing is given).
+        let (state, _) = buy(Rules::modern(), 4);
+        assert_eq!((state.coins, state.party.len()), (3000, 0));
+        // FireRed original: FireRed's own list (14); its row 3 is SCYTHER, 5,500 coins: not enough either, and no PINSIR anywhere.
+        let (state, sets) = buy(Rules::firered(), 3);
+        assert_eq!(sets, vec![14]);
+        assert_eq!(state.party.len(), 0);
+        let (state, _) = buy(Rules::firered(), 2);
+        assert_eq!((state.coins, state.party[0].species), (200, core.ids["SPECIES_DRATINI"]));
+    }
+
     /// A refused offer gives nothing and counts nothing: the offer comes again on his next talk.
     #[test]
     fn celio_asks_again_after_a_no() {
@@ -2115,4 +2191,91 @@ mod tests {
         assert!(has(&core, &state, "ITEM_ROOT_FOSSIL") && state.events.var_get(LAB_STATE).unwrap() == 0, "the lab offers nothing of it");
     }
 
+    /// PX-9 through the real path (design: "after the National POKeDEX the cave holds one of its nine tables, the next one each time you arrive at
+    /// Six Island by boat; a girl outside says what was heard inside today"). It starts at the landing (the script the Seagallop's arrival at Six Island
+    /// runs), goes on to the wild draw in the cave (FireRed's nine headers, each of one kind, in the order of wild_encounters.json) and ends at the girl
+    /// beside the door, whose one line names the kind. Before the National POKeDEX, and under FireRed original, the cave stays FireRed's (ZUBAT) and no
+    /// girl stands there.
+    #[test]
+    fn the_altering_cave_steps_to_its_next_table_at_each_arrival_at_six_island() {
+        use crate::encounter::{altering_variant, Data as Wild, EncounterState, LandStep};
+        let (field, core, actor_data, wild) = (Scripts::source(), CoreData::source(), crate::actors::Data::source(), Wild::source());
+        let mut world = world();
+        let girl = person("OUTCAST_ISLAND_ALTERING_GIRL");
+        let national = term("FLAG_SYS_NATIONAL_DEX").unwrap().0 as u16;
+        let arrive = |state: &mut State| {
+            let mut vm = Vm::start(&field, crate::seagallop::arrival_script(crate::seagallop::SIX_ISLAND).unwrap()).unwrap();
+            assert!(matches!(vm.run(&field, &core, state, 64).unwrap(), Step::Host(Host::Warp { .. })), "the boat sets the player down");
+        };
+        let draw = |state: &State| -> String {
+            let step = LandStep { eligible_terrain: true, variant: altering_variant(state), ..Default::default() };
+            for seed in 0..64u32 {
+                let mut rng = crate::core::Rng { state: seed.wrapping_mul(2654435761).wrapping_add(7), calls: 0 };
+                let mut encounters = EncounterState::seeded(seed as u16);
+                encounters.steps_since_encounter = 255;
+                for _ in 0..400 {
+                    if let Some((name, _)) = wild.land_step("six_island_altering_cave", &mut encounters, step, || u32::from(rng.next16())) {
+                        return name;
+                    }
+                }
+            }
+            panic!("no encounter in the cave");
+        };
+        let kinds = ["Zubat", "Mareep", "Pineco", "Houndour", "Teddiursa", "Aipom", "Shuckle", "Stantler", "Smeargle"];
+        // Before the National POKeDEX (Modern) and under FireRed original with it: FireRed's table, nobody at the door.
+        let mut early = game(&core, Rules::modern(), &[], 0, 1);
+        let mut original = game(&core, Rules::firered(), &[], 0, 1);
+        original.events.flag_set(national);
+        for state in [&mut early, &mut original] {
+            for _ in 0..3 {
+                arrive(state);
+            }
+            assert_eq!((draw(state), state.events.var_get(VAR_GAME_ALTERING_CAVE).unwrap()), ("Zubat".to_string(), 0));
+            assert!(talk(&field, &core, &actor_data, &mut world, state, &girl.map, &girl.script).is_none(), "no girl at the door");
+        }
+        // After it: each arrival steps once; the ninth brings the first table back; the girl names what the cave draws.
+        early.events.flag_set(national);
+        for arrival in 1..=10usize {
+            arrive(&mut early);
+            let now = kinds[arrival % 9];
+            assert_eq!(draw(&early), now, "arrival {arrival}");
+            let shown = talk(&field, &core, &actor_data, &mut world, &mut early, &girl.map, &girl.script).expect("the girl is at the door");
+            assert_eq!(shown, vec![field.labels[&format!("OwnScene_Text_AlteringGirl{}", arrival % 9)]], "arrival {arrival}");
+        }
+    }
+
+    /// 0.25.0 (D-540) through the real path, from the player's own input: a save that has beaten the game (FLAG_SYS_GAME_CLEAR, set at
+    /// the Hall of Fame) has a POKe BALL in the POWER PLANT's entrance hall; A on it puts a level 50 MELTAN in the team and the ball is
+    /// gone for good. Before the Hall of Fame, and under FireRed original, there is no ball. MELMETAL is the METAL COAT used on it, as a stone is
+    /// (the item-evolution table; the BAG's own part is item_flow's test).
+    /// The proof starts at the A press on the ball (`talk_with`: the player on the cell in front of it, facing it, `Game::interact`).
+    #[test]
+    fn meltan_is_the_power_plants_gift_after_the_hall_of_fame_and_a_metal_coat_makes_melmetal() {
+        let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
+        let mut world = world();
+        let p = person("POWER_PLANT_MELTAN");
+        assert_eq!((p.map.as_str(), p.kind.as_str()), ("power_plant", "OBJ_EVENT_GFX_ITEM_BALL"));
+        let (clear, taken) = (term("FLAG_SYS_GAME_CLEAR").unwrap().0 as u16, term("FLAG_GAME_GIFT_MELTAN").unwrap().0 as u16);
+        let (meltan, melmetal) = (core.ids["SPECIES_MELTAN"], core.ids["SPECIES_MELMETAL"]);
+        // Under FireRed original the ball is never there, beaten or not; under Modern it waits for the Hall of Fame.
+        let mut original = game(&core, Rules::firered(), &[], 0, 1);
+        original.events.flag_set(clear);
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut original, &p.map, &p.script).is_none(), "no ball under FireRed original");
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "no ball before the Hall of Fame");
+        state.events.flag_set(clear);
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "no ball before the National POKeDEX");
+        state.enable_national_pokedex().unwrap();
+        // The script's first question is the nickname's, which the helper answers YES (the nickname path); the full-team refusal reads no shake line.
+        let shown = talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).expect("the ball, after the Hall of Fame");
+        assert!(shown.contains(&field.labels["OwnScene_Text_PowerPlantMeltanShakes"]), "the shake line, as it joins");
+        assert!(shown.contains(&field.labels["OwnScene_Text_ObtainedMeltan"]), "its receipt line");
+        let gift = &state.party[1];
+        assert_eq!((state.party.len(), gift.species, gift.level), (2, meltan, 50));
+        assert!(state.events.flag_get(taken) && state.pokedex.caught(meltan), "taken once, and in the POKeDEX");
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "the ball is gone");
+        // MELMETAL: the METAL COAT used on it from the BAG (item_flow's own test walks the BAG), through the table every stone uses.
+        assert_eq!(crate::item_use::stone_target(&core, meltan, core.ids["ITEM_METAL_COAT"]), Some(melmetal));
+        assert_eq!(crate::item_use::stone_target(&core, meltan, core.ids["ITEM_FIRE_STONE"]), None);
+    }
 }

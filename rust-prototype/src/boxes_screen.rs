@@ -12,7 +12,7 @@ use super::ui_parts::{self as parts, CardInfo, CardState, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
 use bevy::input::gamepad::GamepadButton as Gb;
 use bevy::prelude::*;
-use firered_native_prototype::core::{BoxRefusal, IN_BOX_COUNT, TOTAL_BOXES_COUNT};
+use firered_native_prototype::core::{Data, State, BoxRefusal, IN_BOX_COUNT, TOTAL_BOXES_COUNT};
 
 const COLS: usize = 6;
 const ROWS: usize = 5;
@@ -134,26 +134,21 @@ pub(super) fn pc(mut sim: ResMut<super::Simulation>, mut screen: ResMut<BoxesScr
 }
 
 /// Puts the held Pokémon down at the cursor (or swaps), as one of the core's box actions.
-fn put_down(screen: &mut BoxesScreen, session: &mut Session) -> Result<(), String> {
+fn put_down(screen: &mut BoxesScreen, data: &Data, state: &mut State) -> Result<(), String> {
     let Some((from_box, from)) = screen.held.take() else { return Ok(()) };
     let (to_box, to) = (screen.box_id, screen.cursor);
-    let Session { data, state, .. } = session;
     let party_len = state.party.len();
     let refused = match (from, to) {
         (Place::Party(a), Place::Party(b)) => {
-            let b = b.min(party_len - 1);
-            state.party.swap(a, b);
+            if a < party_len && party_len > 0 {
+                state.party.swap(a, b.min(party_len - 1));
+            }
             None
         }
         (Place::Party(a), Place::Box(k)) => state.swap_party_box(data, a, to_box, k, screen.keep)?.err(),
         (Place::Box(j), Place::Party(b)) if b < party_len => state.swap_party_box(data, b, from_box, j, screen.keep)?.err(),
         (Place::Box(j), Place::Party(_)) => state.withdraw(data, from_box, j, screen.keep)?.err(),
-        (Place::Box(j), Place::Box(k)) => {
-            let a = state.storage.boxes[from_box][j].take();
-            let b = std::mem::replace(&mut state.storage.boxes[to_box][k], a);
-            state.storage.boxes[from_box][j] = b;
-            None
-        }
+        (Place::Box(j), Place::Box(k)) => state.swap_box_slots((from_box, j), (to_box, k)).err(),
     };
     if let Some(r) = refused {
         super::sound_device::ask("menu.refuse");
@@ -187,25 +182,9 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
         } else if back {
             screen.actions = None;
         } else if choose {
-            screen.actions = None;
-            let (box_id, at) = (screen.box_id, screen.cursor);
             let Session { data, state, .. } = &mut *session;
-            let result = match (sel, at) {
-                (0, _) => {
-                    screen.held = Some((box_id, at));
-                    Ok(None)
-                }
-                (1, Place::Party(i)) => state.deposit(data, i, box_id, screen.keep).map(Result::err),
-                (1, Place::Box(k)) => state.withdraw(data, box_id, k, screen.keep).map(Result::err),
-                _ => Ok(None),
-            };
-            match result {
-                Ok(Some(r)) => {
-                    super::sound_device::ask("menu.refuse");
-                    screen.line = Some(refusal_line(r).to_string());
-                }
-                Ok(None) => {}
-                Err(e) => session.error = e,
+            if let Err(e) = press_a(screen, data, state) {
+                session.error = e;
             }
         }
         return;
@@ -236,21 +215,44 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
         return;
     }
     if choose {
-        if screen.held.is_some() {
-            if let Err(e) = put_down(screen, &mut session) {
-                session.error = e;
-            }
-            return;
-        }
-        let st = &session.state;
-        let filled = match screen.cursor {
-            Place::Party(i) => i < st.party.len(),
-            Place::Box(k) => st.storage.boxes[screen.box_id][k].is_some(),
-        };
-        if filled {
-            screen.actions = Some(0);
+        let Session { data, state, .. } = &mut *session;
+        if let Err(e) = press_a(screen, data, state) {
+            session.error = e;
         }
     }
+}
+
+/// A (or ENTER) with no line showing: the one path for choosing an action, putting down, or opening the
+/// action list. The keyboard and the gamepad both reach it through the same keys.
+fn press_a(screen: &mut BoxesScreen, data: &Data, state: &mut State) -> Result<(), String> {
+    if let Some(sel) = screen.actions.take() {
+        let (box_id, at) = (screen.box_id, screen.cursor);
+        let result = match (sel, at) {
+            (0, _) => {
+                screen.held = Some((box_id, at));
+                Ok(None)
+            }
+            (1, Place::Party(i)) => state.deposit(data, i, box_id, screen.keep).map(Result::err),
+            (1, Place::Box(k)) => state.withdraw(data, box_id, k, screen.keep).map(Result::err),
+            _ => Ok(None),
+        };
+        if let Some(r) = result? {
+            super::sound_device::ask("menu.refuse");
+            screen.line = Some(refusal_line(r).to_string());
+        }
+        return Ok(());
+    }
+    if screen.held.is_some() {
+        return put_down(screen, data, state);
+    }
+    let filled = match screen.cursor {
+        Place::Party(i) => i < state.party.len(),
+        Place::Box(k) => state.storage.boxes[screen.box_id][k].is_some(),
+    };
+    if filled {
+        screen.actions = Some(0);
+    }
+    Ok(())
 }
 
 /// Draws the screen while it is open.
@@ -422,5 +424,110 @@ mod tests {
         assert_eq!(actions(Place::Party(0))[1], "DEPOSIT");
         assert_eq!(actions(Place::Box(0))[1], "WITHDRAW");
         assert_eq!(refusal_line(BoxRefusal::LastFighter), "That's your last POKéMON!");
+    }
+    fn total(st: &State) -> usize {
+        st.party.len() + st.storage.boxes.iter().flatten().flatten().count()
+    }
+
+    /// The owner's loss (0.17.1): MOVE, then A on the same place deleted the Pokemon. Walks the keys the
+    /// player presses (A opens the list, A picks MOVE, A puts down) and checks that the count of Pokemon,
+    /// party plus every box, never changes, whatever is done while one is held.
+    #[test]
+    fn nothing_the_player_does_in_the_boxes_loses_a_pokemon() {
+        use firered_native_prototype::core::{OtId, Pokemon};
+        let data = Data::source();
+        let mut st = State::new(&data, 3, 1);
+        for _ in 0..3 {
+            let m = Pokemon::create(&data, &mut st.rng, data.ids["SPECIES_PIDGEY"], 5, 31, None, OtId::Player, st.trainer_id).unwrap();
+            st.party.push(m);
+        }
+        for (b, k) in [(0, 3), (0, 4), (2, 0)] {
+            let m = st.party[0].clone();
+            st.storage.boxes[b][k] = Some(m.into());
+        }
+        let count = total(&st);
+        let mut s = BoxesScreen::default();
+        s.open_keeping(true);
+        let a = |s: &mut BoxesScreen, st: &mut State| {
+            press_a(s, &data, st).unwrap();
+            assert_eq!(total(st), count);
+            s.line = None;
+        };
+        let pick_up = |s: &mut BoxesScreen, st: &mut State, at: Place| {
+            s.cursor = at;
+            a(s, st); // the list
+            a(s, st); // MOVE
+            assert!(s.held.is_some());
+        };
+
+        // MOVE, then A on the very same place (same box): it stays.
+        pick_up(&mut s, &mut st, Place::Box(3));
+        a(&mut s, &mut st);
+        assert!(s.held.is_none() && st.storage.boxes[0][3].is_some(), "the same place keeps it");
+        // Same for a party place.
+        let first = st.party[0].personality;
+        pick_up(&mut s, &mut st, Place::Party(0));
+        a(&mut s, &mut st);
+        assert_eq!(st.party[0].personality, first);
+        // Onto an empty place, onto an occupied one (a swap), and back.
+        pick_up(&mut s, &mut st, Place::Box(3));
+        s.cursor = Place::Box(9);
+        a(&mut s, &mut st);
+        assert!(st.storage.boxes[0][3].is_none() && st.storage.boxes[0][9].is_some());
+        pick_up(&mut s, &mut st, Place::Box(9));
+        s.cursor = Place::Box(4);
+        a(&mut s, &mut st);
+        assert!(st.storage.boxes[0][9].is_some() && st.storage.boxes[0][4].is_some());
+        // Hold, change box with LB / RB, put down in the other box (empty place, then a swap).
+        pick_up(&mut s, &mut st, Place::Box(4));
+        s.box_id = 1;
+        s.cursor = Place::Box(0);
+        a(&mut s, &mut st);
+        assert!(st.storage.boxes[1][0].is_some());
+        pick_up(&mut s, &mut st, Place::Box(0));
+        s.box_id = 2;
+        s.cursor = Place::Box(0);
+        a(&mut s, &mut st);
+        assert!(st.storage.boxes[1][0].is_some() && st.storage.boxes[2][0].is_some());
+        // Hold one in box 1, change box, put it back on the same number in box 2 after coming round: same place only
+        // when box and slot both match.
+        pick_up(&mut s, &mut st, Place::Box(0));
+        s.box_id = 1;
+        a(&mut s, &mut st);
+        assert!(st.storage.boxes[1][0].is_some());
+        // A party one held, put on a party place past the end, and on a box place in another box.
+        s.box_id = 0;
+        pick_up(&mut s, &mut st, Place::Party(1));
+        s.cursor = Place::Party(5);
+        a(&mut s, &mut st);
+        pick_up(&mut s, &mut st, Place::Party(1));
+        s.box_id = 3;
+        s.cursor = Place::Box(7);
+        a(&mut s, &mut st);
+        assert!(st.storage.boxes[3][7].is_some());
+        // A boxed one held and put on a party place past the end: it is withdrawn; onto a filled one: swapped.
+        pick_up(&mut s, &mut st, Place::Box(7));
+        s.cursor = Place::Party(5);
+        a(&mut s, &mut st);
+        s.box_id = 1;
+        pick_up(&mut s, &mut st, Place::Box(0));
+        s.cursor = Place::Party(0);
+        a(&mut s, &mut st);
+        // A refusal (the last fighter) loses nothing.
+        for m in st.party.iter_mut().skip(1) {
+            m.hp = 0;
+        }
+        pick_up(&mut s, &mut st, Place::Party(0));
+        s.box_id = 0;
+        s.cursor = Place::Box(20);
+        a(&mut s, &mut st);
+        // B while holding and the screen closing and reopening while holding drop nothing.
+        pick_up(&mut s, &mut st, Place::Party(0));
+        s.held = None; // B
+        pick_up(&mut s, &mut st, Place::Party(0));
+        s.open = false;
+        s.open_keeping(true);
+        assert!(s.held.is_none());
+        assert_eq!(total(&st), count);
     }
 }

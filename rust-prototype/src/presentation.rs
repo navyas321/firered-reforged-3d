@@ -494,8 +494,9 @@ pub(super) fn setup(
             let file = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/tree3.glb");
             file.exists().then(|| scene("letsgo/kit/tree3.glb"))
         },
+        // 0.17.1: a ledge's lip is Let's Go's own: the ground's grass turned over the rock's edge (the pale cream rim was the game's).
         kit_lip: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.96, 0.9, 0.7),
+            base_color_texture: Some(server.load_with_settings("letsgo/kit/grass01_com.png".to_owned(), repeat)),
             double_sided: true,
             cull_mode: None,
             perceptual_roughness: 1.,
@@ -1244,6 +1245,7 @@ pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
 /// resolution, which follows FireRed's ledge rows; Let's Go's soil on FireRed's path cells, its grass on the
 /// rest, and its cliff on every steep face (the terrace faces at the ledges, and their sides by a ramp).
 fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, tint: &dyn Fn(f32, f32) -> [f32; 3]) {
+    let _slow = Slow::new("own_ground");
     spawn_ground(c, a, meshes, m, g, None, false, 0., tint, &|_, _| None);
 }
 /// WR-8: how the kit grass is tinted at a point of map `id` so the same ground looks the same across a seam. A map
@@ -1275,18 +1277,24 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
             }
         }
     }
+    // 0.17.1: a map on FireRed's own ground wears its area's measured ground colour away from any seam.
+    let base = ground_base(scenery.heights.get(id).and_then(|g| g.ground_tint), cave);
     move |x: f32, z: f32| {
         let depth = |dir: &str| match dir { "up" => z + 0.5, "down" => h - 0.5 - z, "left" => x + 0.5, _ => w - 0.5 - x };
         let nearest = edges.iter().min_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
         match nearest {
-            None => if cave { cave_tint } else { [1., 1., 1.] },
+            None => if cave { cave_tint } else { base },
             Some((_, t, false)) => *t,
             Some((dir, t, true)) => {
                 let k = (1. - depth(dir) / ROWS).clamp(0., 1.);
-                [1. + (t[0] - 1.) * k, 1. + (t[1] - 1.) * k, 1. + (t[2] - 1.) * k]
+                [base[0] + (t[0] - base[0]) * k, base[1] + (t[1] - base[1]) * k, base[2] + (t[2] - base[2]) * k]
             }
         }
     }
+}
+/// The tint of a map's grass away from every seam: its area's measured ground colour when the import made one, else none (white). A cave has its own.
+pub(crate) fn ground_base(measured: Option<[f32; 3]>, cave: bool) -> [f32; 3] {
+    if cave { [1., 1., 1.] } else { measured.unwrap_or([1., 1., 1.]) }
 }
 /// Which of spawn_ground's three pictures a quad wears: 2 the cliff picture for a face, else 1 the soil for a cave's floor, else 0 the grass.
 /// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
@@ -1363,10 +1371,13 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             let normal = Vec3::new(-dx, 1., -dz).normalize();
             let part = &mut parts[k];
             let first = part.0.len() as u32;
+            // A face's picture hangs from the top of its terrace (cliff_v), so the moss band sits at the face's top and its foot at the bottom.
+            let uphill = Vec2::new(dx, dz).normalize_or_zero();
+            let top = if k == 2 { Some(g.at((x0 + x1) / 2. + uphill.x * CLIFF_BACK, (z0 + z1) / 2. + uphill.y * CLIFF_BACK)) } else { None };
             for p in corners {
                 part.0.push(p.to_array());
                 part.1.push(normal.to_array());
-                part.2.push(if k == 2 { [p.x + p.z, -p.y * 2.] } else { [p.x, p.z] });
+                part.2.push(match top { Some(top) => [p.x + p.z, cliff_v(top, p.y)], None => [p.x, p.z] });
                 let t = if k == 2 { [1., 1., 1.] } else { tint(p.x, p.z) };
                 part.4.push([t[0], t[1], t[2], 1.]);
             }
@@ -1426,6 +1437,37 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     if cave {
         let standable = |x: i32, z: i32| m.in_bounds(Cell(x, z)) && !matches!(m.tiles[z as usize].as_bytes()[x as usize], b'X' | b'W' | b'L');
         super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &standable);
+    } else {
+        // 0.17.1: a cell with no Let's Go ground under it gets FireRed's own ground, never over water (the sea round a dock stays open sea).
+        let dry = |x: i32, z: i32| !g.neighbour.contains(&(x, z)) && (!m.in_bounds(Cell(x, z)) || m.tiles[z as usize].as_bytes()[x as usize] != b'W');
+        let all = fill.clone();
+        super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &dry);
+        // A water cell the model's ground leaves bare is sea at the harbour's own level, never a hole one sees black through.
+        if let Some(level) = g.water {
+            let step = 1. / g.res();
+            let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+            for (n, wet) in all.iter().enumerate() {
+                if !*wet || fill[n] {
+                    continue;
+                }
+                let (x, z) = (((n % cols.max(1)) as f32 + 0.5) * step - 0.5, ((n / cols.max(1)) as f32 + 0.5) * step - 0.5);
+                let first = pos.len() as u32;
+                for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+                    pos.push([x + dx * step, level - 0.03, z + dz * step]);
+                    nrm.push([0., 1., 0.]);
+                    uv.push([x + dx * step, z + dz * step]);
+                }
+                idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            }
+            if !idx.is_empty() {
+                let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+                    .with_inserted_indices(Indices::U32(idx));
+                c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
+            }
+        }
     }
     spawn_ground(c, a, meshes, m, g, Some(&fill), cave, 0.012, tint, beyond);
 }
@@ -1481,6 +1523,7 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
     if m.map_type == "MAP_TYPE_UNDERGROUND" {
         return;
     }
+    let _slow = Slow::new("outer_ground");
     let (w, h) = (m.width() as f32, m.height() as f32);
     let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
     let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
@@ -1547,6 +1590,16 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
         .with_inserted_indices(Indices::U32(idx));
     c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::from_translation(origin()), NotShadowCaster));
 }
+/// How far back up a face (tiles) the terrace's top is sampled, to hang the cliff picture from it.
+const CLIFF_BACK: f32 = 0.75;
+/// The cliff picture's v at height `y` on a face whose terrace top is `top`: one picture per ledge step (FireRed's drop, half a tile), the moss
+/// band at the top and the foot at the bottom, whatever height the map stands at (the picture was tiled by world height, so its band fell
+/// anywhere on a face). A taller face repeats the picture downward.
+pub(crate) fn cliff_v(top: f32, y: f32) -> f32 {
+    (top - y).max(0.) / CLIFF_STEP
+}
+/// FireRed's ledge: one step of half a tile.
+const CLIFF_STEP: f32 = 0.5;
 /// The least fall across a ledge, in tiles, for which a lip is drawn on the drawn ground.
 const LIP_MIN_DROP: f32 = 0.2;
 /// How far past the map's edge the own-ground floor reaches (tiles), and how far under the lowest corner of its tile it lies.
@@ -1558,6 +1611,7 @@ const FLOOR_WIDER_OWN: i32 = 12;
 fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, first_row: i32, until: Option<std::time::Instant>) -> i32 {
     const UNDER: f32 = 0.35;
     const WIDER_OWN: i32 = FLOOR_WIDER_OWN;
+    let _slow = Slow::new("floor_rows");
     let (w, h) = (m.width() as i32, m.height() as i32);
     let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
     let at = |x: f32, z: f32| {
@@ -1565,17 +1619,30 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let outside = x < -0.5 || x > w as f32 - 0.5 || z < -0.5 || z > h as f32 - 0.5;
         if outside { floor_height(own_h, beyond(x, z)) } else { own_h }
     };
-    let corner = |x: i32, z: i32| {
-        let (cx, cz) = (x as f32 - 0.5, z as f32 - 0.5);
-        let mut low = f32::MAX;
-        for k in 0..=4 {
-            for l in 0..=4 {
-                low = low.min(at(cx - 1. + k as f32 * 0.5, cz - 1. + l as f32 * 0.5));
-            }
+    // A corner is the lowest of the 5 x 5 points half a tile apart round it, and a point is shared by about six corners: each
+    // point of the half-tile lattice (u, v) = (2x - 3 + k, 2z - 3 + l) is read once, a row of them at a time, instead of once for
+    // every corner that takes it (the same heights, the same lowest, a sixth of the reads).
+    let u0 = -2 * WIDER_OWN - 3;
+    let across = (2 * (w + 2 * WIDER_OWN) + 5) as usize;
+    let lattice = std::cell::RefCell::new(std::collections::HashMap::<i32, Vec<f32>>::new());
+    let line = |z: i32| {
+        let mut rows = lattice.borrow_mut();
+        for l in 0..=4 {
+            rows.entry(2 * z - 3 + l).or_insert_with(|| (0..across).map(|i| at((u0 + i as i32) as f32 * 0.5, (2 * z - 3 + l) as f32 * 0.5)).collect());
         }
-        low - UNDER
+        (-WIDER_OWN..=w + WIDER_OWN)
+            .map(|x| {
+                let mut low = f32::MAX;
+                for l in 0..=4 {
+                    let row = &rows[&(2 * z - 3 + l)];
+                    for k in 0..=4 {
+                        low = low.min(row[(2 * x - 3 + k - u0) as usize]);
+                    }
+                }
+                low - UNDER
+            })
+            .collect::<Vec<f32>>()
     };
-    let line = |z: i32| (-WIDER_OWN..=w + WIDER_OWN).map(|x| corner(x, z)).collect::<Vec<f32>>();
     let mut next = h + WIDER_OWN;
     let mut upper = line(first_row);
     for z in first_row..h + WIDER_OWN {
@@ -1758,11 +1825,13 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
 /// dressed with the kit alone); `inset`: how far short of a run's ends the lip stops (where a ridge slopes down);
 /// `min_drop`: the lip is drawn only where the ground really falls at least this far across the ledge (a ledge
 /// FireRed has and the drawn ground has no face under stays without a lip).
-fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, front: f32, inset: f32, min_drop: f32) {
+fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, tint: &dyn Fn(f32, f32) -> [f32; 3], front: f32, inset: f32, min_drop: f32) {
     const R: f32 = 0.09;
     const RING: usize = 7;
     const STEP: f32 = 0.125;
     let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+    // The lip wears the ground's own tint (the grass beside it), vertex by vertex.
+    let mut colour = Vec::<[f32; 4]>::new();
     for run in super::world_fill::ledge_runs(m) {
         // In the run's own frame: u along it, v toward the drop. The lip sits on the high side, its outer face over
         // the drop; a mirrored frame (a north or an east drop) turns its triangles round.
@@ -1793,7 +1862,9 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 let q = at(u, vc + sv * R);
                 pos.push([q.x, y + sy * R * 0.8, q.z]);
                 nrm.push((Vec3::Y * sy + d * sv).normalize().to_array());
-                uv.push([u, r as f32 / (RING - 1) as f32]);
+                uv.push([q.x, q.z]);
+                let t = tint(q.x, q.z);
+                colour.push([t[0], t[1], t[2], 1.]);
             }
         }
         for k in 0..n as u32 {
@@ -1818,6 +1889,7 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colour)
         .with_inserted_indices(Indices::U32(idx));
     c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_lip.clone()), Transform::from_translation(origin())));
 }
@@ -3149,7 +3221,7 @@ fn spawn_scenery(
     if kit_on && !lg {
         use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
         timed!(sp.scenery, spawn_fillers(c, a, map, None, true, &bodies, &[]));
-        timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.));
+        timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|_, _| KIT_LEDGE_TOP, &|_, _| [1., 1., 1.], KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.));
     }
     // The kit's door table, on every map dressed with kit pieces (BL-3104).
     if kit_on && (!lg || overlay) {
@@ -3170,7 +3242,10 @@ fn spawn_scenery(
         if let (false, Some(g)) = (overlay, ground) {
             timed!(sp.terrain, spawn_hole_ground(c, a, meshes, map, g, &tint, &beyond));
         }
-        timed!(sp.scenery, spawn_fillers(c, a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
+        // A map with neither a height map nor FireRed's own ground (a dock the import drew whole) has nothing the fill stands on.
+        if ground.is_some() || overlay {
+            timed!(sp.scenery, spawn_fillers(c, a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
+        }
         if let (false, Some(cells)) = (overlay, ground.and_then(|g| g.grass_missing.as_ref())) {
             // SF-8: a map drawn by its own model gets the kit's grass on the tall-grass cells it has none on.
             timed!(sp.scenery, for &(x, z) in cells {
@@ -3180,7 +3255,7 @@ fn spawn_scenery(
         }
         // (a map made before the new importer keeps its old rule: lips only on its own ground)
         if let Some(g) = ground.filter(|g| own || g.walked_ground) {
-            timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|x, z| g.at(x, z), 0.5, 0., LIP_MIN_DROP));
+            timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|x, z| g.at(x, z), &tint, 0.5, 0., LIP_MIN_DROP));
         }
     }
     // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).
@@ -3583,6 +3658,54 @@ pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str
     }
     (now, ring)
 }
+/// Tiles from the edge of a map of size `size` (width, height) that a connection in `direction` leaves by, for a player at `at`.
+fn border_gap(direction: &str, at: (i32, i32), size: (i32, i32)) -> i32 {
+    match direction {
+        "up" => at.1,
+        "down" => size.1 - 1 - at.1,
+        "left" => at.0,
+        _ => size.0 - 1 - at.0,
+    }
+}
+/// The maps across the borders `at` is near, nearest border first: the connections of `map` that are within `PRELOAD_TILES` of the
+/// player, or within `PRELOAD_DROP_TILES` when `active` already holds them (the connections that were near a moment ago, so a
+/// player standing at the limit does not make the loads come and go). One rule for every edge. Indoors nothing is near.
+pub(super) fn preload_near(world: &firered_native_prototype::World, map: &str, at: (i32, i32), active: &[String]) -> Vec<String> {
+    let here = world.map(map);
+    if here.indoor {
+        return Vec::new();
+    }
+    let size = (here.width() as i32, here.height() as i32);
+    let mut near: Vec<(i32, String)> = here.connections.iter()
+        .map(|c| (border_gap(c.direction.as_str(), at, size), c))
+        .filter(|(gap, c)| {
+            let limit = if active.contains(&c.map) { models::PRELOAD_DROP_TILES } else { models::PRELOAD_TILES };
+            *gap <= limit && !world.map(&c.map).indoor
+        })
+        .map(|(gap, c)| (gap, c.map.clone()))
+        .collect();
+    near.sort_by_key(|(gap, _)| *gap);
+    near.dedup_by(|a, b| a.1 == b.1);
+    near.into_iter().map(|(_, m)| m).collect()
+}
+/// The maps whose Let's Go scenes the crossing of each map in `near` will newly ask for: the maps drawn and held after standing on it
+/// (`resident_maps`) that the maps held now do not hold, nearest crossing first. These are loaded ahead (`SceneResidency::preload`).
+pub(super) fn preload_maps(world: &firered_native_prototype::World, map: &str, near: &[String]) -> Vec<String> {
+    if near.is_empty() {
+        return Vec::new();
+    }
+    let (now, ring) = resident_maps(world, map);
+    let mut wanted: Vec<String> = Vec::new();
+    for across in near {
+        let (a_now, a_ring) = resident_maps(world, across);
+        for id in a_now.into_iter().chain(a_ring) {
+            if !now.contains(&id) && !ring.contains(&id) && !wanted.contains(&id) {
+                wanted.push(id);
+            }
+        }
+    }
+    wanted
+}
 /// Holds the Let's Go scenes of the maps near the player and lets go of the rest (BL-3287). Runs before `rebuild`, so
 /// every map it draws is held; the ring beyond loads nearest first, a few maps at a time (`models::RING_LOADS_IN_FLIGHT`). Inside a building the outdoor maps stay held: the
 /// door out opens onto them, and the maps its ways out lead to are queued.
@@ -3593,24 +3716,49 @@ pub(super) fn keep_scenes(
     preferences: Res<Preferences>,
     server: Res<AssetServer>,
     mut last: Local<Option<(String, bool, usize)>>,
+    // The map, the connections near the player (`preload_near`) and the maps their crossing will newly ask for (`preload_maps`).
+    mut plan: Local<(String, Vec<String>, Vec<String>)>,
+    time: Res<Time<Real>>,
 ) {
     let _slow = Slow::new("keep_scenes");
     let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
+    let indoor = s.world.map(&s.game.map).indoor;
+    // Ahead of a border: the files of the maps its crossing will newly ask for are loaded while the player walks to it, not in the
+    // frames after it (their meshes and textures go to the GPU 4 MiB a frame, `RENDER_ASSET_BYTES_PER_FRAME`). Nothing is spawned.
+    // Planned before `keep`, so a crossing keeps what the new map's borders want. Indoors nothing is planned or let go: the outdoor
+    // maps stay as they were, for the way out.
+    if !indoor {
+        let near = if preferences.letsgo_scenery {
+            let active: &[String] = if plan.0 == s.game.map { &plan.1 } else { &[] };
+            preload_near(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), active)
+        } else {
+            Vec::new()
+        };
+        if plan.0 != s.game.map || plan.1 != near {
+            plan.2 = preload_maps(&s.world, &s.game.map, &near);
+            plan.0 = s.game.map.clone();
+            plan.1 = near;
+        }
+    }
     let key = (s.game.map.clone(), preferences.letsgo_scenery, sky_extra());
     if last.as_ref() != Some(&key) {
         *last = Some(key);
         if !preferences.letsgo_scenery {
-            held.keep(&[], &[], &scenery.scenes, &load);
-        } else if !s.world.map(&s.game.map).indoor {
+            held.keep(&[], &[], &[], &scenery.scenes, &load);
+        } else if !indoor {
             let (now, ring) = resident_maps(&s.world, &s.game.map);
-            held.keep(&now, &ring, &scenery.scenes, &load);
+            held.keep(&now, &ring, &plan.2, &scenery.scenes, &load);
         } else {
             // Indoors the outdoor maps stay held; the maps this building's own ways out lead to are queued too.
             held.also(&warp_exits(&s.world, &s.game.map), &scenery.scenes);
         }
         held.for_map = s.game.map.clone();
     }
-    held.step(models::RING_LOADS_IN_FLIGHT, &scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
+    let over = |h: &Handle<Scene>| models::load_over(&server, h);
+    held.step(models::RING_LOADS_IN_FLIGHT, &scenery.scenes, &load, &over);
+    if !indoor {
+        held.preload(&plan.2, &scenery.scenes, &load, &over, time.elapsed_secs_f64());
+    }
 }
 /// The maps of the ring around the player that are not in view, nearest first, with their offsets in the player's map's frame
 /// (set by `rebuild` at every border): the maps whose Let's Go scenes `keep_instances` makes ready before they are needed.
@@ -3630,9 +3778,12 @@ pub(super) fn keep_instances(
     server: Res<AssetServer>,
     existing: Query<&LetsGoScene>,
     (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
+    waiting: Query<(), (With<Deferred>, Without<AheadPiece>)>,
 ) {
     let _slow = Slow::new("keep_instances");
-    if !preferences.letsgo_scenery {
+    // None while the crossing's own pieces are still being given their scenes (`release_pieces`): a whole map's files made in those
+    // frames, on top of them, was a hitch of its own.
+    if !preferences.letsgo_scenery || !waiting.is_empty() {
         return;
     }
     for (id, o) in &ring.list {
@@ -3643,9 +3794,9 @@ pub(super) fn keep_instances(
         if missing.is_empty() || !missing.iter().all(|i| server.is_loaded_with_dependencies(&handles[*i])) {
             continue;
         }
-        for i in missing {
-            c.spawn((SceneRoot(handles[i].clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), Visibility::Hidden, LetsGoScene(id.clone(), i)));
-        }
+        // One file a frame (a scene's entities are all made in the frame its root is added).
+        let i = missing[0];
+        c.spawn((SceneRoot(handles[i].clone()), scenery.scene_transform(id, *o), Visibility::Hidden, LetsGoScene(id.clone(), i)));
         return;
     }
 }
@@ -3767,7 +3918,7 @@ pub(super) fn rebuild(
         match place {
             Some(_) if scene_gone(&scenery, &field, &session, &preferences, &scene.0, scene.1) => c.entity(e).despawn(),
             Some(((_, o), in_view)) if preferences.letsgo_scenery => {
-                transform.translation = *o + Vec3::Y * scenery.level(&scene.0);
+                *transform = scenery.scene_transform(&scene.0, *o);
                 *visibility = if in_view { Visibility::Inherited } else { Visibility::Hidden };
                 kept.push((scene.0.clone(), scene.1));
             }
@@ -3791,7 +3942,7 @@ pub(super) fn rebuild(
                 }
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
                     made_scenes += 1;
-                    c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), LetsGoScene(id.clone(), i)));
+                    c.spawn((SceneRoot(h.clone()), scenery.scene_transform(id, *o), LetsGoScene(id.clone(), i)));
                 }
             }
         }
@@ -4181,7 +4332,7 @@ mod tests {
         let grass = Sway { base: Quat::IDENTITY, phase: 0., amount: 0.07 };
         let tree = Sway { base: Quat::IDENTITY, phase: 0., amount: 0.012 };
         let mut gust = Gust::default();
-        let ev = MarkEvent { serial: 1, marks: vec![("scorch".into(), 1.0)], side: 1, kind: "FIRE".into() };
+        let ev = MarkEvent { serial: 1, marks: vec![("scorch".into(), 1.0)], side: 1, kind: "FIRE".into(), clear: false };
         take_mark(&mut gust, Some(&ev), |side| {
             assert_eq!(side, 1);
             Vec3::new(10., 0., 10.)
@@ -4219,6 +4370,26 @@ mod tests {
         assert_eq!(map_light(true, "MAP_TYPE_INDOOR"), closed);
         for kind in ["MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"] {
             assert_eq!(map_light(false, kind), open, "{kind}");
+        }
+    }
+
+    /// 0.17.1: a map with a measured area ground colour wears it; one without (an older import) and a cave stay white.
+    #[test]
+    fn the_grass_wears_its_areas_measured_colour() {
+        assert_eq!(ground_base(Some([1.2, 0.9, 0.8]), false), [1.2, 0.9, 0.8]);
+        assert_eq!(ground_base(None, false), [1., 1., 1.]);
+        assert_eq!(ground_base(Some([1.2, 0.9, 0.8]), true), [1., 1., 1.]);
+    }
+
+    /// 0.17.1: a ledge face's cliff picture hangs from its terrace top: the same face at any height the map stands at wears the picture the same
+    /// way (top of the picture at the top edge, one whole picture over FireRed's half-tile drop).
+    #[test]
+    fn a_ledge_faces_picture_hangs_from_its_top_at_any_height() {
+        for top in [0.0f32, 1.5, 7.25] {
+            assert_eq!(cliff_v(top, top), 0.);
+            assert_eq!(cliff_v(top, top - 0.5), 1.);
+            assert_eq!(cliff_v(top, top - 0.25), 0.5);
+            assert_eq!(cliff_v(top, top + 0.1), 0., "never above the top");
         }
     }
 
@@ -4488,6 +4659,58 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 10, "{checked} maps checked");
+    }
+
+    /// Loads ahead of a border, on the real world: at any border, with the player standing at it, the maps a crossing brings into the
+    /// held ring are all either held from the map he stands on or asked for ahead (so the crossing asks for none: this is FireRed's
+    /// world as the game holds it, not the rule's own output), the nearer border's maps come first, nothing is asked for far from every
+    /// border, and a border at the limit does not flicker.
+    #[test]
+    fn the_maps_a_crossing_brings_into_the_ring_are_all_asked_for_before_it() {
+        use models::{PRELOAD_DROP_TILES, PRELOAD_TILES};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let (mut checked, mut nonempty) = (0, 0);
+        for m in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
+            let size = (m.width() as i32, m.height() as i32);
+            for conn in m.connections.iter().filter(|c| !world.map(&c.map).indoor) {
+                let at = match conn.direction.as_str() {
+                    "up" => (size.0 / 2, 0),
+                    "down" => (size.0 / 2, size.1 - 1),
+                    "left" => (0, size.1 / 2),
+                    _ => (size.0 - 1, size.1 / 2),
+                };
+                let near = preload_near(&world, &m.id, at, &[]);
+                assert!(near.contains(&conn.map), "{}: standing at the border to {} it is not near", m.id, conn.map);
+                let wanted = preload_maps(&world, &m.id, &near);
+                let (now, ring) = resident_maps(&world, &m.id);
+                let (a_now, a_ring) = resident_maps(&world, &conn.map);
+                for id in a_now.iter().chain(&a_ring) {
+                    assert!(now.contains(id) || ring.contains(id) || wanted.contains(id), "{} -> {}: {id} is first asked for at the crossing", m.id, conn.map);
+                }
+                assert!(wanted.iter().all(|id| !now.contains(id) && !ring.contains(id)), "{}: a map already held is asked for ahead", m.id);
+                nonempty += usize::from(!wanted.is_empty());
+                checked += 1;
+            }
+            // far from every border nothing is near, and one near border holds from its start to its drop distance
+            let far = (size.0 / 2, size.1 / 2);
+            let gaps: Vec<i32> = m.connections.iter().map(|c| border_gap(c.direction.as_str(), far, size)).collect();
+            if gaps.iter().all(|g| *g > PRELOAD_DROP_TILES) {
+                assert!(preload_near(&world, &m.id, far, &[]).is_empty() && preload_near(&world, &m.id, far, &m.connections.iter().map(|c| c.map.clone()).collect::<Vec<_>>()).is_empty(), "{}: near a border from its middle", m.id);
+            }
+        }
+        assert!(checked > 10 && nonempty > 5, "{checked} borders checked, {nonempty} with maps to ask for");
+        // Pallet Town to Route 1, the owner's crossing: Route 1 is across the top edge; at 20 tiles it is near, at 21 not, unless it was near a moment ago
+        let pallet = world.map("pallet");
+        let (w, h) = (pallet.width() as i32, pallet.height() as i32);
+        let up = pallet.connections.iter().find(|c| c.direction == "up").expect("Pallet Town has a way north").map.clone();
+        assert_eq!(up, "route1");
+        let route1_near = |gap: i32, active: &[String]| preload_near(&world, "pallet", (w / 2, gap), active).contains(&"route1".to_string());
+        assert!(route1_near(2, &[]));
+        assert!(!preload_maps(&world, "pallet", &["route1".to_string()]).is_empty(), "walking north the crossing has something new to ask for");
+        if PRELOAD_TILES + 1 < h {
+            assert!(!route1_near(PRELOAD_TILES + 1, &[]));
+            assert!(route1_near(PRELOAD_TILES + 1, &["route1".to_string()]), "once near, it holds to the drop distance");
+        }
     }
 
     /// The scenery ahead (`SceneAhead`) on the real world's borders: walking from far to a border and back, `build_ahead_scenery`'s

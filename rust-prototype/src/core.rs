@@ -344,6 +344,8 @@ impl Data {
         crate::forms::add_to(&mut data).expect("The Alolan forms");
         // 0.16.0: the LINKING CORD (added_items.rs).
         crate::added_items::add_to(&mut data).expect("the added items");
+        // 0.17.x (PX-4): the Game Corner's prize list with PINSIR beside SCYTHER.
+        crate::added_items::add_prize_list(&mut data).expect("the prize list");
         // 0.25.0 (D-540): MELTAN and MELMETAL, kinds of their own past FireRed's 439 (added_species.rs).
         crate::added_species::add_to(&mut data).expect("MELTAN and MELMETAL");
         // 0.25.0 (MT-3): the 145 Master Trainers' battle rows (master_trainers.rs), after the moves and kinds they name.
@@ -762,6 +764,13 @@ impl Pokemon {
             friendship += 1;
         }
         self.friendship = friendship.clamp(0, 255) as u8;
+    }
+    /// SetMonData(MON_DATA_FRIENDSHIP) (pokemon.c): the number set outright, not changed by an event. FireRed does it where the field holds
+    /// something else or a fixed start: an egg keeps its cycles in it (CreateEgg, daycare.c 1101, 1128; one fewer each 256 steps, daycare.c
+    /// 1168-1172), a hatched Pokemon starts at 120 (daycare.c 1631), a Trainer Tower record gives the Pokemon its recorded number. The one
+    /// place such a number is written; every change of a living Pokemon's friendship goes through `adjust_friendship` or `add_friendship`.
+    pub fn set_friendship(&mut self, value: u8) {
+        self.friendship = value; // friendship-source
     }
     /// Evolves into `into` (BL-3010): the kind changes, stats are worked out again and HP rises by the gain
     /// (recalculate, as FireRed's CalculateMonStats); a nickname is kept, and one that is only the old
@@ -2663,8 +2672,10 @@ impl State {
         let Some(free) = self.storage.boxes.get(box_id).and_then(|b| b.iter().position(Option::is_none)) else {
             return Ok(Err(BoxRefusal::BoxFull));
         };
-        let mon = self.party.remove(slot);
-        self.storage.boxes[box_id][free] = Some(self.boxed(data, mon, keep)?);
+        // All or nothing: the boxed copy is made first, the party loses the Pokemon only once it cannot fail.
+        let boxed = self.boxed(data, self.party[slot].clone(), keep)?;
+        self.party.remove(slot);
+        self.storage.boxes[box_id][free] = Some(boxed);
         Ok(Ok(free))
     }
     /// WITHDRAW: the box slot's Pokémon to the end of the party.
@@ -2676,8 +2687,10 @@ impl State {
         if self.party.len() >= 6 {
             return Ok(Err(BoxRefusal::PartyFull));
         }
-        let b = self.storage.boxes[box_id][index].take().expect("checked");
-        self.party.push(b.into_pokemon(data)?);
+        // All or nothing: converted before it leaves the box, so a failure leaves it where it was.
+        let mon = self.storage.boxes[box_id][index].clone().expect("checked").into_pokemon(data)?;
+        self.storage.boxes[box_id][index] = None;
+        self.party.push(mon);
         Ok(Ok(self.party.len() - 1))
     }
     /// MOVE between a party slot and a box slot: a swap, or a plain deposit into an empty box slot.
@@ -2692,12 +2705,31 @@ impl State {
         if !self.fighter_left(slot, incoming.as_ref().map(|m| m.hp)) {
             return Ok(Err(BoxRefusal::LastFighter));
         }
-        let out = match incoming {
-            Some(m) => std::mem::replace(&mut self.party[slot], m),
-            None => self.party.remove(slot),
-        };
-        self.storage.boxes[box_id][index] = Some(self.boxed(data, out, keep)?);
+        // All or nothing: the boxed copy is made before anything moves.
+        let boxed = self.boxed(data, self.party[slot].clone(), keep)?;
+        match incoming {
+            Some(m) => self.party[slot] = m,
+            None => {
+                self.party.remove(slot);
+            }
+        }
+        self.storage.boxes[box_id][index] = Some(boxed);
         Ok(Ok(()))
+    }
+    /// MOVE inside the boxes: a swap of two places, or a plain move into an empty one. The same place is
+    /// a no-op (it used to empty the place: the Pokemon was taken out, put back and then overwritten).
+    pub fn swap_box_slots(&mut self, from: (usize, usize), to: (usize, usize)) -> Result<(), BoxRefusal> {
+        let valid = |(b, i): (usize, usize)| self.storage.boxes.get(b).is_some_and(|b| i < b.len());
+        if !valid(from) || !valid(to) {
+            return Err(BoxRefusal::Empty);
+        }
+        if from == to {
+            return Ok(());
+        }
+        let a = self.storage.boxes[from.0][from.1].take();
+        let b = std::mem::replace(&mut self.storage.boxes[to.0][to.1], a);
+        self.storage.boxes[from.0][from.1] = b;
+        Ok(())
     }
     pub fn add_party(&mut self, mon: Pokemon) -> Result<(), String> {
         if self.party.len() >= 6 {
@@ -2710,6 +2742,8 @@ impl State {
     /// (SetPCBoxToSendMon, field_specials.c 1975: GetPCBoxToSendMon answers it).
     pub fn give_mon(&mut self, data: &Data, mut mon: Pokemon) -> Result<GiveMonResult, String> {
         mon.ot_id = self.trainer_id;
+        // Anything that can fail comes before the Pokemon changes hands.
+        mon.clone().restore_pp(data)?;
         if self.party.len() < 6 {
             self.party.push(mon);
             return Ok(GiveMonResult::Party);
@@ -3959,7 +3993,6 @@ pub(crate) mod friendship_tests {
     /// Searches the game's source, outside its tests, for an assignment to a `.friendship` field. (A `--check`'s starting value
     /// says so on its line.)
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: breeding, hatch and trainer_tower write friendship directly"]
     fn no_place_outside_the_core_rule_writes_a_friendship_number() {
         let mut found = Vec::new();
         for entry in std::fs::read_dir("src").unwrap() {
@@ -3978,7 +4011,7 @@ pub(crate) mod friendship_tests {
                 let rest = line[at + ".friendship".len()..].trim_start();
                 let writes = rest.starts_with("+=") || rest.starts_with("-=") || (rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>"));
                 // A battle Mon's copy of the party's value, set when it is made (`friendship = Some(..)`), is not a change.
-                if writes && !rest.contains("Some(") && !line.contains("self.friendship = friendship.clamp(0, 255)") && !line.contains("a check's starting value") {
+                if writes && !rest.contains("Some(") && !line.contains("self.friendship = friendship.clamp(0, 255)") && !line.contains("a check's starting value") && !line.contains("friendship-source") {
                     found.push(format!("{}:{}: {line}", path.display(), n + 1));
                 }
             }

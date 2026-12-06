@@ -67,6 +67,8 @@ mod files;
 mod imports;
 mod launcher;
 mod launcher_smoke;
+mod party_balls;
+mod title_gate;
 mod battle_blur;
 mod story_smoke;
 mod story_smoke_boulders;
@@ -543,6 +545,8 @@ fn main() {
                 std::thread::park();
             }
         }
+        // An entry in crash-log.txt first (a windowed game's standard error is seen by nobody), then the default report.
+        firered_native_prototype::crash_log::record_panic(info);
         default_hook(info);
     }));
     let base = std::env::current_exe()
@@ -550,6 +554,7 @@ fn main() {
         .parent()
         .unwrap()
         .to_path_buf();
+    firered_native_prototype::crash_log::set_dir(&base);
     // BL-3107: Setup at work in this folder: say so and close, before any window (never in a test run).
     if setup_marker::stop_if_updating(&base, test_run(&args)) {
         return;
@@ -1289,6 +1294,8 @@ fn main() {
         .register_type::<bevy::gltf::GltfSceneExtras>()
         .add_systems(Startup, gpu_watch::watch)
         .add_plugins(gpu_watch::PipelineLog)
+        // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
+        .add_plugins(title_gate::TitleGatePlugin(!qa && !launcher_smoke && !args.iter().any(|a| a == "--launcher")))
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
@@ -1321,7 +1328,7 @@ fn main() {
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
-        .add_plugins(stutter_smoke::RenderMarks)
+        .add_plugins(stutter_smoke::RenderMarks(stutter_smoke))
         // A map's Let's Go scenes load a few at a time after a crossing, and their meshes and textures each cost the frame they are put on
         // the GPU in whole (PrepareAssets: 100 ms and more in one frame): given at most this much a frame, they wait a few frames instead.
         .insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(RENDER_ASSET_BYTES_PER_FRAME))
@@ -1356,6 +1363,7 @@ fn main() {
         .init_resource::<town_map_screen::TownMapScreen>()
         .init_resource::<hall_of_fame_screen::HallOfFameScreen>()
         .add_systems(Update, hall_of_fame_screen::draw)
+        .add_systems(Update, party_balls::draw.after(battle_screen::cards))
         .add_systems(Update, league_light::apply)
         .init_resource::<pokedex_screen::PokedexScreen>()
         .init_resource::<option_screen::OptionScreen>()
@@ -1451,7 +1459,7 @@ fn main() {
         .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
         .add_systems(Update, size_aura::field_auras.after(roaming::update))
         .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
-        .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
+        .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .init_resource::<pc_screen::PcDraw>()
@@ -1533,6 +1541,13 @@ fn main() {
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, models::ride_mount.after(models::update))
+        .add_systems(Update, |sim: Res<Simulation>, mut last: Local<String>| {
+            // crash-log.txt says which map the player was on.
+            if *last != sim.game.map {
+                last.clone_from(&sim.game.map);
+                firered_native_prototype::crash_log::set_map(&last);
+            }
+        })
         .init_resource::<follow_field::Follow>()
         .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
         .add_systems(Update, follow_field::talk.after(input).before(advance))
@@ -1540,7 +1555,8 @@ fn main() {
         .add_systems(Update, ride_field::keep.before(models::update))
         .add_systems(Update, surf_field::drive.after(advance).before(models::update))
         .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::widen.before(presentation::rebuild), flight_field::frame_log))
-        .add_systems(Update, models::fill_bases)
+        .add_systems(Update, models::follow_scenery_flag.before(field_screen::update))
+        .add_systems(Update, models::fill_bases.after(models::follow_scenery_flag))
         .insert_resource(report::game_log().clone())
         .add_systems(Update, (report::press, report::draw))
         .init_resource::<report::ReportScreen>()
@@ -1585,7 +1601,7 @@ fn main() {
                 models::update,
                 (music::update, sound_device::output).chain(),
                 hud,
-                (battle_screen::draw, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
+                (battle_screen::draw, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::chooser_hint, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
                 (
                     font_safe_text,
                     font_safe_spans,
@@ -1735,9 +1751,8 @@ fn input(
             p.menu = false;
         } else if p.third_person && p.captured {
             p.captured = false;
-        } else {
-            exit.write(AppExit::Success);
         }
+        // Nothing else: Esc (or a controller's B) with nothing open never closes the game; only EXIT's own question does.
     }
     if buttons.just_pressed(MouseButton::Left) && !p.menu {
         p.captured = true;

@@ -3,7 +3,7 @@
 //! events into models (or markers) and battles. Design: firered-build/design/BL-2866-roaming-wild-
 //! pokemon.md (version 2). Nothing here is saved, and the game's saved RNG is never touched: a battle
 //! started by a `Contact` uses it exactly as a step encounter does.
-use crate::encounter::{WildGroup, choose_level};
+use crate::encounter::WildGroup;
 use crate::{Cell, Map};
 use std::collections::{HashMap, HashSet};
 
@@ -139,14 +139,14 @@ pub fn slot_index(roll: u32) -> usize {
 
 /// Kind and level from a land table with the original slot odds and level rule. The table is never
 /// filtered, so rarities stay FireRed's.
-pub fn draw(land: &WildGroup, rng: &mut Rng) -> Option<(String, u8)> {
+/// `both` is PX-1's shared table (both versions' Pokemon, `Rules::beyond_kanto`): a slot that holds another kind in LeafGreen gives either, half each.
+pub fn draw(land: &WildGroup, rng: &mut Rng, both: bool) -> Option<(String, u8)> {
     if land.slots.len() != 12 {
         return None;
     }
     let slot = &land.slots[slot_index(rng.next())];
     let mut r = || rng.next();
-    let level = choose_level(slot, &mut r);
-    Some((slot.species.clone(), level))
+    Some(slot.draw(both, &mut r))
 }
 
 /// Ground roaming Pokémon use: walkable tiles marked for land encounters (tall grass outdoors, the
@@ -160,9 +160,20 @@ pub fn eligible(map: &Map, c: Cell) -> bool {
 /// `battle_ready(kind, min_level, max_level)` says a wild battle with that kind can start at every
 /// level in the range (the game passes [`battle_ready`]).
 pub fn roamable(map_id: &str, table: Option<&WildGroup>, battle_ready: impl Fn(&str, u8, u8) -> bool) -> bool {
+    roamable_with(map_id, table, false, battle_ready)
+}
+
+/// `roamable` for a game that takes both versions' Pokemon (PX-1, `both`): the LeafGreen kinds of the table must be ready to battle too.
+pub fn roamable_with(map_id: &str, table: Option<&WildGroup>, both: bool, battle_ready: impl Fn(&str, u8, u8) -> bool) -> bool {
     !map_id.starts_with("pokemon_tower")
         && !map_id.starts_with("safari_zone")
-        && table.is_some_and(|t| t.slots.len() == 12 && t.slots.iter().all(|s| battle_ready(&s.species, s.min_level, s.max_level)))
+        && table.is_some_and(|t| {
+            t.slots.len() == 12
+                && t.slots.iter().all(|s| {
+                    battle_ready(&s.species, s.min_level, s.max_level)
+                        && s.lg.as_ref().filter(|_| both).is_none_or(|l| battle_ready(&l.species, l.min_level, l.max_level))
+                })
+        })
 }
 
 /// A wild battle with `kind` can start at every level from `min_level` to `max_level`: the battle
@@ -385,6 +396,8 @@ pub struct RoamCtx<'a> {
     pub table: Option<&'a WildGroup>,
     /// `roamable(...)` for this map (the game checks the battle data).
     pub roamable: bool,
+    /// PX-1: both versions' Pokemon (`Rules::beyond_kanto`): a spawn draws the LeafGreen kind of a slot half the time.
+    pub both: bool,
     /// The setting is on (roaming, and wild Pokémon at all).
     pub enabled: bool,
     /// Dialogue, menus, scripts or a battle: nothing moves or touches.
@@ -918,7 +931,7 @@ impl RoamState {
         let (species, level) = match legend {
             Some(kind) => kind,
             None => {
-                let Some(drawn) = draw(table, &mut self.rng) else { return };
+                let Some(drawn) = draw(table, &mut self.rng, ctx.both) else { return };
                 drawn
             }
         };
@@ -1041,6 +1054,7 @@ mod tests {
                 map: self.world.map(map),
                 table,
                 roamable: roamable(map, table, |_, _, _| true),
+                both: false,
                 enabled: true,
                 frozen: false,
                 player_pos: [player.0 as f32, player.1 as f32],
@@ -1120,7 +1134,7 @@ mod tests {
             for _ in 0..10_000 {
                 let mut probe = rng;
                 let slot = slot_index(probe.next());
-                let (species, level) = draw(land, &mut rng).unwrap();
+                let (species, level) = draw(land, &mut rng, false).unwrap();
                 assert_eq!(species, land.slots[slot].species);
                 let s = &land.slots[slot];
                 assert!((s.min_level.min(s.max_level)..=s.min_level.max(s.max_level)).contains(&level), "{map}: {level}");
@@ -1231,6 +1245,7 @@ mod tests {
             map: &map,
             table: table.as_ref(),
             roamable: true,
+            both: false,
             enabled: true,
             frozen: false,
             player_pos: [player.0 as f32, player.1 as f32],
@@ -1307,6 +1322,7 @@ mod tests {
             map: &map,
             table: table.as_ref(),
             roamable: true,
+            both: false,
             enabled: true,
             frozen: false,
             player_pos: [5., 5.],
@@ -1356,6 +1372,7 @@ mod tests {
             map: &map,
             table: table.as_ref(),
             roamable: true,
+            both: false,
             enabled: true,
             frozen: false,
             player_pos: [0., 0.],
@@ -1426,6 +1443,7 @@ mod tests {
             map: &map,
             table,
             roamable: true,
+            both: false,
             enabled: true,
             frozen: false,
             player_pos: pos,
@@ -1874,6 +1892,7 @@ mod tests {
                     species: name(m["species"].as_str().unwrap()),
                     min_level: m["min_level"].as_u64().unwrap() as u8,
                     max_level: m["max_level"].as_u64().unwrap() as u8,
+                    lg: None,
                 }).collect(),
             })
         };
@@ -1919,10 +1938,11 @@ mod tests {
         fewer.moves.remove("MOVE_TACKLE");
         fewer.moves.remove("MOVE_TAIL_WHIP");
         assert!(battle_ready(&core, &fewer, "Rattata", 2, 4), "the engine's claim decides");
-        // A kind with an ability the engine has not built whole is not ready (WONDER GUARD, 25, is not on the list).
-        assert!(!crate::engine::ability_whole(25));
+        // A kind with an ability the engine has not built whole is not ready (the sixteen of 0.17.2 are built; the first number
+        // the list lacks stands for one that is not).
+        let unbuilt = (1u8..=255).find(|a| !crate::engine::ability_whole(*a)).expect("some ability is still not built");
         let mut odd = crate::battle::Data::source();
-        odd.species.iter_mut().find(|s| s.name == "Rattata").unwrap().abilities = [25, 0];
+        odd.species.iter_mut().find(|s| s.name == "Rattata").unwrap().abilities = [unbuilt, 0];
         assert!(!battle_ready(&core, &odd, "Rattata", 2, 4), "an ability not built whole");
         assert!(!roamable("pallet_town", table("pallet_town"), has), "no land table");
     }

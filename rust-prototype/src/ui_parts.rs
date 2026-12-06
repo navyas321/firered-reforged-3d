@@ -100,6 +100,13 @@ pub fn warm(c: &mut Commands) {
         Outline::new(px(t::WARM_SIZE), px(0.), t::WARM_COLOUR),
         round(t::WARM_SIZE / 2.),
     ));
+    // And one word and one picture, so the text and picture pipelines are also compiled before a screen needs them (title_gate.rs).
+    c.spawn((
+        Node { position_type: PositionType::Absolute, ..default() },
+        Text::new("A"),
+        TextColor(t::WARM_COLOUR),
+    ));
+    c.spawn((Node { position_type: PositionType::Absolute, width: px(t::WARM_SIZE), height: px(t::WARM_SIZE), ..default() }, ImageNode::default().with_color(t::WARM_COLOUR)));
 }
 
 // ---- Backdrops ----------------------------------------------------------------------------------------

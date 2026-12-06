@@ -932,6 +932,8 @@ mod tests {
                 "CeruleanCity_House5",
                 "CeruleanCity_Mart",
                 "CeruleanCity_PokemonCenter_1F",
+                "IndigoPlateau_PokemonCenter_1F",
+                "IndigoPlateau_PokemonCenter_2F",
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
                 "PalletTown_ProfessorOaksLab",
@@ -944,6 +946,12 @@ mod tests {
                 "PewterCity_Museum_2F",
                 "PewterCity_PokemonCenter_1F",
                 "PewterCity_PokemonCenter_2F",
+                "PokemonLeague_AgathasRoom",
+                "PokemonLeague_BrunosRoom",
+                "PokemonLeague_ChampionsRoom",
+                "PokemonLeague_HallOfFame",
+                "PokemonLeague_LancesRoom",
+                "PokemonLeague_LoreleisRoom",
                 "PokemonTower_1F",
                 "PokemonTower_2F",
                 "PokemonTower_3F",
@@ -1138,6 +1146,21 @@ mod tests {
         }
     }
 
+    /// 0.17.2: the Hideout's barrier is shut when the map loads: its own script sets four metatiles with collision (B1F at (20,19),
+    /// B4F at (17,12)), so the plan must hold them from the first frame, whatever the story has done.
+    #[test]
+    fn the_hideouts_shut_barrier_is_part_of_its_plan_from_the_first_frame() {
+        let w = world();
+        for (source, (x, z)) in [("RocketHideout_B1F", (20, 19)), ("RocketHideout_B4F", (17, 12))] {
+            let mut m = w.maps.iter().find(|m| m.source == source).unwrap().clone();
+            for (dx, dz, id) in [(0, 0, 0x2ce), (1, 0, 0x2cf), (0, 1, 0x2d6), (1, 1, 0x2d7)] {
+                m.set_metatile(Cell(x + dx, z + dz), id, true);
+            }
+            let p = plan(&m);
+            assert!(p.complete(), "{source}: missing {:?}, unclear {:?}", p.missing, p.unclear);
+        }
+    }
+
     /// RC-11: a piece that is not a rectangle is drawn as its rectangles.
     #[test]
     fn a_piece_that_is_not_a_rectangle_is_its_rectangles() {
@@ -1224,6 +1247,22 @@ mod tests {
         let shelves: usize = p.pieces.iter().filter(|q| q.kind == "bookshelf").map(|q| q.cells.len()).sum();
         assert_eq!(shelves, 3, "the bookcases are the three cells along the wall");
         assert!(p.pieces.iter().any(|q| q.kind == "boxes"), "the rest of the heap is boxes");
+    }
+
+    /// 0.17.1: the story shuts the Elite Four's way in and opens the door behind the player by `setmetatile` (metatiles 29d..2a7 and 28e,
+    /// blocked): a room with those cells is still fully named, so it stays built (it fell back to blocks while they had no row).
+    #[test]
+    fn the_metatiles_a_league_script_sets_are_named() {
+        let w = world();
+        let mut m = w.maps.iter().find(|m| m.source == "PokemonLeague_LoreleisRoom").unwrap().clone();
+        assert!(built(&m));
+        let width = m.width();
+        for (i, id) in [0x29d_u16, 0x29e, 0x29f, 0x2a5, 0x2a6, 0x2a7, 0x28e].into_iter().enumerate() {
+            let at = (m.height() - 1) * width + i;
+            m.cells[at] = (m.cells[at] & !0x3ff) | id | (1 << 10);
+        }
+        assert!(plan(&m).missing.is_empty(), "every set metatile has a row: {:?}", plan(&m).missing);
+        assert!(built(&m));
     }
 
     /// RC-11n: the importer reads the same plans the game lays (room-plans.json is current).

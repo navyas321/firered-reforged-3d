@@ -408,6 +408,17 @@ impl Field {
     pub(super) fn waiting_on_host(&self) -> bool {
         self.waiting.is_some()
     }
+    /// The size of the trainer's party in the battle that is on (0 before any trainer battle), for the party balls.
+    pub(super) fn foe_party_len(&self) -> usize {
+        self.trainer_party_len
+    }
+    /// The trainer's party balls (party_balls.rs): the one in battle (its live HP and status), the ones still to come and the fainted ones,
+    /// each in its own place of the trainer's party order.
+    pub(super) fn foe_balls(&self, hp: u16, status: u32) -> [super::party_balls::Ball; super::party_balls::SLOTS] {
+        let bench: Vec<(usize, u16, u32)> = self.trainer_bench_index.iter().zip(self.trainer_bench.iter()).map(|(i, m)| (*i, m.hp, m.status)).collect();
+        let fainted: Vec<usize> = self.trainer_fainted.iter().map(|(i, _)| *i).collect();
+        super::party_balls::foe_balls(self.trainer_party_len, (self.trainer_active_index, hp, status), &bench, &fainted)
+    }
     pub fn active(&self) -> bool {
         self.vm.is_some()
     }
@@ -973,8 +984,6 @@ pub(super) const PRACTICE_NO_TEAM: &str = "There is no POKéMON on your team tha
 fn rule_ground(simulation: &Simulation) -> u8 {
     simulation.world.map(&simulation.game.map).battle_ground(simulation.game.position)
 }
-/// TRAINER_ELITE_FOUR_LANCE (opponents.h 413).
-const LANCE_TRAINER: u16 = 413;
 /// The Trainer Tower's battle waits as a trainer battle of this mode and this row of the trainers' table (made for each battle by
 /// `start_tower_battle`; no real trainer has either number). Its end is the trainer battle's, with no money, no pickup, no flag and no
 /// whiteout (a loss goes on to the script's WarpToLobbyLost).
@@ -1031,19 +1040,8 @@ fn start_trainer_battle(
     let key_stone = session.state.bag.has(&session.data, firered_native_prototype::mega::KEY_STONE_ITEM, 1);
     let rule_on = session.state.rules().mega_evolution() && battle.modern;
     // 0.21.0: LANCE (413) draws one of his three forms anew for each battle, never the one of his last (D-292, league::lance_draw), from the
-    // save's own random numbers.
-    let mega = if trainer == LANCE_TRAINER {
-        if rule_on && key_stone {
-            let last = session.state.events.var_get(firered_native_prototype::league::VAR_LANCE_LAST_MEGA)?;
-            let number = firered_native_prototype::league::lance_draw(session.state.rng.next32(), last);
-            session.state.events.var_set(firered_native_prototype::league::VAR_LANCE_LAST_MEGA, number)?;
-            firered_native_prototype::mega_teams::lance_row(number, rule_on, key_stone)
-        } else {
-            None
-        }
-    } else {
-        firered_native_prototype::mega_teams::row_for(trainer, rule_on, key_stone)
-    };
+    // save's own random numbers; so does his second team (738); every other trainer has its row (mega_teams::row_in_battle).
+    let mega = firered_native_prototype::mega_teams::row_in_battle(&mut session.state, trainer, rule_on, key_stone)?;
     let (t, mut foes) = trainer_foes_with(&battle.data, &session.data, trainer, mega)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
     // 0.25.0 MT-4: a Master Trainer's duel is one Pokemon each. The team is put aside and a healed copy of the first Pokemon of the kind
@@ -1623,6 +1621,7 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     if field.shift_pending {
         if battle.team.is_none() && battle.switch_to.is_none() && battle.use_next.is_none() {
             field.shift_pending = false;
+            battle.about = None;
             bring_next_foe(field, battle, session);
         }
         return;
@@ -1641,6 +1640,8 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
         b.say(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN#"));
         b.say(format!("Will {} change POKéMON?", session.state.player_name()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
         b.winner = None;
+        // The first page stays up above the question while the chooser is open (the owner: which Pokemon is coming next).
+        battle.about = Some(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()));
         field.shift_pending = true;
         // The party screen is not opened yet: the fainted line waits for its button, the two lines follow, then the YES/NO box
         // (Cmd_yesnobox); YES opens the party screen (team_in_battle), NO lets the foe's next Pokémon come in.
@@ -3502,6 +3503,10 @@ pub(super) fn update(
                     disabled: step.disabled || encounter_data.locked(&key, |flag| session.state.events.flag_get(flag)),
                     // SV-11: Modern, once Hoenn is linked, a map on the design's list gains its Hoenn visitors (visitors.rs).
                     visitors: firered_native_prototype::visitors::of(&session.state, &key, if terrain == WATER_TERRAIN { firered_native_prototype::visitors::Way::Water } else { firered_native_prototype::visitors::Way::Land }),
+                    // PX-9: the ALTERING CAVE holds the table the boat trips have stepped to (Modern, after the National Pokedex).
+                    variant: firered_native_prototype::encounter::altering_variant(&session.state),
+                    // PX-1: Modern takes both versions' Pokemon, half each where a slot differs.
+                    both: session.state.rules().beyond_kanto(),
                     ..step
                 };
                 let draw = || u32::from(session.state.rng.next16());
@@ -4311,6 +4316,7 @@ pub(super) fn update(
                                     cycling: simulation.game.mount.is_some(),
                                     ..firered_native_prototype::encounter::RateModifiers::from_party(&session.data, &session.state)
                                 },
+                                both: session.state.rules().beyond_kanto(),
                                 ..Default::default()
                             };
                             let Field { encounter_data, encounters, .. } = &mut *field;
@@ -5617,22 +5623,24 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
                 battle.active = false;
                 (battle.battle.rng.state, battle.battle.rng.calls)
             };
+            // The world's stream goes on from where the battle left it, then the draws the return to the world makes
+            // (ReturnFromBattleToOverworld, battle_main.c 3915-3921: Modern's POKeRUS, one roll of infection and one of
+            // spread, more when it infects), on the party as it stands.
+            let mut after = firered_native_prototype::core::Rng { state: resolved_rng_state, calls: 0 };
+            {
+                let session = app.world().resource::<Session>();
+                if session.state.rules().modern_extras() {
+                    let mut party = session.state.party.clone();
+                    firered_native_prototype::pokerus::after_battle(&mut party, &mut after);
+                }
+            }
             app.update();
             let session = app.world().resource::<Session>();
-            // 0.17.0 known failing, fixed in 0.17.2: the world's random stream does not continue the battle's
-            // after a capture (named in the release pull request); said, not stopped on, so the packaged check
-            // goes on to the rest of its checks.
-            if session.state.rng.state != resolved_rng_state
-                || session.state.rng.calls != world_rng_calls + u64::from(resolved_rng_calls)
-            {
-                eprintln!(
-                    "KNOWN FAILING (0.17.2): the world's random stream does not continue the battle's after a capture: state {} not {}, calls {} not {}",
-                    session.state.rng.state,
-                    resolved_rng_state,
-                    session.state.rng.calls,
-                    world_rng_calls + u64::from(resolved_rng_calls)
-                );
-            }
+            assert_eq!(
+                (session.state.rng.state, session.state.rng.calls),
+                (after.state, world_rng_calls + u64::from(resolved_rng_calls) + after.calls),
+                "the world's random stream continues the battle's after a capture, then the return's POKeRUS draws"
+            );
             assert!(session.state.pokedex.caught(4));
             assert!(session.state.storage.boxes[0][0].is_some());
             assert_eq!(
@@ -5822,19 +5830,22 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         .resource_mut::<Simulation>()
         .game
         .script_locked = true;
+    // The return to the world draws POKeRUS's rolls (Modern) after the battle's own draws.
+    let mut after = firered_native_prototype::core::Rng { state: resolved_state, calls: 0 };
+    {
+        let session = app.world().resource::<Session>();
+        if session.state.rules().modern_extras() {
+            let mut party = session.state.party.clone();
+            firered_native_prototype::pokerus::after_battle(&mut party, &mut after);
+        }
+    }
     app.update();
     let session = app.world().resource::<Session>();
-    // 0.17.0 known failing, fixed in 0.17.2: POKeRUS's draw after a battle is not in the expected stream
-    // (named in the release pull request); said, not stopped on.
-    if session.state.rng.state != resolved_state || session.state.rng.calls != calls + u64::from(resolved_calls) {
-        eprintln!(
-            "KNOWN FAILING (0.17.2): the world's random stream after the lab battle: state {} not {}, calls {} not {}",
-            session.state.rng.state,
-            resolved_state,
-            session.state.rng.calls,
-            calls + u64::from(resolved_calls)
-        );
-    }
+    assert_eq!(
+        (session.state.rng.state, session.state.rng.calls),
+        (after.state, calls + u64::from(resolved_calls) + after.calls),
+        "the world's random stream after the lab battle"
+    );
     assert_eq!(session.state.events.var_get(0x800d)?, 1);
     assert!(session.state.events.flag_get(0x500 + 326));
     assert!(session.state.party.iter().all(|mon| mon.hp == mon.stats[0]));
@@ -6144,7 +6155,6 @@ mod mon_pic_cry_tests {
 #[cfg(test)]
 mod startup_check_tests {
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the wild battle random stream does not continue the world"]
     fn the_checks_the_game_starts_with_check_run() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         super::check_walking(&world).expect("walking encounters");
@@ -6508,7 +6518,6 @@ mod trainer_battle_tests {
     /// experience and no trainer flag, the script goes on to `ttower_clearedfloor` (the floor is cleared), and the results board reads
     /// the four best times from the save.
     #[test]
-    #[ignore = "0.17.0 known failing, fixed in 0.17.2: the floor script does not begin the battle in the test"]
     fn a_trainer_tower_floor_runs_to_its_battle_and_a_win_clears_it() -> Result<(), String> {
         use firered_native_prototype::core::{OtId, Pokemon};
         use firered_native_prototype::trainer_tower as tower;
@@ -6761,16 +6770,15 @@ mod trainer_battle_tests {
 
     use firered_native_prototype::core::{OtId, Pokemon};
 
-    /// 0.9.1 (Brock's ONIX, SCREECH): every trainer in the game's data has its party made, under both rule sets, with
-    /// no panic and no error, except a party with a kind the battle data does not hold yet (the Sevii Islands' kinds
-    /// past the 151): that is an Err naming the kind ("is not battle-ready"), counted and printed.
+    /// 0.9.1 (Brock's ONIX, SCREECH), 0.17.2 (every kind can battle): every trainer in the game's data has its party made, under
+    /// both rule sets, with no panic and no error: the battle data holds every kind of FireRed's table (the Sevii Islands' and the
+    /// League's kinds past the 151 among them), so no party is "not battle-ready".
     #[test]
     fn every_trainer_s_party_is_made_under_both_rules() {
         let data = firered_native_prototype::core::Data::source();
         let fire = firered_native_prototype::battle::Data::source();
-        let kanto = |kind: u16| (1..=151).contains(&kind);
         for rules in [fire.clone(), fire.with_modern_numbers().unwrap()] {
-            let (mut trainers, mut made, mut beyond, mut failures) = (0, 0, 0, Vec::new());
+            let (mut trainers, mut made, mut failures) = (0, 0, Vec::new());
             let mut numbers: Vec<u16> = data.trainers.keys().filter_map(|k| k.parse().ok()).collect();
             numbers.sort_unstable();
             for number in numbers {
@@ -6782,18 +6790,63 @@ mod trainer_battle_tests {
                         assert!(foes.iter().all(|m| !m.moves.is_empty() && m.moves.len() == m.pp.len()), "trainer {number}");
                         made += foes.len();
                     }
-                    Err(e) if party.iter().any(|p| !kanto(p.0)) && e.contains("is not battle-ready") => beyond += 1,
                     Err(e) => failures.push(format!("trainer {number}: {e}")),
                 }
             }
             println!(
-                "{} rules: {trainers} trainers, {made} Pokemon made; {beyond} trainers with a kind past the 151 (not battle-ready yet); {} failures",
+                "{} rules: {trainers} trainers, {made} Pokemon made; {} failures",
                 if rules.modern_numbers { "Modern" } else { "FireRed" },
                 failures.len()
             );
             assert!(failures.is_empty(), "{failures:?}");
             assert_eq!(trainers, data.trainers.len());
         }
+    }
+
+    /// 0.17.2 (every kind can battle): the Trainer Tower floors #464 found hold FERALIGATR (Single_1, trainer 0) and MAGCARGO
+    /// (Single_4, trainer 0), kinds past the 151 that the battle data did not hold. A floor party of the two, made from the Tower's own
+    /// rows as `CreateBattleTowerMon` makes them, starts its battle through the Tower's own start (`start_tower_battle`: the foes become a
+    /// trainer's party, the first in the field, the second on the bench), under both rule sets.
+    #[test]
+    fn a_tower_floor_party_of_feraligatr_and_magcargo_starts_its_battle() -> Result<(), String> {
+        use firered_native_prototype::core::{OtId, Pokemon};
+        use firered_native_prototype::trainer_tower as tower;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "trainer_tower_1f");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let id = session.state.trainer_id;
+        let player = Pokemon::create(&session.data, &mut session.state.rng, 4, 30, 31, Some(0), OtId::Player, id)?;
+        session.state.party.push(player);
+        let sets = tower::sets();
+        let row = |species: &str| {
+            sets.floors.values().flat_map(|f| f.trainers.iter().flatten()).flat_map(|t| &t.mons).find(|m| m.species == species).cloned().ok_or(format!("the Tower has no {species}"))
+        };
+        let foes = vec![
+            tower::tower_mon(&session.data, &row("SPECIES_FERALIGATR")?, 30, id)?,
+            tower::tower_mon(&session.data, &row("SPECIES_MAGCARGO")?, 30, id)?,
+        ];
+        let encounter = tower::Encounter {
+            foes,
+            double: false,
+            no_exp: true,
+            no_money: true,
+            name: "MARK".into(),
+            class_name: "HIKER".into(),
+            pic: None,
+            speeches: vec![],
+        };
+        for modern in [false, true] {
+            let mut field = Field::new(0);
+            let mut screen = crate::battle_screen::Screen::new(false);
+            if modern {
+                screen.data = screen.data.with_modern_numbers()?;
+            }
+            start_tower_battle(&mut field, &mut screen, &mut session, &encounter)?;
+            assert!(screen.active && screen.battle.no_exp, "the Tower's battle began with no experience");
+            assert_eq!((screen.battle.mons[1].species.as_str(), screen.battle.mons[1].level), ("Feraligatr", 30), "modern {modern}");
+            assert_eq!(field.trainer_bench.iter().map(|m| m.species.as_str()).collect::<Vec<_>>(), ["Magcargo"], "modern {modern}");
+        }
+        Ok(())
     }
 
     /// The person a trainer's battle is with is the running script's object. After a script that selected a person has
@@ -7199,6 +7252,34 @@ mod trainer_battle_tests {
         // A trainer's battle never asks (running is not FireRed's option there): straight to the party screen.
         let (_, screen, _) = setup(2, (50, 50), false);
         assert!(screen.use_next.is_none() && screen.team.as_ref().is_some_and(|t| t.forced));
+    }
+    /// The YES/NO question has one scheme (FireRed's yes/no box): the cursor starts on YES, left/right (D-pad) moves it, A (Space)
+    /// answers the lit one, B (Shift) is always NO; no A/B glyph sits on the buttons and the message holds no controls. Through the
+    /// real `controls` system: with the cursor on NO, A answers NO; on YES, A answers YES; B answers NO from YES.
+    #[test]
+    fn a_on_the_lit_answer_gives_that_answer_and_b_is_always_no() {
+        use super::super::battle_screen::{controls, Screen, UseNext};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let ask = |cursor: usize, key: KeyCode| {
+            let mut game = firered_native_prototype::Game::new(&world, "route1");
+            let session = Session::open(Default::default(), false, &mut game, &world);
+            let mut screen = Screen::new(false);
+            screen.active = true;
+            screen.use_next = Some(UseNext { cursor, answer: None, first: 1, single: false, shift: true });
+            let mut app = App::new();
+            app.insert_resource(screen)
+                .insert_resource(Preferences::load(Default::default()))
+                .insert_resource(super::super::battle_director::Director::default())
+                .insert_resource(session)
+                .insert_resource(ButtonInput::<KeyCode>::default())
+                .add_systems(Update, controls);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.update();
+            app.world().resource::<Screen>().use_next.as_ref().and_then(|u| u.answer)
+        };
+        assert_eq!(ask(1, KeyCode::Space), Some(false), "A with the cursor on NO answers NO");
+        assert_eq!(ask(0, KeyCode::Space), Some(true), "A with the cursor on YES answers YES");
+        assert_eq!(ask(0, KeyCode::ShiftLeft), Some(false), "B is always NO");
     }
     #[test]
     fn a_forced_switch_writes_back_as_a_chosen_one() {
@@ -8311,6 +8392,8 @@ mod no_save_tests {
         Delay,
         /// Daisy's chooser: the team screen opened by the script, the script waiting on it.
         Chooser,
+        /// No script at all: the player stands free in the field (the menu may open).
+        Free,
     }
 
     struct Rig {
@@ -8369,7 +8452,9 @@ mod no_save_tests {
             Case::Chooser => ("PalletTown_RivalsHouse_EventScript_GroomMon", "DAISY"),
             _ => ("PalletTown_EventScript_SignLadyShowSign", ""),
         };
-        game.pending_script = Some((label.0.into(), label.1.into()));
+        if !matches!(case, Case::Free) {
+            game.pending_script = Some((label.0.into(), label.1.into()));
+        }
         let mut prefs = Preferences::load(Default::default());
         prefs.field_scripts = true;
         prefs.actor_scenes = false;
@@ -8425,7 +8510,7 @@ mod no_save_tests {
         .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
         .add_message::<AppExit>()
         .add_message::<bevy::input::keyboard::KeyboardInput>()
-        .add_systems(Update, (super::super::team_screen::controls, super::super::start_menu::controls, update, super::super::input, super::super::persistence::update).chain())
+        .add_systems(Update, (super::super::team_screen::controls, super::super::launcher::controls, super::super::start_menu::controls, update, super::super::input, super::super::persistence::update).chain())
         .add_systems(Last, super::super::persistence::on_exit);
         app.world_mut().spawn((Window::default(), bevy::window::CursorOptions::default(), bevy::window::PrimaryWindow));
         // The script is started and runs to its wait.
@@ -8434,6 +8519,7 @@ mod no_save_tests {
             let waiting = match case {
                 Case::Message => app.world().resource::<Simulation>().game.dialogue.is_some() && app.world().resource::<Field>().active(),
                 Case::Delay => matches!(app.world().resource::<Field>().waiting, Some(Host::Delay(_))),
+                Case::Free => n >= 4,
                 Case::Chooser => {
                     if app.world().resource::<Field>().wants_choice() {
                         app.world_mut().resource_mut::<Field>().answer_choice(1, true);
@@ -8451,6 +8537,162 @@ mod no_save_tests {
         assert!(still, "{case:?}: the script never reached its wait");
         let recovery = file.with_extension("recovery.json");
         Rig { app, file, recovery, before, hp }
+    }
+
+    /// What the player does on a screen: A, B, right, down, or the menu button.
+    #[derive(Clone, Copy)]
+    enum Act {
+        A,
+        B,
+        Right,
+        Down,
+        Menu,
+    }
+
+    /// One act as the player makes it: on the keyboard, or on a controller (its button goes through the gamepad's own
+    /// context and mapping, the keys it stands for on the screen that is up, gamepad.rs).
+    fn act(app: &mut App, pad: bool, a: Act) {
+        use bevy::input::gamepad::GamepadButton as B;
+        if !pad {
+            let key = match a {
+                Act::A => KeyCode::Space,
+                Act::B => KeyCode::Escape,
+                Act::Right => KeyCode::ArrowRight,
+                Act::Down => KeyCode::ArrowDown,
+                Act::Menu => KeyCode::Enter,
+            };
+            return press(app, key);
+        }
+        let button = match a {
+            Act::A => B::South,
+            Act::B => B::East,
+            Act::Right => B::DPadRight,
+            Act::Down => B::DPadDown,
+            Act::Menu => B::Start,
+        };
+        let ctx = {
+            let w = app.world();
+            super::super::gamepad::context(
+                w.resource::<Preferences>(),
+                w.resource::<Simulation>(),
+                w.resource::<super::super::battle_screen::Screen>(),
+                w.resource::<Field>(),
+                w.resource::<Session>(),
+                w.resource::<super::super::start_menu::StartMenu>(),
+                w.resource::<super::super::launcher::Launcher>(),
+                w.resource::<super::super::boxes_screen::BoxesScreen>(),
+                false,
+            )
+        };
+        for key in super::super::gamepad::button_keys(ctx, button) {
+            press(app, key);
+        }
+    }
+
+    /// The owner's report (0.17.0): EXIT, TO THE TITLE SCREEN, then NO on the save question did nothing, and EXIT again
+    /// closed the game. From the player's own input, on the keyboard and on a controller: the menu button, EXIT, TO THE TITLE
+    /// SCREEN, and each answer. NO (A on it), YES and B (which is NO) reach the title screen, NO and B without a save; a
+    /// second try after CANCEL does too; nothing closes the game, B in the field with nothing open included; QUIT THE GAME,
+    /// its own entry, still closes it.
+    #[test]
+    fn exit_to_the_title_screen_works_for_every_answer_and_never_closes_the_game() {
+        use super::super::{launcher::Launcher, start_menu::{Entry, StartMenu}};
+        fn to_exit(app: &mut App, pad: bool) {
+            let at = {
+                let state = &app.world().resource::<Session>().state;
+                super::super::start_menu::menu_list(state).iter().position(|e| *e == Entry::Exit).expect("EXIT is in the menu")
+            };
+            // The menu opens where it was left (on EXIT after a first try): walk down until EXIT is highlighted.
+            for _ in 0..30 {
+                if app.world().resource::<StartMenu>().highlighted() == at {
+                    break;
+                }
+                act(app, pad, Act::Down);
+            }
+            act(app, pad, Act::A);
+            assert!(app.world().resource::<StartMenu>().leaving.is_some(), "{}: EXIT asks its question", if pad { "controller" } else { "keyboard" });
+        }
+        // The menu opened, EXIT chosen, TO THE TITLE SCREEN taken: the save question is up.
+        fn to_the_question(app: &mut App, pad: bool) {
+            act(app, pad, Act::Menu);
+            assert!(app.world().resource::<StartMenu>().open, "the menu button opens the menu");
+            to_exit(app, pad);
+            act(app, pad, Act::A);
+            assert!(app.world().resource::<Launcher>().asking(), "TO THE TITLE SCREEN asks the save question");
+        }
+        let exits = |app: &App| app.world().resource::<bevy::ecs::message::Messages<AppExit>>().len();
+        for pad in [false, true] {
+            let how = if pad { "controller" } else { "keyboard" };
+            // YES (A, as it stands), NO (right, A) and B: each reaches the title; only YES writes the save.
+            for (answer, saves) in [("YES", true), ("NO", false), ("B", false)] {
+                let mut rig = waiting(Case::Free);
+                to_the_question(&mut rig.app, pad);
+                match answer {
+                    "NO" => {
+                        act(&mut rig.app, pad, Act::Right);
+                        act(&mut rig.app, pad, Act::A);
+                    }
+                    "B" => act(&mut rig.app, pad, Act::B),
+                    _ => act(&mut rig.app, pad, Act::A),
+                }
+                for _ in 0..3 {
+                    rig.app.update();
+                }
+                let title = rig.app.world().resource::<Launcher>();
+                assert!(title.open && !title.asking(), "{how} {answer}: the title screen is up");
+                assert!(!rig.app.world().resource::<StartMenu>().open, "{how} {answer}: the menu is not left open behind it");
+                assert_eq!(exits(&rig.app), 0, "{how} {answer}: the game was not closed");
+                let written = std::fs::read(&rig.file).unwrap() != rig.before;
+                assert_eq!(written, saves, "{how} {answer}: saved or not saved wrongly");
+                let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
+            }
+            // The owner's second attempt: the first one is left through CANCEL, the menu opens again, and NO reaches the title.
+            let mut rig = waiting(Case::Free);
+            act(&mut rig.app, pad, Act::Menu);
+            to_exit(&mut rig.app, pad);
+            act(&mut rig.app, pad, Act::Down);
+            act(&mut rig.app, pad, Act::Down);
+            act(&mut rig.app, pad, Act::A);
+            let title = rig.app.world().resource::<Launcher>();
+            assert!(!title.open && !title.asking(), "{how} CANCEL: back in the game");
+            assert_eq!(exits(&rig.app), 0, "{how} CANCEL: the game was not closed");
+            assert!(rig.app.world().resource::<StartMenu>().open, "{how} CANCEL: back at the menu");
+            act(&mut rig.app, pad, Act::B);
+            assert!(!rig.app.world().resource::<StartMenu>().open, "{how}: B closes the menu");
+            to_the_question(&mut rig.app, pad);
+            act(&mut rig.app, pad, Act::Right);
+            act(&mut rig.app, pad, Act::A);
+            for _ in 0..3 {
+                rig.app.update();
+            }
+            assert!(rig.app.world().resource::<Launcher>().open, "{how} second try: NO reaches the title screen");
+            assert_eq!(exits(&rig.app), 0, "{how} second try: the game was not closed");
+            let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
+            // B in the field with nothing open never closes the game.
+            let mut rig = waiting(Case::Free);
+            act(&mut rig.app, pad, Act::B);
+            rig.app.update();
+            assert_eq!(exits(&rig.app), 0, "{how}: B with nothing open closed the game");
+            let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
+            // QUIT THE GAME is its own entry and closes the game when chosen (and B on its question stays in the game).
+            let mut rig = waiting(Case::Free);
+            act(&mut rig.app, pad, Act::Menu);
+            to_exit(&mut rig.app, pad);
+            act(&mut rig.app, pad, Act::Down);
+            act(&mut rig.app, pad, Act::A);
+            if rig.app.world().resource::<Launcher>().asking() {
+                act(&mut rig.app, pad, Act::B);
+                assert_eq!(exits(&rig.app), 0, "{how}: B on QUIT THE GAME's question closed the game");
+                act(&mut rig.app, pad, Act::Menu);
+                to_exit(&mut rig.app, pad);
+                act(&mut rig.app, pad, Act::Down);
+                act(&mut rig.app, pad, Act::A);
+                act(&mut rig.app, pad, Act::Right);
+                act(&mut rig.app, pad, Act::A);
+            }
+            assert!(exits(&rig.app) > 0, "{how}: QUIT THE GAME closes the game");
+            let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
+        }
     }
 
     /// Nothing the game writes is written while a script waits (field_control_avatar.c: input is not processed while a script's context

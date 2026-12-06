@@ -1429,6 +1429,188 @@
     -8.0
    ],
    "sharpness": 0.02
+  },
+  {
+   "map": "route23",
+   "area": "area01",
+   "model": "road023_00",
+   "root": [
+    -0.25,
+    -0.5
+   ],
+   "how": "chain from indigo_plateau, settled",
+   "band": [
+    0,
+    24,
+    20,
+    160
+   ],
+   "cave": false,
+   "score": 1.234,
+   "registration": [
+    0.0,
+    -4.0
+   ],
+   "sharpness": 0.034,
+   "chain_start": [
+    -0.5,
+    2.25
+   ],
+   "strip_scores": [
+    0.0,
+    0.0,
+    0.258,
+    0.422,
+    0.333,
+    0.166,
+    0.165,
+    1.144,
+    1.355,
+    1.106,
+    1.131,
+    1.202,
+    0.2,
+    0.235,
+    0.338,
+    0.551
+   ]
+  },
+  {
+   "map": "route23",
+   "area": "area01",
+   "model": "road023_2_00",
+   "root": [
+    -0.25,
+    -0.5
+   ],
+   "how": "chain from indigo_plateau, shared with road023_00",
+   "band": [
+    0,
+    24,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 0.11,
+   "registration": [
+    -1.0,
+    -1.0
+   ],
+   "sharpness": 0.011,
+   "chain_start": [
+    -0.5,
+    2.25
+   ],
+   "strip_scores": [
+    0.488,
+    0.355,
+    0.315,
+    0.265,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "map": "indigo_plateau",
+   "area": "area01",
+   "model": "town010_00",
+   "root": [
+    -0.5,
+    22.25
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    24,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.623,
+   "registration": [
+    -0.5,
+    22.25
+   ],
+   "sharpness": 0.133
+  },
+  {
+   "map": "victory_road_1f",
+   "area": "r023d01",
+   "model": "r023d0101_00",
+   "root": [
+    -1.25,
+    -1.25
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    48,
+    0,
+    22
+   ],
+   "cave": true,
+   "score": 0.712,
+   "registration": [
+    -1.25,
+    -1.25
+   ],
+   "sharpness": 0.109
+  },
+  {
+   "map": "victory_road_2f",
+   "area": "r023d01",
+   "model": "r023d0102_00",
+   "root": [
+    -108.75,
+    -9.0
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    51,
+    0,
+    22
+   ],
+   "cave": true,
+   "score": 0.336,
+   "registration": [
+    -108.75,
+    -9.0
+   ],
+   "sharpness": 0.152
+  },
+  {
+   "map": "victory_road_3f",
+   "area": "r023d01",
+   "model": "r023d0103_00",
+   "root": [
+    -219.25,
+    -3.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    45,
+    0,
+    22
+   ],
+   "cave": true,
+   "score": 0.431,
+   "registration": [
+    -219.25,
+    -3.75
+   ],
+   "sharpness": 0.164
   }
  ],
  "pending": [],

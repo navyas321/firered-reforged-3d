@@ -34,6 +34,39 @@ const FRAME_PER_DISTANCE: f32 = 0.7679;
 const WARM_FRAMES: u32 = 90;
 /// A model counts as at least this tall (metres) when a piece is measured on it.
 const MIN_HEIGHT_M: f32 = 0.3;
+/// THE STAGE UNIT (the one rule that sizes every move's effects from the actual stage): a piece is measured on its Pokemon's own
+/// height, but never on less than this part of the distance between the user and the target on the stage, nor than this part of the
+/// frame's height at the middle of the two (as the battle's own camera sees it). A small Pokemon on a stage whose two stand far
+/// apart then still throws an effect a player can see; a big one is measured on its own height as before.
+const UNIT_PER_SEPARATION: f32 = 0.22;
+const UNIT_PER_FRAME: f32 = 0.12;
+/// THE FLOOR RULE (see THE REACH RULE below): a piece is never smaller than its role's share (`min_screen` times this) of the target's
+/// reach at the piece's own distance, so the floor is frame-relative like the stage unit, never a number for one move.
+const FLOOR_K: f32 = 8.3;
+/// THE REACH RULE: every effect is sized from the target's SCREEN size, not from world units. The reach is the target's height as a
+/// part of the frame's height at the camera (its bounds through the battle's lens), never under this part of the frame: a far, small
+/// target and a near one both get an effect a player reads. Everything below is measured in `reach_m`, the reach in metres at a piece's
+/// own distance from the camera.
+const MIN_REACH_FRAC: f32 = 0.25;
+/// What lands on the target at the hit covers at least the target's reach across (a radius of this part of it).
+const COVER_PER_REACH: f32 = 0.5;
+/// THE SKIN RULE: a piece that lands on the target's body is laid on the body's camera-facing surface, this part of the target's own
+/// height towards the camera from the joint (a body's half width), so the depth test does not hide it inside the body.
+const SKIN_PER_HEIGHT: f32 = 0.35;
+/// THE CORE RULE: every additive (unlit, light-adding) piece has an alpha-blended core of its own colour beside it, this part of its
+/// size and opacity, so it reads on sand and snow where added light vanishes.
+const CORE_SCALE: f32 = 0.8;
+const CORE_ALPHA: f32 = 0.6;
+
+/// The least height (metres) a piece is measured on in this battle: from where the two Pokemon stand and where the battle's own
+/// camera stands (the layout's, so it holds still while the director's shots swing the real camera). Horizontal distance only;
+/// a move on its own user (no distance) is measured by the camera alone. Always finite and above zero.
+pub(super) fn stage_unit(eye: Vec3, user: Vec3, target: Vec3) -> f32 {
+    let apart = Vec3::new(user.x - target.x, 0., user.z - target.z).length();
+    let away = (eye - (user + target) * 0.5).length();
+    let unit = (UNIT_PER_SEPARATION * apart).max(UNIT_PER_FRAME * FRAME_PER_DISTANCE * away);
+    if unit.is_finite() { unit.max(MIN_HEIGHT_M) } else { MIN_HEIGHT_M }
+}
 /// A Pokemon that has gone from the stage (it fainted in the look) keeps its last height; before any is known, this.
 const UNKNOWN_HEIGHT_M: f32 = 0.7;
 
@@ -108,6 +141,7 @@ pub(super) fn models_on_look(
     let target_side = if look.at_self { look.side } else { look.target };
     let spot = |side: usize| layout.battler(side) + director.player.body[side];
     let (user, target) = (spot(look.side), spot(target_side));
+    let unit = stage_unit(layout.eye(), layout.battler(look.side), layout.battler(target_side));
     let u = (look.t / look.row_length.max(0.01)).clamp(0., 1.);
     for (_, m, mut tr, mut vis) in &mut live {
         let Some(part) = row.models.get(m.index).filter(|_| m.serial == look.serial) else { continue };
@@ -122,7 +156,7 @@ pub(super) fn models_on_look(
             Place::Over => target + Vec3::Y * heights[target_side] * 2.,
             Place::Mid => (user + target) * 0.5 + Vec3::Y * heights[look.side] * 0.5,
         };
-        let height = if part.on == Side::User { heights[look.side] } else { heights[target_side] };
+        let height = (if part.on == Side::User { heights[look.side] } else { heights[target_side] }).max(unit);
         tr.translation = place(part.from).lerp(place(part.to), w);
         tr.scale = Vec3::splat((part.r * height).max(0.1));
         *vis = Visibility::Inherited;
@@ -174,6 +208,16 @@ pub(super) fn warm_set() -> &'static WarmSet {
                         for i in 0..=move_kit::AGE_STEPS {
                             let alpha = mesh_alpha(m, i as f32 / move_kit::AGE_STEPS as f32);
                             keys.extend(move_kit::key_of(picture, 0, m.additive(), rgb, alpha));
+                            // THE CORE RULE: the piece's alpha-blended core, in the type's own colour.
+                            if m.additive() {
+                                keys.extend(move_kit::key_of(picture, 0, false, ramp[1], alpha * CORE_ALPHA));
+                            }
+                        }
+                        if m.additive() {
+                            let core = (Some(m.shape), picture.map(str::to_string), false);
+                            if !variants.contains(&core) {
+                                variants.push(core);
+                            }
                         }
                     }
                     Piece::Emitter(e) => {
@@ -182,6 +226,12 @@ pub(super) fn warm_set() -> &'static WarmSet {
                         if !variants.contains(&v) {
                             variants.push(v);
                         }
+                        if e.blend != "alpha" {
+                            let core = (None, Some(e.picture.clone()), false);
+                            if !variants.contains(&core) {
+                                variants.push(core);
+                            }
+                        }
                         let ramp = e.ramp.map_or(ramp, |r| r.map(|c| [f32::from(c[0]) / 255., f32::from(c[1]) / 255., f32::from(c[2]) / 255.]));
                         for i in 0..=move_kit::AGE_STEPS {
                             let age = i as f32 / move_kit::AGE_STEPS as f32;
@@ -189,6 +239,9 @@ pub(super) fn warm_set() -> &'static WarmSet {
                             // (The emitter's own count of frames, held to the picture's sheet, as draw_particle does.)
                             let frame = move_kit::emitter_frame(e, age).min(frames.saturating_sub(1));
                             keys.extend(move_kit::key_of(Some(e.picture.as_str()), frame, e.blend != "alpha", rgb, move_kit::emitter_alpha(e, age)));
+                            if e.blend != "alpha" {
+                                keys.extend(move_kit::key_of(Some(e.picture.as_str()), frame, false, ramp[1], move_kit::emitter_alpha(e, age) * CORE_ALPHA));
+                            }
                         }
                     }
                 }
@@ -269,6 +322,32 @@ fn mesh_alpha(part: &Part, w: f32) -> f32 {
 pub(super) struct LookPart {
     piece: usize,
     copy: u32,
+    /// The alpha-blended core of an additive piece (THE CORE RULE), drawn beside the piece itself.
+    core: bool,
+}
+
+/// Whether a piece adds light (its blend is not alpha / dark).
+fn additive_piece(piece: &Piece) -> bool {
+    match piece {
+        Piece::Mesh(m) => m.additive(),
+        Piece::Emitter(e) => e.blend != "alpha",
+    }
+}
+
+/// How many entities a row's parts are made as: a piece's copies or particles, and a core beside each of an additive one's (the
+/// library's `dense` emitters are made as none when it draws them).
+#[cfg(test)]
+fn entities_of(parts: &[Piece], dense_on: bool) -> usize {
+    parts
+        .iter()
+        .map(|p| {
+            let (count, own) = match p {
+                Piece::Mesh(m) => (m.count.max(1) as usize, true),
+                Piece::Emitter(e) => (e.count as usize, move_kit::dense_or_own(e, dense_on) != move_kit::Emitting::Dense),
+            };
+            if own { count * if additive_piece(p) { 2 } else { 1 } } else { 0 }
+        })
+        .sum()
 }
 
 /// What a side's Pokemon gives the look this frame: where its feet are, how tall it is, and the places of its effect joints.
@@ -420,18 +499,23 @@ pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, clear: &Handle<StandardM
                 (e.count, kit.quad.clone())
             }
         };
+        let cores = if additive_piece(piece) { 2 } else { 1 };
         for copy in 0..count {
-            c.spawn((
-                LookPart { piece: i, copy },
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(clear.clone()),
-                Transform::default(),
-                GlobalTransform::default(),
-                Visibility::Hidden,
-                bevy::light::NotShadowCaster,
-                bevy::light::NotShadowReceiver,
-            ));
-            made += 1;
+            for core in 0..cores {
+                c.spawn((
+                    LookPart { piece: i, copy, core: core == 1 },
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(clear.clone()),
+                    Transform::default(),
+                    GlobalTransform::default(),
+                    Visibility::Hidden,
+                    bevy::light::NotShadowCaster,
+                    bevy::light::NotShadowReceiver,
+                    // The pieces are placed after the frame's visibility pass has read their boxes: a box a frame old must never hide one.
+                    bevy::camera::visibility::NoFrustumCulling,
+                ));
+                made += 1;
+            }
         }
     }
     made
@@ -475,7 +559,7 @@ pub(super) static DENSE_MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::
 /// What a `dense` emitter piece asks of the library: the kit's own numbers (count over its time, life, speed, spread, gravity, size,
 /// colours, picture) turned into the library's, with many small particles where the kit draws a few quads. `secs` is the look's
 /// length, `height` the metres of the Pokemon the piece is measured on.
-fn dense_spec_of(e: &Emitter, ramp: &[[f32; 3]; 3], height: f32, secs: f32, way: Vec3, picture: Handle<Image>) -> dense::DenseSpec {
+fn dense_spec_of(e: &Emitter, ramp: &[[f32; 3]; 3], (height, size_height): (f32, f32), secs: f32, way: Vec3, picture: Handle<Image>) -> dense::DenseSpec {
     use dense::{DenseKind, DenseSpec};
     let kind = match e.dense_kind.as_str() {
         "fire" => DenseKind::Fire,
@@ -493,7 +577,7 @@ fn dense_spec_of(e: &Emitter, ramp: &[[f32; 3]; 3], height: f32, secs: f32, way:
     spec.life = (e.life * secs).clamp(0.2, 2.5);
     // A few dozen kit quads become hundreds of small particles a second (the library caps what fits in one emitter).
     spec.rate = e.count as f32 / window * DENSE_PER_QUAD;
-    spec.size = ((e.size[0] * height * 0.6).max(0.02), (e.size[1] * height * 0.6).max(0.01));
+    spec.size = ((e.size[0] * size_height * 0.6).max(0.02), (e.size[1] * size_height * 0.6).max(0.01));
     spec.speed = e.speed * height;
     spec.spread = match e.aim {
         Aim::Out => std::f32::consts::PI,
@@ -605,18 +689,40 @@ pub(super) fn draw(
         let m = if a.user { &user } else { &target };
         Some(m.at(&a.joint))
     };
-    let (start, end) = (place_of(&row.start).unwrap_or(user.feet), place_of(&row.end).unwrap_or(target.feet));
     let ramp = move_looks::type_ramp(&row.kind);
     let tint = ramp[1];
     let facing = camera.iter().next().map_or(Quat::IDENTITY, |g| g.compute_transform().rotation);
-    let eye = camera.iter().next().map_or(Vec3::ZERO, |g| g.translation());
+    // (With no scene camera the battle's own eye stands in: never the world's origin.)
+    let eye = camera.iter().next().map_or(layout.eye(), |g| g.translation());
+    // THE SKIN RULE: a joint of the TARGET's body (not its feet) is a place inside the body; a piece that starts or ends there is laid on
+    // the body's surface facing the camera, so the depth test does not hide it in the body.
+    let skin = |text: &str| -> Vec3 {
+        let Some(a) = move_looks::anchor(text).filter(|a| !a.user && a.joint != "feet") else { return Vec3::ZERO };
+        let at = target.at(&a.joint);
+        Vec3::new(eye.x - at.x, 0., eye.z - at.z).normalize_or_zero() * SKIN_PER_HEIGHT * target.height.max(MIN_HEIGHT_M)
+    };
+    let (start, end) = (
+        place_of(&row.start).unwrap_or(user.feet) + skin(&row.start),
+        place_of(&row.end).unwrap_or(target.feet) + skin(&row.end),
+    );
     // The floor of a part's size: never under about one and a half hundredths of the frame's height on screen (the frame is
     // 2 tan(21 degrees) of the distance high at the battle's camera), so a small part is seen in the wide frame.
-    let floor = |p: Vec3, min_screen: f32| min_screen * FRAME_PER_DISTANCE * (p - eye).length() * 0.5;
+    // THE REACH RULE: the target's bounds through the lens (its height over the frame's height at its distance), at least MIN_REACH_FRAC of
+    // the frame; a piece's floor is its role's share of that reach at the piece's own distance (`min_screen` says the role: a spark 0.02,
+    // a streak 0.025, a flash 0.06, a blast 0.10; the share is 8.3 times it, so a blast is half the reach across and a spark a sixth).
+    let target_dist = (target.feet + Vec3::Y * 0.5 * target.height.max(MIN_HEIGHT_M) - eye).length().max(0.5);
+    let reach_frac = (target.height.max(MIN_HEIGHT_M) / (FRAME_PER_DISTANCE * target_dist)).max(MIN_REACH_FRAC);
+    let reach_m = |p: Vec3| reach_frac * FRAME_PER_DISTANCE * (p - eye).length();
+    let floor = |p: Vec3, min_screen: f32| FLOOR_K * reach_m(p) * min_screen;
     // A piece is measured on the model its row names (never under MIN_HEIGHT_M): what a Pokemon shoots by its own height, what
     // lands on the target by the target's.
-    let height_of = |side: Side| (if side == Side::User { user.height } else { target.height }).max(MIN_HEIGHT_M);
-    let over = end + Vec3::Y * 2. * target.height.max(MIN_HEIGHT_M);
+    // Where a piece rises, spreads and sits off its joint goes by the Pokemon's OWN height (`own_of`); only its SIZE takes the stage
+    // unit (`size_of`: never on less than `stage_unit`).
+    let unit = stage_unit(layout.eye(), layout.battler(look.side), layout.battler(target_side));
+    let own_of = |side: Side| (if side == Side::User { user.height } else { target.height }).max(MIN_HEIGHT_M);
+    let size_of = |side: Side| own_of(side).max(unit);
+    // What falls on the target (a bolt, rocks) starts above it by at least its reach (a far, small target is struck from as high as a near one).
+    let over = place_of(&row.end).unwrap_or(target.feet) + Vec3::Y * 2. * target.height.max(MIN_HEIGHT_M).max(reach_m(target.feet)) ;
     let at = |p: Place| match p {
         Place::Start => start,
         Place::End => end,
@@ -628,11 +734,13 @@ pub(super) fn draw(
         let Some(piece) = row.parts.get(lp.piece) else { continue };
         let want = match piece {
             Piece::Emitter(e) => {
-                let height = height_of(e.on);
+                // What lands on the target is measured on its reach (THE REACH RULE): a cluster of flames over it is as big as it looks.
+                let land = if e.on == Side::Target && e.from == Place::End && e.to == Place::End { reach_m(end) } else { 0. };
+                let (height, size_height) = (own_of(e.on).max(land), size_of(e.on).max(land));
                 let (from, to) = (at(e.from), at(e.to));
                 let origin = |p: f32| move_kit::path_point(e.path, e.bend, from, to, p);
-                let scene = move_kit::Scene { origin: &origin, way: to - from, height, secs, dir: f32::from(row.dir), serial: look.serial, piece: lp.piece as u32 };
-                move_kit::particle(e, lp.copy, u, &scene).and_then(|pt| draw_particle(e, &pt, &ramp, tint, row.kind.as_str(), facing, floor(pt.pos, e.min_screen), (&kit, &mut mats, &mut assets)).map(|(t, m)| (t, m)))
+                let scene = move_kit::Scene { origin: &origin, way: to - from, height, size_height, secs, dir: f32::from(row.dir), serial: look.serial, piece: lp.piece as u32 };
+                move_kit::particle(e, lp.copy, u, &scene).and_then(|pt| draw_particle(e, &pt, &ramp, tint, row.kind.as_str(), facing, floor(pt.pos, e.min_screen), lp.core, (&kit, &mut mats, &mut assets)).map(|(t, m)| (t, m)))
             }
             Piece::Mesh(part) => {
                 let delay = lp.copy as f32 * part.lag;
@@ -642,7 +750,9 @@ pub(super) fn draw(
                 } else {
                     // MO-17: what lands on the target at the hit is as big as the damage it did (the middle size is unchanged).
                     let burst = if part.on == Side::Target && part.from == Place::End && part.to == Place::End { firered_native_prototype::answers::burst_k(director.player.size.unwrap_or(1)) } else { 1. };
-                    draw_mesh(part, lp, (u - s) / (e - s), &row, &at, (user.feet, height_of(part.on) * burst), &floor, tint, facing, (&kit, &mut mats, &mut assets))
+                    // What lands on the target covers at least its reach across (THE REACH RULE).
+                    let cover = if part.on == Side::Target && part.from == Place::End && part.to == Place::End { COVER_PER_REACH * reach_m(end) } else { 0. };
+                    draw_mesh(part, lp, (u - s) / (e - s), &row, &at, (user.feet, own_of(part.on), size_of(part.on) * burst, cover), &floor, tint, facing, (&kit, &mut mats, &mut assets))
                 }
             }
         };
@@ -686,7 +796,8 @@ pub(super) fn draw(
                         }
                     }
                     None => {
-                        let mut spec = dense_spec_of(e, &ramp, height_of(e.on), secs, to - from, kit.picture(&e.picture));
+                        let land = if e.on == Side::Target && e.from == Place::End && e.to == Place::End { reach_m(end) } else { 0. };
+                        let mut spec = dense_spec_of(e, &ramp, (own_of(e.on).max(land), size_of(e.on).max(land)), secs, to - from, kit.picture(&e.picture));
                         // Never smaller on the screen than the kit's own quad would be (a far or small Pokemon's particles are still seen).
                         let least = floor(place, e.min_screen) * 0.6;
                         spec.size = (spec.size.0.max(least), spec.size.1.max(least));
@@ -724,13 +835,22 @@ fn draw_particle(
     _kind: &str,
     facing: Quat,
     floor: f32,
+    core: bool,
     (kit, mats, assets): (&Kit, &mut Materials, &mut Assets<StandardMaterial>),
 ) -> Option<(Transform, Handle<StandardMaterial>)> {
     let ramp = e.ramp.map_or(*type_ramp, |r| r.map(|c| [f32::from(c[0]) / 255., f32::from(c[1]) / 255., f32::from(c[2]) / 255.]));
-    let rgb = move_kit::ramp_colour(&ramp, pt.age, e.white);
+    let additive = e.blend != "alpha";
+    if core && !additive {
+        return None;
+    }
     let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
-    let material = mats.get(assets, kit, Some(e.picture.as_str()), pt.frame.min(frames - 1), e.blend != "alpha", rgb, pt.alpha)?;
-    let radius = pt.radius.max(floor).min(1.8f32.max(floor));
+    // THE CORE RULE: the core is alpha-blended, in the ramp's own colour, a part of the particle's size and opacity.
+    let material = if core {
+        mats.get(assets, kit, Some(e.picture.as_str()), pt.frame.min(frames - 1), false, ramp[1], pt.alpha * CORE_ALPHA)?
+    } else {
+        mats.get(assets, kit, Some(e.picture.as_str()), pt.frame.min(frames - 1), additive, move_kit::ramp_colour(&ramp, pt.age, e.white), pt.alpha)?
+    };
+    let radius = pt.radius.max(floor).min(1.8f32.max(floor)) * if core { CORE_SCALE } else { 1. };
     Some((Transform::from_translation(pt.pos).with_rotation(facing).with_scale(Vec3::splat(2. * radius)), material))
 }
 
@@ -742,7 +862,7 @@ fn draw_mesh(
     w: f32,
     row: &move_looks::Row,
     at: &dyn Fn(Place) -> Vec3,
-    (user_feet, height): (Vec3, f32),
+    (user_feet, height, size_height, cover): (Vec3, f32, f32, f32),
     floor: &dyn Fn(Vec3, f32) -> f32,
     tint: [f32; 3],
     facing: Quat,
@@ -750,14 +870,17 @@ fn draw_mesh(
 ) -> Option<(Transform, Handle<StandardMaterial>)> {
     let (from, to) = (at(part.from), at(part.to));
     let reach = to - from;
-    let wanted = part.r * height * (part.grow[0] + (part.grow[1] - part.grow[0]) * w);
+    // (`height` is the Pokemon's own: where the piece rises, spreads and sits; `size_height` only sizes it.)
+    let wanted = part.r * size_height * (part.grow[0] + (part.grow[1] - part.grow[0]) * w);
     let least = floor(from.lerp(to, w), part.min_screen);
-    let r = wanted.max(least).min(1.8f32.max(least));
-    // Colour and opacity.
+    let r = wanted.max(least).max(cover).min(1.8f32.max(least).max(cover)) * if lp.core { CORE_SCALE } else { 1. };
+    // Colour and opacity. THE CORE RULE: an additive piece's core is alpha-blended, in the type's own colour, a part of its opacity.
     let alpha = mesh_alpha(part, move_kit::age_step(w));
-    let rgb = part.colour(tint);
+    if lp.core && !part.additive() {
+        return None;
+    }
     let picture = (part.shape == Shape::Glow).then_some("soft");
-    let material = mats.get(assets, kit, picture, 0, part.additive(), rgb, alpha)?;
+    let material = if lp.core { mats.get(assets, kit, picture, 0, false, tint, alpha * CORE_ALPHA)? } else { mats.get(assets, kit, picture, 0, part.additive(), part.colour(tint), alpha)? };
     // Where: along the mover's path, round a circle for copies, rising.
     let mut p = move_kit::path_point(part.path, part.bend, from, to, w);
     if part.spread > 0. && part.count > 1 {
@@ -786,6 +909,19 @@ fn draw_mesh(
             Transform::from_translation(p).with_rotation(Quat::from_rotation_arc(Vec3::Y, up)).with_scale(Vec3::new(r, r * 1.8, r))
         }
         Shape::Cylinder => Transform::from_translation(p).with_rotation(Quat::from_rotation_arc(Vec3::Y, way)).with_scale(Vec3::new(r, r * 2., r)),
+        Shape::Streak if part.jag > 0. && part.count > 1 => {
+            // THE BOLT RULE: this copy is one segment of a jagged bolt, between two nodes that swing to alternate sides of the line.
+            let n = part.count;
+            let right = facing * Vec3::X;
+            let node = |k: u32| {
+                let side = if k == 0 || k >= n { 0. } else if k % 2 == 1 { 1. } else { -1. };
+                from.lerp(to, k as f32 / n as f32) + right * side * part.jag * reach.length()
+            };
+            let (a, b) = (node(lp.copy), node(lp.copy + 1));
+            let span = b - a;
+            let len = span.length().max(0.02);
+            Transform::from_translation((a + b) * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::Y, span / len)).with_scale(Vec3::new(r, len * 1.05, r))
+        }
         Shape::Streak => {
             // The head runs from the start to the end; its tail follows `tail` of the way behind.
             let head = move_kit::path_point(part.path, part.bend, from, to, w);
@@ -806,6 +942,7 @@ pub(super) struct LookMark {
     born: f32,
     at: Vec3,
     tint: [f32; 3],
+    side: usize,
 }
 
 /// The marks a hit leaves (the director's `mark`, once for each): a scorch, a puddle, frost, a crack, cut grass, dust. They are the one thing
@@ -833,6 +970,14 @@ pub(super) fn marks(
         let layout = battle_stage::Layout::of(&screen);
         let at = layout.battler(ev.side.min(layout.count() - 1));
         let tint = move_looks::type_ramp(if ev.kind.is_empty() { "NORMAL" } else { ev.kind.as_str() })[1];
+        if ev.clear {
+            for (e, m, ..) in &live {
+                if m.side == ev.side {
+                    c.entity(e).despawn();
+                }
+            }
+            return;
+        }
         // MO-30: at most six alive; the oldest go first.
         let mut alive: Vec<(f32, Entity)> = live.iter().map(|(e, m, ..)| (m.born, e)).collect();
         alive.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -844,7 +989,7 @@ pub(super) fn marks(
         for (name, scale) in &ev.marks {
             let Some(part) = big_moments::mark_part(name, *scale) else { continue };
             c.spawn((
-                LookMark { part, born: now, at, tint },
+                LookMark { part, born: now, at, tint, side: ev.side },
                 Mesh3d(kit.ring.clone()),
                 MeshMaterial3d(mats.clear.clone()),
                 Transform::default(),
@@ -886,6 +1031,20 @@ mod tests {
         r.body = body.into();
         r.fast = fast;
         r
+    }
+
+    /// The stage unit: a Pokemon far from its target is measured on the stage, a huge one on itself, and no stage gives zero or a
+    /// number that is not one (the user on itself, both on one spot, a camera on top of them).
+    #[test]
+    fn the_stage_unit_grows_with_the_distance_and_the_camera_and_is_never_zero() {
+        let layout = battle_stage::Layout::SINGLE;
+        let (a, b) = (layout.battler(0), layout.battler(1));
+        let unit = stage_unit(layout.eye(), a, b);
+        assert!(unit > 0.5, "a tiny Pokemon on the single stage is measured on a stage unit of {unit}");
+        assert!(stage_unit(layout.eye(), a, a) > 0.3, "a move on its own user is measured by the camera");
+        assert!(stage_unit(layout.eye(), a, b + Vec3::new(0., 0., -4.)) > unit, "farther apart, bigger");
+        assert!(stage_unit(a, a, a).is_finite() && stage_unit(a, a, a) >= MIN_HEIGHT_M);
+        assert!(stage_unit(Vec3::splat(f32::NAN), a, b) >= MIN_HEIGHT_M);
     }
 
     /// ML-15 (a): a move that touches carries the user to striking distance of the target by both sizes, it is there at the
@@ -959,8 +1118,8 @@ mod spawn_tests {
         let finishing = |world: &mut bevy::ecs::world::World| world.query::<&dense::DenseEnding>().iter(world).count();
         let look = |serial: u32, t: f32| battle_director::Look { serial, side: 0, target: 1, move_id: "MOVE_EMBER".into(), at_self: false, charging: false, t, length: 1., turn: 0, row_length: 1., hit_secs: 0., delay: 0. };
         let row = move_looks::looks().row("MOVE_EMBER").unwrap();
-        let all: usize = row.parts.iter().map(|p| match p { Piece::Mesh(m) => m.count.max(1) as usize, Piece::Emitter(e) => e.count as usize }).sum();
-        let dense_quads: usize = row.parts.iter().map(|p| match p { Piece::Emitter(e) if e.dense => e.count as usize, _ => 0 }).sum();
+        let all = entities_of(&row.parts, false);
+        let dense_quads = all - entities_of(&row.parts, true);
         assert!(dense_quads > 0, "EMBER has dense emitters");
         // The row's own dense emitters' times (generated, so read here and not written down): who is alive at a moment of the look.
         let mut dense_times: Vec<(f32, f32)> = row.parts.iter().filter_map(|p| if let Piece::Emitter(e) = p { Some(e).filter(|e| e.dense) } else { None }).map(|e| (e.t0, e.t1)).collect();
@@ -1038,8 +1197,8 @@ mod spawn_tests {
             let row = looks.row_for(id, false).unwrap();
             let ramp = move_looks::type_ramp(&row.kind);
             let part = row.parts.iter().find_map(|p| if let Piece::Mesh(m) = p { Some(m) } else { None }).unwrap();
-            let lp = LookPart { piece: 0, copy: 0 };
-            let (_, handle) = draw_mesh(part, &lp, 0.5, &row, &at, (Vec3::ZERO, 1.), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets)).unwrap();
+            let lp = LookPart { piece: 0, copy: 0, core: false };
+            let (_, handle) = draw_mesh(part, &lp, 0.5, &row, &at, (Vec3::ZERO, 1., 1., 0.), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets)).unwrap();
             assert_eq!(assets.get(&handle).unwrap().alpha_mode, mode, "{id}");
         }
     }
@@ -1072,14 +1231,18 @@ mod spawn_tests {
                         let at = n as f32 / MOMENTS as f32;
                         match piece {
                             Piece::Emitter(e) => {
-                                let scene = move_kit::Scene { origin: &origin, way: Vec3::X, height: 1., secs: 1., dir: 1., serial: 1, piece: i as u32 };
+                                let scene = move_kit::Scene { origin: &origin, way: Vec3::X, height: 1., size_height: 1., secs: 1., dir: 1., serial: 1, piece: i as u32 };
                                 if let Some(pt) = move_kit::particle(e, 0, e.t0 + at * e.life, &scene) {
-                                    draw_particle(e, &pt, &ramp, ramp[1], row.kind.as_str(), Quat::IDENTITY, 0., (&kit, &mut mats, &mut assets));
+                                    for core in [false, true] {
+                                        draw_particle(e, &pt, &ramp, ramp[1], row.kind.as_str(), Quat::IDENTITY, 0., core, (&kit, &mut mats, &mut assets));
+                                    }
                                 }
                             }
                             Piece::Mesh(part) => {
-                                let lp = LookPart { piece: i, copy: 0 };
-                                draw_mesh(part, &lp, at, &row, &|p| if p == Place::Start { Vec3::ZERO } else { Vec3::X }, (Vec3::ZERO, 1.), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets));
+                                for core in [false, true] {
+                                    let lp = LookPart { piece: i, copy: 0, core };
+                                    draw_mesh(part, &lp, at, &row, &|p| if p == Place::Start { Vec3::ZERO } else { Vec3::X }, (Vec3::ZERO, 1., 1., 0.), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets));
+                                }
                             }
                         }
                         assert_eq!(mats.made, warmed, "{id} (charging {charging}), piece {i}, at {at} of its life");
@@ -1118,10 +1281,7 @@ mod spawn_tests {
         schedule.add_systems((body, draw).chain());
         let pieces = |world: &mut bevy::ecs::world::World| world.query::<&LookPart>().iter(world).count();
         let look = |serial: u32, id: &str| battle_director::Look { serial, side: 0, target: 1, move_id: id.into(), at_self: false, charging: false, t: 0.2, length: 1., turn: 0, row_length: 1., hit_secs: 0., delay: 0. };
-        let counts = |id: &str| {
-            let row = move_looks::looks().row(id).unwrap();
-            row.parts.iter().map(|p| match p { Piece::Mesh(m) => m.count.max(1) as usize, Piece::Emitter(e) => e.count as usize }).sum::<usize>()
-        };
+        let counts = |id: &str| entities_of(&move_looks::looks().row(id).unwrap().parts, false);
         let materials_before = world.resource::<Assets<StandardMaterial>>().len();
         // A look begins: its pieces are made (the frame after, they are drawn).
         world.resource_mut::<battle_director::Director>().player.look = Some(look(1, "MOVE_TACKLE"));

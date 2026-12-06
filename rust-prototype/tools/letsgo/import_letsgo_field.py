@@ -61,6 +61,7 @@ MAPS = {
     'vermilion': dict(north=True),
     'route6': dict(north=True),
     'route11': dict(north=True),
+    'ssanne_exterior': dict(),   # 0.18.0: FireRed's S.S. ANNE dock is the harbour of Vermilion's south edge: its pier, sea and ship (HARBOURS)
     # S45 (0.18.0, the look of stretches 4 and 5): every outdoor map of Celadon, Lavender, Rock Tunnel's outside, Routes 7 to 10 and 12 to 18
     # (the Cycling Road is Routes 16 to 18), Fuchsia and the Safari Zone. The outdoor maps take V-1's rules (`north`), Rock Tunnel's two caves Mt. Moon's. Their rows are `pending` in
     # letsgo_roots.json until register_areas.py places them (the importer skips a map the table has no row for); the Safari Zone's four
@@ -85,6 +86,13 @@ MAPS = {
     'safari_zone_east': dict(north=True),
     'safari_zone_north': dict(north=True),
     'safari_zone_west': dict(north=True),
+    # S8 (0.17.1, the look of stretch 8): Route 23 and the Indigo Plateau's outside take V-1's rules (`north`); Victory Road's three floors are
+    # caves like Rock Tunnel's (walls, no ground, no sky; SF-10). Their rows were placed by register_areas.py beside the shipped ones.
+    'route23': dict(north=True),
+    'indigo_plateau': dict(north=True),
+    'victory_road_1f': dict(),
+    'victory_road_2f': dict(),
+    'victory_road_3f': dict(),
     'viridian': dict(),
     'pewter': dict(),
     'viridian_forest': dict(),
@@ -116,6 +124,25 @@ def plan():
     for r in json.load(open(register_areas.TABLE, encoding='utf-8'))['models']:
         out.setdefault(r['map'], []).append(r)
     return out
+
+
+_AREA_GROUND = {}
+
+
+def area_ground_sums(area, models):
+    """0.17.1: the ground faces of every model the table puts in `area` (caves apart), as world_fit.ground_sums adds them; made once per area."""
+    if area not in _AREA_GROUND:
+        acc, total = [0.0, 0.0, 0.0], 0.0
+        for rows in plan().values():
+            for r in rows:
+                if r['area'] != area or r['cave']:
+                    continue
+                rec = models.get(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
+                a, t = world_fit.ground_sums(rec['m'], (r['root'][0], r['root'][1], SCALE), rec['texdir'], gf2glb.decode_vertices, gf2glb.choose, gf2glb.tex_name, scenery_kinds.is_grass, grass_only=True)
+                acc = [x + y for x, y in zip(acc, a)]
+                total += t
+        _AREA_GROUND[area] = (acc, total)
+    return _AREA_GROUND[area]
 
 
 def carried_models():
@@ -1041,7 +1068,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     for r, seam in zip(rows, seams):
         root = (r['root'][0], r['root'][1], SCALE)
         rec = models.get(r['area'], r['model'], root)
-        res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'])
+        res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')))
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
     # CE-3: a bridge's deck is the ground of the cells one walks on over it: it goes into the model's height map (where the model has
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
@@ -1519,6 +1546,14 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                                      gf2glb.choose, gf2glb.tex_name, terrain.is_ground)
             tints.update({d: v for d, v in t.items() if reach[d] and d not in tints})
         heights['edge_tints'] = tints
+    if firered and not cave:
+        # 0.17.1: FireRed's own ground wears the colour of its Let's Go area's ground: measured over every model of the area (a map's own model
+        # may carry no ground at all), against the kit grass, one rule for every area.
+        for md in md_list:
+            t = world_fit.area_ground_tint(area_ground_sums(md['area'], models), md['rec']['texdir'])
+            if t:
+                heights['ground_tint'] = t
+                break
     if cave:
         # D-505: the cave model's own floor colour against the kit's soil: the game's fill in a ladder's opening wears it.
         for md in md_list:
@@ -1694,12 +1729,13 @@ V1_MAPS = ('route5', 'vermilion', 'route6', 'route11')   # made by V-1 (recipe 2
 S45_MAPS = ('route9', 'route10', 'lavender', 'route8', 'route7', 'celadon', 'route16', 'route17', 'route18', 'fuchsia', 'route15', 'route14', 'route13', 'route12',
             'rock_tunnel_1f', 'rock_tunnel_b1f',
             'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'safari_zone_west')   # made by S45 (0.18.0)
+S8_MAPS = ('route23', 'indigo_plateau', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f')   # made by S8 (0.17.1)
 
 
 def map_generation(mid):
-    """0 for the maps made before V-1, 1 for V-1's, 2 for stretches 4 and 5's: a map's building stand-ins (candidates) come from its own models
+    """0 for the maps made before V-1, 1 for V-1's, 2 for stretches 4 and 5's, 3 for stretch 8's: a map's building stand-ins (candidates) come from its own models
     and from older generations only, so a file made earlier never changes when a later piece is added."""
-    return 1 if mid in V1_MAPS else 2 if mid in S45_MAPS else 0
+    return 1 if mid in V1_MAPS else 2 if mid in S45_MAPS else 3 if mid in S8_MAPS else 0
 
 
 SHIPS = {
@@ -1762,6 +1798,104 @@ def make_ship(mid, rows, models, out, work):
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
 
+# 0.18.0: FireRed's SSAnne_Exterior is the same harbour as Vermilion's south edge seen from the pier: its three warps from Vermilion's
+# (22..24, 34) stand at its (31..33, 5), so one map's cells are the other's moved by (+9, -29). The scenes made for Vermilion (the pier, the
+# sea, the ship) are made again at the root moved by that offset, and the ship's leaving picture stays the one Vermilion's scene names
+# (ss_anne_screen.LETS_GO_SHIP). The pier's ground is the height map (with its holes): where a cell has no Let's Go ground under it the game
+# draws FireRed's own ground, except over water; the sea edges are the dock's three open sides (its north side is Vermilion's streets).
+HARBOURS = {'ssanne_exterior': dict(like='vermilion', shift=(9.0, -29.0))}
+
+
+def _sea_level(path, mid):
+    # The harbour sea's flat plane (its highest flat VEC3 accessor), scaled. A sea model with no flat plane is said plainly and the
+    # dock is made without sea quads (None), never a crash that stops the whole field import.
+    with open(path, 'rb') as fh:
+        data = fh.read()
+    doc = json.loads(data[20:20 + int.from_bytes(data[12:16], 'little')])
+    flat = [a['min'][1] for a in doc['accessors'] if a.get('type') == 'VEC3' and a.get('min') and a['min'][1] == a['max'][1]]
+    if not flat:
+        print('%s: the sea model %s has no flat plane, so no sea is drawn under bare pier cells (left to the game own ground)' % (mid, os.path.basename(path)), flush=True)
+        return None
+    return max(flat) * SCALE
+
+def make_exterior(mid, models, out):
+    spec = HARBOURS[mid]
+    base = plan()[spec['like']][0]['root']
+    row = dict(root=[base[0] + spec['shift'][0], base[1] + spec['shift'][1]])
+    SHIPS[mid] = dict(SHIPS[spec['like']], sea_edges=[])
+    extra, ship = make_ship(mid, [row], models, out, models.work)
+    leaving = ship.pop('leaving')
+    os.remove(os.path.join(out, os.path.basename(leaving['path'])))
+    maps = world()
+    fm = maps[mid]
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    root = (row['root'][0], row['root'][1], SCALE)
+    pier = models.get(SHIPS[mid]['pier'][0], SHIPS[mid]['pier'][1], root)
+    res, grid, holes = terrain.heightmap(pier['m'], root, w, h, holes=True)
+    heights_orig_holes = [list(r) for r in holes]
+    # The sea's surface (the harbour sea's flat plane), so the game draws sea, not a hole, on a water cell the pier's ground leaves bare.
+    sea_y = _sea_level(os.path.join(out, '%s_sea.glb' % mid), mid)
+    heights = dict(res=res, width=w, height=h, grid=grid, water=sea_y, trees=[], ponds=[], ramps=[], cover=[[1.0] * w for _ in range(h)],
+                   holes=[''.join('1' if v else '0' for v in r) for r in holes])
+    # The walkway rule: where this map's own model (the pier) leaves a dry cell without ground and the neighbour's model (here the town the
+    # harbour is the south edge of, at the same offset as the pier) covers it, the neighbour's model is drawn there, before any kit fall-back:
+    # its ground goes into the height map and its triangles over those cells into a scene of their own.
+    town_row = plan()[spec['like']][0]
+    town = models.get(town_row['area'], town_row['model'], root)
+    t_res, t_grid, t_holes = terrain.heightmap(town['m'], root, w, h, holes=True)
+    assert t_res == res, (t_res, res)
+    tiles = fm['tiles']
+
+    def dry_cell(x, z):
+        return 0 <= x < w and 0 <= z < h and tiles[z][x] != 'W'
+
+    def sample_of(x, z):
+        return int((z + 0.5) * res), int((x + 0.5) * res)
+
+    taken = 0
+    for j in range(len(grid)):
+        for i2 in range(len(grid[0])):
+            cx, cz = int(math.floor((i2 + 0.5) / res - 0.5 + 0.5)), int(math.floor((j + 0.5) / res - 0.5 + 0.5))
+            if holes[j][i2] and not t_holes[j][i2] and dry_cell(cx, cz):
+                grid[j][i2] = t_grid[j][i2]      # the walking height; the sample stays a hole (the game draws no kit ground on a neighbour's cells, and sea where the model has no piece)
+                taken += 1
+    heights['grid'] = grid
+    heights['holes'] = [''.join('1' if v else '0' for v in r) for r in holes]
+    s = SCALE
+
+    drawn_cells = set()
+
+    def town_drop(name, c):
+        if scenery_kinds.kind(name) == 'water':
+            return True
+        # A triangle stays only if its middle and its three corners (pulled a tenth in) lie over dry cells the pier leaves bare: its
+        # edge then ends on the cell's edge, never in a long wedge over the water.
+        points = [(c[0], c[1])] + [(k[0] + (c[0] - k[0]) * 0.1, k[1] + (c[1] - k[1]) * 0.1) for k in c[3]]
+        for n, (px, pz) in enumerate(points):
+            cx, cz = area_rules.cell_of(px * s + root[0], pz * s + root[1])
+            # Every point lies over a dry cell; its middle also over a cell the pier leaves bare, so a triangle across the pier's edge is kept
+            # (dropping it left a black cell where neither the town's piece nor the pier's reached).
+            if not dry_cell(cx, cz) or (n == 0 and not heights_holes_at(*sample_of(cx, cz))):
+                return True
+        for px, pz in points:
+            drawn_cells.add(area_rules.cell_of(px * s + root[0], pz * s + root[1]))
+        return False
+
+    pier_holes = [[bool(v) for v in r] for r in heights_orig_holes]
+
+    def heights_holes_at(j, i2):
+        return pier_holes[j][i2] if 0 <= j < len(pier_holes) and 0 <= i2 < len(pier_holes[0]) else False
+    town_dst = os.path.join(out, '%s_town.glb' % mid)
+    gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop)
+    extra.append(dict(path='letsgo/%s' % os.path.basename(town_dst), source='bin/archive/field/%s/%s.gfpak (the town the harbour is the south edge of, only where the pier has no ground)' % (town_row['area'], town_row['model']),
+                      sha256=hashlib.sha256(open(town_dst, 'rb').read()).hexdigest()))
+    # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
+    heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
+    json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
+    return dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right'],
+                fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
+
+
 def write_walls(out, mids=None, log=print):
     """D-260: <map>_walls.json for every map of scenery.json (or `mids`), from the scenes as written: the blocked cells that still
     show nothing on a side one meets them from. The game stands its own filler on each (models.rs reads the file, world_fill.rs
@@ -1793,10 +1927,10 @@ def main(romfs, out, work, only=None, log=print):
         # Setup shows a player the import moving and counts each "field: <area> (n of N)" line as progress (a long run
         # is never taken for a stuck one): one line as each area begins, N the areas made here.
         only = [m for m, v in MAPS.items() if not v.get('released')]
-        order = [m for m in plan() if m in only]
+        order = [m for m in plan() if m in only] + [m for m in HARBOURS if m in only]
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
-        subprocess.run([sys.executable, '-I', released, romfs, out], check=True)
+        subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. A part made alone is what a whole run makes (a map is levelled to the maps made before it, read back from
         # `out`; one made later is not yet there either way), so the files are the same ones.
@@ -1808,7 +1942,7 @@ def main(romfs, out, work, only=None, log=print):
         done = 0
         for part in [order[:cut], v1] + [later[i:i + 4] for i in range(0, len(later), 4)]:
             if part:
-                subprocess.run([sys.executable, '-I', os.path.abspath(__file__), romfs, out] + part, check=True,
+                subprocess.run([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, out] + part, check=True,
                                env=dict(os.environ, FR3D_LETSGO_NO_WALLS='1', FR3D_LETSGO_FIELD_BASE=str(done),
                                         FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
                 done += len(part)
@@ -1853,6 +1987,11 @@ def main(romfs, out, work, only=None, log=print):
         gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
         log(f'{mid}: {time.time() - t0:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
+    for mid in HARBOURS:
+        if want is None or mid in want:
+            manifest[mid] = make_exterior(mid, models, out)
+            log(f'{mid}: the harbour of {HARBOURS[mid]["like"]} drawn at its own place: pier, sea and ship')
+            json.dump(manifest, open(path, 'w'), indent=1)
     if not os.environ.get('FR3D_LETSGO_NO_WALLS'):
         write_walls(out, [k for k in order if not want or k in want], log=log)
 

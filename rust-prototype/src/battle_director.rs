@@ -448,6 +448,8 @@ pub(super) struct MarkEvent {
     pub marks: Vec<(String, f32)>,
     pub side: usize,
     pub kind: String,
+    /// The ground under `side`'s Pokemon is cleared of its marks (a faint begins): `marks` is empty.
+    pub clear: bool,
 }
 
 /// The staging of the look playing (BATTLE SCENES FULL): its big-move table row if it is one, its step, and whether its hit has been
@@ -696,6 +698,15 @@ pub(super) enum BallClip {
 /// The longest the stage is given for a clip it was asked to play; and how long a beat waits to learn that there is
 /// no stage (no model on it) to wait for.
 const ACT_MAX_SECS: f32 = 4.0;
+/// FireRed's hit: DoHitAnimBlinkSpriteEffect (battle_controller_opponent.c 343-360, and the player's) blinks the sprite, toggling it every 4 frames,
+/// for 32 frames; the hit's wait (waitstate) ends there, and the health bar (healthbarupdate) starts after it. Frames, as FireRed counts them.
+pub const HIT_BLINK_FRAMES: u32 = 32;
+/// The hit's wait in seconds: the same whatever length the model's hurt clip is.
+pub const HIT_BLINK_SECS: f32 = HIT_BLINK_FRAMES as f32 / 60.;
+/// Whether the sprite of a hit target is hidden `frames` frames after the hit began (the 4-frame toggle, hidden first).
+pub fn hit_blink_hidden(frames: u32) -> bool {
+    frames < HIT_BLINK_FRAMES && (frames / 4) % 2 == 0
+}
 const ACT_NO_STAGE_SECS: f32 = 0.3;
 
 /// The shakes FireRed's catch line stands for (0 to 3), or 4 for "Gotcha!" (battle.rs `catch`). The smokes read the
@@ -845,7 +856,12 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
 }
 
 /// How long the prize money takes to count up from 0 (at game speed 1).
-const PRIZE_COUNT_SECS: f32 = 1.0;
+const PRIZE_COUNT_SECS: f32 = 0.6;
+/// The share of the prize shown `k` of the way through the count (0 to 1): it eases out, fast first and settling on the amount, so it lands crisply.
+fn prize_count_share(k: f32) -> f32 {
+    let k = k.clamp(0., 1.);
+    1. - (1. - k) * (1. - k)
+}
 /// The money line cut at its number: the text before the yen sign's amount, the amount, the text after (None with no number).
 fn prize_split(text: &str) -> Option<(String, u32, String)> {
     let at = text.find(POKE_DOLLAR)? + POKE_DOLLAR.len_utf8();
@@ -1272,6 +1288,9 @@ pub(super) struct Player {
     pub taken: u32,
     /// A hit landed (the camera shakes), counting up.
     pub shake_serial: u32,
+    /// The real seconds the director has run, and when the last hit's sound and blink began (the log line of the wait before the bar).
+    wall: f32,
+    hit_at: Option<f32>,
     /// The camera's view (WS-4): it changes only between events.
     pub view: Option<View>,
     /// What each side's battle box shows: the Pokemon, its HP, its status icon. `None` until the director has set
@@ -1599,7 +1618,16 @@ impl Player {
             return;
         }
         self.mark_serial = self.mark_serial.wrapping_add(1);
-        self.mark = Some(MarkEvent { serial: self.mark_serial, marks, side, kind });
+        self.mark = Some(MarkEvent { serial: self.mark_serial, marks, side, kind, clear: false });
+    }
+    /// A Pokemon that goes down is no one's halo: its side's marks are taken off the ground as its faint begins.
+    fn clear_marks(&mut self, side: usize) {
+        self.mark_serial = self.mark_serial.wrapping_add(1);
+        self.mark = Some(MarkEvent { serial: self.mark_serial, marks: vec![], side, kind: String::new(), clear: true });
+    }
+    /// Whether the beats still queued after the playing move's look faint the Pokemon on `side` (up to the next move's look).
+    fn faints_after_this_hit(&self, side: usize) -> bool {
+        self.queue.iter().take_while(|b| !matches!(b, Beat::MoveLook { plays: true, .. })).any(|b| matches!(b, Beat::Act(Act::Faint { side: s }) if *s == side))
     }
     /// The camera's shots of this frame (MO-20): a big move's three, or a moment's one, scaled by how far the moment has come.
     fn update_shot(&mut self) {
@@ -1717,7 +1745,9 @@ impl Player {
                         let m = big_moments::moment("crit").expect("move-big.json has the critical hit");
                         self.clock.arm(m.hold, 0.);
                         self.moment = Some(MomentRun { kind, t: 0., secs: m.added.max(0.2), side });
-                        self.leave_marks(vec![(m.mark.clone(), 1.0)], side, String::new());
+                        if !self.faints_after_this_hit(side) {
+                            self.leave_marks(vec![(m.mark.clone(), 1.0)], side, String::new());
+                        }
                     }
                     MomentKind::Ending => {
                         let m = big_moments::moment("ending").expect("move-big.json has the ending hit");
@@ -1734,12 +1764,14 @@ impl Player {
                 if let Act::Hit { side } = &act {
                     if self.held_gone[*side] {
                         self.view = Some(View::Main);
+                        self.act = None;
                         return;
                     }
                 }
                 match &act {
                     Act::Attack { side, .. } => self.view = Some(View::Side(*side)),
                     Act::Hit { side } => {
+                        self.hit_at = Some(self.wall);
                         self.view = Some(View::Main);
                         self.shake_serial = self.shake_serial.wrapping_add(1);
                         self.last_hit = *side;
@@ -1747,10 +1779,10 @@ impl Player {
                     Act::Faint { side } => {
                         self.view = Some(View::Main);
                         self.held_gone[*side] = false;
-                        // MO-21, MO-22: wide and a little low, dust where it falls; no hold.
+                        // MO-22: wide and a little low; no hold. No ring under it as it falls: its marks are cleared.
                         if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full {
                             self.moment = Some(MomentRun { kind: MomentKind::Faint, t: 0., secs: 0.9, side: *side });
-                            self.leave_marks(vec![("dust".to_string(), 1.0)], *side, String::new());
+                            self.clear_marks(*side);
                         }
                     }
                 }
@@ -1861,6 +1893,7 @@ impl Player {
         let mut cue = None;
         // MO-22: a hold stands the picture still and the half speed after it slows it; the sounds keep the real clock (`real`).
         let real = dt;
+        self.wall += real;
         let dt = self.clock.tick(dt);
         // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster, and a press
         // passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
@@ -1896,7 +1929,9 @@ impl Player {
             let (hold, mark, marks_side, step, kind, own) = (b.mv.as_ref().map_or(0, |m| m.hold), b.mv.as_ref().map(|m| m.mark.clone()), b.target, b.step, b.kind.clone(), b.mv.is_some());
             self.clock.arm(hold, 0.);
             let marks = firered_native_prototype::big_moments::marks_for(step, &kind, mark.as_deref().filter(|_| own));
-            self.leave_marks(marks, marks_side, kind);
+            if !self.faints_after_this_hit(marks_side) {
+                self.leave_marks(marks, marks_side, kind);
+            }
         }
         if self.look.is_none() {
             self.big = None;
@@ -2072,7 +2107,7 @@ impl Player {
             }
             // The prize counts up (a press does not skip it), then stays as a page when FireRed's text waits, else for its time.
             Beat::Prize { before, amount, after, waits } => {
-                let shown = (f64::from(*amount) * f64::from((self.t / PRIZE_COUNT_SECS).min(1.))).round() as u32;
+                let shown = (f64::from(*amount) * f64::from(prize_count_share(self.t / PRIZE_COUNT_SECS))).round() as u32;
                 self.prize_line = format!("{before}{}{after}", firered_native_prototype::money(shown).trim_start_matches(POKE_DOLLAR));
                 let counted = self.t >= PRIZE_COUNT_SECS;
                 if *waits { confirm && counted } else { counted && (confirm || self.t >= PRIZE_COUNT_SECS + line_secs(&self.prize_line)) }
@@ -2281,6 +2316,16 @@ impl Player {
                 }
                 done
             }
+            // FireRed's hit waits its 32 blink frames and no more, whatever length the model's hurt clip is (the clip plays on).
+            Beat::WaitAct if matches!(self.act, Some(Act::Hit { .. })) => {
+                if self.t >= HIT_BLINK_SECS {
+                    self.acting = false;
+                    self.view = Some(View::Main);
+                    true
+                } else {
+                    false
+                }
+            }
             Beat::WaitAct => {
                 let stageless = self.taken != self.act_serial && self.t >= ACT_NO_STAGE_SECS;
                 let finished = self.taken == self.act_serial && !self.acting;
@@ -2327,6 +2372,9 @@ impl Player {
                 ended
             }
             Beat::Bar { side, from, to, max } => {
+                if let Some(at) = self.hit_at.take() {
+                    eprintln!("[hit] the bar starts {:.0} ms after the hit sound and the blink (FireRed: {} frames, {:.0} ms)", (self.wall - at) * 1000., HIT_BLINK_FRAMES, HIT_BLINK_SECS * 1000.);
+                }
                 let frames = (self.t * 60.) as u32;
                 let hp = show::bar_value(*max, *from, *to, frames);
                 if let Some(b) = self.boxes[*side].as_mut() {
@@ -3279,14 +3327,14 @@ fainted!".into(), id: None },
         Some(BoxMon { side, name: species.to_uppercase(), species: species.into(), level: 10, hp, max, status, form: None })
     }
 
-    /// #180's read (LG-50): every one of the 151 kinds of the battle data finds its cry number by its key, and a key
+    /// #180's read (LG-50): every one of the 386 kinds of the battle data finds its cry number by its key, and a key
     /// that finds none is an Err (the battle screen shows it), never silence.
     #[test]
     fn every_kind_s_key_finds_its_cry() {
         let data = firered_native_prototype::core::Data::source();
         let battle = firered_native_prototype::battle::Data::source();
-        // The 151 kinds, and the Alolan forms beside them (FV-1), which find their kind's cry.
-        assert_eq!((battle.species.iter().filter(|s| s.label.is_none()).count(), battle.species.len()), (151, 169));
+        // The 386 kinds, and the Alolan forms beside them (FV-1), which find their kind's cry.
+        assert_eq!((battle.species.iter().filter(|s| s.label.is_none()).count(), battle.species.len()), (386, 404));
         for kind in battle.species.iter().filter(|s| s.label.is_none()) {
             let id = cry_species(&data, &kind.name).unwrap_or_else(|e| panic!("{e}"));
             assert!(firered_native_prototype::sound::cry_id(id).is_some(), "{}: no cry number for {id}", kind.name);
@@ -4174,6 +4222,92 @@ fainted!".into(), id: None },
                 Beat::Choose,
             ]
         );
+    }
+
+    /// 0.17.2: FireRed's hit, from the events the engine gives (BattleScript_HitFromAtkAnimation: effectivenesssound, hitanimation, waitstate,
+    /// healthbarupdate): the hit sound and the blink begin on the same frame, and the bar begins 32 frames after them (DoHitAnimBlinkSpriteEffect,
+    /// battle_controller_opponent.c 343-360), whatever length the hurt clip is. The blink toggles every 4 frames, hidden first.
+    #[test]
+    fn the_bar_starts_32_frames_after_the_hit_sound_and_the_blink() {
+        let mut p = Player::default();
+        p.boxes = four([mon(0, "Pidgey", 20, 20, 0), mon(1, "Kakuna", 20, 20, 0)]);
+        let ev = vec![
+            ShowEvent::EffectivenessSound { side: 1, result: show::Effect::Normal },
+            ShowEvent::HitAnimation { side: 1, plays: true },
+            ShowEvent::WaitState,
+            ShowEvent::HealthBarUpdate { side: 1, from: 20, to: 12, max: 20, plays: true },
+            ShowEvent::DataHpUpdate { side: 1, from: 20, to: 12, max: 20, substitute: false },
+        ];
+        p.chosen(turn_beats(&ev, false, "", true));
+        let (mut sound, mut hit, mut bar) = (None, None, None);
+        for frame in 0..120u32 {
+            p.step(1. / 60., false, false);
+            if sound.is_none() && !p.sounds.is_empty() {
+                sound = Some(frame);
+            }
+            if hit.is_none() && p.act_serial != 0 {
+                hit = Some(frame);
+            }
+            if bar.is_none() && p.boxes[1].as_ref().is_some_and(|b| b.hp < 20) {
+                bar = Some(frame);
+            }
+        }
+        let (sound, hit, bar) = (sound.expect("the hit sound"), hit.expect("the hit"), bar.expect("the bar"));
+        assert_eq!(sound, hit, "the hit sound and the blink begin on the same frame");
+        let gap = bar - hit;
+        // FireRed's blink task completes on its 33rd call (data[1] == 32), and the bar's task starts on a following one: 32 to 34 frames.
+        assert!((HIT_BLINK_FRAMES..=HIT_BLINK_FRAMES + 2).contains(&gap), "the bar starts {gap} frames after the hit, FireRed's is {HIT_BLINK_FRAMES}");
+        let hidden: Vec<bool> = (0..36).map(hit_blink_hidden).collect();
+        assert!(hidden[0..4].iter().all(|h| *h) && hidden[4..8].iter().all(|h| !*h) && hidden[8..12].iter().all(|h| *h), "hidden 4 frames, shown 4, hidden 4");
+        assert!(hidden[28..].iter().all(|h| !*h), "shown again at the end: the 8th toggle (frame 28) shows it, and it stays shown");
+    }
+
+    /// The prize money counts up in PRIZE_COUNT_SECS, easing out: it starts fast, lands exactly on the amount, and never passes it.
+    #[test]
+    fn the_prize_count_eases_out_and_lands_on_the_amount() {
+        assert_eq!(prize_count_share(0.), 0.);
+        assert_eq!(prize_count_share(1.), 1.);
+        assert_eq!(prize_count_share(2.), 1., "past the end it stays on the amount");
+        assert!(prize_count_share(0.25) > 0.25 && prize_count_share(0.5) > 0.5, "fast first");
+        assert!((0..=20).map(|i| prize_count_share(i as f32 / 20.)).collect::<Vec<_>>().windows(2).all(|w| w[1] >= w[0]), "never goes back");
+        assert!(PRIZE_COUNT_SECS <= 0.6 + f32::EPSILON);
+    }
+
+    /// 0.17.1: no ring under a Pokemon as it faints (the owner's photo: a trainer's KAKUNA with a pale ring at its feet before it fell). A hit
+    /// the target survives leaves its mark under it as MO-21 designs; the hit that faints it leaves none, and the faint's beginning clears
+    /// the side's marks (a clear event, no marks of its own). Through the director's own beats for a turn, BATTLE SCENES FULL.
+    #[test]
+    fn no_mark_is_left_under_a_pokemon_that_faints() {
+        let play = |to: u16| {
+            let mut p = Player::default();
+            p.battle_scenes = firered_native_prototype::big_moments::Scenes::Full;
+            p.boxes = four([mon(0, "Pidgey", 20, 20, 0), mon(1, "Kakuna", 20, 20, 0)]);
+            let mut ev = vec![
+                ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_FLAMETHROWER".into(), class: AttackClass::Special, at_self: false, plays: true, charging: false, turn: 0 },
+                ShowEvent::WaitAnimation,
+                ShowEvent::HitAnimation { side: 1, plays: true },
+                ShowEvent::WaitState,
+                ShowEvent::HealthBarUpdate { side: 1, from: 20, to, max: 20, plays: true },
+                ShowEvent::DataHpUpdate { side: 1, from: 20, to, max: 20, substitute: false },
+            ];
+            if to == 0 {
+                ev.push(ShowEvent::FaintAnimation { side: 1 });
+            }
+            p.chosen(turn_beats(&ev, false, "", true));
+            let mut seen: Vec<MarkEvent> = vec![];
+            for _ in 0..1800 {
+                p.step(1. / 60., false, false);
+                if let Some(m) = p.mark.clone().filter(|m| seen.last().is_none_or(|l| l.serial != m.serial)) {
+                    seen.push(m);
+                }
+            }
+            seen
+        };
+        let survived = play(5);
+        assert!(survived.iter().any(|m| !m.clear && m.side == 1 && !m.marks.is_empty()), "a hit the target survives leaves its mark: {survived:?}");
+        let fainted = play(0);
+        assert!(fainted.iter().all(|m| m.clear), "the hit that faints leaves no mark under its target: {fainted:?}");
+        assert!(fainted.last().is_some_and(|m| m.clear && m.side == 1), "the faint clears the side's marks: {fainted:?}");
     }
 
     /// The engine says a side is back before its release look; the Pokemon is shown after that look, not before it (and a cancelled
