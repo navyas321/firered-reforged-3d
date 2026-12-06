@@ -1,0 +1,61 @@
+//! The story smoke's islands-after-the-League half (0.18.0 playtest piece 7, legs P01 to P08 of design/PLAYTEST-0.18.0.md): from the Hall of
+//! Fame and the walk home to Pallet Town (K20), OAK's National POKeDEX, then the Sevii Islands' second visit in FireRed's order: the RAINBOW
+//! PASS (the Rockets on Mt. Ember, the Ruby Path's RUBY, CELIO), LORELEI and the Rockets in the Icefall Cave (HM07), the SAPPHIRE found in the
+//! Dotted Hole, recovered in the Rocket Warehouse, the EGG of the Water Labyrinth, the Tanoby Ruins woken, and the SAPPHIRE handed to CELIO.
+//! It starts from the state the League half leaves, or from P01's seed (60 kinds owned, made by the state-maker), with `FR3D_STORY_FROM` and
+//! `FR3D_STORY_AFTER=<a beat name>`, and plays as every half does: each beat is known from what the game shows (the map the player stands on,
+//! the BAG, a trainer beaten, a line the game said), never from a variable, and nothing is set or placed by hand.
+//!
+//! Written and never played: the playtest is its proof. The names are all of this file's own (a test reads that they are unique); the first
+//! visit's beats (S01 to S03) are `story_smoke_sevii.rs`'s, which this half follows.
+use super::story_smoke::{Act, Beat, has_item};
+use super::story_smoke::Seen;
+
+/// How many trainer battles the map has seen.
+fn fights(w: &Seen, map: &str) -> usize {
+    w.fought.iter().filter(|m| m.as_str() == map).count()
+}
+
+/// A line the game (or a battle) said, lower case, a line break a space.
+fn said(w: &Seen, words: &str) -> bool {
+    w.said.iter().any(|l| l.contains(words))
+}
+
+pub(super) const BEATS: &[Beat] = &[
+    // ---- P01: OAK's lab, the scene of the National POKeDEX (a player with 60 kinds owned).
+    Beat { name: "OAK's lab after the credits: the POKeDEX upgraded", reached: |w| said(w, "was upgraded"), acts: &[Act::Go("lab", None), Act::Talk("lab", "ProfOak")] },
+    // ---- P02: the RAINBOW PASS: Mt. Ember's two Rockets, the Ruby Path to its end, the RUBY to CELIO on One Island.
+    Beat { name: "Mt. Ember's Rockets beaten", reached: |w| fights(w, "mt_ember_exterior") >= 2, acts: &[Act::Go("mt_ember_exterior", None), Act::Spar] },
+    Beat { name: "The Ruby Path's RUBY", reached: |w| has_item(w.session, "ITEM_RUBY"), acts: &[Act::Go("mt_ember_ruby_path_b5f", None), Act::Take("Ruby")] },
+    Beat { name: "The RAINBOW PASS from CELIO", reached: |w| has_item(w.session, "ITEM_RAINBOW_PASS"), acts: &[Act::Go("one_island_center", None), Act::Talk("one_island_center", "Celio")] },
+    // ---- P03: Four Island's Icefall Cave: the Rockets of its back room beaten, LORELEI's HM07.
+    Beat { name: "The Icefall Cave's back room, its Rockets beaten", reached: |w| fights(w, "icefall_cave_back") > 0, acts: &[Act::Go("icefall_cave_back", None), Act::Spar] },
+    Beat { name: "LORELEI's HM07 (WATERFALL)", reached: |w| has_item(w.session, "ITEM_HM07"), acts: &[Act::Talk("icefall_cave_back", "Lorelei")] },
+    // ---- P04: Six Island: Ruin Valley's braille opened with CUT, the Dotted Hole's ladders to the Sapphire Room, the SAPPHIRE found and snatched.
+    Beat { name: "The Dotted Hole's Sapphire Room (the SAPPHIRE snatched)", reached: |w| said(w, "i knew that there was a sapphire"), acts: &[Act::Go("ruin_valley", None), Act::Go("dotted_hole_sapphire_room", None), Act::Take("Sapphire")] },
+    // ---- P05: Five Island: the Rocket Warehouse (its door opened with the password), its Rockets beaten, the SAPPHIRE taken back.
+    Beat { name: "The Rocket Warehouse of Five Island", reached: |w| w.s.game.map == "rocket_warehouse", acts: &[Act::Go("five_isle_meadow", None), Act::Talk("five_isle_meadow", "Rocket1"), Act::Go("rocket_warehouse", None)] },
+    Beat { name: "The Warehouse's Rockets beaten and the SAPPHIRE recovered", reached: |w| has_item(w.session, "ITEM_SAPPHIRE"), acts: &[Act::Spar, Act::Talk("rocket_warehouse", "Gideon")] },
+    // ---- P06: the Water Labyrinth's man gives the EGG.
+    Beat { name: "The Water Labyrinth's EGG", reached: |w| said(w, "received an egg"), acts: &[Act::Go("water_labyrinth", None), Act::Talk("water_labyrinth", "EggGentleman")] },
+    // ---- P07: Seven Island: Sevault Canyon, the Tanoby Key's boulders on their switches, the Tanoby Ruins.
+    Beat { name: "The Tanoby Key's boulders on their switches", reached: |w| w.s.game.map == "tanoby_key", acts: &[Act::Go("sevault_canyon", None), Act::Go("tanoby_key", None), Act::Push("tanoby_key")] },
+    Beat { name: "The Tanoby Ruins", reached: |w| w.s.game.map == "tanoby_ruins", acts: &[Act::Go("tanoby_ruins", None)] },
+    // ---- P08: the SAPPHIRE handed to CELIO on One Island: the link with RUBY and SAPPHIRE, and the guard of Cerulean Cave gone.
+    Beat { name: "The SAPPHIRE handed to CELIO", reached: |w| said(w, "handed the sapphire"), acts: &[Act::Go("one_island_center", None), Act::Talk("one_island_center", "Celio")] },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A beat's name is its key (`FR3D_STORY_AFTER`): none repeats within this half, and none is empty.
+    #[test]
+    fn the_beat_names_are_unique() {
+        let mut names: Vec<&str> = BEATS.iter().map(|b| b.name).collect();
+        assert!(!BEATS.is_empty() && names.iter().all(|n| !n.is_empty()));
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), BEATS.len());
+    }
+}
