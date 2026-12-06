@@ -2133,17 +2133,24 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             left.append((name, left_why))
             continue
         # 0.17.2: a cell that blocks the player is never drawn as open floor. Where a piece's own geometry leaves a blocking cell of
-        # its cells open (a counter shorter than its group, a sparse desk), the game covers that cell with a block of the room's own
-        # wall (the colour of the piece's own top where it has one), as high as the piece's own surface (at most 0.9); a way up that still leaves one is a fault, said here.
+        # its cells open (a counter shorter than its group, a sparse desk), the game stands the room's own piece of that kind over that cell (a counter's run lengthened with its own mesh); a way up that still leaves one is a fault, said here.
         bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest)
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
-        colours = {}
-        for k in {k for c, (k, share) in bare.items()}:
-            path = entry["pieces"].get(k, {}).get("path")
-            colours[k] = room_cover.top_colour(os.path.join(dest, os.path.basename(path))) if path else None
-        entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3), **({"color": colours[k]} if colours.get(k) else {})} for c, (k, share) in sorted(bare.items())]
+        # A counter with cells to cover also gets a straight bar of its own mesh (a counter's straight part, with its picture and colours) where
+        # its piece is curved or large: the game lengthens a counter's run with that, never by stretching the whole curved piece.
+        for k in sorted({k for c, (k, share) in bare.items()}):
+            art = entry["pieces"].get(k, {})
+            if k == "counter" and art.get("path") and "joined_into" not in art and not art.get("scene"):
+                src = os.path.join(dest, os.path.basename(art["path"]))
+                run_file = os.path.basename(art["path"])[:-4] + "_run.glb"
+                size = room_cover.straight_run(src, os.path.join(dest, run_file))
+                if size:
+                    art["run"] = {"path": "letsgo/rooms/" + run_file, "size": size}
+                elif os.path.exists(os.path.join(dest, run_file)):
+                    os.remove(os.path.join(dest, run_file))
+        entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
         if bare:
-            log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's wall: {sorted(bare)}")
+            log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
         manifest["rooms"][name] = entry
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)

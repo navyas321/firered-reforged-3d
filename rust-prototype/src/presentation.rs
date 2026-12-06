@@ -1239,6 +1239,89 @@ pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
     let (d, tan_v) = (-local.z, 30_f32.to_radians().tan());
     (local.y / d).abs() < tan_v && (local.x / d).abs() < tan_v * 16. / 9.
 }
+/// 0.17.2: the pieces that cover the blocking cells their kind's piece leaves open (RoomLook::fill): see spawn_room.
+fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook) {
+    use firered_native_prototype::rooms::{Class, Rect, Side};
+    let mut kinds: Vec<&str> = look.fill.iter().map(|(_, _, k)| k.as_str()).collect();
+    kinds.sort();
+    kinds.dedup();
+    let floor_mid = {
+        let n = plan.floor.len().max(1) as f32;
+        (plan.floor.iter().map(|q| q.0 as f32).sum::<f32>() / n, plan.floor.iter().map(|q| q.1 as f32).sum::<f32>() / n)
+    };
+    for kind in kinds {
+        let cells: Vec<Cell> = look.fill.iter().filter(|(_, _, k)| k == kind).map(|(q, _, _)| *q).collect();
+        // The scene of the kind: its own, or that of the kind it is drawn with (a desk under a PC).
+        let art = look.pieces.get(kind);
+        let scene = art.and_then(|p| p.scene.clone()).or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind)).and_then(|p| p.scene.clone()));
+        let (Some(art), Some(scene)) = (art, scene) else {
+            for q in &cells {
+                let r = Rect::of_cell(*q);
+                walls.block(Rect { lo: [r.lo[0] + 0.02, r.lo[1] + 0.02], hi: [r.hi[0] - 0.02, r.hi[1] - 0.02] }, 0.9, look.wall.1);
+            }
+            continue;
+        };
+        let art = look.pieces.get(kind).filter(|p| p.scene.is_some()).unwrap_or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind) && p.scene.is_some()).unwrap_or(art));
+        let fit = art.run.as_ref().map_or(art.size, |(_, sz)| *sz);
+        // The side of the room's nearest piece of the kind (a single cell stands as it does).
+        let nearest = |q: Cell| plan.pieces.iter().filter(|p| p.kind == kind).min_by_key(|p| p.cells.iter().map(|o| (o.0 - q.0).abs() + (o.1 - q.1).abs()).min().unwrap_or(99)).map(|p| p.stairs.map_or(p.front, |(_, e)| e)).unwrap_or(Side::South);
+        let counter = plan.pieces.iter().any(|p| p.kind == kind && p.class == Class::Piece) && (art.run.is_some() || art.size.z.max(art.size.x) > 1.6 * art.size.z.min(art.size.x));
+        // Runs: cells that touch along a line, in one row or column.
+        let mut left: Vec<Cell> = cells.clone();
+        left.sort_by_key(|q| (q.1, q.0));
+        let mut done: Vec<Cell> = Vec::new();
+        for start in left.clone() {
+            if done.contains(&start) {
+                continue;
+            }
+            let mut run = vec![start];
+            if counter {
+                for step in [Cell(1, 0), Cell(0, 1)] {
+                    let mut n = vec![start];
+                    let mut q = start.offset(step);
+                    while cells.contains(&q) && !done.contains(&q) {
+                        n.push(q);
+                        q = q.offset(step);
+                    }
+                    if n.len() > run.len() {
+                        run = n;
+                    }
+                }
+            }
+            done.extend(run.iter().copied());
+            let (x0, x1) = (run.iter().map(|q| q.0).min().unwrap_or(0), run.iter().map(|q| q.0).max().unwrap_or(0));
+            let (z0, z1) = (run.iter().map(|q| q.1).min().unwrap_or(0), run.iter().map(|q| q.1).max().unwrap_or(0));
+            let rect = Rect { lo: [x0 as f32 - 0.5 + 0.04, z0 as f32 - 0.5 + 0.04], hi: [x1 as f32 + 0.5 - 0.04, z1 as f32 + 0.5 - 0.04] };
+            let [w, d] = rect.size();
+            let [cx, cz] = rect.centre();
+            let side = if run.len() > 1 {
+                // A run turns its counter to run along it: the side whose turn fits the run's width and length best, its front to the room.
+                let cost = |s: Side| {
+                    let (ww, dd) = if matches!(s, Side::South | Side::North) { (w, d) } else { (d, w) };
+                    (ww / fit.x.max(0.01)).ln().abs() + (dd / fit.z.max(0.01)).ln().abs()
+                };
+                let mut sides = [Side::South, Side::East, Side::North, Side::West];
+                sides.sort_by(|p, q| {
+                    let toward = |s: Side| { let st = s.step(); (floor_mid.0 - cx) * st.0 as f32 + (floor_mid.1 - cz) * st.1 as f32 };
+                    (cost(*p) - 0.01 * toward(*p).signum()).total_cmp(&(cost(*q) - 0.01 * toward(*q).signum()))
+                });
+                sides[0]
+            } else {
+                nearest(start)
+            };
+            let rotation = Quat::from_rotation_y(side.yaw());
+            let (ww, dd) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
+            {
+                // The counter's run is one stretched bar; a single cell is one piece squeezed to it. Height kept.
+                let (scene, size) = art.run.as_ref().map_or((scene.clone(), art.size), |(sc, sz)| (sc.clone(), *sz));
+                let scale = Vec3::new(ww / size.x.max(0.01), 1., dd / size.z.max(0.01));
+                c.spawn((geo(), SceneRoot(scene), Transform::from_translation(Vec3::new(cx, 0., cz) + origin()).with_rotation(rotation).with_scale(scale)));
+            }
+        }
+    }
+    let _ = m;
+}
+
 
 /// FireRed block scenery for one map, offset by the current ORIGIN.
 /// FireRed's own ground on a Let's Go-dressed route (BL-3047 option B, D-184): a lattice at the height map's
@@ -2504,19 +2587,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         walls.block(b.rect, b.height, look.wall.1);
     }
     // 0.17.2: a cell that blocks the player is never drawn as open floor. A blocking cell its piece leaves open (a counter shorter than
-    // its group, a desk of legs) carries a block of the room's own wall as high as the piece's own surface.
-    for (cell, h, tint) in &look.fill {
-        let r = Rect::of_cell(*cell);
-        let inner = Rect { lo: [r.lo[0] + 0.02, r.lo[1] + 0.02], hi: [r.hi[0] - 0.02, r.hi[1] - 0.02] };
-        match tint {
-            Some(material) => {
-                let mut own = Quads::default();
-                own.block(inner, *h, 1.);
-                own.spawn(c, meshes, material.clone());
-            }
-            None => walls.block(inner, *h, look.wall.1),
-        }
-    }
+    // its group, the corner of a reception counter, a desk of legs) is covered by the room's own piece of that kind: a counter's run is
+    // lengthened with the counter's own mesh and material (turning the corner as FireRed's tiles do), anything else stands as the room's
+    // piece of its kind, one to a cell. Only a kind with no piece to stand gets a block of the room's wall, in its own picture.
+    spawn_fill(c, a, &mut walls, m, plan, look);
     walls.spawn(c, meshes, look.wall.0.clone());
     // The wall's second picture (a cabin's wood frame), over the sides of the wall blocks that reach the band.
     if let Some(trim) = &look.trim {

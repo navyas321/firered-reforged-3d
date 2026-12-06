@@ -377,3 +377,144 @@ def open_low_end(path):
     with open(path, "wb") as f:
         f.write(data)
     return cut
+
+
+def _clip_poly(poly, axis, bound, keep_below):
+    """Sutherland-Hodgman against one plane: poly is a list of vertex tuples (every attribute, floats; the position is the first three);
+    returns the part with position[axis] <= bound (keep_below) or >= bound, new vertices interpolated in every attribute."""
+    def inside(v):
+        return v[axis] <= bound if keep_below else v[axis] >= bound
+    out = []
+    for i, a in enumerate(poly):
+        b = poly[(i + 1) % len(poly)]
+        if inside(a):
+            out.append(a)
+        if inside(a) != inside(b):
+            t = (bound - a[axis]) / (b[axis] - a[axis])
+            out.append(tuple(x + (y - x) * t for x, y in zip(a, b)))
+    return out
+
+
+def straight_run(src, dst, half=0.4, max_cross=1.6):
+    """0.17.2: a straight bar cut from a counter's own mesh: the triangles of `src` within `half` metres of the middle of its longer
+    horizontal axis, clipped at that slab, every attribute kept (picture, vertex colours) and the same materials and pictures, centred
+    on the floor plan (x and z) and standing on the floor, made facing south as the piece was. Written to `dst`. Returns the bar's size
+    [width, height, depth] (width along x), or None when the slab is not one bar (a U of two arms, nothing there): a counter that
+    cannot be run is stretched whole by the game, as before."""
+    with open(src, "rb") as f:
+        data = f.read()
+    n = struct.unpack("<I", data[12:16])[0]
+    j = json.loads(data[20:20 + n])
+    binary = data[20 + n + 8:]
+
+    def floats(acc_i, comps):
+        a = j["accessors"][acc_i]
+        bv = j["bufferViews"][a["bufferView"]]
+        off = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return [struct.unpack_from("<%df" % comps, binary, off + 4 * comps * i) for i in range(a["count"])]
+
+    tris_by_prim = []
+    lo = [1e9, 1e9, 1e9]
+    hi = [-1e9, -1e9, -1e9]
+    for mesh in j["meshes"]:
+        for pr in mesh["primitives"]:
+            at = pr["attributes"]
+            names = [k for k in ("POSITION", "NORMAL", "TEXCOORD_0", "TEXCOORD_1", "COLOR_0") if k in at]
+            comps = [{"VEC2": 2, "VEC3": 3, "VEC4": 4}[j["accessors"][at[k]]["type"]] for k in names]
+            cols = [floats(at[k], c) for k, c in zip(names, comps)]
+            ia = j["accessors"][pr["indices"]]
+            iv = j["bufferViews"][ia["bufferView"]]
+            ioff = iv.get("byteOffset", 0) + ia.get("byteOffset", 0)
+            fmt, size = {5125: ("<I", 4), 5123: ("<H", 2)}[ia["componentType"]]
+            idx = [struct.unpack_from(fmt, binary, ioff + size * k)[0] for k in range(ia["count"])]
+            verts = [tuple(x for c in cols for x in c[i]) for i in range(len(cols[0]))]
+            for v in verts:
+                for k in range(3):
+                    lo[k], hi[k] = min(lo[k], v[k]), max(hi[k], v[k])
+            tris_by_prim.append((pr, names, comps, [(verts[idx[k]], verts[idx[k + 1]], verts[idx[k + 2]]) for k in range(0, len(idx) - 2, 3)]))
+    axis = 0 if hi[0] - lo[0] >= hi[2] - lo[2] else 2
+    mid = (lo[axis] + hi[axis]) / 2
+    cut = []
+    xs, zs, ys = [], [], []
+    for pr, names, comps, tris in tris_by_prim:
+        out = []
+        for t in tris:
+            poly = _clip_poly(list(t), axis, mid + half, True)
+            poly = _clip_poly(poly, axis, mid - half, False) if len(poly) >= 3 else poly
+            if len(poly) < 3:
+                continue
+            for k in range(1, len(poly) - 1):
+                out.append((poly[0], poly[k], poly[k + 1]))
+            for v in poly:
+                xs.append(v[0]); zs.append(v[2]); ys.append(v[1])
+        cut.append((pr, names, comps, out))
+    if not xs:
+        return None
+    cross = (max(zs) - min(zs)) if axis == 0 else (max(xs) - min(xs))
+    if cross > max_cross or max(ys) < 0.2:
+        return None
+    cx, cz = (max(xs) + min(xs)) / 2, (max(zs) + min(zs)) / 2
+    floor = min(ys)
+    # a bar along x is made as it was; a bar along z is turned a quarter so every run bar is made lying along x
+    blob = bytearray()
+    views, accessors, prims = [], [], []
+    for pr, names, comps, tris in cut:
+        if not tris:
+            continue
+        verts = [v for t in tris for v in t]
+        attrs = {}
+        o = 0
+        cols = {}
+        for k, c in zip(names, comps):
+            cols[k] = [v[o:o + c] for v in verts]
+            o += c
+        pos = []
+        for p in cols["POSITION"]:
+            x, y, z = p[0] - cx, p[1] - floor, p[2] - cz
+            pos.append((x, y, z) if axis == 0 else (z, y, -x))
+        cols["POSITION"] = pos
+        if axis == 2 and "NORMAL" in cols:
+            cols["NORMAL"] = [(q[2], q[1], -q[0]) for q in cols["NORMAL"]]
+        for k, c in zip(names, comps):
+            raw = b"".join(struct.pack("<%df" % c, *q) for q in cols[k])
+            while len(blob) % 4:
+                blob.append(0)
+            views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw), "target": 34962})
+            blob += raw
+            a = {"bufferView": len(views) - 1, "componentType": 5126, "count": len(cols[k]), "type": {2: "VEC2", 3: "VEC3", 4: "VEC4"}[c]}
+            if k == "POSITION":
+                a["min"] = [min(q[i] for q in pos) for i in range(3)]
+                a["max"] = [max(q[i] for q in pos) for i in range(3)]
+            accessors.append(a)
+            attrs[k] = len(accessors) - 1
+        raw = struct.pack("<%dI" % len(verts), *range(len(verts)))
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw), "target": 34963})
+        blob += raw
+        accessors.append({"bufferView": len(views) - 1, "componentType": 5125, "count": len(verts), "type": "SCALAR"})
+        prims.append({"attributes": attrs, "indices": len(accessors) - 1, "material": pr.get("material", 0)})
+    # the pictures keep their bytes
+    images = []
+    for img in j.get("images", []):
+        bv = j["bufferViews"][img["bufferView"]]
+        raw = binary[bv.get("byteOffset", 0):bv.get("byteOffset", 0) + bv["byteLength"]]
+        while len(blob) % 4:
+            blob.append(0)
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw)})
+        blob += raw
+        images.append({**{k: v for k, v in img.items() if k != "bufferView"}, "bufferView": len(views) - 1})
+    doc = {k: v for k, v in j.items() if k not in ("accessors", "bufferViews", "buffers", "meshes", "images", "nodes", "scenes", "scene")}
+    doc.update({"asset": j["asset"], "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": "run", "mesh": 0}], "meshes": [{"name": "run", "primitives": prims}],
+                "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": len(blob)}]})
+    if images:
+        doc["images"] = images
+    while len(blob) % 4:
+        blob.append(0)
+    doc["buffers"][0]["byteLength"] = len(blob)
+    js = json.dumps(doc, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    out = struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(blob)) + struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(blob), 0x004E4942) + bytes(blob)
+    with open(dst, "wb") as f:
+        f.write(out)
+    w = (max(xs) - min(xs)) if axis == 0 else (max(zs) - min(zs))
+    d = cross
+    return [round(w, 3), round(max(ys) - floor, 3), round(d, 3)]

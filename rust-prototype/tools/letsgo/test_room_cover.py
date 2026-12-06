@@ -52,6 +52,12 @@ class NoInvisibleWalls(unittest.TestCase):
             for c in sorted(c for c in bare if bare[c][0] in room_cover.NOT_FILLED):
                 print(f"known, not filled: {name} {c}: {bare[c][0]}: {room_cover.NOT_FILLED[bare[c][0]]}")
             self.assertEqual(left, [], f"{name}: bare blocking cells with nothing drawn {left}")
+            # The game covers a filled cell with the room's own piece of that kind (never a flat block): the kind has a piece of its own.
+            for f in entry.get("fill", []):
+                art = entry["pieces"].get(f.get("kind"), {})
+                joined = any(a.get("joined_into") == f.get("kind") or a.get("joins") == f.get("kind") for a in entry["pieces"].values())
+                self.assertTrue(art.get("path") or joined, f"{name}: the fill at {f['at']} names {f.get('kind')}, a kind with no piece to stand")
+                self.assertNotIn("color", f, f"{name}: a fill carries a flat colour")
             checked += 1
         self.assertGreater(checked, 50)
 
