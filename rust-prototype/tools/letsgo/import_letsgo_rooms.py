@@ -23,6 +23,7 @@ This is a new kind of import (MR-8): it reads room models only and changes nothi
 Needs numpy-free Python 3.10+ with lz4, texture2ddecoder and Pillow (as the other Let's Go importers).
 """
 import bisect
+import glob
 import hashlib
 import json
 import math
@@ -1276,12 +1277,8 @@ def wall_texture(model, texdir):
 
 def textures_for(romfs, folder, work):
     texdir = os.path.join(work, "tex", "rooms_" + folder)
-    if not os.path.isdir(texdir):
-        pack = os.path.join(romfs, "bin", "archive", "field", folder + ".gfpak")
-        for _, d in gfpak.read(pack) if os.path.exists(pack) else []:
-            if d[:4] == b"BNTX":
-                bntx.export(d, texdir)
-        os.makedirs(texdir, exist_ok=True)
+    pack = os.path.join(romfs, "bin", "archive", "field", folder + ".gfpak")
+    bntx.export_once([d for _, d in gfpak.read(pack)] if os.path.isdir(texdir) is False and os.path.exists(pack) else [], texdir)
     return texdir
 
 
@@ -1577,29 +1574,43 @@ def scene_room(romfs, room, fr, dest, work, log=print):
     }
 
 
-def import_rooms(romfs, out, proto=PROTO, log=print):
-    rooms_data = load_json(os.path.join(proto, "rooms.json"))
-    QUARTER.clear()
-    for c_ in rooms_data["corrections"]:
-        if "quarter" in c_ and c_.get("piece"):
-            QUARTER[(c_["piece"].split(":")[0], c_["piece"].split(":")[1])] = c_["quarter"]
-    plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
-    # RC-24: the rooms the newest release shipped as built, as they shipped (room-plans-released.json).
-    pinned = load_json(os.path.join(proto, "room-plans-released.json"))["rooms"]
+class RoomRun:
+    """What one process holds while it makes rooms: the repository's tables, the work folder it exports pictures into and the models it has
+    read. Rooms are made by `make_rooms`; the files of a room are its own (the pieces, mirrors, doors, scene and beams are named by the room), and the
+    pictures several rooms share (a floor or wall of one Let's Go room) are not copied there: `make_rooms` returns them as `copies`, for one process to
+    copy after, so no two processes write one file."""
+
+    def __init__(self, romfs, out, proto, work):
+        self.romfs = romfs
+        self.proto = proto
+        self.rooms_data = load_json(os.path.join(proto, "rooms.json"))
+        QUARTER.clear()
+        for c_ in self.rooms_data["corrections"]:
+            if "quarter" in c_ and c_.get("piece"):
+                QUARTER[(c_["piece"].split(":")[0], c_["piece"].split(":")[1])] = c_["quarter"]
+        self.plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
+        # RC-24: the rooms the newest release shipped as built, as they shipped (room-plans-released.json).
+        self.pinned = load_json(os.path.join(proto, "room-plans-released.json"))["rooms"]
+        self.table = load_json(os.path.join(proto, "room-kinds.json"))
+        self.world = {m["source"]: m for m in load_json(os.path.join(proto, "data", "world.json"))["maps"]}
+        self.work = work
+        self.dest = os.path.join(out, "rooms")
+        os.makedirs(self.dest, exist_ok=True)
+        self.folders = sorted(d for d in os.listdir(os.path.join(romfs, "bin", "field", "model")))
+        self.cache = {}
+        self.lent = set()
+
+
+def make_rooms(run, rooms, log=print, announce=None):
+    """The rooms of `rooms` (rows of rooms.json), made one after another by this process. Returns what they add to the manifest and its
+    report: dict(rooms={name: entry}, scaled, walls, left, unbound, copies=[(source, destination) of the pictures to copy])."""
+    romfs, proto, rooms_data, plans, pinned, table, world = run.romfs, run.proto, run.rooms_data, run.plans, run.pinned, run.table, run.world
+    work, dest, folders, cache, lent = run.work, run.dest, run.folders, run.cache, run.lent
 
     def frozen(room_name):
         """The ONE place that decides a room is frozen: it is in the pinned file. Every rule that must not change a shipped
         room asks this."""
         return room_name in pinned
-
-    table = load_json(os.path.join(proto, "room-kinds.json"))
-    world = {m["source"]: m for m in load_json(os.path.join(proto, "data", "world.json"))["maps"]}
-    work = os.path.join(HERE, "work")
-    dest = os.path.join(out, "rooms")
-    os.makedirs(dest, exist_ok=True)
-    folders = sorted(d for d in os.listdir(os.path.join(romfs, "bin", "field", "model")))
-    cache = {}
-    lent = set()
 
     def model(key):
         if key not in cache:
@@ -1617,14 +1628,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     whole = {}
     walls = []
     left = []
-    # One flushed line per room as it begins: Setup counts each as progress (a long run is not taken for a stuck one)
-    # and shows it.
-    todo = [r["map"] for r in rooms_data["rooms"] if not ONLY or r["map"] in ONLY]
-    for room in rooms_data["rooms"]:
+    copies = []
+    for room in rooms:
         name = room["map"]
         if ONLY and name not in ONLY:
             continue
-        print(f"rooms: {name} ({todo.index(name) + 1} of {len(todo)})", flush=True)
+        if announce:
+            announce(name)
         if room.get("scene"):
             fr = world.get(name)
             if fr is None:
@@ -1678,7 +1688,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         if t:
             cells = repeat_by_size(os.path.join(texdir, t + ".png"), cells)
             file = f"{own.folder}_{t}.png"
-            shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
+            copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file)))
             how = own.name(bone) if bone is not None else "level faces at the floor's height"
             entry["floor"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}:{how}"}
             if tint_of(own, t):
@@ -1690,7 +1700,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         before = base_texture(own, texdir, named)[0] if named is not None else None
         if t:
             file = f"{own.folder}_{t}.png"
-            shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
+            copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file)))
             entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
             if tint_of(own, t):
                 entry["wall"]["tint"] = tint_of(own, t)
@@ -1698,7 +1708,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             trim = None if frozen(name) else wall_trim(own, texdir)
             if trim:
                 file = f"{own.folder}_{trim['texture']}.png"
-                shutil.copy2(os.path.join(texdir, trim["texture"] + ".png"), os.path.join(dest, file))
+                copies.append((os.path.join(texdir, trim["texture"] + ".png"), os.path.join(dest, file)))
                 entry["wall"]["trim"] = {**trim, "texture": "letsgo/rooms/" + file}
                 log(f"rooms: {name}: wall trim {file} {trim['share']:.0%}, band {trim['band']}")
             walls.append((name, t, before))
@@ -1713,7 +1723,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                     tx = gf2glb.tex_name(own.m, mat, sh) if sh else None
                     if tx and os.path.exists(os.path.join(texdir, tx + ".png")):
                         file = f"{own.folder}_{tx}.png"
-                        shutil.copy2(os.path.join(texdir, tx + ".png"), os.path.join(dest, file))
+                        copies.append((os.path.join(texdir, tx + ".png"), os.path.join(dest, file)))
                         entry.setdefault("panels", {})[pkind] = "letsgo/rooms/" + file
                         break
         stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
@@ -2158,6 +2168,66 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         if bare:
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
         manifest["rooms"][name] = entry
+
+    return dict(rooms=manifest["rooms"], scaled=scaled, walls=walls, left=left, unbound=unbound, copies=copies)
+
+
+_RUN = None
+
+
+def _start_worker(romfs, out, proto, work):
+    """A worker process's own RoomRun, over a work folder of its own (it exports the pictures it needs there: no two processes share one)."""
+    global _RUN
+    _RUN = RoomRun(romfs, out, proto, os.path.join(work, "rooms-%d" % os.getpid()))
+
+
+def _make_one(room):
+    """One room, made in a worker process; its log lines come back with it, for the caller to print in the rooms' order."""
+    lines = []
+    made = make_rooms(_RUN, [room], lines.append)
+    made["log"] = lines
+    made["name"] = room["map"]
+    return made
+
+
+def import_rooms(romfs, out, proto=PROTO, log=print):
+    """Every room of rooms.json (the ones FR3D_ONLY_ROOMS names, if it is set), by every core but one: each room is made by one process
+    and the results are joined in the rooms' own order, so the files and rooms.json are those of one core (FR3D_IMPORT_WORKERS=1:
+    one process, the rooms one after another). Setup shows a line "rooms: <room> (n of N)" as each room begins (one core) or is made."""
+    import par
+    rooms_data = load_json(os.path.join(proto, "rooms.json"))
+    work = os.path.join(HERE, "work")
+    dest = os.path.join(out, "rooms")
+    os.makedirs(dest, exist_ok=True)
+    rows = [r for r in rooms_data["rooms"] if not ONLY or r["map"] in ONLY]
+    count = [0]
+
+    def said(name):
+        count[0] += 1
+        print(f"rooms: {name} ({count[0]} of {len(rows)})", flush=True)
+
+    n = par.workers(len(rows), memory_each=2 << 30)
+    if n <= 1:
+        results = [make_rooms(RoomRun(romfs, out, proto, work), rows, log, said)]
+    else:
+        def finished(i, row, made):
+            for line in made["log"]:
+                log(line)
+            said(row["map"])
+        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work))
+    manifest = {"recipe": RECIPE, "rooms": {}}
+    scaled, walls, left, unbound, copies = [], [], [], {}, []
+    for made in results:
+        manifest["rooms"].update(made["rooms"])
+        scaled += made["scaled"]
+        walls += made["walls"]
+        left += made["left"]
+        unbound.update(made["unbound"])
+        copies += made["copies"]
+    for source, target in copies:
+        shutil.copy2(source, target)
+    for stale in glob.glob(os.path.join(work, "rooms-*")):
+        shutil.rmtree(stale, ignore_errors=True)
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
     doubled = doubled_bases(manifest)
@@ -2179,6 +2249,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     if wanted:
         path = os.path.join(proto, "room-plans-released.json")
         data = load_json(path)
+        plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
         for n in wanted:
             if n not in manifest["rooms"]:
                 raise SystemExit(f"rooms: FR3D_WRITE_RELEASED_PLANS names {n}, which this import did not make")
