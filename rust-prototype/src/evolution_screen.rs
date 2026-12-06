@@ -753,6 +753,20 @@ fn rnd(i: u32, k: u32) -> f32 {
 }
 
 /// A soft round glow (white, its alpha falling to nothing at the edge); `core` makes its middle stay bright longer.
+/// A ball's picture for a sphere (top to bottom): red, a dark band, white.
+fn ball_image() -> Image {
+    let (w, h) = (4usize, 64usize);
+    let mut data = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let v = (y as f32 + 0.5) / h as f32;
+        let px: [u8; 4] = if (v - 0.5).abs() < 0.05 { [30, 30, 36, 255] } else if v < 0.5 { [220, 40, 40, 255] } else { [245, 245, 245, 255] };
+        for _ in 0..w {
+            data.extend(px);
+        }
+    }
+    Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
+}
+
 fn glow_image(size: usize, core: f32) -> Image {
     let mut data = Vec::with_capacity(size * size * 4);
     for y in 0..size {
@@ -787,13 +801,15 @@ fn glow_material(mats: &mut Assets<StandardMaterial>, texture: &Handle<Image>, c
 /// The model of a kind put on the stage at `at`, or (a kind without one) its picture on a card.
 /// A ball for a trade: Let's Go's model of it (the kind of ball the Pokémon was caught in, the same keys the battle and the Center's
 /// healing use), or a plain sphere where not even the POKe BALL's is in the game. Both are the model's real size, 8.5 cm across.
-pub(super) fn spawn_ball(c: &mut Commands, catalog: Option<&Catalog>, mats: &mut Assets<StandardMaterial>, sphere: &Handle<Mesh>, layers: &RenderLayers, ball: u16, at: Vec3) -> Actor {
+pub(super) fn spawn_ball(c: &mut Commands, catalog: Option<&Catalog>, mats: &mut Assets<StandardMaterial>, images: &mut Assets<Image>, sphere: &Handle<Mesh>, layers: &RenderLayers, ball: u16, at: Vec3) -> Actor {
     let key = super::battle_stage::ball_key(ball);
     if let Some(catalog) = catalog.filter(|cat| cat.has(key)) {
         let entity = models::spawn(c, catalog, key, Role::Portrait(SLOT), at);
         return Actor { entity, height: BALL_SIZE, middle: 0., base: None, picture: None, owned: HashMap::new() };
     }
-    let material = mats.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() });
+    // No ball model here: a plain ball, red above and white below its band.
+    let picture = images.add(ball_image());
+    let material = mats.add(StandardMaterial { base_color: Color::WHITE, base_color_texture: Some(picture), unlit: true, ..default() });
     let entity = c.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(material), Transform::from_translation(at).with_scale(Vec3::splat(BALL_SIZE)), Visibility::Inherited, layers.clone())).id();
     Actor { entity, height: BALL_SIZE, middle: BALL_SIZE * 0.5, base: Some(Vec3::splat(BALL_SIZE)), picture: None, owned: HashMap::new() }
 }
@@ -904,7 +920,7 @@ pub(super) fn stage(
         let old = spawn_actor(&mut c, cat, &server, &mut mats, &card, &layers, &from_key, AT);
         let new = spawn_actor(&mut c, cat, &server, &mut mats, &card, &layers, &into_key, AT + HIDE);
         let balls = match &run.trade {
-            Some(trade) => trade.balls.iter().map(|b| spawn_ball(&mut c, cat, &mut mats, &ball_mesh, &layers, *b, AT + HIDE)).collect(),
+            Some(trade) => trade.balls.iter().map(|b| spawn_ball(&mut c, cat, &mut mats, &mut images, &ball_mesh, &layers, *b, AT + HIDE)).collect(),
             None => Vec::new(),
         };
         let camera = c

@@ -28,8 +28,8 @@ use std::sync::OnceLock;
 const AT: Vec3 = Vec3::new(6000., 0., -6000.);
 /// Where a model that is not there yet waits.
 const HIDE: Vec3 = Vec3::new(0., -2000., 0.);
-/// A Pokemon on the stage stands at most this tall (metres): the cameras are two metres from it.
-const MAX_HEIGHT: f32 = 1.1;
+/// A Pokemon on the stage stands at most this tall (metres): the last camera is two metres from it and a raised hand must stay in the picture.
+const MAX_HEIGHT: f32 = 0.72;
 /// The scene's models are in centimetres (the glTF's top node scales them by this).
 const CM: f32 = 0.01;
 /// The height of the ball (its centre, centimetres) as the Pokemon is taken into it and as it opens.
@@ -165,6 +165,7 @@ struct Piece {
 /// the importer does not read, so each is drawn here by what it is for: the backdrop's sky, the light streaks and haze across it, the glow at
 /// the pipes' mouth, the floor and the pipes (their names are Let's Go's own).
 struct Looks {
+    dome: Handle<StandardMaterial>,
     sky: Handle<StandardMaterial>,
     streaks: Handle<StandardMaterial>,
     haze: Handle<StandardMaterial>,
@@ -213,16 +214,24 @@ fn looks(images: &mut Assets<Image>, mats: &mut Assets<StandardMaterial>) -> Loo
             [255, 255, 255, ((1. - r).powf(core) * 255.) as u8]
         })
     };
-    let (glow_tex, floor_tex) = (images.add(radial(1.6)), images.add(radial(0.7)));
+    let (glow_tex, floor_tex) = (images.add(radial(2.2)), images.add(radial(0.7)));
+    // A tube's light: soft to every edge of its picture whichever way the shape's picture runs, so it glows instead of showing a flat band.
+    let soft = images.add(picture(32, 32, |u, v| {
+        let a = ((u * std::f32::consts::PI).sin() * (v * std::f32::consts::PI).sin()).max(0.).powf(0.7);
+        [255, 255, 255, (a * 255.) as u8]
+    }));
+    // The sky beyond the backdrop models' edges: the colour the backdrop has at its middle, so no edge shows against it.
+    let dome = images.add(picture(4, 4, |_u, _v| [24, 30, 100, 255]));
     let unlit = |color: Color, texture: Option<Handle<Image>>, mode: AlphaMode| StandardMaterial { base_color: color, base_color_texture: texture, unlit: true, alpha_mode: mode, double_sided: true, cull_mode: None, ..default() };
     Looks {
+        dome: mats.add(unlit(Color::WHITE, Some(dome), AlphaMode::Opaque)),
         sky: mats.add(unlit(Color::WHITE, Some(sky), AlphaMode::Opaque)),
         streaks: mats.add(unlit(Color::srgba(0.55, 0.78, 1., 0.9), Some(streaks), AlphaMode::Add)),
         haze: mats.add(unlit(Color::srgba(0.3, 0.4, 0.9, 0.35), Some(glow_tex.clone()), AlphaMode::Add)),
-        glow: mats.add(unlit(Color::srgba(0.7, 0.88, 1., 0.9), Some(glow_tex), AlphaMode::Add)),
+        glow: mats.add(unlit(Color::srgba(0.5, 0.78, 1., 0.6), Some(glow_tex), AlphaMode::Add)),
         floor: mats.add(unlit(Color::srgba(0.1, 0.16, 0.42, 0.9), Some(floor_tex), AlphaMode::Blend)),
-        pipe: mats.add(unlit(Color::srgba(0.6, 0.85, 1., 0.5), None, AlphaMode::Add)),
-        pipe_back: mats.add(unlit(Color::srgba(0.3, 0.5, 0.9, 0.3), None, AlphaMode::Add)),
+        pipe: mats.add(unlit(Color::srgba(0.55, 0.85, 1., 0.9), Some(soft.clone()), AlphaMode::Add)),
+        pipe_back: mats.add(unlit(Color::srgba(0.3, 0.5, 0.95, 0.5), Some(soft), AlphaMode::Add)),
     }
 }
 
@@ -245,6 +254,8 @@ impl Looks {
 struct Parts {
     looks: Looks,
     camera: Entity,
+    /// The sky all round the cameras' whole path (the backdrop models end at an edge the cameras of the pipes' part can see over).
+    dome: Entity,
     light: Entity,
     pieces: Vec<Piece>,
     old: Actor,
@@ -297,7 +308,7 @@ pub(super) fn update(
     let run = evo.run.as_ref().filter(|r| r.trade.as_ref().is_some_and(|t| t.mode == Mode::Lets));
     let (Some(run), Some((manifest, _)), Some(image)) = (run, manifest(), stage.image()) else {
         if let Some(p) = scene.parts.take() {
-            for e in [p.camera, p.light, p.old.entity, p.new.entity, p.balls[0].entity, p.balls[1].entity].into_iter().chain(p.pieces.iter().map(|x| x.entity)) {
+            for e in [p.camera, p.dome, p.light, p.old.entity, p.new.entity, p.balls[0].entity, p.balls[1].entity].into_iter().chain(p.pieces.iter().map(|x| x.entity)) {
                 c.entity(e).despawn();
             }
         }
@@ -311,7 +322,7 @@ pub(super) fn update(
         let cat = catalog.as_deref();
         let old = evolution_screen::spawn_actor(&mut c, cat, &server, &mut mats, &card, &layers, &from_key, AT + HIDE);
         let new = evolution_screen::spawn_actor(&mut c, cat, &server, &mut mats, &card, &layers, &into_key, AT + HIDE);
-        let balls = [0, 1].map(|i| evolution_screen::spawn_ball(&mut c, cat, &mut mats, &sphere, &layers, trade.balls[i], AT + HIDE));
+        let balls = [0, 1].map(|i| evolution_screen::spawn_ball(&mut c, cat, &mut mats, &mut images, &sphere, &layers, trade.balls[i], AT + HIDE));
         let camera = c
             .spawn((
                 Camera3d::default(),
@@ -335,7 +346,9 @@ pub(super) fn update(
                 Piece { entity, gltf: server.load(format!("letsgo_effects/trade/{}", p.file)), start: p.start, until: part_end(p), node: None, locators: Vec::new(), name: p.name.clone() }
             })
             .collect();
-        scene.parts = Some(Parts { looks: looks(&mut images, &mut mats), camera, light, pieces, old, new, balls });
+        let looks = looks(&mut images, &mut mats);
+        let dome = c.spawn((Mesh3d(meshes.add(Sphere::new(120.))), MeshMaterial3d(looks.dome.clone()), Transform::from_translation(AT), Visibility::Hidden, layers.clone())).id();
+        scene.parts = Some(Parts { looks, camera, dome, light, pieces, old, new, balls });
         return;
     }
     let Some(p) = scene.parts.as_mut() else { return };
@@ -361,6 +374,12 @@ pub(super) fn update(
     }
     let (pos, rot, fov, near, far) = camera_at(manifest, f);
     let far = far.max(300.);
+    if let Ok(mut tf) = transforms.get_mut(p.dome) {
+        tf.translation = AT + pos;
+    }
+    if let Ok(mut v) = visibility.get_mut(p.dome) {
+        *v = if on { Visibility::Inherited } else { Visibility::Hidden };
+    }
     if let Ok(mut tf) = transforms.get_mut(p.camera) {
         *tf = Transform { translation: AT + pos, rotation: rot, scale: Vec3::ONE };
     }
