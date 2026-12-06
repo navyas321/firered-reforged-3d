@@ -428,6 +428,10 @@ impl Field {
     pub(super) fn foe_party_len(&self) -> usize {
         self.trainer_party_len
     }
+    /// The trainer's party slot of the Pokemon in battle.
+    pub(super) fn foe_active_index(&self) -> usize {
+        self.trainer_active_index
+    }
     /// The trainer's party balls (party_balls.rs): the one in battle (its live HP and status), the ones still to come and the fainted ones,
     /// each in its own place of the trainer's party order.
     pub(super) fn foe_balls(&self, hp: u16, status: u32) -> [super::party_balls::Ball; super::party_balls::SLOTS] {

@@ -64,13 +64,26 @@ pub fn foe_balls(len: usize, active: (usize, u16, u32), bench: &[(usize, u16, u3
     out
 }
 
-fn colour(b: Ball) -> (Color, Color) {
-    // (fill, edge): FireRed's balls are red and white; a status ball is tinted; a fainted one is grey; an empty slot is a hollow ring.
+/// The ball of the Pokemon in battle, as the director has shown it so far: grey only once the faint has been played (`gone`: the faint beat),
+/// never because the battle's own HP is already 0 while the finishing move's look and the bar's run down are still on the screen.
+pub fn active_ball(shown_hp: u16, status: u32, gone: bool) -> Ball {
+    if gone {
+        Ball::Fainted
+    } else {
+        ball_of(shown_hp.max(1), status)
+    }
+}
+
+/// A ball's four parts: (top half, bottom half, band, button, edge).
+fn parts(b: Ball) -> [Color; 5] {
+    let ink = Color::srgb(0.16, 0.17, 0.22);
     match b {
-        Ball::Healthy => (Color::srgb(0.90, 0.26, 0.22), Color::srgb(0.98, 0.98, 0.98)),
-        Ball::Status => (Color::srgb(0.96, 0.62, 0.16), Color::srgb(0.98, 0.98, 0.98)),
-        Ball::Fainted => (Color::srgb(0.58, 0.60, 0.65), Color::srgb(0.82, 0.83, 0.86)),
-        Ball::Empty => (Color::NONE, Color::srgb(0.70, 0.72, 0.77)),
+        Ball::Healthy => [Color::srgb(0.90, 0.22, 0.20), Color::srgb(0.98, 0.98, 0.98), ink, Color::srgb(0.98, 0.98, 0.98), ink],
+        Ball::Status => [Color::srgb(0.96, 0.62, 0.16), Color::srgb(0.98, 0.98, 0.98), ink, Color::srgb(0.98, 0.98, 0.98), ink],
+        // FireRed's grey ball: the whole of it grey.
+        Ball::Fainted => [Color::srgb(0.55, 0.57, 0.62), Color::srgb(0.78, 0.79, 0.83), Color::srgb(0.40, 0.42, 0.47), Color::srgb(0.78, 0.79, 0.83), Color::srgb(0.40, 0.42, 0.47)],
+        // An empty slot: a hollow ring.
+        Ball::Empty => [Color::NONE, Color::NONE, Color::NONE, Color::NONE, Color::srgb(0.70, 0.72, 0.77)],
     }
 }
 
@@ -78,11 +91,13 @@ fn colour(b: Ball) -> (Color, Color) {
 #[derive(Component)]
 pub struct Tray(pub usize);
 
-/// One dot of a tray.
+/// One ball of a tray (side, slot), and its parts: 0 the top half, 1 the bottom half, 2 the band, 3 the button.
 #[derive(Component)]
 pub struct Dot(pub usize, pub usize);
+#[derive(Component)]
+pub struct BallPart(pub usize, pub usize, pub usize);
 
-const DOT: f32 = 14.;
+const DOT: f32 = 18.;
 
 /// Spawns each side's tray once, and each frame shows the trays in a trainer battle only and colours every dot from the live battle.
 pub fn draw(
@@ -90,9 +105,11 @@ pub fn draw(
     screen: Res<battle_screen::Screen>,
     field: Res<Field>,
     session: Res<Session>,
+    director: Res<super::battle_director::Director>,
     cards: Query<(Entity, &battle_screen::CardPart)>,
     mut trays: Query<(&Tray, &mut Node)>,
-    mut dots: Query<(&Dot, &mut BackgroundColor, &mut BorderColor)>,
+    mut dots: Query<(&Dot, &mut BorderColor), Without<BallPart>>,
+    mut paints: Query<(&BallPart, &mut BackgroundColor, Option<&mut BorderColor>), Without<Dot>>,
     mut shown: Local<[Option<[Ball; SLOTS]>; 2]>,
 ) {
     if trays.iter().next().is_none() {
@@ -101,6 +118,7 @@ pub fn draw(
             c.entity(card).with_children(|card| {
                 card.spawn((
                     Tray(side),
+                    Visibility::Visible,
                     Node {
                         position_type: PositionType::Absolute,
                         top: percent(100.),
@@ -119,13 +137,37 @@ pub fn draw(
                 ))
                 .with_children(|tray| {
                     for slot in 0..SLOTS {
+                        // A small Poke Ball: red top, white bottom, the band across and the button in the middle.
+                        let half = |part: usize, top: bool| {
+                            (
+                                BallPart(side, slot, part),
+                                Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), top: if top { px(0.) } else { percent(50.) }, height: percent(50.), ..default() },
+                                BackgroundColor(Color::NONE),
+                            )
+                        };
                         tray.spawn((
                             Dot(side, slot),
-                            Node { width: px(DOT), height: px(DOT), border: UiRect::all(px(2.)), ..default() },
+                            Node { width: px(DOT), height: px(DOT), border: UiRect::all(px(1.5)), overflow: Overflow::clip(), ..default() },
                             BackgroundColor(Color::NONE),
                             BorderColor::all(Color::NONE),
                             BorderRadius::all(px(DOT / 2.)),
-                        ));
+                        ))
+                        .with_children(|ball| {
+                            ball.spawn(half(0, true));
+                            ball.spawn(half(1, false));
+                            ball.spawn((
+                                BallPart(side, slot, 2),
+                                Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), top: px(DOT / 2. - 2.), height: px(2.), ..default() },
+                                BackgroundColor(Color::NONE),
+                            ));
+                            ball.spawn((
+                                BallPart(side, slot, 3),
+                                Node { position_type: PositionType::Absolute, left: px(DOT / 2. - 4.5), top: px(DOT / 2. - 4.5), width: px(6.), height: px(6.), border: UiRect::all(px(1.5)), ..default() },
+                                BackgroundColor(Color::NONE),
+                                BorderColor::all(Color::NONE),
+                                BorderRadius::all(px(4.)),
+                            ));
+                        });
                     }
                 });
             });
@@ -140,10 +182,23 @@ pub fn draw(
             if let (Some(slot), Some(mon)) = (party.get_mut(screen.party_slot), screen.battle.mons.first()) {
                 *slot = (mon.hp, mon.status);
             }
-            player_balls(&party)
+            let mut balls = player_balls(&party);
+            // The one in battle greys with the faint the director plays, not with the battle's own HP (which is 0 while the move still plays).
+            if let (Some(ball), Some(shown)) = (balls.get_mut(screen.party_slot), director.player.box_of(0).filter(|_| director.directing())) {
+                *ball = active_ball(shown.hp, shown.status, director.player.gone[0]);
+            }
+            balls
         };
-        let foe = screen.battle.mons.get(1).map(|m| field.foe_balls(m.hp, m.status));
-        [Some(own), foe]
+        let foe = screen.battle.mons.get(1).map(|m| {
+            let mut balls = field.foe_balls(m.hp, m.status);
+            if let (Some(ball), Some(shown)) = (balls.get_mut(field.foe_active_index()), director.player.box_of(1).filter(|_| director.directing())) {
+                *ball = active_ball(shown.hp, shown.status, director.player.gone[1]);
+            }
+            balls
+        });
+        // The rows show at the opening and around a send-out only (the party status summary), not the whole battle.
+        let up = director.player.summary;
+        [Some(own).filter(|_| up[0]), foe.filter(|_| up[1])]
     } else {
         [None, None]
     };
@@ -157,11 +212,17 @@ pub fn draw(
         return;
     }
     *shown = want;
-    for (Dot(side, slot), mut fill, mut edge) in &mut dots {
+    for (Dot(side, slot), mut edge) in &mut dots {
         let Some(balls) = want[*side] else { continue };
-        let (f, e) = colour(balls[*slot]);
-        fill.0 = f;
-        *edge = BorderColor::all(e);
+        *edge = BorderColor::all(parts(balls[*slot])[4]);
+    }
+    for (BallPart(side, slot, part), mut fill, edge) in &mut paints {
+        let Some(balls) = want[*side] else { continue };
+        let colours = parts(balls[*slot]);
+        fill.0 = if *part == 3 { colours[3] } else { colours[*part] };
+        if let Some(mut edge) = edge {
+            *edge = BorderColor::all(colours[4]);
+        }
     }
 }
 
