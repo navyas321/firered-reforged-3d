@@ -1402,7 +1402,7 @@ pub(super) struct Playback {
     /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
-    clips: [AnimationNodeIndex; 15],
+    clips: [AnimationNodeIndex; 14],
     current: usize,
     /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
     named: Vec<(String, AnimationNodeIndex)>,
@@ -1410,11 +1410,10 @@ pub(super) struct Playback {
     /// Where a warped Walk or Run is in its cycle (gait::Warp).
     phase: f32,
 }
-const MOTIONS: [&str; 15] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep", "Drowse"];
-/// A sleeping battler's own motions (Let's Go's kw21_sleepA and kw20_drowseA, where the pack has them); a pack without one has its Idle
-/// in that place and the battler idles slowly instead (`sleep_motion`).
+const MOTIONS: [&str; 14] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep"];
+/// A sleeping battler's own motion (Let's Go's kw21_sleepA, 19 kinds). A pack without one has its Idle in that place and the battler idles
+/// slowly instead (`sleep_motion`). (kw20_drowseA is not used: its pose has the eyes open, picture-checked.)
 const SLEEP: usize = 13;
-const DROWSE: usize = 14;
 /// A person's bow (Let's Go's ev9999_bow01, 25 frames), played once for each bow a script's movement makes them take
 /// (MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN); a pack without one stands.
 const BOW: usize = 12;
@@ -1755,7 +1754,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
 
 /// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 15], Vec<(String, AnimationNodeIndex)>)>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 14], Vec<(String, AnimationNodeIndex)>)>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -1808,7 +1807,6 @@ fn attach_clips(
                 named("Talk").unwrap_or_else(|| base[0].clone()),
                 named("Bow").unwrap_or_else(|| base[0].clone()),
                 named("Sleep").unwrap_or_else(|| base[0].clone()),
-                named("Drowse").unwrap_or_else(|| base[0].clone()),
             ];
             // The riding motions (RD-6) follow the twelve, each under its own name.
             let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride")).map(|n| n.to_string()).collect();
@@ -2321,7 +2319,7 @@ pub(super) fn update(
                 else if field_clips { Duration::from_millis(120) }
                 else { Duration::from_millis(140) };
             let active = transitions.play(&mut player, playback.clips[want], duration);
-            if want < 3 || want == LOSE || want == POSE || want == TALK || want == SLEEP || want == DROWSE { active.repeat(); }
+            if want < 3 || want == LOSE || want == POSE || want == TALK || want == SLEEP { active.repeat(); }
             if (1..=2).contains(&want) && root.action.is_none() {
                 active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[want]));
                 playback.phase = catalog.0.get(&root.key).and_then(|m| m.warp[want].as_ref().map(|w| w.phase_of(m.plant[want] / w.dur))).unwrap_or(0.);
@@ -2619,10 +2617,10 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Player) && r.ready)
 }
 
-/// The sleeping battler's resting motion: its own sleep motion where the pack has one, else its drowsing one, else 0 (its idle, played
-/// slowly). `has` says whether a motion's place holds a clip of its own (not the idle standing in).
+/// The sleeping battler's resting motion: its own sleep motion where the pack has one, else 0 (its idle, played slowly). `has` says
+/// whether a motion's place holds a clip of its own (not the idle standing in).
 fn sleep_motion(has: impl Fn(usize) -> bool) -> usize {
-    [SLEEP, DROWSE].into_iter().find(|&m| has(m)).unwrap_or(0)
+    if has(SLEEP) { SLEEP } else { 0 }
 }
 
 /// An eye part of a Pokemon with a closed step (the importer's `eye_closed` in its material's extras, tools/letsgo/eye_steps.py): the
@@ -2746,7 +2744,7 @@ pub(super) fn sleep_zzz(
             continue;
         };
         let (rise, alpha, size) = z::z_at(t, zn.n);
-        tf.translation = feet + Vec3::new(0.18 * height, height * (0.85 + 0.6 * rise), 0.) + Vec3::X * (0.05 * height * (rise * 5.).sin());
+        tf.translation = feet + Vec3::new((0.15 + 0.2 * rise) * height, height * (0.5 + 0.7 * rise), 0.) + Vec3::X * (0.07 * height * (rise * 7. + zn.n as f32 * 2.).sin());
         tf.scale = Vec3::new(size * height, size * height, 1.);
         let visible = if shown && alpha > 0.01 { Visibility::Inherited } else { Visibility::Hidden };
         if *vis != visible {
@@ -2829,8 +2827,7 @@ mod tests {
         // The importer's extras text names the step; a motion of its own beats a slowed idle.
         assert_eq!(super::eye_closed_of(r#"{"lg":{"kind":3,"eye_closed":[0.0,-0.5]}}"#), Some(Vec2::new(0., -0.5)));
         assert_eq!(super::eye_closed_of(r#"{"lg":{"kind":3}}"#), None);
-        assert_eq!(super::sleep_motion(|m| m == super::SLEEP || m == super::DROWSE), super::SLEEP);
-        assert_eq!(super::sleep_motion(|m| m == super::DROWSE), super::DROWSE);
+        assert_eq!(super::sleep_motion(|m| m == super::SLEEP), super::SLEEP);
         assert_eq!(super::sleep_motion(|_| false), 0);
     }
 

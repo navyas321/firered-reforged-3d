@@ -178,11 +178,10 @@ def clips_from_named(named):
     for name in sorted(named):
         if ATTACK_NAME.match(name):
             clips[name] = named[name]
-    # The sleep look: the pack's own sleeping and drowsing motions (kw21_sleepA, 19 kinds; kw20_drowseA, 79 kinds), under their
-    # own short names after everything above; the game looks them up by name and a kind without them idles slowly.
-    for key, want in (('Sleep', 'kw21_sleepA'), ('Drowse', 'kw20_drowseA')):
-        if p(want) is not None:
-            clips[key] = p(want)
+    # The sleep look: the pack's own sleeping motion (kw21_sleepA, 19 kinds), under its own short name after everything above; the game
+    # looks it up by name and a kind without it idles slowly. (kw20_drowseA, 79 kinds, keeps the eyes open: not used.)
+    if p('kw21_sleepA') is not None:
+        clips['Sleep'] = p('kw21_sleepA')
     return clips
 
 

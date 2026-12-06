@@ -24,7 +24,7 @@ pub const Z_SECONDS: f32 = 3.6;
 pub fn z_at(t: f32, n: usize) -> (f32, f32, f32) {
     let rise = (t / Z_SECONDS + n as f32 / ZS as f32).rem_euclid(1.0);
     let alpha = (rise / 0.15).min(1.0) * ((1.0 - rise) / 0.35).min(1.0);
-    (rise, alpha.clamp(0.0, 1.0), 0.14 + 0.12 * rise)
+    (rise, alpha.clamp(0.0, 1.0), 0.2 + 0.1 * rise)
 }
 
 #[cfg(test)]
