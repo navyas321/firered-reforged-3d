@@ -1845,9 +1845,9 @@ pub(super) fn hud_style(
         }
     }
     if on && screen.active {
-        // Only the latest lines; the full log stays in the battle state. "Forget which move?" is three: the question, the focused
-        // card's detail and the NEW card's (battle_screen::draw), so the question is never the line cut off.
-        let keep = if screen.learn.is_empty() { 2 } else { 3 };
+        // Only the latest lines; the full log stays in the battle state. "Forget which move?" is one line, alone (battle_screen::draw);
+        // its compare panel is a part of its own (battle_screen::forget_panel).
+        let keep = 2;
         for mut text in &mut log {
             let lines: Vec<&str> = text.0.lines().collect();
             if lines.len() > keep {
