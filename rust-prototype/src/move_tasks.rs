@@ -30,12 +30,16 @@ const DEFAULT_FRAMES: f32 = 30.0;
 const BACKDROP_FADE: f32 = 17.0;
 /// How long a battler takes to leave or return.
 const LEAVE_FRAMES: f32 = 10.0;
+/// The brightest a backdrop veil's colour channel is (the veil is drawn at 55 percent of it).
+pub const VEIL_BRIGHTEST: f32 = 0.8;
 /// The most a tint covers the view (a colour wash is a veil, never a wall).
 const TINT_MAX: f32 = 0.55;
 /// A swell lasts at least this many frames, and bursts of tint closer than this many frames are one burst (so the bound of three
 /// direction changes in a second holds: at most two swells can touch any one second).
 pub const MIN_SWELL: usize = 20;
 pub const MERGE_GAP: usize = 30;
+/// The longest ease in or out of a swell, in frames (a quarter of a second at 60 a second: FireRed's blends ease in over 15 to 20).
+const EASE_MAX: f32 = 16.;
 
 /// What one Pokemon looks like at a frame, in the stage's own directions: `offset` metres (x across the stage, y up, z along
 /// the line between the two), `scale` multiplies its own size, `roll` and `yaw` turn it (radians), `visible` is 0 (gone) to 1.
@@ -229,6 +233,9 @@ struct Args {
 struct Turn {
     turn: Option<u32>,
     length: f32,
+    /// The frame by which every blend of the view is back to none: the last of the tint's swells and the backdrop's fade back out
+    /// (FireRed's script waits for its restore: a look never ends with the screen still washed).
+    tail: f32,
     tasks: Vec<Task>,
     /// Indices of the hide and show tasks, by frame.
     leave: Vec<usize>,
@@ -433,9 +440,12 @@ fn swell(raw: &[([f32; 3], f32)]) -> Vec<[f32; 4]> {
         }
         let colour = if w > 0. { [sum[0] / w, sum[1] / w, sum[2] / w] } else { [1.; 3] };
         let len = (e - s + 1) as f32;
+        // The ease is a third of a short swell, and no more than EASE_MAX frames of a long one (a held blend fades in and out at
+        // about the script's own speed, with its hold between).
+        let ease = (len / 3.).min(EASE_MAX);
         for f in s..=e {
             let p = (f - s) as f32 + 0.5;
-            let k = smooth(p / (len / 3.)).min(smooth((len - p) / (len / 3.)));
+            let k = smooth(p / ease).min(smooth((len - p) / ease));
             if f < out.len() {
                 out[f] = [colour[0], colour[1], colour[2], (peak * TINT_MAX * k).min(TINT_MAX)];
             }
@@ -461,6 +471,9 @@ fn prepare(t: &Value) -> Turn {
         for f in 0..end {
             if let Some((c, a, on)) = raw_tint(x, f as f32 - x.frame) {
                 for r in 0..3 {
+                    // A blend of the background or the screen shows at FireRed's own weight (not under the bound's share of it): the
+                    // bound caps the swell at TINT_MAX, and `swell` reads this as a share of it.
+                    let a = if r == 0 && x.kind == Kind::ColourWash { a / TINT_MAX } else { a };
                     if on[r] && a > raw[r][f].1 {
                         raw[r][f] = (c, a);
                     }
@@ -468,8 +481,40 @@ fn prepare(t: &Value) -> Turn {
             }
         }
     }
+    // A blend that fades up and is not faded back until a later task of the script stays on the view in between: FireRed's palette
+    // keeps the blend while the move's sprites play (water pulse: blue in at frame 6, rings and shake, blue out at frame 102).
+    for (i, x) in tasks.iter().enumerate() {
+        if x.kind != Kind::ColourWash || !wash_targets(x)[0] || x.a.blends.unwrap_or(1.) > 1. || x.task.contains("Cycle") {
+            continue;
+        }
+        let (Some(s), Some(e)) = (x.a.start, x.a.end) else { continue };
+        if e <= s {
+            continue;
+        }
+        let up_end = x.frame + x.frames;
+        let back = tasks.iter().enumerate().filter(|(j, y)| {
+            *j != i && y.kind == Kind::ColourWash && y.frame >= up_end && y.palettes == x.palettes && y.a.start.zip(y.a.end).is_some_and(|(s2, e2)| s2 > e2 && (s2 - e).abs() < 0.5)
+        }).map(|(_, y)| y.frame).fold(f32::MAX, f32::min);
+        if back == f32::MAX {
+            continue;
+        }
+        let colour = x.rgb.unwrap_or([1.; 3]);
+        for f in (up_end.ceil() as usize)..(back.floor() as usize).min(end) {
+            let a = (e / 16.).clamp(0., 1.) / TINT_MAX;
+            if a > raw[0][f].1 {
+                raw[0][f] = (colour, a);
+            }
+        }
+    }
     let tint = [swell(&raw[0]), swell(&raw[1]), swell(&raw[2])];
-    Turn { turn: t.get("turn").and_then(Value::as_u64).map(|n| n as u32), length, tasks, leave, slides, backdrops, tint }
+    // Where the blends are over: the last frame a tint shows, and each backdrop restore with its fade back out.
+    let mut tail = tint.iter().flat_map(|s| s.iter().rposition(|v| v[3] > 0.002)).map(|i| i as f32 + 1.).fold(0., f32::max);
+    for i in &backdrops {
+        if tasks[*i].action == "restore" {
+            tail = tail.max(tasks[*i].frame + BACKDROP_FADE);
+        }
+    }
+    Turn { turn: t.get("turn").and_then(Value::as_u64).map(|n| n as u32), length, tail, tasks, leave, slides, backdrops, tint }
 }
 
 fn table() -> &'static HashMap<String, Vec<Turn>> {
@@ -487,12 +532,12 @@ fn table() -> &'static HashMap<String, Vec<Turn>> {
 
 /// How long a row plays in seconds (a move's first turn, a status condition's own): the data's length, never under a third of a second.
 pub fn length_secs(key: &str) -> f32 {
-    table().get(key).and_then(|t| t.first()).map_or(0.4, |t| (t.length / FRAMES_PER_SEC).max(0.33))
+    table().get(key).and_then(|t| t.first()).map_or(0.4, |t| (t.length.max(t.tail) / FRAMES_PER_SEC).max(0.33))
 }
 
 /// FireRed's own length in seconds of one turn of a move (the last frame of its script): a look is never cut before it.
 pub fn turn_secs(move_id: &str, turn: usize) -> f32 {
-    table().get(move_id).and_then(|t| t.get(turn)).map_or(0., |t| t.length / FRAMES_PER_SEC)
+    table().get(move_id).and_then(|t| t.get(turn)).map_or(0., |t| t.length.max(t.tail) / FRAMES_PER_SEC)
 }
 
 /// How many turn entries a move's tasks have (1 for most; a two-turn move's 2).
@@ -843,9 +888,11 @@ fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool, auto_show: bool, limit
     }
     if let Some((rgb, began)) = cur {
         let on = rise(f, began, BACKDROP_FADE);
-        // With no restore of its own the backdrop fades out as the turn ends.
-        let off = rise(f, off_at.unwrap_or(end), BACKDROP_FADE);
+        // With no restore of its own the backdrop fades out so as to be gone as the turn ends (not begin to go then).
+        let off = rise(f, off_at.unwrap_or((end - BACKDROP_FADE).max(began)), BACKDROP_FADE);
         let alpha = on * (1. - off) * 0.6;
+        // A veil is never a wall of light: a pale background's colour is held to a mid tone (it was a milky white over the set).
+        let rgb = rgb.map(|c| c.min(VEIL_BRIGHTEST));
         if alpha > 0.002 {
             let mut slide = 0.;
             for s in t.tasks.iter().filter(|x| x.kind == Kind::BgSlide && x.frame <= f) {
@@ -962,7 +1009,13 @@ fn backdrop_colour(name: &str) -> [f32; 3] {
         [0.72, 0.6, 0.35]
     } else if has("HEART") {
         [1., 0.55, 0.7]
-    } else if has("HIGHSPEED") || has("IMPACT") || has("GUILLOTINE") {
+    } else if has("IMPACT") {
+        // FireRed's impact background (impact.png) is fire: reds, oranges and yellows on dark, not the pale blue of the speed lines.
+        [1., 0.55, 0.15]
+    } else if has("GUILLOTINE") {
+        // Brown with yellow streaks (guillotine.png).
+        [0.5, 0.4, 0.3]
+    } else if has("HIGHSPEED") {
         [0.85, 0.9, 1.]
     } else if has("BUG") {
         [0.55, 0.8, 0.3]
@@ -1202,5 +1255,70 @@ mod tests {
     fn firered_turn_lengths_are_known() {
         assert!(turn_secs("MOVE_DIG", 0) > 3., "DIG's charge is 210 frames");
         assert!(length_secs("B_ANIM_STATUS_BRN") >= 0.33);
+    }
+
+    /// A blend of the view fades back with the look: for every turn of every move and status row, at the look's last frame (its row's
+    /// length or FireRed's own, whichever is longer, as the director plays it) no tint, no battler's tint and no backdrop is left on
+    /// (MEGA PUNCH's impact background used to be still at full strength when its look was cut).
+    #[test]
+    fn after_every_look_that_blends_the_view_s_tint_is_back_to_none() {
+        let c = ctx();
+        let looks = crate::move_looks::looks();
+        let mut checked = 0;
+        for (id, turns) in table() {
+            for (i, turn) in turns.iter().enumerate() {
+                let row = looks.row_for(id, false).map_or(0., |r| r.length as f32);
+                let end = row.max(turn.length).max(turn.tail);
+                // The director's last drawn frame is the look's length; one frame past it and every blend is off.
+                for f in [end, end + 1.] {
+                    let o = evaluate(id, i, &c, f, false, end);
+                    assert!(o.tint[3] <= 0.002, "{id} turn {i}: the view is still tinted {:?} at frame {f} of {end}", o.tint);
+                    assert!(o.battler_tint.iter().all(|t| t[3] <= 0.002), "{id} turn {i}: a model is still tinted at frame {f}");
+                    assert!(o.backdrop.is_none(), "{id} turn {i}: the backdrop is still on at frame {f} of {end}: {:?}", o.backdrop);
+                }
+                if turn.tint.iter().any(|s| s.iter().any(|v| v[3] > 0.002)) || !turn.backdrops.is_empty() {
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 100, "the check saw the blends ({checked})");
+        // MEGA PUNCH, the owner's find: its impact background fades in, is restored at frame 113 and is gone with the look.
+        let mega = table().get("MOVE_MEGA_PUNCH").expect("MEGA PUNCH");
+        assert!(mega[0].tail >= 130., "the look lasts until its background is restored: {}", mega[0].tail);
+    }
+
+    /// The owner's find: WATER PULSE's blue flashed for a second. FireRed blends the background in at frame 6 (15 frames), keeps it while
+    /// the rings play and fades it out at frame 102: our tint rises at that speed, holds its full weight in between and is gone with the look.
+    #[test]
+    fn a_blend_that_fades_in_and_out_later_holds_between() {
+        let c = ctx();
+        let at = |f: f32| evaluate("MOVE_WATER_PULSE", 0, &c, f, false, 140.).tint;
+        assert!(at(8.)[3] > 0. && at(8.)[3] < at(30.)[3], "it rises: {:?} {:?}", at(8.), at(30.));
+        for f in [30., 50., 70., 90., 98.] {
+            assert!((at(f)[3] - 7. / 16.).abs() < 0.02, "held at FireRed's 7/16 at frame {f}: {:?}", at(f));
+        }
+        assert!(at(110.)[3] < at(98.)[3], "and falls after frame 102");
+        assert!(at(142.)[3] <= 0.002, "and is gone: {:?}", at(142.));
+    }
+
+    /// No background's veil is a wall of light: the colour of every background FireRed names is held to a mid tone, and the impact
+    /// background is fire, not pale blue.
+    #[test]
+    fn no_backdrop_veil_is_a_milky_white() {
+        let c = ctx();
+        let mut seen = 0;
+        for (id, turns) in table() {
+            for i in 0..turns.len() {
+                for f in (0..500).step_by(4) {
+                    if let Some(b) = evaluate(id, i, &c, f as f32, false, f32::INFINITY).backdrop {
+                        seen += 1;
+                        assert!(b.rgb.iter().all(|v| *v <= VEIL_BRIGHTEST + 1e-4), "{id} frame {f}: a pale veil {:?}", b.rgb);
+                    }
+                }
+            }
+        }
+        assert!(seen > 100, "the check saw backdrops ({seen})");
+        let impact = backdrop_colour("BG_IMPACT_OPPONENT");
+        assert!(impact[0] > impact[2] + 0.5, "the impact background is orange: {impact:?}");
     }
 }
