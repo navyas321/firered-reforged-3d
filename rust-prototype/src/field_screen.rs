@@ -284,6 +284,9 @@ pub(super) struct Field {
     item_pc: Option<firered_native_prototype::item_pc::Flow>,
     /// The screen's fade a script asked for (script_music.rs); it ends with the script, in `stop`, as everything a script lit.
     pub(super) fade: super::script_music::ScriptFade,
+    /// A script opened the party chooser while its fade held the screen black: FireRed's field comes back from the menu with
+    /// FadeInFromBlack (FieldCB_ContinueScript), so the room fades in before the script's next line (the Day Care's cry).
+    fade_in_after_choice: bool,
     /// Bill's teleporter scene (Route 25's Sea Cottage): the machines' lamps, the cable's ball and the sliding doors, drawn
     /// by teleporter_screen.rs.
     pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
@@ -454,6 +457,7 @@ impl Field {
             pc: Default::default(),
             item_pc: None,
             fade: Default::default(),
+            fade_in_after_choice: false,
             teleporter: Default::default(),
             departure: Default::default(),
         }
@@ -2984,6 +2988,11 @@ pub(super) fn update(
     if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
+    // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
+    if std::mem::take(&mut field.fade_in_after_choice) && field.fade.is_held() && field.waiting.is_none() {
+        field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
+        field.waiting = Some(Host::WaitScreenFade);
+    }
     // Who waves for a rematch is who the save has a mark for (the people's own movement reads it).
     field.actors.set_waving(&session.state.vs_seeker.ready);
     // battle_setup.c resets immunity when entering any battle.
@@ -4831,6 +4840,7 @@ pub(super) fn update(
                                 session.state.events.var_set(0x8004, super::team_screen::CHOOSE_CANCEL)?;
                             } else {
                                 team.open_for_choice();
+                                field.fade_in_after_choice = field.fade.is_held();
                                 team.trade_boxes = trade && session.state.rules().boxes_from_menu;
                                 return Ok(());
                             }
