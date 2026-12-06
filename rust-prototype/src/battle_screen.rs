@@ -3206,7 +3206,7 @@ mod tests {
         use firered_native_prototype::core::{OtId, Pokemon, Rng, Rules};
         let mut s = session(Some(0));
         let mut rng = Rng { state: 1, calls: 0 };
-        let mut pinsir = Pokemon::create(&s.data, &mut rng, 127, 40, 31, Some(0), OtId::Player, 1).unwrap();
+        let mut pinsir = Pokemon::create(&s.data, &mut rng, 127, 40, 31, Some(0), OtId::Player, s.state.trainer_id).unwrap();
         pinsir.moves = [s.data.ids["MOVE_TACKLE"], 0, 0, 0];
         pinsir.pp = [35, 0, 0, 0];
         pinsir.held_item = s.data.ids["ITEM_PINSIRITE"];
