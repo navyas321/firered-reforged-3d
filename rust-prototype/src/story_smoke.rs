@@ -28,7 +28,7 @@
 //! FR3D_STORY_HALF=first ends the run at Cerulean City, FR3D_STORY_HALF=second at MISTY's CASCADEBADGE; the third half (the
 //! THUNDERBADGE) starts from the state the second leaves: FR3D_STORY_FROM=<story-state-04.json of the second half's run>,
 //! FR3D_STORY_AFTER=MISTY's CASCADEBADGE.
-use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_league, story_smoke_marsh, story_smoke_soul, story_smoke_thunder, story_smoke_volcano, welcome_screen};
+use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_league, story_smoke_marsh, story_smoke_sevii, story_smoke_soul, story_smoke_thunder, story_smoke_volcano, welcome_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
@@ -84,6 +84,9 @@ pub(super) enum Act {
     /// ends so. The jump onto the water is the player's own: face it, press A (the question is answered by `Act::Answer`), and the way goes
     /// on over the water; the jump onto the land is the step into it.
     Sail(&'static str, Option<&'static str>),
+    /// The Seagallop ferry (0.18.0, the Sevii Islands): walk up to the sailor of the map whose script ends so and press A; the destination list the
+    /// game opens is answered at the row that reads so (the cursor's keys, A), as the lift's floor is.
+    Ferry(&'static str, &'static str, &'static str),
     /// Reach a map, or a person on it (0.19.0: the Pokemon Mansion's doors, BLAINE's quiz): `Unlock(maps, marker, map, who)` walks as `Go`
     /// does; where no way is left, the nearest sign on one of `maps` whose script holds `marker` that can be reached (not the one read
     /// last) is read, as a player presses the switch or the machine that turns the doors; then the way is asked for again. Done when
@@ -442,7 +445,7 @@ impl StorySmoke {
         let from = std::env::var_os("FR3D_STORY_FROM").map(PathBuf::from);
         let first_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "first");
         let second_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "second");
-        let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).chain(story_smoke_thunder::BEATS.iter()).chain(story_smoke_flute::BEATS.iter()).chain(story_smoke_soul::BEATS.iter()).chain(story_smoke_marsh::BEATS.iter()).chain(story_smoke_volcano::BEATS.iter()).chain(story_smoke_league::BEATS.iter()).collect();
+        let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).chain(story_smoke_thunder::BEATS.iter()).chain(story_smoke_flute::BEATS.iter()).chain(story_smoke_soul::BEATS.iter()).chain(story_smoke_marsh::BEATS.iter()).chain(story_smoke_volcano::BEATS.iter()).chain(story_smoke_sevii::BEATS.iter()).chain(story_smoke_league::BEATS.iter()).collect();
         if first_only {
             beats.truncate(BEATS.len());
         } else if second_only {
@@ -993,7 +996,7 @@ pub(super) fn drive(
         if sm.frames % 20 == 0 {
             // A list the beat names a row of (the lift's floors): the cursor goes to that row, and A.
             if let (Some(want), Some(list)) = (sm.pick, field.choice()) {
-                if let Some(row) = list.rows.iter().position(|r| r.left == want) {
+                if let Some(row) = list.rows.iter().position(|r| r.left.eq_ignore_ascii_case(want)) {
                     let cur = list.cursor();
                     keys.press(if cur < row { KeyCode::ArrowDown } else if cur > row { KeyCode::ArrowUp } else { KeyCode::Space });
                     return;
@@ -1246,6 +1249,13 @@ pub(super) fn drive(
         Act::Teach => {
             if teach(sm, &session, &menu, &bag, &bag_shown, &team, &mut keys) {
                 next(sm);
+            }
+        }
+        Act::Ferry(map, script, row) => {
+            sm.pick = Some(row);
+            if talk(sm, &s, &at, map, script, &mut keys, &p) {
+                next(sm);
+                sm.pick = Some(row);
             }
         }
         Act::Floor(label) => {
