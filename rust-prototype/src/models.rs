@@ -785,6 +785,22 @@ impl Heights {
     }
 }
 impl Scenery {
+    /// The water's surface at a map-local position (C36: where a swimmer's water line is): the pond or sea level where the map has one,
+    /// else the pool of a room, which lies below its walkways.
+    pub fn surface(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
+        let cell = (x.round() as i32, z.round() as i32);
+        if enabled {
+            if let Some(h) = self.heights.get(map) {
+                if let Some((level, _)) = h.ponds.iter().find(|(_, cells)| cells.contains(&cell)) {
+                    return level + self.level(map);
+                }
+                if let Some(w) = h.water {
+                    return w + self.level(map);
+                }
+            }
+        }
+        self.ground(enabled, map, x, z) - firered_native_prototype::swim::POOL_DEPTH
+    }
     /// Ground height under a map-local position (0 when the map has no Let's Go terrain or it is off).
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
@@ -2105,6 +2121,13 @@ pub(super) fn update(
                             _ => (at, facing),
                         };
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
+                        // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
+                        if thing.is_none() {
+                            let cell = firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32);
+                            if let Some(depth) = firered_native_prototype::swim::sink(s.world.map(&s.game.map), cell, catalog.height(&root.key)) {
+                                transform.translation.y = scenery.surface(p.letsgo_scenery, &s.game.map, at[0], at[1]) - depth + firered_native_prototype::swim::bob(now, f32::from(id));
+                            }
+                        }
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
                         // Last frame's lean of a wave is taken off before the turn is blended, so it does not pile up.
