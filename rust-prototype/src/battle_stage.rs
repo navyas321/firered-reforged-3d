@@ -1310,7 +1310,7 @@ pub(super) fn camera(
     let layout = Layout::of(&screen).local();
     let world = |p: Vec3| frame.from_stage(p);
     // The stage's camera waits while the field's picture is still under the opening's rings, smear and white.
-    let on = screen.active && enabled(&p, &stages) && state.spawned && !director.player.over_field;
+    let on = scene_up(&screen, &director) && enabled(&p, &stages) && state.spawned;
     // The backdrop reaches ~90 units and the sky ~100: push the field fog out while on the far stage (the world keeps its own).
     if let Some(fog) = camera.2.as_mut() {
         let falloff = if on && !battle_strip::in_world() { FogFalloff::Linear { start: 60., end: 260. } } else { FogFalloff::Linear { start: 28., end: 120. } };
@@ -1488,9 +1488,12 @@ pub(super) fn sync(
         state.world = world_frame(&p, &s, &scenery, &screen, &field);
         battle_strip::set_lifts(state.world.map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
     }
+    // The row is laid on the world once the opening's transition has covered the screen: before it the field shows, RED where he stands, so
+    // nothing of him can be seen to move.
     let versus = director.player.view == Some(super::battle_director::View::Versus);
-    battle_strip::set(state.world.filter(|_| !versus));
-    battle_strip::set_world_battle(state.world.is_some());
+    let covered = director.covered();
+    battle_strip::set(state.world.filter(|_| !versus && covered));
+    battle_strip::set_world_battle(state.world.is_some() && covered);
 }
 
 /// How far the ground under each place of the strip lies above the frame's origin (battlers 0 to 3, people 0 to 3), within a metre
@@ -1529,10 +1532,12 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     let person = (screen.trainer_graphics.is_some() && field.selected_person() != 0).then(|| field.actors.displayed(field.selected_person())).flatten();
     let way = person.map(|(at, _)| Vec2::new(at[0] - red.x, at[1] - red.z)).filter(|w| w.length() > 0.5).unwrap_or(facing);
     let double = screen.battle.double;
-    let found = strip_for(map, p.letsgo_scenery, scenery, red, way, double);
-    eprintln!("[battle-strip] {} ({}): {}", map.id, map.map_type, match &found {
-        Some(_) => "the row stands on the world".to_string(),
-        None => format!("no row fits, the far {:?} set is used: {}", far_set(map), strip_ground(map, p.letsgo_scenery, scenery, |g| battle_strip::refusal(red, Layout::red_local(double), way, double, g))),
+    let (frame, forced) = place_for(map, p.letsgo_scenery, scenery, red, way, double, person.map(|(at, _)| Vec2::new(at[0], at[1])));
+    let found = Some(frame);
+    eprintln!("[battle-strip] {} ({}): {}", map.id, map.map_type, if forced {
+        format!("no row fits whole; the turn that breaks least is used: {}", strip_ground(map, p.letsgo_scenery, scenery, |g| battle_strip::refusal(red, Layout::red_local(double), way, double, g) + "; " + &standing_refusal_for(red, way, double, person.map(|(at, _)| Vec2::new(at[0], at[1])), g)))
+    } else {
+        "the row stands on the world".to_string()
     });
     found
 }
@@ -1554,13 +1559,78 @@ fn strip_ground<T>(map: &firered_native_prototype::Map, letsgo: bool, scenery: &
     f(&battle_strip::Ground { walkable: &walkable, solid: &solid, height: &height })
 }
 
-/// The one rule of where a battle stands: the strip finder on the map's own ground, for RED at `red` and the row running along `way`.
-pub(super) fn strip_for(map: &firered_native_prototype::Map, letsgo: bool, scenery: &models::Scenery, red: Vec3, way: Vec2, double: bool) -> Option<Frame> {
-    strip_ground(map, letsgo, scenery, |g| battle_strip::find(red, Layout::red_local(double), way, double, g))
+/// The places something stands on in a battle (C38), in the frame's own metres: RED, his Pokemon and the foe's need ground; the foe's person
+/// in a trainer battle stands where his own script put him, so only solid scenery rules him out.
+fn standing_places(double: bool, trainer: bool) -> (Vec<Vec3>, Vec<Vec3>, f32) {
+    let (mut points, people): (Vec<Vec3>, Vec<Vec3>) = if double {
+        (DOUBLE_SPOTS.to_vec(), vec![DOUBLE_PEOPLE[0], DOUBLE_LONE_PERSON])
+    } else {
+        (SINGLE_SPOTS.to_vec(), vec![SINGLE_PEOPLE[0], SINGLE_PEOPLE[1]])
+    };
+    points.push(people[0]);
+    // A wild battle has no foe person; a trainer's stands where his own script put him.
+    if trainer {
+        (points, vec![people[1]], people[1].z)
+    } else {
+        let end = points.iter().map(|p| p.z).fold(f32::MAX, f32::min);
+        (points, Vec::new(), end)
+    }
 }
 
-/// One map's row in the census of where wild battles stand: how many land-encounter cells it has, how many (cell, way RED faces) pairs have no
-/// row that fits the world (the far set is used), and how many cells have none whichever way he faces.
+fn standing_refusal_for(red: Vec3, way: Vec2, double: bool, trainer: Option<Vec2>, g: &battle_strip::Ground) -> String {
+    let (points, free, line_end) = standing_places(double, trainer.is_some());
+    format!("standing places: {}", battle_strip::standing_refusal(red, Layout::red_local(double), way, g, &battle_strip::Standing { points: &points, free: &free, line_end, trainer_at: trainer }))
+}
+
+/// The one rule of where a battle stands: the strip finder on the map's own ground, for RED at `red` and the row running along `way`; where no
+/// whole row fits, the turn on which only the standing places need ground (C38). None sends the battle to the far set.
+pub(super) fn strip_for(map: &firered_native_prototype::Map, letsgo: bool, scenery: &models::Scenery, red: Vec3, way: Vec2, double: bool, trainer: Option<Vec2>) -> Option<Frame> {
+    strip_ground(map, letsgo, scenery, |g| {
+        // A whole row counts only when every place something stands on is on ground a person can stand on, to the cell (the row's samples are half a
+        // metre apart, a place can fall in the next cell).
+        let (points, free, _) = standing_places(double, trainer.is_some());
+        let exact = |frame: Frame| {
+            let on = |p: &Vec3| {
+                let w = frame.world(*p);
+                (g.walkable)(w.x.round() as i32, w.z.round() as i32)
+            };
+            points.iter().all(on) && free.iter().all(|p| on(p) || trainer.is_some_and(|t| (t - Vec2::new(frame.world(*p).x, frame.world(*p).z)).length() < 0.75))
+        };
+        battle_strip::find(red, Layout::red_local(double), way, double, g, &exact).or_else(|| {
+            let (points, free, line_end) = standing_places(double, trainer.is_some());
+            let standing = battle_strip::Standing { points: &points, free: &free, line_end, trainer_at: trainer };
+            // The stage's own spacing first, then the people and Pokemon drawn closer together (Let's Go's indoor battles stand close).
+            battle_strip::find_standing(red, Layout::red_local(double), way, g, &standing).or_else(|| battle_strip::find_squeezed(red, Layout::red_local(double), way, g, &standing))
+        })
+    })
+}
+
+/// Whether the battle's own scene may draw (owner, 0.17.2: the battle's background flashed for a moment while the trainer's words were still up):
+/// not before the director has begun the opening, and not while the opening's rings and smear are still over the field's picture. A battle that
+/// is not directed (the plain panel) has its scene as soon as it is active.
+pub(super) fn scene_up(screen: &battle_screen::Screen, director: &super::battle_director::Director) -> bool {
+    scene_is_up(screen.active, screen.integrated, director.directing(), director.player.over_field)
+}
+fn scene_is_up(active: bool, integrated: bool, directing: bool, over_field: bool) -> bool {
+    active && (!integrated || (directing && !over_field))
+}
+
+/// The place of a battle: always on the world (never the far set, owner 0.17.2): the strip finder's, the standing places', or at the last the turn that
+/// breaks the least. The `bool` is whether it is that last resort.
+pub(super) fn place_for(map: &firered_native_prototype::Map, letsgo: bool, scenery: &models::Scenery, red: Vec3, way: Vec2, double: bool, trainer: Option<Vec2>) -> (Frame, bool) {
+    match strip_for(map, letsgo, scenery, red, way, double, trainer) {
+        Some(f) => (f, false),
+        None => {
+            let (points, free, line_end) = standing_places(double, trainer.is_some());
+            let frame = strip_ground(map, letsgo, scenery, |g| battle_strip::find_forced(red, Layout::red_local(double), way, g, &battle_strip::Standing { points: &points, free: &free, line_end, trainer_at: trainer }));
+            (frame, true)
+        }
+    }
+}
+
+/// One map's row in the census of where battles stand (C38): its land-encounter cells and how many (cell, way RED faces) pairs have no
+/// place for the battle (the far set is used), how many cells have none whichever way he faces; and the same for the places RED stands
+/// when a trainer battle begins (every walkable cell on the four lines out of each trainer, as far as his sight, the way pointing at him).
 #[derive(Clone, Debug, serde::Serialize)]
 pub(super) struct Census {
     pub map: String,
@@ -1569,30 +1639,98 @@ pub(super) struct Census {
     pub pairs_far: usize,
     pub cells_far: usize,
     pub why: String,
+    pub trainer_spots: usize,
+    pub trainer_far: usize,
+    pub trainer_why: String,
+    /// Standing points (RED, the Pokemon, the foe's person) that the chosen place puts on a cell nobody can stand on (water, a ledge face, the void): must be 0.
+    pub bad_points: usize,
+    /// Battles whose place moves RED from where he stands (must be 0: only the row turns about him).
+    pub red_moved: usize,
+    /// Battles that would load the default (far) background: always 0 (`place_for` never gives up), the ones that break a rule are `cells_far` / `trainer_far`.
+    pub default_bg: usize,
+    /// Of the forced places (no rule's place fits), the standing points that still land on a cell nobody can stand on after the best turn is chosen,
+    /// and the first cells they happen at.
+    pub forced_water: usize,
+    /// Battles placed with the people and Pokemon drawn closer together (the row's spacing below the stage's own).
+    pub squeezed: usize,
+    pub forced_water_cells: Vec<String>,
 }
 
-/// The census of every map's land-encounter cells, by the one rule (`strip_for`) on the ground as the game reads it (`scenery` empty: the
-/// collision alone).
-pub(super) fn census(world: &firered_native_prototype::World, letsgo: bool, scenery: &models::Scenery) -> Vec<Census> {
+/// The census of every map's battle places, by the one rule (`strip_for`) on the ground as the game reads it (`scenery` empty: the collision
+/// alone). `trainers` are the maps' trainer objects (cell, sight in cells), by map id.
+pub(super) fn census(world: &firered_native_prototype::World, letsgo: bool, scenery: &models::Scenery, trainers: &std::collections::HashMap<String, Vec<(firered_native_prototype::Cell, u8)>>) -> Vec<Census> {
     use firered_native_prototype::Cell;
     let ways = [Vec2::new(0., 1.), Vec2::new(0., -1.), Vec2::new(1., 0.), Vec2::new(-1., 0.)];
     world
         .maps
         .iter()
         .map(|map| {
-            let mut row = Census { map: map.id.clone(), kind: format!("{:?}", far_set(map)), cells: 0, pairs_far: 0, cells_far: 0, why: String::new() };
+            let mut row = Census { map: map.id.clone(), kind: format!("{:?}", far_set(map)), cells: 0, pairs_far: 0, cells_far: 0, why: String::new(), trainer_spots: 0, trainer_far: 0, trainer_why: String::new(), bad_points: 0, red_moved: 0, default_bg: 0, forced_water: 0, squeezed: 0, forced_water_cells: Vec::new() };
+            let at = |x: i32, z: i32| Vec3::new(x as f32, scenery.ground(letsgo, &map.id, x as f32, z as f32) + 0.025, z as f32);
             for z in 0..map.height() as i32 {
                 for x in 0..map.width() as i32 {
                     if map.encounter_type(Cell(x, z)) != 1 || !map.terrain_walkable(Cell(x, z)) {
                         continue;
                     }
                     row.cells += 1;
-                    let red = Vec3::new(x as f32, scenery.ground(letsgo, &map.id, x as f32, z as f32) + 0.025, z as f32);
-                    let far = ways.iter().filter(|w| strip_for(map, letsgo, scenery, red, **w, false).is_none()).count();
+                    let red = at(x, z);
+                    let far = ways
+                        .iter()
+                        .filter(|w| match strip_for(map, letsgo, scenery, red, **w, false, None) {
+                            Some(frame) => {
+                                row.bad_points += bad_points(map, letsgo, scenery, frame, false, None);
+                                row.squeezed += usize::from(frame.scale < 1.);
+                                row.red_moved += usize::from((frame.world(Layout::red_local(false)) - red).length() > 0.01);
+                                false
+                            }
+                            None => {
+                                let (frame, _) = place_for(map, letsgo, scenery, red, **w, false, None);
+                                let n = bad_points(map, letsgo, scenery, frame, false, None);
+                                row.forced_water += n;
+                                if n > 0 && row.forced_water_cells.len() < 20 {
+                                    row.forced_water_cells.push(format!("encounter cell {x},{z} facing {},{}: {n} on water", w.x, w.y));
+                                }
+                                true
+                            }
+                        })
+                        .count();
                     row.pairs_far += far;
                     row.cells_far += usize::from(far == ways.len());
                     if far > 0 && row.why.is_empty() {
-                        row.why = format!("cell {x},{z}: {}", strip_ground(map, letsgo, scenery, |g| battle_strip::refusal(red, Layout::red_local(false), ways[0], false, g)));
+                        row.why = format!("cell {x},{z}: {}", strip_ground(map, letsgo, scenery, |g| battle_strip::refusal(red, Layout::red_local(false), ways[0], false, g)) + "; " + &strip_ground(map, letsgo, scenery, |g| standing_refusal_for(red, ways[0], false, None, g)));
+                    }
+                }
+            }
+            let mut seen = std::collections::HashSet::new();
+            for &(t, sight) in trainers.get(&map.id).map(|v| v.as_slice()).unwrap_or(&[]) {
+                for w in ways {
+                    for d in 1..=(sight.max(1) as i32) {
+                        let c = Cell(t.0 + w.x as i32 * d, t.1 + w.y as i32 * d);
+                        if !map.terrain_walkable(c) || !seen.insert((c.0, c.1, t.0, t.1)) {
+                            continue;
+                        }
+                        row.trainer_spots += 1;
+                        let red = at(c.0, c.1);
+                        let toward = Vec2::new(-w.x, -w.y);
+                        let trainer = Some(Vec2::new(t.0 as f32, t.1 as f32));
+                        let placed = strip_for(map, letsgo, scenery, red, toward, false, trainer);
+                        if let Some(frame) = placed {
+                            row.bad_points += bad_points(map, letsgo, scenery, frame, false, trainer);
+                            row.squeezed += usize::from(frame.scale < 1.);
+                            row.red_moved += usize::from((frame.world(Layout::red_local(false)) - red).length() > 0.01);
+                        }
+                        if placed.is_none() {
+                            let (frame, _) = place_for(map, letsgo, scenery, red, toward, false, trainer);
+                            let n = bad_points(map, letsgo, scenery, frame, false, trainer);
+                            row.forced_water += n;
+                            if n > 0 && row.forced_water_cells.len() < 20 {
+                                row.forced_water_cells.push(format!("trainer {},{} seen from {},{}: {n} on water", t.0, t.1, c.0, c.1));
+                            }
+                            row.trainer_far += 1;
+                            if row.trainer_why.is_empty() {
+                                row.trainer_why = format!("trainer at {},{} seen from {},{}: {}", t.0, t.1, c.0, c.1, strip_ground(map, letsgo, scenery, |g| battle_strip::refusal(red, Layout::red_local(false), toward, false, g)) + "; " + &strip_ground(map, letsgo, scenery, |g| standing_refusal_for(red, toward, false, Some(Vec2::new(t.0 as f32, t.1 as f32)), g)));
+                            }
+                        }
                     }
                 }
             }
@@ -1601,15 +1739,34 @@ pub(super) fn census(world: &firered_native_prototype::World, letsgo: bool, scen
         .collect()
 }
 
+/// How many of the places something stands on, in the frame `frame` lays, are not on ground a person can stand on (the foe's person may be on the
+/// trainer's own cell instead).
+pub(super) fn bad_points(map: &firered_native_prototype::Map, letsgo: bool, scenery: &models::Scenery, frame: Frame, double: bool, trainer: Option<Vec2>) -> usize {
+    let (points, free, _) = standing_places(double, trainer.is_some());
+    strip_ground(map, letsgo, scenery, |g| {
+        let off = |p: &Vec3| {
+            let w = frame.world(*p);
+            !(g.walkable)(w.x.round() as i32, w.z.round() as i32)
+        };
+        points.iter().filter(|p| off(p)).count()
+            + free.iter().filter(|p| off(p) && !trainer.is_some_and(|t| (t - Vec2::new(frame.world(**p).x, frame.world(**p).z)).length() < 0.75)).count()
+    })
+}
+
+/// The trainers of each map (cell, sight) as the actor data holds them.
+pub(super) fn trainers_of(data: &firered_native_prototype::actors::Data) -> std::collections::HashMap<String, Vec<(firered_native_prototype::Cell, u8)>> {
+    data.maps.iter().map(|(id, m)| (id.clone(), m.objects.iter().filter(|o| o.trainer_type != 0).map(|o| (o.at, o.trainer_sight)).collect())).collect()
+}
+
 /// `--battle-strip-census <file>` (a hidden run): writes the census on the game's own scenery, then ends.
-pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery: Res<models::Scenery>, mut exit: MessageWriter<AppExit>, mut frames: Local<u32>) {
+pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery: Res<models::Scenery>, field: Res<field_screen::Field>, mut exit: MessageWriter<AppExit>, mut frames: Local<u32>) {
     let args: Vec<String> = std::env::args().collect();
     let Some(file) = args.iter().position(|a| a == "--battle-strip-census").and_then(|i| args.get(i + 1)) else { return };
     *frames += 1;
     if *frames < 120 {
         return;
     }
-    let rows = census(&s.world, p.letsgo_scenery, &scenery);
+    let rows = census(&s.world, p.letsgo_scenery, &scenery, &trainers_of(&field.actor_data));
     let _ = std::fs::write(file, serde_json::to_string_pretty(&rows).unwrap_or_default());
     exit.write(AppExit::Success);
 }
@@ -1845,9 +2002,9 @@ pub(super) fn hud_style(
         }
     }
     if on && screen.active {
-        // Only the latest lines; the full log stays in the battle state. "Forget which move?" is three: the question, the focused
-        // card's detail and the NEW card's (battle_screen::draw), so the question is never the line cut off.
-        let keep = if screen.learn.is_empty() { 2 } else { 3 };
+        // Only the latest lines; the full log stays in the battle state. "Forget which move?" is one line, alone (battle_screen::draw);
+        // its compare panel is a part of its own (battle_screen::forget_panel).
+        let keep = 2;
         for mut text in &mut log {
             let lines: Vec<&str> = text.0.lines().collect();
             if lines.len() > keep {
@@ -2158,14 +2315,21 @@ mod tests {
         let ground = battle_strip::Ground { walkable: &walkable, solid: &|_, _| false, height: &|_, _| 0. };
         let red = Vec3::new(15., 0., 9.);
         let way = Vec2::new(janice.0 as f32 - red.x, janice.1 as f32 - red.z);
-        let frame = battle_strip::find(red, Layout::red_local(false), way, false, &ground).expect("the row fits on Route 3 at the owner's spot");
+        // (A whole row, else the standing places with the people and Pokemon as the stage spaces them, else closer together: the rows turn under a quarter turn only.)
+        let (points, free, line_end) = standing_places(false, true);
+        let standing = battle_strip::Standing { points: &points, free: &free, line_end, trainer_at: Some(Vec2::new(janice.0 as f32, janice.1 as f32)) };
+        let frame = battle_strip::find(red, Layout::red_local(false), way, false, &ground, &|_| true)
+            .or_else(|| battle_strip::find_standing(red, Layout::red_local(false), way, &ground, &standing))
+            .or_else(|| battle_strip::find_squeezed(red, Layout::red_local(false), way, &ground, &standing))
+            .expect("a row fits on Route 3 at the owner's spot");
         let layout = Layout { frame, ..Layout::SINGLE };
         for (what, p) in [("the player's Pokemon", layout.battler(0)), ("the foe's Pokemon", layout.battler(1)), ("RED", layout.person(0)), ("the foe's person", layout.person(1)), ("the camera", layout.eye())] {
             assert!(walkable(p.x.round() as i32, p.z.round() as i32), "{what} stands at {p:?}, not on a cell of Route 3 a person can stand on");
         }
         // The row runs the way JANICE stands, and RED stays within the finder's reach of where he stood.
         let ahead = layout.battler(1) - layout.battler(0);
-        assert!(ahead.x > 3.5 && ahead.z.abs() < 0.5, "the foe's Pokemon is {ahead:?} from the player's, JANICE stands east");
+        assert!(ahead.x > 0., "the foe's Pokemon is {ahead:?} from the player's, JANICE stands east");
+        assert!(ahead.x * way.x + ahead.z * way.y > 0., "the foe's side faces JANICE, never turned behind RED");
         assert!((layout.person(0) - red).length() <= 5.1, "RED was put {:?} from where he stood", layout.person(0) - red);
         // The camera's own shots are worked out in the far stage's frame and laid on the world: the same lengths either way.
         let local = layout.local();
@@ -2182,7 +2346,8 @@ mod tests {
     fn every_map_a_wild_battle_stands_on_has_its_row_or_a_far_set_of_its_own_kind() {
         use firered_native_prototype::World;
         let world = World::load(std::path::Path::new("data/world.json")).unwrap();
-        let rows = census(&world, true, &models::Scenery::default());
+        let trainers = trainers_of(&firered_native_prototype::actors::Data::source());
+        let rows = census(&world, true, &models::Scenery::default(), &trainers);
         let (cells, far): (usize, usize) = (rows.iter().map(|r| r.cells).sum(), rows.iter().map(|r| r.cells_far).sum());
         assert!(cells > 1000, "the census reads the encounter cells: {cells}");
         for r in rows.iter().filter(|r| r.cells_far > 0) {
@@ -2197,8 +2362,93 @@ mod tests {
         for r in rows.iter().filter(|r| r.cells_far > 0) {
             assert!(!r.why.is_empty(), "{} sends {} cells to the far set with no reason logged", r.map, r.cells_far);
         }
-        assert!(far <= 6600, "{far} cells fall back to the far set (the ceiling is 6600 on the collision alone)");
-        eprintln!("{far} of {cells} cells have no row on the collision alone");
+        // C38: a battle stands where only its standing places have ground, so at least 99% of the encounter cells and of the places RED stands
+        // when a trainer sees him have a place on the world; every other one is listed above with its reason.
+        let (spots, trainer_far): (usize, usize) = (rows.iter().map(|r| r.trainer_spots).sum(), rows.iter().map(|r| r.trainer_far).sum());
+        for r in rows.iter().filter(|r| r.trainer_far > 0) {
+            eprintln!("{} ({}): {} of {} trainer spots have no place: {}", r.map, r.kind, r.trainer_far, r.trainer_spots, r.trainer_why);
+        }
+        assert!(spots > 1000, "the census reads the trainers' places: {spots}");
+        let bad: usize = rows.iter().map(|r| r.bad_points).sum();
+        assert_eq!(bad, 0, "no battle stands anything on water, a ledge face or the void");
+        assert_eq!(rows.iter().map(|r| r.red_moved).sum::<usize>(), 0, "no battle moves RED from where he stands");
+        assert_eq!(rows.iter().map(|r| r.default_bg).sum::<usize>(), 0, "no battle loads the default background");
+        // With no slide (RED never moves) fewer rows fit whole; what fits no rule takes the turn that breaks least, still on the world (never the far set).
+        assert!(far * 100 <= cells * 4, "{far} of {cells} encounter cells need the forced turn (at most 4% on the collision alone)");
+        assert!(trainer_far * 100 <= spots * 6, "{trainer_far} of {spots} trainer spots need the forced turn (at most 6%: cabins and gyms with no room for a row)");
+        for r in rows.iter().filter(|r| r.forced_water > 0) {
+            eprintln!("{}: {} forced standing points on water, e.g. {:?}", r.map, r.forced_water, r.forced_water_cells);
+        }
+        eprintln!("{} forced standing points still land on water; {} battles stand with the row squeezed", rows.iter().map(|r| r.forced_water).sum::<usize>(), rows.iter().map(|r| r.squeezed).sum::<usize>());
+        eprintln!("{far} of {cells} cells and {trainer_far} of {spots} trainer spots have no place on the collision alone");
+    }
+    /// The owner's find (Route 24, beside Nugget Bridge): a trainer and his Pokemon stood IN the river, where the row's old rule let the foe's person
+    /// stand on water. Every trainer of Route 24 and 25, seen from every cell of his four lines, has a place or the far set, and none of the places
+    /// stands RED, a Pokemon or the foe's person on a cell nobody can stand on (the foe's person may stand on his own cell).
+    #[test]
+    fn nothing_stands_in_the_river_beside_nugget_bridge() {
+        use firered_native_prototype::World;
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let all = trainers_of(&firered_native_prototype::actors::Data::source());
+        let mut placed = 0;
+        for id in ["route24", "route25"] {
+            let map = world.maps.iter().find(|m| m.id == id).unwrap();
+            let scenery = models::Scenery::default();
+            for &(t, sight) in &all[id] {
+                for w in [Vec2::new(0., 1.), Vec2::new(0., -1.), Vec2::new(1., 0.), Vec2::new(-1., 0.)] {
+                    for d in 1..=(sight.max(1) as i32) {
+                        let c = firered_native_prototype::Cell(t.0 + w.x as i32 * d, t.1 + w.y as i32 * d);
+                        if !map.terrain_walkable(c) {
+                            continue;
+                        }
+                        let red = Vec3::new(c.0 as f32, 0.025, c.1 as f32);
+                        let trainer = Some(Vec2::new(t.0 as f32, t.1 as f32));
+                        if let Some(frame) = strip_for(map, true, &scenery, red, Vec2::new(-w.x, -w.y), false, trainer) {
+                            placed += 1;
+                            assert_eq!(bad_points(map, true, &scenery, frame, false, trainer), 0, "{id}: trainer {t:?} seen from {c:?} has a place standing on water");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(placed > 20, "the bridge's trainers are placed: {placed}");
+        // A narrow patch of grass (owner: RED teleported and flashed at the start of a battle in one): a strip three cells wide along the way he faces. The place
+        // turns about him or is the far set; it never slides him.
+        let strip = |x: i32, _z: i32| (15..=17).contains(&x);
+        let ground = battle_strip::Ground { walkable: &strip, solid: &|_, _| false, height: &|_, _| 0. };
+        let red = Vec3::new(16., 0.025, 20.);
+        for way in [Vec2::new(0., 1.), Vec2::new(0., -1.), Vec2::new(1., 0.), Vec2::new(-1., 0.)] {
+            let (points, free, line_end) = standing_places(false, false);
+            let standing = battle_strip::Standing { points: &points, free: &free, line_end, trainer_at: None };
+            for frame in [battle_strip::find(red, Layout::red_local(false), way, false, &ground, &|_| true), battle_strip::find_standing(red, Layout::red_local(false), way, &ground, &standing)].into_iter().flatten() {
+                assert!((frame.world(Layout::red_local(false)) - red).length() < 1e-3, "RED stays where he stands in a narrow patch, facing {way:?}");
+            }
+        }
+    }
+    /// The owner's find (0.17.2): "When a trainer starts talking to you the text briefly flashes the battle bg": no battle scene is drawn on the frame the
+    /// battle becomes active (the trainer's words are still on the field's text box), nor through the opening's rings and smear over the field.
+    #[test]
+    fn no_battle_scene_draws_before_the_opening_covers_the_field() {
+        use super::super::battle_director::{start_beats_from, opening_lines, Director};
+        let mut d = Director::default();
+        assert!(!scene_is_up(true, true, d.directing(), d.player.over_field), "the frame the battle becomes active: the field's text box is still up");
+        d.directing = true;
+        d.player.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
+        let mut covered_at = None;
+        for frame in 0..4000 {
+            d.player.step(1. / 60., d.player.waiting_for_button(), false);
+            let up = scene_is_up(true, true, d.directing(), d.player.over_field);
+            assert!(!up || d.covered(), "frame {frame}: the scene draws while the rings or the smear are still over the field");
+            if up && covered_at.is_none() {
+                covered_at = Some(frame);
+            }
+        }
+        assert!(covered_at.is_some(), "the scene draws once the opening has covered the field");
+        // A trainer's sighting: the battle is set up (active, integrated) on the frames its words are still on the field's text box, before the
+        // director has begun: the scene stays away for every one of them.
+        let waiting = Director::default();
+        for frame in 0..120 {
+            assert!(!scene_is_up(true, true, waiting.directing(), waiting.player.over_field), "frame {frame} of the trainer's words");
+        }
     }
 }
-

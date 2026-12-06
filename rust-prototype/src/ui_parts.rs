@@ -420,7 +420,8 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
                     if let Some(s) = info.status {
                         status_badge(n, kit.fonts, s, t::CARD_BADGE_H);
                     }
-                    if let Some(tag) = info.tag {
+                    // An egg's card has no HP row: its tag stays here.
+                    if let (Some(tag), true) = (info.tag, is_egg_card(info)) {
                         small_chip(n, kit, tag, accent.main());
                     }
                 });
@@ -433,6 +434,11 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
             });
             if !is_egg_card(info) {
                 b.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
+                    // The tag (FIRST, FOLLOWING, ABLE) stands before the bar, which gives it the room: the name row carries the name, the sign,
+                    // the status and the level, and has none to spare.
+                    if let Some(tag) = info.tag {
+                        small_chip(r, kit, tag, accent.main());
+                    }
                     hp_bar(r, info.hp, info.max_hp, None);
                     r.spawn(Node { width: px(t::HP_NUMBERS_W), justify_content: JustifyContent::End, ..default() })
                         .with_child(kit.text(t::NUMBER, format!("{}/{}", info.hp, info.max_hp), ink));
@@ -745,6 +751,23 @@ pub fn header(p: &mut ChildSpawnerCommands, kit: &Kit, accent: Accent, icon: Ico
         h.spawn(kit.text(t::TITLE, title, kit.on_fill(accent)));
         h.spawn(Node { flex_grow: 1., justify_content: JustifyContent::End, align_items: AlignItems::Center, column_gap: px(t::TAB_GAP), ..default() })
             .with_children(right);
+    });
+}
+
+/// The big disc at another size: the same disc drawn at its own size and scaled about its centre inside a box of the size asked, so the
+/// layout takes the smaller size.
+pub fn big_disc_sized(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrait>, size: f32) {
+    if (size - t::BIG_DISC).abs() < 0.5 {
+        return big_disc(p, kit, picture);
+    }
+    let k = size / t::BIG_DISC;
+    let off = (size - t::BIG_DISC) / 2.;
+    p.spawn(Node { width: px(size), height: px(size), flex_shrink: 0., ..default() }).with_children(|b| {
+        b.spawn((
+            Node { position_type: PositionType::Absolute, left: px(off), top: px(off), width: px(t::BIG_DISC), height: px(t::BIG_DISC), ..default() },
+            UiTransform { scale: Vec2::splat(k), ..default() },
+        ))
+        .with_children(|inner| big_disc(inner, kit, picture));
     });
 }
 

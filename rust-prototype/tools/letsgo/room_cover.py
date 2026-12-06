@@ -1,0 +1,520 @@
+"""What a built room draws on each cell FireRed blocks (0.17.2, "no invisible walls in rooms").
+
+The rule: a cell that blocks the player is never drawn as open floor. Every blocking cell of a room is under something drawn: the
+room's own wall (the plan's wall boxes are drawn for every wall cell, so they are never bare), or the footprint of the piece
+FireRed puts there, or a way up's treads. A blocking cell of a piece whose own geometry leaves it open (a staircase of which only
+its rail was taken, a counter of loose boards, a piece squeezed to a sliver) is BARE: the player walks into nothing.
+
+This module measures it from what the room import wrote (rooms.json and the piece files), by the same placement the game gives a
+piece (presentation.rs spawn_room): the piece centred on its cells' rectangle, turned to its side, its width and depth squeezed
+to the cells (height kept), a repeating kind laid as N whole pieces. The measure is the share of a cell's floor that the
+piece's own solid parts, higher than a quarter of a metre, stand over, sampled SUB x SUB (the measure of the outdoor report,
+tools/world_gaps_report.py (a): "blocked tiles with nothing drawn").
+
+`bare_cells(...)` is the one function the importer (which writes each room's `fill` list into rooms.json for the game to cover)
+and the audit (tools/letsgo/room_cover_audit.py) both call. Pure Python, no numpy.
+"""
+import json
+import math
+import os
+import struct
+
+SUB = 8                 # samples per cell side
+HIGH = 0.25             # a solid part counts when its top is more than this above the floor (metres)
+BARE_BELOW = 0.15       # a blocking cell whose piece stands over less than this share of it is bare
+INSET = 0.04            # rooms.rs INSET: a piece is drawn this far inside its cells' edge
+PRIMARY_COUNT = 0x280
+WAYS = ("stairs", "stairs up", "stairs down", "escalator up", "escalator down")
+YAW = {"south": 0.0, "east": math.pi / 2, "north": math.pi, "west": -math.pi / 2}
+STEP = {"south": (0, 1), "east": (1, 0), "north": (0, -1), "west": (-1, 0)}
+
+
+def read_glb(path):
+    """The triangles of a piece file the importer wrote: [((x, y, z), (x, y, z), (x, y, z))] in metres (non-indexed)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    jlen, _ = struct.unpack_from("<II", data, 12)
+    j = json.loads(data[20:20 + jlen])
+    off = 20 + jlen + 8
+    binary = data[off:]
+    tris = []
+    for mesh in j.get("meshes", []):
+        for prim in mesh["primitives"]:
+            acc = j["accessors"][prim["attributes"]["POSITION"]]
+            view = j["bufferViews"][acc["bufferView"]]
+            start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+            stride = view.get("byteStride") or 12
+            pts = [struct.unpack_from("<fff", binary, start + i * stride) for i in range(acc["count"])]
+            if "indices" in prim:
+                ia = j["accessors"][prim["indices"]]
+                iv = j["bufferViews"][ia["bufferView"]]
+                istart = iv.get("byteOffset", 0) + ia.get("byteOffset", 0)
+                fmt, size = {5125: ("<I", 4), 5123: ("<H", 2), 5121: ("<B", 1)}[ia["componentType"]]
+                idx = [struct.unpack_from(fmt, binary, istart + k * size)[0] for k in range(ia["count"])]
+            else:
+                idx = list(range(len(pts)))
+            for k in range(0, len(idx) - 2, 3):
+                tris.append((pts[idx[k]], pts[idx[k + 1]], pts[idx[k + 2]]))
+    return tris
+
+
+def footprint(tris, tx, tz, rot, sx, sz, cells):
+    """{cell: share of its floor stood over} by the triangles (local metres, floor at 0, centred on x and z), turned by `rot` about
+    the vertical, scaled (sx, sz) on the floor axes, centred on (tx, tz) in cells; only parts whose top is higher than HIGH count."""
+    cs, sn = math.cos(rot), math.sin(rot)
+    wanted = set(cells)
+    hits = {c: set() for c in wanted}
+    for tri in tris:
+        if max(p[1] for p in tri) <= HIGH:
+            continue
+        pts = []
+        for p in tri:
+            x, z = p[0] * sx, p[2] * sz
+            pts.append((x * cs + z * sn + tx, -x * sn + z * cs + tz))
+        x0, x1 = min(q[0] for q in pts), max(q[0] for q in pts)
+        z0, z1 = min(q[1] for q in pts), max(q[1] for q in pts)
+        (ax, az), (bx, bz), (cx, cz) = pts
+        det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+        for gx in range(math.floor((x0 + 0.5) * SUB), math.floor((x1 + 0.5) * SUB) + 1):
+            px = (gx + 0.5) / SUB - 0.5
+            cell_x = math.floor(px + 0.5)
+            for gz in range(math.floor((z0 + 0.5) * SUB), math.floor((z1 + 0.5) * SUB) + 1):
+                pz = (gz + 0.5) / SUB - 0.5
+                cell = (cell_x, math.floor(pz + 0.5))
+                if cell not in wanted:
+                    continue
+                if abs(det) < 1e-12:
+                    continue
+                l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / det
+                l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / det
+                if l1 >= 0 and l2 >= 0 and 1 - l1 - l2 >= 0:
+                    hits[cell].add((gx, gz))
+    return {c: len(h) / (SUB * SUB) for c, h in hits.items()}
+
+
+def blocked_cells(world_map):
+    w = len(world_map["tiles"][0])
+    return {(i % w, i // w) for i, v in enumerate(world_map["cells"]) if (v >> 10) & 3}
+
+
+def walkable_cells(world_map):
+    w = len(world_map["tiles"][0])
+    return {(i % w, i // w) for i, v in enumerate(world_map["cells"]) if not (v >> 10) & 3}
+
+
+def piece_rect(cells):
+    xs, zs = [c[0] for c in cells], [c[1] for c in cells]
+    return (min(xs) - 0.5 + INSET, min(zs) - 0.5 + INSET, max(xs) + 0.5 - INSET, max(zs) + 0.5 - INSET)
+
+
+def placed(entry, plan_piece, kind_class, glb_dir, cache):
+    """(tris, tx, tz, rot, sx, sz, tiles) for one plan piece with the art the import made for its kind: where and how the game
+    draws it. `tiles` is how many whole pieces side by side (nw, nd) for a repeating kind, else None."""
+    art = entry["pieces"].get(plan_piece["kind"])
+    if not art or "path" not in art:
+        return None
+    path = os.path.join(glb_dir, os.path.basename(art["path"]))
+    if path not in cache:
+        cache[path] = read_glb(path)
+    tris = cache[path]
+    size = art["size"]   # width, height, depth made facing south
+    side = plan_piece["side"]
+    x0, z0, x1, z1 = piece_rect(plan_piece["cells"])
+    w, d = x1 - x0, z1 - z0
+    want_w, want_d = (w, d) if side in ("south", "north") else (d, w)
+    tx, tz = (x0 + x1) / 2, (z0 + z1) / 2
+    if art.get("repeat") and kind_class == "piece":
+        nw, nd = max(1, round(want_w / max(size[0], 0.01))), max(1, round(want_d / max(size[2], 0.01)))
+        sx, sz = min(1.0, want_w / nw / max(size[0], 0.01)), min(1.0, want_d / nd / max(size[2], 0.01))
+        return tris, tx, tz, YAW[side], sx, sz, (nw, nd, want_w, want_d, size)
+    sx, sz = min(1.0, want_w / max(size[0], 0.01)), min(1.0, want_d / max(size[2], 0.01))
+    return tris, tx, tz, YAW[side], sx, sz, None
+
+
+def piece_cover(entry, plan_piece, kind_class, glb_dir, cache, blocked):
+    """{blocked cell of the piece: share stood over}, or None for a piece with no art of its own."""
+    p = placed(entry, plan_piece, kind_class, glb_dir, cache)
+    if p is None:
+        return None
+    tris, tx, tz, rot, sx, sz, tiles = p
+    cells = [tuple(c) for c in plan_piece["cells"] if tuple(c) in blocked]
+    if not cells:
+        return {}
+    if tiles is None:
+        return footprint(tris, tx, tz, rot, sx, sz, cells)
+    nw, nd, want_w, want_d, size = tiles
+    cw, cd = want_w / nw, size[2] * sz
+    cs, sn = math.cos(rot), math.sin(rot)
+    out = {c: 0.0 for c in cells}
+    used_d = nd * cd
+    for ix in range(nw):
+        for iz in range(nd):
+            lx, lz = (ix + 0.5) * cw - want_w / 2, (iz + 0.5) * cd - used_d / 2
+            ox, oz = lx * cs + lz * sn, -lx * sn + lz * cs
+            part = footprint(tris, tx + ox, tz + oz, rot, sx, sz, cells)
+            for c, v in part.items():
+                out[c] = min(1.0, out[c] + v)
+    return out
+
+
+# 0.17.2: kinds that stay out of the fill, named: the Vermilion Gym's electric barrier is a puzzle object (it opens when both switches are
+# found), drawn by the game as its own thin beam between the posts; a solid block there would be wrong. Left to a later look pass.
+NOT_FILLED = {"electric barrier": "a puzzle gate drawn as a thin beam (opens with the two switches); no solid block"}
+
+
+def bare_cells(world_map, plan_pieces, entry, kinds, glb_dir):
+    """The bare blocking cells of one built room: {cell: (kind, share)} for each blocking cell of a drawn piece (a piece or a way
+    up) that the piece stands over by less than BARE_BELOW; and the kinds with no art at all (their cells are bare too).
+    Walls, openings and water are drawn by the room itself and are never bare; a floor covering and a cushion are walked on."""
+    if "pieces" not in entry or entry.get("scene"):
+        return {}   # a room drawn as one whole scene (the S.S. Anne's deck) has its own geometry and no pieces
+    blocked = blocked_cells(world_map)
+    cache = {}
+    bare = {}
+    done = set()
+    for p in plan_pieces:
+        cls = kinds.get(p["kind"], {}).get("class")
+        if cls not in ("piece", "structure") or p["kind"] in WAYS:
+            continue    # a way up is chosen whole (the importer's way_up_whole) and listed by the audit; a way down is a shaft
+        art = entry["pieces"].get(p["kind"], {})
+        if art.get("whole") and p.get("group"):
+            # RC-11k: one piece laid over the whole group's box (the Museum's reception counter), once; every rectangle is under it.
+            if p["kind"] in done:
+                continue
+            done.add(p["kind"])
+            mine = [q for q in plan_pieces if q["kind"] == p["kind"]]
+            cells = [tuple(c) for q in mine for c in q["cells"]]
+            gw, gd = round(p["group"][0]), round(p["group"][1])
+            x0 = min(c[0] for c in cells)
+            bottom = max(c[1] for c in cells) + 0.5
+            tx, tz = x0 - 0.5 + gw / 2, bottom - gd / 2
+            tris = cache.setdefault(art["path"], read_glb(os.path.join(glb_dir, os.path.basename(art["path"]))))
+            sx, sz = art["squeeze"]
+            cover = footprint(tris, tx, tz, YAW[p["side"]], sx, sz, [c for c in cells if c in blocked])
+            for c, v in cover.items():
+                if v < BARE_BELOW:
+                    bare[c] = (p["kind"], round(v, 3))
+            continue
+        if "joined_into" in entry["pieces"].get(p["kind"], {}):
+            continue    # drawn as one piece with its partner (RC-13): the partner's footprint covers both
+        cover = piece_cover(entry, p, cls, glb_dir, cache, blocked)
+        if cover is None:
+            for c in p["cells"]:
+                if tuple(c) in blocked:
+                    bare[tuple(c)] = (p["kind"], 0.0)
+            continue
+        for c, v in cover.items():
+            if v < BARE_BELOW:
+                bare[c] = (p["kind"], round(v, 3))
+    return bare
+
+
+def top_colour(path):
+    """0.17.2: the colour of a piece's own top surface, as linear-free sRGB 0..1 (the average of the picture its highest big up-facing
+    triangles carry, times the material's colour factor): the game draws the block it stands on a bare cell of that piece in it, so
+    the block matches the counter or desk it belongs to. None when the file has no such surface."""
+    import io
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    with open(path, "rb") as f:
+        data = f.read()
+    n = struct.unpack("<I", data[12:16])[0]
+    j = json.loads(data[20:20 + n])
+    binary = data[20 + n + 8:]
+    best = {}
+    top = -1e9
+    prims = []
+    for mesh in j["meshes"]:
+        for pr in mesh["primitives"]:
+            a = j["accessors"][pr["attributes"]["POSITION"]]
+            bv = j["bufferViews"][a["bufferView"]]
+            off = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+            pos = [struct.unpack_from("<3f", binary, off + 12 * i) for i in range(a["count"])]
+            ia = j["accessors"][pr["indices"]]
+            ib = j["bufferViews"][ia["bufferView"]]
+            fmt, size = {5123: ("<H", 2), 5125: ("<I", 4)}[ia["componentType"]]
+            ioff = ib.get("byteOffset", 0) + ia.get("byteOffset", 0)
+            idx = [struct.unpack_from(fmt, binary, ioff + size * i)[0] for i in range(ia["count"])]
+            prims.append((pr.get("material", 0), pos, idx))
+            top = max(top, max(p[1] for p in pos))
+    for mat, pos, idx in prims:
+        for t in range(0, len(idx) - 2, 3):
+            a, b, c = pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]]
+            u = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+            v = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+            nx, ny, nz = u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]
+            ln = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if ln < 1e-9 or abs(ny) / ln < 0.9 or min(a[1], b[1], c[1]) < top - 0.12:
+                continue
+            best[mat] = best.get(mat, 0.0) + ln / 2
+    if not best:
+        return None
+    mat = j["materials"][max(best, key=best.get)]
+    pbr = mat.get("pbrMetallicRoughness", {})
+    factor = pbr.get("baseColorFactor", [1, 1, 1, 1])
+    rgb = [1.0, 1.0, 1.0]
+    tex = pbr.get("baseColorTexture")
+    if tex is not None:
+        img = j["images"][j["textures"][tex["index"]]["source"]]
+        bv = j["bufferViews"][img["bufferView"]]
+        raw = binary[bv.get("byteOffset", 0):bv.get("byteOffset", 0) + bv["byteLength"]]
+        small = Image.open(io.BytesIO(raw)).convert("RGB").resize((1, 1), Image.BOX)
+        rgb = [c / 255.0 for c in small.getpixel((0, 0))]
+    return [round(rgb[i] * factor[i], 3) for i in range(3)]
+
+
+def lift_vertex_colours(path, floor=0.8):
+    """0.17.2: Let's Go bakes shading into a part's vertex colours (a stairwell's casing is near black where it stood against a wall of
+    its own room). A way up has to read as stairs from any side, so every vertex colour of its file is lifted to at least `floor` of
+    its own brightest channel's hue (a black vertex becomes a plain grey); the file keeps its size. Returns the vertices lifted."""
+    with open(path, "rb") as f:
+        data = bytearray(f.read())
+    n = struct.unpack("<I", data[12:16])[0]
+    j = json.loads(bytes(data[20:20 + n]))
+    base = 20 + n + 8
+    lifted = 0
+    for mesh in j["meshes"]:
+        for pr in mesh["primitives"]:
+            if "COLOR_0" not in pr["attributes"]:
+                continue
+            a = j["accessors"][pr["attributes"]["COLOR_0"]]
+            if a["componentType"] != 5126:
+                continue
+            bv = j["bufferViews"][a["bufferView"]]
+            off = base + bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+            width = 4 if a["type"] == "VEC4" else 3
+            stride = bv.get("byteStride") or 4 * width
+            for i in range(a["count"]):
+                o = off + i * stride
+                r, g, b = struct.unpack_from("<3f", data, o)
+                m = max(r, g, b)
+                if m >= floor:
+                    continue
+                if m > 1e-3:
+                    r, g, b = r * floor / m, g * floor / m, b * floor / m
+                else:
+                    r = g = b = floor
+                struct.pack_into("<3f", data, o, r, g, b)
+                lifted += 1
+    with open(path, "wb") as f:
+        f.write(data)
+    return lifted
+
+
+def open_low_end(path):
+    """0.17.2: a stairwell's casing closes the flight at its foot with an end wall (the Pewter Museum's `wall05`, a plain box face
+    from the front), so the steps cannot be seen from the way one walks up. The vertical faces across the flight at its low end are
+    cut away (made degenerate, the file keeps its size): the treads show from the foot. The flight runs along x or z of the piece, rising
+    towards its high end; the foot is the end whose treads are lower. Returns the triangles cut."""
+    with open(path, "rb") as f:
+        data = bytearray(f.read())
+    n = struct.unpack("<I", data[12:16])[0]
+    j = json.loads(bytes(data[20:20 + n]))
+    base = 20 + n + 8
+    prims = []
+    for mesh in j["meshes"]:
+        for pr in mesh["primitives"]:
+            a = j["accessors"][pr["attributes"]["POSITION"]]
+            bv = j["bufferViews"][a["bufferView"]]
+            off = base + bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+            stride = bv.get("byteStride") or 12
+            pos = [struct.unpack_from("<3f", data, off + stride * i) for i in range(a["count"])]
+            ia = j["accessors"][pr["indices"]]
+            ib = j["bufferViews"][ia["bufferView"]]
+            fmt, size = {5123: ("<H", 2), 5125: ("<I", 4)}[ia["componentType"]]
+            ioff = base + ib.get("byteOffset", 0) + ia.get("byteOffset", 0)
+            idx = [struct.unpack_from(fmt, data, ioff + size * i)[0] for i in range(ia["count"])]
+            prims.append((pos, idx, fmt, size, ioff))
+    lo = [min(p[k] for pos, *_ in prims for p in pos) for k in range(3)]
+    hi = [max(p[k] for pos, *_ in prims for p in pos) for k in range(3)]
+    # the flight's axis: the one along which the up-facing tread tops differ most between the two ends
+    def tread_tops(axis):
+        mid = (lo[axis] + hi[axis]) / 2
+        a = b = None
+        for pos, idx, *_ in prims:
+            for t in range(0, len(idx) - 2, 3):
+                v = [pos[idx[t + k]] for k in range(3)]
+                u = (v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2])
+                w = (v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2])
+                ny = u[2] * w[0] - u[0] * w[2]
+                nl = math.sqrt(sum(c * c for c in (u[1] * w[2] - u[2] * w[1], ny, u[0] * w[1] - u[1] * w[0]))) or 1.0
+                if ny / nl < 0.9:
+                    continue
+                y = sum(p[1] for p in v) / 3
+                c = sum(p[axis] for p in v) / 3
+                if c > mid:
+                    b = y if b is None else min(b, y)
+                else:
+                    a = y if a is None else min(a, y)
+        return a, b
+    best = None
+    for axis in (0, 2):
+        a, b = tread_tops(axis)
+        if a is None or b is None:
+            continue
+        gap = abs(a - b)
+        if best is None or gap > best[0]:
+            best = (gap, axis, 1 if b < a else -1)   # +1: the foot is at the high coordinate
+    if best is None or best[0] < 0.3:
+        return 0
+    _, axis, sign = best
+    end = hi[axis] if sign > 0 else lo[axis]
+    cut = 0
+    for pos, idx, fmt, size, ioff in prims:
+        for t in range(0, len(idx) - 2, 3):
+            v = [pos[idx[t + k]] for k in range(3)]
+            u = (v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2])
+            w = (v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2])
+            nrm = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+            nl = math.sqrt(sum(c * c for c in nrm)) or 1.0
+            # only a face looking back along the flight (the casing's own end wall, seen from outside); a riser looks out of the foot
+            if all(abs(p[axis] - end) < 0.02 for p in v) and nrm[axis] / nl * sign < -0.9:
+                for k in range(3):
+                    struct.pack_into(fmt, data, ioff + size * (t + k), idx[t])
+                cut += 1
+    with open(path, "wb") as f:
+        f.write(data)
+    return cut
+
+
+def _clip_poly(poly, axis, bound, keep_below):
+    """Sutherland-Hodgman against one plane: poly is a list of vertex tuples (every attribute, floats; the position is the first three);
+    returns the part with position[axis] <= bound (keep_below) or >= bound, new vertices interpolated in every attribute."""
+    def inside(v):
+        return v[axis] <= bound if keep_below else v[axis] >= bound
+    out = []
+    for i, a in enumerate(poly):
+        b = poly[(i + 1) % len(poly)]
+        if inside(a):
+            out.append(a)
+        if inside(a) != inside(b):
+            t = (bound - a[axis]) / (b[axis] - a[axis])
+            out.append(tuple(x + (y - x) * t for x, y in zip(a, b)))
+    return out
+
+
+def straight_run(src, dst, half=0.4, max_cross=1.6):
+    """0.17.2: a straight bar cut from a counter's own mesh: the triangles of `src` within `half` metres of the middle of its longer
+    horizontal axis, clipped at that slab, every attribute kept (picture, vertex colours) and the same materials and pictures, centred
+    on the floor plan (x and z) and standing on the floor, made facing south as the piece was. Written to `dst`. Returns the bar's size
+    [width, height, depth] (width along x), or None when the slab is not one bar (a U of two arms, nothing there): a counter that
+    cannot be run is stretched whole by the game, as before."""
+    with open(src, "rb") as f:
+        data = f.read()
+    n = struct.unpack("<I", data[12:16])[0]
+    j = json.loads(data[20:20 + n])
+    binary = data[20 + n + 8:]
+
+    def floats(acc_i, comps):
+        a = j["accessors"][acc_i]
+        bv = j["bufferViews"][a["bufferView"]]
+        off = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return [struct.unpack_from("<%df" % comps, binary, off + 4 * comps * i) for i in range(a["count"])]
+
+    tris_by_prim = []
+    lo = [1e9, 1e9, 1e9]
+    hi = [-1e9, -1e9, -1e9]
+    for mesh in j["meshes"]:
+        for pr in mesh["primitives"]:
+            at = pr["attributes"]
+            names = [k for k in ("POSITION", "NORMAL", "TEXCOORD_0", "TEXCOORD_1", "COLOR_0") if k in at]
+            comps = [{"VEC2": 2, "VEC3": 3, "VEC4": 4}[j["accessors"][at[k]]["type"]] for k in names]
+            cols = [floats(at[k], c) for k, c in zip(names, comps)]
+            ia = j["accessors"][pr["indices"]]
+            iv = j["bufferViews"][ia["bufferView"]]
+            ioff = iv.get("byteOffset", 0) + ia.get("byteOffset", 0)
+            fmt, size = {5125: ("<I", 4), 5123: ("<H", 2)}[ia["componentType"]]
+            idx = [struct.unpack_from(fmt, binary, ioff + size * k)[0] for k in range(ia["count"])]
+            verts = [tuple(x for c in cols for x in c[i]) for i in range(len(cols[0]))]
+            for v in verts:
+                for k in range(3):
+                    lo[k], hi[k] = min(lo[k], v[k]), max(hi[k], v[k])
+            tris_by_prim.append((pr, names, comps, [(verts[idx[k]], verts[idx[k + 1]], verts[idx[k + 2]]) for k in range(0, len(idx) - 2, 3)]))
+    axis = 0 if hi[0] - lo[0] >= hi[2] - lo[2] else 2
+    mid = (lo[axis] + hi[axis]) / 2
+    cut = []
+    xs, zs, ys = [], [], []
+    for pr, names, comps, tris in tris_by_prim:
+        out = []
+        for t in tris:
+            poly = _clip_poly(list(t), axis, mid + half, True)
+            poly = _clip_poly(poly, axis, mid - half, False) if len(poly) >= 3 else poly
+            if len(poly) < 3:
+                continue
+            for k in range(1, len(poly) - 1):
+                out.append((poly[0], poly[k], poly[k + 1]))
+            for v in poly:
+                xs.append(v[0]); zs.append(v[2]); ys.append(v[1])
+        cut.append((pr, names, comps, out))
+    if not xs:
+        return None
+    cross = (max(zs) - min(zs)) if axis == 0 else (max(xs) - min(xs))
+    if cross > max_cross or max(ys) < 0.2:
+        return None
+    cx, cz = (max(xs) + min(xs)) / 2, (max(zs) + min(zs)) / 2
+    floor = min(ys)
+    # a bar along x is made as it was; a bar along z is turned a quarter so every run bar is made lying along x
+    blob = bytearray()
+    views, accessors, prims = [], [], []
+    for pr, names, comps, tris in cut:
+        if not tris:
+            continue
+        verts = [v for t in tris for v in t]
+        attrs = {}
+        o = 0
+        cols = {}
+        for k, c in zip(names, comps):
+            cols[k] = [v[o:o + c] for v in verts]
+            o += c
+        pos = []
+        for p in cols["POSITION"]:
+            x, y, z = p[0] - cx, p[1] - floor, p[2] - cz
+            pos.append((x, y, z) if axis == 0 else (z, y, -x))
+        cols["POSITION"] = pos
+        if axis == 2 and "NORMAL" in cols:
+            cols["NORMAL"] = [(q[2], q[1], -q[0]) for q in cols["NORMAL"]]
+        for k, c in zip(names, comps):
+            raw = b"".join(struct.pack("<%df" % c, *q) for q in cols[k])
+            while len(blob) % 4:
+                blob.append(0)
+            views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw), "target": 34962})
+            blob += raw
+            a = {"bufferView": len(views) - 1, "componentType": 5126, "count": len(cols[k]), "type": {2: "VEC2", 3: "VEC3", 4: "VEC4"}[c]}
+            if k == "POSITION":
+                a["min"] = [min(q[i] for q in pos) for i in range(3)]
+                a["max"] = [max(q[i] for q in pos) for i in range(3)]
+            accessors.append(a)
+            attrs[k] = len(accessors) - 1
+        raw = struct.pack("<%dI" % len(verts), *range(len(verts)))
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw), "target": 34963})
+        blob += raw
+        accessors.append({"bufferView": len(views) - 1, "componentType": 5125, "count": len(verts), "type": "SCALAR"})
+        prims.append({"attributes": attrs, "indices": len(accessors) - 1, "material": pr.get("material", 0)})
+    # the pictures keep their bytes
+    images = []
+    for img in j.get("images", []):
+        bv = j["bufferViews"][img["bufferView"]]
+        raw = binary[bv.get("byteOffset", 0):bv.get("byteOffset", 0) + bv["byteLength"]]
+        while len(blob) % 4:
+            blob.append(0)
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw)})
+        blob += raw
+        images.append({**{k: v for k, v in img.items() if k != "bufferView"}, "bufferView": len(views) - 1})
+    doc = {k: v for k, v in j.items() if k not in ("accessors", "bufferViews", "buffers", "meshes", "images", "nodes", "scenes", "scene")}
+    doc.update({"asset": j["asset"], "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": "run", "mesh": 0}], "meshes": [{"name": "run", "primitives": prims}],
+                "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": len(blob)}]})
+    if images:
+        doc["images"] = images
+    while len(blob) % 4:
+        blob.append(0)
+    doc["buffers"][0]["byteLength"] = len(blob)
+    js = json.dumps(doc, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    out = struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(blob)) + struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(blob), 0x004E4942) + bytes(blob)
+    with open(dst, "wb") as f:
+        f.write(out)
+    w = (max(xs) - min(xs)) if axis == 0 else (max(zs) - min(zs))
+    d = cross
+    return [round(w, 3), round(max(ys) - floor, 3), round(d, 3)]

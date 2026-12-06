@@ -1293,10 +1293,10 @@ pub(super) fn drive(
             if case == Case::Status && sm.sub >= 1 {
                 shot(&mut c, sm, format!("{tag}-badge"));
             }
-            // "Forget which move?" (BL-2967), one key every ten frames. The question is the first line of the text; the focused
-            // card's detail and the NEW card's follow it (0.16.1), so the question is looked for in any line.
+            // "Forget which move?" (BL-2967), one key every ten frames. The question stands alone in the text (the compare panel
+            // is its own part), so it is looked for in any line.
             if !battle.learn.is_empty() {
-                if log.iter().any(|l| l.0.lines().any(|line| line.starts_with("Forget which move for "))) {
+                if log.iter().any(|l| l.0.lines().any(|line| line.contains(" wants to learn "))) {
                     sm.forget_asked = true;
                 }
                 shot(&mut c, sm, format!("{tag}-forget"));

@@ -181,9 +181,9 @@ pub(super) fn learn_intro(name: &str, move_name: &str) -> [(String, Option<&'sta
     ]
 }
 
-/// The question itself, with the move being learned in it.
-pub(super) fn forget_question(move_name: &str) -> String {
-    format!("Forget which move for {move_name}?")
+/// The question itself, in one line, with the Pokémon and the move being learned in it.
+pub(super) fn forget_question(name: &str, move_name: &str) -> String {
+    format!("{name} wants to learn {move_name}. Which move should it forget?")
 }
 
 /// The lines for one Pokémon's level-up moves; questions go to `asks`, in order (BL-2967).
@@ -229,6 +229,18 @@ pub(super) struct UseNext {
 const NEXT_SHAPE: Shape = firered_native_prototype::list_move::YES_NO;
 /// The question's line (battle_message.c sText_UseNextPkmn).
 pub(super) const USE_NEXT_LINE: &str = "Use next POKéMON?";
+
+/// The trainer's SHIFT question as FireRed words it (STRINGID_TRAINER1ABOUTTOUSE / sText_EnemyAboutToSwitchPkmn, battle_message.c): its first page
+/// names the Pokemon the trainer is about to send out, its last asks the player; "Use next POKéMON?" is only the question after the player's own
+/// Pokemon faints.
+pub(super) fn shift_pages(trainer: &str, next: &str, player: &str) -> [String; 2] {
+    [format!("{trainer} is about to use {}.", next.to_uppercase()), format!("Will {player} change POKéMON?")]
+}
+/// The line a question shows by itself under the pages above it: "Use next POKéMON?" for the player's own faint, none for the SHIFT question
+/// (its words are the two pages).
+fn next_question(ask: &UseNext) -> Option<&'static str> {
+    (!ask.shift).then_some(USE_NEXT_LINE)
+}
 
 /// The open team chooser.
 #[derive(Clone, Debug, PartialEq)]
@@ -1088,6 +1100,26 @@ pub(super) struct Log;
 /// The box around the battle text: it carries the fill and the padding (0.6.1).
 #[derive(Component)]
 pub(super) struct LogBox;
+/// FireRed's battle text box always holds two lines: the box is this tall (two lines of BATTLE_LINE at its line height) whether the
+/// message has one line or two, so the panel does not jump when a message goes from one to the other. A rare third line grows it.
+pub(super) fn log_box_height(lines: usize) -> f32 {
+    lines.max(2) as f32 * super::ui_tokens::BATTLE_LINE.size * super::ui_tokens::DIALOGUE_LINE
+}
+/// Seconds the box takes to grow for a third line and to ease back.
+const LOG_BOX_EASE: f32 = 0.12;
+/// Eases the box's height to the lines the message really has (never under two): the text is laid out at its own line height, so its
+/// laid-out height is the number of lines.
+pub(super) fn log_box_fit(time: Res<Time<Real>>, log: Query<&ComputedNode, With<Log>>, mut boxes: Query<&mut Node, With<LogBox>>) {
+    let (Ok(text), Ok(mut node)) = (log.single(), boxes.single_mut()) else { return };
+    let line = super::ui_tokens::BATTLE_LINE.size * super::ui_tokens::DIALOGUE_LINE;
+    let lines = ((text.size().y * text.inverse_scale_factor() / line) - 0.01).ceil().max(0.) as usize;
+    let want = log_box_height(lines);
+    let now = if let Val::Px(h) = node.height { h } else { want };
+    let next = if (want - now).abs() < 0.25 { want } else { now + (want - now) * (time.delta_secs() / LOG_BOX_EASE).min(1.) };
+    if Val::Px(next) != node.height {
+        node.height = px(next);
+    }
+}
 /// The chooser's controls, in a quiet pill of their own under the message box (not inside the question).
 #[derive(Component)]
 pub(super) struct ChooserHint;
@@ -1123,6 +1155,9 @@ const EXP_BARS: usize = 4;
 pub(super) struct MonImage(pub(super) usize);
 #[derive(Component)]
 pub(super) struct ButtonLabel(Action);
+/// The PP part of a move button ("  PP 33/35"): a span of the button's one line of text, smaller than the name and coloured by FireRed's state.
+#[derive(Component)]
+pub(super) struct PpSpan(Action);
 /// The key or controller button a battle button answers to, drawn as a glyph at its start (0.6.1): round
 /// for one letter, a pill for a longer name. Not drawn when the button has no key of its own.
 #[derive(Component)]
@@ -1208,17 +1243,43 @@ pub(super) fn card_shown(battle: &Battle, battler: usize, playing: bool) -> bool
 }
 /// Each card's display and outline (R-2 D-8): the places in use show their card, the battler choosing has its card outlined, and the
 /// card the target marker is on has the marker's outline.
+/// Seconds a fainted Pokemon's card takes to slide out, and to slide back in with the next send-out.
+const CARD_SLIDE: f32 = 0.2;
+/// Where a card's slide has got to (0 on screen, 1 gone), moved by the time the card is gone for, eased: FireRed's healthbox goes when the
+/// fainted Pokemon's sprite has left the screen (FreeMonSpriteAfterFaintAnim: SetHealthboxSpriteInvisible) and comes back with the next
+/// send-out (SetHealthboxSpriteVisible), never staying up with an empty bar.
+pub(super) fn card_slide(now: f32, gone: bool, dt: f32) -> f32 {
+    (now + if gone { dt } else { -dt } / CARD_SLIDE).clamp(0., 1.)
+}
 pub(super) fn cards(
     screen: Res<Screen>,
     director: Res<super::battle_director::Director>,
-    mut cards: Query<(&CardPart, &mut Node, &mut Outline)>,
+    time: Res<Time<Real>>,
+    mut slide: Local<[f32; 4]>,
+    mut cards: Query<(&CardPart, &mut Node, &mut Outline, &mut UiTransform, &mut Visibility)>,
 ) {
     if !screen.active {
+        *slide = [0.; 4];
         return;
     }
     let (actor, marked) = (screen.acting(), screen.marked());
-    for (part, mut node, mut outline) in &mut cards {
+    for (part, mut node, mut outline, mut moved, mut visibility) in &mut cards {
         let CardPart::Card(b) = *part else { continue };
+        // The card of a Pokemon that has fainted and is gone from the stage slides out toward its side's edge (the foe's to the left, yours
+        // to the right), stays out of sight (its place kept, nothing around it moves) until the next send-out, and slides back in.
+        let gone = director.player.gone.get(b).copied().unwrap_or(false);
+        let share = card_slide(slide[b], gone, time.delta_secs());
+        slide[b] = share;
+        let eased = share * share * (3. - 2. * share);
+        let away = Val2::percent(if b % 2 == 1 { -110. } else { 110. } * eased, 0.);
+        if moved.translation != away {
+            moved.translation = away;
+        }
+        // (A trainer's Pokemon that has not been sent out yet has no card: the ball row comes first.)
+        let seen = if share >= 1. || director.player.unsent[b] { Visibility::Hidden } else { Visibility::Inherited };
+        if *visibility != seen {
+            *visibility = seen;
+        }
         // (The director plays a turn while it is directing and the buttons are not up.)
         let playing = director.directing() && !director.choosing();
         let display = if card_shown(&screen.battle, b, playing) { Display::Flex } else { Display::None };
@@ -1279,10 +1340,64 @@ pub(super) fn summary_text(data: &firered_native_prototype::core::Data, m: &fire
         party_name_of(data, m), m.level, m.hp, m.stats[0], m.stats[1], m.stats[2], m.stats[4], m.stats[5], m.stats[3], moves.join(", ")
     )
 }
-const LEARN_SHAPE: Shape = Shape::Grid(3);
+/// The five cards of "Forget which move?" stand in one row, so the arrows that move the highlight are the row's.
+const LEARN_SHAPE: Shape = Shape::Row;
 /// The four moves and "Do not learn", shown instead of the actions while a move waits (BL-2967).
 #[derive(Component)]
 pub(super) struct LearnRow;
+/// "Forget which move?"'s compare panel: two columns, FORGET (the focused old move) and LEARN (the new one).
+#[derive(Component)]
+pub(super) struct ForgetPanel;
+/// The control hint's bar under the five cards, in the game's bottom-bar look.
+#[derive(Component)]
+pub(super) struct ForgetBar;
+#[derive(Component)]
+pub(super) struct ForgetHint;
+/// The NEW tag on the new move's card.
+#[derive(Component)]
+pub(super) struct ForgetTag;
+/// What a text of the compare panel says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ForgetField {
+    Head,
+    Name,
+    Type,
+    Numbers,
+    Line,
+}
+/// A text of one column (0 FORGET, 1 LEARN) of the compare panel.
+#[derive(Component)]
+pub(super) struct ForgetText(usize, ForgetField);
+/// The PP at the end of a column's numbers row: its own span, coloured by the PP's fraction as a move button's is.
+#[derive(Component)]
+pub(super) struct ForgetPp(usize);
+/// The type badge of a column.
+#[derive(Component)]
+pub(super) struct ForgetBadge(usize);
+
+/// The cards of "Forget which move?": taller than a battle button (two lines of words), the words a size down.
+pub(super) const FORGET_CARD_H: f32 = 72.;
+pub(super) const FORGET_CARD_FONT: f32 = 16.;
+/// The compare panel's measures: the padding in the box, the gap between the columns, the type sizes, and how many lines the
+/// description may take (the room is kept for them, so the two columns stay aligned).
+pub(super) const FORGET_PAD: f32 = 14.;
+pub(super) const FORGET_COLUMN_GAP: f32 = 18.;
+pub(super) const FORGET_NAME_SIZE: f32 = 22.;
+pub(super) const FORGET_NUMBERS_SIZE: f32 = 17.;
+pub(super) const FORGET_LINE_SIZE: f32 = 16.;
+pub(super) const FORGET_LINE_ROWS: usize = 3;
+#[cfg(test)]
+/// The width one column of the compare panel has for its text, in a window `window` wide whose panel has `pad` on each side.
+pub(super) fn forget_column_width(window: f32, pad: f32) -> f32 {
+    (window - 2. * pad - 2. * FORGET_PAD - FORGET_COLUMN_GAP) / 2.
+}
+#[cfg(test)]
+/// The width a card's words have, in the same window: the card (five in a row), less its padding and the key's glyph.
+pub(super) fn forget_card_text_width(window: f32, pad: f32) -> f32 {
+    use super::ui_tokens as t;
+    (window - 2. * pad - 4. * t::GAP_PANEL_BUTTONS) / 5. - 2. * 14. - t::GLYPH - 10.
+}
+
 /// YES and NO of "Use next POKéMON?", shown instead of the actions while it is asked.
 #[derive(Component)]
 pub(super) struct NextRow;
@@ -1305,14 +1420,19 @@ const SLOT_H: f32 = 44.;
 const SLOT_GAP: f32 = 8.;
 fn battle_button_high(row: &mut ChildSpawnerCommands, action: Action, label: &str, height: f32) {
     use super::ui_tokens as t;
-    row.spawn((
+    let card = matches!(action, Action::Forget(_));
+    let mut e = row.spawn((
         Button,
         action,
-        Node { height: px(height), min_width: px(0), padding: UiRect::axes(px(14), px(12)), column_gap: px(10), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+        Node { height: px(if card { FORGET_CARD_H } else { height }), min_width: px(0), padding: UiRect::axes(px(14), px(if card { 6 } else { 12 })), column_gap: px(10), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
         BackgroundColor(t::BATTLE_BUTTON),
         BorderRadius::all(px(t::BATTLE_BUTTON_RADIUS)),
-    ))
-    .with_children(|button| {
+    ));
+    // A card's edge: the choice's is white, the new move's amber (`forget_panel` colours it).
+    if card {
+        e.insert(Outline::new(px(3), px(0), Color::NONE));
+    }
+    e.with_children(|button| {
         button
             .spawn((
                 KeyCap(action),
@@ -1321,7 +1441,9 @@ fn battle_button_high(row: &mut ChildSpawnerCommands, action: Action, label: &st
                 BorderRadius::all(px(t::GLYPH / 2.)),
             ))
             .with_child((KeyText(action), Text::new(""), TextFont { font_size: 14., ..default() }, TextColor(t::INK)));
-        button.spawn((ButtonLabel(action), ButtonSpoken::default(), Text::new(label), TextFont { font_size: 18., ..default() }, TextColor(super::ui_tokens::BATTLE_INK)));
+        button.spawn((ButtonLabel(action), ButtonSpoken::default(), Text::new(label), TextFont { font_size: if card { FORGET_CARD_FONT } else { 18. }, ..default() }, TextColor(super::ui_tokens::BATTLE_INK)))
+            .with_child((PpSpan(action), TextSpan::new(""), TextFont { font_size: if card { FORGET_CARD_FONT } else { 18. } * super::ui_tokens::BATTLE_PP_SCALE, ..default() }, TextColor(super::ui_tokens::BATTLE_INK)));
+        // The new move's card is set apart by its own colour only; it never says NEW (owner, 2026-12-05).
         // The team chooser's status badge (BL-3224), after the words; slots 2 and up of the badge slots.
         if let Action::Slot(s) = action {
             button.spawn((BadgeSlot(CHOOSER_BADGES + s), Node { width: px(super::ui_tokens::CHOOSER_BADGE_H * super::ui_tokens::BADGE_ASPECT), height: px(super::ui_tokens::CHOOSER_BADGE_H), flex_shrink: 0., align_items: AlignItems::Center, ..default() }));
@@ -1379,9 +1501,33 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
             }
         });
         panel.spawn((Status,Text::new(""),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::BATTLE_INK_SOFT)));
-        panel.spawn((LogBox,Node{flex_grow:1.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)))).with_children(|b| {
-            b.spawn((Log,Text::new(""),TextFont{font_size:super::ui_tokens::BATTLE_LINE.size,..default()},TextColor(super::ui_tokens::BATTLE_INK_LOG)));
+        panel.spawn((LogBox,Node{height:px(log_box_height(2)),flex_shrink:0.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)))).with_children(|b| {
+            b.spawn((Log,Text::new(""),TextFont{font_size:super::ui_tokens::BATTLE_LINE.size,..default()}.with_line_height(bevy::text::LineHeight::RelativeToFont(super::ui_tokens::DIALOGUE_LINE)),TextColor(super::ui_tokens::BATTLE_INK_LOG)));
         });
+        // "Forget which move?"'s compare panel (BL-3290): FORGET and LEARN, two columns of the same parts, the words filled by `forget_panel`.
+        panel
+            .spawn((
+                ForgetPanel,
+                Node { display: Display::None, column_gap: px(FORGET_COLUMN_GAP), padding: UiRect::all(px(FORGET_PAD)), margin: UiRect::bottom(px(10)), ..default() },
+                BackgroundColor(super::ui_tokens::BATTLE_INFO_FILL.with_alpha(super::ui_tokens::BATTLE_GLASS)),
+                BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)),
+            ))
+            .with_children(|both| {
+                for side in 0..2usize {
+                    both.spawn(Node { flex_grow: 1., flex_basis: px(0), min_width: px(0), flex_direction: FlexDirection::Column, row_gap: px(4), ..default() }).with_children(|col| {
+                        col.spawn((ForgetText(side, ForgetField::Head), Text::new(""), TextFont { font_size: 14., ..default() }, TextColor(super::ui_tokens::BATTLE_INK_SOFT)));
+                        col.spawn(Node { column_gap: px(10), align_items: AlignItems::Center, height: px(30), ..default() }).with_children(|name| {
+                            name.spawn((ForgetText(side, ForgetField::Name), Text::new(""), TextFont { font_size: FORGET_NAME_SIZE, ..default() }, TextColor(super::ui_tokens::BATTLE_INK_LOG)));
+                            name.spawn((ForgetBadge(side), Node { height: px(super::ui_tokens::TYPE_CHIP_H), padding: UiRect::horizontal(px(super::ui_tokens::TYPE_CHIP_PAD)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), BorderRadius::all(px(super::ui_tokens::TYPE_CHIP_H / 2.))))
+                                .with_child((ForgetText(side, ForgetField::Type), Text::new(""), TextFont { font_size: super::ui_tokens::TYPE_CHIP.size, ..default() }, TextColor(Color::WHITE)));
+                        });
+                        col.spawn((ForgetText(side, ForgetField::Numbers), Text::new(""), TextFont { font_size: FORGET_NUMBERS_SIZE, ..default() }, TextColor(super::ui_tokens::BATTLE_INK)))
+                            .with_child((ForgetPp(side), TextSpan::new(""), TextFont { font_size: FORGET_NUMBERS_SIZE, ..default() }, TextColor(super::ui_tokens::BATTLE_INK)));
+                        col.spawn(Node { min_height: px(FORGET_LINE_ROWS as f32 * FORGET_LINE_SIZE * super::ui_tokens::DIALOGUE_LINE), ..default() })
+                            .with_child((ForgetText(side, ForgetField::Line), Text::new(""), TextFont { font_size: FORGET_LINE_SIZE, ..default() }, TextColor(super::ui_tokens::BATTLE_INK_SOFT)));
+                    });
+                }
+            });
         // The controls' bar, in the game's bottom-bar look the other screens and "Forget which move?" (work/forget-move-ui) have.
         panel.spawn((ChooserHint, Node { position_type: PositionType::Absolute, left: px(0), right: px(0), bottom: px(0), height: px(super::ui_tokens::PROMPT_H), padding: UiRect::horizontal(px(super::ui_tokens::MARGIN)), align_items: AlignItems::Center, justify_content: JustifyContent::End, display: Display::None, ..default() }, BackgroundColor(super::ui_tokens::BAR))).with_child((ChooserHintText, Text::new(""), TextFont { font_size: super::ui_tokens::PROMPT.size, ..default() }, TextColor(super::ui_tokens::ON_ACCENT)));
         // The row takes the height its wrapped lines need (never a fixed one: a second line was cut off below the screen); the
@@ -1435,13 +1581,133 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
             battle_button(row, Action::UseNext(false), "");
         });
         // "Forget which move?" (BL-2967): the four moves, then "Do not learn".
-        panel.spawn((LearnRow, Node { display: Display::None, ..super::ui_parts::choice_node(LEARN_SHAPE) })).with_children(|row| {
-            for choice in 0..5 {
-                let action = Action::Forget(choice);
-                battle_button(row, action, "");
-            }
-        });
+        // One row of five equal cards, the new move's the far right.
+        panel
+            .spawn((LearnRow, Node { display: Display::None, grid_template_columns: RepeatedGridTrack::flex(5, 1.), ..super::ui_parts::choice_node(Shape::Grid(5)) }))
+            .with_children(|row| {
+                for choice in 0..5 {
+                    let action = Action::Forget(choice);
+                    battle_button(row, action, "");
+                }
+            });
+        // The control hint, in the game's bottom prompt bar look (ui_parts::prompt_bar): across the screen's foot, dark, right-aligned.
+        panel
+            .spawn((
+                ForgetBar,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0),
+                    right: px(0),
+                    bottom: px(0),
+                    height: px(super::ui_tokens::PROMPT_H),
+                    padding: UiRect::horizontal(px(super::ui_tokens::MARGIN)),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::End,
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(super::ui_tokens::BAR),
+            ))
+            .with_child((ForgetHint, Text::new(""), TextFont { font_size: super::ui_tokens::PROMPT.size, ..default() }, TextColor(super::ui_tokens::ON_ACCENT)));
     });
+}
+
+/// "Forget which move?"'s compare panel, its control hint, the NEW tag and the cards' edges (BL-3290). Shown while the question is up.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn forget_panel(
+    screen: Res<Screen>,
+    director: Res<super::battle_director::Director>,
+    session: Res<super::persistence::Session>,
+    pad: Res<super::gamepad::Pad>,
+    mut panel: Query<&mut Node, (With<ForgetPanel>, Without<ForgetBar>, Without<ForgetTag>, Without<LearnRow>)>,
+    mut bar: Query<&mut Node, (With<ForgetBar>, Without<ForgetPanel>, Without<ForgetTag>, Without<LearnRow>)>,
+    mut tag: Query<&mut Node, (With<ForgetTag>, Without<ForgetPanel>, Without<ForgetBar>, Without<LearnRow>)>,
+    mut row: Query<&mut Node, (With<LearnRow>, Without<ForgetPanel>, Without<ForgetBar>, Without<ForgetTag>)>,
+    mut texts: Query<(&ForgetText, &mut Text, &mut TextColor), (Without<ForgetHint>, Without<ForgetPp>)>,
+    mut pps: Query<(&ForgetPp, &mut TextSpan, &mut TextColor), Without<ForgetText>>,
+    mut badges: Query<(&ForgetBadge, &mut BackgroundColor), Without<Button>>,
+    mut hint: Query<&mut Text, (With<ForgetHint>, Without<ForgetText>)>,
+    mut edges: Query<(&Action, &mut Outline), With<Button>>,
+) {
+    use super::ui_tokens as t;
+    use bevy::input::gamepad::GamepadButton as Gb;
+    let ask = if screen.active && screen.integrated && director.choosing() { screen.learn.front() } else { None };
+    let compare = ask.and_then(|ask| session.state.party.get(ask.slot).map(|m| super::pokemon_screen::forget_compare(&session.data, m, ask.move_id, ask.cursor)));
+    let display = if compare.is_some() { Display::Flex } else { Display::None };
+    for mut node in panel.iter_mut().chain(bar.iter_mut()).chain(tag.iter_mut()) {
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    // The bar stands over the cards' row, which leaves it its room.
+    let lift = if compare.is_some() { px(t::PROMPT_H) } else { px(0) };
+    for mut node in &mut row {
+        if node.margin.bottom != lift {
+            node.margin.bottom = lift;
+        }
+    }
+    // The edges: white round the choice, amber round the new move's card; none when the question is not up.
+    let cursor = ask.map(|a| a.cursor);
+    for (action, mut outline) in &mut edges {
+        let Action::Forget(choice) = action else { continue };
+        let want = match cursor {
+            Some(c) if c == *choice => t::BATTLE_EDGE_PICKED,
+            Some(_) if *choice == 4 => t::BATTLE_EDGE_NEW,
+            _ => Color::NONE,
+        };
+        if outline.color != want {
+            outline.color = want;
+        }
+    }
+    let Some(compare) = compare else { return };
+    let ui = pad.shows_pad();
+    for (ForgetText(side, field), mut text, mut colour) in &mut texts {
+        let facts = if *side == 0 { compare.forget.as_ref() } else { Some(&compare.learn) };
+        let (words, ink) = match (field, facts) {
+            (ForgetField::Head, _) => ((if *side == 0 { "FORGET" } else { "LEARN" }).to_string(), t::BATTLE_INK_SOFT),
+            (ForgetField::Name, Some(f)) => (f.name.clone(), t::BATTLE_INK_LOG),
+            (ForgetField::Name, None) => ("Nothing is forgotten".to_string(), t::BATTLE_INK_LOG),
+            (ForgetField::Type, Some(f)) => (t::TYPE_NAMES[f.ty.min(18)].to_string(), t::on_colour(t::TYPE_COLOURS[f.ty.min(18)])),
+            (ForgetField::Type, None) => (String::new(), Color::NONE),
+            (ForgetField::Numbers, Some(f)) => (f.numbers_before_pp(), t::BATTLE_INK),
+            (ForgetField::Numbers, None) => (String::new(), t::BATTLE_INK),
+            (ForgetField::Line, Some(f)) => (f.line.clone(), t::BATTLE_INK_SOFT),
+            (ForgetField::Line, None) => (compare.kept.clone(), t::BATTLE_INK_SOFT),
+        };
+        if text.0 != words {
+            text.0 = words;
+        }
+        if colour.0 != ink {
+            colour.0 = ink;
+        }
+    }
+    for (ForgetPp(side), mut span, mut colour) in &mut pps {
+        let facts = if *side == 0 { compare.forget.as_ref() } else { Some(&compare.learn) };
+        let (words, ink) = facts.map_or((String::new(), t::BATTLE_INK), |f| (format!("   PP {}", f.pp), t::pp_colour(t::pp_state(f.pp_pair.0, f.pp_pair.1), true, t::BATTLE_INK)));
+        if span.0 != words {
+            span.0 = words;
+        }
+        if colour.0 != ink {
+            colour.0 = ink;
+        }
+    }
+    for (ForgetBadge(side), mut bg) in &mut badges {
+        let want = if *side == 0 { compare.forget.as_ref() } else { Some(&compare.learn) }.map_or(Color::NONE, |f| t::TYPE_COLOURS[f.ty.min(18)]);
+        if bg.0 != want {
+            bg.0 = want;
+        }
+    }
+    // The controls, as the game's bottom bar says them (the pad's own names while a pad was used last).
+    let keys = if ui {
+        format!("{}: choose   {}: confirm   or press a move's button twice", LEARN_SHAPE.keys(true), pad.name(Gb::South))
+    } else {
+        format!("{}: choose   Space: confirm   or press 1-5 for that move   Shift: do not learn", LEARN_SHAPE.keys(false))
+    };
+    for mut text in &mut hint {
+        if text.0 != keys {
+            text.0 = keys.clone();
+        }
+    }
 }
 
 pub(super) fn controls(
@@ -1780,10 +2046,10 @@ pub(super) fn grid_columns(rows: &[Vec<Cell>; 2]) -> usize {
 /// The font size every label of the bar uses (one size for all cells): FireRed-sized 18 while the longest label fits its cell,
 /// stepping down a point at a time until it does (never under 10). A label's width is its characters' at 0.6 of the size, plus
 /// the key's glyph and the padding of its button.
-pub(super) fn label_size(cell_width: f32, longest_chars: usize) -> f32 {
+pub(super) fn label_size(cell_width: f32, longest_chars: f32) -> f32 {
     use super::ui_tokens as t;
     let room = cell_width - 2. * t::BATTLE_BUTTON_PAD - t::GLYPH - t::BATTLE_BUTTON_GAP;
-    (10..=18).rev().map(|s| s as f32).find(|s| longest_chars as f32 * s * 0.6 <= room).unwrap_or(10.)
+    (10..=18).rev().map(|s| s as f32).find(|s| longest_chars * s * 0.6 <= room).unwrap_or(10.)
 }
 #[derive(Component)]
 pub(super) struct BarRow(usize);
@@ -1796,7 +2062,8 @@ pub(super) fn fit_command_bar(
     mut rows: Query<(&BarRow, &mut Node, &ComputedNode), (Without<BallCell>, Without<Button>)>,
     mut balls: Query<&mut Node, (With<BallCell>, Without<BarRow>, Without<Button>)>,
     mut buttons: Query<(&Action, &mut Node), (With<Button>, Without<BarRow>, Without<BallCell>)>,
-    mut labels: Query<(&ButtonLabel, &Text, &mut TextFont)>,
+    mut labels: Query<(&ButtonLabel, &Text, &mut TextFont), Without<PpSpan>>,
+    mut spans: Query<(&PpSpan, &TextSpan, &mut TextFont), Without<ButtonLabel>>,
 ) {
     if !screen.active {
         return;
@@ -1836,10 +2103,12 @@ pub(super) fn fit_command_bar(
             node.display = want;
         }
     }
-    let mut longest = 0;
+    // The longest button's text in characters of the name's size: the PP part counts at its smaller size.
+    let mut longest = 0_f32;
     for (label, text, _) in &labels {
         if holds(&cells, &label.0) && label.0 != Action::BallPrev && label.0 != Action::BallNext {
-            longest = longest.max(text.0.chars().count());
+            let pp = spans.iter().find(|(s, _, _)| s.0 == label.0).map_or(0, |(_, t, _)| t.0.chars().count());
+            longest = longest.max(text.0.chars().count() as f32 + pp as f32 * super::ui_tokens::BATTLE_PP_SCALE);
         }
     }
     if width > 0. {
@@ -1848,6 +2117,12 @@ pub(super) fn fit_command_bar(
         for (label, _, mut font) in &mut labels {
             if holds(&BAR_CELLS.map(|r| r.to_vec()), &label.0) && font.font_size != size {
                 font.font_size = size;
+            }
+        }
+        for (span, _, mut font) in &mut spans {
+            let want = size * super::ui_tokens::BATTLE_PP_SCALE;
+            if holds(&BAR_CELLS.map(|r| r.to_vec()), &span.0) && font.font_size != want {
+                font.font_size = want;
             }
         }
     }
@@ -1981,10 +2256,12 @@ pub(super) fn draw(
         Query<(&KeyCap, &mut Node), (Without<Button>, Without<Panel>, Without<HpBar>, Without<SlotRow>, Without<ActionRow>, Without<LearnRow>, Without<BagRow>, Without<NextRow>)>,
         // The status badges (BL-3224): the slots, and what each shows now.
         (Commands, Res<super::ui_tokens::Fonts>, Local<[Option<Option<&'static str>>; CHOOSER_BADGES + 6]>, Query<(Entity, &BadgeSlot)>),
+        Query<(&PpSpan, &mut TextSpan, &mut TextColor), Without<ButtonLabel>>,
     ),
     mut buttons: Query<
         (&ButtonLabel, &mut Text, &mut TextColor, &mut ButtonSpoken),
         (
+            Without<PpSpan>,
             Without<MonLabel>,
             Without<Log>,
             Without<Status>,
@@ -2015,7 +2292,7 @@ pub(super) fn draw(
         ),
     >,
 ) {
-    let (director, mut played, mut button_vis, session, mut rows, mut key_texts, mut key_caps, (mut commands, fonts, mut badge_shown, badge_slots)) = directed;
+    let (director, mut played, mut button_vis, session, mut rows, mut key_texts, mut key_caps, (mut commands, fonts, mut badge_shown, badge_slots), mut spans) = directed;
     // The team chooser (D-42), shown while the buttons are up.
     let picking = if screen.integrated && director.choosing() { screen.team.clone() } else { None };
     // "Forget which move?" (BL-2967), shown while the buttons are up.
@@ -2281,19 +2558,9 @@ pub(super) fn draw(
     // battle text, which both the panel and the 3D battle view show.
     // The question names the move being learned (BL-3230: "X is trying to learn MOVE." has gone by when the choice,
     // which cannot be undone, is made; FireRed's own question names it too, "Delete a move to make room for MOVE?").
-    let forget = learning.as_ref().map(|ask| {
-        let help = if ui { format!("{} + {}: Choose   or a move's own button twice", LEARN_SHAPE.keys(true), n(Gb::South)) } else { format!("1-5, or {} + Space: Choose", LEARN_SHAPE.keys(false)) };
-        let mut text = format!("{}   {help}", forget_question(&firered_native_prototype::learn::move_label(&session.data, ask.move_id)));
-        // The focused card's POWER, ACCURACY and line, and the move being learned (the NEW card) beside it.
-        if let Some(m) = session.state.party.get(ask.slot) {
-            for (i, card) in super::pokemon_screen::forget_cards(&session.data, m, ask.move_id).iter().enumerate() {
-                if i == ask.cursor || card.new {
-                    text.push_str(&format!("\n{}", card.detail));
-                }
-            }
-        }
-        text
-    });
+    // The question stands alone in the text box: the controls are the hint bar's and the two moves' numbers the compare panel's
+    // (`forget_panel`).
+    let forget = learning.as_ref().map(|ask| forget_question(&party_name(&session, ask.slot), &firered_native_prototype::learn::move_label(&session.data, ask.move_id)));
     let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(&session.data, w), "", "");
     let restoring = moving.as_ref().map(|m| {
         let boost = firered_native_prototype::item_use::row(&session.data, m.item).is_some_and(|r| firered_native_prototype::item_use::kind(r) != firered_native_prototype::item_use::Kind::HealPp);
@@ -2310,10 +2577,13 @@ pub(super) fn draw(
         format!("{}   {back}", summary_text(&session.data, m))
     });
     // The question alone: its controls are in the bottom bar (`chooser_hint`), never in the message.
-    let next_prompt = asking.as_ref().map(|_| USE_NEXT_LINE.to_string());
+    let next_prompt = asking.as_ref().and_then(next_question).map(str::to_string);
     // The chooser's question stands alone in the message box (its controls are `chooser_hint`'s pill under it); while BATTLE STYLE SHIFT's
     // question is up, the box holds its two pages, "X is about to use Y." above "Will RED change POKéMON?" (`about`).
-    let about = picking.as_ref().and(screen.about.clone());
+    // (The same two pages are up while its YES/NO is asked, before the chooser opens.)
+    let shift_asked = asking.as_ref().is_some_and(|u| u.shift);
+    let about = if picking.is_some() || shift_asked { screen.about.clone() } else { None };
+    let (stats_none, forget_alone) = (stats.is_none(), forget.clone());
     let prompt = stats.or(forget).or(restoring).or(next_prompt).or_else(|| picking.as_ref().filter(|_| about.is_none()).map(|team| {
         if team.item.is_some() {
             return team.note.as_deref().map_or_else(|| words("gText_UseOnWhichPokemon"), str::to_string);
@@ -2341,6 +2611,8 @@ pub(super) fn draw(
             // A double's command question stands alone: the message before it went with the turn it belonged to (FireRed's window is
             // cleared for each message).
             let command = screen.battle.double && screen.integrated && director.choosing() && screen.double_question(ui, n(Gb::East), n(Gb::South)).as_deref() == Some(p.as_str());
+            // "Forget which move?" stands alone too: the lines before it ("... can't learn more than four moves.") are said.
+            let command = command || (learning.is_some() && moving.is_none() && stats_none && forget_alone.as_deref() == Some(p.as_str()));
             if command {
                 text.0.clear();
                 text.0.push_str(p);
@@ -2502,9 +2774,10 @@ pub(super) fn draw(
                 if learning.as_ref().is_some_and(|a| a.cursor == choice) {
                     c = super::ui_tokens::ON_ACCENT;
                 }
-                // The four known moves and the NEW one, each with its type and PP (`forget_cards`, shared with the team screen).
+                // The four known moves and the NEW one, each with its type and PP on a line under its name (`forget_cards`, shared with
+                // the team screen; the NEW card's mark is its tag's).
                 let words = match &learning {
-                    Some(ask) => session.state.party.get(ask.slot).and_then(|m| super::pokemon_screen::forget_cards(&session.data, m, ask.move_id).get(choice).map(|c| c.words())).unwrap_or_default(),
+                    Some(ask) => session.state.party.get(ask.slot).and_then(|m| super::pokemon_screen::forget_cards(&session.data, m, ask.move_id).get(choice).map(|c| format!("{}\n{}", c.title(), c.kind))).unwrap_or_default(),
                     None => String::new(),
                 };
                 // On a controller: X, Y, LB, RB highlight a move; B is "Do not learn" (CB-4).
@@ -2535,7 +2808,8 @@ pub(super) fn draw(
                 if slot < m.moves.len() {
                     let move_name = battle_move_label(&m.moves[slot]);
                     let key = if ui { n(super::gamepad::MOVE_BUTTONS[slot]).to_string() } else { (slot + 1).to_string() };
-                    (key, format!("{}  PP {}", move_name, m.pp[slot]))
+                    // The PP (a span of the same line) is set below, by FireRed's state.
+                    (key, move_name)
                 } else {
                     none()
                 }
@@ -2561,7 +2835,48 @@ pub(super) fn draw(
             }
             Action::Close => ((if ui { n(Gb::Select) } else { "Esc" }).to_string(), CHOICES[4].into()),
         };
+        // A move's button: the PP is its own coloured span, "  PP 33/35" (current and full, with the PP Ups).
+        let pp = match label.0 {
+            Action::Move(slot) if screen.battle.safari.is_none() && slot < screen.battle.mons[screen.chooser()].moves.len() => {
+                let m = &screen.battle.mons[screen.chooser()];
+                // `move_data` knows the added moves (U-TURN) and STRUGGLE too, which `moves` alone does not.
+                let max = screen.data.move_data(&m.moves[slot]).map_or(0, |mv| {
+                    let base = u16::from(mv.pp);
+                    (base + base * 20 * u16::from((m.pp_bonuses >> (2 * slot)) & 3) / 100) as u8
+                });
+                Some((format!("  PP {}/{}", m.pp[slot], max), super::ui_tokens::pp_colour(super::ui_tokens::pp_state(m.pp[slot], max), true, c)))
+            }
+            // A forget card's PP, coloured by its fraction as a move button's is.
+            Action::Forget(choice) if moving.is_none() => learning.as_ref().and_then(|ask| {
+                let m = session.state.party.get(ask.slot)?;
+                let card = super::pokemon_screen::forget_cards(&session.data, m, ask.move_id).into_iter().nth(choice)?;
+                Some((format!("  PP {}/{}", card.pp.0, card.pp.1), super::ui_tokens::pp_colour(super::ui_tokens::pp_state(card.pp.0, card.pp.1), true, c)))
+            }),
+            _ => None,
+        };
         let said = if key.is_empty() { words.clone() } else { format!("{key}  {words}") };
+        let said = match &pp {
+            Some((span, _)) => format!("{said}{span}"),
+            None => said,
+        };
+        if let Some((span_text, span_colour)) = pp.as_ref().or(None) {
+            for (span, mut s, mut sc) in &mut spans {
+                if span.0 == label.0 {
+                    if s.0 != *span_text {
+                        s.0 = span_text.clone();
+                    }
+                    if sc.0 != *span_colour {
+                        sc.0 = *span_colour;
+                    }
+                }
+            }
+        } else {
+            for (span, mut s, _) in &mut spans {
+                if span.0 == label.0 && !s.0.is_empty() {
+                    s.0.clear();
+                }
+            }
+        }
         if text.0 != words {
             text.0 = words;
         }
@@ -2688,6 +3003,61 @@ pub(super) fn replay(
 
 #[cfg(test)]
 mod tests {
+    /// The owner's find: the battle's text box jumped when a message went from one line to two. FireRed's box holds two lines: at 16:9
+    /// (1280x720) and 16:10 (1280x800) the box is the same height for a one-line and a two-line message, and a third line grows it by an
+    /// ease (not a jump) that goes back when the message does.
+    /// A card goes when the fainted Pokemon is gone (FireRed's FreeMonSpriteAfterFaintAnim hides its healthbox) and not before, slides out
+    /// in 0.2 s, stays out until the next send-out clears `gone`, and slides back in; no step is a jump.
+    #[test]
+    fn a_fainted_pokemons_card_slides_out_and_stays_out_until_the_next_send_out() {
+        let mut share = 0.;
+        let mut seen = Vec::new();
+        for _ in 0..30 {
+            share = super::card_slide(share, true, 1. / 60.);
+            seen.push(share);
+        }
+        assert!(seen.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] <= 0.1), "no pop: {seen:?}");
+        assert_eq!(share, 1., "out after 0.2 s, and it stays out while the Pokemon is gone");
+        assert_eq!(super::card_slide(share, true, 5.), 1.);
+        assert_eq!(super::card_slide(0., false, 1. / 60.), 0., "a card on screen stays");
+        let back = super::card_slide(share, false, 1. / 60.);
+        assert!(back < 1. && back > 0.8, "the next send-out brings it back by an ease: {back}");
+        assert_eq!(super::card_slide(back, false, 5.), 0.);
+    }
+
+    #[test]
+    fn the_battle_text_box_is_as_tall_for_one_line_as_for_two() {
+        use super::*;
+        use bevy::ecs::system::RunSystemOnce;
+        let line = super::super::ui_tokens::BATTLE_LINE.size * super::super::ui_tokens::DIALOGUE_LINE;
+        for (w, h) in [(1280., 720.), (1280., 800.)] {
+            let scale = super::super::display::ui_scale(w, h);
+            let mut world = World::new();
+            let mut time = Time::<Real>::default();
+            time.advance_by(std::time::Duration::from_millis(500));
+            world.insert_resource(time);
+            let boxed = world.spawn((LogBox, Node { height: px(log_box_height(2)), ..default() })).id();
+            let log = world.spawn((Log, ComputedNode { size: Vec2::new(300., line) * scale, inverse_scale_factor: 1. / scale, ..default() })).id();
+            let height = |world: &mut World| {
+                world.run_system_once(log_box_fit).unwrap();
+                world.get::<Node>(boxed).unwrap().height
+            };
+            let one = height(&mut world);
+            world.get_mut::<ComputedNode>(log).unwrap().size.y = 2. * line * scale;
+            let two = height(&mut world);
+            assert_eq!(one, two, "{w}x{h}: one line and two lines make the same box");
+            assert_eq!(one, px(2. * line));
+            // A third line eases the box taller, one step of 0.12 s reaching it, and back again.
+            world.get_mut::<ComputedNode>(log).unwrap().size.y = 3. * line * scale;
+            world.resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(60));
+            let Val::Px(three) = height(&mut world) else { panic!() };
+            assert!(three > 2. * line && three <= 3. * line + 0.01, "{w}x{h}: the third line grows the box: {three}");
+            world.get_mut::<ComputedNode>(log).unwrap().size.y = line * scale;
+            world.resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(60));
+            let Val::Px(back) = height(&mut world) else { panic!() };
+            assert!(back < three && back >= 2. * line - 0.01, "{w}x{h}: it eases back toward two lines: {back}");
+        }
+    }
     /// CM-1: FireRed's conditions: wild, not a lesson, and the kind caught; a trainer's Pokemon of a caught kind has none.
     #[test]
     fn the_caught_mark_follows_firereds_conditions() {
@@ -2979,7 +3349,7 @@ mod tests {
     fn the_bar_s_labels_step_down_together_so_the_longest_never_spills() {
         use crate::ui_tokens as t;
         let data = firered_native_prototype::core::Data::source();
-        let longest = data.text.move_names.values().map(|n| n.chars().count()).max().unwrap().max("STOMPING TANTRUM".len()) + "1  PP 35".len();
+        let longest = (data.text.move_names.values().map(|n| n.chars().count()).max().unwrap().max("STOMPING TANTRUM".len()) as f32) + "  PP 35/35".len() as f32 * super::super::ui_tokens::BATTLE_PP_SCALE;
         let cell = |window: f32| (window - 2. * 20. - 10. * 3.) / 4.;
         let (wide, narrow) = (label_size(cell(1280.), longest), label_size(cell(960.), longest));
         assert!(narrow <= wide && wide <= 18. && narrow >= 10., "{narrow} and {wide}");
@@ -3206,7 +3576,7 @@ mod tests {
         use firered_native_prototype::core::{OtId, Pokemon, Rng, Rules};
         let mut s = session(Some(0));
         let mut rng = Rng { state: 1, calls: 0 };
-        let mut pinsir = Pokemon::create(&s.data, &mut rng, 127, 40, 31, Some(0), OtId::Player, 1).unwrap();
+        let mut pinsir = Pokemon::create(&s.data, &mut rng, 127, 40, 31, Some(0), OtId::Player, s.state.trainer_id).unwrap();
         pinsir.moves = [s.data.ids["MOVE_TACKLE"], 0, 0, 0];
         pinsir.pp = [35, 0, 0, 0];
         pinsir.held_item = s.data.ids["ITEM_PINSIRITE"];
@@ -3332,10 +3702,96 @@ mod tests {
         let cards = super::super::pokemon_screen::forget_cards(&s.data, &s.state.party[0], ask.move_id);
         assert_eq!(cards.len(), 5, "four known moves and the new one");
         assert!(cards[4].new && cards[..4].iter().all(|c| !c.new));
-        assert!(cards[4].name.starts_with("NEW") && cards[4].name.contains("WING ATTACK"), "{:?}", cards[4]);
-        assert!(cards[4].count.contains("FLYING") && cards[4].count.contains("PP 35"), "{:?}", cards[4]);
-        assert!(cards[4].detail.contains("POWER 60") && cards[4].detail.contains("ACCURACY 100"), "{:?}", cards[4]);
-        assert!(cards[..4].iter().all(|c| c.count.contains("PP ") && c.detail.contains("POWER")), "every card has its PP and info");
+        assert!(cards[4].new && cards[4].name == "WING ATTACK" && !cards[4].title().contains("NEW"), "{:?}", cards[4]);
+        assert!(cards[4].count.contains("FLYING") && cards[4].count.contains("PP 35/35"), "the new move's PP is x/y like the other four: {:?}", cards[4]);
+        assert_eq!(cards[4].title(), "WING ATTACK", "the new move's button never says NEW");
+        let compare = super::super::pokemon_screen::forget_compare(&s.data, &s.state.party[0], ask.move_id, 1);
+        assert!(compare.learn.power == "60" && compare.learn.accuracy == "100", "{:?}", compare.learn);
+        assert_eq!((compare.learn.name.as_str(), compare.learn.pp.as_str()), ("WING ATTACK", "35/35"), "the line never says NEW and the PP is x/y");
+        assert!(compare.learn.numbers().contains("PP 35/35"));
+        assert_eq!(compare.forget.as_ref().map(|f| f.name.as_str()), Some("GROWL"), "the focused old move");
+        assert!(cards[..4].iter().all(|c| c.count.contains("PP ")), "every card has its PP");
+    }
+
+    /// The owner's 0.17.0 photo of "Forget which move?" (one band of run-on text, GROWL's power as "---"): the compare panel's words fit
+    /// their columns, the five cards' lines fit the cards, and a status move's power is the dash, for every move the game has, at the
+    /// handheld's 1920x1200 and at 1280x800, measured in the game's own fonts. Starts at the level-up's own steps (a fifth move asks).
+    #[test]
+    fn the_forget_screens_compare_panel_fits_and_a_status_moves_power_is_a_dash() {
+        use crate::ui_tokens as t;
+        use firered_native_prototype::learn::Step;
+        let faces: Vec<ttf_parser::Face> = [t::POPPINS_MEDIUM, t::POPPINS_BOLD].iter().map(|f| ttf_parser::Face::parse(f, 0).unwrap()).collect();
+        let width = |text: &str, size: f32| -> f32 {
+            faces
+                .iter()
+                .map(|face| text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / f32::from(face.units_per_em()) * size)
+                .fold(0., f32::max)
+        };
+        // The lines a text takes in a column `room` wide, wrapped at its spaces as the UI does.
+        let lines_of = |text: &str, size: f32, room: f32| -> usize {
+            let (mut lines, mut line) = (1, String::new());
+            for word in text.split_whitespace() {
+                let next = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+                if line.is_empty() || width(&next, size) <= room {
+                    line = next;
+                } else {
+                    lines += 1;
+                    line = word.to_string();
+                }
+            }
+            lines
+        };
+        // The dash is a glyph of the font, so it is drawn and never a hole.
+        assert!(faces.iter().any(|f| f.glyph_index(super::super::pokemon_screen::NO_NUMBER.chars().next().unwrap()).is_some()), "the dash has a glyph");
+
+        let mut s = session(Some(0));
+        let id = |k: &str| s.data.ids[k];
+        let (known, new) = ([id("MOVE_TACKLE"), id("MOVE_GROWL"), id("MOVE_LEECH_SEED"), id("MOVE_VINE_WHIP")], id("MOVE_DOUBLE_KICK"));
+        s.state.party[0].moves = known;
+        let mut asks = std::collections::VecDeque::new();
+        let name = super::party_name(&s, 0);
+        super::learn_lines(&s.data, 0, &name, &[Step::Ask { move_id: new }], &mut asks);
+        let ask = asks.front().expect("the level-up asks");
+        // The question is one short line, and GROWL (a status move) shows a dash for its power.
+        let question = super::forget_question(&name, &super::super::pokemon_screen::move_name(&s.data, ask.move_id));
+        assert!(question.contains(" wants to learn DOUBLE KICK. Which move should it forget?"), "{question}");
+        let growl = super::super::pokemon_screen::forget_compare(&s.data, &s.state.party[0], new, 1);
+        assert_eq!(growl.forget.as_ref().map(|f| (f.name.as_str(), f.power.as_str())), Some(("GROWL", "\u{2014}")), "a status move's power is a dash, never ---");
+        let kept = super::super::pokemon_screen::forget_compare(&s.data, &s.state.party[0], new, 4);
+        assert!(kept.forget.is_none() && kept.kept.contains("DOUBLE KICK is not learned"), "{:?}", kept.kept);
+
+        // The UI's logical frame: the window scaled by min(w/1280, h/720), so 1920x1080 lays out as 1280x720 and 1920x1200 as 1280x800.
+        // The longest question the game can ask: a long name and a long move.
+        let long_question = super::forget_question("CHARMELEON", "STOMPING TANTRUM");
+        for ((w, h), pad) in [((1280., 720.), 28.), ((1280., 800.), 28.)] {
+            let column = super::forget_column_width(w, pad);
+            let card = super::forget_card_text_width(w, pad);
+            for (&mv, _) in s.data.moves.iter() {
+                let facts = super::super::pokemon_screen::forget_compare(&s.data, &s.state.party[0], mv, 1).learn;
+                assert!(width("POWER 250   ACCURACY 100   PP 40/40", super::FORGET_NUMBERS_SIZE) <= column, "{w}: {} numbers {:?}", facts.name, facts.numbers());
+                assert!(width(&facts.name, super::FORGET_NAME_SIZE) + 20. + width(t::TYPE_NAMES[facts.ty.min(18)], t::TYPE_CHIP.size) + 2. * t::TYPE_CHIP_PAD <= column, "{w}: {} name and badge", facts.name);
+                let rows = lines_of(&facts.line, super::FORGET_LINE_SIZE, column);
+                assert!(rows <= super::FORGET_LINE_ROWS, "{w}: {} takes {rows} lines in {column}: {:?}", facts.name, facts.line);
+                // A card: the name on one line, the type and the PP on the next.
+                assert!(width(&facts.name, super::FORGET_CARD_FONT) <= card, "{w}: card name {} in {card}", facts.name);
+                assert!(width(&format!("{}  PP 99/99", t::TYPE_NAMES[facts.ty.min(18)]), super::FORGET_CARD_FONT) <= card, "{w}: card count of {} in {card}", facts.name);
+            }
+            let room = w - 2. * pad - 2. * t::BATTLE_TEXT_PAD.0;
+            assert!(width(&question, t::BATTLE_LINE.size) <= room, "{w}: the question is one line");
+            let question_lines = lines_of(&long_question, t::BATTLE_LINE.size, room);
+            assert!(question_lines <= 2, "{w}x{h}: {long_question:?} takes {question_lines} lines in {room}");
+            let hint = format!("D-pad: choose   Cross: confirm   or press a move's button twice");
+            assert!(width(&hint, t::PROMPT.size) <= w - 2. * t::MARGIN, "{w}: the hint fits its bar");
+            // The panel and the cards, the question, the hint and the stage's top cards stand in the height.
+            let stack = 2. * t::BATTLE_TEXT_PAD.1 + super::log_box_height(question_lines) + t::BATTLE_STAGE_GAP
+                + 2. * super::FORGET_PAD + 14. + 4. + 30. + 4. + super::FORGET_NUMBERS_SIZE * 1.2 + 4. + super::FORGET_LINE_ROWS as f32 * super::FORGET_LINE_SIZE * t::DIALOGUE_LINE
+                + 10. + super::FORGET_CARD_H + t::PROMPT_H;
+            // The panel and the cards never reach the HP boxes at the top (they stand 20 px below it), a double battle's stacks included.
+            let [_, foe] = super::stage_stack_heights();
+            let g = super::card_geometry(true, false);
+            let cards_bottom = 20. + foe.max(t::BATTLE_BADGE_LINE + 12. + 12. + 2. * g.pad);
+            assert!(h - stack >= cards_bottom, "{w}x{h}: the lower parts ({stack}) reach the HP boxes (bottom at {cards_bottom})");
+        }
     }
 
     /// BL-3113 (D-296 RB-1, RB-2): the "Rival battle" opens with the player's own starter against the lab rival FireRed
@@ -3842,5 +4298,15 @@ mod tests {
         for bad in ["ITEM_POKE_BALL", "ITEM_GREAT_BALL", "ITEM_ULTRA_BALL", "ITEM_MASTER_BALL", "ITEM_PREMIER_BALL"] {
             assert!(!code.contains(bad), "battle_screen.rs names {bad}");
         }
+    }
+    /// The owner's find (0.17.1): the trainer's SHIFT question read "Will ASH change POKéMON? Use next POKéMON?". It is FireRed's two pages, naming the
+    /// Pokemon the trainer is about to send out, and "Use next POKéMON?" belongs only to the question after the player's own Pokemon faints.
+    #[test]
+    fn the_shift_question_names_the_next_pokemon_and_never_says_use_next() {
+        let pages = crate::battle_screen::shift_pages("BUG CATCHER RICK", "Kakuna", "ASH");
+        assert_eq!(pages, ["BUG CATCHER RICK is about to use KAKUNA.".to_string(), "Will ASH change POKéMON?".to_string()]);
+        let ask = |shift| crate::battle_screen::UseNext { cursor: 0, answer: None, first: 1, single: false, shift };
+        assert_eq!(crate::battle_screen::next_question(&ask(true)), None, "the SHIFT question has no \"Use next\" line");
+        assert_eq!(crate::battle_screen::next_question(&ask(false)), Some("Use next POKéMON?"));
     }
 }

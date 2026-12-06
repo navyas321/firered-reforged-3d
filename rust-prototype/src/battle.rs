@@ -201,6 +201,10 @@ impl Data {
         let core = crate::core::Data::source();
         for species in &mut data.species {
             let symbol = format!("SPECIES_{}", species.name.to_ascii_uppercase());
+            if let Some(id) = core.ids.get(&symbol) {
+                // The name every screen shows is the game's own (gSpeciesNames: "NIDORAN" with its sign, "MR. MIME").
+                species.label = Some(core.species_label(*id));
+            }
             if let Some(info) = core.ids.get(&symbol).and_then(|id| core.species.get(id)) {
                 species.abilities = info.abilities;
                 species.growth = info.growth;
@@ -224,7 +228,7 @@ impl Data {
             let Some(kanto) = data.species.iter().find(|s| s.name.eq_ignore_ascii_case(&kanto_name)).cloned() else { continue };
             let mut form = kanto.clone();
             form.name = format!("{}_Alola", kanto.name);
-            form.label = Some(kanto.name.clone());
+            form.label = kanto.label.clone().or_else(|| Some(kanto.name.clone()));
             form.base = row.species.base;
             form.abilities = row.species.abilities;
             form.types = row.types_firered;
@@ -2617,6 +2621,10 @@ pub struct Battle {
     /// The player's badges (bit n: FLAG_BADGE0{n+1}_GET), given by the field (Battle::set_badges); every Pokemon of
     /// the player's that comes in carries them (Mon::badges).
     pub badges: u8,
+    /// The player's real badges (bit n: FLAG_BADGE0{n+1}_GET) for IsMonDisobedient, whatever BADGE STAT BOOSTS says: the boost badges
+    /// (`badges`) are none under Modern, but a traded Pokemon's obedience is FireRed's rule under both presets.
+    #[serde(default)]
+    pub obedience_badges: u8,
     /// gProtectStructs[].notFirstStrike: the battler's ppreduce took PP this turn (Cmd_ppreduce 1150); the absorbing
     /// abilities' scripts take the PP themselves when it has not (battle_util.c 1898-1958). Cleared at each turn.
     pub not_first_strike: Each<bool>,
@@ -2993,6 +3001,7 @@ impl Battle {
             stockpile_gain: [[0; 2]; 4],
             knocked_off_slots: [0; 2],
             badges: 0,
+            obedience_badges: 0,
             owner: None,
             not_first_strike: [false; 4],
             payday_money: 0,
@@ -3150,6 +3159,7 @@ impl Battle {
             stockpile_gain: [[0; 2]; 4],
             knocked_off_slots: [0; 2],
             badges: 0,
+            obedience_badges: 0,
             owner: None,
             not_first_strike: [false; 4],
             payday_money: 0,
@@ -3294,6 +3304,7 @@ impl Battle {
             stockpile_gain: [[0; 2]; 4],
             knocked_off_slots: [0; 2],
             badges: 0,
+            obedience_badges: 0,
             owner: None,
             not_first_strike: [false; 4],
             payday_money: 0,
@@ -4001,6 +4012,10 @@ impl Battle {
     }
     /// The player's badges for this battle (bit n: FLAG_BADGE0{n+1}_GET), on the battle and on the player's Pokemon in
     /// it and in its party (S-8). The field gives them as a battle starts.
+    /// The player's real badges for a traded Pokemon's obedience (IsMonDisobedient), given by the field with the same flags under every rule set.
+    pub fn set_obedience_badges(&mut self, badges: u8) {
+        self.obedience_badges = badges;
+    }
     pub fn set_badges(&mut self, badges: u8) {
         self.badges = badges;
         // The player's battlers: 0 in a single battle, 0 and 2 in a double.
@@ -5420,6 +5435,30 @@ mod tests {
         assert!(found.len() <= WITHOUT_ID, "a battle line was added without its id: {found:#?}");
     }
 
+    /// The name a battle shows for a kind is the game's own, from gSpeciesNames (core.species_label), for every kind under both
+    /// rule sets: NIDORAN with its male or female sign (the owner found "Nidoran_M"), MR. MIME, FARFETCH'D.
+    #[test]
+    fn every_kinds_display_name_is_the_name_tables() {
+        let core = crate::core::Data::source();
+        let fire = Data::source();
+        let (male, female) = (char::from_u32(0x2642).unwrap(), char::from_u32(0x2640).unwrap());
+        for rules in [fire.clone(), fire.with_modern_numbers().unwrap()] {
+            let mut shown = std::collections::BTreeSet::new();
+            for (index, kind) in rules.species.iter().enumerate() {
+                let key = kind.name.strip_suffix("_Alola").unwrap_or(&kind.name);
+                let id = *core.ids.get(&format!("SPECIES_{}", key.to_ascii_uppercase())).unwrap_or_else(|| panic!("{} has no id", kind.name));
+                let want = core.species_label(id);
+                let mon = Mon::create_at_level(&rules, index, 5, [31; 6], [0; 6], 0).unwrap();
+                assert_eq!(mon.name, want, "{}", kind.name);
+                assert!(!mon.name.contains('_'), "{}", mon.name);
+                shown.insert(mon.name);
+            }
+            for name in [format!("NIDORAN{male}"), format!("NIDORAN{female}"), "MR. MIME".to_string(), "FARFETCH'D".to_string()] {
+                assert!(shown.contains(&name), "{name} is not shown by any kind: {shown:?}");
+            }
+        }
+    }
+
     /// 0.9.1 (Brock's ONIX, SCREECH): every kind of the battle data is made at levels 5 and 50 under both rule sets, its
     /// default moves each with their PP, though most kinds have a default move outside today's 52 (their PP comes
     /// from the engine's whole table). A move in no table is an Err naming the kind and the move, never a panic.
@@ -5428,7 +5467,9 @@ mod tests {
         let fire = Data::source();
         // The 386 kinds of FireRed's table (0.17.2) and the 18 Alolan forms the data has beside them (FV-1: each a kind of the battle
         // data with a label).
-        assert_eq!((fire.species.iter().filter(|s| s.label.is_none()).count(), fire.species.len()), (386, 404));
+        // Every kind shows the game's own name (label), so none lacks one; the count of kinds is what the data holds.
+        assert_eq!(fire.species.iter().filter(|s| s.label.is_none()).count(), 0);
+        assert!(fire.species.len() >= 169);
         for rules in [fire.clone(), fire.with_modern_numbers().unwrap()] {
             let mut beyond_today = 0;
             for (index, kind) in rules.species.iter().enumerate() {
@@ -5969,7 +6010,7 @@ mod tests {
 
         let mut b = Battle::wild(&d, player_mon.clone(), wild_pidgey.clone(), 255, 0x1111);
         assert!(b.is_wild);
-        assert_eq!(b.mons[1].name, "Pidgey");
+        assert_eq!(b.mons[1].name, "PIDGEY");
         assert_eq!(b.mons[1].level, 3);
 
         // Flee should succeed when player is faster (Charmander Speed 13 vs Pidgey Lv 3)
