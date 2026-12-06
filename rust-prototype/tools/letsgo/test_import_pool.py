@@ -142,6 +142,30 @@ def test_several_parts_at_once_make_the_files_one_at_a_time_make():
     assert sorted(int(l.split('(')[1].split(' ')[0]) for l in numbered) == list(range(1, 8)) and all(l.endswith('of 7)') for l in numbered)
 
 
+def test_a_texture_folder_asked_for_at_once_is_whole_for_every_asker():
+    # Two people sharing a pack ask for its textures together: the second must never read the folder while the first still fills it.
+    import bntx
+    seen = []
+    def slow_export(d, outdir):
+        os.makedirs(outdir, exist_ok=True)
+        time.sleep(0.2)
+        open(os.path.join(outdir, 'a.png'), 'wb').close()
+        return ['a']
+    old = bntx.export
+    bntx.export = slow_export
+    try:
+        out = os.path.join(tempfile.mkdtemp(), 'tex')
+        def ask():
+            bntx.export_once([b'BNTX'], out)
+            seen.append(sorted(os.listdir(out)))
+        ts = [threading.Thread(target=ask) for _ in range(4)]
+        for t in ts: t.start()
+        for t in ts: t.join()
+    finally:
+        bntx.export = old
+    assert seen == [['a.png']] * 4, seen
+
+
 def test_a_part_that_fails_stops_the_run():
     with tempfile.TemporaryDirectory() as root:
         out, work = os.path.join(root, 'out'), os.path.join(root, 'work')

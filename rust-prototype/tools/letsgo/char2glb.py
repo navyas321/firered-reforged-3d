@@ -972,9 +972,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     CURRENT_PACK = os.path.basename(pack)[:-6]
     files = gfpak.read(pack)
     texdir = texdir or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex', os.path.basename(pack)[:-6])
-    if not os.path.isdir(texdir):
-        for _, d in files:
-            if d[:4] == b'BNTX': bntx.export(d, texdir)
+    bntx.export_once([d for _, d in files], texdir)
     # Pokemon packs hold the normal and the shiny (_rare) model: take the normal one (shiny=True: the shiny one).
     cands = [gfbmdl.load(d) for _, d in files if d[:4] == b'\x20\x00\x00\x00']
     m = min(cands, key=lambda c: ((-1 if shiny else 1) * sum('_rare' in n for n in c['textures']), -len(c['meshes'])))

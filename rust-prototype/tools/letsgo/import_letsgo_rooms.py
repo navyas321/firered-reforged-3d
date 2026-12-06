@@ -1255,12 +1255,8 @@ def wall_texture(model, texdir):
 
 def textures_for(romfs, folder, work):
     texdir = os.path.join(work, "tex", "rooms_" + folder)
-    if not os.path.isdir(texdir):
-        pack = os.path.join(romfs, "bin", "archive", "field", folder + ".gfpak")
-        for _, d in gfpak.read(pack) if os.path.exists(pack) else []:
-            if d[:4] == b"BNTX":
-                bntx.export(d, texdir)
-        os.makedirs(texdir, exist_ok=True)
+    pack = os.path.join(romfs, "bin", "archive", "field", folder + ".gfpak")
+    bntx.export_once([d for _, d in gfpak.read(pack)] if os.path.isdir(texdir) is False and os.path.exists(pack) else [], texdir)
     return texdir
 
 
