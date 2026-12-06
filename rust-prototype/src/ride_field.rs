@@ -132,6 +132,10 @@ pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &D
 /// Every frame: he is on foot unless the Pokemon he rides is still the one in its slot and has not fainted (a reorder, a faint in the
 /// field by poison, a release, a deposit).
 pub(super) fn keep(mut sim: ResMut<Simulation>, session: Res<persistence::Session>, catalog: Option<Res<models::Catalog>>) {
+    // The boxes' Summary lends the party its copies (persistence::party_lent): nothing reads them as the player's team meanwhile.
+    if session.party_lent {
+        return;
+    }
     let Some(mount) = sim.game.mount else { return };
     // No bicycle model to draw, no bicycle: never an invisible ride (a script that puts him on it, ForcePlayerOntoBike, included).
     if mount.species == Mount::BICYCLE && catalog.as_ref().is_some_and(|c| c.land_mount(Mount::BICYCLE).is_none()) {
