@@ -507,12 +507,19 @@ pub fn has_beside(plan: &Plan, kind: &str, c: Cell) -> bool {
 /// The house FireRed's Team Rocket robbed (Cerulean's, behind the BADGE GUY's): the hole they broke in the back wall, three cells wide at x 2 to 4, is
 /// the way out to the back (the warp at (3, 1)).
 const BROKEN_WALL_MAP: &str = "CeruleanCity_House1";
+/// How high the hole's three cells stand, left to right as the room shows them, in metres: the left side high, the middle rubble to the knee, the
+/// right side lower. The room (`broken_wall`) and the outside (presentation.rs, the doorway of the hole's warp) draw the same.
+pub const BROKEN_WALL_HEIGHTS: [f32; 3] = [1.6, 0.3, 1.0];
+/// Whether the warp at `c` of `m` is the hole Team Rocket broke in the robbed house's back wall (FireRed's cell (3, 1) of that house): a hole, not a door.
+pub fn is_broken_wall_warp(world: &crate::World, m: &Map, c: Cell) -> bool {
+    m.warps.iter().any(|w| w.at == c && world.map(&w.map).source == BROKEN_WALL_MAP && w.to == Cell(3, 1))
+}
 /// The back wall, broken open: the doorway's frame and its door give way to a ragged gap (the left side of it stands high, the middle is rubble to
 /// the knee, the right side stands lower), and the cell of the warp is floor the player walks out over.
 fn broken_wall(out: &mut Plan) {
     let hole = |r: &Rect| r.lo[0] > 1.4 && r.hi[0] < 4.6 && r.lo[1] < 1.4;
     out.walls.retain(|b| !hole(&b.rect));
-    for (x, height) in [(2, 1.6), (3, 0.3), (4, 1.0)] {
+    for (x, height) in [(2, BROKEN_WALL_HEIGHTS[0]), (3, BROKEN_WALL_HEIGHTS[1]), (4, BROKEN_WALL_HEIGHTS[2])] {
         out.walls.push(WallBox { rect: Rect { lo: [x as f32 - 0.5, -0.5], hi: [x as f32 + 0.5, 0.5] }, height });
         // The frame cells at the sides stay blocked (FireRed's doorway cells x 2 and 4); the middle one, the warp's, is open floor.
         if x != 3 {
@@ -1887,5 +1894,14 @@ mod tests {
         assert!(p.floor.contains(&Cell(3, 1)), "its cell is walked on");
         let height = |x: f32| p.walls.iter().filter(|b| b.rect.lo[0] < x && b.rect.hi[0] > x && b.rect.lo[1] < 0.).map(|b| b.height).fold(f32::MIN, f32::max);
         assert!(height(3.) < 0.5 && height(2.) > 1.4, "rubble in the middle, the wall standing at its sides: {} {}", height(3.), height(2.));
+    }
+
+    /// The hole is a hole outside too: the warp at Cerulean's (10, 8) into the robbed house's back is the broken wall, its front door (10, 11) is a door.
+    #[test]
+    fn the_back_hole_is_a_hole_outside_and_the_front_is_a_door() {
+        let w = world();
+        let city = w.maps.iter().find(|m| m.id == "cerulean").unwrap();
+        assert!(is_broken_wall_warp(&w, city, Cell(10, 8)) && !is_broken_wall_warp(&w, city, Cell(10, 11)));
+        assert_eq!(w.maps.iter().filter(|m| m.warps.iter().any(|x| is_broken_wall_warp(&w, m, x.at))).count(), 1, "one map has the hole");
     }
 }
