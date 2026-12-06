@@ -507,8 +507,8 @@ fn prepare(t: &Value) -> Turn {
         }
     }
     let tint = [swell(&raw[0]), swell(&raw[1]), swell(&raw[2])];
-    // Where the blends are over: the last frame a tint shows, and each backdrop restore with its fade back out.
-    let mut tail = tint.iter().flat_map(|s| s.iter().rposition(|v| v[3] > 0.002)).map(|i| i as f32 + 1.).fold(0., f32::max);
+    // Where the blends are over: the last frame a tint shows at all (any weight: the model tints are scaled up, so a faint end still counts), and each backdrop restore with its fade back out.
+    let mut tail = tint.iter().flat_map(|s| s.iter().rposition(|v| v[3] > 0.)).map(|i| i as f32 + 1.).fold(0., f32::max);
     for i in &backdrops {
         if tasks[*i].action == "restore" {
             tail = tail.max(tasks[*i].frame + BACKDROP_FADE);
@@ -1273,7 +1273,7 @@ mod tests {
                 for f in [end, end + 1.] {
                     let o = evaluate(id, i, &c, f, false, end);
                     assert!(o.tint[3] <= 0.002, "{id} turn {i}: the view is still tinted {:?} at frame {f} of {end}", o.tint);
-                    assert!(o.battler_tint.iter().all(|t| t[3] <= 0.002), "{id} turn {i}: a model is still tinted at frame {f}");
+                    assert!(o.battler_tint.iter().all(|t| t[3] <= 0.002), "{id} turn {i}: a model is still tinted at frame {f} of {end}: {:?} tail {} length {}", o.battler_tint, turn.tail, turn.length);
                     assert!(o.backdrop.is_none(), "{id} turn {i}: the backdrop is still on at frame {f} of {end}: {:?}", o.backdrop);
                 }
                 if turn.tint.iter().any(|s| s.iter().any(|v| v[3] > 0.002)) || !turn.backdrops.is_empty() {
