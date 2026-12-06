@@ -3902,10 +3902,10 @@ mod tests {
         for choice in super::CHOICES {
             assert!(choice.chars().all(|c| !c.is_lowercase() || c == 'é'), "{choice} is not in capitals");
         }
-        // A trainer battle in the world: a ball (FireRed's lines say why it is no use), no running.
+        // A trainer battle in the world: no ball cell and no running; BAG and POKeMON take the row.
         let trainer = |a| button_exists(a, 4, false, true, 6, false, false);
         assert!((0..4).all(|s| trainer(Action::Move(s))));
-        assert!(trainer(Action::Catch) && !trainer(Action::Run) && trainer(Action::Team));
+        assert!(!trainer(Action::Catch) && !trainer(Action::Run) && trainer(Action::Team));
         // The rival's own battle screen: its two keys, and nothing it cannot do.
         let rival = |a| button_exists(a, 2, false, false, 1, false, false);
         assert!(rival(Action::Reset) && rival(Action::Close));
