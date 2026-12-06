@@ -81,6 +81,8 @@ pub(super) fn bye_line(name: &str) -> String {
 pub(super) struct View {
     stash: Option<Vec<Pokemon>>,
     slots: Vec<usize>,
+    /// The POKéMON screen the boxes were opened from, when it was open under them: its cursor, to put it back.
+    team_was: Option<usize>,
 }
 
 /// FireRed's line for a refusal (strings.c).
@@ -204,7 +206,7 @@ fn boxed_name(data: &Data, b: &firered_native_prototype::core::BoxPokemon) -> St
 /// Returns the View and the place in its list the Summary starts on.
 fn lend(screen: &BoxesScreen, data: &Data, state: &mut State) -> Result<(View, usize), String> {
     match screen.cursor {
-        Place::Party(i) => Ok((View { stash: None, slots: Vec::new() }, i)),
+        Place::Party(i) => Ok((View { stash: None, slots: Vec::new(), team_was: None }, i)),
         Place::Box(k) => {
             let slots: Vec<usize> = (0..IN_BOX_COUNT).filter(|&j| state.storage.boxes[screen.box_id][j].is_some()).collect();
             let at = slots.iter().position(|&j| j == k).unwrap_or(0);
@@ -213,7 +215,7 @@ fn lend(screen: &BoxesScreen, data: &Data, state: &mut State) -> Result<(View, u
                 .map(|&j| state.storage.boxes[screen.box_id][j].clone().expect("a filled place").into_pokemon(data))
                 .collect::<Result<Vec<Pokemon>, String>>()?;
             let stash = std::mem::replace(&mut state.party, mons);
-            Ok((View { stash: Some(stash), slots }, at))
+            Ok((View { stash: Some(stash), slots, team_was: None }, at))
         }
     }
 }
@@ -263,10 +265,15 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
         // The Summary has the keys; when it closes the party is back and the cursor stands on the Pokémon it stopped on.
         let (open, last) = team.as_ref().map_or((false, 0), |t| (t.open, t.cursor));
         if !open {
+            let was = screen.view.as_ref().and_then(|v| v.team_was);
             take_back(screen, &mut session.state, last);
             session.party_lent = false;
             if let Some(t) = team.as_mut() {
                 t.boxed = false;
+                // The POKéMON screen the boxes were opened from is still under them: put it back where it was.
+                if let Some(slot) = was {
+                    t.reopen_at(slot);
+                }
             }
         }
         return;
@@ -359,6 +366,8 @@ pub(super) fn open_summary(screen: &mut BoxesScreen, session: &mut Session, team
     match lent {
         Ok((view, at)) => {
             session.party_lent = view.stash.is_some();
+            let mut view = view;
+            view.team_was = team.open.then_some(team.cursor);
             team.open_at(false);
             team.boxed = true;
             team.cursor = at;
