@@ -119,6 +119,7 @@ mod style_sheet;
 mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
+mod list_window;
 mod name_entry;
 mod mon_pic;
 mod money_sign;
