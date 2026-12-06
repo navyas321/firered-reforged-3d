@@ -1160,7 +1160,7 @@ fn start_trainer_battle(
     field.trainer_bench = foes;
     field.trainer_label = t.label(session.state.rival_name());
     // TA-10, TA-13: the bench and the bag the battle's SMART trainer switches and uses items from.
-    battle.battle.foe_bench = field.trainer_bench.clone();
+    battle.battle.foe_bench = field.trainer_bench.iter().cloned().collect();
     battle.battle.foe_label = field.trainer_label.clone();
     battle.battle.foe_items = t
         .items
@@ -1758,7 +1758,7 @@ fn sync_trainer_bench(field: &mut Field, b: &mut firered_native_prototype::battl
         }
     }
     if b.foe_bench.len() != field.trainer_bench.len() {
-        b.foe_bench = field.trainer_bench.clone();
+        b.foe_bench = field.trainer_bench.iter().cloned().collect();
     }
 }
 
