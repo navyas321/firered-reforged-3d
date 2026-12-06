@@ -2067,7 +2067,7 @@ pub(super) fn update(
                 // Every person is drawn where its own movement or a script has it (PA-5: MAP SCENES no
                 // longer decides whether people move).
                 if id != 0 && !field.actors.map.is_empty() {
-                    if let Some((at, facing)) = field.actors.displayed(id) {
+                    if let Some((at, facing)) = field.actors.displayed_apart(id) {
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
