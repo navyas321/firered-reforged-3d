@@ -103,15 +103,15 @@ pub(super) fn answer_on_road(game: &mut Game, world: &World, party: &[Pokemon], 
 }
 
 /// The answer to an ask, the one rule for the BAG and the card: nothing while a script runs or a line is up; the same use that got
-/// him on gets him off (GetOnOffBike: the card's own Pokemon, or the BICYCLE); else he gets on the Pokemon the ask names (the first of
-/// the party that may carry him for the BICYCLE), and where none may FireRed's refusal line is said.
+/// him on gets him off (GetOnOffBike: the card's own Pokemon, or the BICYCLE); else he gets on the Pokemon the ask names (for the BICYCLE always the bicycle itself), and where none may FireRed's refusal line is said.
 pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &Data, land_speed: &dyn Fn(u16) -> Option<f32>, asked: Ask, refusal: String) {
     if game.script_locked || game.dialogue.is_some() || game.pending_script.is_some() {
         return;
     }
     let on = |game: &Game, slot: usize| party.get(slot).and_then(|m| may_ride(game, world, data, land_speed, m, slot));
     match (asked, game.mount) {
-        (Ask::Bicycle, Some(_)) => {
+        // The BICYCLE gets him off the bicycle; on a Pokemon it puts him on the bicycle instead (D-565: the bicycle is only ever the item's).
+        (Ask::Bicycle, Some(m)) if m.species == Mount::BICYCLE => {
             game.mount = None;
             return;
         }
@@ -127,7 +127,7 @@ pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &D
     }
     let mount = match asked {
         Ask::Slot(slot) => on(game, slot),
-        Ask::Bicycle => (0..party.len()).find_map(|slot| on(game, slot)).or_else(|| bicycle(game, world, land_speed)),
+        Ask::Bicycle => bicycle(game, world, land_speed),
         Ask::Ride => (0..party.len()).find_map(|slot| on(game, slot)),
     };
     match mount {
@@ -349,6 +349,7 @@ mod tests {
         models.insert("arcanine".into(), entry_of(""));
         models.insert("red".into(), models::model_from_entry(&serde_json::json!({"key": "red", "file": "models/red/red.glb"})));
         models.insert("gyarados".into(), models::model_from_entry(&serde_json::json!({"key": "gyarados", "file": "x", "dex": 130, "rideable": true, "ride_medium": "water", "ride_speed": 6.0})));
+        models.insert("thing_bicycle".into(), models::model_from_entry(&serde_json::json!({"key": "thing_bicycle", "file": "models/thing_bicycle/thing_bicycle.glb", "bicycle": true, "rideable": true, "ride_speed": 8.9, "ride_scale": 1.0})));
         let land = |dex: u16| models::land_mount_in(&models, dex).map(|r| r.speed);
         assert!(land(130).is_none() && land(59).is_some(), "the files make GYARADOS a water rider");
         let party = vec![member(&data, "SPECIES_PIDGEY", 7, 20), member(&data, "SPECIES_ARCANINE", 0xBEEF, 30), member(&data, "SPECIES_GYARADOS", 9, 40)];
@@ -390,11 +391,11 @@ mod tests {
             }
             g
         };
-        // The card: RIDE for the ARCANINE only (the PIDGEY has no riding motions here, the GYARADOS swims); the BICYCLE takes the first that may.
+        // The card: RIDE for the ARCANINE only (the PIDGEY has no riding motions here, the GYARADOS swims); the BICYCLE is never a Pokemon (D-565); the ARCANINE is taken from the card.
         let g = fresh(None);
         assert_eq!([entry(&g, &world, &data, &land, &party, 0), entry(&g, &world, &data, &land, &party, 1), entry(&g, &world, &data, &land, &party, 2)], [Entry::None, Entry::Ride, Entry::None]);
-        let mut riding = fresh(Some(Ask::Bicycle));
-        assert_eq!(riding.mount.map(|m| (m.slot, m.pid)), Some((1, 0xBEEF)), "the first that may: the ARCANINE, as that Pokemon");
+        let mut riding = fresh(Some(Ask::Slot(1)));
+        assert_eq!(riding.mount.map(|m| (m.slot, m.pid)), Some((1, 0xBEEF)), "the card's ARCANINE, as that Pokemon");
         assert_eq!(entry(&riding, &world, &data, &land, &party, 1), Entry::GetOff, "while he rides it the entry reads GET OFF");
         let mut on_foot = fresh(None);
         assert_eq!((walk(&mut on_foot, 3).unwrap(), walk(&mut riding, 3).unwrap()), (3 * (16 + 1), 3 * (6 + 1)));
@@ -451,8 +452,8 @@ mod tests {
         g.tick(&world, Input::default());
         assert!(g.mount.is_none());
         let mut g = fresh(Some(Ask::Bicycle));
-        answer(&mut g, &world, &party, &data, &land, Ask::Slot(1), line);
-        assert!(g.mount.is_none() && g.dialogue.is_none(), "the same entry gets him off");
+        answer(&mut g, &world, &party, &data, &land, Ask::Bicycle, line);
+        assert!(g.mount.is_none() && g.dialogue.is_none(), "the same use gets him off");
     }
 
     /// D-565, through the button's own states: a press goes through `Button` and `ask_of` to the answer the BAG's and the card's asks go through. It
@@ -499,10 +500,16 @@ mod tests {
         assert_eq!(who(&g), Some((party[1].species, 1)));
         answer(&mut g, &world, &party, &data, &land, ask_of(tap), line.clone());
         assert!(g.mount.is_none() && g.dialogue.is_none(), "a press gets off again");
-        // The BICYCLE (the BAG's and SELECT's ask): the bicycle itself, though the ARCANINE could carry him on a press... the BICYCLE takes the first Pokemon that
-        // may, as FireRed's use puts him on the bike only where nobody does; the same use gets him off.
+        // The BICYCLE (the BAG's and SELECT's ask) is always the bicycle itself, though the ARCANINE could carry him; used on a Pokemon it
+        // switches him to the bicycle, used again it gets him off.
         answer(&mut g, &world, &party, &data, &land, Ask::Bicycle, line.clone());
-        assert_eq!(who(&g), Some((party[1].species, 1)), "the BICYCLE's use takes the first Pokemon that may carry him");
+        assert_eq!(who(&g), Some((Mount::BICYCLE, u8::MAX)), "the BICYCLE's use is the bicycle, never a Pokemon");
+        answer(&mut g, &world, &party, &data, &land, ask_of(tap), line.clone());
+        assert!(g.mount.is_none(), "the ride button gets him off the bicycle");
+        answer(&mut g, &world, &party, &data, &land, ask_of(tap), line.clone());
+        assert_eq!(who(&g), Some((party[1].species, 1)));
+        answer(&mut g, &world, &party, &data, &land, Ask::Bicycle, line.clone());
+        assert_eq!(who(&g), Some((Mount::BICYCLE, u8::MAX)), "used on a Pokemon it switches him to the bicycle");
         answer(&mut g, &world, &party, &data, &land, Ask::Bicycle, line.clone());
         assert!(g.mount.is_none(), "the same use gets him off");
         // Nobody may carry him: the press says so; the BICYCLE gives the bicycle.
