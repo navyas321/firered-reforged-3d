@@ -166,6 +166,14 @@ def test_a_texture_folder_asked_for_at_once_is_whole_for_every_asker():
     assert seen == [['a.png']] * 4, seen
 
 
+def test_a_planned_map_is_waited_for_by_nothing():
+    # After the plan pass every map of the first part has its height: its own part, and the parts beside it, wait for none of them.
+    parts = [['a'], ['b'], ['c'], ['d']]
+    near = {'a': {'b'}, 'b': {'a', 'c'}, 'c': {'b', 'd'}, 'd': {'c'}}
+    assert field_parts.dependencies(parts, near) == {0: set(), 1: {0}, 2: {1}, 3: {2}}
+    assert field_parts.dependencies(parts, near, planned={'a', 'b', 'c'}) == {0: set(), 1: set(), 2: set(), 3: set()}
+
+
 def test_a_part_that_fails_stops_the_run():
     with tempfile.TemporaryDirectory() as root:
         out, work = os.path.join(root, 'out'), os.path.join(root, 'work')

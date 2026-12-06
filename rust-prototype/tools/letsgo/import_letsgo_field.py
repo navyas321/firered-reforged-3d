@@ -37,11 +37,27 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, wall_faces, register_areas, glb_merge, door_rule, par, field_parts  # noqa: E402
+
+# Setup's scenery speed (0.17.2): a PLAN pass (FR3D_FIELD_PLAN) makes every decision of a run of maps in their order (heights, what each keeps
+# standing for the next, which fills are drawn) but converts none of a map's scenes: an empty file stands in each, and what each map keeps
+# standing is saved after it (`kept-after-<map>.pkl`). Each map is then made in a process of its own, beside the others, from the plan
+# (FR3D_FIELD_KEPT: what the maps before it kept; FR3D_FIELD_LATER: the maps after it in the run), and writes the files the one run wrote.
+PLAN_MODE = bool(os.environ.get('FR3D_FIELD_PLAN'))
+
+
+def scene_convert(*args, **kwargs):
+    """gf2glb.convert for a map's scenes (args: the model, its textures, the file to write); in a plan pass it only leaves an empty file."""
+    if PLAN_MODE:
+        open(args[2], 'wb').close()
+        return {}
+    return gf2glb.convert(*args, **kwargs)
+
 
 SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
@@ -1262,7 +1278,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         groot = (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk)
         skip = {(p['group'], p['first']) for p in rec['wparts']} - pl['keep']
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-        info = gf2glb.convert(rec['tmp'], rec['texdir'], dst, root=groot, skip_parts=skip,
+        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=groot, skip_parts=skip,
                               lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk)
         mine = own is not None and rec is own[0] and d is own[1]
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
@@ -1434,7 +1450,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         # BL-3264: a sign moved onto FireRed's sign cell is set on the model's own ground there (apply_shift).
         seat = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: terrain.sample(mres, old, x * s + tx, z * s + tz) / s
         seat_keys = {(p['group'], p['first']) for p in rec['wparts'] if world_fit.is_sign(p, md['cave'])}
-        info = gf2glb.convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
+        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
                               thing_lift=thing_lift, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
@@ -1452,7 +1468,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 drop = lambda n, c, tx=tx, tz=tz: scenery_kinds.kind(n) != 'water' or not (
                     water_on(c, tx, tz, wet) or area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in under_bridge)
                 dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-                info = gf2glb.convert(rec['tmp'], rec['texdir'], dst, root=md['root'], drop=drop)
+                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=md['root'], drop=drop)
                 entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], name),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
                 log(mid, 'water from', name, info)
@@ -1661,7 +1677,10 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             sources = place_fills(dropped | kit_body)
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped))
         if sources:
-            glb_merge.merge(sources, fills_path)
+            if PLAN_MODE:
+                open(fills_path, 'wb').close()
+            else:
+                glb_merge.merge(sources, fills_path)
     if sources:
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(fills_path), source='SF-6 fills', fills=True,
                                 sha256=hashlib.sha256(open(fills_path, 'rb').read()).hexdigest()))
@@ -1932,7 +1951,8 @@ def main(romfs, out, work, only=None, log=print):
         order = [m for m in plan() if m in only] + [m for m in HARBOURS if m in only]
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
-        subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
+        if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
+            subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
         open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. A part made alone is what a whole run makes (a map is levelled to the maps made before it, read back from
@@ -1952,13 +1972,45 @@ def main(romfs, out, work, only=None, log=print):
         # Several parts at once (0.17.2): see field_parts.py. The released maps' walls first; each part writes the walls of its own maps.
         write_walls(out, log=log)
 
-        def launch(index, part, part_out, part_work, base):
-            return subprocess.Popen([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, part_out] + part, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        # The first part (the maps up to Route 25: a map is made with what the maps before it kept standing, so they were one process) is
+        # PLANNED first, in one process that converts nothing (FR3D_FIELD_PLAN), and then each of its maps is made on its own, beside the
+        # others, from the plan: the same files, found without waiting for the maps before it to be drawn.
+        planned = list(parts[0])
+        plan_out = os.path.join(work, 'plan', 'out')
+
+        def run_plan():
+            plan_work = os.path.join(work, 'plan', 'work')
+            os.makedirs(plan_out, exist_ok=True)
+            os.makedirs(plan_work, exist_ok=True)
+            for name in os.listdir(out):
+                if name.endswith('_height.json') or name == 'scenery.json':
+                    shutil.copy2(os.path.join(out, name), os.path.join(plan_out, name))
+            proc = subprocess.Popen([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, plan_out] + planned, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True, encoding='utf-8', errors='replace', bufsize=1,
-                                    env=dict(os.environ, FR3D_LETSGO_FIELD_BASE=str(base), FR3D_LETSGO_FIELD_TOTAL=str(len(order)), FR3D_LETSGO_WORK=part_work))
+                                    env=dict(os.environ, FR3D_FIELD_PLAN='1', FR3D_LETSGO_NO_WALLS='1', FR3D_LETSGO_FIELD_BASE='0', FR3D_LETSGO_FIELD_TOTAL=str(len(order)),
+                                             FR3D_LETSGO_WORK=plan_work))
+            for raw in proc.stdout:
+                line = raw.rstrip('\r\n')
+                if not field_parts.FIELD_LINE.match(line):
+                    print(line, flush=True)       # the plan's own lines keep the run's output moving; its "field:" lines are the later parts' to print
+            if proc.wait() != 0:
+                raise subprocess.CalledProcessError(proc.returncode, 'the plan of the scenery')
+
+        def launch(index, part, part_out, part_work, base):
+            env = dict(os.environ, FR3D_LETSGO_FIELD_BASE=str(base), FR3D_LETSGO_FIELD_TOTAL=str(len(order)), FR3D_LETSGO_WORK=part_work)
+            if len(part) == 1 and part[0] in planned and len(planned) > 1:
+                k = planned.index(part[0])
+                if k:
+                    env['FR3D_FIELD_KEPT'] = os.path.join(plan_out, 'kept-after-%s.pkl' % planned[k - 1])
+                env['FR3D_FIELD_LATER'] = '=' + ','.join(planned[k + 1:])
+            return subprocess.Popen([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, part_out] + part, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, encoding='utf-8', errors='replace', bufsize=1, env=env)
         maps_ = world()
+        two_pass = len(planned) > 1
         field_parts.run_parts(parts, {m: {c['map'] for c in maps_[m]['connections']} for m in order}, out, work, launch,
-                              say=lambda line: print(line, flush=True), workers=count, released=[m for m, v in MAPS.items() if v.get('released')])
+                              say=lambda line: print(line, flush=True), workers=None if two_pass else count,
+                              released=[m for m, v in MAPS.items() if v.get('released')], plan=(planned, plan_out, run_plan) if two_pass else None)
+        shutil.rmtree(os.path.join(work, 'plan'), ignore_errors=True)
         return
     maps = world()
     models = Models(romfs, work)
@@ -1966,6 +2018,10 @@ def main(romfs, out, work, only=None, log=print):
     manifest = json.load(open(path, encoding='utf-8')) if only and only != ['--all'] and os.path.exists(path) else {}
     made = {}
     kept_by_model = {}
+    if os.environ.get('FR3D_FIELD_KEPT'):
+        import pickle
+        with open(os.environ['FR3D_FIELD_KEPT'], 'rb') as f:
+            kept_by_model.update(pickle.load(f))
     for mid in manifest:
         hp = os.path.join(out, mid + '_height.json')
         if os.path.exists(hp):
@@ -1988,7 +2044,13 @@ def main(romfs, out, work, only=None, log=print):
         t0 = time.time()
         wanted = [k for k in order if not want or k in want]
         later = set(wanted[wanted.index(mid) + 1:])   # made after this one in this run: levelled to this map
+        if os.environ.get('FR3D_FIELD_LATER'):
+            later = set(x for x in os.environ['FR3D_FIELD_LATER'][1:].split(',') if x)      # a map made alone from a plan: the maps after it in the run it was planned in
         manifest[mid] = import_map(mid, rows, maps, models, out, made, kept_by_model, log, later)
+        if PLAN_MODE:
+            import pickle
+            with open(os.path.join(out, 'kept-after-%s.pkl' % mid), 'wb') as f:
+                pickle.dump(kept_by_model, f)
         # The models of an area folder no later map draws are never read again: drop them (their parts and triangles were most of the
         # run's memory, which grew with every area folder and peaked over 6 GB by Cerulean). What a model keeps standing is in kept_by_model.
         later_areas = {r['area'] for k in wanted[wanted.index(mid) + 1:] for r in plan()[k]}
