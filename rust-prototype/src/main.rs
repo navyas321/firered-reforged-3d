@@ -1394,6 +1394,7 @@ fn main() {
         .add_systems(Update, hatch_screen::draw.after(evolution_screen::draw))
         .init_resource::<boxes_screen::BoxesScreen>()
         .init_resource::<ride_field::RideAsk>()
+        .init_resource::<ride_field::SelectPicker>()
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, fame_screen::draw, town_map_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
@@ -1645,7 +1646,7 @@ fn input(
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
-    (mut title_screen, mut welcome, fame): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>),
+    (mut title_screen, mut welcome, fame, picker): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1723,7 +1724,7 @@ fn input(
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() {
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;

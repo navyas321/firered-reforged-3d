@@ -140,6 +140,8 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("main.rs", "reset the camera", &[K::KeyR], Key(FIELD, b(B::RightThumb))),
     ("team_screen.rs", "SELECT starts a switch", &[K::KeyN], Key(FIELD, b(B::LeftTrigger2))),
     ("ride_field.rs", "use the item on SELECT", &[K::KeyN], Key(FIELD, b(B::LeftTrigger2))),
+    ("ride_field.rs", "the SELECT picker: choose an item by its D-pad direction", &[K::ArrowUp, K::ArrowRight, K::ArrowDown, K::ArrowLeft], Key(FIELD, b(B::DPadUp))),
+    ("ride_field.rs", "the SELECT picker: put away", &[K::Escape, K::ShiftLeft], Key(FIELD, b(B::East))),
     ("ride_field.rs", "ride; hold for the bicycle", &[K::KeyX], Key(FIELD, b(B::North))),
     ("main.rs", "turn the camera", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
     ("main.rs", "talk, interact", &[K::Enter, K::Space], Key(FIELD, b(B::South))),
