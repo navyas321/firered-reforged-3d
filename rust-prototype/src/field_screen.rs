@@ -3498,7 +3498,8 @@ pub(super) fn update(
                 };
                 // Where wild Pokémon roam the grass, a battle starts only by touching one (BL-2866):
                 // Repel counting and poison above still run on every step, the hidden roll does not.
-                if roamers.applies && terrain != WATER_TERRAIN {
+                // (Grass that holds none keeps FireRed's step roll at the map's rate: `covers`.)
+                if roamers.applies && terrain != WATER_TERRAIN && roamers.state.covers(&cur_cell.0, cur_cell.1) {
                     return Ok(());
                 }
                 // DoWildEncounterRateTest: 80 percent of the rate while on the bike (here: ridden).
