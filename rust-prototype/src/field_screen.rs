@@ -65,6 +65,15 @@ fn button_wait(waiting: Option<&Host>) -> bool {
 /// carries no tag. Never a label of the game's own.
 const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
 
+/// Whom a script names by its command (D-569): the person an `applymovement` moves or a `turnobject` turns; nothing else names anyone.
+fn host_speaker(map: &firered_native_prototype::Map, host: &Host) -> Option<String> {
+    match host {
+        Host::ApplyMovement { id, .. } => person_name(map, *id),
+        Host::Object { command, id, .. } if command == "turnobject" => person_name(map, *id),
+        _ => None,
+    }
+}
+
 /// The name of the person with this local id on the map (None for the player, the camera, no one, or a person with no name).
 fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
     (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
@@ -715,11 +724,9 @@ impl Field {
                     }
                     self.sighting = Some(Sighting::new(id, (distance - 1) as u8, script));
                     simulation.game.script_locked = true;
-                    // TS-5: the player turns to face the trainer, except under FireRed original's rules, where the
-                    // player is never turned (trainer_see.c).
-                    if session.state.rules().preset() != firered_native_prototype::core::Preset::FireRed {
-                        simulation.game.facing = firered_native_prototype::Cell(-facing.0, -facing.1);
-                    }
+                    // TS-5: the player turns to face the trainer, under every preset (the owner: Modern's turn looks right,
+                    // so FireRed original's rules turn him too, where trainer_see.c leaves him facing the way he was).
+                    simulation.game.facing = firered_native_prototype::Cell(-facing.0, -facing.1);
                     return Ok(());
                 }
             }
@@ -1393,7 +1400,7 @@ fn give_double_exp(screen: &mut super::battle_screen::Screen, session: &mut Sess
             if by_team {
                 if !shared {
                     // MODERN BATTLES' own line, the same as the single battle's (no FireRed id).
-                    screen.battle.say_all([(TEAM_SHARE_LINE.to_string(), None)]);
+                    screen.battle.say_all([(TEAM_SHARE_LINE.to_string(), Some(TEAM_SHARE_ID))]);
                     shared = true;
                 }
             } else {
@@ -1660,11 +1667,12 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.get(pick)) {
         // One string of two pages (sText_EnemyAboutToSwitchPkmn): the first is followed by "\p" and waits for the button
         // (its id carries the page mark), the question, the string's last page, does not: the chooser opens at once.
-        b.say(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN#"));
-        b.say(format!("Will {} change POKéMON?", session.state.player_name()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
+        let [about, question] = super::battle_screen::shift_pages(&field.trainer_label, &next.name, &session.state.player_name());
+        b.say(about, Some("STRINGID_ENEMYABOUTTOSWITCHPKMN#"));
+        b.say(question, Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
         b.winner = None;
         // The first page stays up above the question while the chooser is open (the owner: which Pokemon is coming next).
-        battle.about = Some(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()));
+        battle.about = Some(super::battle_screen::shift_pages(&field.trainer_label, &next.name, &session.state.player_name())[0].clone());
         field.shift_pending = true;
         // The party screen is not opened yet: the fainted line waits for its button, the two lines follow, then the YES/NO box
         // (Cmd_yesnobox); YES opens the party screen (team_in_battle), NO lets the foe's next Pokémon come in.
@@ -2055,7 +2063,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 // One line for the rest of the team (ES-2), before the first of them grows.
                 if !shared {
                     // MODERN BATTLES' own (the EXP. SHARE row for the whole team).
-                    screen.battle.say(TEAM_SHARE_LINE, None);
+                    screen.battle.say(TEAM_SHARE_LINE, Some(TEAM_SHARE_ID));
                     shared = true;
                 }
             } else {
@@ -2098,6 +2106,9 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
 
 /// ES-2's one line when the EXP. SHARE row shares with the rest of the team.
 pub(super) const TEAM_SHARE_LINE: &str = "The rest of your team gained EXP. Points thanks to the EXP. SHARE!";
+/// Its line's id: a page that waits for A like FireRed's own "Foe fainted!" and "gained EXP. Points!" pages (the owner: it must not pass by
+/// itself). A page id is any id that ends in the page mark (`engine::page_id`).
+pub(super) const TEAM_SHARE_ID: &str = "MODERN_TEAM_SHARE#";
 
 /// The one in battle at a won battle's end: its levels from this battle are on its battle copy; the team
 /// copy takes them, and the moves of those levels are learned, owed or asked (BL-2967, D-57).
@@ -3946,7 +3957,7 @@ pub(super) fn update(
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
                         if field.name_auto {
-                            if let Some(who) = person_name(simulation.world.map(&simulation.game.map), id) {
+                            if let Some(who) = host_speaker(simulation.world.map(&simulation.game.map), &Host::ApplyMovement { id, address, map }) {
                                 field.name = who;
                             }
                         }
@@ -3982,8 +3993,8 @@ pub(super) fn update(
                         if !field.actors.scripted() {
                             return Err("Original actor subsystem disabled".into());
                         }
-                        if field.name_auto && command == "turnobject" {
-                            if let Some(who) = person_name(simulation.world.map(&simulation.game.map), id) {
+                        if field.name_auto {
+                            if let Some(who) = host_speaker(simulation.world.map(&simulation.game.map), &Host::Object { command: command.clone(), id, values: values.clone(), map }) {
                                 field.name = who;
                             }
                         }
@@ -6377,6 +6388,64 @@ mod map_load_tests {
 }
 
 #[cfg(test)]
+mod sighting_turn_tests {
+    use super::*;
+
+    /// TS-5, through the field's own scene: a trainer who sees the player turns him to face it under every preset, FireRed original's
+    /// rules included (the owner: Modern's turn is the one to keep everywhere).
+    #[test]
+    fn a_trainer_who_sees_him_turns_him_under_every_preset() {
+        use firered_native_prototype::core::{Play, Rules};
+        use firered_native_prototype::Cell;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for (name, rules) in [("FireRed", Rules::firered()), ("Modern", Rules::modern())] {
+            let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+            let mut session = Session::new_game_as(Default::default(), &mut game, &world, Play::Story);
+            session.state.rules = Some(rules);
+            let mut simulation = Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            };
+            let mut field = Field::new(0);
+            field.scene(&mut simulation, &mut session, true).unwrap();
+            let (at, facing, sight) = field
+                .actors
+                .actors
+                .iter()
+                .filter(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+                .map(|a| (a.at, a.facing, a.object.trainer_sight as i32))
+                .next()
+                .expect("a trainer with sight 2 or more in the forest");
+            let player = Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+            // He stands in the trainer's line, looking the way the trainer looks (so the turn is a real one).
+            simulation.place("viridian_forest", player, Some(facing));
+            simulation.game.script_locked = false;
+            simulation.game.pending_script = None;
+            for _ in 0..40 {
+                field.scene(&mut simulation, &mut session, true).unwrap();
+                if field.sighting.is_some() {
+                    break;
+                }
+            }
+            assert!(field.sighting.is_some(), "{name}: the trainer sees him");
+            assert_eq!(simulation.game.facing, Cell(-facing.0, -facing.1), "{name}: he turns to face the trainer");
+        }
+    }
+}
+
+#[cfg(test)]
 mod trainer_battle_tests {
     use super::*;
 
@@ -6734,6 +6803,40 @@ mod trainer_battle_tests {
         for line in code.lines().filter(|l| l.contains("pending_script = Some((") && !l.trim_start().starts_with("//")) {
             assert!(!line.contains("Original map scene"), "{line}");
         }
+    }
+    /// D-569 (the owner: "that original map scene as the speaker in a LOT of places"): a scene that starts by itself names who speaks from its own
+    /// script, as the game plays it: the Vermilion pier's ticket check gives the SAILOR it turns, a trainer's sighting gives the trainer's class, a
+    /// sign (no person in it) gives no tag.
+    #[test]
+    fn a_scene_s_speaker_is_taken_from_its_own_script() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let field = firered_native_prototype::field::Data::source();
+        let core = firered_native_prototype::core::Data::source();
+        // The speaker as the field's update names it: the first person a command names before the first message.
+        let speaker = |map: &str, label: &str| {
+            let mut state = firered_native_prototype::core::State::new(&core, 42, 1234);
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut said = None;
+            for _ in 0..64 {
+                match vm.run(&field, &core, &mut state, 64).unwrap() {
+                    Step::End => break,
+                    Step::Host(Host::Message(_)) => break,
+                    Step::Host(host) => {
+                        said = said.or_else(|| host_speaker(world.map(map), &host));
+                    }
+                    _ => {}
+                }
+            }
+            said
+        };
+        assert_eq!(speaker("vermilion", "VermilionCity_EventScript_CheckTicket").as_deref(), Some("Sailor"), "the pier's ticket check");
+        let sign = world.maps.iter().find_map(|m| m.signs.iter().find(|s| !s.script.is_empty() && Vm::start(&field, &s.script).is_ok()).map(|s| (m.id.clone(), s.script.clone()))).expect("a sign of some map");
+        assert_eq!(speaker(&sign.0, &sign.1), None, "a sign has no one to name");
+        // A sighting's speaker is the trainer, by its local id: its class name, as its talk names it.
+        let map = world.map("viridian_forest");
+        let objects = &ActorData::source().maps["viridian_forest"].objects;
+        let seen = objects.iter().find(|o| o.trainer_type != 0).expect("a trainer of Viridian Forest");
+        assert!(person_name(map, seen.local_id).is_some_and(|n| !n.is_empty()), "the trainer who sees him is named");
     }
     /// R-2 D-6 (B-11): the Route 8 Twins' own two (trainer 484, built as the field builds them) decide in a double battle
     /// as the decomp draws. For each foe battler, from the generator's state as it stands: the four `simulatedRNG` draws,
@@ -7491,6 +7594,14 @@ mod trainer_battle_tests {
         assert!(!log.iter().any(|l| l == TEAM_SHARE_LINE));
     }
 
+    /// The Modern EXP. SHARE line waits for A (the owner, 12-05): its id is a page id, so the battle director makes it a page that holds for
+    /// the button, not a line that passes by itself.
+    #[test]
+    fn the_exp_share_line_waits_for_a() {
+        assert!(firered_native_prototype::engine::waits_for_button(TEAM_SHARE_ID));
+        assert!(TEAM_SHARE_ID.starts_with("MODERN_"), "not one of FireRed's ids");
+    }
+
     /// BL-3234: a team member that did not battle and grows a level from the team's share is told of, in FireRed's own
     /// line, after the one line for the rest of the team.
     #[test]
@@ -7735,6 +7846,94 @@ mod chooser_tests {
             app.update();
         }
         app
+    }
+
+    /// A trainer spoken to from behind or from the side turns to the player (faceplayer, trainer_battle.inc: EventScript_TryDoNormalTrainerBattle),
+    /// before the battle and after it, through the real keys: A on the trainer, and he faces the player when his first line is up and
+    /// stays turned while it is open. Every trainer of a few maps, so the kinds of trainer (still, walking, looking around) are all met.
+    #[test]
+    fn a_trainer_talked_to_turns_to_the_player_before_and_after_the_battle() {
+        let (mut bad, mut skipped, mut checked, mut caught) = (Vec::new(), Vec::new(), 0, 0);
+        for source in ["Route3", "ViridianForest", "PewterCity_Gym", "Route24", "Route25"] {
+            let probe = app_in(source, &[("CHARMANDER", 12)], &[], &[]);
+            let scripts: Vec<(String, u16)> = probe
+                .world()
+                .resource::<Field>()
+                .actors
+                .actors
+                .iter()
+                .filter(|a| a.present && a.object.trainer_type != 0)
+                .map(|a| (a.object.script.clone(), a.object.local_id))
+                .collect();
+            drop(probe);
+            for (script, _id) in scripts {
+                for fought in [false, true] {
+                    for side in ["behind", "side"] {
+                        let mut app = app_in(source, &[("CHARMANDER", 12)], &[], &[]);
+                        // The game as played: the map's scenes and the people's own movements are on.
+                        app.world_mut().resource_mut::<Preferences>().actor_scenes = true;
+                        for _ in 0..30 {
+                            app.update();
+                        }
+                        if fought {
+                            // Every trainer has been beaten.
+                            for trainer in 1..1000 {
+                                app.world_mut().resource_mut::<Session>().state.events.flag_set(0x500 + trainer);
+                            }
+                        }
+                        let (at, away) = {
+                            let field = app.world().resource::<Field>();
+                            let a = field.actors.actors.iter().find(|a| a.object.script == script).unwrap();
+                            (a.at, a.facing)
+                        };
+                        let towards = if side == "behind" { Cell(-away.0, -away.1) } else { Cell(-away.1, away.0) };
+                        {
+                            let mut sim = app.world_mut().resource_mut::<Simulation>();
+                            sim.game.position = at.offset(towards);
+                            sim.game.facing = Cell(-towards.0, -towards.1);
+                            let world = sim.world.clone();
+                            sim.game.interact(&world);
+                            if sim.game.pending_script.as_ref().map(|s| s.0.as_str()) != Some(script.as_str()) {
+                                skipped.push(format!("{source} {script} from {side}: A does not reach him"));
+                                continue;
+                            }
+                        }
+                        let mut said = false;
+                        for frame in 0..900 {
+                            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+                            {
+                                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                                keys.reset_all();
+                                if frame % 4 == 0 && said {
+                                    keys.press(KeyCode::Space);
+                                }
+                            }
+                            app.update();
+                            if app.world().resource::<Simulation>().game.dialogue.is_some() {
+                                said = true;
+                                checked += 1;
+                                let field = app.world().resource::<Field>();
+                                let a = field.actors.actors.iter().find(|a| a.object.script == script).unwrap();
+                                // The cell the player was put on can lie in another trainer's line of sight; that trainer's sighting has
+                                // then started (FireRed's own: Red would have been caught stepping in, before he could press A). Counted, few.
+                                if field.sighting.is_some() {
+                                    caught += 1;
+                                } else if a.facing != towards {
+                                    bad.push(format!("{source} {script} (fought {fought}, from {side}): facing {:?}, player at {towards:?}", a.facing));
+                                }
+                                break;
+                            }
+                        }
+                        if !said {
+                            bad.push(format!("{source} {script} (fought {fought}, from {side}): no line"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked >= 20, "{checked} talks checked; skipped {skipped:#?}");
+        assert!(caught <= 2, "{caught} talks were cut by another trainer's sighting");
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     /// What the player and the game did in one talk.

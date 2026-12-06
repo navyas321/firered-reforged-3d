@@ -6,6 +6,7 @@ Multi-texture field shaders are approximated with one base texture per
 triangle (ground: vertex-colour split grass/soil; cliff: normal split).
 """
 import hashlib
+import itertools
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
@@ -67,14 +68,15 @@ def decode_vertices(mesh):
     stride = sum(FS[a['fmt']][1] * a['count'] for a in attrs)
     data = mesh['data']
     n = len(data) // stride
+    # Every vertex is one struct (the attributes follow each other, no padding): one pass over the data, then each attribute's columns.
+    rows = list(struct.iter_unpack('<' + ''.join(FS[a['fmt']][0] * a['count'] for a in attrs), memoryview(data)[:n * stride]))
     cols = {}
-    off = 0
+    at = 0
     for a in attrs:
-        ch, sz = FS[a['fmt']]
-        fmt = '<' + ch * a['count']
-        vals = [struct.unpack_from(fmt, data, v * stride + off) for v in range(n)]
-        cols.setdefault(a['type'], vals)
-        off += sz * a['count']
+        end = at + a['count']
+        if a['type'] not in cols:
+            cols[a['type']] = [r[at:end] for r in rows]
+        at = end
     return n, cols
 
 def tex_name(m, mat, sampler):
@@ -100,13 +102,13 @@ class GLB:
     def acc(self, vals, kind, comp=5126, target=34962, minmax=False):
         width = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[kind]
         ch = {5126: 'f', 5125: 'I'}[comp]
-        flat = [x for v in vals for x in (v if width > 1 else (v,))]
+        flat = list(itertools.chain.from_iterable(vals)) if width > 1 else list(vals)
         a = dict(bufferView=self.view(struct.pack('<%d%s' % (len(flat), ch), *flat), target),
                  componentType=comp, count=len(vals), type=kind)
         if minmax:
-            rows = [v if width > 1 else (v,) for v in vals]
-            a['min'] = [min(v[k] for v in rows) for k in range(width)]
-            a['max'] = [max(v[k] for v in rows) for k in range(width)]
+            rows = vals if width > 1 else [(v,) for v in vals]
+            a['min'] = [min(c) for c in zip(*rows)] if rows else []
+            a['max'] = [max(c) for c in zip(*rows)] if rows else []
         self.j['accessors'].append(a)
         return len(self.j['accessors']) - 1
     def image(self, path):

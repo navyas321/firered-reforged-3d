@@ -15598,7 +15598,7 @@ and found its ORAN BERRY!"), "{:?}", go(true));
         p.ability_num = 1;
         let me = battle::Mon::from_pokemon(&d, &core, &p).unwrap();
         assert_eq!(me.ability, 221, "the second of the form's two, TANGLING HAIR");
-        assert_eq!(me.name, "Diglett", "its kind's name");
+        assert_eq!(me.name, "DIGLETT", "its kind's name");
         let mut b = Battle::new(&d, 1);
         b.flags = 3;
         b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);

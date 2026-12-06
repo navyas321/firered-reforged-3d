@@ -2547,7 +2547,7 @@ impl Player {
 pub(super) struct Director {
     pub player: Player,
     /// The battle being directed (a world battle) and how much of its event list has been played.
-    directing: bool,
+    pub(super) directing: bool,
     seen: usize,
     starts_seen: u32,
 }
@@ -2556,6 +2556,12 @@ impl Director {
     /// A world battle's buttons are up (actions are taken only then).
     pub fn choosing(&self) -> bool {
         self.directing && self.player.choosing()
+    }
+    /// Whether the battle's opening has covered the screen (the white of the transition, or later): until then the field is what shows, with RED
+    /// where he stands, and nothing of the battle is laid on the world. Always true for a battle whose opening is not over the field.
+    pub fn covered(&self) -> bool {
+        let is_early = |b: &Beat| matches!(b, Beat::Fx(Fx::Rings | Fx::Smear));
+        !self.directing || !self.player.over_field || !self.player.current.as_ref().or(self.player.queue.front()).is_some_and(is_early)
     }
     /// Directing a world battle (start, turns, ending).
     pub fn directing(&self) -> bool {
@@ -3361,8 +3367,8 @@ fainted!".into(), id: None },
         let data = firered_native_prototype::core::Data::source();
         let battle = firered_native_prototype::battle::Data::source();
         // The 386 kinds, and the Alolan forms beside them (FV-1), which find their kind's cry.
-        assert_eq!((battle.species.iter().filter(|s| s.label.is_none()).count(), battle.species.len()), (386, 404));
-        for kind in battle.species.iter().filter(|s| s.label.is_none()) {
+        assert_eq!((battle.species.iter().filter(|s| !s.name.ends_with("_Alola")).count(), battle.species.len()), (386, 404));
+        for kind in battle.species.iter().filter(|s| !s.name.ends_with("_Alola")) {
             let id = cry_species(&data, &kind.name).unwrap_or_else(|e| panic!("{e}"));
             assert!(firered_native_prototype::sound::cry_id(id).is_some(), "{}: no cry number for {id}", kind.name);
         }

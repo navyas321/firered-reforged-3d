@@ -147,11 +147,18 @@ def sample(keys, frame):
             return tuple(v)
     return tuple(keys[-1][1])
 
-def posed(pos, cols, bones, bind, ibm, skin_list, anim, frame=None):
+def skin_matrices(bones, bind, ibm, anim, frame=None):
+    """Every joint's skinning matrix (its world matrix at `frame` of `anim` times its inverse bind matrix): the part of `posed` that
+    does not depend on the mesh, so a model's meshes at one frame share it (`posed`'s `skin`)."""
+    world = world_matrices(bones, pose_locals(bones, bind, anim, frame))
+    return np.stack([world[i] @ ibm[i] for i in range(len(bones))])
+
+
+def posed(pos, cols, bones, bind, ibm, skin_list, anim, frame=None, skin=None):
     """Vertex positions skinned to `frame` of `anim` (its first key when None; bones the clip does not
     move keep their bind transform), with the same joints, weights and inverse bind matrices the GLB gets."""
-    world = world_matrices(bones, pose_locals(bones, bind, anim, frame))
-    skin = np.stack([world[i] @ ibm[i] for i in range(len(bones))])
+    if skin is None:
+        skin = skin_matrices(bones, bind, ibm, anim, frame)
     joints = np.array([[skin_list[k] if k < len(skin_list) else 0 for k in ids] for ids in cols[11]])
     weights = np.array(cols[12], dtype=np.float64)
     weights /= np.maximum(weights.sum(axis=1, keepdims=True), 1e-9)
@@ -943,7 +950,8 @@ def usual_lowest(groups, bones, bind, ibm, skin_list, clip):
     step = max(1, -(-last // 60))
     lows = []
     for f in range(0, last + 1, step):
-        lows.append(min(float((posed(pos, cols, bones, bind, ibm, skin_list, clip, f) if (11 in cols and 12 in cols) else pos)[:, 1].min())
+        skin = skin_matrices(bones, bind, ibm, clip, f) if any(11 in cols and 12 in cols for _, cols in groups) else None   # once for all the meshes
+        lows.append(min(float((posed(pos, cols, bones, bind, ibm, skin_list, clip, f, skin) if (11 in cols and 12 in cols) else pos)[:, 1].min())
                         for pos, cols in groups))
     return float(np.median(lows))
 
@@ -964,9 +972,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     CURRENT_PACK = os.path.basename(pack)[:-6]
     files = gfpak.read(pack)
     texdir = texdir or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex', os.path.basename(pack)[:-6])
-    if not os.path.isdir(texdir):
-        for _, d in files:
-            if d[:4] == b'BNTX': bntx.export(d, texdir)
+    bntx.export_once([d for _, d in files], texdir)
     # Pokemon packs hold the normal and the shiny (_rare) model: take the normal one (shiny=True: the shiny one).
     cands = [gfbmdl.load(d) for _, d in files if d[:4] == b'\x20\x00\x00\x00']
     m = min(cands, key=lambda c: ((-1 if shiny else 1) * sum('_rare' in n for n in c['textures']), -len(c['meshes'])))
@@ -1151,9 +1157,10 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             groups.append((np.array([v[:3] for v in cols[0]], dtype=np.float64), cols, body, shown))
         def pose(f):
             parts, every = [], []
+            skin = skin_matrices(bones, bind, ibm, idle[0], f) if idle is not None and any(11 in cols and 12 in cols for _, cols, _, _ in groups) else None
             for pos, cols, body, shown in groups:
                 if idle is not None and 11 in cols and 12 in cols:
-                    pos = posed(pos, cols, bones, bind, ibm, skin_list, idle[0], f)
+                    pos = posed(pos, cols, bones, bind, ibm, skin_list, idle[0], f, skin)
                 if body:
                     parts.append(pos)
                 if shown:
@@ -1198,7 +1205,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             fstep = max(1, -(-last_f // 60))
             found = []
             for f in range(0, last_f + 1, fstep):
-                parts = [posed(pos, cols, bones, bind, ibm, skin_list, clip, f) if (11 in cols and 12 in cols) else pos for pos, cols, body, _ in groups if body]
+                skin = skin_matrices(bones, bind, ibm, clip, f) if any(11 in cols and 12 in cols for _, cols, body, _ in groups if body) else None
+                parts = [posed(pos, cols, bones, bind, ibm, skin_list, clip, f, skin) if (11 in cols and 12 in cols) else pos for pos, cols, body, _ in groups if body]
                 if parts:
                     found.append(float(np.vstack(parts)[:, 1].max()))
             return round(float(np.median(found)) * scale + lift, 3) if found else 0.0
@@ -1208,9 +1216,10 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             found = []
             for f in range(0, last_f + 1, fstep):
                 parts = []
+                skin = skin_matrices(bones, bind, ibm, clip, f) if any(11 in cols and 12 in cols for _, cols, body, _ in groups if body) else None
                 for pos, cols, body, _ in groups:
                     if body:
-                        parts.append(posed(pos, cols, bones, bind, ibm, skin_list, clip, f) if (11 in cols and 12 in cols) else pos)
+                        parts.append(posed(pos, cols, bones, bind, ibm, skin_list, clip, f, skin) if (11 in cols and 12 in cols) else pos)
                 if parts:
                     ys = np.vstack(parts)[:, 1]
                     found.append(np.percentile(ys, pct) if pct else ys.min())
@@ -1238,7 +1247,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             clip = in_place(idle[0]) if idle is not None else None
             shapes = []
             for f in (range(0, last + 1) if idle is not None else [None]):
-                every = [posed(pos, cols, bones, bind, ibm, skin_list, clip, f) if (clip is not None and 11 in cols and 12 in cols) else pos
+                skin = skin_matrices(bones, bind, ibm, clip, f) if clip is not None and any(11 in cols and 12 in cols for _, cols, _, shown in groups if shown) else None
+                every = [posed(pos, cols, bones, bind, ibm, skin_list, clip, f, skin) if (clip is not None and 11 in cols and 12 in cols) else pos
                          for pos, cols, _, shown in groups if shown]
                 if every:
                     shapes.append(np.vstack(every))

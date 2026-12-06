@@ -345,12 +345,12 @@ impl Catalog {
     /// ride-walk clip at native size, riding.json's line), the factor the mount is drawn at, how high the rider's origin goes and the
     /// ride-walk speed in metres a second at that size.
     pub(super) fn land_mount(&self, dex: u16) -> Option<LandMount> {
-        mount_in(&self.0, dex, false)
+        mount_with_file(&self.0, dex, false, &|path| asset_root().join(path).is_file())
     }
     /// RD-8: the same for the water: the kind whose made files make it a water rider (the importer's `ride_medium`), as he rides it
     /// when he surfs. The one lookup of land_mount, asked for the other medium.
     pub(super) fn water_mount(&self, dex: u16) -> Option<LandMount> {
-        mount_in(&self.0, dex, true)
+        mount_with_file(&self.0, dex, true, &|path| asset_root().join(path).is_file())
     }
     /// The Pokemon he is on now and how it is drawn: the surfer under him on the water (RD-8), else the one he rides on land.
     pub(super) fn carrier(&self, game: &firered_native_prototype::Game) -> Option<(u16, LandMount)> {
@@ -830,6 +830,10 @@ pub(super) struct RoomLook {
     pub pieces: HashMap<String, RoomPiece>,
     /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
     pub panels: HashMap<String, Handle<StandardMaterial>>,
+    /// 0.17.2: blocking cells whose piece leaves them open (the room import's measure, tools/letsgo/room_cover.py), each with the kind
+    /// of the piece that blocks it: the game stands that kind's own Let's Go piece over the cell (a counter's run lengthened with its own
+    /// mesh and material, a desk, plant or machine as the room's piece of that kind): a cell that blocks the player is never drawn as open floor.
+    pub fill: Vec<(firered_native_prototype::Cell, f32, String)>,
 }
 /// The wall's second picture: laid over the wall's sides in the `band` (cells above the wall's foot), as a strip `post` cells
 /// wide at each end of a side and, when the band does not reach the wall's height, along the whole side.
@@ -871,6 +875,8 @@ pub(super) struct RoomPiece {
     /// 0.12.0: the box of the lamp the import left out of the piece (the machine's dome), in the piece's own frame, in cells: the game
     /// draws it lit in the scene's colour.
     pub lamp: Option<(Vec3, Vec3)>,
+    /// 0.17.2: a straight bar of this piece's own mesh and material (the import cuts it from its straight part), for a run of blocking cells the piece's curved or large shape leaves open: its made size.
+    pub run: Option<(Handle<Scene>, Vec3)>,
 }
 /// A door cut from its piece: its scene, and its box in the piece's own frame (made facing south, floor at y=0,
 /// centred on x and z), in cells.
@@ -879,6 +885,12 @@ pub(super) struct RoomDoor {
     pub scene: Handle<Scene>,
     pub lo: Vec3,
     pub hi: Vec3,
+}
+impl Scenery {
+    /// Whether map `map`'s own scenery draws the S.S. ANNE at her berth (a scene that is gone with her object).
+    pub fn berths_ship(&self, map: &str) -> bool {
+        self.gone_with.keys().any(|(m, _)| m == map)
+    }
 }
 impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
@@ -947,9 +959,10 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .into_iter()
             .flatten()
             .filter_map(|(kind, p)| {
-                let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
+                let scene_of = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
+                let scene = |k: &str| p[k].as_str().map(scene_of);
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -972,6 +985,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                         Some(RoomDoor { scene: server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), lo: a.0, hi: a.1 })
                     }),
                     lamp: box_of(&p["lamp"]),
+                    run: p["run"]["path"].as_str().map(|f| (scene_of(f), Vec3::new(p["run"]["size"][0].as_f64().unwrap_or(1.) as f32, p["run"]["size"][1].as_f64().unwrap_or(1.) as f32, p["run"]["size"][2].as_f64().unwrap_or(1.) as f32))),
                 }))
             })
             .collect();
@@ -999,7 +1013,13 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                 post: f("post", 0.25),
             }
         });
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, trim, pieces, panels });
+        let fill = r["fill"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| Some((firered_native_prototype::Cell(f["at"][0].as_i64()? as i32, f["at"][1].as_i64()? as i32), f["h"].as_f64()? as f32, f["kind"].as_str()?.to_string())))
+            .collect();
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, trim, pieces, panels, fill });
     }
     out
 }
@@ -1689,6 +1709,12 @@ pub(super) struct LandMount {
 pub(super) fn land_mount_in(models: &HashMap<String, Model>, dex: u16) -> Option<LandMount> {
     mount_in(models, dex, false)
 }
+/// `mount_in`, only where the mount's model file is there (`file_there`, asked of the manifest's path): a mount whose model is in the manifest
+/// but not on the disk is drawn as nothing, so he would ride an invisible bicycle (owner, 0.17.2): there is no such mount.
+pub(super) fn mount_with_file(models: &HashMap<String, Model>, dex: u16, water: bool, file_there: &dyn Fn(&str) -> bool) -> Option<LandMount> {
+    let mount = mount_in(models, dex, water)?;
+    models.get(&mount.key).is_some_and(|m| file_there(&m.path)).then_some(mount)
+}
 /// The mount of a Pokedex number for one medium (`water`: the files make it a water rider; else a land one) over the catalog's models.
 pub(super) fn mount_in(models: &HashMap<String, Model>, dex: u16, water: bool) -> Option<LandMount> {
     // Number 0 is the bicycle (RD-7): the model the importer made of Let's Go's own, when RED's riding motions on it exist too.
@@ -2068,6 +2094,15 @@ pub(super) fn update(
                 // longer decides whether people move).
                 if id != 0 && !field.actors.map.is_empty() {
                     if let Some((at, facing)) = field.actors.displayed(id) {
+                        // A Pokemon FireRed places in the world never reaches into a solid cell (SLOWBRO's tail into Cerulean's house):
+                        // it is turned and nudged within its cell by `settle`, standing still on a cell of the map the player is on.
+                        let (at, facing) = match thing.filter(|t| t.pokemon).and_then(|_| firered_native_prototype::people_models::table().foot_of_key(&root.key)) {
+                            Some(foot) if (at[0] - at[0].round()).abs() < 0.01 && (at[1] - at[1].round()).abs() < 0.01 => {
+                                let r = firered_native_prototype::people_models::settle_in(s.world.map(&s.game.map), foot, firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32), facing);
+                                ([at[0] + r.shift.0, at[1] + r.shift.1], firered_native_prototype::Cell(r.facing.0, r.facing.1))
+                            }
+                            _ => (at, facing),
+                        };
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
@@ -2997,6 +3032,25 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// The harbour holds ONE ship: when its own scenery draws the S.S. ANNE at her berth (the scene whose gangway meets the dock's warp),
+    /// ss_anne_screen draws its sailing model only while she sails; a map without such a scene (or no manifest) still draws the model.
+    #[test]
+    fn the_harbour_s_own_scenery_ship_is_known_so_that_it_holds_one_ship() {
+        use super::scenery_from;
+        let dir = std::env::temp_dir().join(format!("fr3d-berth-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let gone = serde_json::json!({"map": "ssanne_exterior", "graphics": "OBJ_EVENT_GFX_SS_ANNE"});
+        let manifest = serde_json::json!({
+            "ssanne_exterior": {"scenes": [{"path": "letsgo/p.glb"}, {"path": "letsgo/ship.glb", "gone_with": gone}]},
+            "town": {"scenes": [{"path": "letsgo/t_0.glb"}]}
+        });
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        assert!(sc.berths_ship("ssanne_exterior") && !sc.berths_ship("town"));
+        assert!(!super::Scenery::default().berths_ship("ssanne_exterior"), "no manifest: the model draws the berthed ship");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// V-1: the manifest's `sea_edges` (the sides of a map that open on the sea) is read when it names sides, and a map without the
     /// key, or with an empty list, has none; the leaving scene's ship is held only when a scene names it, else the plain hull draws.
     #[test]
@@ -3091,7 +3145,7 @@ mod tests {
         let core = firered_native_prototype::core::Data::source();
         let battle = firered_native_prototype::battle::Data::source();
         let mut ids = std::collections::BTreeSet::new();
-        for kind in battle.species.iter().filter(|s| s.label.is_none()) {
+        for kind in battle.species.iter().filter(|s| !s.name.ends_with("_Alola")) {
             let id = core.ids[&format!("SPECIES_{}", kind.name.to_ascii_uppercase())];
             assert_eq!(kind_key_of(&kind.name), super::species_key(&core, id), "{}", kind.name);
             ids.insert(id);
