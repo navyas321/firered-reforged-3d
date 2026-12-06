@@ -4251,7 +4251,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "playanimation" => {
                 let side = who(&r, arg(0));
                 let anim_arg = if arg(2) == "sB_ANIM_ARG1" { r.anim_arg1 } else { 0 };
-                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned(), arg: anim_arg });
+                // B_ANIM_TURN_TRAP plays the trapping move's own look (General_TurnTrap reads gBattleStruct->wrappedMove).
+                let anim = match (arg(1), b.wrapped_move[side].as_ref()) {
+                    ("B_ANIM_TURN_TRAP", Some(m)) => format!("B_ANIM_TURN_TRAP:{m}"),
+                    (a, _) => a.to_owned(),
+                };
+                b.show(ShowEvent::PlayAnimation { side: side as u8, anim, arg: anim_arg });
             }
             "makevisible" => {
                 let side = who(&r, arg(0));
@@ -4532,7 +4537,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "playanimation_var" => {
                 let side = who(&r, arg(0));
                 let anim_arg = if arg(2) == "sB_ANIM_ARG1" { r.anim_arg1 } else { 0 };
-                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned(), arg: anim_arg });
+                // B_ANIM_TURN_TRAP plays the trapping move's own look (General_TurnTrap reads gBattleStruct->wrappedMove).
+                let anim = match (arg(1), b.wrapped_move[side].as_ref()) {
+                    ("B_ANIM_TURN_TRAP", Some(m)) => format!("B_ANIM_TURN_TRAP:{m}"),
+                    (a, _) => a.to_owned(),
+                };
+                b.show(ShowEvent::PlayAnimation { side: side as u8, anim, arg: anim_arg });
             }
             // Two byte counters against gBattlersCount (2 in a single battle, 4 in a double).
             "jumpifbytenotequal" => {

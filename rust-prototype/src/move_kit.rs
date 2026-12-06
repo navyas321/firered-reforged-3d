@@ -30,7 +30,11 @@ pub(super) fn dense_or_own(e: &Emitter, dense_on: bool) -> Emitting {
 }
 
 /// The kit's own plain pictures, by name, and the frames of each one's sheet.
-pub(super) const PICTURES: [(&str, u32); 10] = [("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1), ("arrow_up", 1), ("arrow_down", 1)];
+pub(super) const PICTURES: [(&str, u32); 17] = [
+    ("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1), ("arrow_up", 1), ("arrow_down", 1),
+    // The status conditions' own sprites (FireRed's Z letter, magenta heart, duck, cube of ice, ghostly spirit and devil), drawn as shapes.
+    ("heart", 1), ("zed", 1), ("duck", 1), ("cube", 1), ("ghost", 1), ("devil", 1), ("star", 1),
+];
 const N: usize = 64;
 
 /// The picture a CORE is drawn with (THE CORE RULE: an alpha-blended core beside every additive piece). The kit's own pictures are white with
@@ -251,6 +255,55 @@ fn picture_alpha(name: &str, u: f32, v: f32, frame: u32) -> f32 {
             let v = if name == "arrow_up" { v } else { -v };
             let chevron = |shift: f32| (1. - (v - (-0.75 + u.abs() * 1.0 + shift)).abs() / 0.26).max(0.);
             ((chevron(0.) + chevron(0.7) * 0.7) * (1. - u.abs() * 1.05).max(0.)).min(1.)
+        }
+        // A heart (the infatuation's): the classic curve, point down.
+        "heart" => {
+            let (x, y) = (u * 1.25, -v * 1.25 + 0.15);
+            let f = (x * x + y * y - 1.).powi(3) - x * x * y.powi(3);
+            (0.5 - f * 6.).clamp(0., 1.)
+        }
+        // The sleeper's letter Z: a bar over, a bar under and the stroke from the top right to the bottom left.
+        "zed" => {
+            let bar = |c: f32| (1. - ((v - c).abs() / 0.17).powi(4)).max(0.) * (1. - ((u.abs() - 0.0) / 0.85).powi(6)).max(0.);
+            let diag = (1. - ((u + v * 0.9).abs() / 0.2).powi(4)).max(0.) * (1. - (v.abs() / 0.75).powi(6)).max(0.);
+            bar(-0.68).max(bar(0.68)).max(diag).min(1.)
+        }
+        // The confused one's duck: a body, a head and a beak, facing right.
+        "duck" => {
+            let e = |cx: f32, cy: f32, rx: f32, ry: f32| (1. - (((u - cx) / rx).powi(2) + ((v - cy) / ry).powi(2))).max(0.).powf(0.35);
+            let beak = (1. - (((u - 0.82).abs() / 0.2) + ((v + 0.38).abs() / 0.1))).max(0.);
+            e(-0.1, 0.25, 0.7, 0.45).max(e(0.38, -0.25, 0.33, 0.33)).max(beak).min(1.)
+        }
+        // The ice cube: a rounded square, clear inside, bright at its edge and its upper left.
+        "cube" => {
+            let m = u.abs().max(v.abs());
+            let body = (1. - ((m - 0.0) / 0.9).powi(8)).max(0.);
+            let edge = (1. - ((m - 0.84).abs() / 0.12)).max(0.);
+            let shine = (1. - (((u + 0.45).powi(2) + (v + 0.45).powi(2)).sqrt() / 0.4)).max(0.);
+            (body * 0.42 + edge * 0.6 + shine * 0.5).min(1.) * (1. - ((m - 0.0) / 0.97).powi(14)).max(0.)
+        }
+        // A ghostly spirit (the curse's): a dome with a ragged hem, two dark eyes.
+        "ghost" => {
+            let hem = 0.55 + (u * 9.).sin() * 0.07;
+            let dome = if v < 0. { (1. - ((u / 0.7).powi(2) + (v / 0.9).powi(2))).max(0.) } else { (1. - (u / 0.7).powi(2)).max(0.) * (1. - ((v - 0.1) / (hem + 0.2)).max(0.).powi(2)) };
+            let eye = |cx: f32| (1. - (((u - cx) / 0.12).powi(2) + ((v + 0.15) / 0.17).powi(2))).max(0.);
+            (dome.powf(0.4) - (eye(-0.25) + eye(0.25)) * 0.9).clamp(0., 1.)
+        }
+        // A little devil (the nightmare's): a round head, two horns, eyes cut out.
+        "devil" => {
+            let head = (1. - (((u / 0.62).powi(2)) + (((v - 0.2) / 0.62).powi(2)))).max(0.).powf(0.4);
+            let horn = |s: f32| {
+                let half = 0.2 * ((v + 0.95) / 0.6).clamp(0., 1.);
+                if (-0.95..-0.3).contains(&v) { ((half - (u - s * 0.45).abs()) / 0.06).clamp(0., 1.) } else { 0. }
+            };
+            let eye = |cx: f32| (1. - (((u - cx) / 0.14).powi(2) + ((v - 0.12) / 0.1).powi(2))).max(0.);
+            (head.max(horn(1.)).max(horn(-1.)) - (eye(-0.26) + eye(0.26)) * 0.9).clamp(0., 1.)
+        }
+        // A five-pointed star.
+        "star" => {
+            let a = u.atan2(-v);
+            let edge = 0.28 + 0.66 * (1. - (a * 2.5).sin().abs());
+            ((edge - d) / 0.1).clamp(0., 1.)
         }
         // A leaf: a pointed ellipse.
         "leaf" => (1. - (u * u * 4. + v * v * 0.9)).max(0.).powf(0.6),
