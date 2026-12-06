@@ -402,19 +402,21 @@ impl Team {
             }
             (Mode::Actions(_), Press::Prev) => self.cursor = step(self.cursor, true),
             (Mode::Actions(_), Press::Next) => self.cursor = step(self.cursor, false),
-            (Mode::Actions(i), Press::Confirm) => match actions.get(*i).copied().unwrap_or(Action::Summary) {
-                Action::Field(k) => return Effect::FieldMove(k),
-                Action::Summary => {
+            (Mode::Actions(i), Press::Confirm) => match actions.get(*i).copied() {
+                // A choice that is not in the row (the row changed under the press) goes back to the cards, as CANCEL did.
+                None => self.mode = Mode::List,
+                Some(Action::Field(k)) => return Effect::FieldMove(k),
+                Some(Action::Summary) => {
                     self.mode = Mode::Summary(0);
                     self.move_cursor = 0;
                 }
-                Action::Item => self.mode = Mode::ItemMenu(0),
-                Action::Ride | Action::GetOff => {
+                Some(Action::Item) => self.mode = Mode::ItemMenu(0),
+                Some(Action::Ride | Action::GetOff) => {
                     let slot = self.cursor;
                     self.close();
                     return Effect::Ride(slot);
                 }
-                Action::Follow | Action::WalkAlone => {
+                Some(Action::Follow | Action::WalkAlone) => {
                     self.mode = Mode::List;
                     return Effect::Follow(self.cursor);
                 }
@@ -683,13 +685,13 @@ pub(super) fn controls(
         }
         return;
     }
-    // SWITCH is SELECT's: from the list with nothing picked up, on any Pokemon (an egg too).
-    if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(SELECT_KEY) {
+    // SWITCH is SELECT's: from the list with nothing picked up, on any Pokemon (an egg too), however the screen was opened (T, X or the start menu).
+    if matches!(team.mode, Mode::List) && team.picked.is_none() && keys.just_pressed(SELECT_KEY) {
         team.pick_up();
         return;
     }
     // NICKNAME has its own button: from the list with nothing picked up, on a Pokemon that is not an egg.
-    if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(NICKNAME_KEY) {
+    if matches!(team.mode, Mode::List) && team.picked.is_none() && keys.just_pressed(NICKNAME_KEY) {
         let cursor = team.cursor;
         if let Some(m) = session.state.party.get(cursor).filter(|m| !m.is_egg) {
             let name = m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species));

@@ -19,9 +19,10 @@ fn height() -> f32 {
 }
 /// Where the window's foot stands above the screen's bottom edge: over the battle's text box (two lines, the box the level-up's
 /// "grew to LV. N!" is in), which stands over the command bar's room and the stage's bottom padding (battle_stage::hud_style). Lower
-/// right, so it never reaches either HP box, which stand at the top (the owner, 0.17.0: it covered the foe's HP bar).
-fn bottom() -> f32 {
-    t::BATTLE_STAGE_BOTTOM + t::BATTLE_BAR_H + t::BATTLE_STAGE_GAP + 2. * t::BATTLE_TEXT_PAD.1 + 2. * t::BATTLE_LINE.size * t::DIALOGUE_LINE + GAP
+/// right, so it never reaches either HP box, which stand at the top (the owner, 0.17.0: it covered the foe's HP bar). `lift` is what
+/// the box has grown past its two lines (a third line eases in), so the window rises with the box and never stands in it.
+fn bottom(lift: f32) -> f32 {
+    lift + t::BATTLE_STAGE_BOTTOM + t::BATTLE_BAR_H + t::BATTLE_STAGE_GAP + 2. * t::BATTLE_TEXT_PAD.1 + 2. * t::BATTLE_LINE.size * t::DIALOGUE_LINE + GAP
 }
 
 /// The window on screen and the rows it was drawn with.
@@ -32,7 +33,24 @@ pub(super) struct Drawn {
 }
 
 /// Draws the window while the director holds a level-up beat; it is drawn again only when its rows change.
-pub(super) fn draw(mut c: Commands, director: Res<Director>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>, mut drawn: Local<Drawn>) {
+pub(super) fn draw(
+    mut c: Commands,
+    director: Res<Director>,
+    fonts: Option<Res<Fonts>>,
+    icons: Option<Res<Icons>>,
+    mut drawn: Local<Drawn>,
+    log_box: Query<&Node, With<super::battle_screen::LogBox>>,
+    mut nodes: Query<&mut Node, Without<super::battle_screen::LogBox>>,
+) {
+    let lift = log_box.single().ok().and_then(|n| if let Val::Px(h) = n.height { Some((h - super::battle_screen::log_box_height(2)).max(0.)) } else { None }).unwrap_or(0.);
+    if let Some(root) = drawn.root {
+        if let Ok(mut node) = nodes.get_mut(root) {
+            let want = px(bottom(lift));
+            if node.bottom != want {
+                node.bottom = want;
+            }
+        }
+    }
     let rows = director.player.level_up_rows();
     if drawn.rows == rows {
         return;
@@ -45,7 +63,7 @@ pub(super) fn draw(mut c: Commands, director: Res<Director>, fonts: Option<Res<F
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let root = c
         .spawn((
-            Node { position_type: PositionType::Absolute, right: px(t::MARGIN), bottom: px(bottom()), width: px(WIDTH), ..default() },
+            Node { position_type: PositionType::Absolute, right: px(t::MARGIN), bottom: px(bottom(lift)), width: px(WIDTH), ..default() },
             GlobalZIndex(t::MENU_Z),
         ))
         .with_children(|root| {
@@ -76,7 +94,7 @@ mod tests {
         let tallest = foe.max(t::BATTLE_BADGE_LINE + 12. + 12. + 2. * g.pad);
         // The cards stand 20 px below the screen's top (the panel's padding).
         for (w, h) in [(1280., 720.), (1280., 800.), (1920., 1080.), (1920., 1200.)] {
-            let top = h - bottom() - height();
+            let top = h - bottom(0.) - height();
             assert!(top >= 20. + tallest, "{w}x{h}: the window's top {top} is under the cards' bottom {}", 20. + tallest);
         }
     }

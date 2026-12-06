@@ -2617,6 +2617,10 @@ pub struct Battle {
     /// The player's badges (bit n: FLAG_BADGE0{n+1}_GET), given by the field (Battle::set_badges); every Pokemon of
     /// the player's that comes in carries them (Mon::badges).
     pub badges: u8,
+    /// The player's real badges (bit n: FLAG_BADGE0{n+1}_GET) for IsMonDisobedient, whatever BADGE STAT BOOSTS says: the boost badges
+    /// (`badges`) are none under Modern, but a traded Pokemon's obedience is FireRed's rule under both presets.
+    #[serde(default)]
+    pub obedience_badges: u8,
     /// gProtectStructs[].notFirstStrike: the battler's ppreduce took PP this turn (Cmd_ppreduce 1150); the absorbing
     /// abilities' scripts take the PP themselves when it has not (battle_util.c 1898-1958). Cleared at each turn.
     pub not_first_strike: Each<bool>,
@@ -2993,6 +2997,7 @@ impl Battle {
             stockpile_gain: [[0; 2]; 4],
             knocked_off_slots: [0; 2],
             badges: 0,
+            obedience_badges: 0,
             owner: None,
             not_first_strike: [false; 4],
             payday_money: 0,
@@ -3150,6 +3155,7 @@ impl Battle {
             stockpile_gain: [[0; 2]; 4],
             knocked_off_slots: [0; 2],
             badges: 0,
+            obedience_badges: 0,
             owner: None,
             not_first_strike: [false; 4],
             payday_money: 0,
@@ -3294,6 +3300,7 @@ impl Battle {
             stockpile_gain: [[0; 2]; 4],
             knocked_off_slots: [0; 2],
             badges: 0,
+            obedience_badges: 0,
             owner: None,
             not_first_strike: [false; 4],
             payday_money: 0,
@@ -4001,6 +4008,10 @@ impl Battle {
     }
     /// The player's badges for this battle (bit n: FLAG_BADGE0{n+1}_GET), on the battle and on the player's Pokemon in
     /// it and in its party (S-8). The field gives them as a battle starts.
+    /// The player's real badges for a traded Pokemon's obedience (IsMonDisobedient), given by the field with the same flags under every rule set.
+    pub fn set_obedience_badges(&mut self, badges: u8) {
+        self.obedience_badges = badges;
+    }
     pub fn set_badges(&mut self, badges: u8) {
         self.badges = badges;
         // The player's battlers: 0 in a single battle, 0 and 2 in a double.

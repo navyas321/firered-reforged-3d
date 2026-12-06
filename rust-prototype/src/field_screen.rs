@@ -428,6 +428,10 @@ impl Field {
     pub(super) fn foe_party_len(&self) -> usize {
         self.trainer_party_len
     }
+    /// The trainer's party slot of the Pokemon in battle.
+    pub(super) fn foe_active_index(&self) -> usize {
+        self.trainer_active_index
+    }
     /// The trainer's party balls (party_balls.rs): the one in battle (its live HP and status), the ones still to come and the fainted ones,
     /// each in its own place of the trainer's party order.
     pub(super) fn foe_balls(&self, hp: u16, status: u32) -> [super::party_balls::Ball; super::party_balls::SLOTS] {
@@ -985,6 +989,7 @@ pub(super) fn practice_rival(
     battle.set_modern_abilities(state.rules().abilities() && battle_data.modern_numbers);
     set_mega(&mut battle, data, state, battle_data.modern_numbers);
     battle.set_badges(badge_bits(state));
+    battle.set_obedience_badges(real_badge_bits(state));
     battle.set_owner(state.trainer_id, state.player_name());
     battle.flags = 0;
     battle.first_battle = true;
@@ -1092,6 +1097,7 @@ fn start_trainer_battle(
         battle.battle.set_mega_opponent(&t.name);
     }
     battle.battle.set_badges(badge_bits(&session.state));
+    battle.battle.set_obedience_badges(real_badge_bits(&session.state));
     battle.battle.set_owner(session.state.trainer_id, session.state.player_name());
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
     // trainers use the ordinary accuracy and critical paths.
@@ -1166,6 +1172,7 @@ fn start_double_battle(
     battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
     set_mega(&mut battle.battle, &session.data, &session.state, battle.modern);
     battle.battle.set_badges(badge_bits(&session.state));
+    battle.battle.set_obedience_badges(real_badge_bits(&session.state));
     battle.battle.set_owner(session.state.trainer_id, session.state.player_name());
     battle.battle.exp_stops = true;
     battle.battle.begin()?;
@@ -2173,6 +2180,11 @@ pub(super) fn badge_bits(state: &firered_native_prototype::core::State) -> u8 {
     (0..8u16).filter(|n| state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).fold(0, |bits, n| bits | (1 << n))
 }
 
+/// The badges the player holds, whatever the rules say about stat boosts: what a traded Pokemon's obedience reads (IsMonDisobedient), under both presets.
+pub(super) fn real_badge_bits(state: &firered_native_prototype::core::State) -> u8 {
+    (0..8u16).filter(|n| state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).fold(0, |bits, n| bits | (1 << n))
+}
+
 /// MEGA EVOLUTION as a battle starts (MG-1, MG-4): the rules row (on only with MODERN BATTLES' numbers, as every Modern rule here)
 /// and whether the bag holds the KEY STONE. The other side's Key Stone is the trainer logic's, never given here.
 pub(super) fn set_mega(battle: &mut firered_native_prototype::battle::Battle, data: &firered_native_prototype::core::Data, state: &firered_native_prototype::core::State, modern: bool) {
@@ -2358,6 +2370,7 @@ pub(super) fn begin_wild_battle_as(
     battle.battle.set_modern_abilities(state.rules().abilities() && battle.modern);
     set_mega(&mut battle.battle, data, state, battle.modern);
     battle.battle.set_badges(badge_bits(state));
+    battle.battle.set_obedience_badges(real_badge_bits(state));
     battle.battle.set_owner(state.trainer_id, state.player_name());
     battle.battle.set_ghost(ghost);
     battle.battle.begin()?;
@@ -3489,7 +3502,8 @@ pub(super) fn update(
                 };
                 // Where wild Pokémon roam the grass, a battle starts only by touching one (BL-2866):
                 // Repel counting and poison above still run on every step, the hidden roll does not.
-                if roamers.applies && terrain != WATER_TERRAIN {
+                // (Grass that holds none keeps FireRed's step roll at the map's rate: `covers`.)
+                if roamers.applies && terrain != WATER_TERRAIN && roamers.state.covers(&cur_cell.0, cur_cell.1) {
                     return Ok(());
                 }
                 // DoWildEncounterRateTest: 80 percent of the rate while on the bike (here: ridden).
