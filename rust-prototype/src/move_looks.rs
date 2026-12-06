@@ -156,9 +156,19 @@ pub struct Part {
     /// blend in the type's dark colour instead of adding light).
     #[serde(default = "add")]
     pub blend: String,
+    /// A glow's own kit picture (a heart, a star ...) in place of the plain soft one; empty keeps "soft".
+    #[serde(default)]
+    pub picture: String,
+    /// Turns the copies make round their circle over the look (a ring of stars that orbits: 1 is one full turn).
+    #[serde(default)]
+    pub spin: f32,
 }
 
 impl Part {
+    /// The picture a mesh wears: only a glow has one (its own, else the plain soft one).
+    pub fn picture_name(&self) -> Option<&str> {
+        (self.shape == Shape::Glow).then(|| if self.picture.is_empty() { "soft" } else { self.picture.as_str() })
+    }
     /// Whether the part adds light (every blend but "dark").
     pub fn additive(&self) -> bool {
         self.blend != "dark"
@@ -460,6 +470,9 @@ impl Looks {
         if is_stat_look(move_id) {
             return self.stat_row(move_id);
         }
+        if is_status_look(move_id) {
+            return crate::status_looks::row(move_id);
+        }
         if let Some(key) = move_id.strip_prefix(MEGA_SCENE) {
             return mega_scene(key);
         }
@@ -478,6 +491,12 @@ pub const STAT_WORDS: [&str; 7] = ["ATK", "DEF", "SPD", "SPA", "SPE", "ACC", "EV
 /// The id of a stat stage change's look: `STAT_UP_ATK`, `STAT_DOWN2_SPD` (two stages), `STAT_UP_ALL` (several stats at once).
 pub fn stat_look_id(down: bool, by_two: bool, stat: Option<usize>) -> String {
     format!("STAT_{}{}_{}", if down { "DOWN" } else { "UP" }, if by_two { "2" } else { "" }, stat.and_then(|s| STAT_WORDS.get(s)).copied().unwrap_or("ALL"))
+}
+
+/// Whether a look id is a status condition's or a trapped turn's (`B_ANIM_STATUS_BRN`, `B_ANIM_TURN_TRAP_BIND`: FireRed's own animation
+/// names; it has no move: no attack clip, and its row is `status_looks`'s).
+pub fn is_status_look(id: &str) -> bool {
+    id.starts_with("B_ANIM_")
 }
 
 /// Whether a look id is a stat change's (it has no move: no attack clip, no row of the moves).
@@ -660,7 +679,7 @@ pub fn mega_scene_parts() -> &'static [Piece] {
 }
 
 /// Every piece's times are inside the look, in order, and an emitter makes a sensible number of particles.
-fn check_pieces(id: &str, parts: &[Piece]) -> Result<(), String> {
+pub(crate) fn check_pieces(id: &str, parts: &[Piece]) -> Result<(), String> {
     for p in parts {
         let (t0, t1, what) = match p {
             Piece::Mesh(m) => {
