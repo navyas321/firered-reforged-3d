@@ -1796,6 +1796,11 @@ pub(super) fn drive(
         1363 => {
             sm.check("SUMMARY opens the summary screen over the boxes", boxes.viewing() && matches!(team.mode, team_screen::Mode::Summary(_)), format!("{:?} viewing {}", team.mode, boxes.viewing()));
             shot(sm, &mut c, "box-summary-info");
+            // The picture is taken at the end of a later frame: the next key waits for it.
+            sm.step = 1366;
+            sm.wait = 10;
+        }
+        1366 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 1364;
             sm.wait = 30;
@@ -1803,6 +1808,10 @@ pub(super) fn drive(
         1364 => {
             sm.check("RIGHT turns the box summary to SKILLS, still over the boxes", boxes.viewing() && team.open && matches!(team.mode, team_screen::Mode::Summary(1)), format!("{:?} viewing {} open {}", team.mode, boxes.viewing(), team.open));
             shot(sm, &mut c, "box-summary-skills");
+            sm.step = 1367;
+            sm.wait = 10;
+        }
+        1367 => {
             keys.press(KeyCode::ShiftLeft);
             sm.step = 1365;
             sm.wait = 30;
