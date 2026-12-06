@@ -303,11 +303,15 @@ fn chart_bar(from: (f32, f32), to: (f32, f32), thick: f32, colour: Color) -> imp
 
 /// The EV chart of SKILLS (JE-3, STATS ST-6): a six-pointed chart, each spoke its stat's EVs out of 252 inside the ring that is the
 /// limit, a sparkle at the tip of a stat at its limit, and the stats' names round it.
+/// The EV chart's box on the SKILLS page (the smoke checks nothing covers it).
+#[derive(Component)]
+pub(super) struct EvChartBox;
+
 fn ev_chart(p: &mut ChildSpawnerCommands, kit: &Kit, evs: [u8; 6]) {
     use firered_native_prototype::judge::{CHART_LABELS, point, spokes};
     let half = t::EV_CHART_BOX / 2.;
     let spokes = spokes(evs);
-    p.spawn(Node { width: px(t::EV_CHART_BOX), height: px(t::EV_CHART_BOX), flex_shrink: 0., ..default() }).with_children(|chart| {
+    p.spawn((EvChartBox, Node { width: px(t::EV_CHART_BOX), height: px(t::EV_CHART_BOX), flex_shrink: 0., ..default() })).with_children(|chart| {
         // The ring: the limit, six sides each as long as the radius.
         for k in 0..6 {
             let (a, b) = (point(spokes[k].angle, t::EV_CHART_RADIUS), point(spokes[(k + 1) % 6].angle, t::EV_CHART_RADIUS));
@@ -671,6 +675,7 @@ pub(super) fn draw(
     pad: Res<super::gamepad::Pad>,
     portraits: Res<portraits::Portraits>,
     battle: Res<super::battle_screen::Screen>,
+    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let screen = &mut *screen;
     if !team.open {
@@ -783,8 +788,20 @@ pub(super) fn draw(
             .with_children(|body| {
                 // The six cards.
                 body.spawn(Node { width: px(t::CARD_W), flex_shrink: 0., flex_direction: FlexDirection::Column, row_gap: px(t::GAP_CARDS), ..default() }).with_children(|col| {
-                    for (info, state) in &cards {
+                    // The cards that fit above the text box, the window sliding with the cursor (list_window.rs): the box's Summary steps
+                    // through a whole box, which is taller than the screen, and a taller column would push the panel's bottom off it.
+                    let height = super::list_window::layout_height(window.width(), window.height());
+                    let at_once = super::list_window::rows_shown(height, cards.len(), t::CARD_H, t::GAP_CARDS);
+                    let top = super::list_window::window_top(team.cursor, at_once, cards.len());
+                    let (above, below) = super::list_window::hints(top, at_once, cards.len());
+                    if let Some(h) = above {
+                        col.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
+                    }
+                    for (info, state) in cards.iter().skip(top).take(at_once) {
                         parts::card(col, &kit, info, *state, accent);
+                    }
+                    if let Some(h) = below {
+                        col.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
                     }
                 });
                 // The panel for the highlighted Pokémon.
@@ -1081,7 +1098,10 @@ pub(super) fn draw(
                     },
                 );
             });
-            parts::help_line(root, &kit, &shown.help);
+            // FireRed's Summary has no text box: nothing covers the panel there, unless it has something to say (a note).
+            if !matches!(team.mode, Mode::Summary(_)) || team.note.is_some() {
+                parts::help_line(root, &kit, &shown.help);
+            }
             let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
             parts::prompt_bar(root, &kit, &pr);
         })

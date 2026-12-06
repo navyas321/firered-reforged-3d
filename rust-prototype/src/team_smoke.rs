@@ -191,7 +191,7 @@ pub(super) fn drive(
     window: Query<&Window, With<PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
     (menu, pictures, bag, bag_shown, card, dex, live): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<super::dex_model::DexModel>),
-    (option, mut prefs, field_hud): (Res<option_screen::OptionScreen>, ResMut<super::Preferences>, Res<super::field_hud::FieldHud>),
+    (option, mut prefs, field_hud, chart_boxes, help_boxes): (Res<option_screen::OptionScreen>, ResMut<super::Preferences>, Res<super::field_hud::FieldHud>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<pokemon_screen::EvChartBox>>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<super::ui_parts::HelpBox>>),
     (mut fight, mut evo, mut boxes, sound, kept): (ResMut<battle_screen::Screen>, ResMut<evolution_screen::Evolution>, ResMut<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>, Res<portraits::BoxPortraits>),
     (mut field, director): (ResMut<super::field_screen::Field>, Res<super::battle_director::Director>),
 ) {
@@ -236,6 +236,13 @@ pub(super) fn drive(
             }
         }
         out
+    };
+    // Nothing covers the SKILLS page's chart: the text box's top edge is below the chart box's bottom (physical pixels), or there is no text box.
+    let chart_clear = || -> (bool, String) {
+        let Some(chart) = chart_boxes.iter().next() else { return (false, "no chart".into()) };
+        let bottom = chart.1.translation.y + chart.0.size().y / 2.;
+        let tops: Vec<f32> = help_boxes.iter().map(|(n, t)| t.translation.y - n.size().y / 2.).collect();
+        (tops.iter().all(|top| *top >= bottom), format!("chart bottom {bottom:.0}, text boxes' tops {tops:?}"))
     };
     let species = |session: &persistence::Session| session.state.party.iter().map(|m| m.species).collect::<Vec<_>>();
     let limit = if sm.strip || sm.lesson { 60_000 } else { 20_000 };
@@ -712,6 +719,8 @@ pub(super) fn drive(
             sm.check("the infected member's card carries PKRS", shown.pokerus.iter().any(|w| *w == "PKRS"), format!("{:?}", shown.pokerus));
             let pad_prompt = shown.prompts.iter().any(|(_, a)| a == "JUDGE");
             sm.check("the bar names the JUDGE's key once the aide has given it", pad_prompt, format!("{:?}", shown.prompts));
+            let (clear, why) = chart_clear();
+            sm.check("SKILLS: the text box and the bar leave the EV chart whole", clear, why);
             shot(sm, &mut c, "team-summary-skills");
             // The picture is taken at the end of a later frame: A waits for it.
             sm.step = 172;
@@ -1807,6 +1816,8 @@ pub(super) fn drive(
         }
         1364 => {
             sm.check("RIGHT turns the box summary to SKILLS, still over the boxes", boxes.viewing() && team.open && matches!(team.mode, team_screen::Mode::Summary(1)), format!("{:?} viewing {} open {}", team.mode, boxes.viewing(), team.open));
+            let (clear, why) = chart_clear();
+            sm.check("the box's SKILLS: the text box leaves the EV chart whole", clear, why);
             shot(sm, &mut c, "box-summary-skills");
             sm.step = 1367;
             sm.wait = 10;

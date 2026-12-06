@@ -908,11 +908,16 @@ pub fn box_slot_tinted(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<
 }
 
 /// The help line above the prompt bar. A text box is never drawn empty (BL-3245): with nothing to say there is no line.
+/// The text box at the bottom of a screen (the smoke checks it covers no panel).
+#[derive(Component)]
+pub struct HelpBox;
+
 pub fn help_line(p: &mut ChildSpawnerCommands, kit: &Kit, text: &str) {
     if text.trim().is_empty() {
         return;
     }
     p.spawn((
+        HelpBox,
         Node {
             position_type: PositionType::Absolute,
             left: px(t::MARGIN),
