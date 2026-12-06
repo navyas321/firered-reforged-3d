@@ -147,7 +147,7 @@ pub(super) const SECTIONS: [(&str, &[&str]); 7] = [
     ("CATCHING", &["CATCH FORMULA", "NICKNAME AFTER A CATCH", "FREE PREMIER BALL"]),
     ("BAG", &["TMS NOT USED UP", "NO BAG LIMIT", "REPEL: USE ANOTHER"]),
     ("TEAM", &["BOXES FROM THE MENU", "MOVE MEMORY", "REGIONAL FORMS"]),
-    ("THE FIELD", &["POISON IN THE FIELD", "WILD SIZE AND AURA", "DAY AND NIGHT", "MASTER TRAINERS", "TRAINERS", "WILD POKEMON"]),
+    ("THE FIELD", &["POISON IN THE FIELD", "WILD SIZE AND AURA", "TRAINERS", "WILD POKEMON", "DAY AND NIGHT", "MASTER TRAINERS"]),
     ("SAVING", &["AUTOSAVE"]),
     ("BREEDING", &["EGG NATURE", "EGG IVS", "EGG MOVES FROM THE MOTHER", "EGG BALL", "EGG ABILITY", "EGG CYCLES"]),
 ];
@@ -675,12 +675,12 @@ mod tests {
         assert_eq!(s.rows[1], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
         assert!(!s.rows.iter().any(|r| r.0 == "WILD ENCOUNTERS"));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 3 to 29, EGG CYCLES the last: BL-3218, NICKNAME AFTER A CATCH CT-3, REGIONAL FORMS FV-2, MEGA EVOLUTION MG-1, DAY AND NIGHT TD-1, MASTER TRAINERS MT-1, BADGE STAT BOOSTS, BATTLE SCENES (MO-26), the BAG rows (TMS NOT USED UP, NO BAG LIMIT, REPEL: USE ANOTHER), the six egg rows BR-6, AUTOSAVE row 16): up from its first row wraps
+        // RULES (rows 3 to 31, EGG CYCLES the last: BL-3218, NICKNAME AFTER A CATCH CT-3, REGIONAL FORMS FV-2, MEGA EVOLUTION MG-1, DAY AND NIGHT TD-1, MASTER TRAINERS MT-1, BADGE STAT BOOSTS, BATTLE SCENES (MO-26), the BAG rows (TMS NOT USED UP, NO BAG LIMIT, REPEL: USE ANOTHER), the six egg rows BR-6, AUTOSAVE row 16): up from its first row wraps
         // to its last; PRESET shows the preset's name.
-        assert_eq!(step(3, -1), 29);
-        assert_eq!(step(29, 1), 3);
+        assert_eq!(step(3, -1), 31);
+        assert_eq!(step(31, 1), 3);
         assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("EGG CYCLES"));
-        assert_eq!(at(23).label, "AUTOSAVE");
+        assert_eq!(at(25).label, "AUTOSAVE");
         let find = |s: &Shown, l: &str| s.rows.iter().find(|r| r.0 == l).cloned().unwrap_or_default();
         // ABILITIES shows MODERN or FIRERED, not ON or OFF (AB-1).
         let modern = |at: usize| shown(at, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
