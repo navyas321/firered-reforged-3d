@@ -65,6 +65,24 @@ fn button_wait(waiting: Option<&Host>) -> bool {
 /// carries no tag. Never a label of the game's own.
 const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
 
+impl Field {
+    /// A trade's chooser took the boxed Pokemon at (box, place).
+    pub(super) fn set_trade_from(&mut self, b: usize, i: usize) {
+        self.trade_from = Some((b, i));
+    }
+}
+
+/// The Pokemon a trade sends (D-566): the party's in `slot`, or the boxed one (box, place) the chooser took from the boxes, read where it sits.
+fn trade_sent_in(from: Option<(usize, usize)>, data: &firered_native_prototype::core::Data, state: &firered_native_prototype::core::State, slot: usize) -> Option<firered_native_prototype::core::Pokemon> {
+    match from {
+        Some((b, i)) => state.storage.boxes.get(b)?.get(i)?.clone()?.into_pokemon(data).ok(),
+        None => state.party.get(slot).cloned(),
+    }
+}
+fn trade_sent(field: &Field, session: &Session, slot: usize) -> Option<firered_native_prototype::core::Pokemon> {
+    trade_sent_in(field.trade_from, &session.data, &session.state, slot)
+}
+
 /// Whom a script names by its command (D-569): the person an `applymovement` moves or a `turnobject` turns; nothing else names anyone.
 fn host_speaker(map: &firered_native_prototype::Map, host: &Host) -> Option<String> {
     match host {
@@ -233,6 +251,10 @@ pub(super) struct Field {
     learned: bool,
     /// An in-game trade's Pokemon, made by `special CreateInGameTradePokemon` (gEnemyParty[0]) and taken by `special DoInGameTradeScene`.
     trade_mon: Option<firered_native_prototype::core::Pokemon>,
+    /// A trade's conversation is on (`GetInGameTradeSpeciesInfo` ran): the next `ChoosePartyMon` is the trade's chooser (D-566).
+    trade_pending: bool,
+    /// The sent Pokemon is a boxed one (box, place), chosen from the boxes under Modern (D-566): read and written in the box, never in the party.
+    trade_from: Option<(usize, usize)>,
     trainer_party_slot: usize,
     /// A trainer battle (BL-2951): the trainer's Pokémon still to come, in party order, and the trainer's
     /// name as the battle text shows it.
@@ -412,6 +434,8 @@ impl Field {
             names: [firered_native_prototype::core::DEFAULT_PLAYER_NAME.into(), firered_native_prototype::core::DEFAULT_RIVAL_NAME.into()],
             learned: false,
             trade_mon: None,
+            trade_pending: false,
+            trade_from: None,
             trainer_party_slot: 0,
             trainer_bench: Default::default(),
             trainer_bench_index: Default::default(),
@@ -702,33 +726,37 @@ impl Field {
                 break;
             }
         }
+        let cell = (map.clone(), simulation.game.position);
+        // FireRed's order (field_control_avatar.c ProcessPlayerFieldInput 209-227): CheckForTrainersWantingBattle first, then the OnFrame
+        // table (TryRunOnFrameMapScript), then the step's coord events (TryStartStepBasedScript): a trainer who sees the player on a
+        // trigger's cell has him before the trigger's scene does (FL-11: nothing on the ground happens to a high flyer).
+        let fresh = address.is_none() && self.coord_cell.as_ref() != Some(&cell) && simulation.game.sky.is_none();
+        if fresh {
+            if let Some((i, distance)) = first_seeing(&self.actors, &self.data, &simulation.world, &map, simulation.game.position, &session.state) {
+                let trainer = &self.actors.actors[i];
+                let (id, facing, script) = (trainer.object.local_id, trainer.facing, trainer.object.script.clone());
+                self.coord_cell = Some(cell);
+                self.actors.exclaim(id);
+                // ConfigureAndSetUpOneTrainerBattle runs the approach script at once, and it begins with
+                // PlayTrainerEncounterMusic: the song starts with the "!", in the mode the trainer's own command names.
+                if let Some((trainer_id, mode)) = Vm::start(&self.data, &script).ok().and_then(|vm| Some((vm.peek_trainer(&self.data)?, vm.peek_battle_mode(&self.data)?))) {
+                    self.start_encounter_music(&session.data, trainer_id, mode);
+                }
+                self.sighting = Some(Sighting::new(id, (distance - 1) as u8, script));
+                simulation.game.script_locked = true;
+                // TS-5: the player turns to face the trainer, under every preset (the owner: Modern's turn looks right,
+                // so FireRed original's rules turn him too, where trainer_see.c leaves him facing the way he was).
+                simulation.game.facing = firered_native_prototype::Cell(-facing.0, -facing.1);
+                return Ok(());
+            }
+        }
         if address.is_none() {
             address = self.actor_data.table(&self.data, &map, 2, &session.state)?;
         }
-        let cell = (map.clone(), simulation.game.position);
-        // FL-11: nothing on the ground happens to a high flyer: no story tile starts and no trainer sees him.
-        if address.is_none() && self.coord_cell.as_ref() != Some(&cell) && simulation.game.sky.is_none() {
+        if fresh && address.is_none() {
             self.coord_cell = Some(cell);
             if let Some(coord) = self.actor_data.maps[&map].coord_at(simulation.game.position, simulation.game.elevation, &session.state)? {
                 address = Some(self.data.label(&coord.script)?);
-            }
-            if address.is_none() {
-                if let Some((i, distance)) = first_seeing(&self.actors, &self.data, &simulation.world, &map, simulation.game.position, &session.state) {
-                    let trainer = &self.actors.actors[i];
-                    let (id, facing, script) = (trainer.object.local_id, trainer.facing, trainer.object.script.clone());
-                    self.actors.exclaim(id);
-                    // ConfigureAndSetUpOneTrainerBattle runs the approach script at once, and it begins with
-                    // PlayTrainerEncounterMusic: the song starts with the "!", in the mode the trainer's own command names.
-                    if let Some((trainer_id, mode)) = Vm::start(&self.data, &script).ok().and_then(|vm| Some((vm.peek_trainer(&self.data)?, vm.peek_battle_mode(&self.data)?))) {
-                        self.start_encounter_music(&session.data, trainer_id, mode);
-                    }
-                    self.sighting = Some(Sighting::new(id, (distance - 1) as u8, script));
-                    simulation.game.script_locked = true;
-                    // TS-5: the player turns to face the trainer, under every preset (the owner: Modern's turn looks right,
-                    // so FireRed original's rules turn him too, where trainer_see.c leaves him facing the way he was).
-                    simulation.game.facing = firered_native_prototype::Cell(-facing.0, -facing.1);
-                    return Ok(());
-                }
             }
         }
         if let Some(p) = address {
@@ -2599,6 +2627,9 @@ pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered
     let label = field.script_label.clone();
     field.ended_because = error.to_string();
     eprintln!("Original field script ended early (Y-11) at {label}: {error}");
+    // A release build shows no console: the cause is kept in crash-log.txt beside the saves (the time, version, map and the last input
+    // are the entry's own), so the next stop names it.
+    firered_native_prototype::crash_log::record("script ended early", &format!("{label}: {error} (map {}, cell {}, {})", game.map, game.position.0, game.position.1));
     field.blocked.insert(label);
     field.stop();
     field.entering = false;
@@ -4720,10 +4751,14 @@ pub(super) fn update(
                         // ChooseSendDaycareMon (daycare.c 1555, ChooseMonForDaycare party_menu.c 6315) is the same chooser with the same line
                         // (PARTY_MSG_CHOOSE_MON_2, gText_ChoosePokemon2 "Choose a POKéMON.") and the same answer in VAR_0x8004.
                         "ChoosePartyMon" | "ChooseSendDaycareMon" => {
+                            // D-566: a trade's chooser also offers the boxes where the rules have them (X / Y on the chooser).
+                            let trade = std::mem::take(&mut field.trade_pending);
+                            field.trade_from = None;
                             if session.state.party.is_empty() {
                                 session.state.events.var_set(0x8004, super::team_screen::CHOOSE_CANCEL)?;
                             } else {
                                 team.open_for_choice();
+                                team.trade_boxes = trade && session.state.rules().boxes_from_menu;
                                 return Ok(());
                             }
                         }
@@ -4796,6 +4831,7 @@ pub(super) fn update(
                         "GetInGameTradeSpeciesInfo" => {
                             let index = usize::from(session.state.events.var_get(0x8004)?);
                             let row = session.data.in_game_trades.get(index).ok_or_else(|| format!("There is no in-game trade {index}"))?;
+                            field.trade_pending = true;
                             let (asked, offered) = (session.data.species_label(row.requested_species), session.data.species_label(row.species));
                             let requested = row.requested_species;
                             if let Some(vm) = field.vm.as_mut() {
@@ -4811,14 +4847,15 @@ pub(super) fn update(
                             let slot = usize::from(session.state.events.var_get(0x8005)?);
                             let index = usize::from(session.state.events.var_get(0x8008)?);
                             let wanted = session.data.in_game_trades.get(index).map_or(0, |row| row.requested_form);
-                            let species = session.state.party.get(slot).filter(|m| m.form == wanted && !m.is_egg).map_or(0, |m| m.species);
+                            let sent = trade_sent(&field, &session, slot);
+                            let species = sent.filter(|m| m.form == wanted && !m.is_egg).map_or(0, |m| m.species);
                             session.state.events.var_set(destination.unwrap_or(0x800d), species)?;
                         }
                         // CreateInGameTradePokemon (2522): the trade's Pokemon at the offered one's level (Pokemon::from_in_game_trade).
                         "CreateInGameTradePokemon" => {
                             let (index, slot) = (usize::from(session.state.events.var_get(0x8004)?), usize::from(session.state.events.var_get(0x8005)?));
                             let Session { data, state, .. } = &mut *session;
-                            let level = state.party.get(slot).ok_or_else(|| format!("No Pokemon in slot {slot} to trade"))?.level;
+                            let level = trade_sent_in(field.trade_from, data, state, slot).ok_or_else(|| format!("No Pokemon in slot {slot} to trade"))?.level;
                             field.trade_mon = Some(firered_native_prototype::core::Pokemon::from_in_game_trade(data, &mut state.rng, index, level, state.trainer_id)?);
                         }
                         // DoInGameTradeScene (2774) with BufferInGameTradeMonName (2445): the sent one's nickname and the offered kind's name
@@ -4826,7 +4863,8 @@ pub(super) fn update(
                         "DoInGameTradeScene" => {
                             let (index, slot) = (usize::from(session.state.events.var_get(0x8004)?), usize::from(session.state.events.var_get(0x8005)?));
                             let mon = field.trade_mon.take().ok_or("DoInGameTradeScene before CreateInGameTradePokemon")?;
-                            let sent = session.state.party.get(slot).ok_or_else(|| format!("No Pokemon in slot {slot} to trade"))?;
+                            let sent = trade_sent(&field, &session, slot).ok_or_else(|| format!("No Pokemon in slot {slot} to trade"))?;
+                            let sent = &sent;
                             let row = session.data.in_game_trades.get(index).ok_or_else(|| format!("There is no in-game trade {index}"))?;
                             let name = sent.nickname.clone().unwrap_or_else(|| session.data.species_label(sent.species));
                             let offered = session.data.species_label(row.species);
@@ -4840,7 +4878,7 @@ pub(super) fn update(
                                 name,
                                 into: mon.species,
                                 phase: super::evolution_screen::Phase::Hold(0.),
-                                trade: Some(super::evolution_screen::Trade { ot_name: row.ot_name.clone(), new_name: row.nickname.clone(), balls: [sent.poke_ball, ball_poke], into_form: mon.form, mode: super::trade_scene::mode() }),
+                                trade: Some(super::evolution_screen::Trade { ot_name: row.ot_name.clone(), new_name: row.nickname.clone(), balls: [sent.poke_ball, ball_poke], into_form: mon.form, boxed: field.trade_from.map(|(b, i)| (b, i, sent.clone())), mode: super::trade_scene::mode() }),
                             });
                             evolution.incoming = Some(mon);
                             return Ok(());
@@ -7346,7 +7384,13 @@ mod trainer_battle_tests {
         let money = session.state.money;
         session.state.add_money(50);
         game.script_locked = true;
+        let dir = std::env::temp_dir().join(format!("fr3d-end-early-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        firered_native_prototype::crash_log::set_dir(&dir);
         end_early(&mut field, &session, &mut game, "Unported original command signmsg");
+        let log = std::fs::read_to_string(dir.join(firered_native_prototype::crash_log::FILE)).unwrap_or_default();
+        assert!(log.contains("script ended early") && log.contains("PalletTown_EventScript_Test") && log.contains("Unported original command signmsg") && log.contains("pallet"), "{log}");
+        let _ = std::fs::remove_dir_all(&dir);
         assert!(session.state.events.flag_get(0x2a0) && session.state.money == money + 50, "kept");
         assert!(!game.script_locked && !field.active() && field.before.is_none());
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![ENDS_EARLY.to_string()]));
@@ -7784,6 +7828,164 @@ mod chooser_tests {
         Cancel,
         /// The Move Deleter: down `slot` cards and A at the chooser, then at the move chooser down `move_at` moves and A (B when None).
         Forget { slot: usize, move_at: Option<usize> },
+    }
+
+    /// Route 24 in the owner's state: the five trainers of NUGGET BRIDGE are beaten, nothing else (the camper SHANE is not). The player steps onto
+    /// the bridge's last cells with his own key, from the west and from the south, and the Rocket's scene (Route24_EventScript_RocketTrigger,
+    /// BattleRocket) runs: the Nugget and its line, the offer, the ROCKET song (MUS_ENCOUNTER_ROCKET, 283) from the offer to the battle with the
+    /// Rocket (trainer 356, the script's last step the field takes; the lines after it are run by the script trace in field.rs). The sound clock
+    /// runs, as in the game. Returns what the player saw and heard, and whether the battle began.
+    fn rocket_scene_from(start: Cell, key: Cell, free: bool, run: bool) -> (bool, Vec<String>, Vec<&'static str>, String, u16, bool) {
+        // A PIKACHU leads the team and follows him, as the owner plays (follow_field.rs: drawn from the trail, it is no object on the map).
+        let mut app = app_in("Route24", &[("PIKACHU", 12)], &[], &[]);
+        let world = app.world().resource::<Simulation>().world.clone();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let dir = std::env::temp_dir().join(format!("fr3d-route24-rocket-{}-{}-{}", std::process::id(), start.0, start.1));
+        std::fs::create_dir_all(dir.join("music")).unwrap();
+        let rocket_song = super::super::music::encounter_file(283).unwrap();
+        for f in [rocket_song, "battle_trainer"] {
+            std::fs::write(dir.join("music").join(format!("{f}.wav")), b"").unwrap();
+        }
+        app.world_mut().resource_mut::<Preferences>().actor_scenes = true;
+        app.insert_resource(super::super::music::Music::new(dir.clone(), true))
+            .init_resource::<super::super::battle_director::Director>()
+            .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
+            .init_resource::<super::super::follow_field::Follow>()
+            .add_systems(Update, super::super::follow_field::observe)
+            .add_systems(Update, super::super::music::update.after(update));
+        app.add_systems(Update, super::super::sound_device::advance);
+        app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
+        // The bridge's five trainers have been fought (none of them stops him), nobody else.
+        {
+            let probe = Field::new(0);
+            let map = app.world().resource::<Simulation>().game.map.clone();
+            for npc in &world.map(&map).npcs {
+                if ["Ethan", "Reli", "Timmy", "Ali", "Cale"].iter().any(|n| npc.script == format!("Route24_EventScript_{n}")) {
+                    let id = Vm::start(&probe.data, &npc.script).ok().and_then(|vm| vm.peek_trainer(&probe.data)).expect("a trainer");
+                    app.world_mut().resource_mut::<Session>().state.events.flag_set(0x500 + id);
+                }
+            }
+        }
+        for _ in 0..30 {
+            app.update();
+        }
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            sim.game.position = start;
+            sim.game.facing = key;
+            sim.game.motion = None;
+            // Free movement is the way the game is played (main.rs `tick` calls the free controller every tick), the keys a vector.
+            sim.free = firered_native_prototype::free::Controller::new(&sim.game);
+            sim.free_active = free;
+        }
+        let mut lines: Vec<String> = Vec::new();
+        let mut heard: Vec<&'static str> = Vec::new();
+        let mut began = false;
+        let mut sighted = String::new();
+        for n in 0..3000u32 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+            {
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.reset_all();
+                if n % 4 == 0 {
+                    keys.press(KeyCode::Space);
+                }
+            }
+            {
+                let mut sim = app.world_mut().resource_mut::<Simulation>();
+                let sim = &mut *sim;
+                if free {
+                    let Simulation { game, world, free, .. } = sim;
+                    free.tick(game, world, [key.0 as f32, key.1 as f32], run, false);
+                } else if !sim.game.script_locked && sim.game.pending_script.is_none() && sim.game.dialogue.is_none() {
+                    sim.game.tick(&sim.world, Input { direction: Some(key), ..Default::default() });
+                }
+            }
+            app.update();
+            if sighted.is_empty() && app.world().resource::<Field>().sighting.is_some() {
+                sighted = format!("a trainer's sighting began at frame {n} with the player at {:?}", app.world().resource::<Simulation>().game.position);
+            }
+            let line = app.world().resource::<Simulation>().game.dialogue.as_ref().and_then(|(_, pages, at)| pages.get(*at).cloned());
+            if let Some(line) = line {
+                if lines.last() != Some(&line) {
+                    lines.push(line);
+                }
+            }
+            let wanted = app.world().resource::<super::super::music::Music>().wanted.unwrap_or("");
+            if heard.last() != Some(&wanted) {
+                heard.push(wanted);
+            }
+            if let Some(battle) = Some(app.world().resource::<super::super::battle_screen::Screen>()).filter(|b| b.active) {
+                let _ = battle;
+                began = true;
+                break;
+            }
+        }
+        // The player wins; the script goes on to its end (the defeat line, the Rocket's last words, the scene's variable), the player free.
+        if began {
+            {
+                let mut battle = app.world_mut().resource_mut::<super::super::battle_screen::Screen>();
+                battle.battle.winner = Some(0);
+                battle.active = false;
+            }
+            for n in 0..3000u32 {
+                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+                {
+                    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                    keys.reset_all();
+                    if n % 4 == 0 {
+                        keys.press(KeyCode::Space);
+                    }
+                }
+                app.update();
+                let line = app.world().resource::<Simulation>().game.dialogue.as_ref().and_then(|(_, pages, at)| pages.get(*at).cloned());
+                if let Some(line) = line {
+                    if lines.last() != Some(&line) {
+                        lines.push(line);
+                    }
+                }
+                let wanted = app.world().resource::<super::super::music::Music>().wanted.unwrap_or("");
+                if heard.last() != Some(&wanted) {
+                    heard.push(wanted);
+                }
+                let sim = app.world().resource::<Simulation>();
+                if app.world().resource::<Field>().vm.is_none() && sim.game.pending_script.is_none() && !sim.game.script_locked && sim.game.dialogue.is_none() {
+                    break;
+                }
+            }
+            // The battle's song fades out for FadeOutMapMusic(5)'s eighty frames, then the map's (or the saved) song starts (script_music.rs).
+            for _ in 0..300 {
+                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+                app.update();
+                let wanted = app.world().resource::<super::super::music::Music>().wanted.unwrap_or("");
+                if heard.last() != Some(&wanted) {
+                    heard.push(wanted);
+                }
+            }
+        }
+        let sim = app.world().resource::<Simulation>();
+        let free_again = app.world().resource::<Field>().vm.is_none() && sim.game.pending_script.is_none() && !sim.game.script_locked && sim.game.dialogue.is_none();
+        let scene = app.world().resource::<Session>().state.events.var_get(0x406b).unwrap_or(0xffff);
+        let because = format!("{sighted} | {}", app.world().resource::<Field>().ended_because);
+        let _ = std::fs::remove_dir_all(dir);
+        (began, lines, heard, because, scene, free_again)
+    }
+
+    #[test]
+    fn route24_rocket_scene_from_the_bridge_to_the_battle_with_its_song() {
+        let rocket_song = super::super::music::encounter_file(283).unwrap();
+        for (what, start, key, free) in [("from the west", Cell(9, 15), Cell(1, 0), false), ("from the south", Cell(11, 16), Cell(0, -1), false), ("from the west, free", Cell(9, 15), Cell(1, 0), true), ("from the south, free", Cell(11, 16), Cell(0, -1), true), ("from the west, free, running", Cell(6, 15), Cell(1, 0), true), ("from the far south, along the bridge", Cell(11, 33), Cell(0, -1), false), ("from the far south, along the bridge, free", Cell(11, 33), Cell(0, -1), true)] {
+            let (began, lines, heard, because, scene, free_again) = rocket_scene_from(start, key, free, what.ends_with("running"));
+            assert!(began, "{what}: the Rocket's battle never began: {lines:?} {heard:?} {because}");
+            assert!(lines.iter().any(|l| l.contains("RED received a NUGGET")), "{what}: {lines:?}");
+            assert!(lines.iter().any(|l| l.contains("join TEAM ROCKET")), "{what}: {lines:?}");
+            // The Rocket song is asked for after the offer and is what is wanted when the battle begins.
+            assert!(heard.contains(&rocket_song), "{what}: MUS_ENCOUNTER_ROCKET was never asked for: {heard:?}");
+            // After the battle: the Rocket's last words, the scene marked done (VAR_MAP_SCENE_ROUTE24 1), the player free; the map's own song is back.
+            assert!(lines.iter().any(|l| l.contains("top leader in TEAM ROCKET")), "{what}: {lines:?}");
+            assert_eq!((scene, free_again), (1, true), "{what}: the scene did not end: {lines:?} {heard:?}");
+            assert_ne!(heard.last(), Some(&rocket_song), "{what}: the Rocket song stays after the scene: {heard:?}");
+        }
     }
 
     /// A game standing on the map whose decomp name is `source` (a house, a town) with `team` (kind, level) and variables set.
@@ -8771,6 +8973,7 @@ mod no_save_tests {
         .init_resource::<super::super::bag_screen::BagScreen>()
         .init_resource::<super::super::trainer_card::TrainerCard>()
         .init_resource::<super::super::fame_screen::FameScreen>()
+        .init_resource::<super::super::ride_field::SelectPicker>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .init_resource::<super::super::hall_of_fame_screen::HallOfFameScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
@@ -9605,6 +9808,7 @@ mod pc_back_out_tests {
         .init_resource::<super::super::bag_screen::BagScreen>()
         .init_resource::<super::super::trainer_card::TrainerCard>()
         .init_resource::<super::super::fame_screen::FameScreen>()
+        .init_resource::<super::super::ride_field::SelectPicker>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .init_resource::<super::super::hall_of_fame_screen::HallOfFameScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()

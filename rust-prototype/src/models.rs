@@ -886,6 +886,12 @@ pub(super) struct RoomDoor {
     pub lo: Vec3,
     pub hi: Vec3,
 }
+impl Scenery {
+    /// Whether map `map`'s own scenery draws the S.S. ANNE at her berth (a scene that is gone with her object).
+    pub fn berths_ship(&self, map: &str) -> bool {
+        self.gone_with.keys().any(|(m, _)| m == map)
+    }
+}
 impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
     /// its floor, its wall and a piece for every kind its plan holds; otherwise None, and the room keeps today's
@@ -2088,6 +2094,15 @@ pub(super) fn update(
                 // longer decides whether people move).
                 if id != 0 && !field.actors.map.is_empty() {
                     if let Some((at, facing)) = field.actors.displayed(id) {
+                        // A Pokemon FireRed places in the world never reaches into a solid cell (SLOWBRO's tail into Cerulean's house):
+                        // it is turned and nudged within its cell by `settle`, standing still on a cell of the map the player is on.
+                        let (at, facing) = match thing.filter(|t| t.pokemon).and_then(|_| firered_native_prototype::people_models::table().foot_of_key(&root.key)) {
+                            Some(foot) if (at[0] - at[0].round()).abs() < 0.01 && (at[1] - at[1].round()).abs() < 0.01 => {
+                                let r = firered_native_prototype::people_models::settle_in(s.world.map(&s.game.map), foot, firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32), facing);
+                                ([at[0] + r.shift.0, at[1] + r.shift.1], firered_native_prototype::Cell(r.facing.0, r.facing.1))
+                            }
+                            _ => (at, facing),
+                        };
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
@@ -3014,6 +3029,25 @@ mod tests {
         let (a, b) = (sc.heights.get("a").unwrap(), sc.heights.get("b").unwrap());
         assert_eq!((a.covered(1, 0), a.covered(0, 0), a.covered(1, 1)), (0., 1., 1.), "the listed cell is bare; a cell off the map is ignored");
         assert_eq!(b.covered(1, 0), 1., "a map with no file keeps its cover");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The harbour holds ONE ship: when its own scenery draws the S.S. ANNE at her berth (the scene whose gangway meets the dock's warp),
+    /// ss_anne_screen draws its sailing model only while she sails; a map without such a scene (or no manifest) still draws the model.
+    #[test]
+    fn the_harbour_s_own_scenery_ship_is_known_so_that_it_holds_one_ship() {
+        use super::scenery_from;
+        let dir = std::env::temp_dir().join(format!("fr3d-berth-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let gone = serde_json::json!({"map": "ssanne_exterior", "graphics": "OBJ_EVENT_GFX_SS_ANNE"});
+        let manifest = serde_json::json!({
+            "ssanne_exterior": {"scenes": [{"path": "letsgo/p.glb"}, {"path": "letsgo/ship.glb", "gone_with": gone}]},
+            "town": {"scenes": [{"path": "letsgo/t_0.glb"}]}
+        });
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        assert!(sc.berths_ship("ssanne_exterior") && !sc.berths_ship("town"));
+        assert!(!super::Scenery::default().berths_ship("ssanne_exterior"), "no manifest: the model draws the berthed ship");
         std::fs::remove_dir_all(&dir).ok();
     }
 

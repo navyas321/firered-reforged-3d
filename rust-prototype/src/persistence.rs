@@ -99,6 +99,9 @@ pub(super) struct Session {
     saved: Option<(u64, std::time::Instant)>,
     /// The last save failed: quitting asks, whatever else is true, until one succeeds.
     save_failed: bool,
+    /// The party is lent to a screen (the boxes' Summary of a boxed Pokémon shows it in the party's place): nothing is written
+    /// while it is, so a save never holds the lent party. `boxes_screen` sets it and clears it with the party back.
+    pub(super) party_lent: bool,
 }
 
 /// Quitting does not ask FireRed's save question when the game was saved this recently.
@@ -411,6 +414,7 @@ impl Session {
             autosave: false,
             saved: None,
             save_failed: false,
+            party_lent: false,
         };
         // A new game is Modern: AUTOSAVE on (H-16). A loaded save sets it from its own rules.
         session.autosave = session.state.rules().autosave();
@@ -694,6 +698,9 @@ impl Session {
         if !self.active {
             return Err("Saving is off for this run".into());
         }
+        if self.party_lent {
+            return Err("Close the summary first".into());
+        }
         // Another game's save (by its trainer ID; review N1: an older save of this same game is not one, and keeps
         // its previous file, which holds nothing of another game).
         let same_game = std::fs::read(&self.path)
@@ -775,7 +782,7 @@ pub(super) fn update(
         }
     }
     *last = Some(now);
-    if *due && super::field_screen::may_save(&field, game, battle.active, director.returning()) {
+    if *due && !session.party_lent && super::field_screen::may_save(&field, game, battle.active, director.returning()) {
         *due = false;
         if let Err(e) = session.save_recovery(game) {
             session.error = format!("The autosave could not be written: {e}");
@@ -793,7 +800,7 @@ pub(super) fn on_exit(
     prefs: Res<Preferences>,
     (field, director): (Res<super::field_screen::Field>, Res<super::battle_director::Director>),
 ) {
-    if exits.read().next().is_some() && !prefs.menu && super::field_screen::may_save(&field, &simulation.game, battle.active, director.returning()) {
+    if exits.read().next().is_some() && !prefs.menu && !session.party_lent && super::field_screen::may_save(&field, &simulation.game, battle.active, director.returning()) {
         let _ = session.save_recovery(&simulation.game);
     }
 }

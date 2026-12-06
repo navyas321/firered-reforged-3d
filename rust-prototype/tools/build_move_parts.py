@@ -102,6 +102,8 @@ RULES = [
     (r'HydroCannonBeam|AuroraBeamRing|IceBeam|SignalBeam|HyperBeamOrb|Beam', 'beam'),
     (r'SolarBeamBigOrb|GrowingChargeOrb|GrowingShockWaveOrb|HydroCannonCharge|TailGlowOrb|AbsorptionOrb|StockpileAbsorption|PowerAbsorption', 'charge_orb'),
     (r'Orb', 'orb_homing'),
+    (r'WaterPulseRing', 'ring'),
+    (r'WaterPulseBubble', 'bubbles'),
     (r'WaterGunProjectile|WaterBubbleProjectile|WaterGunDroplet|SprayWaterDroplet|TearDrop|WaterHitSplat|WaterPulse|DiveWaterSplash', 'drops'),
     (r'WaterBubble|ToxicBubble|PoisonBubble|SmallBubblePair|SmallDriftingBubbles|AcidPoison|Bubble', 'bubbles'),
     (r'Whirlpool|MovementWaves|ThinRing|BlendThinRing|Supersonic|Screech|Uproar|HyperVoice|PsywaveRing|Ring', 'ring'),

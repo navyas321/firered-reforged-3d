@@ -36,6 +36,7 @@ mod sound_proof;
 mod battle_screen;
 mod hand_back;
 mod item_flow;
+mod gpu_surface;
 mod gpu_watch;
 mod battle_stage;
 mod move_look;
@@ -548,6 +549,16 @@ fn main() {
             loop {
                 std::thread::park();
             }
+        }
+        // The guard of the swap chain texture runs Bevy's acquire and names its panic itself (`gpu_surface`).
+        if gpu_surface::guarding() {
+            return;
+        }
+        // A panic of presenting the texture, or of a surface torn down under a frame (wgpu's `Surface::present`): written down, and the game ends
+        // with the exit code of a lost device, never an abort.
+        let text = gpu_surface::panic_text(info.payload());
+        if firered_native_prototype::surface_guard::is_surface_panic(&text) {
+            gpu_surface::end(&format!("the surface failed: {text}"));
         }
         // An entry in crash-log.txt first (a windowed game's standard error is seen by nobody), then the default report.
         firered_native_prototype::crash_log::record_panic(info);
@@ -1298,6 +1309,7 @@ fn main() {
         .register_type::<bevy::gltf::GltfSceneExtras>()
         .add_systems(Startup, gpu_watch::watch)
         .add_plugins(gpu_watch::PipelineLog)
+        .add_plugins(gpu_surface::SurfaceGuard)
         // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
         .add_plugins(title_gate::TitleGatePlugin(!qa && !launcher_smoke && !args.iter().any(|a| a == "--launcher")))
         .insert_resource(gpu_watch::Forced(
@@ -1389,6 +1401,7 @@ fn main() {
         .add_systems(Update, hatch_screen::draw.after(evolution_screen::draw))
         .init_resource::<boxes_screen::BoxesScreen>()
         .init_resource::<ride_field::RideAsk>()
+        .init_resource::<ride_field::SelectPicker>()
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, fame_screen::draw, town_map_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
@@ -1451,7 +1464,7 @@ fn main() {
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,
-            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, letsgo_material::tint_skies)
+            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, letsgo_material::tint_skies, letsgo_material::dim_models)
                 .chain()
                 .after(field_screen::update)
                 .after(exhibit::drive)
@@ -1486,7 +1499,8 @@ fn main() {
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
         .init_resource::<portraits::Portraits>()
-        .add_systems(Update, portraits::update)
+        .init_resource::<portraits::BoxPortraits>()
+        .add_systems(Update, (portraits::update, portraits::box_feed, portraits::box_update))
         .add_systems(PreUpdate, style_sheet::drive.after(gamepad::translate))
         .add_systems(PreUpdate, look_sheet::drive.after(gamepad::translate))
         .add_systems(PreUpdate, roam_smoke::drive.after(gamepad::translate))
@@ -1639,7 +1653,7 @@ fn input(
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
-    (mut title_screen, mut welcome, fame): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>),
+    (mut title_screen, mut welcome, fame, picker): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1717,7 +1731,7 @@ fn input(
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() {
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;

@@ -275,6 +275,80 @@ pub struct WallBox {
     pub height: f32,
 }
 
+/// How thick a building's walls are drawn (cells): Let's Go's walls are thin partitions, not blocks of FireRed's cells.
+pub const PARTITION: f32 = 0.2;
+
+/// Not buildings: the Underground Path is a tunnel under the city, its walls are rock (the whole cells stay).
+const NOT_BUILDINGS: [&str; 1] = ["UndergroundPath_"];
+
+/// Whether a room's walls are drawn as partitions: a building the builder makes (rooms.json), not a tunnel.
+pub fn thin_walls(map: &Map) -> bool {
+    room(map).is_some() && !NOT_BUILDINGS.iter().any(|p| map.source.starts_with(p))
+}
+
+/// The walls as drawn. A building's walls (every room rooms.json builds but the tunnel) are thin partitions (`PARTITION`): on each edge
+/// of a wall cell that faces the room, standing on the plane the whole cell's face stood on (what hangs on a wall stays put); a cell
+/// that is one cell thick with room on both opposite sides is ONE partition centred on it (no slot between two), or stays whole where
+/// something hangs on it (centring would move it). `plan.walls` stay the cells (collision and the plan's rules are the cells'). A wall
+/// cell with no room beside it draws nothing, and nor does one a piece fills; the foot ledges and anything that is not a whole cell
+/// are kept.
+pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
+    let walls = &plan.walls;
+    if !thin_walls(map) {
+        return walls.to_vec();
+    }
+    let whole = |b: &WallBox| {
+        let [w, d] = b.rect.size();
+        b.height != LEDGE && (w - 1.).abs() < 0.01 && (d - 1.).abs() < 0.01
+    };
+    let cell = |b: &WallBox| {
+        let [x, z] = b.rect.centre();
+        Cell(x.round() as i32, z.round() as i32)
+    };
+    let solid: std::collections::HashSet<Cell> = walls.iter().filter(|b| whole(b)).map(cell).collect();
+    let mut out = Vec::new();
+    for b in walls {
+        if !whole(b) {
+            out.push(b.clone());
+            continue;
+        }
+        let c = cell(b);
+        // A piece that fills the cell stands in it: the partition is not drawn over it.
+        if plan.pieces.iter().any(|p| p.class != Class::Wall && !p.stand && p.rect.covers(c) > 0.5) {
+            out.push(b.clone());
+            continue;
+        }
+        let (x, z) = (c.0 as f32, c.1 as f32);
+        let open = |d: Cell| {
+            let n = c.offset(d);
+            map.in_bounds(n) && !solid.contains(&n)
+        };
+        let (north, south, west, east) = (open(Cell(0, -1)), open(Cell(0, 1)), open(Cell(-1, 0)), open(Cell(1, 0)));
+        let hung = plan.pieces.iter().any(|p| p.class == Class::Wall && p.cells.contains(&c));
+        if north && south && !west && !east || west && east && !north && !south {
+            if hung {
+                out.push(b.clone());
+            } else if north {
+                out.push(WallBox { rect: Rect { lo: [x - 0.5, z - PARTITION / 2.], hi: [x + 0.5, z + PARTITION / 2.] }, height: b.height });
+            } else {
+                out.push(WallBox { rect: Rect { lo: [x - PARTITION / 2., z - 0.5], hi: [x + PARTITION / 2., z + 0.5] }, height: b.height });
+            }
+            continue;
+        }
+        for (d, lo, hi) in [
+            (Cell(0, 1), [x - 0.5, z + 0.5 - PARTITION], [x + 0.5, z + 0.5]),
+            (Cell(0, -1), [x - 0.5, z - 0.5], [x + 0.5, z - 0.5 + PARTITION]),
+            (Cell(1, 0), [x + 0.5 - PARTITION, z - 0.5], [x + 0.5, z + 0.5]),
+            (Cell(-1, 0), [x - 0.5, z - 0.5], [x - 0.5 + PARTITION, z + 0.5]),
+        ] {
+            if open(d) {
+                out.push(WallBox { rect: Rect { lo, hi }, height: b.height });
+            }
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug)]
 pub struct Piece {
     pub kind: String,
@@ -1110,6 +1184,92 @@ mod tests {
         println!("rooms: {} of {} released rooms in the game's import built (the other {} of the 25 are not in the import); {not_built} keep today's look; {cells} fixture cells in rooms not built", released.len() - not_built, released.len(), 25 - released.len());
         assert!(not_built <= RELEASED_NOT_BUILT, "{not_built} released rooms not built: the count only falls");
         assert!(cells <= FIXTURE_CELLS_NOT_BUILT, "{cells} fixture cells in rooms not built: the count only falls");
+    }
+
+    /// The S.S. ANNE's maps are rooms like the rest and are counted: every one is listed and its plan names every fixture
+    /// (the deck is one whole Let's Go scene, its row says so, and the dock outside is not a room).
+    #[test]
+    fn the_s_s_anne_s_rooms_are_counted_and_built() {
+        let w = world();
+        let mut unbuilt = Vec::new();
+        let mut n = 0;
+        for m in w.maps.iter().filter(|m| m.source.starts_with("SSAnne_") && m.indoor && m.source != "SSAnne_Exterior" && m.source != "SSAnne_Deck") {
+            n += 1;
+            let missing: Vec<String> = (0..m.height() as i32)
+                .flat_map(|z| (0..m.width() as i32).map(move |x| Cell(x, z)))
+                .filter_map(|c| match cell_kind(m, c) { CellKind::Missing(t) => Some(format!("{:?}:{t:#x}", c)), _ => None })
+                .collect();
+            if !built(m) {
+                unbuilt.push(format!("{} (listed {}, status {:?}, missing {:?})", m.source, room(m).is_some(), rooms().rooms.iter().find(|r| r.map == m.source).map(|r| r.status.clone()), missing));
+            }
+        }
+        println!("rooms: {} S.S. ANNE rooms, {} not built: {unbuilt:#?}", n, unbuilt.len());
+        assert_eq!(n, 24, "the ship's 24 rooms");
+        assert!(unbuilt.is_empty(), "{unbuilt:#?}");
+    }
+
+    /// Every building the builder makes has thin walls: no whole cell is left but a ledge, a cell a piece fills or one something hangs on
+    /// between two rooms (a house, a Center, a gym, the ship); what is not a building (the Underground Path's tunnel) keeps its cells.
+    /// The census (cargo test -- --nocapture): maps changed, the whole-cell wall area before and after, the wall cells that face no room.
+    #[test]
+    fn every_building_s_walls_are_partitions_and_the_tunnel_keeps_its_cells() {
+        let w = world();
+        let area = |v: &[WallBox]| v.iter().map(|b| b.rect.size()[0] * b.rect.size()[1]).sum::<f32>();
+        let (mut changed, mut before, mut after, mut faceless) = (0, 0., 0., Vec::new());
+        for m in w.maps.iter().filter(|m| built(m)) {
+            let p = plan(m);
+            let drawn = drawn_walls(m, &p);
+            if !thin_walls(m) {
+                assert_eq!(drawn.len(), p.walls.len(), "{}: not a building, its walls are its cells", m.source);
+                continue;
+            }
+            changed += 1;
+            before += area(&p.walls);
+            after += area(&drawn);
+            let whole_left = drawn.iter().filter(|b| b.height != LEDGE && b.rect.size().iter().all(|s| *s > PARTITION + 0.001)).count();
+            let held = p.pieces.iter().filter(|q| q.class != Class::Wall && !q.stand).count() + p.pieces.iter().filter(|q| q.class == Class::Wall).map(|q| q.cells.len()).sum::<usize>();
+            assert!(whole_left <= held, "{}: {whole_left} whole wall cells left, only {held} held by pieces", m.source);
+            // wall cells that draw nothing: no room beside them
+            let solid: std::collections::HashSet<Cell> = p.walls.iter().map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
+            let nothing = solid.iter().filter(|c| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| !m.in_bounds(c.offset(*d)) || solid.contains(&c.offset(*d)))).count();
+            if nothing > 0 {
+                faceless.push(format!("{} {nothing}", m.source));
+            }
+        }
+        println!("rooms: thin walls in {changed} buildings; whole-cell wall area {before} -> {after}; wall cells facing no room (drawn as nothing): {} maps {faceless:?}", faceless.len());
+        assert!(changed > 60 && after < before / 2., "{changed} buildings, {before} -> {after}");
+        let tunnel = w.maps.iter().find(|m| m.source == "UndergroundPath_NorthSouthTunnel").unwrap();
+        let there = plan(tunnel);
+        assert_eq!(drawn_walls(tunnel, &there).len(), there.walls.len(), "a tunnel keeps its cells");
+        // the ship's corridor: the cabin masses are gone
+        let corridor = w.maps.iter().find(|m| m.source == "SSAnne_1F_Corridor").unwrap();
+        let planned = plan(corridor);
+        assert!(area(&drawn_walls(corridor, &planned)) < area(&planned.walls) / 2.);
+    }
+
+    /// A wall one cell thick with room on both opposite sides draws ONE partition centred on its cell (no slot between two); where
+    /// something hangs on it, it stays whole; a thick mass draws a partition on each face toward the room.
+    #[test]
+    fn a_one_cell_wall_between_two_rooms_is_one_centred_partition() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "SSAnne_1F_Corridor").unwrap();
+        let p = plan(m);
+        let drawn = drawn_walls(m, &p);
+        let cells: std::collections::HashSet<Cell> = p.walls.iter().filter(|b| b.height != LEDGE && b.rect.size().iter().all(|s| (*s - 1.).abs() < 0.01)).map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
+        let open = |c: Cell| m.in_bounds(c) && !cells.contains(&c);
+        let thin_pairs: Vec<Cell> = cells.iter().copied().filter(|c| open(c.offset(Cell(0, -1))) && open(c.offset(Cell(0, 1))) && !open(c.offset(Cell(1, 0))) && !open(c.offset(Cell(-1, 0)))).collect();
+        assert!(!thin_pairs.is_empty(), "the corridor has a one-cell wall between two rooms");
+        for c in thin_pairs {
+            let slabs: Vec<&WallBox> = drawn.iter().filter(|b| b.height != LEDGE && b.rect.covers(c) > 0.).collect();
+            let hung = p.pieces.iter().any(|q| q.class == Class::Wall && q.cells.contains(&c));
+            if hung {
+                assert!(slabs.iter().any(|b| b.rect.size().iter().all(|s| (*s - 1.).abs() < 0.01)), "{c:?}: something hangs on it, it stays whole");
+            } else {
+                assert_eq!(slabs.len(), 1, "{c:?}: one partition, no slot: {slabs:?}");
+                let r = slabs[0].rect;
+                assert!((r.centre()[1] - c.1 as f32).abs() < 1e-3 && (r.size()[1] - PARTITION).abs() < 1e-3, "{c:?}: centred, {PARTITION} thick: {r:?}");
+            }
+        }
     }
 
     /// Test 2: no piece covers more than half of a cell FireRed leaves open, except where one stands on it (FA-8);

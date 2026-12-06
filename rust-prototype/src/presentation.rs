@@ -2583,7 +2583,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         marks.spawn(c, meshes, picture.clone());
     }
     let mut walls = Quads::default();
-    for b in &plan.walls {
+    let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan);
+    for b in &drawn {
         walls.block(b.rect, b.height, look.wall.1);
     }
     // 0.17.2: a cell that blocks the player is never drawn as open floor. A blocking cell its piece leaves open (a counter shorter than
@@ -2595,13 +2596,13 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     // The wall's second picture (a cabin's wood frame), over the sides of the wall blocks that reach the band.
     if let Some(trim) = &look.trim {
         let mut frame = Quads::default();
-        for b in plan.walls.iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH) - 0.01) {
+        for b in drawn.iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH) - 0.01) {
             frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
         }
         frame.spawn(c, meshes, trim.material.clone());
     }
     // RC-11g: the wall's foot is capped.
-    for b in plan.walls.iter().filter(|b| b.height == firered_native_prototype::rooms::LEDGE) {
+    for b in drawn.iter().filter(|b| b.height == firered_native_prototype::rooms::LEDGE) {
         let [cx, cz] = b.rect.centre();
         let [w, d] = b.rect.size();
         block(c, a, Vec3::new(cx, b.height + 0.02, cz), Vec3::new(w, 0.04, d + 0.04), WOOD);
@@ -3530,6 +3531,10 @@ pub(super) struct LetsGoScene(pub String, pub usize);
 /// flag is set (Vermilion's S.S. ANNE, whose `removeobject` sets it when the ship leaves). With MAP SCENES off the fixture shows everyone.
 fn scene_gone(scenery: &models::Scenery, field: &field_screen::Field, session: &super::persistence::Session, p: &Preferences, id: &str, i: usize) -> bool {
     let Some((map, graphics)) = scenery.gone_with.get(&(id.to_string(), i)) else { return false };
+    // The harbour's own ship is taken away when the ship sails: ss_anne_screen draws the sailing one (never two ships).
+    if id == map && field.departure.begun() {
+        return true;
+    }
     if !(p.actor_scenes && p.field_scripts) {
         return false;
     }
@@ -3630,6 +3635,24 @@ pub(super) fn clear_view(world: &firered_native_prototype::World, map: &str, sce
         }
     }
     (pitch.max(PITCH_MOST), MIN_BOOM)
+}
+
+/// C40 (owner: the edge camera takes over too hard): how far toward the camera the view is looked at ahead, in tiles.
+const EDGE_EASE_TILES: f32 = 3.;
+
+/// `clear_view`, eased in over the last tiles before it bites: the view that player would have one and two tiles nearer to what
+/// stands behind him counts for 2/3 and 1/3 of the way, so the lift and the shorter boom begin early and meet the full guard at the
+/// wall instead of snapping there. Never less than `clear_view` at his own place, so RED is kept whole exactly as before.
+pub(super) fn eased_view(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, angle: f32, pitch: f32, longest: f32) -> (f32, f32) {
+    let (mut lifted, mut boom) = clear_view(world, map, scenery, letsgo, target, angle, pitch, longest);
+    let toward = Vec3::new(angle.sin(), 0., angle.cos());
+    for ring in [1., 2.] {
+        let w = 1. - ring / EDGE_EASE_TILES;
+        let (l, b) = clear_view(world, map, scenery, letsgo, target + toward * ring, angle, pitch, longest);
+        lifted = lifted.max(pitch + (l - pitch) * w);
+        boom = boom.min(longest + (b - longest) * w);
+    }
+    (lifted, boom.max(MIN_BOOM))
 }
 
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
@@ -4346,9 +4369,9 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, pitch, frame_boom);
+        let (lifted, distance) = eased_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, pitch, frame_boom);
         let lift = lifted - pitch;
-        rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 12. } else { 3.5 }) * dt).exp()) };
+        rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(p.angle, pitch + rig.3);
         // While it is still being lifted the boom is what that way gives.
         let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
@@ -4567,6 +4590,32 @@ mod tests {
         assert_eq!(squeeze_scale(7., 3., 6.85, 4.2), Vec3::new(1., 1., 3. / 4.2), "the Centers' counter: depth alone");
         assert_eq!(squeeze_scale(0.6, 2., 1., 1.), Vec3::new(0.6, 1., 1.), "width alone, never stretched");
         assert_eq!(squeeze_scale(0.4, 0.4, 1., 1.), Vec3::new(0.4, 1., 0.4), "both, past a half: counted, height kept");
+    }
+
+    /// C40: walking at what stands behind him, the camera's lift and boom move a little each tile (the pull eases in), never
+    /// less than the guard at his own place.
+    #[test]
+    fn the_edge_pull_eases_in_and_keeps_the_guard() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let scenery = models::Scenery::default();
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        // Pewter's south edge, the trees of row 24, a player walking south down column 45 toward them (the camera is south of him).
+        let mut last: Option<(f32, f32)> = None;
+        let mut worst_exact = 0f32;
+        let mut worst_eased = 0f32;
+        let mut prev_exact: Option<f32> = None;
+        for row in 14..=23 {
+            let target = Vec3::new(45., 0., row as f32) + Vec3::Y * 1.15;
+            let (el, eb) = eased_view(&world, "pewter", &scenery, false, target, 0., 0.42, longest);
+            let (xl, xb) = clear_view(&world, "pewter", &scenery, false, target, 0., 0.42, longest);
+            assert!(el >= xl - 1e-4 && eb <= xb + 1e-4, "row {row}: the guard holds ({el} {xl} {eb} {xb})");
+            assert!(eb >= MIN_BOOM, "row {row}: {eb}");
+            if let Some((pl, _)) = last { worst_eased = worst_eased.max(el - pl); }
+            if let Some(px) = prev_exact { worst_exact = worst_exact.max(xl - px); }
+            last = Some((el, eb));
+            prev_exact = Some(xl);
+        }
+        assert!(worst_exact == 0. || worst_eased < worst_exact, "eased {worst_eased} exact {worst_exact}");
     }
 
     /// What stands behind him never pulls the camera under the floor that keeps him whole in the frame: it is lifted over it

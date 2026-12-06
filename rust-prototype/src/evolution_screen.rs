@@ -308,7 +308,7 @@ pub(super) struct Run {
 /// What an in-game trade's scene says and shows besides the Pokémon sent: the other trainer's name, the nickname of the Pokémon that
 /// comes (STR_VAR_1 and STR_VAR_3 of TradeBufferOTnameAndNicknames) and the balls of the two (the player's own, and the POKe BALL
 /// of the one coming).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(super) struct Trade {
     pub ot_name: String,
     pub new_name: String,
@@ -317,6 +317,24 @@ pub(super) struct Trade {
     pub into_form: u8,
     /// FireRed's cable part, or Let's Go's own trade scene where the player's files have it (`trade_scene::mode`).
     pub mode: trade_cable::Mode,
+    /// The sent Pokémon sits in a box (box, place) and is a copy here (D-566): it is read and replaced there, never in the party.
+    pub boxed: Option<(usize, usize, firered_native_prototype::core::Pokemon)>,
+}
+
+/// Two trades are the same when everything but the boxed copy's body is: it is told by where it sits and its species and level.
+impl PartialEq for Trade {
+    fn eq(&self, other: &Self) -> bool {
+        let boxed = |t: &Trade| t.boxed.as_ref().map(|(b, p, m)| (*b, *p, m.species, m.level));
+        self.ot_name == other.ot_name && self.new_name == other.new_name && self.balls == other.balls && self.into_form == other.into_form && self.mode == other.mode && boxed(self) == boxed(other)
+    }
+}
+
+/// The Pokémon a run is about: a trade's boxed one, else the party's in the run's slot.
+fn sent<'a>(run: &'a Run, session: &'a Session) -> Option<&'a firered_native_prototype::core::Pokemon> {
+    match run.trade.as_ref().and_then(|t| t.boxed.as_ref()) {
+        Some((_, _, m)) => Some(m),
+        None => session.state.party.get(run.slot),
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -608,7 +626,7 @@ fn trade_update(run: &mut Run, cues: &mut Cues, incoming: &mut Option<firered_na
             if !cues.started_cry && t >= trade_cable::start(m, trade_cable::Beat::Msg) {
                 // STATE_SEND_MSG: the line and the cry of the Pokémon sent (an egg has none; the game has no eggs).
                 cues.started_cry = true;
-                if let Some(m) = session.state.party.get(run.slot) {
+                if let Some(m) = sent(run, session) {
                     sound.sounds.cry(m.species, CryMode::Normal, 0);
                 }
             }
@@ -637,8 +655,18 @@ fn trade_update(run: &mut Run, cues: &mut Cues, incoming: &mut Option<firered_na
                     *error = e;
                 }
                 state.pokedex.set_form_seen(got.species, got.form);
-                if let Some(place) = state.party.get_mut(run.slot) {
-                    *place = got;
+                match run.trade.as_ref().and_then(|t| t.boxed.as_ref()) {
+                    // A boxed Pokémon's place in its box takes the one that came (D-566); the party is not touched.
+                    Some(&(b, i, _)) => {
+                        if let Some(place) = state.storage.boxes.get_mut(b).and_then(|bx| bx.get_mut(i)) {
+                            *place = Some(got.into());
+                        }
+                    }
+                    None => {
+                        if let Some(place) = state.party.get_mut(run.slot) {
+                            *place = got;
+                        }
+                    }
                 }
             }
             true
@@ -795,13 +823,13 @@ pub(super) fn spawn_actor(c: &mut Commands, catalog: Option<&Catalog>, server: &
 
 /// The model keys of the kind on the stage at the start and of the kind it becomes (a trade's: the one that comes, in its own form).
 pub(super) fn trade_keys(run: &Run, session: &Session) -> (String, String) {
-    let from = session.state.party.get(run.slot).map_or(run.into, |m| m.species);
+    let from = sent(run, session).map_or(run.into, |m| m.species);
     // FV-7, FV-10: the form is drawn: an evolved Pokémon keeps it where the next kind has it; a trade's is the one that comes.
-    let from_form = session.state.party.get(run.slot).map_or(0, |m| m.form);
+    let from_form = sent(run, session).map_or(0, |m| m.form);
     let into_form = run.trade.as_ref().map_or_else(|| if session.data.forms.has(run.into, from_form) { from_form } else { 0 }, |t| t.into_form);
     // SH-3: a shiny Pokemon evolves into its shiny colours too.
-    let shiny = session.state.party.get(run.slot).is_some_and(|m| m.is_shiny());
-    let from_key = session.state.party.get(run.slot).map_or_else(|| models::species_form_key(&session.data, from, from_form), |m| models::pokemon_key(&session.data, m));
+    let shiny = sent(run, session).is_some_and(|m| m.is_shiny());
+    let from_key = sent(run, session).map_or_else(|| models::species_form_key(&session.data, from, from_form), |m| models::pokemon_key(&session.data, m));
     (from_key, models::worn_key(models::species_form_key(&session.data, run.into, into_form), shiny))
 }
 
@@ -856,7 +884,14 @@ pub(super) fn stage(
     };
     let dt = time.delta_secs();
     if st.parts.is_none() {
-        let (from_key, into_key) = trade_keys(run, &session);
+        let from = sent(run, &session).map_or(run.into, |m| m.species);
+        // FV-7, FV-10: the form is drawn: an evolved Pokémon keeps it where the next kind has it; a trade's is the one that comes.
+        let from_form = sent(run, &session).map_or(0, |m| m.form);
+        let into_form = run.trade.as_ref().map_or_else(|| if session.data.forms.has(run.into, from_form) { from_form } else { 0 }, |t| t.into_form);
+        // SH-3: a shiny Pokemon evolves into its shiny colours too.
+        let shiny = sent(run, &session).is_some_and(|m| m.is_shiny());
+        let from_key = sent(run, &session).map_or_else(|| models::species_form_key(&session.data, from, from_form), |m| models::pokemon_key(&session.data, m));
+        let (from_key, into_key) = (from_key, models::worn_key(models::species_form_key(&session.data, run.into, into_form), shiny));
         let aspect = window.single().map_or(16. / 9., |w| (w.width() / w.height().max(1.)).clamp(1., 3.));
         let (h_px, w_px) = (720u32, ((720. * aspect).round() as u32).clamp(720, 2160));
         let image = images.add(Image::new_target_texture(w_px, h_px, TextureFormat::Rgba8UnormSrgb));
@@ -1045,7 +1080,7 @@ pub(super) fn draw(
         return;
     };
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
-    let from = session.state.party.get(run.slot).map_or(run.into, |m| m.species);
+    let from = sent(&run, &session).map_or(run.into, |m| m.species);
     // The new kind from the swap.
     let kind = match run.phase {
         Phase::Hold(s) if s >= SWAP_AT => run.into,

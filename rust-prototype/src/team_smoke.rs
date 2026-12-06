@@ -205,8 +205,8 @@ pub(super) fn drive(
     window: Query<&Window, With<PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
     (menu, pictures, bag, bag_shown, card, dex, live): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<super::dex_model::DexModel>),
-    (option, mut prefs, field_hud): (Res<option_screen::OptionScreen>, ResMut<super::Preferences>, Res<super::field_hud::FieldHud>),
-    (mut fight, mut evo, boxes, sound): (ResMut<battle_screen::Screen>, ResMut<evolution_screen::Evolution>, Res<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>),
+    (option, mut prefs, field_hud, chart_boxes, help_boxes): (Res<option_screen::OptionScreen>, ResMut<super::Preferences>, Res<super::field_hud::FieldHud>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<pokemon_screen::EvChartBox>>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<super::ui_parts::HelpBox>>),
+    (mut fight, mut evo, mut boxes, sound, kept): (ResMut<battle_screen::Screen>, ResMut<evolution_screen::Evolution>, ResMut<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>, Res<portraits::BoxPortraits>),
     (mut field, director): (ResMut<super::field_screen::Field>, Res<super::battle_director::Director>),
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -250,6 +250,13 @@ pub(super) fn drive(
             }
         }
         out
+    };
+    // Nothing covers the SKILLS page's chart: the text box's top edge is below the chart box's bottom (physical pixels), or there is no text box.
+    let chart_clear = || -> (bool, String) {
+        let Some(chart) = chart_boxes.iter().next() else { return (false, "no chart".into()) };
+        let bottom = chart.1.translation.y + chart.0.size().y / 2.;
+        let tops: Vec<f32> = help_boxes.iter().map(|(n, t)| t.translation.y - n.size().y / 2.).collect();
+        (tops.iter().all(|top| *top >= bottom), format!("chart bottom {bottom:.0}, text boxes' tops {tops:?}"))
     };
     let species = |session: &persistence::Session| session.state.party.iter().map(|m| m.species).collect::<Vec<_>>();
     let limit = if sm.strip || sm.lesson { 60_000 } else { 20_000 };
@@ -726,6 +733,8 @@ pub(super) fn drive(
             sm.check("the infected member's card carries PKRS", shown.pokerus.iter().any(|w| *w == "PKRS"), format!("{:?}", shown.pokerus));
             let pad_prompt = shown.prompts.iter().any(|(_, a)| a == "JUDGE");
             sm.check("the bar names the JUDGE's key once the aide has given it", pad_prompt, format!("{:?}", shown.prompts));
+            let (clear, why) = chart_clear();
+            sm.check("SKILLS: the text box and the bar leave the EV chart whole", clear, why);
             shot(sm, &mut c, "team-summary-skills");
             // The picture is taken at the end of a later frame: A waits for it.
             sm.step = 172;
@@ -1736,6 +1745,25 @@ pub(super) fn drive(
             sm.check("X on the POKeMON screen opens the BOXES: the party and BOX 1's 30 slots", ok, format!("open {}, {b:?}", boxes.open));
             let wide = overflow(boxes.root);
             sm.check("the BOXES: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            // D-568: BOX 1 holds a dozen kinds (FARFETCH'D among them); every slot must be drawn from its model.
+            let persistence::Session { data, state, .. } = &mut *session;
+            let kinds = ["BULBASAUR", "CHARMANDER", "SQUIRTLE", "PIDGEY", "RATTATA", "PIKACHU", "SANDSHREW", "NIDORAN_F", "ZUBAT", "FARFETCHD", "MAGIKARP", "SNORLAX"];
+            for (i, k) in kinds.iter().enumerate() {
+                let mon = firered_native_prototype::core::Pokemon::create(data, &mut state.rng, data.ids[&format!("SPECIES_{k}")], 12 + i as u8, 15, None, firered_native_prototype::core::OtId::Player, state.trainer_id).unwrap();
+                state.storage.boxes[0][i] = Some(mon.into());
+            }
+            sm.step = 1320;
+            sm.wait = 10;
+        }
+        1320 => {
+            if kept.busy() && sm.frames < 20_000 {
+                sm.wait = 10;
+                return;
+            }
+            let key = |b: &firered_native_prototype::core::BoxPokemon| super::models::box_pokemon_key(&session.data, b);
+            let slots = &session.state.storage.boxes[0];
+            let flat = slots.iter().flatten().filter(|b| kept.model(&key(b)).is_none()).count();
+            sm.check("BOX 1: every Pokemon in it is drawn from its model (3D), none from FireRed's 2D picture", flat == 0 && slots.iter().flatten().count() >= 12, format!("{flat} flat of {}", slots.iter().flatten().count()));
             shot(sm, &mut c, "boxes");
             sm.step = 133;
             sm.wait = 10;
@@ -1747,7 +1775,12 @@ pub(super) fn drive(
             sm.wait = 10;
         }
         134 => {
-            sm.check("A on a party Pokemon shows MOVE, DEPOSIT, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "DEPOSIT", "CANCEL"]), format!("{:?}", boxes.shown.actions));
+            sm.check("A on a party Pokemon shows MOVE, SUMMARY, DEPOSIT, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "DEPOSIT", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 1340;
+            sm.wait = 6;
+        }
+        1340 => {
             keys.press(KeyCode::ArrowDown);
             sm.step = 135;
             sm.wait = 6;
@@ -1762,6 +1795,55 @@ pub(super) fn drive(
             let ok = session.state.party.len() == party_before - 1 && boxes.shown.count == box_before + 1;
             sm.check("DEPOSIT moves it from the party into BOX 1", ok, format!("party {party_before} -> {}, box {box_before} -> {}", session.state.party.len(), boxes.shown.count));
             shot(sm, &mut c, "boxes-deposited");
+            // SUMMARY on a boxed Pokemon (the owner's find): the cursor on BOX 1's first place, A, SUMMARY.
+            boxes.cursor = super::boxes_screen::Place::Box(0);
+            sm.step = 1360;
+            sm.wait = 10;
+        }
+        1360 => {
+            keys.press(KeyCode::Space);
+            sm.step = 1361;
+            sm.wait = 10;
+        }
+        1361 => {
+            sm.check("A on a boxed Pokemon shows MOVE, SUMMARY, WITHDRAW, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "WITHDRAW", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 1362;
+            sm.wait = 6;
+        }
+        1362 => {
+            keys.press(KeyCode::Space);
+            sm.step = 1363;
+            sm.wait = 30;
+        }
+        1363 => {
+            sm.check("SUMMARY opens the summary screen over the boxes", boxes.viewing() && matches!(team.mode, team_screen::Mode::Summary(_)), format!("{:?} viewing {}", team.mode, boxes.viewing()));
+            shot(sm, &mut c, "box-summary-info");
+            // The picture is taken at the end of a later frame: the next key waits for it.
+            sm.step = 1366;
+            sm.wait = 10;
+        }
+        1366 => {
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 1364;
+            sm.wait = 30;
+        }
+        1364 => {
+            sm.check("RIGHT turns the box summary to SKILLS, still over the boxes", boxes.viewing() && team.open && matches!(team.mode, team_screen::Mode::Summary(1)), format!("{:?} viewing {} open {}", team.mode, boxes.viewing(), team.open));
+            let (clear, why) = chart_clear();
+            sm.check("the box's SKILLS: the text box leaves the EV chart whole", clear, why);
+            shot(sm, &mut c, "box-summary-skills");
+            sm.step = 1367;
+            sm.wait = 10;
+        }
+        1367 => {
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 1365;
+            sm.wait = 30;
+        }
+        1365 => {
+            sm.check("B closes the box's summary and the box is back where it was", !boxes.viewing() && boxes.open && boxes.cursor == super::boxes_screen::Place::Box(0), format!("viewing {} cursor {:?}", boxes.viewing(), boxes.cursor));
+            sm.check("the START menu did not open over the boxes when the summary closed", !menu.open && boxes.open && !session.party_lent, format!("menu {}, lent {}", menu.open, session.party_lent));
             keys.press(KeyCode::ShiftLeft);
             sm.step = 137;
             sm.wait = 20;
@@ -1925,7 +2007,7 @@ pub(super) fn drive(
                         && session.state.events.flag_get(0x248),
                     format!("{:?}", got.map(|m| (m.species, m.nickname.clone(), m.ot_name.clone(), m.friendship))),
                 );
-                sm.step = if sm.lesson { 420 } else { 99 };
+                sm.step = 5080;
                 sm.wait = 5;
                 return;
             };
@@ -1953,6 +2035,73 @@ pub(super) fn drive(
                 keys.press(KeyCode::Space);
             }
             sm.wait = 1;
+        }
+        // D-566, an in-game trade of a BOXED Pokemon through the real path (Vermilion's ELYSSA wants a SPEAROW for her FARFETCH'D): a SPEAROW is
+        // put in box 1's last place, the script asks (YES), X on the chooser opens the boxes, A on the SPEAROW chooses it, the scene runs,
+        // A ends it: the FARFETCH'D sits in that box place, the party is as it was, and the trade's flag is set.
+        5080 => {
+            let persistence::Session { data, state, .. } = &mut *session;
+            match firered_native_prototype::encounter::create_land_mon(data, state, "SPEAROW", 9) {
+                Ok(spearow) => {
+                    state.storage.boxes[0][29] = Some(firered_native_prototype::core::BoxPokemon::from(spearow));
+                    sm.trade_slot = state.party.len();
+                    s.game.pending_script = Some(("VermilionCity_House2_EventScript_Elyssa".into(), "ELYSSA".into()));
+                    s.game.script_locked = true;
+                    prefs.field_scripts = true;
+                    prefs.actor_scenes = true;
+                    sm.strip_shot = 0;
+                    sm.step_frames = 0;
+                    sm.step = 5081;
+                }
+                Err(e) => {
+                    sm.check("a SPEAROW to box", false, e);
+                    sm.step = if sm.lesson { 420 } else { 99 };
+                }
+            }
+            sm.wait = 1;
+        }
+        5081 => {
+            // The boxes, opened by the chooser: the cursor on the SPEAROW, A.
+            if boxes.open && boxes.choosing {
+                boxes.box_id = 0;
+                boxes.cursor = super::boxes_screen::Place::Box(29);
+                keys.press(KeyCode::Space);
+                sm.wait = 6;
+                return;
+            }
+            if team.open && team.mode == team_screen::Mode::Choose {
+                sm.check("a trade's chooser offers the boxes (X BOXES)", team.trade_boxes && shown.prompts.iter().any(|(_, a)| a == "BOXES"), format!("{} {:?}", team.trade_boxes, shown.prompts));
+                keys.press(KeyCode::KeyX);
+                sm.wait = 6;
+                return;
+            }
+            if let Some(run) = evo.run.clone() {
+                sm.strip_shot = 1;
+                if matches!(run.phase, evolution_screen::Phase::Done) {
+                    keys.press(KeyCode::Space);
+                }
+                sm.wait = 4;
+                return;
+            }
+            if sm.strip_shot == 0 || s.game.script_locked || s.game.dialogue.is_some() {
+                sm.step_frames += 1;
+                if sm.step_frames % 4 == 0 {
+                    keys.press(KeyCode::Space);
+                }
+                sm.wait = 1;
+                return;
+            }
+            let farfetchd = session.data.ids["SPECIES_FARFETCHD"];
+            let boxed = session.state.storage.boxes[0][29].clone().and_then(|b| b.into_pokemon(&session.data).ok());
+            sm.check(
+                "the boxed SPEAROW is traded in its place: the FARFETCH'D sits in box 1's last place, the trade's flag is set",
+                boxed.as_ref().is_some_and(|m| m.species == farfetchd && session.state.is_other_trainer(m)) && session.state.events.flag_get(0x24D),
+                format!("{:?}", boxed.map(|m| (m.species, m.nickname.clone()))),
+            );
+            sm.check("the party is as it was: no one came in, no one left", session.state.party.len() == sm.trade_slot && !session.state.party.iter().any(|m| m.species == farfetchd), format!("{} in the party", session.state.party.len()));
+            sm.check("the save holds it as one step", s.game.dialogue.is_none() && session.snapshot(&s.game).is_ok(), String::new());
+            sm.step = if sm.lesson { 420 } else { 99 };
+            sm.wait = 5;
         }
         // A on a person runs that person's own script (BL-3248, rule 16): from the real A key (Space) through the key table and the field's update
         // to the person's script label having started. Nothing is named: the first people of the world's maps that have a script and no service.
