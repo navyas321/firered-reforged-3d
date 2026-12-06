@@ -431,27 +431,6 @@ fn disc_size(mode: &Mode) -> f32 {
     }
 }
 
-/// One column of the compare panel: the head word, then the move's name with its type badge, its numbers and its line, wrapped in
-/// the column. `facts` None is the FORGET column of the NEW card: `kept` says nothing is forgotten.
-fn compare_column(p: &mut ChildSpawnerCommands, kit: &Kit, head: &str, facts: Option<&MoveFacts>, kept: &str) {
-    p.spawn(Node { flex_grow: 1., flex_basis: px(0.), min_width: px(0.), flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|col| {
-        col.spawn(kit.text(t::NUMBER, head, t::INK_SOFT));
-        match facts {
-            Some(f) => {
-                col.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
-                    r.spawn(kit.text(t::ROW_NAME, f.name.clone(), t::INK));
-                    parts::type_chip(r, kit, f.ty);
-                });
-                col.spawn(kit.text(t::NUMBER, f.numbers(), t::INK));
-                col.spawn(kit.text(t::BODY_SMALL, f.line.clone(), t::INK_SOFT));
-            }
-            None => {
-                col.spawn(kit.text(t::BODY_SMALL, kept.to_string(), t::INK_SOFT));
-            }
-        }
-    });
-}
-
 /// The highlighted move on the MOVES page and its menus: the Summary's own cursor, or the one FORGET A MOVE is on.
 fn highlighted(team: &Team, known: usize) -> usize {
     match team.mode {
