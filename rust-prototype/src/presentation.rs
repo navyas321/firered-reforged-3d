@@ -207,6 +207,64 @@ fn weave() -> Image {
     image
 }
 
+/// Side of the water picture, in pixels; it repeats once every `WATER_TILES` tiles.
+const WATER_N: usize = 128;
+const WATER_TILES: f32 = 4.;
+
+/// One pixel of the water: the sea's blue with soft crossing ripples and a few bright glints, made of waves that fit the picture a whole
+/// number of times so its edges meet (it repeats).
+pub(super) fn water_pixel(x: usize, y: usize) -> [u8; 3] {
+    let (u, v) = (x as f32 / WATER_N as f32 * std::f32::consts::TAU, y as f32 / WATER_N as f32 * std::f32::consts::TAU);
+    let ripple = (3. * u + 2. * (2. * v).sin()).sin() * 0.5 + (2. * v + 3. * (u).cos()).sin() * 0.5 + (5. * (u + v)).sin() * 0.25;
+    let glint = ((4. * u).sin() * (4. * v).sin() * (3. * (u - v)).sin()).max(0.).powi(3);
+    let k = (0.5 + 0.22 * ripple).clamp(0., 1.);
+    let (base, light) = ([62., 150., 212.], [122., 205., 240.]);
+    let mut out = [0u8; 3];
+    for i in 0..3 {
+        out[i] = (base[i] + (light[i] - base[i]) * k + 90. * glint).clamp(0., 255.) as u8;
+    }
+    out
+}
+
+/// The water's picture (repeating).
+pub(super) fn water_image() -> Image {
+    use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let mut data = Vec::with_capacity(WATER_N * WATER_N * 4);
+    for y in 0..WATER_N {
+        for x in 0..WATER_N {
+            let [r, g, b] = water_pixel(x, y);
+            data.extend([r, g, b, 255]);
+        }
+    }
+    let mut image = Image::new(Extent3d { width: WATER_N as u32, height: WATER_N as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
+}
+
+/// The material every water surface of the field is drawn with (a room's pool, a pond, the sea, a map's water blocks): the picture above,
+/// moving (`flow_water`). It was a flat blue.
+pub(super) fn water_material(images: &mut Assets<Image>) -> StandardMaterial {
+    StandardMaterial {
+        base_color_texture: Some(images.add(water_image())),
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(1. / WATER_TILES)),
+        perceptual_roughness: 0.35,
+        reflectance: 0.3,
+        ..default()
+    }
+}
+
+/// The water drifts: its picture slides slowly along two directions as the seconds go.
+pub(super) fn flow_water(time: Res<Time>, art: Res<Art>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    let Some(m) = materials.get_mut(&art.water()) else { return };
+    let t = time.elapsed_secs();
+    m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::splat(1. / WATER_TILES), 0., Vec2::new(t * 0.018, t * 0.011));
+}
+
 /// A flat rounded rectangle on the floor, `lo` to `hi` (x, z) at height `y`, its texture laid in world
 /// space (four repeats per tile), facing up.
 fn rounded_plate(lo: Vec2, hi: Vec2, radius: f32, y: f32) -> Mesh {
@@ -437,6 +495,8 @@ pub(super) fn setup(
             })
         })
         .collect();
+    let mut colors: Vec<Handle<StandardMaterial>> = colors;
+    colors[WATER] = materials.add(water_material(&mut images));
     // Kit ground textures repeat (the ground drawn from FireRed's layout lays them in world space).
     let repeat = |s: &mut bevy::image::ImageLoaderSettings| {
         s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
@@ -4324,6 +4384,26 @@ pub(super) fn animate(
 
 #[cfg(test)]
 mod tests {
+    /// C36: every water surface the field draws takes this one material (a room's pool, a pond, the sea, a water block), and it has a
+    /// picture that is not a flat colour, repeats seamlessly and moves.
+    #[test]
+    fn the_water_has_a_texture_that_is_not_flat_and_repeats() {
+        use super::{water_image, water_material, water_pixel, WATER_N};
+        let mut images = bevy::prelude::Assets::<bevy::prelude::Image>::default();
+        let m = water_material(&mut images);
+        assert!(m.base_color_texture.is_some(), "the water has its picture");
+        assert_ne!(m.uv_transform, bevy::math::Affine2::IDENTITY);
+        let lum = |p: [u8; 3]| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
+        let all: Vec<u32> = (0..WATER_N).flat_map(|y| (0..WATER_N).map(move |x| lum(water_pixel(x, y)))).collect();
+        let (lo, hi) = (all.iter().min().unwrap(), all.iter().max().unwrap());
+        assert!(hi - lo > 60, "not a flat colour: {lo}..{hi}");
+        // Seamless: the step across the edge is no bigger than the largest step inside.
+        let step = |a: [u8; 3], b: [u8; 3]| lum(a).abs_diff(lum(b));
+        let inside = (0..WATER_N - 1).map(|x| step(water_pixel(x, 5), water_pixel(x + 1, 5))).max().unwrap();
+        let across = step(water_pixel(WATER_N - 1, 5), water_pixel(0, 5));
+        assert!(across <= inside.max(8), "the edges meet: {across} vs {inside}");
+        assert_eq!(water_image().width(), WATER_N as u32);
+    }
     /// BS-7, through the real path of the gust: a big hit's mark event is taken into the gust, grass near it leans away and a tree sways, one
     /// beyond the radius is not touched, and when the seconds are over every piece is exactly as the wind alone leaves it.
     #[test]

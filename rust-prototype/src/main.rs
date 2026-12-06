@@ -1305,6 +1305,7 @@ fn main() {
             move || on
         }))
         .add_systems(Startup, presentation::setup)
+        .add_systems(Update, presentation::flow_water)
         .add_systems(Startup, models::setup)
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)
