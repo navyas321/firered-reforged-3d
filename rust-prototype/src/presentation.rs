@@ -2583,7 +2583,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         marks.spawn(c, meshes, picture.clone());
     }
     let mut walls = Quads::default();
-    for b in &plan.walls {
+    let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan.walls);
+    for b in &drawn {
         walls.block(b.rect, b.height, look.wall.1);
     }
     // 0.17.2: a cell that blocks the player is never drawn as open floor. A blocking cell its piece leaves open (a counter shorter than
@@ -2595,13 +2596,13 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     // The wall's second picture (a cabin's wood frame), over the sides of the wall blocks that reach the band.
     if let Some(trim) = &look.trim {
         let mut frame = Quads::default();
-        for b in plan.walls.iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH) - 0.01) {
+        for b in drawn.iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH) - 0.01) {
             frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
         }
         frame.spawn(c, meshes, trim.material.clone());
     }
     // RC-11g: the wall's foot is capped.
-    for b in plan.walls.iter().filter(|b| b.height == firered_native_prototype::rooms::LEDGE) {
+    for b in drawn.iter().filter(|b| b.height == firered_native_prototype::rooms::LEDGE) {
         let [cx, cz] = b.rect.centre();
         let [w, d] = b.rect.size();
         block(c, a, Vec3::new(cx, b.height + 0.02, cz), Vec3::new(w, 0.04, d + 0.04), WOOD);
