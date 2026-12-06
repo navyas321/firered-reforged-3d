@@ -818,7 +818,7 @@
       "start": "P08",
       "after": "The SAPPHIRE handed to CELIO",
       "end": "MEWTWO fought (Cerulean Cave's three floors)",
-      "written": false,
+      "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_FOUGHT_MEWTWO", "number": "0x2BC"}
       ],
@@ -837,7 +837,7 @@
       "start": "P09",
       "after": "MEWTWO fought (Cerulean Cave's three floors)",
       "end": "The Hall of Fame again (the League's second teams)",
-      "written": false,
+      "written": true,
       "proofs": [
         {
           "kind": "flag",
@@ -866,7 +866,7 @@
       "start": "P10",
       "after": "The Hall of Fame again (the League's second teams)",
       "end": "The Trainer Tower's roof, one mode",
-      "written": false,
+      "written": true,
       "proofs": [
         {
           "kind": "var",
@@ -891,7 +891,7 @@
       "start": "P11",
       "after": "The Trainer Tower's roof, one mode",
       "end": "ARTICUNO fought in the Seafoam Islands",
-      "written": false,
+      "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_FOUGHT_ARTICUNO", "number": "0x2BE"}
       ],
@@ -910,7 +910,7 @@
       "start": "P12",
       "after": "ARTICUNO fought in the Seafoam Islands",
       "end": "Navel Rock and Birth Island (the tickets as the game gives them: check first)",
-      "written": false,
+      "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_FOUGHT_LUGIA", "number": "0x2F2"},
         {"kind": "flag", "name": "FLAG_FOUGHT_HO_OH", "number": "0x2F3"},
@@ -933,7 +933,7 @@
       "start": "P13",
       "after": "Navel Rock and Birth Island (the tickets as the game gives them: check first)",
       "end": "One Master Trainer beaten (the game's own, master_trainers.rs)",
-      "written": false,
+      "written": true,
       "proofs": [],
       "makes": {"flags": [], "vars": [], "items": []}
     },
@@ -943,7 +943,7 @@
       "start": "P14",
       "after": "One Master Trainer beaten (the game's own, master_trainers.rs)",
       "end": "MELTAN met (PR #458)",
-      "written": false,
+      "written": true,
       "proofs": [],
       "makes": {"flags": [], "vars": [], "items": []}
     }

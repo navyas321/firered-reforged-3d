@@ -79,6 +79,7 @@ mod story_smoke_soul;
 mod story_smoke_marsh;
 mod story_smoke_thunder;
 mod story_smoke_league;
+mod story_smoke_after;
 mod story_smoke_volcano;
 // The play test's route (playtest-route.json) and the watcher that writes a bug's record the moment it is hit (0.18.0). The route's readers
 // for the runner and the state-maker come with their own pieces.
