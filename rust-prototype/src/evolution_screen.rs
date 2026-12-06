@@ -703,6 +703,10 @@ impl Stage {
     pub fn image(&self) -> Option<Handle<Image>> {
         self.parts.as_ref().map(|p| p.image.clone())
     }
+    /// The stage's own camera (the trade scene turns it off while Let's Go's scene draws into the same picture).
+    pub fn camera(&self) -> Option<Entity> {
+        self.parts.as_ref().map(|p| p.camera)
+    }
 }
 
 /// The full-screen white over the stage (the burst's flash), under the text box.

@@ -16,7 +16,9 @@ use super::persistence::Session;
 use super::trade_cable::{self, Mode};
 use bevy::camera::{visibility::RenderLayers, RenderTarget};
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::gltf::{Gltf, GltfAssetLabel};
+use bevy::asset::RenderAssetUsages;
+use bevy::gltf::{Gltf, GltfAssetLabel, GltfMaterialExtras, GltfMaterialName};
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::prelude::*;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -159,7 +161,89 @@ struct Piece {
     name: String,
 }
 
+/// The look of each material of the scene's models. The files' own materials are Let's Go's effect shaders (FxMulti01) over effect pictures
+/// the importer does not read, so each is drawn here by what it is for: the backdrop's sky, the light streaks and haze across it, the glow at
+/// the pipes' mouth, the floor and the pipes (their names are Let's Go's own).
+struct Looks {
+    sky: Handle<StandardMaterial>,
+    streaks: Handle<StandardMaterial>,
+    haze: Handle<StandardMaterial>,
+    glow: Handle<StandardMaterial>,
+    floor: Handle<StandardMaterial>,
+    pipe: Handle<StandardMaterial>,
+    pipe_back: Handle<StandardMaterial>,
+}
+
+fn picture(w: usize, h: usize, pixel: impl Fn(f32, f32) -> [u8; 4]) -> Image {
+    let mut data = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            data.extend(pixel((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32));
+        }
+    }
+    Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
+}
+
+/// A small steady hash for the streaks' brightness.
+fn hash(n: u32) -> f32 {
+    let mut x = n.wrapping_mul(0x9E37_79B1) ^ 0x85EB_CA6B;
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2C1B_3C6D);
+    x ^= x >> 12;
+    (x & 0xFFFF) as f32 / 65535.
+}
+
+fn looks(images: &mut Assets<Image>, mats: &mut Assets<StandardMaterial>) -> Looks {
+    let lerp = |a: f32, b: f32, k: f32| a + (b - a) * k;
+    // Deep indigo above and below, a brighter violet-blue band in the middle.
+    let sky = images.add(picture(4, 128, |_u, v| {
+        let k = 1. - (v * 2. - 1.).abs();
+        [(lerp(6., 40., k)) as u8, lerp(8., 38., k) as u8, lerp(40., 120., k) as u8, 255]
+    }));
+    // Streaks of light: columns of uneven brightness, fading along their length.
+    let streaks = images.add(picture(256, 32, |u, v| {
+        let col = hash((u * 256.) as u32);
+        let a = if col > 0.78 { (col - 0.78) / 0.22 } else { 0. } * (1. - (v * 2. - 1.).abs()).powf(1.5);
+        [255, 255, 255, (a * 255.) as u8]
+    }));
+    let radial = |core: f32| {
+        picture(128, 128, move |u, v| {
+            let (dx, dy) = (u * 2. - 1., v * 2. - 1.);
+            let r = (dx * dx + dy * dy).sqrt().min(1.);
+            [255, 255, 255, ((1. - r).powf(core) * 255.) as u8]
+        })
+    };
+    let (glow_tex, floor_tex) = (images.add(radial(1.6)), images.add(radial(0.7)));
+    let unlit = |color: Color, texture: Option<Handle<Image>>, mode: AlphaMode| StandardMaterial { base_color: color, base_color_texture: texture, unlit: true, alpha_mode: mode, double_sided: true, cull_mode: None, ..default() };
+    Looks {
+        sky: mats.add(unlit(Color::WHITE, Some(sky), AlphaMode::Opaque)),
+        streaks: mats.add(unlit(Color::srgba(0.55, 0.78, 1., 0.9), Some(streaks), AlphaMode::Add)),
+        haze: mats.add(unlit(Color::srgba(0.3, 0.4, 0.9, 0.35), Some(glow_tex.clone()), AlphaMode::Add)),
+        glow: mats.add(unlit(Color::srgba(0.7, 0.88, 1., 0.9), Some(glow_tex), AlphaMode::Add)),
+        floor: mats.add(unlit(Color::srgba(0.1, 0.16, 0.42, 0.9), Some(floor_tex), AlphaMode::Blend)),
+        pipe: mats.add(unlit(Color::srgba(0.6, 0.85, 1., 0.5), None, AlphaMode::Add)),
+        pipe_back: mats.add(unlit(Color::srgba(0.3, 0.5, 0.9, 0.3), None, AlphaMode::Add)),
+    }
+}
+
+impl Looks {
+    /// The look of the material named `name` (Let's Go's names), None for one this scene does not draw.
+    fn of(&self, name: &str) -> Option<Handle<StandardMaterial>> {
+        Some(match name {
+            "Bg_backMT" | "trade_BG_back2MT" => self.sky.clone(),
+            "Bg_fxMT" | "trade_BG_lineMT" => self.streaks.clone(),
+            "Bg_grdMT" | "trade_BG_smoke" => self.haze.clone(),
+            "CenterMT" => self.glow.clone(),
+            "field_obonMT" => self.floor.clone(),
+            n if n.ends_with("_backMT") => self.pipe_back.clone(),
+            n if n.starts_with("tube") || n.starts_with("tubu") => self.pipe.clone(),
+            _ => return None,
+        })
+    }
+}
+
 struct Parts {
+    looks: Looks,
     camera: Entity,
     light: Entity,
     pieces: Vec<Piece>,
@@ -198,8 +282,8 @@ pub(super) fn update(
     catalog: Option<Res<Catalog>>,
     server: Res<AssetServer>,
     gltfs: Res<Assets<Gltf>>,
-    (mut meshes, mut mats, mut field_mats, mut graphs): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>, ResMut<Assets<FieldMaterial>>, ResMut<Assets<AnimationGraph>>),
-    (children, names, globals, mesh_mats): (Query<&Children>, Query<&Name>, Query<&GlobalTransform>, Query<&MeshMaterial3d<FieldMaterial>>),
+    (mut meshes, mut mats, mut field_mats, mut graphs, mut images): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>, ResMut<Assets<FieldMaterial>>, ResMut<Assets<AnimationGraph>>, ResMut<Assets<Image>>),
+    (children, names, globals, mesh_mats, material_names): (Query<&Children>, Query<&Name>, Query<&GlobalTransform>, Query<&MeshMaterial3d<FieldMaterial>>, Query<&GltfMaterialName>),
     (mut transforms, mut players, mut cameras, mut visibility, mut flash, mut projections): (
         Query<&mut Transform>,
         Query<&mut AnimationPlayer>,
@@ -251,7 +335,7 @@ pub(super) fn update(
                 Piece { entity, gltf: server.load(format!("letsgo_effects/trade/{}", p.file)), start: p.start, until: part_end(p), node: None, locators: Vec::new(), name: p.name.clone() }
             })
             .collect();
-        scene.parts = Some(Parts { camera, light, pieces, old, new, balls });
+        scene.parts = Some(Parts { looks: looks(&mut images, &mut mats), camera, light, pieces, old, new, balls });
         return;
     }
     let Some(p) = scene.parts.as_mut() else { return };
@@ -266,10 +350,17 @@ pub(super) fn update(
     for mut bg in &mut flash {
         bg.0 = Color::srgba(0., 0., 0., trade_cable::fade(t));
     }
+    // The scene is the only camera into the picture while it is on (a second camera into a picture does not clear it).
     if let Ok(mut cam) = cameras.get_mut(p.camera) {
         cam.is_active = on;
     }
+    if let Some(stage_camera) = stage.camera() {
+        if let Ok(mut cam) = cameras.get_mut(stage_camera) {
+            cam.is_active = !on;
+        }
+    }
     let (pos, rot, fov, near, far) = camera_at(manifest, f);
+    let far = far.max(300.);
     if let Ok(mut tf) = transforms.get_mut(p.camera) {
         *tf = Transform { translation: AT + pos, rotation: rot, scale: Vec3::ONE };
     }
@@ -287,6 +378,15 @@ pub(super) fn update(
             }
             for e in &all {
                 c.entity(*e).insert(layers.clone());
+                // Each mesh is drawn by what its material is for (`Looks`); one the scene does not draw is hidden.
+                if let Ok(name) = material_names.get(*e) {
+                    let mut mesh = c.entity(*e);
+                    mesh.remove::<(GltfMaterialExtras, MeshMaterial3d<FieldMaterial>, MeshMaterial3d<StandardMaterial>)>();
+                    match p.looks.of(&name.0) {
+                        Some(look) => mesh.insert(MeshMaterial3d(look)),
+                        None => mesh.insert(Visibility::Hidden),
+                    };
+                }
             }
             let clip = gltf.named_animations.get("Play").cloned();
             let player = all.iter().copied().find(|e| players.get(*e).is_ok());

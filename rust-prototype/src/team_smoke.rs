@@ -101,7 +101,7 @@ const TRADE_LINES: [&str; 7] = ["will be
 sent to REYLEY.", "Bye-bye,", "", "", "", "REYLEY sent over MIMIEN.", "Take good care of MIMIEN!"];
 /// With Let's Go's trade scene (the player's files): the first line, "Bye-bye", the scene's opening on the stage, the ball's change taking the
 /// Pokemon in, the ball leaving, the pipes, the other ball landing, its opening, the new one's line; then "Take good care".
-const LETS_STILLS: [f32; 9] = [1.5, 2.8, 4.0, 5.75, 7.6, 11.25, 14.9, 17.1, 18.1];
+const LETS_STILLS: [f32; 9] = [1.5, 2.45, 4.0, 5.75, 7.6, 11.25, 14.9, 17.1, 18.1];
 const LETS_LINES: [&str; 10] = ["will be
 sent to REYLEY.", "Bye-bye,", "", "", "", "", "", "", "REYLEY sent over MIMIEN.", "Take good care of MIMIEN!"];
 
