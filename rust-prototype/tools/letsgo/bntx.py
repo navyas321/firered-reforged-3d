@@ -73,3 +73,23 @@ def export(d, outdir):
         except Exception as e:
             print('  skip', t['name'], hex(t['fmt']), e)
     return names
+
+
+def export_once(blobs, outdir):
+    """Export every BNTX in `blobs` into `outdir` unless it already exists, so that several processes asking at once never read
+    a folder another is still filling: the pictures are written beside it and the folder appears whole, in one rename."""
+    import shutil, uuid
+    if os.path.isdir(outdir):
+        return
+    tmp = '%s.part%s' % (outdir, uuid.uuid4().hex)
+    shutil.rmtree(tmp, ignore_errors=True)
+    for d in blobs:
+        if d[:4] == b'BNTX':
+            export(d, tmp)
+    os.makedirs(tmp, exist_ok=True)
+    try:
+        os.rename(tmp, outdir)
+    except OSError:
+        shutil.rmtree(tmp, ignore_errors=True)
+        if not os.path.isdir(outdir):
+            raise

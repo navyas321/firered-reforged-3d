@@ -23,6 +23,7 @@ This is a new kind of import (MR-8): it reads room models only and changes nothi
 Needs numpy-free Python 3.10+ with lz4, texture2ddecoder and Pillow (as the other Let's Go importers).
 """
 import bisect
+import glob
 import hashlib
 import json
 import math
@@ -36,12 +37,13 @@ import bntx  # noqa: E402
 import gf2glb  # noqa: E402
 import gfbmdl  # noqa: E402
 import piece_tops  # noqa: E402
+import room_cover  # noqa: E402
 import gfpak  # noqa: E402
 from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 15
+RECIPE = 18
 # FR3D_ONLY_ROOMS=Room_A,Room_B: the import makes only these rooms (to try a correction row; the manifest then holds only them).
 ONLY = {n for n in os.environ.get("FR3D_ONLY_ROOMS", "").split(",") if n}
 UNIT = 100.0          # Let's Go units to a cell
@@ -52,6 +54,9 @@ MANY_LUMPS = 50
 HASH = re.compile(r"^[0-9a-f]{16,32}$")
 SURFACE = {"floor", "wall", "carpet", "light", "comlight", "base", "mat", "rug", "shadow", "ceiling", "combg", "room", "grp", "com", "obj", "trans"}
 STAIR_WORDS = ["stairs", "stair", "kaidan", "steps", "escalator"]
+# 0.17.2: a way up (stairs; an escalator rises to a lower landing) reaches the height it leads to when it stands at least this share
+# of the room's wall (Red's 1F stairs: 2.546 of 2.8). A pinned way up that does not (the Museum's pole of rails, 2.06) is let go.
+STAIRS_REACH = 0.9 * 2.8 * UNIT
 STAIRS_BOUND = 0.45  # a staircase kept at its full height is squeezed along its run no further than this (RC-19 ii)
 FLOAT_TOLERANCE = 3.0   # a floor piece's lowest point this far above the floor (Let's Go units) is floating (RC-16)
 ON_WALL = 150.0       # a part whose lowest point is this high hangs on a wall
@@ -963,6 +968,7 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
+QUARTER = {}    # (model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part: 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
 TIDY = [False]   # set per kind by the selection: a floor piece's triangles are tidied (RC-22, RC-20)
 COVER_WORDS = {"cloth", "tablecloth", "futon", "quilt", "blanket", "bed", "mat", "sofa", "cushion"}
 CHIP = 20.0      # a loose bit lying on the floor under this high and under this wide (units) is a chip, not the piece
@@ -1055,12 +1061,31 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
             e = ((min(p[0] for p in pts), max(p[0] for p in pts)), (min(p[1] for p in pts), max(p[1] for p in pts)),
                  (min(p[2] for p in pts), max(p[2] for p in pts)))
             q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
+            q = QUARTER.get((mdl.key, mdl.name(bones[0])), q)
             mdl.made_cache[key] = (e, q, drop)
     e, q, drop = mdl.made_cache[key]
     if not tris_wanted:
         return None, e, q, drop
     gone = drop + tuple(leave)
     return (tidy(mdl.triangles(bones, gone)) if TIDY[0] else mdl.triangles(bones, gone)), e, q, drop
+
+
+def way_up_whole(mdl, bone, kind, sq, side, group):
+    """0.17.2: a way up (stairs, not an escalator, not a way down) is a way up when it reaches the height it leads to (STAIRS_REACH) and
+    its own treads and body stand over at least half of the cells it is laid on: a part that is only a rail or a pole (the Museum's
+    landing pole) is neither. (RC-19 ii keeps the full height; this only asks for what is drawn to be stairs.)"""
+    tris, e, q, _ = made(mdl, [bone], True)
+    if e is None or e[1][1] - e[1][0] < STAIRS_REACH or not group:
+        return False
+    centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
+    tris = turned(tris, q, centre)
+    pts = [t[2][0][v] for t in tris for v in t[1]]
+    raster_cover.centre = ((min(p[0] for p in pts) + max(p[0] for p in pts)) / 2, (min(p[2] for p in pts) + max(p[2] for p in pts)) / 2)
+    bx, bz = (sq[0], sq[1]) if side in ("south", "north") else (sq[1], sq[0])
+    cx = (min(c[0] for c in group) + max(c[0] for c in group)) / 2
+    cz = (min(c[1] for c in group) + max(c[1] for c in group)) / 2
+    cov = raster_cover(tris, cx, cz, bx, bz, sorted(group))
+    return sum(cov.values()) / len(cov) >= 0.5
 
 
 def stairs_entry(model, tris, e):
@@ -1252,12 +1277,8 @@ def wall_texture(model, texdir):
 
 def textures_for(romfs, folder, work):
     texdir = os.path.join(work, "tex", "rooms_" + folder)
-    if not os.path.isdir(texdir):
-        pack = os.path.join(romfs, "bin", "archive", "field", folder + ".gfpak")
-        for _, d in gfpak.read(pack) if os.path.exists(pack) else []:
-            if d[:4] == b"BNTX":
-                bntx.export(d, texdir)
-        os.makedirs(texdir, exist_ok=True)
+    pack = os.path.join(romfs, "bin", "archive", "field", folder + ".gfpak")
+    bntx.export_once([d for _, d in gfpak.read(pack)] if os.path.isdir(texdir) is False and os.path.exists(pack) else [], texdir)
     return texdir
 
 
@@ -1553,25 +1574,43 @@ def scene_room(romfs, room, fr, dest, work, log=print):
     }
 
 
-def import_rooms(romfs, out, proto=PROTO, log=print):
-    rooms_data = load_json(os.path.join(proto, "rooms.json"))
-    plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
-    # RC-24: the rooms the newest release shipped as built, as they shipped (room-plans-released.json).
-    pinned = load_json(os.path.join(proto, "room-plans-released.json"))["rooms"]
+class RoomRun:
+    """What one process holds while it makes rooms: the repository's tables, the work folder it exports pictures into and the models it has
+    read. Rooms are made by `make_rooms`; the files of a room are its own (the pieces, mirrors, doors, scene and beams are named by the room), and the
+    pictures several rooms share (a floor or wall of one Let's Go room) are not copied there: `make_rooms` returns them as `copies`, for one process to
+    copy after, so no two processes write one file."""
+
+    def __init__(self, romfs, out, proto, work):
+        self.romfs = romfs
+        self.proto = proto
+        self.rooms_data = load_json(os.path.join(proto, "rooms.json"))
+        QUARTER.clear()
+        for c_ in self.rooms_data["corrections"]:
+            if "quarter" in c_ and c_.get("piece"):
+                QUARTER[(c_["piece"].split(":")[0], c_["piece"].split(":")[1])] = c_["quarter"]
+        self.plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
+        # RC-24: the rooms the newest release shipped as built, as they shipped (room-plans-released.json).
+        self.pinned = load_json(os.path.join(proto, "room-plans-released.json"))["rooms"]
+        self.table = load_json(os.path.join(proto, "room-kinds.json"))
+        self.world = {m["source"]: m for m in load_json(os.path.join(proto, "data", "world.json"))["maps"]}
+        self.work = work
+        self.dest = os.path.join(out, "rooms")
+        os.makedirs(self.dest, exist_ok=True)
+        self.folders = sorted(d for d in os.listdir(os.path.join(romfs, "bin", "field", "model")))
+        self.cache = {}
+        self.lent = set()
+
+
+def make_rooms(run, rooms, log=print, announce=None):
+    """The rooms of `rooms` (rows of rooms.json), made one after another by this process. Returns what they add to the manifest and its
+    report: dict(rooms={name: entry}, scaled, walls, left, unbound, copies=[(source, destination) of the pictures to copy])."""
+    romfs, proto, rooms_data, plans, pinned, table, world = run.romfs, run.proto, run.rooms_data, run.plans, run.pinned, run.table, run.world
+    work, dest, folders, cache, lent = run.work, run.dest, run.folders, run.cache, run.lent
 
     def frozen(room_name):
         """The ONE place that decides a room is frozen: it is in the pinned file. Every rule that must not change a shipped
         room asks this."""
         return room_name in pinned
-
-    table = load_json(os.path.join(proto, "room-kinds.json"))
-    world = {m["source"]: m for m in load_json(os.path.join(proto, "data", "world.json"))["maps"]}
-    work = os.path.join(HERE, "work")
-    dest = os.path.join(out, "rooms")
-    os.makedirs(dest, exist_ok=True)
-    folders = sorted(d for d in os.listdir(os.path.join(romfs, "bin", "field", "model")))
-    cache = {}
-    lent = set()
 
     def model(key):
         if key not in cache:
@@ -1589,14 +1628,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     whole = {}
     walls = []
     left = []
-    # One flushed line per room as it begins: Setup counts each as progress (a long run is not taken for a stuck one)
-    # and shows it.
-    todo = [r["map"] for r in rooms_data["rooms"] if not ONLY or r["map"] in ONLY]
-    for room in rooms_data["rooms"]:
+    copies = []
+    for room in rooms:
         name = room["map"]
         if ONLY and name not in ONLY:
             continue
-        print(f"rooms: {name} ({todo.index(name) + 1} of {len(todo)})", flush=True)
+        if announce:
+            announce(name)
         if room.get("scene"):
             fr = world.get(name)
             if fr is None:
@@ -1650,7 +1688,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         if t:
             cells = repeat_by_size(os.path.join(texdir, t + ".png"), cells)
             file = f"{own.folder}_{t}.png"
-            shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
+            copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file)))
             how = own.name(bone) if bone is not None else "level faces at the floor's height"
             entry["floor"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}:{how}"}
             if tint_of(own, t):
@@ -1662,7 +1700,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         before = base_texture(own, texdir, named)[0] if named is not None else None
         if t:
             file = f"{own.folder}_{t}.png"
-            shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
+            copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file)))
             entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
             if tint_of(own, t):
                 entry["wall"]["tint"] = tint_of(own, t)
@@ -1670,7 +1708,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             trim = None if frozen(name) else wall_trim(own, texdir)
             if trim:
                 file = f"{own.folder}_{trim['texture']}.png"
-                shutil.copy2(os.path.join(texdir, trim["texture"] + ".png"), os.path.join(dest, file))
+                copies.append((os.path.join(texdir, trim["texture"] + ".png"), os.path.join(dest, file)))
                 entry["wall"]["trim"] = {**trim, "texture": "letsgo/rooms/" + file}
                 log(f"rooms: {name}: wall trim {file} {trim['share']:.0%}, band {trim['band']}")
             walls.append((name, t, before))
@@ -1685,7 +1723,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                     tx = gf2glb.tex_name(own.m, mat, sh) if sh else None
                     if tx and os.path.exists(os.path.join(texdir, tx + ".png")):
                         file = f"{own.folder}_{tx}.png"
-                        shutil.copy2(os.path.join(texdir, tx + ".png"), os.path.join(dest, file))
+                        copies.append((os.path.join(texdir, tx + ".png"), os.path.join(dest, file)))
                         entry.setdefault("panels", {})[pkind] = "letsgo/rooms/" + file
                         break
         stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
@@ -1745,7 +1783,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 # again by today's rules (the next candidate that fits within the bound), so no released room keeps a squeezed piece.
                 # (A way up is the one exception: it keeps its full height and its squeeze is listed, RC-19 ii; and a pin that holds a
                 # whole-group size says so with "whole".)
-                if info["class"] == "piece" and not stairs and "whole" not in pin:
+                if stairs and kind != "escalator up" and kind != "escalator down" and not kind.endswith("down"):
+                    if not way_up_whole(mdl, bone, kind, squeeze(*made(mdl, [bone], stairs, False)[1:3], want), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len)):
+                        log(f"rooms: {name}: {kind}: the pinned part {pin['source']} does not reach the height a way up leads to or leaves its cells open (0.17.2): chosen again by today's rules")
+                        found = None
+                        pin = None
+                        thawed.add((name, kind))
+                if pin and info["class"] == "piece" and not stairs and "whole" not in pin:
                     _, e_pin, q_pin, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                     if e_pin is not None:
                         worst_pin = min(min(squeeze(e_pin, q_pin, w_)[:2]) for w_ in (wants_of.get(kind) or [want]))
@@ -1835,6 +1879,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                                 break
                         if found:
                             break
+                fallback = None   # 0.17.2: a way up that is no whole way up, kept only when no place has one
                 for place, keys in zip(("own room", "same kind of building", "anywhere"), places):
                     if found:
                         break
@@ -1882,6 +1927,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             _, ext_m, q, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                             if ext_m is None:
                                 continue
+                            way_ok = True
+                            if stairs and not kind.endswith("down") and not kind.startswith("escalator"):
+                                way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
                             if info["class"] == "wall":
                                 # RC-11b: a thing hung on a wall keeps one scale within a quarter of its own size: a window
                                 # much wider than its cells (the Route 22 gate's, 6.3 wide for two cells) is passed over.
@@ -1908,10 +1956,15 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             # A small piece may be scaled up by a quarter at most, never more (RC-11i); RC-11j: or
                             # its depth alone or its width alone squeezed to a half, height kept.
                             if (flat or sq[2]) and (best is None or cost < best[0]):
-                                best = item
+                                if way_ok:
+                                    best = item
+                                elif fallback is None or cost < fallback[0]:
+                                    fallback = item
                     if best:
                         found = best[1:] + (place,)
                         break
+                if not found and fallback is not None:
+                    found = fallback[1:] + ("anywhere: no way up of its kind reaches the height a way up leads to and stands whole on its cells; the nearest in size",)
                 if not found and nearest and info.get("near") and nearest[0][6] < 0.5:
                     # A kind with no Let's Go piece of its own is never squeezed past a half: the room is left.
                     left_why = f"{kind}: no Let's Go part of a near kind fits ({nearest[0][1].key}:{nearest[0][1].name(nearest[0][2])} would be squeezed to {nearest[0][6]:.2f})"
@@ -1946,6 +1999,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             # to the floor. A piece with a base is cut with it, so its lowest point is the base's.
             lowest = e_c[1][0] if e_c else e[1][0]   # of the piece as cut (tidied), not of the part with its floating bits
             lowered = lowest if info["class"] in ("piece", "cushion", "cover") and not stairs and FLOAT_TOLERANCE < lowest < ON_WALL else 0.0
+            if stairs and e_c and not kind.endswith("down") and abs(lowest) > FLOAT_TOLERANCE:
+                # 0.17.2: a way up stands on the floor by its lowest step: a staircase cut from a house between two floors has its
+                # bottom step below the model's origin (the t009r02 flight: -2.13 to 1.12) and would show only the part above it.
+                lowered = lowest
             chosen[kind] = dict(hand=hand[0] if hand else None, mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
                                 part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=lowered, want=want)
         for kind, want in sorted(made_here.items()):
@@ -2002,6 +2059,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                         shutil.copy2(os.path.join(texdir, f), ptex)
             floor = ch["floor"]
             piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
+            if stairs and not str(place).startswith("pinned"):
+                # 0.17.2: a way up that is new (not a released room's pinned part, which keeps its look) reads as stairs from the way one walks
+                # up: no baked-black casing, and the casing's end wall at the foot of the flight cut away so the treads show.
+                room_cover.lift_vertex_colours(os.path.join(dest, file))
+                room_cover.open_low_end(os.path.join(dest, file))
             pts = [(p[0], p[1] - floor, p[2]) for t in tris for v in t[1] for p in (t[2][0][v],)]
             xs, ys, zs = [p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts]
             item = {"path": "letsgo/rooms/" + file, "source": mdl.key + ":" + "+".join(mdl.name(b) for b in bones), "found": place,
@@ -2086,7 +2148,86 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             log(f"rooms: {name}: left, not made: {left_why}")
             left.append((name, left_why))
             continue
+        # 0.17.2: a cell that blocks the player is never drawn as open floor. Where a piece's own geometry leaves a blocking cell of
+        # its cells open (a counter shorter than its group, a sparse desk), the game stands the room's own piece of that kind over that cell (a counter's run lengthened with its own mesh); a way up that still leaves one is a fault, said here.
+        bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest)
+        bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
+        # A counter with cells to cover also gets a straight bar of its own mesh (a counter's straight part, with its picture and colours) where
+        # its piece is curved or large: the game lengthens a counter's run with that, never by stretching the whole curved piece.
+        for k in sorted({k for c, (k, share) in bare.items()}):
+            art = entry["pieces"].get(k, {})
+            if k == "counter" and art.get("path") and "joined_into" not in art and not art.get("scene"):
+                src = os.path.join(dest, os.path.basename(art["path"]))
+                run_file = os.path.basename(art["path"])[:-4] + "_run.glb"
+                size = room_cover.straight_run(src, os.path.join(dest, run_file))
+                if size:
+                    art["run"] = {"path": "letsgo/rooms/" + run_file, "size": size}
+                elif os.path.exists(os.path.join(dest, run_file)):
+                    os.remove(os.path.join(dest, run_file))
+        entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
+        if bare:
+            log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
         manifest["rooms"][name] = entry
+
+    return dict(rooms=manifest["rooms"], scaled=scaled, walls=walls, left=left, unbound=unbound, copies=copies)
+
+
+_RUN = None
+
+
+def _start_worker(romfs, out, proto, work):
+    """A worker process's own RoomRun, over a work folder of its own (it exports the pictures it needs there: no two processes share one)."""
+    global _RUN
+    _RUN = RoomRun(romfs, out, proto, os.path.join(work, "rooms-%d" % os.getpid()))
+
+
+def _make_one(room):
+    """One room, made in a worker process; its log lines come back with it, for the caller to print in the rooms' order."""
+    lines = []
+    made = make_rooms(_RUN, [room], lines.append)
+    made["log"] = lines
+    made["name"] = room["map"]
+    return made
+
+
+def import_rooms(romfs, out, proto=PROTO, log=print):
+    """Every room of rooms.json (the ones FR3D_ONLY_ROOMS names, if it is set), by every core but one: each room is made by one process
+    and the results are joined in the rooms' own order, so the files and rooms.json are those of one core (FR3D_IMPORT_WORKERS=1:
+    one process, the rooms one after another). Setup shows a line "rooms: <room> (n of N)" as each room begins (one core) or is made."""
+    import par
+    rooms_data = load_json(os.path.join(proto, "rooms.json"))
+    work = os.path.join(HERE, "work")
+    dest = os.path.join(out, "rooms")
+    os.makedirs(dest, exist_ok=True)
+    rows = [r for r in rooms_data["rooms"] if not ONLY or r["map"] in ONLY]
+    count = [0]
+
+    def said(name):
+        count[0] += 1
+        print(f"rooms: {name} ({count[0]} of {len(rows)})", flush=True)
+
+    n = par.workers(len(rows), memory_each=2 << 30)
+    if n <= 1:
+        results = [make_rooms(RoomRun(romfs, out, proto, work), rows, log, said)]
+    else:
+        def finished(i, row, made):
+            for line in made["log"]:
+                log(line)
+            said(row["map"])
+        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work))
+    manifest = {"recipe": RECIPE, "rooms": {}}
+    scaled, walls, left, unbound, copies = [], [], [], {}, []
+    for made in results:
+        manifest["rooms"].update(made["rooms"])
+        scaled += made["scaled"]
+        walls += made["walls"]
+        left += made["left"]
+        unbound.update(made["unbound"])
+        copies += made["copies"]
+    for source, target in copies:
+        shutil.copy2(source, target)
+    for stale in glob.glob(os.path.join(work, "rooms-*")):
+        shutil.rmtree(stale, ignore_errors=True)
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
     doubled = doubled_bases(manifest)
@@ -2108,6 +2249,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     if wanted:
         path = os.path.join(proto, "room-plans-released.json")
         data = load_json(path)
+        plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
         for n in wanted:
             if n not in manifest["rooms"]:
                 raise SystemExit(f"rooms: FR3D_WRITE_RELEASED_PLANS names {n}, which this import did not make")

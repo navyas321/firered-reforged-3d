@@ -3837,7 +3837,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0217,
      "spread": 0.0
     },
     {
@@ -4121,7 +4121,7 @@
    "num": 177,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "22e84da0bc5b"
+   "signature": "631d01530ced"
   },
   "MOVE_AGILITY": {
    "recipe": "stat_up",
@@ -5188,6 +5188,56 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
+     "t0": 0.392,
+     "t1": 0.97,
+     "count": 4,
+     "life": 0.5,
+     "speed": 0.99,
+     "spread": 180,
+     "size": [
+      0.14,
+      0.112
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.5,
+     "picture": "leaf",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.4,
+     "ramp": [
+      [
+       232,
+       224,
+       96
+      ],
+      [
+       96,
+       214,
+       84
+      ],
+      [
+       34,
+       75,
+       29
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
      "t0": 0.38,
      "t1": 0.97,
      "count": 4,
@@ -5368,7 +5418,7 @@
    "num": 312,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "474c4bca2242"
+   "signature": "e59c7da0b2ba"
   },
   "MOVE_ASSIST": {
    "recipe": "aura",
@@ -5412,7 +5462,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0303,
      "spread": 0.0
     },
     {
@@ -5525,7 +5575,7 @@
    "num": 274,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "0b1e059432cb"
+   "signature": "c2dbf8dbc8f0"
   },
   "MOVE_ASTONISH": {
    "recipe": "strike",
@@ -5851,7 +5901,7 @@
      "to": "end",
      "t0": 0.092,
      "t1": 0.444,
-     "count": 3,
+     "count": 2,
      "life": 0.7,
      "speed": 0.425,
      "spread": 40,
@@ -5874,6 +5924,56 @@
      "dense": false,
      "inward": false,
      "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.357,
+     "t1": 0.97,
+     "count": 3,
+     "life": 0.7,
+     "speed": 0.425,
+     "spread": 40,
+     "size": [
+      0.1,
+      0.07
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "up",
+     "gravity": -0.5,
+     "picture": "spark",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.4,
      "ramp": [
       [
        255,
@@ -5944,56 +6044,6 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.025
-    },
-    {
-     "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.05,
-     "t1": 0.444,
-     "count": 10,
-     "life": 0.3,
-     "speed": 0.255,
-     "spread": 30,
-     "size": [
-      0.08,
-      0.02
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": 0.0,
-     "picture": "soft",
-     "frames": 1,
-     "trail": true,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       200,
-       196,
-       176
-      ],
-      [
-       70,
-       69,
-       62
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
     }
    ],
    "view": "both",
@@ -6005,7 +6055,7 @@
    "num": 213,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "a073cb17cc34"
+   "signature": "f6f79b894553"
   },
   "MOVE_AURORA_BEAM": {
    "recipe": "projectile",
@@ -6049,7 +6099,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0152,
      "spread": 0.0
     },
     {
@@ -6210,7 +6260,7 @@
    "num": 62,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "8b69a3ff9ceb"
+   "signature": "3f2d9561929e"
   },
   "MOVE_BARRAGE": {
    "recipe": "projectile",
@@ -6727,7 +6777,7 @@
      "blend": "dark",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.1212,
      "spread": 0.0
     },
     {
@@ -6754,7 +6804,7 @@
      "blend": "dark",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.1212,
      "spread": 0.0
     },
     {
@@ -6842,7 +6892,7 @@
    "num": 251,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "a4b169483266"
+   "signature": "9d8277b20819"
   },
   "MOVE_BELLY_DRUM": {
    "recipe": "aura",
@@ -6869,6 +6919,56 @@
      "t1": 0.455,
      "count": 3,
      "life": 0.6,
+     "speed": 0.425,
+     "spread": 30,
+     "size": [
+      0.06,
+      0.1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "path",
+     "gravity": -0.3,
+     "picture": "ring",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.455,
+     "count": 3,
+     "life": 0.84,
      "speed": 0.425,
      "spread": 30,
      "size": [
@@ -6960,56 +7060,6 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.025
-    },
-    {
-     "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.05,
-     "t1": 0.455,
-     "count": 10,
-     "life": 0.3,
-     "speed": 0.255,
-     "spread": 30,
-     "size": [
-      0.08,
-      0.02
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": 0.0,
-     "picture": "soft",
-     "frames": 1,
-     "trail": true,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       200,
-       196,
-       176
-      ],
-      [
-       70,
-       69,
-       62
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
     }
    ],
    "view": "user",
@@ -7021,7 +7071,7 @@
    "num": 187,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "05873b2f8adb"
+   "signature": "2e90e7d3ec18"
   },
   "MOVE_BIDE": {
    "recipe": "strike",
@@ -9723,7 +9773,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.8769,
      "spread": 0.0
     },
     {
@@ -9960,7 +10010,7 @@
    "num": 280,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "f396e9a79034"
+   "signature": "1e0860bd4e3b"
   },
   "MOVE_BUBBLE": {
    "recipe": "wave",
@@ -10891,7 +10941,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.2333,
      "spread": 0.0
     },
     {
@@ -11006,7 +11056,7 @@
    "num": 347,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "c60d8421de8b"
+   "signature": "50c52819b9f4"
   },
   "MOVE_CAMOUFLAGE": {
    "recipe": "aura",
@@ -11229,7 +11279,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.0303,
      "spread": 0.0
     },
     {
@@ -11318,7 +11368,7 @@
    "num": 268,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "b9d5884b9ca2"
+   "signature": "d07d942f9d11"
   },
   "MOVE_CHARM": {
    "recipe": "stat_down",
@@ -11894,10 +11944,34 @@
      "bend": 0.35,
      "plane": "screen",
      "blend": "dark",
-     "min_screen": 0.015,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "min_screen": 0.015
+    },
+    {
+     "kind": "mesh",
+     "shape": "sphere",
+     "from": "end",
+     "to": "end",
+     "t0": 0.414,
+     "t1": 0.8,
+     "r": 0.16,
+     "ref": "target",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0.325
+     ],
+     "white": 0.0,
+     "count": 4,
+     "lag": 0.06,
+     "spread": 0.45,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "dark",
+     "min_screen": 0.015
     },
     {
      "kind": "emitter",
@@ -11972,30 +12046,6 @@
      "bend": 0.0,
      "blend": "dark",
      "min_screen": 0.015
-    },
-    {
-     "kind": "mesh",
-     "shape": "glow",
-     "from": "start",
-     "to": "start",
-     "t0": 0.0,
-     "t1": 0.222,
-     "r": 0.2,
-     "ref": "user",
-     "grow": [
-      0.6,
-      1.3
-     ],
-     "alpha": [
-      0.9,
-      0
-     ],
-     "white": 0.0,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "dark",
-     "plane": "screen",
-     "min_screen": 0.015
     }
    ],
    "view": "both",
@@ -12007,7 +12057,7 @@
    "num": 109,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "1b3542ad5244"
+   "signature": "cd83a3608df4"
   },
   "MOVE_CONFUSION": {
    "recipe": "burst",
@@ -12520,7 +12570,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0455,
      "spread": 0.0
     },
     {
@@ -12637,7 +12687,7 @@
    "num": 160,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ea0f73bf5350"
+   "signature": "b0dd6c11e6ab"
   },
   "MOVE_CONVERSION_2": {
    "recipe": "cloud",
@@ -13245,7 +13295,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.08,
      "spread": 0.0
     },
     {
@@ -13382,7 +13432,7 @@
    "num": 68,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "4ddd41edb3b1"
+   "signature": "0e7805cbc7af"
   },
   "MOVE_COVET": {
    "recipe": "strike",
@@ -16140,7 +16190,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.3636,
      "spread": 0.0
     },
     {
@@ -16167,7 +16217,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.3636,
      "spread": 0.0
     },
     {
@@ -16329,7 +16379,7 @@
    "num": 146,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "53e7a0e9222e"
+   "signature": "85db2a607e11"
   },
   "MOVE_DOOM_DESIRE": {
    "recipe": "beam",
@@ -18315,7 +18365,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0336,
      "spread": 0.0
     },
     {
@@ -18529,7 +18579,7 @@
    "num": 138,
    "windup": 0.18,
    "aftermath": 0.27,
-   "signature": "e244c98c35e0"
+   "signature": "dcb18ba6a61b"
   },
   "MOVE_DRILL_PECK": {
    "recipe": "strike",
@@ -19750,13 +19800,13 @@
    "recipe": "cloud",
    "type": "NORMAL",
    "size": "small",
-   "start": "user.hand",
+   "start": "user.mouth",
    "end": "target.center",
    "motion": "plain",
    "body": "spot",
    "fast": false,
    "hit": 32,
-   "length": 80,
+   "length": 72,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -19767,8 +19817,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.325,
-     "t1": 0.873,
+     "t0": 0.369,
+     "t1": 0.97,
      "count": 3,
      "life": 0.6,
      "speed": 0.34,
@@ -19818,8 +19868,8 @@
      "shape": "sphere",
      "from": "start",
      "to": "end",
-     "t0": 0.045,
-     "t1": 0.4,
+     "t0": 0.05,
+     "t1": 0.444,
      "r": 0.16,
      "ref": "user",
      "grow": [
@@ -19845,7 +19895,7 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.37,
+     "t0": 0.414,
      "t1": 0.8,
      "r": 0.14,
      "ref": "target",
@@ -19855,7 +19905,7 @@
      ],
      "alpha": [
       1,
-      0.333
+      0.305
      ],
      "white": 0.2,
      "plane": "screen",
@@ -19870,8 +19920,8 @@
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.045,
-     "t1": 0.4,
+     "t0": 0.05,
+     "t1": 0.444,
      "r": 0.05,
      "ref": "target",
      "grow": [
@@ -19900,7 +19950,7 @@
    "num": 227,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "c36ac42b7a12"
+   "signature": "675d12067bc0"
   },
   "MOVE_ENDEAVOR": {
    "recipe": "strike",
@@ -20183,7 +20233,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0667,
      "spread": 0.0
     },
     {
@@ -20296,7 +20346,7 @@
    "num": 203,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "bffa4e24a4bd"
+   "signature": "85360495565f"
   },
   "MOVE_ERUPTION": {
    "recipe": "wave",
@@ -25187,7 +25237,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0606,
      "spread": 0.0
     },
     {
@@ -25300,7 +25350,7 @@
    "num": 116,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ac87f158d8b3"
+   "signature": "0a11769a73ac"
   },
   "MOVE_FOCUS_PUNCH": {
    "recipe": "punch",
@@ -25977,7 +26027,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0217,
      "spread": 0.0
     },
     {
@@ -26277,7 +26327,7 @@
    "num": 338,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "bafb8381d278"
+   "signature": "767222d9d3ab"
   },
   "MOVE_FRUSTRATION": {
    "recipe": "strike",
@@ -26953,7 +27003,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.4828,
      "spread": 0.0
     },
     {
@@ -27165,7 +27215,7 @@
    "num": 154,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "f7c83c8894ea"
+   "signature": "807183e5ee0c"
   },
   "MOVE_FUTURE_SIGHT": {
    "recipe": "burst",
@@ -27510,7 +27560,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0421,
      "spread": 0.0
     },
     {
@@ -27722,7 +27772,7 @@
    "num": 202,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "f42c87786a10"
+   "signature": "4f1a309a7f53"
   },
   "MOVE_GLARE": {
    "recipe": "cloud",
@@ -29931,7 +29981,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.4583,
      "spread": 0.0
     },
     {
@@ -30044,7 +30094,7 @@
    "num": 215,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "abbb68e0f76f"
+   "signature": "f2fd26f6c450"
   },
   "MOVE_HEAT_WAVE": {
    "recipe": "wave",
@@ -30524,7 +30574,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.7879,
      "spread": 0.0
     },
     {
@@ -30661,7 +30711,7 @@
    "num": 237,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "b33842a768f0"
+   "signature": "c036a478db7e"
   },
   "MOVE_HI_JUMP_KICK": {
    "recipe": "kick",
@@ -31711,7 +31761,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0072,
      "spread": 0.0
     },
     {
@@ -31738,7 +31788,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.029,
      "spread": 0.0
     },
     {
@@ -31997,7 +32047,7 @@
    "num": 308,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "a5ab04cf5046"
+   "signature": "17e30cdd9c96"
   },
   "MOVE_HYDRO_PUMP": {
    "recipe": "stream",
@@ -32040,7 +32090,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0092,
      "spread": 0.0
     },
     {
@@ -32226,7 +32276,7 @@
    "num": 56,
    "windup": 0.18,
    "aftermath": 0.27,
-   "signature": "994a89f60fdb"
+   "signature": "d34a0d81e46a"
   },
   "MOVE_HYPER_BEAM": {
    "recipe": "beam",
@@ -32270,7 +32320,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0072,
      "spread": 0.0
     },
     {
@@ -32505,7 +32555,7 @@
    "num": 63,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "aba297a23985"
+   "signature": "6b44b4fcafbd"
   },
   "MOVE_HYPER_FANG": {
    "recipe": "bite",
@@ -32776,7 +32826,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.092,
      "spread": 0.0
     },
     {
@@ -32888,7 +32938,7 @@
    "num": 304,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "0c5a0cd85208"
+   "signature": "4d4c3880f806"
   },
   "MOVE_HYPNOSIS": {
    "recipe": "cloud",
@@ -32931,7 +32981,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0833,
      "spread": 0.0
     },
     {
@@ -33046,7 +33096,7 @@
    "num": 95,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "24b89fc980f4"
+   "signature": "5da8db055219"
   },
   "MOVE_ICE_BALL": {
    "recipe": "strike",
@@ -33317,7 +33367,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0095,
      "spread": 0.0
     },
     {
@@ -33333,6 +33383,56 @@
      "size": [
       0.21,
       0.105
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 2.2,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.4,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       140,
+       230,
+       245
+      ],
+      [
+       49,
+       80,
+       86
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.401,
+     "t1": 0.97,
+     "count": 10,
+     "life": 0.45,
+     "speed": 1.8,
+     "spread": 180,
+     "size": [
+      0.105,
+      0.0525
      ],
      "alpha": [
       1,
@@ -33503,7 +33603,7 @@
    "num": 58,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "93390d813725"
+   "signature": "4b8ab9faa785"
   },
   "MOVE_ICE_PUNCH": {
    "recipe": "punch",
@@ -33535,6 +33635,56 @@
      "size": [
       0.105,
       0.0525
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "out",
+     "gravity": 2.2,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": true,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       140,
+       230,
+       245
+      ],
+      [
+       49,
+       80,
+       86
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "start",
+     "t0": 0.077,
+     "t1": 0.752,
+     "count": 10,
+     "life": 0.45,
+     "speed": 1.8,
+     "spread": 180,
+     "size": [
+      0.21,
+      0.105
      ],
      "alpha": [
       1,
@@ -33804,7 +33954,7 @@
    "num": 8,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "149559b20c0d"
+   "signature": "8e9594f0b6ed"
   },
   "MOVE_ICICLE_SPEAR": {
    "recipe": "fall",
@@ -33897,7 +34047,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.35,
      "spread": 0.0
     },
     {
@@ -33984,7 +34134,7 @@
    "num": 333,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "0e58f7a96067"
+   "signature": "ffcf9e93ca49"
   },
   "MOVE_ICY_WIND": {
    "recipe": "wave",
@@ -34489,7 +34639,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.1515,
      "spread": 0.0
     },
     {
@@ -34602,7 +34752,7 @@
    "num": 275,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "1b8337b68620"
+   "signature": "8c646ddb2627"
   },
   "MOVE_IRON_DEFENSE": {
    "recipe": "aura",
@@ -36119,7 +36269,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0421,
      "spread": 0.0
     },
     {
@@ -36331,7 +36481,7 @@
    "num": 141,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "b2b94bb9e4d1"
+   "signature": "22f7df2bd04e"
   },
   "MOVE_LEECH_SEED": {
    "recipe": "bind",
@@ -37729,7 +37879,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0312,
      "spread": 0.0
     },
     {
@@ -37966,7 +38116,7 @@
    "num": 295,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "52a50610da83"
+   "signature": "840032dbdf94"
   },
   "MOVE_MACH_PUNCH": {
    "recipe": "punch",
@@ -41555,10 +41705,7 @@
      "bend": 0.0,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.015,
-     "count": 4,
-     "lag": 0.05,
-     "spread": 0.0
+     "min_screen": 0.015
     },
     {
      "kind": "emitter",
@@ -41609,6 +41756,34 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.194,
+     "t1": 0.472,
+     "r": 0.12,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "pulse": true,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 4,
+     "lag": 0.0278,
+     "spread": 0.0
     },
     {
      "kind": "mesh",
@@ -41670,7 +41845,7 @@
    "num": 170,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "09a2867943ee"
+   "signature": "de253b1ce2e1"
   },
   "MOVE_MINIMIZE": {
    "recipe": "aura",
@@ -43295,7 +43470,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0303,
      "spread": 0.0
     },
     {
@@ -43457,7 +43632,7 @@
    "num": 341,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "4800f376d086"
+   "signature": "d7bb337d339a"
   },
   "MOVE_MUD_SLAP": {
    "recipe": "projectile",
@@ -44065,7 +44240,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0417,
      "spread": 0.0
     },
     {
@@ -44276,7 +44451,7 @@
    "num": 302,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "e911f3bd3e47"
+   "signature": "5e79197d96c0"
   },
   "MOVE_NIGHTMARE": {
    "recipe": "cloud",
@@ -45407,7 +45582,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0678,
      "spread": 0.0
     },
     {
@@ -45692,7 +45867,7 @@
    "num": 315,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "10b126cd6fae"
+   "signature": "7b7d6c482cde"
   },
   "MOVE_PAIN_SPLIT": {
    "recipe": "cloud",
@@ -45735,7 +45910,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.1389,
      "spread": 0.0
     },
     {
@@ -45848,7 +46023,7 @@
    "num": 220,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "07613b999251"
+   "signature": "4cc7af809861"
   },
   "MOVE_PAY_DAY": {
    "recipe": "projectile",
@@ -46778,7 +46953,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.375,
      "spread": 0.0
     },
     {
@@ -46805,7 +46980,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.35,
      "spread": 0.0
     },
     {
@@ -46918,7 +47093,7 @@
    "num": 42,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "20e13c2329da"
+   "signature": "ccabd4a4958d"
   },
   "MOVE_POISON_FANG": {
    "recipe": "bite",
@@ -48336,6 +48511,56 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
+     "t0": 0.472,
+     "t1": 0.97,
+     "count": 7,
+     "life": 0.45,
+     "speed": 1.8,
+     "spread": 180,
+     "size": [
+      0.07,
+      0.035
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 2.2,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.4,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       140,
+       230,
+       245
+      ],
+      [
+       49,
+       80,
+       86
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
      "t0": 0.465,
      "t1": 0.728,
      "count": 16,
@@ -48469,7 +48694,7 @@
    "num": 181,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ddd77cd5e32c"
+   "signature": "aadfa073973d"
   },
   "MOVE_PRESENT": {
    "recipe": "projectile",
@@ -48845,7 +49070,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0667,
      "spread": 0.0
     },
     {
@@ -48984,7 +49209,7 @@
    "num": 60,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "93cf2279e395"
+   "signature": "672fbbb74ad3"
   },
   "MOVE_PSYCHIC": {
    "recipe": "burst",
@@ -49616,7 +49841,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0667,
      "spread": 0.0
     },
     {
@@ -49731,7 +49956,7 @@
    "num": 149,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "fa6a43e81729"
+   "signature": "760cb94b13bc"
   },
   "MOVE_PURSUIT": {
    "recipe": "strike",
@@ -50206,7 +50431,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.4167,
      "spread": 0.0
     },
     {
@@ -50368,7 +50593,7 @@
    "num": 99,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "c6daa9947265"
+   "signature": "7ae835a40917"
   },
   "MOVE_RAIN_DANCE": {
    "recipe": "weather",
@@ -51068,7 +51293,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.023,
      "spread": 0.0
     },
     {
@@ -51233,7 +51458,7 @@
    "num": 13,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "c828987233cf"
+   "signature": "e30ba9388b7b"
   },
   "MOVE_RECOVER": {
    "recipe": "heal",
@@ -51276,7 +51501,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0455,
      "spread": 0.0
     },
     {
@@ -51389,7 +51614,7 @@
    "num": 105,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "1657c0790fe5"
+   "signature": "d726367cc7fe"
   },
   "MOVE_RECYCLE": {
    "recipe": "aura",
@@ -51586,7 +51811,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.1061,
      "spread": 0.0
     },
     {
@@ -51701,7 +51926,7 @@
    "num": 115,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "a2a32fbe299b"
+   "signature": "dbd8a317ce57"
   },
   "MOVE_REFRESH": {
    "recipe": "aura",
@@ -52285,56 +52510,6 @@
    "why": "a fighting blow",
    "parts": [
     {
-     "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.05,
-     "t1": 0.48,
-     "count": 10,
-     "life": 0.3,
-     "speed": 0.21,
-     "spread": 30,
-     "size": [
-      0.1,
-      0.02
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": 0.0,
-     "picture": "spark",
-     "frames": 1,
-     "trail": true,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       214,
-       72,
-       52
-      ],
-      [
-       75,
-       25,
-       18
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
-    },
-    {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
@@ -52457,6 +52632,56 @@
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.48,
+     "count": 10,
+     "life": 0.3,
+     "speed": 0.21,
+     "spread": 30,
+     "size": [
+      0.1,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "path",
+     "gravity": 0.0,
+     "picture": "spark",
+     "frames": 1,
+     "trail": true,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       214,
+       72,
+       52
+      ],
+      [
+       75,
+       25,
+       18
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
     }
    ],
    "view": "both",
@@ -52468,7 +52693,7 @@
    "num": 279,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "4986cd0612ab"
+   "signature": "cecf3303ae7f"
   },
   "MOVE_REVERSAL": {
    "recipe": "kick",
@@ -54750,6 +54975,56 @@
     },
     {
      "kind": "emitter",
+     "from": "start",
+     "to": "end",
+     "t0": 0.108,
+     "t1": 0.474,
+     "count": 11,
+     "life": 0.3,
+     "speed": 0.4,
+     "spread": 14,
+     "size": [
+      0.308,
+      0.616
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "path",
+     "gravity": -0.6,
+     "picture": "puff",
+     "frames": 4,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": true,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       224,
+       96
+      ],
+      [
+       255,
+       126,
+       40
+      ],
+      [
+       89,
+       44,
+       14
+      ]
+     ],
+     "dense_kind": "fire",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
      "from": "end",
      "to": "end",
      "t0": 0.424,
@@ -55030,7 +55305,7 @@
    "num": 221,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "2722666d2309"
+   "signature": "da83d74f6e23"
   },
   "MOVE_SAFEGUARD": {
    "recipe": "screen",
@@ -55042,7 +55317,7 @@
    "body": "spot",
    "fast": false,
    "hit": 30,
-   "length": 73,
+   "length": 66,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -55054,7 +55329,7 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.381,
+     "t0": 0.425,
      "t1": 0.8,
      "r": 0.3,
      "ref": "target",
@@ -55064,7 +55339,7 @@
      ],
      "alpha": [
       1,
-      0.342
+      0.318
      ],
      "white": 0.2,
      "path": "straight",
@@ -55073,7 +55348,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.0606,
      "spread": 0.0
     },
     {
@@ -55081,7 +55356,7 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.381,
+     "t0": 0.425,
      "t1": 0.8,
      "r": 0.14,
      "ref": "target",
@@ -55091,7 +55366,7 @@
      ],
      "alpha": [
       1,
-      0.327
+      0.296
      ],
      "white": 0.2,
      "plane": "screen",
@@ -55099,17 +55374,15 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015,
-     "lag": 0.05,
-     "spread": 0.0
+     "min_screen": 0.015
     },
     {
      "kind": "mesh",
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.045,
-     "t1": 0.411,
+     "t0": 0.05,
+     "t1": 0.455,
      "r": 0.05,
      "ref": "target",
      "grow": [
@@ -55126,17 +55399,15 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.025,
-     "lag": 0.05,
-     "spread": 0.0
+     "min_screen": 0.025
     },
     {
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.045,
-     "t1": 0.411,
-     "count": 12,
+     "t0": 0.05,
+     "t1": 0.455,
+     "count": 10,
      "life": 0.3,
      "speed": 0.255,
      "spread": 30,
@@ -55190,7 +55461,7 @@
    "num": 219,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "d9403814812a"
+   "signature": "3df5795a6040"
   },
   "MOVE_SANDSTORM": {
    "recipe": "weather",
@@ -56320,7 +56591,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.0278,
      "spread": 0.0
     },
     {
@@ -56433,7 +56704,7 @@
    "num": 103,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "045d4ea91654"
+   "signature": "14f727cb68d0"
   },
   "MOVE_SECRET_POWER": {
    "recipe": "projectile",
@@ -58289,7 +58560,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0123,
      "spread": 0.0
     },
     {
@@ -58451,7 +58722,7 @@
    "num": 324,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "d56445eb560c"
+   "signature": "3458830de1bb"
   },
   "MOVE_SILVER_WIND": {
    "recipe": "projectile",
@@ -61378,6 +61649,56 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
+     "t0": 0.493,
+     "t1": 0.97,
+     "count": 10,
+     "life": 0.6,
+     "speed": 0.39,
+     "spread": 60,
+     "size": [
+      0.18,
+      0.45
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": -0.5,
+     "picture": "puff",
+     "frames": 4,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": true,
+     "inward": false,
+     "area": 0.4,
+     "ramp": [
+      [
+       122,
+       194,
+       74
+      ],
+      [
+       176,
+       78,
+       200
+      ],
+      [
+       62,
+       27,
+       70
+      ]
+     ],
+     "dense_kind": "smoke",
+     "blend": "alpha",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
      "t0": 0.48,
      "t1": 0.97,
      "count": 8,
@@ -61557,7 +61878,7 @@
    "num": 188,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "fbb8e1e93921"
+   "signature": "76a535645c3b"
   },
   "MOVE_SMELLING_SALT": {
    "recipe": "strike",
@@ -62645,7 +62966,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.1212,
      "spread": 0.0
     },
     {
@@ -62758,7 +63079,7 @@
    "num": 135,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "32a2a6d3c780"
+   "signature": "d8d1e795764e"
   },
   "MOVE_SOLAR_BEAM": {
    "recipe": "beam",
@@ -62802,7 +63123,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.029,
      "spread": 0.0
     },
     {
@@ -63087,7 +63408,7 @@
    "num": 76,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "06c3fff91968"
+   "signature": "eb2d5cb2cabf"
   },
   "MOVE_SONIC_BOOM": {
    "recipe": "projectile",
@@ -63284,7 +63605,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0417,
      "spread": 0.0
     },
     {
@@ -63497,7 +63818,7 @@
    "num": 209,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "46fa81d2e3f8"
+   "signature": "d8a21067cf53"
   },
   "MOVE_SPIDER_WEB": {
    "recipe": "cloud",
@@ -63768,7 +64089,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.1389,
      "spread": 0.0
     },
     {
@@ -63906,7 +64227,7 @@
    "num": 191,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "37e1206beac7"
+   "signature": "677f9754db7a"
   },
   "MOVE_SPIKE_CANNON": {
    "recipe": "projectile",
@@ -64244,7 +64565,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0758,
      "spread": 0.0
     },
     {
@@ -64271,7 +64592,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.0758,
      "spread": 0.0
     },
     {
@@ -64334,7 +64655,7 @@
    "num": 255,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "b5bbf293d56b"
+   "signature": "1e42fb6390ec"
   },
   "MOVE_SPLASH": {
    "recipe": "aura",
@@ -65013,7 +65334,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0152,
      "spread": 0.0
     },
     {
@@ -65126,7 +65447,7 @@
    "num": 254,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "cd92d59ed885"
+   "signature": "e09318a0dc12"
   },
   "MOVE_STOMP": {
    "recipe": "strike",
@@ -67355,7 +67676,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0278,
      "spread": 0.0
     },
     {
@@ -67468,7 +67789,7 @@
    "num": 48,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "a3e882a72ade"
+   "signature": "c214e74d661d"
   },
   "MOVE_SUPER_FANG": {
    "recipe": "strike",
@@ -68020,7 +68341,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.1667,
      "spread": 0.0
     },
     {
@@ -68083,7 +68404,7 @@
    "num": 207,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "1eb6cdbd75bd"
+   "signature": "3e2359ba63c5"
   },
   "MOVE_SWALLOW": {
    "recipe": "heal",
@@ -68126,7 +68447,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0152,
      "spread": 0.0
     },
     {
@@ -68243,7 +68564,7 @@
    "num": 256,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "716345e52ece"
+   "signature": "b99303d76306"
   },
   "MOVE_SWEET_KISS": {
    "recipe": "cloud",
@@ -70094,7 +70415,7 @@
      "blend": "dark",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.1667,
      "spread": 0.0
     },
     {
@@ -70182,7 +70503,7 @@
    "num": 269,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "2a4ab8a0be4f"
+   "signature": "80a997de6f0f"
   },
   "MOVE_TEETER_DANCE": {
    "recipe": "cloud",
@@ -70787,7 +71108,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.2917,
      "spread": 0.0
     },
     {
@@ -71072,7 +71393,7 @@
    "num": 37,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "6d28e383103b"
+   "signature": "ed78397c7234"
   },
   "MOVE_THUNDER": {
    "recipe": "bolt",
@@ -71558,7 +71879,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.0169,
      "spread": 0.0
     },
     {
@@ -71771,7 +72092,7 @@
    "num": 9,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "5b34dbace256"
+   "signature": "25b970845202"
   },
   "MOVE_THUNDER_SHOCK": {
    "recipe": "bolt",
@@ -72024,7 +72345,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.0556,
      "spread": 0.0
     },
     {
@@ -72187,7 +72508,7 @@
    "num": 86,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "cc60405f951f"
+   "signature": "5b7861489b3d"
   },
   "MOVE_TICKLE": {
    "recipe": "stat_down",
@@ -72410,7 +72731,7 @@
      "blend": "dark",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.2778,
      "spread": 0.0
     },
     {
@@ -72548,7 +72869,7 @@
    "num": 259,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "b1be5ba47555"
+   "signature": "1819854400be"
   },
   "MOVE_TOXIC": {
    "recipe": "cloud",
@@ -73372,7 +73693,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.0123,
      "spread": 0.0
     },
     {
@@ -73388,6 +73709,56 @@
      "size": [
       0.21,
       0.105
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 2.2,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.4,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       200,
+       196,
+       176
+      ],
+      [
+       70,
+       69,
+       62
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.512,
+     "t1": 0.97,
+     "count": 10,
+     "life": 0.45,
+     "speed": 1.275,
+     "spread": 180,
+     "size": [
+      0.105,
+      0.0525
      ],
      "alpha": [
       1,
@@ -73534,7 +73905,7 @@
    "num": 161,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "161f0b9376ef"
+   "signature": "cd5fc0e79d8f"
   },
   "MOVE_TWINEEDLE": {
    "recipe": "projectile",
@@ -73605,7 +73976,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.025,
      "spread": 0.0
     },
     {
@@ -73718,7 +74089,7 @@
    "num": 41,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "8300e88f2f7d"
+   "signature": "74eaaeda1781"
   },
   "MOVE_TWISTER": {
    "recipe": "wave",
@@ -73861,7 +74232,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0556,
      "spread": 0.0
     },
     {
@@ -73979,7 +74350,7 @@
    "num": 239,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "65ab92220f40"
+   "signature": "0a3264abfd43"
   },
   "MOVE_UPROAR": {
    "recipe": "sound",
@@ -74022,7 +74393,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.1839,
      "spread": 0.0
     },
     {
@@ -74184,7 +74555,7 @@
    "num": 253,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "f96a86f6c90b"
+   "signature": "10c22e8af833"
   },
   "MOVE_VICE_GRIP": {
    "recipe": "strike",
@@ -74946,7 +75317,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0208,
      "spread": 0.0
     },
     {
@@ -75232,7 +75603,7 @@
    "num": 344,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "cb41029da4cf"
+   "signature": "e8727d518138"
   },
   "MOVE_WATERFALL": {
    "recipe": "strike",
@@ -75484,7 +75855,7 @@
      "to": "end",
      "t0": 0.05,
      "t1": 0.514,
-     "count": 5,
+     "count": 3,
      "life": 0.35,
      "speed": 1.2,
      "spread": 24,
@@ -75551,6 +75922,56 @@
      "plane": "screen",
      "blend": "add",
      "min_screen": 0.015
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.514,
+     "count": 5,
+     "life": 0.35,
+     "speed": 1.2,
+     "spread": 24,
+     "size": [
+      0.07,
+      0.04
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "path",
+     "gravity": 1.6,
+     "picture": "drop",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": true,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       64,
+       140,
+       255
+      ],
+      [
+       22,
+       49,
+       89
+      ]
+     ],
+     "dense_kind": "spray",
+     "blend": "add",
+     "min_screen": 0.02
     },
     {
      "kind": "emitter",
@@ -75636,7 +76057,7 @@
    "num": 55,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "3bc6c407a4f5"
+   "signature": "8d781979ac72"
   },
   "MOVE_WATER_PULSE": {
    "recipe": "beam",
@@ -75657,33 +76078,33 @@
    "parts": [
     {
      "kind": "emitter",
-     "from": "start",
+     "from": "end",
      "to": "end",
-     "t0": 0.126,
-     "t1": 0.467,
+     "t0": 0.379,
+     "t1": 0.97,
      "count": 6,
-     "life": 0.35,
-     "speed": 1.2,
-     "spread": 24,
+     "life": 0.7,
+     "speed": 0.4,
+     "spread": 50,
      "size": [
-      0.0875,
-      0.05
+      0.075,
+      0.125
      ],
      "alpha": [
       1,
       0
      ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": 1.6,
-     "picture": "drop",
+     "ref": "target",
+     "aim": "up",
+     "gravity": -0.4,
+     "picture": "ring",
      "frames": 1,
      "trail": false,
      "white": 0.0,
      "rises": false,
-     "dense": true,
+     "dense": false,
      "inward": false,
-     "area": 0.0,
+     "area": 0.4,
      "ramp": [
       [
        255,
@@ -75701,9 +76122,36 @@
        89
       ]
      ],
-     "dense_kind": "spray",
+     "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.437,
+     "t1": 0.8,
+     "r": 0.375,
+     "ref": "target",
+     "grow": [
+      0.3,
+      1.7
+     ],
+     "alpha": [
+      1,
+      0.267
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 3,
+     "lag": 0.0556,
+     "spread": 0.0
     },
     {
      "kind": "emitter",
@@ -75780,52 +76228,54 @@
      "min_screen": 0.015
     },
     {
-     "kind": "mesh",
-     "shape": "glow",
+     "kind": "emitter",
      "from": "start",
-     "to": "start",
-     "t0": 0.0,
-     "t1": 0.233,
-     "r": 0.25,
-     "ref": "user",
-     "grow": [
-      0.6,
-      1.3
-     ],
-     "alpha": [
-      0.9,
-      0
-     ],
-     "white": 0.3,
-     "path": "straight",
-     "bend": 0.0,
-     "blend": "add",
-     "plane": "screen",
-     "min_screen": 0.015
-    },
-    {
-     "kind": "mesh",
-     "shape": "glow",
-     "from": "end",
      "to": "end",
-     "t0": 0.437,
-     "t1": 0.8,
-     "r": 0.375,
-     "ref": "target",
-     "grow": [
-      0.4,
-      1.2
+     "t0": 0.05,
+     "t1": 0.467,
+     "count": 10,
+     "life": 0.3,
+     "speed": 0.3,
+     "spread": 30,
+     "size": [
+      0.1,
+      0.02
      ],
      "alpha": [
       1,
-      0.302
+      0
      ],
-     "white": 0.4,
-     "path": "straight",
-     "bend": 0.0,
+     "ref": "user",
+     "aim": "path",
+     "gravity": 1.5,
+     "picture": "drop",
+     "frames": 1,
+     "trail": true,
+     "white": 0.0,
+     "rises": false,
+     "dense": true,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       64,
+       140,
+       255
+      ],
+      [
+       22,
+       49,
+       89
+      ]
+     ],
+     "dense_kind": "spray",
      "blend": "add",
-     "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.02
     }
    ],
    "view": "both",
@@ -75837,7 +76287,7 @@
    "num": 352,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "634031ebb483"
+   "signature": "88f504dbd073"
   },
   "MOVE_WATER_SPORT": {
    "recipe": "weather",
@@ -76589,7 +77039,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0278,
      "spread": 0.0
     },
     {
@@ -76726,7 +77176,7 @@
    "num": 250,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "2f58cfab314a"
+   "signature": "1f48f19295a4"
   },
   "MOVE_WHIRLWIND": {
    "recipe": "cloud",
@@ -76953,7 +77403,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0417,
      "spread": 0.0
     },
     {
@@ -77140,7 +77590,7 @@
    "num": 261,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "bd4d63166644"
+   "signature": "35528dd3781e"
   },
   "MOVE_WING_ATTACK": {
    "recipe": "strike",
@@ -78156,7 +78606,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0175,
      "spread": 0.0
     },
     {
@@ -78417,7 +78867,7 @@
    "num": 192,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "7f76a2b9e0c9"
+   "signature": "56ac0b7f8d11"
   },
   "MOVE_ACID_SPRAY": {
    "recipe": "projectile",
@@ -79885,7 +80335,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0455,
      "spread": 0.0
     },
     {
@@ -80023,7 +80473,7 @@
    "num": 392,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "4b5f26c7508f"
+   "signature": "f6052093ef35"
   },
   "MOVE_AQUA_TAIL": {
    "recipe": "strike",
@@ -80519,7 +80969,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.1389,
      "spread": 0.0
     },
     {
@@ -80657,7 +81107,7 @@
    "num": 694,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "216b74246a10"
+   "signature": "540a7daf0055"
   },
   "MOVE_AUTOTOMIZE": {
    "recipe": "stat_up",
@@ -80912,6 +81362,56 @@
      "min_screen": 0.02
     },
     {
+     "kind": "emitter",
+     "from": "start",
+     "to": "start",
+     "t0": 0.077,
+     "t1": 0.752,
+     "count": 9,
+     "life": 0.45,
+     "speed": 1.8,
+     "spread": 180,
+     "size": [
+      0.175,
+      0.0875
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "out",
+     "gravity": 2.2,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": true,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       140,
+       230,
+       245
+      ],
+      [
+       49,
+       80,
+       86
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
      "kind": "mesh",
      "shape": "cone",
      "from": "start",
@@ -81094,7 +81594,7 @@
    "num": 419,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "4f777e1d54a4"
+   "signature": "63d421c3222c"
   },
   "MOVE_BABY_DOLL_EYES": {
    "recipe": "stat_down",
@@ -81327,6 +81827,56 @@
      "dense": true,
      "inward": false,
      "area": 0.0,
+     "ramp": [
+      [
+       122,
+       194,
+       74
+      ],
+      [
+       176,
+       78,
+       200
+      ],
+      [
+       62,
+       27,
+       70
+      ]
+     ],
+     "dense_kind": "smoke",
+     "blend": "alpha",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.454,
+     "t1": 0.97,
+     "count": 15,
+     "life": 0.6,
+     "speed": 0.39,
+     "spread": 60,
+     "size": [
+      0.264,
+      0.66
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": -0.5,
+     "picture": "puff",
+     "frames": 4,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": true,
+     "inward": false,
+     "area": 0.4,
      "ramp": [
       [
        122,
@@ -81655,7 +82205,7 @@
    "num": 562,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "978e2326ec6e"
+   "signature": "ab557312d3ce"
   },
   "MOVE_BOOMBURST": {
    "recipe": "sound",
@@ -81698,7 +82248,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.0741,
      "spread": 0.0
     },
     {
@@ -81934,7 +82484,7 @@
    "num": 586,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "b73bdc9c449c"
+   "signature": "aa9522dd0791"
   },
   "MOVE_BRAVE_BIRD": {
    "recipe": "strike",
@@ -82742,7 +83292,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0123,
      "spread": 0.0
     },
     {
@@ -82911,7 +83461,7 @@
    "num": 405,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "cb8eb8ee97bd"
+   "signature": "9256cb560e6d"
   },
   "MOVE_BULLDOZE": {
    "recipe": "wave",
@@ -85885,7 +86435,7 @@
      "blend": "dark",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.0123,
      "spread": 0.0
     },
     {
@@ -85901,6 +86451,56 @@
      "size": [
       0.21,
       0.105
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 2.2,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.4,
+     "ramp": [
+      [
+       176,
+       32,
+       32
+      ],
+      [
+       112,
+       92,
+       84
+      ],
+      [
+       39,
+       32,
+       29
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "alpha",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.512,
+     "t1": 0.97,
+     "count": 10,
+     "life": 0.45,
+     "speed": 1.125,
+     "spread": 180,
+     "size": [
+      0.105,
+      0.0525
      ],
      "alpha": [
       1,
@@ -86073,7 +86673,7 @@
    "num": 399,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "8f3b5310f7de"
+   "signature": "df83e5dd34da"
   },
   "MOVE_DAZZLING_GLEAM": {
    "recipe": "wave",
@@ -86116,7 +86716,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.023,
      "spread": 0.0
     },
     {
@@ -86307,7 +86907,7 @@
    "num": 605,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "b6e608917a32"
+   "signature": "91a3acfcf362"
   },
   "MOVE_DEFOG": {
    "recipe": "cloud",
@@ -86714,7 +87314,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.023,
      "spread": 0.0
     },
     {
@@ -86906,7 +87506,7 @@
    "num": 435,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "37929193fc07"
+   "signature": "4826bb8fea57"
   },
   "MOVE_DOUBLE_HIT": {
    "recipe": "strike",
@@ -88991,7 +89591,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0421,
      "spread": 0.0
     },
     {
@@ -89153,7 +89753,7 @@
    "num": 409,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "7dde629ec696"
+   "signature": "dcb60ee573a2"
   },
   "MOVE_DRILL_RUN": {
    "recipe": "strike",
@@ -89606,7 +90206,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0247,
      "spread": 0.0
     },
     {
@@ -89744,7 +90344,7 @@
    "num": 414,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "14245cc18122"
+   "signature": "913451eac7c3"
   },
   "MOVE_ECHOED_VOICE": {
    "recipe": "sound",
@@ -90608,7 +91208,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0342,
      "spread": 0.0
     },
     {
@@ -90771,7 +91371,7 @@
    "num": 412,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "5abdaf4ee3d1"
+   "signature": "e7b0994205e1"
   },
   "MOVE_ENTRAINMENT": {
    "recipe": "cloud",
@@ -92985,7 +93585,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.029,
      "spread": 0.0
     },
     {
@@ -93220,7 +93820,7 @@
    "num": 411,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "42d573507552"
+   "signature": "0461e38c74b9"
   },
   "MOVE_FORCE_PALM": {
    "recipe": "kick",
@@ -93713,7 +94313,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0152,
      "spread": 0.0
     },
     {
@@ -93881,7 +94481,7 @@
    "num": 573,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "2f81763d9c9a"
+   "signature": "0875fb8c52bc"
   },
   "MOVE_FROST_BREATH": {
    "recipe": "projectile",
@@ -93925,7 +94525,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0152,
      "spread": 0.0
     },
     {
@@ -94093,7 +94693,7 @@
    "num": 524,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "3c05568a8919"
+   "signature": "921e72ac3947"
   },
   "MOVE_GASTRO_ACID": {
    "recipe": "cloud",
@@ -97854,7 +98454,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0233,
      "spread": 0.0
     },
     {
@@ -98066,7 +98666,7 @@
    "num": 542,
    "windup": 0.18,
    "aftermath": 0.27,
-   "signature": "6a4004ae101d"
+   "signature": "26257149381e"
   },
   "MOVE_ICE_FANG": {
    "recipe": "bite",
@@ -98098,6 +98698,56 @@
      "size": [
       0.0875,
       0.0438
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "out",
+     "gravity": 2.2,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": true,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       140,
+       230,
+       245
+      ],
+      [
+       49,
+       80,
+       86
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "start",
+     "t0": 0.056,
+     "t1": 0.542,
+     "count": 11,
+     "life": 0.45,
+     "speed": 1.8,
+     "spread": 180,
+     "size": [
+      0.175,
+      0.0875
      ],
      "alpha": [
       1,
@@ -98333,7 +98983,7 @@
    "num": 423,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "8e2a4e27b750"
+   "signature": "0dd209072b4e"
   },
   "MOVE_ICE_SHARD": {
    "recipe": "fall",
@@ -98426,7 +99076,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.35,
      "spread": 0.0
     },
     {
@@ -98517,7 +99167,7 @@
    "num": 420,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "b18a1ed31174"
+   "signature": "21c0b2c3f4c3"
   },
   "MOVE_ICICLE_CRASH": {
    "recipe": "fall",
@@ -98610,7 +99260,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.2545,
      "spread": 0.0
     },
     {
@@ -98747,7 +99397,7 @@
    "num": 556,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "a297f83b9462"
+   "signature": "d17cfd12348d"
   },
   "MOVE_INCINERATE": {
    "recipe": "wave",
@@ -100788,7 +101438,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.029,
      "spread": 0.0
     },
     {
@@ -101089,7 +101739,7 @@
    "num": 437,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "e09687a5a980"
+   "signature": "0fef52811c22"
   },
   "MOVE_LEAF_TORNADO": {
    "recipe": "projectile",
@@ -101366,7 +102016,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0455,
      "spread": 0.0
     },
     {
@@ -101507,7 +102157,7 @@
    "num": 791,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "52f7bc3b22f8"
+   "signature": "a11331e9f7f5"
   },
   "MOVE_LIQUIDATION": {
    "recipe": "strike",
@@ -102458,7 +103108,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.0303,
      "spread": 0.0
     },
     {
@@ -102550,7 +103200,7 @@
    "num": 602,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "b3dce7f59c6d"
+   "signature": "3d579c138aac"
   },
   "MOVE_MAGNET_RISE": {
    "recipe": "aura",
@@ -102594,7 +103244,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.0556,
      "spread": 0.0
     },
     {
@@ -102736,7 +103386,7 @@
    "num": 393,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "263cd520ecb1"
+   "signature": "44f5e31c70cc"
   },
   "MOVE_METAL_BURST": {
    "recipe": "projectile",
@@ -103186,7 +103836,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.04,
      "spread": 0.0
     },
     {
@@ -103324,7 +103974,7 @@
    "num": 585,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "bcc6eb8c9c1d"
+   "signature": "11117141285b"
   },
   "MOVE_NASTY_PLOT": {
    "recipe": "stat_up",
@@ -103760,7 +104410,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.0278,
      "spread": 0.0
     },
     {
@@ -103874,7 +104524,7 @@
    "num": 568,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "8563bbae9688"
+   "signature": "c5e4f6590c81"
   },
   "MOVE_NUZZLE": {
    "recipe": "strike",
@@ -103918,7 +104568,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0417,
      "spread": 0.0
     },
     {
@@ -104082,7 +104732,7 @@
    "num": 609,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "9550f704007e"
+   "signature": "bacda300f37b"
   },
   "MOVE_ORIGIN_PULSE": {
    "recipe": "wave",
@@ -105194,7 +105844,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.0278,
      "spread": 0.0
     },
     {
@@ -105308,7 +105958,7 @@
    "num": 589,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "51c88a2430b8"
+   "signature": "da0e26930ba9"
   },
   "MOVE_PLAY_ROUGH": {
    "recipe": "strike",
@@ -106187,7 +106837,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.0123,
      "spread": 0.0
     },
     {
@@ -106203,6 +106853,56 @@
      "size": [
       0.21,
       0.105
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 2.2,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.4,
+     "ramp": [
+      [
+       138,
+       138,
+       128
+      ],
+      [
+       190,
+       168,
+       100
+      ],
+      [
+       66,
+       59,
+       35
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.512,
+     "t1": 0.97,
+     "count": 10,
+     "life": 0.45,
+     "speed": 1.5,
+     "spread": 180,
+     "size": [
+      0.105,
+      0.0525
      ],
      "alpha": [
       1,
@@ -106400,7 +107100,7 @@
    "num": 408,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "694e54cbae07"
+   "signature": "da9181f97bc6"
   },
   "MOVE_POWER_SPLIT": {
    "recipe": "cloud",
@@ -106765,7 +107465,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0833,
      "spread": 0.0
     },
     {
@@ -106885,7 +107585,7 @@
    "num": 379,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "0bc26271d41d"
+   "signature": "fa272245bff1"
   },
   "MOVE_POWER_UP_PUNCH": {
    "recipe": "punch",
@@ -108583,7 +109283,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.1389,
      "spread": 0.0
     },
     {
@@ -108696,7 +109396,7 @@
    "num": 501,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "509aff755038"
+   "signature": "2814b2f6a58a"
   },
   "MOVE_QUIVER_DANCE": {
    "recipe": "stat_up",
@@ -109972,7 +110672,7 @@
      "blend": "add",
      "min_screen": 0.06,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0455,
      "spread": 0.0
     },
     {
@@ -110111,7 +110811,7 @@
    "num": 355,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "e813d676c05c"
+   "signature": "ed0c18bd5c87"
   },
   "MOVE_ROUND": {
    "recipe": "sound",
@@ -110154,7 +110854,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.7879,
      "spread": 0.0
     },
     {
@@ -110299,7 +110999,7 @@
    "num": 496,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "3253a3b31db3"
+   "signature": "b3e7dce08e50"
   },
   "MOVE_SCALD": {
    "recipe": "stream",
@@ -112660,7 +113360,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.1389,
      "spread": 0.0
     },
     {
@@ -112848,7 +113548,7 @@
    "num": 446,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "de47116b3262"
+   "signature": "d006d4918fa5"
   },
   "MOVE_STICKY_WEB": {
    "recipe": "hazard",
@@ -112892,7 +113592,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.1389,
      "spread": 0.0
     },
     {
@@ -113054,7 +113754,7 @@
    "num": 564,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "d5457056971a"
+   "signature": "23c4176ae3eb"
   },
   "MOVE_STOMPING_TANTRUM": {
    "recipe": "strike",
@@ -114734,7 +115434,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.1389,
      "spread": 0.0
     },
     {
@@ -114873,7 +115573,7 @@
    "num": 366,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "4f26faa00f05"
+   "signature": "fdca4aafbedf"
   },
   "MOVE_TEARFUL_LOOK": {
    "recipe": "stat_down",
@@ -114916,7 +115616,7 @@
      "blend": "add",
      "min_screen": 0.015,
      "count": 2,
-     "lag": 0.05,
+     "lag": 0.0278,
      "spread": 0.0
     },
     {
@@ -115034,7 +115734,7 @@
    "num": 715,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "8d4b91a647e8"
+   "signature": "b592d91677fc"
   },
   "MOVE_THROAT_CHOP": {
    "recipe": "strike",
@@ -115282,7 +115982,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 4,
-     "lag": 0.05,
+     "lag": 0.0417,
      "spread": 0.0
     },
     {
@@ -115507,7 +116207,7 @@
    "num": 422,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "4d2bf0464b66"
+   "signature": "5a53b7af1b05"
   },
   "MOVE_TOXIC_SPIKES": {
    "recipe": "hazard",
@@ -115551,7 +116251,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.1389,
      "spread": 0.0
     },
     {
@@ -115689,7 +116389,7 @@
    "num": 390,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "5fa7ed6d0a95"
+   "signature": "8ff607413383"
   },
   "MOVE_TOXIC_THREAD": {
    "recipe": "cloud",
@@ -117141,7 +117841,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.1389,
      "spread": 0.0
     },
     {
@@ -117305,7 +118005,7 @@
    "num": 469,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "b77b225f9b7a"
+   "signature": "337a680b9bc4"
   },
   "MOVE_WILD_CHARGE": {
    "recipe": "strike",
@@ -117376,7 +118076,7 @@
      "blend": "add",
      "min_screen": 0.025,
      "count": 3,
-     "lag": 0.05,
+     "lag": 0.0169,
      "spread": 0.0
     },
     {
@@ -117607,7 +118307,7 @@
    "num": 528,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "90d4605be683"
+   "signature": "cabbe268241f"
   },
   "MOVE_WONDER_ROOM": {
    "recipe": "weather",

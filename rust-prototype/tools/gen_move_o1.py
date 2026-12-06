@@ -364,22 +364,27 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
         r = form_row.get(t)
         if r is None or r['kind'] in ('stage', 'body'):
             continue
-        if r['form'] not in seen:
-            seen[r['form']] = [t, fr, 0]
-            order.append(r['form'])
-        seen[r['form']][2] += 1
+        # One piece for each DIFFERENT picture of the script (its own row of the parts table), not one for each form: two templates that
+        # stand for the same form but differ (a ring and a bubble) are both played; the same row twice is one piece with its count.
+        key = (r['form'], json.dumps(r, sort_keys=True))
+        if key not in seen:
+            seen[key] = [t, fr, 0, []]
+            order.append(key)
+        seen[key][2] += 1
+        seen[key][3].append(fr)
     if not order:
-        order = ['glow']
-        seen['glow'] = ['', 0, 1]
+        order = [('glow', '')]
+        seen[('glow', '')] = ['', 0, 1, [0]]
     extras = step_pieces(step_row['pieces'], hit_f, typ, lang, windup_f, length)
     if (own_recipe or row['recipe']) == 'wave' or 'AnimTask_CreateSurfWave' in fact['all_tasks']:
         extras += wave_pieces(hit_f, typ, lang, k)
     sigs = [signature_piece(s, typ, lang, hit_f, length, k) for s in lang['signature']]
     room = MAX_PIECES - len(extras) - len(sigs)
     parts, first_mesh = [], True
-    for form in order[:max(room, 1)]:
+    for key in order[:max(room, 1)]:
+        form = key[0]
         spec = dict(forms[form])
-        t, fr, n = seen[form]
+        t, fr, n, frames_of = seen[key]
         if t:
             spec = dict(form_row[t])
         spec['path'] = spec.get('path', 'at_target')
@@ -387,7 +392,10 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
         first_mesh = first_mesh and spec['kind'] != 'mesh'
         if q['kind'] == 'mesh' and n > 1 and spec['path'] not in ('orbit',):
             q['count'] = max(q.get('count', 1), min(n, 4))
-            q.setdefault('lag', 0.05)
+            # The gap between the copies is the script's own: the delay between its createsprite calls (the median of the gaps), as a share
+            # of the look; the fixed gap only where the copies share one frame.
+            gaps = sorted(b - a for a, b in zip(sorted(set(frames_of)), sorted(set(frames_of))[1:]))
+            q['lag'] = round(gaps[len(gaps) // 2] / length, 4) if gaps else 0.05
             q.setdefault('spread', 0.0)
         parts.append(q)
     parts += sigs + extras
@@ -410,7 +418,7 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
             grow = max(p['grow'])
             if p['r'] * grow > cap * 1.6:
                 p['r'] = round(cap * 1.6 / grow, 4)
-    return parts, hit, length, [form for form in order[:max(room, 1)]]
+    return parts, hit, length, list(dict.fromkeys(key[0] for key in order[:max(room, 1)]))
 
 
 AXES = ('shape', 'count', 'path', 'origin', 'length')
@@ -589,6 +597,8 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         made[mid] = (n, step_row) + compose(mid, fact, bases[like] if like else row, step_row, typ, lang, form_row, forms, row['recipe'])
         if row['recipe'] in CONTACT and row['end'].startswith('target.'):
             contact_hit(made[mid][2], made[mid][3] / made[mid][4], typ, lang, row['size'], n)
+            # the star replaces what landed on the target: the floor of parts is made up again (a split script has fewer left to keep)
+            fillers(made[mid][2], 4 if n == 1 else 5, made[mid][3] / made[mid][4], typ, lang, step_row['scale'])
     # MO-5: moves of one family (a type's moves of one step) differ in at least two of shape, count, path, origin, length. Where the
     # script's own parts leave two moves alike, the one with the smaller script is changed in the two axes ITS script is busiest in.
     resolve(rows, bases, made, facts)

@@ -920,6 +920,7 @@ mod tests {
             rating: Default::default(),
             own: HashMap::new(),
             firered_len: n,
+            system: Default::default(),
         }
     }
 

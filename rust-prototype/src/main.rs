@@ -119,6 +119,7 @@ mod style_sheet;
 mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
+mod list_window;
 mod name_entry;
 mod mon_pic;
 mod money_sign;
@@ -1428,6 +1429,7 @@ fn main() {
         })
         .add_systems(PreUpdate, script_stills::drive.after(gamepad::translate))
         .add_systems(Update, script_stills::capture.after(models::update))
+        .add_systems(Update, battle_stage::strip_census_run)
         .insert_resource(talk_stills::TalkStills::new((roam_mode == roam_smoke::Mode::Talk).then(|| {
             args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("talk-stills"), PathBuf::from)
         }), base.join("roam-smoke-result.json")))
@@ -1602,7 +1604,7 @@ fn main() {
                 models::update,
                 (music::update, sound_device::output).chain(),
                 hud,
-                (battle_screen::draw, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::chooser_hint, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
+                (battle_screen::draw, battle_screen::log_box_fit, battle_screen::forget_panel, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::chooser_hint, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
                 (
                     font_safe_text,
                     font_safe_spans,
@@ -2481,14 +2483,14 @@ fn font_safe_text(mut q: Query<&mut Text, Changed<Text>>) {
 }
 /// The text with the characters the UI font (Poppins, BL-2961 U-3) lacks replaced. Poppins writes é,
 /// the ellipsis and curly quotes, so "POKéMON" is written as FireRed writes it; only the gender signs
-/// (drawn as chips in the menus, U-4) have no glyph and become " F" and " M" in running text.
+/// have no glyph there and become the signs fonts' own male and female signs.
 fn font_safe(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
-            // No glyph in Poppins: "NIDORAN F", "NIDORAN M".
-            '\u{2640}' => out.push_str(" F"),
-            '\u{2642}' => out.push_str(" M"),
+            // No glyph in Poppins: the signs fonts draw them as FireRed does (make_signs_font.py).
+            '\u{2640}' => out.push(firered_native_prototype::FEMALE_SIGN),
+            '\u{2642}' => out.push(firered_native_prototype::MALE_SIGN),
             _ => out.push(c),
         }
     }
@@ -2618,9 +2620,11 @@ mod font_safe_tests {
         // The sign is a glyph of the signs fonts (money_sign.rs), in both weights.
         let signs_bold = ttf_parser::Face::parse(super::money_sign::SIGNS_BOLD, 0).unwrap();
         let signs_medium = ttf_parser::Face::parse(super::money_sign::SIGNS_MEDIUM, 0).unwrap();
-        assert!(signs_bold.glyph_index(firered_native_prototype::POKE_DOLLAR).is_some() && signs_medium.glyph_index(firered_native_prototype::POKE_DOLLAR).is_some());
+        for sign in [firered_native_prototype::POKE_DOLLAR, firered_native_prototype::MALE_SIGN, firered_native_prototype::FEMALE_SIGN] {
+            assert!(signs_bold.glyph_index(sign).is_some() && signs_medium.glyph_index(sign).is_some(), "{sign:?}");
+        }
         let mut check = |text: &str, from: &str| {
-            let lacks = |c: &char| *c != firered_native_prototype::POKE_DOLLAR && !c.is_control() && (bold.glyph_index(*c).is_none() || medium.glyph_index(*c).is_none());
+            let lacks = |c: &char| ![firered_native_prototype::POKE_DOLLAR, firered_native_prototype::MALE_SIGN, firered_native_prototype::FEMALE_SIGN].contains(c) && !c.is_control() && (bold.glyph_index(*c).is_none() || medium.glyph_index(*c).is_none());
             for c in super::font_safe(text).chars().filter(lacks) {
                 bad.entry(c).or_insert_with(|| format!("{from}: {text}"));
             }
@@ -2695,7 +2699,7 @@ mod font_safe_tests {
         assert_eq!(super::font_safe("Here, take some POKé BALLS."), "Here, take some POKé BALLS.");
         assert_eq!(super::font_safe("POKéMON and Pokémon…"), "POKéMON and Pokémon…");
         assert_eq!(super::font_safe("“Hi” ‘there’"), "“Hi” ‘there’");
-        assert_eq!(super::font_safe("It cost 500! NIDORAN\u{2640} and NIDORAN\u{2642}"), "It cost 500! NIDORAN F and NIDORAN M");
+        assert_eq!(super::font_safe("It cost 500! NIDORAN\u{2640} and NIDORAN\u{2642}"), "It cost 500! NIDORAN\u{E002} and NIDORAN\u{E001}");
     }
 }
 /// `--no-hud` (screenshots, store art): hide every UI panel (text box, battle panels) so only the

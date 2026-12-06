@@ -11,7 +11,7 @@ then the totals. A kind that fails keeps its previous model, if any, and the gam
 """
 import hashlib, json, math, os, re, shutil, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, char2glb, anim_names, stride_speed, ride_rule
+import gfpak, char2glb, anim_names, stride_speed, ride_rule, par
 
 LAST_DEX = 151
 
@@ -205,6 +205,122 @@ def attacks_of(clips):
     return out
 
 
+def make_kind(job):
+    """One kind's import, in a process of its own when several run at once: its files (the model, the shiny model beside it) and what
+    it does to its manifest entry, as the list of operations in the order the one-core loop did them. It touches no manifest and no
+    file another kind writes, so the kinds can be made in any order and the manifest built afterwards, in the kinds' order, is the same.
+    Returns dict(key, ops, size, moves, height, error): `ops` are applied up to the point of an error, as the loop did."""
+    romfs, models, k = job
+    key = k['key']
+    mega = 'mega_of' in k
+    other = mega or 'form_of' in k   # a Mega or an Alolan form: a model beside its kind's
+    rel = k.get('pack') or 'bin/archive/pokemon/pm%04d_00.gfpak' % k['dex']
+    pack = os.path.join(romfs, *rel.split('/'))
+    ops, sizes = [], 0
+    moves = height = None
+    try:
+        clips = clips_for(pack, ride=not other)
+        # A pack whose config names no battle or field wait: let the converter find Idle / Walk / Run by their
+        # motion instead (battle clips then use Idle).
+        by_motion = clips['Idle'] is None
+        dst = os.path.join(models, key, key + '.glb')
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        tmp = dst + '.new'
+        info = char2glb.convert(pack, tmp, clips=None if by_motion else clips, size_rule=drawn_height,
+                                walk_floor_pct=WALK_FLOOR.get(key, (None,))[0], max_raise_m=MAX_RAISE_M.get(key, 0.10))
+        height = info['height']
+        if 'Idle' not in info['clips']:
+            os.remove(tmp)
+            raise ValueError('no idle animation')
+        moves = 'walk' if 'Walk' in info['clips'] and key not in HOP else 'hop'
+        os.replace(tmp, dst)
+        sha256 = hashlib.sha256(open(dst, 'rb').read()).hexdigest()
+        ops.append(('create', {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}))
+        ops.append(('update', dict(height=height, native_m=round(info['native_m'], 3), pokedex_m=k['height_m'], source='letsgo',
+                     idle_s=info['idle_s'], lift_m=info['lift_m'], float_m=info['float_m'], check_m=info['check_m'],
+                     hidden_meshes=info['hidden'], unraised_m=info['unraised_m'], walk_low_m=info['walk_low_m'],
+                     field_low_m=info['field_low_m'], walk_touch_m=info['walk_touch_m'],
+                     walk_floor=WALK_FLOOR[key][1] if key in WALK_FLOOR else None,
+                     # Roaming idles with whichever idle stands closest to the walk (D-36): the field
+                     # idle for fliers that hover in it, the battle idle for kinds whose field idle sits
+                     # on the ground while they float to walk (Gastly, Koffing...).
+                     field_idle=field_idle_choice(info),
+                     # FT-8: the moment of the idle a portrait holds (seconds), where the face is most level.
+                     portrait_s=(info['portrait'] or {}).get('t', 0.0),
+                     # FT-9: the cylinder the model stays inside while it turns and plays its idle on the POKeDEX
+                     # page (metres: distance from its turn axis, lowest and highest point).
+                     turn_radius_m=(info['envelope'] or {}).get('radius_m'),
+                     turn_low_m=(info['envelope'] or {}).get('low_m'),
+                     turn_high_m=(info['envelope'] or {}).get('high_m'),
+                     letsgo_pack=rel, moves=moves, dex=k['dex'],
+                     attacks=attacks_of(clips),
+                     roam_speed=roam_speed(k['base_speed']),
+                     weight_kg=k['weight_kg'], clips=info['clips'],
+                     clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],
+                     sha256=sha256)))
+        if other:
+            # The Mega's (or Alolan form's) own numbers from Let's Go's personal table (stats in FireRed's order, type names), the stone that
+            # makes it, and the shiny model the pack holds (the same mesh and clips, the _rare textures): the file beside
+            # the model, for the shiny look to use.
+            if mega:
+                ops.append(('update', dict(mega_of=k['mega_of'], stone=k['stone'], mega_base=k['mega_base'], mega_types=k['mega_types'])))
+            else:
+                ops.append(('update', dict(form_of=k['form_of'], form=k['form'], form_base=k['form_base'], form_types=k['form_types'])))
+        # SH-3: every kind's shiny model (the pack's _rare textures on the same mesh and clips), a file beside the model: a
+        # Pokemon whose personality passes FireRed's shiny test is drawn with it. A pack with no _rare textures makes a file
+        # equal to the normal one: it is dropped, and that kind has no shiny look to draw.
+        sdst = os.path.join(models, key, key + '_shiny.glb')
+        stmp = sdst + '.new'
+        char2glb.convert(pack, stmp, clips=None if by_motion else clips, size_rule=drawn_height, shiny=True,
+                      max_raise_m=MAX_RAISE_M.get(key, 0.10))
+        sha = hashlib.sha256(open(stmp, 'rb').read()).hexdigest()
+        if sha == sha256:
+            os.remove(stmp)
+            if os.path.exists(sdst):
+                os.remove(sdst)
+            ops.append(('pop', 'shiny_file'))
+            ops.append(('pop', 'shiny_sha256'))
+        else:
+            os.replace(stmp, sdst)
+            ops.append(('update', dict(shiny_file='models/%s/%s_shiny.glb' % (key, key), shiny_sha256=sha)))
+            sizes += os.path.getsize(sdst)
+        # BL-3183: the speed the ground must pass for a planted foot to stand still, and where a walk starts,
+        # measured from the made clips (stride_speed.py); a flier or a crawler has none and keeps clip_speed.
+        ops.append(('pop', 'stride_speed'))
+        ops.append(('pop', 'clip_warp'))   # a curve made by an older stance rule is never kept
+        ops.append(('pop', 'plant_start_s'))
+        ops.append(('update', stride_speed.import_fields(dst, key)))
+        # Riding (RD-1, RD-4, RD-6): the speed the ride walk goes at (metres a second at the size drawn: the Origin's travel
+        # in the clip, Let's Go's own) and the size factor a rider is drawn at beside it (the model's own scale over the
+        # people's 0.01, so a rider of a Pokemon drawn smaller than it was made is smaller by as much).
+        for name in ('ride_speed', 'ride_scale', 'ride_s', 'ride_low_m', 'ride_top_m'):
+            ops.append(('pop', name))
+        if 'RideWalk' in info['clips']:
+            ops.append(('update', dict(ride_speed=info['native_speed'].get('RideWalk'), ride_scale=round(info['scale'] / 0.01, 4),
+                                       ride_low_m=info['ride_low_m'], ride_top_m=info['ride_top_m'])))
+            ops.append(('update', dict(ride_s={c: round(max(1, a['frames'] - 1) / float(a['fps'] or 30), 4) for c, a in clips.items() if c.startswith('Ride') and a is not None})))
+        sizes += os.path.getsize(dst)
+        return dict(key=key, ops=ops, size=sizes, moves=moves, height=height, error=None)
+    except Exception as e:  # one bad pack must not stop the other 150
+        return dict(key=key, ops=ops, size=sizes, moves=moves, height=height, error=str(e)[:120] or type(e).__name__)
+
+
+def apply_made(manifest, by_key, made):
+    """What a kind's import (make_kind) does to the manifest, in the order it did it: its entry is made (and added to the list) when it
+    first has a model, then given its fields; a field the import no longer makes is dropped. An error leaves what was done before it."""
+    key = made['key']
+    entry = by_key.get(key)
+    for op in made['ops']:
+        if op[0] == 'create':
+            if entry is None:
+                entry = by_key[key] = op[1]
+                manifest.append(entry)
+        elif op[0] == 'update':
+            entry.update(op[1])
+        else:
+            entry.pop(op[1], None)
+
+
 def main(romfs, only=None):
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     models = os.path.join(root, 'assets', 'models')
@@ -218,102 +334,25 @@ def main(romfs, only=None):
     base = kinds(root)
     todo = [k for k in base + mega_kinds(romfs, base) + form_kinds(romfs) if not only or k['key'] in only]
     started, failed, sizes = time.time(), [], 0
-    for n, k in enumerate(todo, 1):
-        key = k['key']
-        mega = 'mega_of' in k
-        other = mega or 'form_of' in k   # a Mega or an Alolan form: a model beside its kind's
-        rel = k.get('pack') or 'bin/archive/pokemon/pm%04d_00.gfpak' % k['dex']
-        pack = os.path.join(romfs, *rel.split('/'))
-        try:
-            clips = clips_for(pack, ride=not other)
-            # A pack whose config names no battle or field wait: let the converter find Idle / Walk / Run by their
-            # motion instead (battle clips then use Idle).
-            by_motion = clips['Idle'] is None
-            dst = os.path.join(models, key, key + '.glb')
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            tmp = dst + '.new'
-            info = char2glb.convert(pack, tmp, clips=None if by_motion else clips, size_rule=drawn_height,
-                                    walk_floor_pct=WALK_FLOOR.get(key, (None,))[0], max_raise_m=MAX_RAISE_M.get(key, 0.10))
-            height = info['height']
-            if 'Idle' not in info['clips']:
-                os.remove(tmp)
-                raise ValueError('no idle animation')
-            moves = 'walk' if 'Walk' in info['clips'] and key not in HOP else 'hop'
-            os.replace(tmp, dst)
-            entry = by_key.get(key)
-            if entry is None:
-                entry = by_key[key] = {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}
-                manifest.append(entry)
-            entry.update(height=height, native_m=round(info['native_m'], 3), pokedex_m=k['height_m'], source='letsgo',
-                         idle_s=info['idle_s'], lift_m=info['lift_m'], float_m=info['float_m'], check_m=info['check_m'],
-                         hidden_meshes=info['hidden'], unraised_m=info['unraised_m'], walk_low_m=info['walk_low_m'],
-                         field_low_m=info['field_low_m'], walk_touch_m=info['walk_touch_m'],
-                         walk_floor=WALK_FLOOR[key][1] if key in WALK_FLOOR else None,
-                         # Roaming idles with whichever idle stands closest to the walk (D-36): the field
-                         # idle for fliers that hover in it, the battle idle for kinds whose field idle sits
-                         # on the ground while they float to walk (Gastly, Koffing...).
-                         field_idle=field_idle_choice(info),
-                         # FT-8: the moment of the idle a portrait holds (seconds), where the face is most level.
-                         portrait_s=(info['portrait'] or {}).get('t', 0.0),
-                         # FT-9: the cylinder the model stays inside while it turns and plays its idle on the POKeDEX
-                         # page (metres: distance from its turn axis, lowest and highest point).
-                         turn_radius_m=(info['envelope'] or {}).get('radius_m'),
-                         turn_low_m=(info['envelope'] or {}).get('low_m'),
-                         turn_high_m=(info['envelope'] or {}).get('high_m'),
-                         letsgo_pack=rel, moves=moves, dex=k['dex'],
-                         attacks=attacks_of(clips),
-                         roam_speed=roam_speed(k['base_speed']),
-                         weight_kg=k['weight_kg'], clips=info['clips'],
-                         clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],
-                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
-            if other:
-                # The Mega's (or Alolan form's) own numbers from Let's Go's personal table (stats in FireRed's order, type names), the stone that
-                # makes it, and the shiny model the pack holds (the same mesh and clips, the _rare textures): the file beside
-                # the model, for the shiny look to use.
-                if mega:
-                    entry.update(mega_of=k['mega_of'], stone=k['stone'], mega_base=k['mega_base'], mega_types=k['mega_types'])
-                else:
-                    entry.update(form_of=k['form_of'], form=k['form'], form_base=k['form_base'], form_types=k['form_types'])
-            # SH-3: every kind's shiny model (the pack's _rare textures on the same mesh and clips), a file beside the model: a
-            # Pokemon whose personality passes FireRed's shiny test is drawn with it. A pack with no _rare textures makes a file
-            # equal to the normal one: it is dropped, and that kind has no shiny look to draw.
-            sdst = os.path.join(models, key, key + '_shiny.glb')
-            stmp = sdst + '.new'
-            char2glb.convert(pack, stmp, clips=None if by_motion else clips, size_rule=drawn_height, shiny=True,
-                          max_raise_m=MAX_RAISE_M.get(key, 0.10))
-            sha = hashlib.sha256(open(stmp, 'rb').read()).hexdigest()
-            if sha == entry['sha256']:
-                os.remove(stmp)
-                if os.path.exists(sdst):
-                    os.remove(sdst)
-                entry.pop('shiny_file', None)
-                entry.pop('shiny_sha256', None)
-            else:
-                os.replace(stmp, sdst)
-                entry.update(shiny_file='models/%s/%s_shiny.glb' % (key, key), shiny_sha256=sha)
-                sizes += os.path.getsize(sdst)
-            # BL-3183: the speed the ground must pass for a planted foot to stand still, and where a walk starts,
-            # measured from the made clips (stride_speed.py); a flier or a crawler has none and keeps clip_speed.
-            entry.pop('stride_speed', None)
-            entry.pop('plant_start_s', None)
-            entry.pop('clip_warp', None)   # a curve made by an older stance rule is never kept
-            entry.update(stride_speed.import_fields(dst, key))
-            # Riding (RD-1, RD-4, RD-6): the speed the ride walk goes at (metres a second at the size drawn: the Origin's travel
-            # in the clip, Let's Go's own) and the size factor a rider is drawn at beside it (the model's own scale over the
-            # people's 0.01, so a rider of a Pokemon drawn smaller than it was made is smaller by as much).
-            for k in ('ride_speed', 'ride_scale', 'ride_s', 'ride_low_m', 'ride_top_m'):
-                entry.pop(k, None)
-            if 'RideWalk' in info['clips']:
-                entry['ride_speed'] = info['native_speed'].get('RideWalk')
-                entry['ride_scale'] = round(info['scale'] / 0.01, 4)
-                entry['ride_low_m'] = info['ride_low_m']
-                entry['ride_top_m'] = info['ride_top_m']
-                entry['ride_s'] = {k: round(max(1, a['frames'] - 1) / float(a['fps'] or 30), 4) for k, a in clips.items() if k.startswith('Ride') and a is not None}
-            sizes += os.path.getsize(dst)
-            print('pokemon %d/%d %s: imported (%s, %.2f m)' % (n, len(todo), key, moves, height), flush=True)
-        except Exception as e:  # one bad pack must not stop the other 150
-            failed.append(key)
-            print('pokemon %d/%d %s: failed (%s)' % (n, len(todo), key, str(e)[:120] or type(e).__name__), flush=True)
+    done = [0]
+
+    def progress(i, job, made):
+        """The kind's progress line, as it comes back: how many are made so far, of all (the order they finish in is no matter)."""
+        done[0] += 1
+        if made['error'] is None:
+            print('pokemon %d/%d %s: imported (%s, %.2f m)' % (done[0], len(todo), made['key'], made['moves'], made['height']), flush=True)
+        else:
+            print('pokemon %d/%d %s: failed (%s)' % (done[0], len(todo), made['key'], made['error']), flush=True)
+
+    # The kinds are made by every core but one (FR3D_IMPORT_WORKERS=1: by this one, in order). What each does to the manifest is applied
+    # after, in the kinds' own order, so the list and each entry's keys come out as they did one after another: the manifest is the one a
+    # single core makes.
+    results = par.run_ordered(make_kind, [(romfs, models, k) for k in todo], par.workers(len(todo), memory_each=1 << 30), finished=progress)
+    for made in results:
+        apply_made(manifest, by_key, made)
+        sizes += made['size']
+        if made['error'] is not None:
+            failed.append(made['key'])
     ride_rule.mark_rideable(manifest, player_key)
     for e in manifest:   # never rideable, whatever the pack holds
         if e.get('mega_of') or e.get('form_of'):

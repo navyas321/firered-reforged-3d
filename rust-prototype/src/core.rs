@@ -1896,6 +1896,10 @@ const BRINK_MODERN: [&[&str]; 3] = [
     &["SPECIES_CHARIZARD", "SPECIES_TYPHLOSION", "SPECIES_BLAZIKEN"],
     &["SPECIES_BLASTOISE", "SPECIES_FERALIGATR", "SPECIES_SWAMPERT"],
 ];
+/// Whether a flag is a move tutor's done flag (flags.h: FLAG_TUTOR_DOUBLE_EDGE to _BODY_SLAM, the Cape Brink three and FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK).
+pub fn is_tutor_flag(id: u16) -> bool {
+    (0x2C0..=0x2CE).contains(&id) || (FLAG_TUTOR_FRENZY_PLANT..=FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK).contains(&id)
+}
 /// The flag of a Cape Brink tutor number (any but 15 and 16 is HYDRO CANNON's, as in HasLearnedAllMovesFromCapeBrinkTutor).
 pub fn cape_brink_flag(tutor: usize) -> u16 {
     match tutor {
@@ -1983,6 +1987,11 @@ impl Rules {
     /// TMS KEPT's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn tms_kept(self) -> bool {
         self.tms_kept.unwrap_or(self.split)
+    }
+    /// TUTORS AGAIN (no row of its own: MODERN BATTLES' value): every move tutor teaches any number of times, Cape Brink's included. FireRed's tutors
+    /// teach once (each script sets its FLAG_TUTOR_* and refuses after it).
+    pub fn tutors_again(self) -> bool {
+        self.split
     }
     /// NO BAG LIMIT's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn bag_unlimited(self) -> bool {
@@ -2618,7 +2627,7 @@ impl State {
         (0..candidates).find_map(|slot| {
             let mon = &self.party[slot];
             let tutor = data.cape_brink_tutor_of(mon.species, finals)?;
-            (mon.friendship == 255 && !self.events.flag_get(cape_brink_flag(tutor)))
+            (mon.friendship == 255 && !self.script_flag(cape_brink_flag(tutor)))
                 .then(|| (tutor, slot, mon.moves.iter().filter(|m| **m != 0).count()))
         })
     }
@@ -2626,7 +2635,12 @@ impl State {
     /// whether all three are.
     pub fn cape_brink_taught(&mut self, tutor: usize) -> bool {
         self.events.flag_set(cape_brink_flag(tutor));
-        [MOVETUTOR_FRENZY_PLANT, MOVETUTOR_BLAST_BURN, MOVETUTOR_HYDRO_CANNON].iter().all(|t| self.events.flag_get(cape_brink_flag(*t)))
+        [MOVETUTOR_FRENZY_PLANT, MOVETUTOR_BLAST_BURN, MOVETUTOR_HYDRO_CANNON].iter().all(|t| self.events.flag_get(cape_brink_flag(*t)) && !self.rules().tutors_again())
+    }
+    /// A flag as the scripts read it: a move tutor's done flag (FLAG_TUTOR_*, flags.h 0x2C0-0x2CE and the Cape Brink three and the one that ends him) reads as
+    /// unset where `tutors_again`, so the tutor teaches again; no other flag is touched, and the flag itself is still set as FireRed sets it.
+    pub fn script_flag(&self, id: u16) -> bool {
+        self.events.flag_get(id) && !(is_tutor_flag(id) && self.rules().tutors_again())
     }
     /// The rules this game is played by (Modern when the save has none yet).
     pub fn rules(&self) -> Rules {
