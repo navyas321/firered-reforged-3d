@@ -72,8 +72,8 @@ pub(super) const RELEASE_ASK: &str = "Release this POKéMON?";
 pub(super) fn released_line(name: &str) -> String {
     format!("{name} was released.")
 }
-/// gText_FourEllipsesExclamation: what FireRed says when a Pokémon that cannot go comes back.
-const SURPRISE_LINE: &str = "‥ ‥ ‥ ‥ ‥!";
+/// gText_FourEllipsesExclamation (its two-dot ellipses are the font's "…" here): what FireRed says when a Pokémon that cannot go comes back.
+const SURPRISE_LINE: &str = "… … … … …!";
 fn release_at(box_id: usize, at: Place) -> ReleaseAt {
     match at {
         Place::Party(i) => ReleaseAt::Party(i),
