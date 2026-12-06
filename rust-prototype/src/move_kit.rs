@@ -37,6 +37,12 @@ const N: usize = 64;
 /// a real alpha, so their core wears the same one; a Let's Go picture (`lg:...`) is made to be ADDED: its opaque black stands for "nothing", it
 /// has no alpha (295 of Setup's 307 are 255 all over), and blended as it is, its black square shows as a box. Its core is the kit's soft round
 /// picture instead: a core never wears a picture without an alpha source.
+/// THE ONE RULE of what a draw may wear: a picture with no alpha source (a Let's Go picture) is only ever ADDED, or drawn through the kit's
+/// soft core; every blended draw (a core, a smoke particle) takes `core_picture`.
+pub(super) fn picture_for<'a>(picture: Option<&'a str>, additive: bool) -> Option<&'a str> {
+    if additive { picture } else { core_picture(picture) }
+}
+
 pub(super) fn core_picture(picture: Option<&str>) -> Option<&str> {
     match picture {
         Some(name) if !PICTURES.iter().any(|(p, _)| *p == name) => Some("soft"),
@@ -485,6 +491,13 @@ mod tests {
             let img = picture(core, *frames);
             let alphas: Vec<u8> = img.data.as_ref().unwrap().chunks(4).map(|p| p[3]).collect();
             assert!(alphas.iter().any(|a| *a < 20) && alphas.iter().any(|a| *a > 100), "{name}: its core picture {core} has no real alpha");
+        }
+        // Every draw by its blend: added, any picture; blended, only one with an alpha (the census of the draw paths: a core, a smoke particle,
+        // a GPU smoke particle all go through this one).
+        for name in &asked {
+            assert_eq!(picture_for(Some(name), true), Some(name.as_str()));
+            let blended = picture_for(Some(name), false).unwrap();
+            assert!(PICTURES.iter().any(|(p, _)| *p == blended), "{name}: blended as {blended}");
         }
         assert_eq!(core_picture(None), None, "a plain piece has a plain core");
         assert_eq!(core_picture(Some("puff")), Some("puff"), "a kit picture's core is its own");

@@ -222,7 +222,7 @@ pub(super) fn warm_set() -> &'static WarmSet {
                     }
                     Piece::Emitter(e) => {
                         let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
-                        let v = (None, Some(e.picture.clone()), e.blend != "alpha");
+                        let v = (None, move_kit::picture_for(Some(e.picture.as_str()), e.blend != "alpha").map(str::to_string), e.blend != "alpha");
                         if !variants.contains(&v) {
                             variants.push(v);
                         }
@@ -238,7 +238,8 @@ pub(super) fn warm_set() -> &'static WarmSet {
                             let rgb = move_kit::ramp_colour(&ramp, age, e.white);
                             // (The emitter's own count of frames, held to the picture's sheet, as draw_particle does.)
                             let frame = move_kit::emitter_frame(e, age).min(frames.saturating_sub(1));
-                            keys.extend(move_kit::key_of(Some(e.picture.as_str()), frame, e.blend != "alpha", rgb, move_kit::emitter_alpha(e, age)));
+                            let own = move_kit::picture_for(Some(e.picture.as_str()), e.blend != "alpha");
+                            keys.extend(move_kit::key_of(own, frame, e.blend != "alpha", rgb, move_kit::emitter_alpha(e, age)));
                             if e.blend != "alpha" {
                                 keys.extend(move_kit::key_of(move_kit::core_picture(Some(e.picture.as_str())), frame, false, ramp[1], move_kit::emitter_alpha(e, age) * CORE_ALPHA));
                             }
@@ -797,7 +798,7 @@ pub(super) fn draw(
                     }
                     None => {
                         let land = if e.on == Side::Target && e.from == Place::End && e.to == Place::End { reach_m(end) } else { 0. };
-                        let mut spec = dense_spec_of(e, &ramp, (own_of(e.on).max(land), size_of(e.on).max(land)), secs, to - from, kit.picture(&e.picture));
+                        let mut spec = dense_spec_of(e, &ramp, (own_of(e.on).max(land), size_of(e.on).max(land)), secs, to - from, kit.picture(move_kit::picture_for(Some(e.picture.as_str()), e.blend != "alpha").unwrap_or("soft")));
                         // Never smaller on the screen than the kit's own quad would be (a far or small Pokemon's particles are still seen).
                         let least = floor(place, e.min_screen) * 0.6;
                         spec.size = (spec.size.0.max(least), spec.size.1.max(least));
@@ -848,7 +849,9 @@ fn draw_particle(
     let material = if core {
         mats.get(assets, kit, move_kit::core_picture(Some(e.picture.as_str())), pt.frame.min(frames - 1), false, ramp[1], pt.alpha * CORE_ALPHA)?
     } else {
-        mats.get(assets, kit, Some(e.picture.as_str()), pt.frame.min(frames - 1), additive, move_kit::ramp_colour(&ramp, pt.age, e.white), pt.alpha)?
+        // A particle blended by alpha (smoke) wears a picture with an alpha too: a Let's Go picture has none (black stands for empty).
+        let picture = move_kit::picture_for(Some(e.picture.as_str()), additive);
+        mats.get(assets, kit, picture, pt.frame.min(frames - 1), additive, move_kit::ramp_colour(&ramp, pt.age, e.white), pt.alpha)?
     };
     let radius = pt.radius.max(floor).min(1.8f32.max(floor)) * if core { CORE_SCALE } else { 1. };
     Some((Transform::from_translation(pt.pos).with_rotation(facing).with_scale(Vec3::splat(2. * radius)), material))
