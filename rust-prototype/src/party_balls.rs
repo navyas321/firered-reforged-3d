@@ -74,16 +74,20 @@ pub fn active_ball(shown_hp: u16, status: u32, gone: bool) -> Ball {
     }
 }
 
-/// A ball's four parts: (top half, bottom half, band, button, edge).
+/// A ball's parts: (top half, bottom half, band, button, edge), in the colours of FireRed's own party-summary ball tiles (battle_interface.c
+/// B_INTERFACE_GFX_BALL_PARTY_SUMMARY: four tiles of healthbox_elements.png under healthbar.pal): the normal one is red-orange over cream with a
+/// grey band, a status one is a solid dark green-grey disc (tile +2), a fainted one grey over cream with a dark band (tile +3), an empty slot a
+/// hollow ring (tile +1); every one has the dark violet outline.
 fn parts(b: Ball) -> [Color; 5] {
-    let ink = Color::srgb(0.16, 0.17, 0.22);
+    let ink = Color::srgb(0.29, 0.25, 0.35);
+    let dark = Color::srgb(0.32, 0.42, 0.35);
+    let grey = Color::srgb(0.51, 0.51, 0.55);
+    let cream = Color::srgb(0.84, 0.80, 0.74);
     match b {
-        Ball::Healthy => [Color::srgb(0.90, 0.22, 0.20), Color::srgb(0.98, 0.98, 0.98), ink, Color::srgb(0.98, 0.98, 0.98), ink],
-        Ball::Status => [Color::srgb(0.96, 0.62, 0.16), Color::srgb(0.98, 0.98, 0.98), ink, Color::srgb(0.98, 0.98, 0.98), ink],
-        // FireRed's grey ball: the whole of it grey.
-        Ball::Fainted => [Color::srgb(0.55, 0.57, 0.62), Color::srgb(0.78, 0.79, 0.83), Color::srgb(0.40, 0.42, 0.47), Color::srgb(0.78, 0.79, 0.83), Color::srgb(0.40, 0.42, 0.47)],
-        // An empty slot: a hollow ring.
-        Ball::Empty => [Color::NONE, Color::NONE, Color::NONE, Color::NONE, Color::srgb(0.70, 0.72, 0.77)],
+        Ball::Healthy => [Color::srgb(0.92, 0.46, 0.30), cream, grey, Color::srgb(1., 1., 1.), ink],
+        Ball::Status => [dark, dark, dark, dark, ink],
+        Ball::Fainted => [grey, cream, dark, cream, ink],
+        Ball::Empty => [Color::NONE, Color::NONE, Color::NONE, Color::NONE, ink],
     }
 }
 
