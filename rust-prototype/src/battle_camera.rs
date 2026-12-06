@@ -141,7 +141,7 @@ pub fn bowed(from: bevy::math::Vec3, to: bevy::math::Vec3, k: f32, aim: bevy::ma
     let side = side.normalize();
     let sign = if (from - aim).dot(side) >= 0. { 1. } else { -1. };
     let shape = 4. * k * (1. - k);
-    line + side * sign * d.length() * 0.33 * shape * shape
+    line + side * sign * d.length() * 0.33 * shape * shape * shape
 }
 pub fn weight(class: Class, t: f32, hit: f32, length: f32) -> Option<f32> {
     let p = if length > 0. { t / length } else { 1. };
