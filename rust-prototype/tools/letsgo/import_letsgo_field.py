@@ -868,6 +868,15 @@ def ledges_unstepped(fm, res, grid):
 
 
 _BUILDINGS = {}
+# The indoor map each paired drawn door's entry leads to, by door_key (set by import_map): two doors that lead to different places
+# are two buildings, whatever their walls touch (a Cerulean house beside the Pokemon Center was one building with it, drawn on the
+# house's door, and the Center's own door stood a cell off its warp).
+_DOOR_MAPS = {}
+DOOR_OFF = 0.1     # a placed door's middle may stand this far (cells) from its warp cell along the wall
+
+
+def door_key(rec, door):
+    return (id(rec), door['node'], round(door['centre'][0], 3), round(door['centre'][1], 3))
 
 
 def building_area(models, rec, door):
@@ -903,6 +912,22 @@ def building_of(models, rec, door):
             if any(b[0] <= o[1] + gap and b[1] >= o[0] - gap and b[2] <= o[3] + gap and b[3] >= o[2] - gap for o in boxes):
                 keep.add(p['key'])
                 grown = True
+    # Buildings that touch are one set of parts: it is cut between doors that lead to different places (nearest door by the part's middle;
+    # a door's own parts stay with it). Doors into the same place (the Pewter Museum's arch and side door) stay one building.
+    mine = _DOOR_MAPS.get(door_key(rec, door))
+    if mine is not None:
+        rivals = [d2 for d2 in rec['doors'] if d2 is not door and _DOOR_MAPS.get(door_key(rec, d2)) not in (None, mine)
+                  and (set(d2.get('parts', [])) & keep)]
+        if rivals:
+            ap = {p['key']: p for p in parts}
+            centres = [door['centre']] + [d2['centre'] for d2 in rivals]
+            owned = set(door.get('parts', []))
+            others = set().union(*[set(d2.get('parts', [])) for d2 in rivals])
+            def nearest(k):
+                b = ap[k]['bbox']
+                c = ((b[0] + b[1]) / 2, (b[2] + b[3]) / 2)
+                return min(range(len(centres)), key=lambda i: math.hypot(c[0] - centres[i][0], c[1] - centres[i][1]))
+            keep = {k for k in keep if k in owned or (k not in others and nearest(k) == 0)}
     _BUILDINGS[key] = (rec, keep)       # (the record is kept so its id stays its own)
     return keep
 
@@ -948,7 +973,7 @@ def water_files(field, area):
     return sorted(f[:-6] for f in os.listdir(d) if f.endswith('.gfpak') and scenery_kinds.kind(f[:-6]) == 'water')
 
 
-def candidates(models, row_models, entry, own=None, fm=None):
+def candidates(models, row_models, entry, own=None, fm=None, owned=()):
     """SF-4 / SF-4a: the buildings that may stand on a FireRed entry, in order: the door paired with it (`own`), then
     the doors of the entry's kind in the map's own models (unpaired ones first), then in the same area's models, then
     in any model of the table; nearest first within each. [(model record, door)]."""
@@ -956,7 +981,9 @@ def candidates(models, row_models, entry, own=None, fm=None):
     near = lambda c: sorted(c, key=lambda rd: math.hypot(rd[1]['centre'][0] - entry['at'][0], rd[1]['centre'][1] - entry['at'][1]))
     out = [(own[0], own[1], 'own')] if own else []
     out += near([(md['rec'], d) for md in row_models for d in md['fit']['unmatched_door_list'] if d['kind'] == kind])
-    out += near([(md['rec'], d) for md in row_models for d in md['rec']['doors'] if d['kind'] == kind])
+    # (A door another entry is paired with is that entry's building: no stand-in takes it, or the entry it belongs to is left with
+    # "no second copy" and its building is drawn on the wrong door: Cerulean's second house door took the next house's building.)
+    out += near([(md['rec'], d) for md in row_models for d in md['rec']['doors'] if d['kind'] == kind and door_key(md['rec'], d) not in owned])
     areas = {md['area'] for md in row_models}
     mine = {md['row']['model'] for md in row_models}
     # (V-1: the models of the maps this piece adds are no stand-ins for an older map's entries: the maps made before keep their files.)
@@ -968,7 +995,7 @@ def candidates(models, row_models, entry, own=None, fm=None):
         for r in table:
             if (r['area'] in areas) == same:
                 rec = models.get(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
-                out += [(rec, d) for d in rec['doors'] if d['kind'] == kind]
+                out += [(rec, d) for d in rec['doors'] if d['kind'] == kind and door_key(rec, d) not in owned]
     seen, res = set(), []
     for c in out:
         rec, d = c[0], c[1]
@@ -1224,6 +1251,11 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         centre = {(p['group'], p['first']): p['centre'] for p in rec['wparts']}
         md['gone'] = {key for key in fit['gone_parts'] if key in centre and inside(centre[key])}
         md['own_doors'] = {tuple(tile): (rec, d) for d, tile in fit['paired']}
+        for tile, (rec_, d_) in md['own_doors'].items():
+            e_ = next((e for e in all_entries if tuple(e['at']) == tile), None)
+            if e_ is not None:
+                _DOOR_MAPS[door_key(rec_, d_)] = e_['map']
+        _BUILDINGS.clear()
         for key in ('doors', 'signs', 'unmatched_doors', 'buildings_without_door'):
             report[key] += fit[key]
         report['unmatched_tiles'] += fit['unmatched_tiles']
@@ -1238,6 +1270,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         for rec_d in md['own_doors'].values():
             taken.setdefault(md['rec']['name'], set()).update(building_of(models, *rec_d))
     placed_buildings = []
+    owned_doors = {door_key(rec_, d_) for md in md_list for rec_, d_ in md['own_doors'].values()}
     for e in all_entries:
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
         # BL-3285: a building with several doors of its own (the Pewter Museum's arch and its side door) is drawn once: an
@@ -1250,7 +1283,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=own[0]['name'], door=own[1]['node'], scale=None, own=True,
                                                 shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
                 continue
-        cands = candidates(models, md_list, e, own, fm)
+        cands = candidates(models, md_list, e, own, fm, owned_doors)
         pl = place_building(models, cands, e, fm, ground_final, log) if cands else None
         if pl is None:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}) has no Let\'s Go building of its kind in the models read: not drawn')
@@ -1270,6 +1303,11 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         moved = round(math.hypot(pl['dst'][0] - pl['src'][0], pl['dst'][1] - pl['src'][1]), 2) if rec['name'] in {m2['row']['model'] for m2 in md_list} else None
         b = dict(tile=list(e['at']), kind=e['kind'], model=rec['name'], door=d['node'], scale=k, own=mine, moved=moved,
                  shrunk=pl['shrunk'], walls_on_walkable=[list(c) for c in pl['cells']])
+        # How far the placed door's middle stands from its warp cell along the wall (cells): a door off its warp by more than a tenth is listed.
+        axis = 0 if d['opening'] in ('down', 'up') else 1
+        b['door_off'] = round(abs(pl['dst'][axis] + (d['centre'][axis] - pl['src'][axis]) * k - e['at'][axis]), 3)
+        if b['door_off'] > DOOR_OFF:
+            log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door stands {b["door_off"]} cell off its warp')
         report['buildings'].append(b)
         placed_buildings.append((rec, set(pl['keep'])))
         if not mine:
