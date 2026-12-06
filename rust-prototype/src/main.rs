@@ -1460,7 +1460,7 @@ fn main() {
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
         .add_systems(Update, size_aura::field_auras.after(roaming::update))
-        .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
+        .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).after(battle_stage::camera).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
@@ -1958,6 +1958,12 @@ fn input(
         if pick == Some(KeyCode::Convert) {
             let mut r = session.state.rules();
             r.battle_scenes = Some(firered_native_prototype::big_moments::Scenes::from_index(r.battle_scenes()).next().index());
+            session.state.rules = Some(r);
+        }
+        // BATTLE CAMERA (BC-24): DYNAMIC or STATIC.
+        if pick == Some(KeyCode::NonConvert) {
+            let mut r = session.state.rules();
+            r.battle_camera = Some(1 - r.battle_camera());
             session.state.rules = Some(r);
         }
         // MEGA EVOLUTION (MG-1): stones and the KEY STONE work in battle, or do nothing.

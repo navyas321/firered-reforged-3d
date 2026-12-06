@@ -69,6 +69,7 @@ pub mod pokerus;
 pub mod ma0;
 pub mod answers;
 pub mod letsgo_dress;
+pub mod battle_camera;
 pub mod big_moments;
 pub mod move_looks;
 pub mod move_sounds;

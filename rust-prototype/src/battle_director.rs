@@ -1249,6 +1249,8 @@ pub(super) struct Player {
     pub scenes: bool,
     /// BATTLE SCENES (MO-26), set by the game every frame from the rule: FULL, PLAIN or OFF.
     pub battle_scenes: firered_native_prototype::big_moments::Scenes,
+    /// BATTLE CAMERA (BC-24), set by the game every frame from the rule: true DYNAMIC, false STATIC.
+    pub battle_camera: bool,
     /// The hold and the half speed after it (MO-22): `step` gives the picture's clock through it.
     pub clock: firered_native_prototype::big_moments::Clock,
     /// The camera's shots of the big move or moment playing (MO-20), None for the battle's own views.
@@ -2693,6 +2695,7 @@ pub(super) fn run(
         }
         d.player.speed = f32::from(p.game_speed.max(1));
         d.player.battle_scenes = firered_native_prototype::big_moments::Scenes::from_index(session.state.rules().battle_scenes());
+        d.player.battle_camera = session.state.rules().battle_camera() == 0;
         d.player.scenes = p.character_animation && super::battle_stage::enabled(&p, &stages);
         let lesson = screen.demo.as_ref().map(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson);

@@ -3,6 +3,7 @@
 //! (bin/archive/background), both Pokemon and the trainer on the field, an intro camera
 //! sweep and small hit shakes. The battle UI turns into a translucent overlay.
 use super::*;
+use firered_native_prototype::battle_camera;
 use std::collections::HashMap;
 
 pub(super) use super::battle_strip::{world_battle, STAGE};
@@ -159,6 +160,59 @@ pub(super) struct StageState {
     side_k: f32,
     side: usize,
     side_target: usize,
+    /// The idle arc (BC-1 to BC-6): its table of distances, its clock and the speed the clock runs at.
+    arc: ArcState,
+    /// The reference pose (BC-20): the wide view's place (in the world) when the look now playing began, or the wide view's place now while
+    /// none plays. A look is sized from it, not from the moving camera, so one look has one size from start to end.
+    ref_eye: Vec3,
+    ref_look: Vec3,
+    ref_serial: Option<u32>,
+    /// The path of the look playing (BC-9 to BC-16): its class, its two keys, made when the look began, and `move_k`, how much of the
+    /// path is in the camera (eased at the rate of `side_k`).
+    path: PathState,
+}
+
+/// One look's camera path: key 0 and key 1 as (eye, look) in the stage's frame, fitted once when the look began (BC-16).
+#[derive(Default)]
+struct PathState {
+    serial: Option<u32>,
+    class: Option<battle_camera::Class>,
+    keys: [(Vec3, Vec3); 2],
+    /// The row's hit as a part of its length, and whether its body moves fast (for the lunge curve).
+    hit: f32,
+    fast: bool,
+    move_k: f32,
+}
+
+impl StageState {
+    /// The reference pose of the look playing (BC-20): the eye and the point looked at, in the world.
+    pub(super) fn reference(&self) -> (Vec3, Vec3) {
+        (self.ref_eye, self.ref_look)
+    }
+}
+
+/// The arc's table of distances (BC-3): the distance of the eye from what the wide view looks at, as a multiple of the home distance, at
+/// every `ARC_STEP` degrees from home to `far`, the least that keeps every battler whole at that place of the arc.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct ArcTable {
+    /// How far the arc goes (BC-4); 0: none, the distance breathes instead.
+    pub far: f32,
+    /// What the arc was measured over (the rise of the eye goes by it).
+    pub range: f32,
+    pub dist: Vec<f32>,
+}
+
+#[derive(Default)]
+struct ArcState {
+    /// What the table was made for (the battlers' and people's sizes, the layout, the window); a new key makes a new table.
+    key: Vec<i32>,
+    table: ArcTable,
+    /// The table before this one, eased out over half a second (BC-3).
+    old: ArcTable,
+    mix: f32,
+    /// The arc's own clock and how fast it runs now (0 to 1: eased in over two seconds after it stopped).
+    t: f32,
+    speed: f32,
 }
 
 impl StageState {
@@ -1280,6 +1334,158 @@ pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3]
     }
 }
 
+/// How far the arc may go at most (BC-1, BC-26).
+fn arc_range(layout: Layout) -> f32 {
+    if layout.double { battle_camera::ARC_FAR_DOUBLE } else { battle_camera::ARC_FAR_SINGLE }
+}
+
+/// The wide view's eye turned `degrees` to the player's right about the point it looks at, risen as the arc asks (BC-1), at the home distance.
+fn arc_eye(layout: Layout, degrees: f32, range: f32) -> Vec3 {
+    let aim = layout.aim();
+    let turned = Quat::from_rotation_y(degrees.to_radians()) * (layout.eye() - aim);
+    aim + turned + Vec3::Y * battle_camera::arc_rise(degrees, range)
+}
+
+/// `main_view`'s answer made exact: its backing away goes in steps of seven percent, so the last step is searched for the least distance that
+/// still fits (the table must not carry the steps: the camera would pop). The eye, the look and the multiple of the distance.
+fn least_back(eye: Vec3, aim: Vec3, subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3, f32) {
+    let (e, l) = main_view(eye, aim, subjects, cards);
+    let to = (e - aim).length() / (eye - aim).length().max(1e-3);
+    if !(to.is_finite() && to > 1.0001) {
+        return (e, l, if to.is_finite() { to } else { 1. });
+    }
+    let (mut lo, mut hi) = ((to / 1.07).max(1.), to);
+    for _ in 0..10 {
+        let mid = (lo + hi) / 2.;
+        let at = aim + (eye - aim) * mid;
+        if fits(at, centre(at, aim, subjects), subjects, cards) { hi = mid } else { lo = mid }
+    }
+    let at = aim + (eye - aim) * hi;
+    (at, centre(at, aim, subjects), hi)
+}
+
+/// The table of the arc (BC-3, BC-4) for the battlers `subjects` (feet, height) and the standing `people` (RED first, then the foe's): at
+/// every sample the wide view is backed away until every battler stands whole inside the safe zone (and, in a double, below the cards);
+/// the arc ends before the first sample at which a person or another battler stands between the eye and a battler's body, or the foe's
+/// person has his head under a card.
+pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body], cards: Option<&CardColumns>) -> ArcTable {
+    let range = arc_range(layout);
+    let aim = layout.aim();
+    let samples = (range / battle_camera::ARC_STEP).round() as usize;
+    let bodies: Vec<Body> = subjects.iter().map(|(f, h)| Body::new(*f, *h, None)).chain(people.iter().copied()).collect();
+    let made: Vec<(bool, f32)> = (0..=samples)
+        .map(|n| {
+            let degrees = n as f32 * battle_camera::ARC_STEP;
+            let home = arc_eye(layout, degrees, range);
+            let (eye, look, k) = least_back(home, aim, subjects, cards);
+            let mut ok = k.is_finite() && fits(eye, look, subjects, cards);
+            // Nothing stands between the eye and a battler's body (a person or another battler).
+            for (i, (feet, h)) in subjects.iter().enumerate() {
+                for (j, o) in bodies.iter().enumerate() {
+                    if j != i && [0.15, 0.5, 0.95].iter().any(|f| o.blocks(eye, *feet + Vec3::Y * h * f)) {
+                        ok = false;
+                    }
+                }
+            }
+            // The foe's person (the second of the people) does not stand with his head under a card.
+            if let Some(foe) = people.get(1) {
+                let top = cards.map_or(SAFE_TOP, |c| screen_across(eye, look, foe.feet, foe.height).map_or(SAFE_TOP, |(x0, x1)| c.top_for(x0, x1)));
+                ok &= screen_span(eye, look, foe.feet, foe.height).is_some_and(|(t, _)| t >= top);
+            }
+            (ok, k)
+        })
+        .collect();
+    // On the world the ground may end it sooner (BC-8: the frame's `arc_room`).
+    let room = battle_strip::arc_room();
+    let far = battle_camera::far_end(range, |degrees| degrees <= room && made.get((degrees / battle_camera::ARC_STEP).round() as usize).is_some_and(|m| m.0));
+    let keep = (far / battle_camera::ARC_STEP).round() as usize + 1;
+    let dist: Vec<f32> = made.iter().take(keep).map(|m| m.1).collect();
+    ArcTable { far, range, dist: battle_camera::raise_to_neighbours(&dist) }
+}
+
+/// The wide view at `degrees` of the arc (BC-1, BC-3): the eye at the table's distance (`breath` more of it), looking at the point the
+/// wide view looks at, tilted to centre the battlers.
+pub(super) fn arc_view(table: &ArcTable, layout: Layout, degrees: f32, breath: f32, subjects: &[(Vec3, f32)]) -> (Vec3, Vec3) {
+    let aim = layout.aim();
+    let degrees = degrees.clamp(0., table.far);
+    let home = arc_eye(layout, degrees, table.range.max(1.));
+    let eye = aim + (home - aim) * (battle_camera::table_at(&table.dist, degrees) * (1. + breath));
+    (eye, centre(eye, aim, subjects))
+}
+
+/// Who a camera path is about: the user, the target (never the user's own side) and how far the user's body lunges (BC-10).
+#[derive(Clone, Copy)]
+pub(super) struct PathWho {
+    pub user: usize,
+    pub target: usize,
+    pub lunge: f32,
+}
+
+/// The two keys of a look's path, (eye, look) each, fitted once when the look begins (BC-10 to BC-16). Key 0 is the side view (`side_pose`) for
+/// Contact, Travel and Self and the arc pose `main` for the others; key 1 is the class's own place, passed through `main_view` with the
+/// battlers it must show whole (in a double also breaking none of the side view's conditions: `others` are the bodies in the way), else
+/// key 0, so the camera holds the view it had. Stream and Field try their whole amount, then half, then none.
+pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[f32], who: PathWho, main: (Vec3, Vec3), side_pose: (Vec3, Vec3), others: &[Body], cards: Option<&CardColumns>) -> [(Vec3, Vec3); 2] {
+    use battle_camera::Class;
+    let (user, tgt) = (who.user, who.target);
+    let hu = heights[user];
+    let user_mid = layout.battler(user) + Vec3::Y * 0.5 * hu;
+    let tgt_mid = layout.battler(tgt) + Vec3::Y * 0.5 * heights[tgt];
+    let level = |v: Vec3| Vec3::new(v.x, 0., v.z);
+    let d = level(tgt_mid - user_mid).normalize_or_zero();
+    let gap = level(tgt_mid - user_mid).length();
+    // r: level, square to d, on the stage's +X side.
+    let mut r = Vec3::new(d.z, 0., -d.x);
+    if r.x < 0. || (r.x == 0. && r.z < 0.) {
+        r = -r;
+    }
+    let all: Vec<(Vec3, f32)> = (0..layout.count()).map(|b| (layout.battler(b), heights[b])).collect();
+    let pair = |a: usize, b: usize| vec![(layout.battler(a), heights[a]), (layout.battler(b), heights[b])];
+    let clear = |eye: Vec3| !layout.double || others.iter().all(|o| !o.near(eye, 0.) && ![0.15, 0.5, 0.95].iter().any(|k| o.blocks(eye, layout.battler(user) + Vec3::Y * hu * k)));
+    let fit = |eye: Vec3, look: Vec3, need: &[(Vec3, f32)]| -> Option<(Vec3, Vec3)> {
+        let (e, l) = main_view(eye, look, need, cards);
+        (e.is_finite() && l.is_finite() && fits(e, l, need, cards) && clear(e)).then_some((e, l))
+    };
+    match class {
+        Class::Contact | Class::Travel | Class::SelfView => {
+            let k0 = side_pose;
+            let k1 = match class {
+                Class::Contact => {
+                    let eye = k0.0 + d * (0.35 * who.lunge) + r * (0.32 * gap) + Vec3::Y * (0.25 * hu);
+                    let mut need = pair(user, tgt);
+                    need[0].0 += d * who.lunge;
+                    fit(eye, k0.1.lerp(tgt_mid, 0.6), &need)
+                }
+                Class::Travel => fit(k0.0 + r * (0.30 * gap) + Vec3::Y * (0.25 * hu) - d * (0.15 * gap), k0.1.lerp(tgt_mid, 0.7), &pair(user, tgt)),
+                _ => {
+                    let q = |deg: f32| Quat::from_rotation_y(deg.to_radians()) * (k0.0 - user_mid);
+                    let turned = if q(24.).dot(r) > q(-24.).dot(r) { q(24.) } else { q(-24.) };
+                    fit(user_mid + turned * 0.92, k0.1, &[(layout.battler(user), hu)])
+                }
+            };
+            [k0, k1.unwrap_or(k0)]
+        }
+        Class::Target => {
+            let look1 = main.1.lerp(tgt_mid, 0.6);
+            [main, fit(look1 + (main.0 - look1) * 0.85, look1, &pair(user, tgt)).unwrap_or(main)]
+        }
+        Class::Stream | Class::Field => {
+            let delta = |f: f32| -> (Vec3, Vec3) {
+                if class == Class::Stream {
+                    (main.1 + (main.0 - main.1) * (1. - 0.10 * f) - Vec3::Y * (0.25 * f), main.1)
+                } else {
+                    (main.1 + (main.0 - main.1) * (1. + 0.20 * f) + Vec3::Y * (0.5 * f), main.1)
+                }
+            };
+            let found = [1., 0.5].into_iter().find_map(|f| {
+                let (e, l) = delta(f);
+                (e.is_finite() && fits(e, l, &all, cards)).then_some((e, l))
+            });
+            [main, found.unwrap_or(main)]
+        }
+    }
+}
+
 /// Runs after presentation::animate and overrides the scene camera while a battle is on.
 pub(super) fn camera(
     p: Res<Preferences>,
@@ -1291,6 +1497,8 @@ pub(super) fn camera(
     heads: Res<Heads>,
     mut latched: Local<(Option<super::battle_director::View>, [Option<f32>; 3])>,
     mut big: Local<(f32, Vec3, Vec3)>,
+    mut flags: Local<Option<(bool, Option<f32>)>>,
+    mut log: Local<Option<Option<std::io::BufWriter<std::fs::File>>>>,
     time: Res<Time>,
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
     ball: Query<(&BallPart, &Transform), Without<SceneCamera>>,
@@ -1350,10 +1558,6 @@ pub(super) fn camera(
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: 0.05, far: 600., ..default() });
         return;
     }
-    let mut t = time.elapsed_secs() - state.started;
-    if std::env::args().any(|a| a == "--capture") {
-        t += 3.; // QA stills show the settled view, not the intro sweep
-    }
     // Each Pokemon's own height (the drawn size the import gave it), so every view keeps the subject whole.
     let height = |i: usize| {
         let key = director.player.kind_on(i, director.directing(), &screen.battle);
@@ -1364,9 +1568,56 @@ pub(super) fn camera(
     // Main view: over the trainer's shoulder towards the foe, like Let's Go (a double's from the middle, its pair framing the foes),
     // backed away as far as the biggest of them needs; in a double also so that a Pokemon under a column of cards stays below its stack.
     let cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
-    let (eye, look) = main_view(layout.eye(), layout.aim(), &subjects, cards.as_ref());
+    // The wide view is one slow arc to the player's right (BC-1 to BC-6): its table of distances is made when the battlers change, its clock
+    // runs while the wide view is the whole view and holds still in the pictures (BC-7).
+    let (holds, pin) = *flags.get_or_insert_with(|| {
+        let args: Vec<String> = std::env::args().collect();
+        (battle_camera::holds_at_home(&args), battle_camera::pinned(&args))
+    });
+    // BATTLE CAMERA STATIC (BC-24): no arc, no paths; the camera stands at home as it did before the arc.
+    let holds = holds || !director.player.battle_camera;
+    let people_n = if layout.pair { 3 } else { 2 };
+    let people: Vec<Body> = (0..people_n).filter(|i| *i == 0 || heads.0[*i].is_some()).map(|i| Body::new(layout.person(i), trainer_height(heads.0[i]), Some(PERSON_RADIUS))).collect();
+    let (win_w, win_h) = window_size();
+    let key: Vec<i32> = heights.iter().chain(people.iter().map(|b| &b.height)).map(|h| (h * 100.).round() as i32).chain([i32::from(layout.double), i32::from(layout.pair), people.len() as i32, win_w as i32, win_h as i32, battle_strip::arc_room().min(1000.) as i32]).collect();
+    let dt = time.delta_secs().min(0.1);
+    if state.arc.key != key {
+        let fresh = arc_table(layout, &subjects, &people, cards.as_ref());
+        state.arc.mix = if state.arc.table.dist.is_empty() { 1. } else { 0. };
+        state.arc.old = std::mem::replace(&mut state.arc.table, fresh);
+        state.arc.key = key;
+    }
+    state.arc.mix = (state.arc.mix + dt / 0.5).min(1.);
+    // The clock runs while the wide view is the camera's whole view; it eases in over two seconds after it stopped (BC-5).
+    let running = state.side_k < 0.01 && big.0 < 0.01 && !holds && pin.is_none();
+    state.arc.speed = if running { (state.arc.speed + dt / battle_camera::ARC_EASE_IN_SECS).min(1.) } else { 0. };
+    let rate_up = if state.path.serial.is_some() && state.path.move_k > 0.5 { battle_camera::arc_rate(state.path.class) } else { 1. };
+    state.arc.t += dt * state.arc.speed * rate_up;
+    let far = state.arc.table.far;
+    let degrees = match pin {
+        Some(d) => d.min(far),
+        None if holds => 0.,
+        None => battle_camera::arc_degrees(state.arc.t, far),
+    };
+    // With no room for an arc the distance breathes by three percent over sixteen seconds (BC-4).
+    let breath = if far > 0. { 0. } else { battle_camera::BREATH * 0.5 * (1. - (std::f32::consts::TAU * state.arc.t / battle_camera::BREATH_SECS).cos()) };
+    let (eye, look) = arc_view(&state.arc.table, layout, degrees, breath, &subjects);
     let (mut eye, mut look) = (eye, look);
+    if state.arc.mix < 1. && !state.arc.old.dist.is_empty() {
+        // A new table's distances are eased in over half a second (BC-3).
+        let (old_eye, old_look) = arc_view(&state.arc.old, layout, degrees, breath, &subjects);
+        let k = state.arc.mix * state.arc.mix * (3. - 2. * state.arc.mix);
+        eye = old_eye.lerp(eye, k);
+        look = old_look.lerp(look, k);
+    }
     let main = (eye, look);
+    // BC-20: the pose a look is sized from is the wide view's place when the look began (no look: the place now).
+    let serial = director.player.look.as_ref().map(|l| l.serial);
+    if serial.is_none() || serial != state.ref_serial {
+        state.ref_eye = world(main.0);
+        state.ref_look = world(main.1);
+        state.ref_serial = serial;
+    }
     // The three views (WS-4): the main one, the attacker's side while its clip plays, and back for the hit. The camera
     // moves only as the director's events change the view, and eases there.
     let (want_side, side) = match director.player.view {
@@ -1400,6 +1651,59 @@ pub(super) fn camera(
         eye = eye.lerp(side_eye, state.side_k);
         look = look.lerp(side_look, state.side_k);
     }
+    // BC-9 to BC-16: the path of the look playing, one continuous move picked by the kind of move, no cuts: a Contact move runs in with its
+    // user, a Travel shot is followed, a Target move leans in, a Self move turns slowly round its user, a Field move rises and draws
+    // back (a Stream's is the arc itself, run faster, above). The two keys are made once, when the look begins, and fitted (BC-16).
+    // BATTLE SCENES FULL and BATTLE CAMERA DYNAMIC only; the pictures keep the camera still (BC-7); the 69 big moves keep their own three shots (BC-17).
+    {
+        let playing = director.player.look.as_ref().filter(|_| !holds && director.player.shot.is_none() && director.player.battle_scenes == firered_native_prototype::big_moments::Scenes::Full);
+        if let Some(l) = playing {
+            if state.path.serial != Some(l.serial) {
+                state.path = PathState { serial: Some(l.serial), move_k: state.path.move_k, ..PathState::default() };
+                let row = firered_native_prototype::move_looks::looks().row_for(&l.move_id, l.charging);
+                if let Some(row) = row.filter(|_| l.side < layout.count() && l.target < layout.count()) {
+                    state.path.class = battle_camera::class_of(&row.recipe, &row.body, &row.view, l.at_self || l.target == l.side);
+                    state.path.hit = if row.length > 0 { row.hit as f32 / row.length as f32 } else { 0.5 };
+                    state.path.fast = row.fast;
+                    if let Some(class) = state.path.class {
+                        let user = l.side;
+                        let tgt = (if l.target == l.side { user ^ 1 } else { l.target }).min(layout.count() - 1);
+                        let others: Vec<Body> = (0..layout.count()).filter(|b| *b != user && !director.player.gone[*b]).map(|b| Body::new(layout.battler(b), heights[b], None)).chain((0..people_n).map(|i| Body::new(layout.person(i), trainer_height(heads.0[i]), Some(PERSON_RADIUS)))).collect();
+                        let hu = heights[user];
+                        let side_pose = if layout.double {
+                            side_view(Body::new(layout.battler(user), hu, None), layout.battler(tgt), &others, cards.as_ref())
+                        } else {
+                            close_view(layout.battler(user), layout.battler(tgt), hu)
+                        };
+                        let lung = {
+                            let (mine, _) = super::move_look::body_offsets(&row, l.at_self, layout.battler(user), layout.battler(tgt), [heights[user], heights[tgt]], state.path.hit);
+                            Vec3::new(mine.x, 0., mine.z).length()
+                        };
+                        let who = PathWho { user, target: tgt, lunge: lung };
+                        state.path.keys = path_keys(class, layout, &heights, who, main, side_pose, &others, cards.as_ref());
+                    }
+                }
+            }
+        }
+        let want = f32::from(playing.is_some() && state.path.class.is_some() && state.path.serial == playing.map(|l| l.serial));
+        let rate = 1. - (-time.delta_secs() * 7.).exp();
+        state.path.move_k += (want - state.path.move_k) * rate;
+        if let (Some(l), Some(class)) = (playing, state.path.class) {
+            if state.path.move_k > 0.001 && state.path.serial == Some(l.serial) {
+                let w = match battle_camera::weight(class, l.t.max(0.), l.hit_secs, l.length) {
+                    Some(w) => w,
+                    None => super::move_look::lunge_k((l.t / l.length.max(0.05)).clamp(0., 1.), state.path.hit, state.path.fast),
+                };
+                let k = state.path.move_k * state.path.move_k * (3. - 2. * state.path.move_k);
+                let (k0, k1) = (state.path.keys[0], state.path.keys[1]);
+                let (pe, pl) = (k0.0.lerp(k1.0, w), k0.1.lerp(k1.1, w));
+                if pe.is_finite() && pl.is_finite() {
+                    eye = eye.lerp(pe, k);
+                    look = look.lerp(pl, k);
+                }
+            }
+        }
+    }
     // MO-20, MO-28 (step O2): a big move's three shots (close and low on the user, wide, the target) or a moment's one, blended by the
     // director's weights, eased in and out so the camera is back on the battle's own view when the look ends or is cut. Only the view
     // changes (MO-34): the clock and the draw cost nothing.
@@ -1429,8 +1733,11 @@ pub(super) fn camera(
                 l_sum += l * w;
             }
             // The Mega scene's quarter circle: the eye turns round what it looks at.
-            if shot.swing != 0. {
-                e_sum = l_sum + Quat::from_rotation_y(shot.swing) * (e_sum - l_sum);
+            // BC-17: each shot also turns 4 degrees about what it looks at over the look, so no shot is dead still (STATIC: none).
+            let slow = if holds { 0. } else { 4_f32.to_radians() * director.player.look.as_ref().map_or(0., |l| (l.t / l.length.max(0.05)).clamp(0., 1.)) };
+            let swing = shot.swing + slow;
+            if swing != 0. {
+                e_sum = l_sum + Quat::from_rotation_y(swing) * (e_sum - l_sum);
             }
             if e_sum.is_finite() && l_sum.is_finite() {
                 big.1 = e_sum;
@@ -1444,18 +1751,55 @@ pub(super) fn camera(
             look = look.lerp(big.2, k);
         }
     }
-    // Idle drift and a short shake when a hit is shown.
-    eye += Vec3::new((t * 0.35).sin() * 0.25, (t * 0.5).sin() * 0.05, 0.);
+    // A short shake when a hit is shown (the old idle sway is gone: the arc is the idle motion, BC-6).
     let since = time.elapsed_secs() - state.shake;
+    // BC-22: the shakes are along the camera's own right, up and back, whatever way the view has turned (at home these are the stage's
+    // X, Y and Z, as before).
+    let forward = (look - eye).normalize_or_zero();
+    let right = forward.cross(Vec3::Y).normalize_or_zero();
+    let up = right.cross(forward);
     if since < 0.35 {
         let a = (0.35 - since) * 0.18;
-        eye += Vec3::new((since * 90.).sin() * a, (since * 70.).cos() * a, 0.);
+        eye += right * ((since * 90.).sin() * a) + up * ((since * 70.).cos() * a);
     }
     if !(eye.is_finite() && look.is_finite()) {
         return;
     }
     // FireRed's whole-screen shakes (the screen tasks that shake every sprite), nothing else.
-    eye += Vec3::from(director.player.screen_fx.camera);
+    let shake = director.player.screen_fx.camera;
+    eye += right * shake[0] + up * shake[1] - forward * shake[2];
+    // BC-28: `--battle-camera-log <file>` writes one line a frame for the checker (hidden runs).
+    let sink = log.get_or_insert_with(|| {
+        let args: Vec<String> = std::env::args().collect();
+        args.iter().position(|a| a == "--battle-camera-log").and_then(|i| args.get(i + 1)).and_then(|f| std::fs::File::create(f).ok()).map(std::io::BufWriter::new)
+    });
+    if let Some(out) = sink.as_mut() {
+        use std::io::Write;
+        let boxes: Vec<String> = subjects
+            .iter()
+            .map(|(feet, h)| match (screen_span(eye, look, *feet, *h), screen_across(eye, look, *feet, *h)) {
+                (Some((top, bottom)), Some((x0, x1))) => format!("{top:.3},{bottom:.3},{x0:.3},{x1:.3}"),
+                _ => "none".to_string(),
+            })
+            .collect();
+        let l = director.player.look.as_ref();
+        let _ = writeln!(
+            out,
+            "t {:.3} eye {:.3},{:.3},{:.3} look {:.3},{:.3},{:.3} view {:?} look_id {} class {:?} side_k {:.3} move_k {:.3} big {:.3} arc {:.2} boxes {}",
+            time.elapsed_secs(),
+            eye.x - STAGE.x, eye.y, eye.z - STAGE.z,
+            look.x - STAGE.x, look.y, look.z - STAGE.z,
+            director.player.view,
+            l.map_or("-", |l| l.move_id.as_str()),
+            state.path.class,
+            state.side_k,
+            state.path.move_k,
+            big.0,
+            degrees,
+            boxes.join(" ")
+        );
+        let _ = out.flush();
+    }
     *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
     *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
 }
@@ -1487,6 +1831,7 @@ pub(super) fn sync(
         state.decided = true;
         state.world = world_frame(&p, &s, &scenery, &screen, &field);
         battle_strip::set_lifts(state.world.map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
+        battle_strip::set_arc_room(state.world.map_or(0., |frame| arc_room_for(&s, &p, &scenery, &screen, frame)));
     }
     // The row is laid on the world once the opening's transition has covered the screen: before it the field shows, RED where he stands, so
     // nothing of him can be seen to move.
@@ -1494,6 +1839,16 @@ pub(super) fn sync(
     let covered = director.covered();
     battle_strip::set(state.world.filter(|_| !versus && covered));
     battle_strip::set_world_battle(state.world.is_some() && covered);
+}
+
+/// How far the idle arc may go on the ground this battle stands on (BC-8, `battle_strip::arc_room_of`): tested with the finder's own ground, at
+/// every sample of the arc, in the world's own coordinates.
+fn arc_room_for(s: &Simulation, p: &Preferences, scenery: &models::Scenery, screen: &battle_screen::Screen, frame: Frame) -> f32 {
+    let Some(map) = s.world.maps.iter().find(|m| m.id == s.game.map) else { return 0. };
+    let layout = Layout { double: screen.battle.double, pair: screen.second_person(), frame: Frame::STAGE };
+    let range = arc_range(layout);
+    let eye_at = |degrees: f32| frame.from_stage(arc_eye(layout, degrees, range));
+    strip_ground(map, p.letsgo_scenery, scenery, |g| battle_strip::arc_room_of(&eye_at, frame.from_stage(layout.aim()), range, g))
 }
 
 /// How far the ground under each place of the strip lies above the frame's origin (battlers 0 to 3, people 0 to 3), within a metre
@@ -1875,13 +2230,26 @@ pub(super) fn clear_strip(
     let (a, b) = (layout.eye(), layout.person(1));
     let along = Vec2::new(b.x - a.x, b.z - a.z);
     let len2 = along.length_squared().max(1e-4);
+    // BC-8: grass is pressed flat under the whole fan the eye sweeps: from every place of the arc (as far as the ground lets it go) to the foe.
+    let room = battle_strip::arc_room().min(arc_range(layout));
+    let mut fan = vec![a];
+    let mut at = battle_camera::ARC_STEP;
+    while at <= room + 1e-3 {
+        fan.push(layout.frame.from_stage(arc_eye(layout.local(), at, arc_range(layout))));
+        at += battle_camera::ARC_STEP;
+    }
     for (e, t, v) in &pieces {
         if *v == Visibility::Hidden {
             continue;
         }
-        let rel = Vec2::new(t.translation.x - a.x, t.translation.z - a.z);
-        let u = (rel.dot(along) / len2).clamp(0., 1.);
-        if (rel - along * u).length() < STRIP_CLEAR_NEAR - (STRIP_CLEAR_NEAR - STRIP_CLEAR_HALF_WIDTH) * u {
+        let clear = fan.iter().any(|a| {
+            let along = Vec2::new(b.x - a.x, b.z - a.z);
+            let len2 = along.length_squared().max(1e-4);
+            let rel = Vec2::new(t.translation.x - a.x, t.translation.z - a.z);
+            let u = (rel.dot(along) / len2).clamp(0., 1.);
+            (rel - along * u).length() < STRIP_CLEAR_NEAR - (STRIP_CLEAR_NEAR - STRIP_CLEAR_HALF_WIDTH) * u
+        });
+        if clear {
             c.entity(e).insert(Visibility::Hidden);
             hidden.push(e);
         }
@@ -2172,6 +2540,146 @@ mod tests {
         // (RED 1.7 m, the foe's people 1.7 and 1.9 m.)
         all.extend((0..people).map(|i| Body::new(layout.person(i), [1.7, 1.7, 1.9][i], Some(PERSON_RADIUS))));
         all
+    }
+
+    /// C1 (BC-2 to BC-4): for the sizes the import wrote, in a single battle (wild or against a trainer), a double and a double with a pair
+    /// of foe people: the arc is none or at least 6 degrees; at every 2 degree sample of it every battler is whole inside the safe zone
+    /// (below the cards in a double) and no body stands between the eye and it; the distance changes by under 4 percent between
+    /// neighbouring samples; and sixty seconds of the arc at 60 frames a second never turn the eye faster than 3 degrees a second nor
+    /// move it faster than 0.4 m a second.
+    #[test]
+    fn the_arc_keeps_every_battler_whole_and_moves_slowly() {
+        let (w, h) = window_size();
+        let cards = card_columns_for(w, h);
+        let mut cases: Vec<(Layout, Vec<f32>, usize)> = Vec::new();
+        for a in SIZES {
+            for b in SIZES {
+                for people in [1, 2] {
+                    cases.push((Layout::SINGLE.local(), vec![a.0, b.0], people));
+                }
+            }
+        }
+        for (pair, people) in [(false, 2), (true, 3)] {
+            for heights in [[0.25; 4], [4.5; 4], [4.5, 0.25, 2.1, 0.25], [2.1, 0.5, 4.5, 1.0], [0.65, 1.81, 0.65, 1.11], [1.0; 4]] {
+                cases.push((Layout { double: true, pair, frame: Frame::STAGE }, heights.to_vec(), people));
+            }
+        }
+        for (layout, heights, people_n) in cases {
+            let subjects: Vec<(Vec3, f32)> = heights.iter().enumerate().map(|(b, h)| (layout.battler(b), *h)).collect();
+            let people: Vec<Body> = (0..people_n).map(|i| Body::new(layout.person(i), [1.7, 1.7, 1.9][i], Some(PERSON_RADIUS))).collect();
+            let cards = layout.double.then_some(cards);
+            let table = arc_table(layout, &subjects, &people, cards.as_ref());
+            let what = format!("{heights:?} double {} people {people_n}: far {}", layout.double, table.far);
+            assert!(table.far == 0. || table.far >= battle_camera::ARC_LEAST, "{what}");
+            assert!(table.far <= arc_range(layout) + 1e-3, "{what}");
+            // The eye of the table is whole at every sample, and no body hides a battler.
+            for n in 0..table.dist.len() {
+                let degrees = n as f32 * battle_camera::ARC_STEP;
+                let (eye, look) = arc_view(&table, layout, degrees, 0., &subjects);
+                assert!(fits(eye, look, &subjects, cards.as_ref()), "{what}: a battler is cut at {degrees} degrees");
+                for (i, (feet, ht)) in subjects.iter().enumerate() {
+                    for (j, o) in subjects.iter().map(|(f, h)| Body::new(*f, *h, None)).chain(people.iter().copied()).enumerate() {
+                        assert!(j == i || ![0.15, 0.5, 0.95].iter().any(|k| o.blocks(eye, *feet + Vec3::Y * ht * k)), "{what}: body {j} hides battler {i} at {degrees} degrees");
+                    }
+                }
+                if n > 0 {
+                    let ratio = table.dist[n] / table.dist[n - 1];
+                    assert!((0.96..=1.04).contains(&ratio), "{what}: the distance changes by {ratio} between {} and {degrees} degrees", degrees - battle_camera::ARC_STEP);
+                }
+            }
+            // Wild single battles with the usual sizes get most of the arc (the full 36 with no trainer's head to keep clear of).
+            if !layout.double && people_n == 1 && heights.iter().all(|h| (0.6..=0.7).contains(h)) {
+                assert!(table.far >= 24., "{what}");
+            }
+            // Sixty seconds at sixty frames a second.
+            let aim = layout.aim();
+            let mut last: Option<(Vec3, f32)> = None;
+            for f in 0..=3600 {
+                let t = f as f32 / 60.;
+                let degrees = battle_camera::arc_degrees(t, table.far);
+                let (eye, look) = arc_view(&table, layout, degrees, 0., &subjects);
+                assert!(eye.is_finite() && look.is_finite(), "{what}: not finite at {t} s");
+                let yaw = (eye.x - aim.x).atan2(eye.z - aim.z).to_degrees();
+                if let Some((e0, y0)) = last {
+                    assert!(((yaw - y0).abs() * 60.) <= battle_camera::ARC_MAX_SPEED + 0.05, "{what}: turned {} degrees a second at {t} s", (yaw - y0).abs() * 60.);
+                    assert!((eye - e0).length() * 60. <= 0.4, "{what}: the eye moved {} m a second at {t} s", (eye - e0).length() * 60.);
+                }
+                last = Some((eye, yaw));
+            }
+        }
+    }
+
+    /// C4 (BC-16, BC-19): for every pair of the sizes, either way round, in a single battle and a double, every class's second key is finite
+    /// and, where it is not the first (the camera held), shows every battler whole; and a path run at 60 frames a second (eased in at
+    /// 7 a second, the weight of its class, eased out) never turns the view faster than 140 degrees a second nor 45 degrees in half a second.
+    #[test]
+    fn every_path_key_fits_and_a_path_never_turns_too_fast() {
+        use battle_camera::Class;
+        let (w, h) = window_size();
+        let cards = card_columns_for(w, h);
+        let classes = [Class::Contact, Class::Travel, Class::Target, Class::SelfView, Class::Stream, Class::Field];
+        let yaw = |e: Vec3, l: Vec3| (l.x - e.x).atan2(l.z - e.z).to_degrees();
+        let mut cases: Vec<(Layout, Vec<(f32, Option<f32>)>, usize, usize)> = Vec::new();
+        for a in SIZES {
+            for b in SIZES {
+                for (user, target) in [(0, 1), (1, 0)] {
+                    cases.push((Layout::SINGLE.local(), vec![a, b], user, target));
+                }
+            }
+        }
+        for sizes in [[SIZES[0], SIZES[2], SIZES[1], SIZES[3]], [SIZES[4], SIZES[2], SIZES[4], SIZES[3]], [SIZES[5]; 4], [SIZES[6], SIZES[5], SIZES[0], SIZES[5]]] {
+            for pair in [false, true] {
+                for (user, target) in [(0, 1), (1, 0), (0, 3), (2, 1), (3, 2)] {
+                    cases.push((Layout { double: true, pair, frame: Frame::STAGE }, sizes.to_vec(), user, target));
+                }
+            }
+        }
+        for (layout, sizes, user, target) in cases {
+            let heights: Vec<f32> = sizes.iter().map(|s| s.0).collect();
+            let subjects: Vec<(Vec3, f32)> = heights.iter().enumerate().map(|(b, h)| (layout.battler(b), *h)).collect();
+            let cards = layout.double.then_some(cards);
+            let people_n = if layout.pair { 3 } else { 2 };
+            let people: Vec<Body> = (0..people_n).map(|i| Body::new(layout.person(i), [1.7, 1.7, 1.9][i], Some(PERSON_RADIUS))).collect();
+            let table = arc_table(layout, &subjects, &people, cards.as_ref());
+            let main = arc_view(&table, layout, 0., 0., &subjects);
+            let others: Vec<Body> = (0..layout.count()).filter(|b| *b != user).map(|b| Body::new(layout.battler(b), heights[b], sizes[b].1)).chain(people.iter().copied()).collect();
+            let side = if layout.double { side_view(Body::new(layout.battler(user), heights[user], sizes[user].1), layout.battler(target), &others, cards.as_ref()) } else { close_view(layout.battler(user), layout.battler(target), heights[user]) };
+            for class in classes {
+                let what = format!("{class:?} {sizes:?} {user} to {target} double {}", layout.double);
+                let keys = path_keys(class, layout, &heights, PathWho { user, target, lunge: 1.0 }, main, side, &others, cards.as_ref());
+                for k in keys {
+                    assert!(k.0.is_finite() && k.1.is_finite(), "{what}: a key is not finite");
+                }
+                if keys[1] != keys[0] && !matches!(class, Class::Contact | Class::SelfView) {
+                    assert!(fits(keys[1].0, keys[1].1, &subjects[..], cards.as_ref()) || matches!(class, Class::Travel | Class::Target), "{what}: key 1 cuts a battler");
+                }
+                // The run: 1 s of easing in, a look of 3 s with its hit at 1 s, 1 s of easing out.
+                let mut path_k = 0_f32;
+                let mut history: Vec<(f32, f32)> = Vec::new();
+                let mut last: Option<f32> = None;
+                for f in 0..300 {
+                    let t = f as f32 / 60.;
+                    let playing = (0.5..3.5).contains(&t);
+                    path_k += ((if playing { 1. } else { 0. }) - path_k) * (1. - (-7. / 60.0_f32).exp());
+                    let look_t = (t - 0.5).max(0.);
+                    let wgt = battle_camera::weight(class, look_t, 1., 3.).unwrap_or_else(|| super::super::move_look::lunge_k(look_t / 3., 0.33, false));
+                    let k = path_k * path_k * (3. - 2. * path_k);
+                    let e = main.0.lerp(keys[0].0.lerp(keys[1].0, wgt), k);
+                    let l = main.1.lerp(keys[0].1.lerp(keys[1].1, wgt), k);
+                    let y = yaw(e, l);
+                    if let Some(y0) = last {
+                        let step = (y - y0 + 180.).rem_euclid(360.) - 180.;
+                        assert!(step.abs() * 60. <= 140., "{what}: turned {} degrees a second at {t} s", step.abs() * 60.);
+                        history.push((t, step));
+                    }
+                    last = Some(y);
+                }
+                for i in 0..history.len() {
+                    let sum: f32 = history[i..].iter().take_while(|(t, _)| *t < history[i].0 + 0.5).map(|(_, s)| *s).sum();
+                    assert!(sum.abs() <= 45., "{what}: turned {sum} degrees in half a second at {} s", history[i].0);
+                }
+            }
+        }
     }
 
     /// A side view of battler N has nothing between the eye and N and the eye starts inside no one's bounds (a Pokemon's or a person's),

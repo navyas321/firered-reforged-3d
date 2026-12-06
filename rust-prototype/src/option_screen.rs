@@ -45,6 +45,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F7, "BADGE STAT BOOSTS", "ON: as in FireRed, the badges raise your POKéMON's stats by a tenth in battle. OFF: as in today's games, a badge boosts nothing."),
         // MO-26 (step O2): FULL with Modern, PLAIN with FireRed original, OFF by the player's own choice.
         row(KeyCode::Convert, "BATTLE SCENES", "FULL: moves play with their big moments (a camera, a pause at the hit, a wind-up). PLAIN: each move plays at its own pace, nothing added. OFF: no move animation, as FireRed's BATTLE SCENE OFF."),
+        // BC-24: the battle camera moves slowly round the battle and follows a move, or stands still.
+        row(KeyCode::NonConvert, "BATTLE CAMERA", "DYNAMIC: the camera moves slowly round the battle while the game waits, and follows a move. STATIC: it stands still and moves only as it always did."),
         // CATCHING. D-253 (CT-6a): the newest generation's catch, or FireRed's own.
         row(KeyCode::F27, "CATCH FORMULA", "MODERN: a catch is worked out as in the newest games, with critical captures. FIRERED: FireRed's own formula."),
         // CT-3: FireRed's nickname question after every catch, or none.
@@ -140,7 +142,7 @@ const RULES_GROUP: &str = "RULES";
 pub(super) const RULES_SHOWN: usize = 5;
 /// The headings of the RULES page and the rules under each, in the order the rows are in.
 pub(super) const SECTIONS: [(&str, &[&str]); 7] = [
-    ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES", "MEGA EVOLUTION", "BADGE STAT BOOSTS", "BATTLE SCENES"]),
+    ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES", "MEGA EVOLUTION", "BADGE STAT BOOSTS", "BATTLE SCENES", "BATTLE CAMERA"]),
     ("CATCHING", &["CATCH FORMULA", "NICKNAME AFTER A CATCH", "FREE PREMIER BALL"]),
     ("BAG", &["TMS NOT USED UP", "NO BAG LIMIT", "REPEL: USE ANOTHER"]),
     ("TEAM", &["BOXES FROM THE MENU", "MOVE MEMORY", "REGIONAL FORMS"]),
@@ -182,6 +184,7 @@ fn rule_value(label: &str, r: firered_native_prototype::core::Rules) -> Option<b
         // The row has three values; the dot and the CUSTOM comparison ask whether it is Modern's (GAME TIME).
         "DAY AND NIGHT" => r.day_night() == firered_native_prototype::daynight::DayNight::GameTime,
         "BATTLE SCENES" => r.battle_scenes() == 0,
+        "BATTLE CAMERA" => r.battle_camera() == 0,
         _ => return None,
     })
 }
@@ -416,6 +419,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "WILD SIZE AND AURA" => Some(on_off(rules.wild_size())),
         "DAY AND NIGHT" => Some(rules.day_night().label().into()),
         "BATTLE SCENES" => Some(firered_native_prototype::big_moments::Scenes::from_index(rules.battle_scenes()).label().into()),
+        "BATTLE CAMERA" => Some(if rules.battle_camera() == 0 { "DYNAMIC" } else { "STATIC" }.into()),
         _ => None,
     }
 }
@@ -670,10 +674,10 @@ mod tests {
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
         // RULES (rows 3 to 29, EGG CYCLES the last: BL-3218, NICKNAME AFTER A CATCH CT-3, REGIONAL FORMS FV-2, MEGA EVOLUTION MG-1, DAY AND NIGHT TD-1, MASTER TRAINERS MT-1, BADGE STAT BOOSTS, BATTLE SCENES (MO-26), the BAG rows (TMS NOT USED UP, NO BAG LIMIT, REPEL: USE ANOTHER), the six egg rows BR-6, AUTOSAVE row 16): up from its first row wraps
         // to its last; PRESET shows the preset's name.
-        assert_eq!(step(3, -1), 29);
-        assert_eq!(step(29, 1), 3);
+        assert_eq!(step(3, -1), 30);
+        assert_eq!(step(30, 1), 3);
         assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("EGG CYCLES"));
-        assert_eq!(at(23).label, "AUTOSAVE");
+        assert_eq!(at(24).label, "AUTOSAVE");
         let find = |s: &Shown, l: &str| s.rows.iter().find(|r| r.0 == l).cloned().unwrap_or_default();
         // ABILITIES shows MODERN or FIRERED, not ON or OFF (AB-1).
         let modern = |at: usize| shown(at, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());

@@ -76,6 +76,29 @@ pub(super) fn lift(i: usize) -> f32 {
     if WORLD.load(Ordering::Relaxed) { f32::from_bits(LIFTS[i.min(7)].load(Ordering::Relaxed)) } else { 0. }
 }
 
+/// How far the idle arc may go on this ground (BC-8), in degrees, set when the frame is chosen (like the lifts); no limit on the far stage.
+static ARC_ROOM: AtomicU32 = AtomicU32::new(0);
+pub(super) fn set_arc_room(degrees: f32) {
+    ARC_ROOM.store(degrees.to_bits(), Ordering::Relaxed);
+}
+pub(super) fn arc_room() -> f32 {
+    if WORLD.load(Ordering::Relaxed) { f32::from_bits(ARC_ROOM.load(Ordering::Relaxed)) } else { f32::MAX }
+}
+
+/// How far the camera's arc may go on the ground `g` (BC-8): the last 2 degree sample, from home on, whose eye (`eye_at(degrees)`, a point of
+/// the world) has, at every 0.5 m of the line from under it to the stage's middle `aim`, ground that is not solid scenery and lies at least
+/// half a metre under the eye. The first sample that fails ends the arc.
+pub(super) fn arc_room_of(eye_at: &dyn Fn(f32) -> Vec3, aim: Vec3, range: f32, g: &Ground) -> f32 {
+    firered_native_prototype::battle_camera::far_end(range, |degrees| {
+        let eye = eye_at(degrees);
+        let steps = (Vec2::new(aim.x - eye.x, aim.z - eye.z).length() / 0.5).ceil().max(1.) as usize;
+        (0..=steps).all(|i| {
+            let p = eye.lerp(aim, i as f32 / steps as f32);
+            !(g.solid)(p.x, p.z) && (g.height)(p.x, p.z) <= eye.y - 0.5
+        })
+    })
+}
+
 static WORLD_BATTLE: AtomicBool = AtomicBool::new(false);
 pub(super) fn world_battle() -> bool {
     WORLD_BATTLE.load(Ordering::Relaxed)
@@ -420,6 +443,27 @@ mod tests {
         assert!((at - red).length() < 1e-4, "RED stands on his own place when nothing is in the way: {at:?}");
         let foe = f.world(Vec3::new(0., 0., -2.2));
         assert!(foe.x > red.x + 4. && (foe.z - red.z).abs() < 0.7, "the foe's Pokemon stands ahead of him: {foe:?}");
+    }
+
+    /// BC-8: on open ground the arc keeps its whole range; a wall 3 m to the right of the stage's middle ends it before the eye reaches the
+    /// wall; ground that rises to the eye's own height ends it too.
+    #[test]
+    fn the_arc_stops_before_a_wall_or_a_rise() {
+        let aim = Vec3::new(50., 0.45, 40.);
+        // The eye 6.7 m back from the middle, turned `degrees` to the right, 1.5 m up (the wide view's own place, as a plain turn).
+        let eye_at = |deg: f32| aim + Quat::from_rotation_y(deg.to_radians()) * Vec3::new(0., 1.05, 6.6);
+        let open_ground = open(&|_, _| true, &|_, _| false, &|_, _| 0.);
+        assert_eq!(arc_room_of(&eye_at, aim, 36., &open_ground), 36.);
+        let wall = |x: f32, _z: f32| x > 53.;
+        let walled = open(&|_, _| true, &wall, &|_, _| 0.);
+        let far = arc_room_of(&eye_at, aim, 36., &walled);
+        assert!(far >= 6. && far < 27., "a wall 3 m to the right ends the arc before the eye is there: {far}");
+        assert!(eye_at(far).x - aim.x <= 3., "{far}");
+        // A bank rising to the eye's height on the right.
+        let bank = |x: f32, _z: f32| if x > 54. { 1.6 } else { 0. };
+        let banked = open(&|_, _| true, &|_, _| false, &bank);
+        let far = arc_room_of(&eye_at, aim, 36., &banked);
+        assert!(far < 36., "{far}");
     }
 
     #[test]
