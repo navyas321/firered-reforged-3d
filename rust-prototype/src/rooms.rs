@@ -1316,6 +1316,121 @@ mod tests {
         }
     }
 
+    /// The gyms and the Elite Four's rooms: the map, the leader's place in FireRed's own map.json (x, y, MOVEMENT_TYPE_FACE_DOWN for all of
+    /// them) read from pret/pokefirered's data/maps/<map>/map.json object_events, and `at` the one object of the champion's two.
+    const LEADER_ROOMS: [(&str, &str, i32, i32); 13] = [
+        ("PewterCity_Gym", "Brock", 6, 5),
+        ("CeruleanCity_Gym", "Misty", 8, 6),
+        ("VermilionCity_Gym", "LtSurge", 5, 2),
+        ("CeladonCity_Gym", "Erika", 6, 4),
+        ("FuchsiaCity_Gym", "Koga", 7, 13),
+        ("SaffronCity_Gym", "Sabrina", 14, 11),
+        ("CinnabarIsland_Gym", "Blaine", 5, 4),
+        ("ViridianCity_Gym", "Giovanni", 2, 2),
+        ("PokemonLeague_LoreleisRoom", "Lorelei", 6, 5),
+        ("PokemonLeague_BrunosRoom", "Bruno", 6, 5),
+        ("PokemonLeague_AgathasRoom", "Agatha", 6, 5),
+        ("PokemonLeague_LancesRoom", "Lance", 6, 8),
+        ("PokemonLeague_ChampionsRoom", "", 6, 8),
+    ];
+
+    /// The cells a room's own script shuts and opens with `setmetatile` (pret/pokefirered data/maps/<map>/scripts.inc): SURGE's beams, the
+    /// quiz doors of BLAINE's gym. FireRed's map.bin has them shut; the puzzle opens them, so the way in counts them as passable.
+    fn gates(source: &str) -> Vec<Cell> {
+        let cells: &[(i32, i32)] = match source {
+            "VermilionCity_Gym" => &[(3, 6), (3, 7), (4, 6), (4, 7), (5, 6), (5, 7), (6, 6), (6, 7), (7, 6), (7, 7)],
+            "CinnabarIsland_Gym" => &[
+                (5, 8), (5, 9), (5, 10), (5, 16), (5, 17), (5, 18), (6, 8), (6, 9), (6, 10), (6, 16), (6, 17), (6, 18), (7, 10), (7, 18),
+                (11, 21), (11, 22), (11, 23), (17, 8), (17, 9), (17, 10), (17, 15), (17, 16), (17, 17), (18, 8), (18, 9), (18, 10),
+                (18, 15), (18, 16), (18, 17), (19, 10), (19, 17), (26, 8), (26, 9), (26, 10), (27, 8), (27, 9), (27, 10), (28, 10),
+            ],
+            _ => &[],
+        };
+        cells.iter().map(|(x, z)| Cell(*x, *z)).collect()
+    }
+
+    /// The gym and Elite Four census: each leader stands at FireRed's cell facing south; every cell FireRed lets one walk on foot is
+    /// drawn as floor (a pool cell as water), the leader stands on floor, and a path over that floor runs from a way in to the cell
+    /// before the leader (the warps inside a room count as steps, FireRed's Saffron).
+    #[test]
+    fn the_gyms_and_the_elite_four_stand_and_draw_where_firered_has_them() {
+        let w = world();
+        let mut bad: Vec<String> = Vec::new();
+        for (source, who, x, y) in LEADER_ROOMS {
+            let m = w.maps.iter().find(|m| m.source == source).unwrap();
+            let p = plan(m);
+            // The world as imported holds every object, the ones a flag hides too (Giovanni, until the badges); `World::load` drops those.
+            let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/world.json").unwrap()).unwrap();
+            let entry = raw["maps"].as_array().unwrap().iter().find(|e| e["source"] == source).unwrap();
+            let leader = entry["npcs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["at"] == serde_json::json!([x, y]) && (who.is_empty() || n["script"].as_str().unwrap().ends_with(&format!("_{who}"))))
+                .unwrap_or_else(|| panic!("{source}: nobody at {x},{y}"));
+            if leader["movement"] != "MOVEMENT_TYPE_FACE_DOWN" {
+                bad.push(format!("{source}: {who} faces {}", leader["movement"]));
+            }
+            // Drawn floor under every cell FireRed lets one walk.
+            let mut undrawn = Vec::new();
+            let under_a_piece = |c: Cell| p.pieces.iter().any(|q| q.cells.contains(&c));
+            for z in 0..m.height() as i32 {
+                for xx in 0..m.width() as i32 {
+                    let c = Cell(xx, z);
+                    if m.terrain_walkable(c) && !p.floor.contains(&c) && !(m.water(c) && p.water.contains(&c)) && !under_a_piece(c) {
+                        undrawn.push((xx, z));
+                    }
+                }
+            }
+            if !undrawn.is_empty() {
+                bad.push(format!("{source}: walkable cells with no floor drawn: {undrawn:?}"));
+            }
+            // And no bare floor where FireRed blocks: a blocked cell with floor drawn holds a piece or a wall. (A room the builder does not
+            // make yet is drawn from FireRed's own cells, block for block, so there is nothing to compare.)
+            let bare: Vec<(i32, i32)> = p
+                .floor
+                .iter()
+                .filter(|c| built(m) && !m.terrain_walkable(**c) && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0))
+                .map(|c| (c.0, c.1))
+                .collect();
+            if !bare.is_empty() {
+                bad.push(format!("{source}: floor drawn where FireRed blocks, with nothing on it: {bare:?}"));
+            }
+            if !p.floor.contains(&Cell(x, y)) || p.water.contains(&Cell(x, y)) {
+                bad.push(format!("{source}: the leader's cell {x},{y} is not drawn as floor"));
+            }
+            // A way from a way in to the cell before the leader, on foot, over floor.
+            let front = Cell(x, y + 1);
+            let shut = gates(source);
+            let steppable = |c: Cell| (m.terrain_walkable(c) || shut.contains(&c)) && !m.water(c) && p.floor.contains(&c) && !m.npcs.iter().any(|n| n.at == c && c != front);
+            let mut seen: std::collections::HashSet<Cell> = Default::default();
+            let mut todo: Vec<Cell> = m.warps.iter().filter(|k| k.map != m.id).map(|k| k.at).collect();
+            let mut reached = false;
+            while let Some(c) = todo.pop() {
+                if !seen.insert(c) {
+                    continue;
+                }
+                if c == front {
+                    reached = true;
+                    break;
+                }
+                for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
+                    let n = c.offset(d);
+                    if steppable(n) {
+                        todo.push(n);
+                    }
+                }
+                for k in m.warps.iter().filter(|k| k.map == m.id && k.at == c) {
+                    todo.push(k.to);
+                }
+            }
+            if !reached {
+                bad.push(format!("{source}: no way over drawn floor from the door to {}, {} (before {})", front.0, front.1, if who.is_empty() { "the champion" } else { who }));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     /// RC-27: the burgled house's hole in the wall carries no doormat (a bare way through), and the ransacked bookcase's cells
     /// beyond the three along the wall are things on the floor, never more bookcases.
     #[test]
