@@ -397,7 +397,7 @@ pub(super) fn drive(
             sm.step = 50;
             sm.wait = 10;
         }
-        // A on slot 1 opens its actions (SUMMARY first); right to SWITCH; A picks it up (after the picture, so it shows the team as it opens).
+        // A on slot 1 opens its actions (SUMMARY first); B back to the cards; SELECT (N) picks it up (after the picture, so it shows the team as it opens).
         50 => {
             keys.press(KeyCode::Space);
             sm.step = 36;
@@ -405,13 +405,14 @@ pub(super) fn drive(
         }
         36 => {
             sm.check("A on a card focuses SUMMARY, it does not pick up", team.mode == team_screen::Mode::Actions(0) && team.picked.is_none(), format!("{:?}, picked {:?}", team.mode, team.picked));
-            keys.press(KeyCode::ArrowRight);
+            keys.press(KeyCode::ShiftLeft);
             sm.step = 37;
             sm.wait = 4;
         }
         37 => {
-            keys.release(KeyCode::ArrowRight);
-            keys.press(KeyCode::Space);
+            keys.release(KeyCode::ShiftLeft);
+            sm.check("B on the row of choices goes back to the cards", team.mode == team_screen::Mode::List, format!("{:?}", team.mode));
+            keys.press(team_screen::SELECT_KEY);
             sm.step = 6;
             sm.wait = 4;
         }
@@ -423,7 +424,7 @@ pub(super) fn drive(
         // Released between presses.
         8 => {
             keys.release(KeyCode::ArrowDown);
-            sm.check("SWITCH picks slot 1 up", team.picked == Some(0) && team.cursor == 2, format!("picked {:?}, cursor {}", team.picked, team.cursor));
+            sm.check("SELECT picks slot 1 up", team.picked == Some(0) && team.cursor == 2, format!("picked {:?}, cursor {}", team.picked, team.cursor));
             // The picture of the screen mid-move: the picked card in its own halo, the selector ring on slot 3.
             shot(sm, &mut c, "team-move");
             sm.step = 54;
@@ -663,7 +664,7 @@ pub(super) fn drive(
             sm.step = 40;
             sm.wait = 30;
         }
-        // A opens SUMMARY, SWITCH, NICKNAME, CANCEL; A on SUMMARY opens its first page.
+        // A opens SUMMARY and ITEM; A on SUMMARY opens its first page.
         40 => {
             sm.check("A on a card opens its actions", team.mode == team_screen::Mode::Actions(0) && shown.help.starts_with("Do what with"), format!("{:?}, help {:?}", team.mode, shown.help));
             shot(sm, &mut c, "team-actions");
@@ -905,17 +906,20 @@ pub(super) fn drive(
             sm.step = 44;
             sm.wait = 20;
         }
-        // B back to the actions; down twice to NICKNAME; A opens the name entry.
+        // B back to the actions, B again to the cards; NICKNAME's own key (F) opens the name entry.
         44 | 45 => {
             if sm.step == 44 {
                 sm.check("B leaves the summary for the actions", team.mode == team_screen::Mode::Actions(0), format!("{:?}", team.mode));
+                keys.press(KeyCode::ShiftLeft);
+            } else {
+                keys.release(KeyCode::ShiftLeft);
             }
-            keys.press(KeyCode::ArrowRight);
             sm.step += 1;
             sm.wait = 8;
         }
         46 => {
-            keys.press(KeyCode::Space);
+            sm.check("B on the row of choices goes back to the cards", team.mode == team_screen::Mode::List, format!("{:?}", team.mode));
+            keys.press(team_screen::NICKNAME_KEY);
             sm.step = 47;
             sm.wait = 20;
         }
