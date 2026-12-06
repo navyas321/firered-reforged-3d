@@ -103,6 +103,9 @@ pub struct Trainer {
     #[serde(default)]
     pub encounter: String,
     pub party: Vec<(u16, u8, u8, u16, Vec<u16>)>,
+    /// FireRed's `.items` (trainers.h): what the trainer may use in a battle (TA-13); data made before this field has none.
+    #[serde(default)]
+    pub items: Vec<u16>,
 }
 impl Trainer {
     /// GetTrainerMoneyToGive: the class's base times the last Pokémon's level times 4, twice that in a

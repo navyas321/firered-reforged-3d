@@ -1075,6 +1075,7 @@ fn start_tower_battle(
             money: 0,
             encounter: String::new(),
             party,
+            items: Vec::new(),
         },
     );
     if encounter.double {
@@ -1158,6 +1159,14 @@ fn start_trainer_battle(
     field.trainer_fainted.clear();
     field.trainer_bench = foes;
     field.trainer_label = t.label(session.state.rival_name());
+    // TA-10, TA-13: the bench and the bag the battle's SMART trainer switches and uses items from.
+    battle.battle.foe_bench = field.trainer_bench.clone();
+    battle.battle.foe_label = field.trainer_label.clone();
+    battle.battle.foe_items = t
+        .items
+        .iter()
+        .filter_map(|id| session.data.ids.iter().find(|(_, v)| **v == *id).and_then(|(name, _)| firered_native_prototype::battle::FoeItem::from_constant(name)))
+        .collect();
     battle.opening = super::battle_director::opening_lines(Some(&field.trainer_label), &battle.battle.mons[1].name);
     // The person the battle is with is drawn behind its Pokemon: the object the running script belongs to (the field's
     // selected object, one of the map the battle started on); a battle with no such person (a coordinate trigger, a script of
@@ -1523,6 +1532,7 @@ pub(super) fn send_in(
     }
     if trainer {
         field.wild_party_slot = field.trainer_party_slot;
+        sync_trainer_bench(&mut field, &mut battle.battle, &mut session);
     }
     team_in_battle(&mut field, &mut battle, &mut session);
     if trainer {
@@ -1727,6 +1737,28 @@ fn foe_pick(field: &Field, battle: &super::battle_screen::Screen) -> usize {
             eprintln!("[battle] the trainer's choice: {e}");
             0
         }
+    }
+}
+
+/// TA-10: a SMART trainer that switched in the turn just played (`Battle::foe_swap`) changed places with a Pokemon of its bench: the field's bench
+/// and party places follow, and the battle's copy of the bench is kept equal to the field's.
+fn sync_trainer_bench(field: &mut Field, b: &mut firered_native_prototype::battle::Battle, session: &mut Session) {
+    if let Some(pick) = b.foe_swap.take() {
+        // The newcomer is seen, and the experience of the fight is shared afresh (as for a replacement, bring_next_foe).
+        let kind = session.data.ids.get(&format!("SPECIES_{}", b.mons[1].species.to_ascii_uppercase())).copied();
+        if let Some(kind) = kind {
+            let _ = session.state.pokedex.set_seen(kind, b.mons[1].personality);
+        }
+        field.participants = 1 << field.wild_party_slot;
+        if pick < field.trainer_bench.len() && pick < b.foe_bench.len() {
+            field.trainer_bench[pick] = b.foe_bench[pick].clone();
+            if let Some(index) = field.trainer_bench_index.get_mut(pick) {
+                std::mem::swap(index, &mut field.trainer_active_index);
+            }
+        }
+    }
+    if b.foe_bench.len() != field.trainer_bench.len() {
+        b.foe_bench = field.trainer_bench.clone();
     }
 }
 
