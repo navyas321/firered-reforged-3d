@@ -737,7 +737,10 @@ pub(super) fn update(
     let want = screen.active && enabled(&p, &stages);
     if want && !state.spawned {
         // Outdoors, where the strip of the world fits, the world is the stage (BS-1): nothing of the far stage is drawn.
-        if state.world.is_none() {
+        let set = s.world.maps.iter().find(|m| m.id == s.game.map).map_or(FarSet::Outdoor, far_set);
+        if state.world.is_none() && set != FarSet::Outdoor {
+            spawn_far_set(&mut c, &mut meshes, &mut materials, set);
+        } else if state.world.is_none() {
             let name = stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into());
             let scene = stages.scenes.get(&name).or_else(|| stages.scenes.values().next()).cloned();
             if let Some(scene) = scene {
@@ -1517,32 +1520,134 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     if screen.demo.is_some() {
         return None;
     }
+    // Every map: a cave, a tower or a hideout stands the battle on its own floor between its own walls, as a route does (a place with no
+    // room for the row gets the far set of its own kind, `far_set`, never the outdoor one).
     let map = s.world.maps.iter().find(|m| m.id == s.game.map)?;
-    // FireRed's own map type says what a place is (towns, cities and routes are outdoors; an import from before it says nothing).
-    let outdoors = !map.indoor && (map.map_type.is_empty() || matches!(map.map_type.as_str(), "MAP_TYPE_TOWN" | "MAP_TYPE_CITY" | "MAP_TYPE_ROUTE"));
-    if !outdoors {
-        return None;
-    }
     let red = s.displayed;
     // The way the row runs: towards the foe's person where the map has one, else the way RED faces.
     let facing = if s.free_active && !s.game.script_locked { Vec2::new(s.free.yaw.sin(), s.free.yaw.cos()) } else { Vec2::new(s.game.facing.0 as f32, s.game.facing.1 as f32) };
     let person = (screen.trainer_graphics.is_some() && field.selected_person() != 0).then(|| field.actors.displayed(field.selected_person())).flatten();
     let way = person.map(|(at, _)| Vec2::new(at[0] - red.x, at[1] - red.z)).filter(|w| w.length() > 0.5).unwrap_or(facing);
-    let letsgo = p.letsgo_scenery;
+    let double = screen.battle.double;
+    let found = strip_for(map, p.letsgo_scenery, scenery, red, way, double);
+    eprintln!("[battle-strip] {} ({}): {}", map.id, map.map_type, match &found {
+        Some(_) => "the row stands on the world".to_string(),
+        None => format!("no row fits, the far {:?} set is used: {}", far_set(map), strip_ground(map, p.letsgo_scenery, scenery, |g| battle_strip::refusal(red, Layout::red_local(double), way, double, g))),
+    });
+    found
+}
+
+/// Runs `f` on the ground of a map as the strip finder reads it: FireRed's own collision for the cells, Let's Go's trees, canopy and buildings
+/// as solid scenery where the map has them, the area's own heights.
+fn strip_ground<T>(map: &firered_native_prototype::Map, letsgo: bool, scenery: &models::Scenery, f: impl FnOnce(&battle_strip::Ground) -> T) -> T {
+    use firered_native_prototype::Cell;
     let heights = scenery.heights.get(&map.id).filter(|_| letsgo);
     let walkable = |x: i32, z: i32| map.terrain_walkable(Cell(x, z));
     let solid = |x: f32, z: f32| {
         heights.is_some_and(|h| {
-            h.covered(x.round() as i32, z.round() as i32) > 0.2
-                || h.trees.iter().any(|t| (t.x - x).hypot(t.y - z) < 0.8)
+            // Canopy over walkable ground is overhead, not in the way (`covered` marks every treetop of Viridian Forest); only trunks and buildings stand on the strip.
+            h.trees.iter().any(|t| (t.x - x).hypot(t.y - z) < 0.8)
                 || h.buildings.iter().any(|b| x >= b[0] - 0.3 && x <= b[1] + 0.3 && z >= b[2] - 0.3 && z <= b[3] + 0.3)
         })
     };
     let height = |x: f32, z: f32| scenery.ground(letsgo, &map.id, x, z);
-    let ground = battle_strip::Ground { walkable: &walkable, solid: &solid, height: &height };
-    let double = screen.battle.double;
-    battle_strip::find(red, Layout::red_local(double), way, double, &ground)
+    f(&battle_strip::Ground { walkable: &walkable, solid: &solid, height: &height })
 }
+
+/// The one rule of where a battle stands: the strip finder on the map's own ground, for RED at `red` and the row running along `way`.
+pub(super) fn strip_for(map: &firered_native_prototype::Map, letsgo: bool, scenery: &models::Scenery, red: Vec3, way: Vec2, double: bool) -> Option<Frame> {
+    strip_ground(map, letsgo, scenery, |g| battle_strip::find(red, Layout::red_local(double), way, double, g))
+}
+
+/// One map's row in the census of where wild battles stand: how many land-encounter cells it has, how many (cell, way RED faces) pairs have no
+/// row that fits the world (the far set is used), and how many cells have none whichever way he faces.
+#[derive(Clone, Debug, serde::Serialize)]
+pub(super) struct Census {
+    pub map: String,
+    pub kind: String,
+    pub cells: usize,
+    pub pairs_far: usize,
+    pub cells_far: usize,
+    pub why: String,
+}
+
+/// The census of every map's land-encounter cells, by the one rule (`strip_for`) on the ground as the game reads it (`scenery` empty: the
+/// collision alone).
+pub(super) fn census(world: &firered_native_prototype::World, letsgo: bool, scenery: &models::Scenery) -> Vec<Census> {
+    use firered_native_prototype::Cell;
+    let ways = [Vec2::new(0., 1.), Vec2::new(0., -1.), Vec2::new(1., 0.), Vec2::new(-1., 0.)];
+    world
+        .maps
+        .iter()
+        .map(|map| {
+            let mut row = Census { map: map.id.clone(), kind: format!("{:?}", far_set(map)), cells: 0, pairs_far: 0, cells_far: 0, why: String::new() };
+            for z in 0..map.height() as i32 {
+                for x in 0..map.width() as i32 {
+                    if map.encounter_type(Cell(x, z)) != 1 || !map.terrain_walkable(Cell(x, z)) {
+                        continue;
+                    }
+                    row.cells += 1;
+                    let red = Vec3::new(x as f32, scenery.ground(letsgo, &map.id, x as f32, z as f32) + 0.025, z as f32);
+                    let far = ways.iter().filter(|w| strip_for(map, letsgo, scenery, red, **w, false).is_none()).count();
+                    row.pairs_far += far;
+                    row.cells_far += usize::from(far == ways.len());
+                    if far > 0 && row.why.is_empty() {
+                        row.why = format!("cell {x},{z}: {}", strip_ground(map, letsgo, scenery, |g| battle_strip::refusal(red, Layout::red_local(false), ways[0], false, g)));
+                    }
+                }
+            }
+            row
+        })
+        .collect()
+}
+
+/// `--battle-strip-census <file>` (a hidden run): writes the census on the game's own scenery, then ends.
+pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery: Res<models::Scenery>, mut exit: MessageWriter<AppExit>, mut frames: Local<u32>) {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(file) = args.iter().position(|a| a == "--battle-strip-census").and_then(|i| args.get(i + 1)) else { return };
+    *frames += 1;
+    if *frames < 120 {
+        return;
+    }
+    let rows = census(&s.world, p.letsgo_scenery, &scenery);
+    let _ = std::fs::write(file, serde_json::to_string_pretty(&rows).unwrap_or_default());
+    exit.write(AppExit::Success);
+}
+
+/// What the far stage is made of when no row fits a map: a cave's rock, a building's walls, or the outdoor stage (BS-3, 0.17.2: never the
+/// outdoor one under a roof of rock).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FarSet {
+    Outdoor,
+    Cave,
+    Room,
+}
+pub(super) fn far_set(map: &firered_native_prototype::Map) -> FarSet {
+    if map.indoor {
+        FarSet::Room
+    } else if map.map_type == "MAP_TYPE_UNDERGROUND" {
+        FarSet::Cave
+    } else {
+        FarSet::Outdoor
+    }
+}
+
+/// The far set of a cave or a building, drawn in the game's own shapes (no file): a floor, a ring of wall and a ceiling round the stage, dark,
+/// no sky. The floor and the walls are one rock (cave) or one plaster (room) colour; the ceiling is darker so the picture closes over.
+fn spawn_far_set(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, set: FarSet) {
+    let (floor, wall, ceiling) = match set {
+        FarSet::Cave => ([0.30, 0.25, 0.21], [0.20, 0.17, 0.15], [0.08, 0.07, 0.07]),
+        _ => ([0.42, 0.38, 0.33], [0.62, 0.58, 0.52], [0.30, 0.28, 0.26]),
+    };
+    let mut make = |rgb: [f32; 3], rough: f32| materials.add(StandardMaterial { base_color: Color::srgb(rgb[0], rgb[1], rgb[2]), perceptual_roughness: rough, cull_mode: None, double_sided: true, ..default() });
+    let (floor, wall, ceiling) = (make(floor, 0.95), make(wall, 0.9), make(ceiling, 1.));
+    c.spawn((StagePart, Mesh3d(meshes.add(Circle::new(FAR_SET_RADIUS))), MeshMaterial3d(floor), Transform::from_translation(STAGE).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))));
+    c.spawn((StagePart, Mesh3d(meshes.add(Cylinder::new(FAR_SET_RADIUS, FAR_SET_HEIGHT).mesh().resolution(48))), MeshMaterial3d(wall), Transform::from_translation(STAGE + Vec3::Y * FAR_SET_HEIGHT * 0.5)));
+    c.spawn((StagePart, Mesh3d(meshes.add(Circle::new(FAR_SET_RADIUS))), MeshMaterial3d(ceiling), Transform::from_translation(STAGE + Vec3::Y * FAR_SET_HEIGHT).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
+}
+/// The far set's walls stand this far from the stage's middle (the camera is 5.6 m and the foe's person 4.5 m from it) and this high.
+const FAR_SET_RADIUS: f32 = 16.;
+const FAR_SET_HEIGHT: f32 = 7.;
 
 /// The versus shot's set (BL-3233, the owner's report of 2026-12-04): Let's Go's versus shot shows the two trainers against streaks all
 /// round, no ground and no horizon, so the set is a sphere of speed lines round the far stage, drawn on its inside; nothing else stands
@@ -1740,9 +1845,9 @@ pub(super) fn hud_style(
         }
     }
     if on && screen.active {
-        // Only the latest lines; the full log stays in the battle state. "Forget which move?" is three: the question, the focused
-        // card's detail and the NEW card's (battle_screen::draw), so the question is never the line cut off.
-        let keep = if screen.learn.is_empty() { 2 } else { 3 };
+        // Only the latest lines; the full log stays in the battle state. "Forget which move?" is one line, alone (battle_screen::draw);
+        // its compare panel is a part of its own (battle_screen::forget_panel).
+        let keep = 2;
         for mut text in &mut log {
             let lines: Vec<&str> = text.0.lines().collect();
             if lines.len() > keep {
@@ -2068,6 +2173,32 @@ mod tests {
         assert!((frame.from_stage(local.eye()) - layout.eye()).length() < 1e-3);
         // The versus shot's set is the far stage.
         assert_eq!(Layout { frame: Frame::STAGE, ..layout }.person(0), STAGE + SINGLE_PEOPLE[0]);
+    }
+
+    /// 0.17.2 (the owner: Viridian Forest, Mt. Moon and the towers stood on the generic outdoor stage): the census of every map's land-encounter
+    /// cells through the one rule (`strip_for`), on the collision alone (the game's own scenery is in the hidden run's list). Every map that has
+    /// cells for which no row fits gets the far set of its own kind: a cave's rock or a building's walls, never the outdoor stage.
+    #[test]
+    fn every_map_a_wild_battle_stands_on_has_its_row_or_a_far_set_of_its_own_kind() {
+        use firered_native_prototype::World;
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let rows = census(&world, true, &models::Scenery::default());
+        let (cells, far): (usize, usize) = (rows.iter().map(|r| r.cells).sum(), rows.iter().map(|r| r.cells_far).sum());
+        assert!(cells > 1000, "the census reads the encounter cells: {cells}");
+        for r in rows.iter().filter(|r| r.cells_far > 0) {
+            eprintln!("{} ({}): {} of {} cells have no row ({} pairs): {}", r.map, r.kind, r.cells_far, r.cells, r.pairs_far, r.why);
+        }
+        for map in &world.maps {
+            let want = if map.indoor { FarSet::Room } else if map.map_type == "MAP_TYPE_UNDERGROUND" { FarSet::Cave } else { FarSet::Outdoor };
+            assert_eq!(far_set(map), want, "{}", map.id);
+        }
+        // Every cell that has no row is named with the reason the finder gave (a shore or path too narrow for the row, ground that is not level, solid scenery),
+        // and the count only goes down: a finder change that sends more cells to the far set fails here.
+        for r in rows.iter().filter(|r| r.cells_far > 0) {
+            assert!(!r.why.is_empty(), "{} sends {} cells to the far set with no reason logged", r.map, r.cells_far);
+        }
+        assert!(far <= 6600, "{far} cells fall back to the far set (the ceiling is 6600 on the collision alone)");
+        eprintln!("{far} of {cells} cells have no row on the collision alone");
     }
 }
 

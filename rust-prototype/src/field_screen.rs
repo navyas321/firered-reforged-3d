@@ -60,12 +60,24 @@ fn button_wait(waiting: Option<&Host>) -> bool {
     matches!(waiting, None | Some(Host::WaitMessage | Host::WaitButton | Host::Choice(_)))
 }
 
+/// A scene that starts by itself (a trainer's sighting, a story tile, an entry script) has no one to name when it starts: its speaker is the
+/// person the script itself deals with (`person_name`), said at its first command that names one; until then, and if none does, the line
+/// carries no tag. Never a label of the game's own.
+const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
+
+/// The name of the person with this local id on the map (None for the player, the camera, no one, or a person with no name).
+fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
+    (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
+}
+
 #[derive(Resource)]
 pub(super) struct Field {
     pub(super) data: Data,
     vm: Option<Vm>,
     before: Option<State>,
     name: String,
+    /// The speaker follows the script (`SPEAKER_FROM_SCRIPT`): each person it moves or turns becomes the one named.
+    name_auto: bool,
     pub(super) waiting: Option<Host>,
     /// The scripted battle `special StartOldManTutorialBattle` plays (the old man's lesson unless a test names another row).
     pub(super) lesson_row: Option<&'static super::scripted_battle::Row>,
@@ -77,6 +89,8 @@ pub(super) struct Field {
     buttons: std::collections::HashMap<String, String>,
     remaining: f64,
     message_ack: bool,
+    /// The name tag of the line in the box: the person whose script it is, none for a system text (`field::SYSTEM_TEXTS`).
+    speaker: String,
     /// What the line in the box waits for: a button (the default: the wait mark and the Continue prompt show, #255) or
     /// nothing (fishing's dots: neither shows).
     pub(super) text_wait: TextWait,
@@ -313,6 +327,7 @@ impl Field {
             vm: None,
             before: None,
             name: String::new(),
+            name_auto: false,
             waiting: None,
             lesson_row: None,
             choice: None,
@@ -320,6 +335,7 @@ impl Field {
             buttons: Default::default(),
             remaining: 0.,
             message_ack: false,
+            speaker: String::new(),
             text_wait: TextWait::Button,
             wild_on_water: false,
             battle_outcome: 0,
@@ -407,6 +423,17 @@ impl Field {
     /// A host step (battle result, movement, ...) is still pending.
     pub(super) fn waiting_on_host(&self) -> bool {
         self.waiting.is_some()
+    }
+    /// The size of the trainer's party in the battle that is on (0 before any trainer battle), for the party balls.
+    pub(super) fn foe_party_len(&self) -> usize {
+        self.trainer_party_len
+    }
+    /// The trainer's party balls (party_balls.rs): the one in battle (its live HP and status), the ones still to come and the fainted ones,
+    /// each in its own place of the trainer's party order.
+    pub(super) fn foe_balls(&self, hp: u16, status: u32) -> [super::party_balls::Ball; super::party_balls::SLOTS] {
+        let bench: Vec<(usize, u16, u32)> = self.trainer_bench_index.iter().zip(self.trainer_bench.iter()).map(|(i, m)| (*i, m.hp, m.status)).collect();
+        let fainted: Vec<usize> = self.trainer_fainted.iter().map(|(i, _)| *i).collect();
+        super::party_balls::foe_balls(self.trainer_party_len, (self.trainer_active_index, hp, status), &bench, &fainted)
     }
     pub fn active(&self) -> bool {
         self.vm.is_some()
@@ -645,7 +672,7 @@ impl Field {
             if let Some(label) = sighting.advance(&mut self.actors) {
                 self.sighting = None;
                 if !self.blocked.contains(&label) && simulation.game.pending_script.is_none() {
-                    simulation.game.pending_script = Some((label, "Original map scene".into()));
+                    simulation.game.pending_script = Some((label, SPEAKER_FROM_SCRIPT.into()));
                 }
             }
             return Ok(());
@@ -702,7 +729,7 @@ impl Field {
                 .map(|(s, _)| s.clone())
                 .ok_or("Unlabelled scene")?;
             if !self.blocked.contains(&label) && simulation.game.pending_script.is_none() {
-                simulation.game.pending_script = Some((label, "Original map scene".into()));
+                simulation.game.pending_script = Some((label, SPEAKER_FROM_SCRIPT.into()));
                 simulation.game.script_locked = true;
                 // Tag 3 is MAP_SCRIPT_ON_TRANSITION.
                 self.transition = entry_tag == Some(3);
@@ -958,6 +985,7 @@ pub(super) fn practice_rival(
     battle.set_modern_abilities(state.rules().abilities() && battle_data.modern_numbers);
     set_mega(&mut battle, data, state, battle_data.modern_numbers);
     battle.set_badges(badge_bits(state));
+    battle.set_obedience_badges(real_badge_bits(state));
     battle.set_owner(state.trainer_id, state.player_name());
     battle.flags = 0;
     battle.first_battle = true;
@@ -1065,6 +1093,7 @@ fn start_trainer_battle(
         battle.battle.set_mega_opponent(&t.name);
     }
     battle.battle.set_badges(badge_bits(&session.state));
+    battle.battle.set_obedience_badges(real_badge_bits(&session.state));
     battle.battle.set_owner(session.state.trainer_id, session.state.player_name());
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
     // trainers use the ordinary accuracy and critical paths.
@@ -1139,6 +1168,7 @@ fn start_double_battle(
     battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
     set_mega(&mut battle.battle, &session.data, &session.state, battle.modern);
     battle.battle.set_badges(badge_bits(&session.state));
+    battle.battle.set_obedience_badges(real_badge_bits(&session.state));
     battle.battle.set_owner(session.state.trainer_id, session.state.player_name());
     battle.battle.exp_stops = true;
     battle.battle.begin()?;
@@ -1610,6 +1640,7 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     if field.shift_pending {
         if battle.team.is_none() && battle.switch_to.is_none() && battle.use_next.is_none() {
             field.shift_pending = false;
+            battle.about = None;
             bring_next_foe(field, battle, session);
         }
         return;
@@ -1628,6 +1659,8 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
         b.say(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN#"));
         b.say(format!("Will {} change POKéMON?", session.state.player_name()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
         b.winner = None;
+        // The first page stays up above the question while the chooser is open (the owner: which Pokemon is coming next).
+        battle.about = Some(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()));
         field.shift_pending = true;
         // The party screen is not opened yet: the fainted line waits for its button, the two lines follow, then the YES/NO box
         // (Cmd_yesnobox); YES opens the party screen (team_in_battle), NO lets the foe's next Pokémon come in.
@@ -2143,6 +2176,11 @@ pub(super) fn badge_bits(state: &firered_native_prototype::core::State) -> u8 {
     (0..8u16).filter(|n| state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).fold(0, |bits, n| bits | (1 << n))
 }
 
+/// The badges the player holds, whatever the rules say about stat boosts: what a traded Pokemon's obedience reads (IsMonDisobedient), under both presets.
+pub(super) fn real_badge_bits(state: &firered_native_prototype::core::State) -> u8 {
+    (0..8u16).filter(|n| state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).fold(0, |bits, n| bits | (1 << n))
+}
+
 /// MEGA EVOLUTION as a battle starts (MG-1, MG-4): the rules row (on only with MODERN BATTLES' numbers, as every Modern rule here)
 /// and whether the bag holds the KEY STONE. The other side's Key Stone is the trainer logic's, never given here.
 pub(super) fn set_mega(battle: &mut firered_native_prototype::battle::Battle, data: &firered_native_prototype::core::Data, state: &firered_native_prototype::core::State, modern: bool) {
@@ -2328,6 +2366,7 @@ pub(super) fn begin_wild_battle_as(
     battle.battle.set_modern_abilities(state.rules().abilities() && battle.modern);
     set_mega(&mut battle.battle, data, state, battle.modern);
     battle.battle.set_badges(badge_bits(state));
+    battle.battle.set_obedience_badges(real_badge_bits(state));
     battle.battle.set_owner(state.trainer_id, state.player_name());
     battle.battle.set_ghost(ghost);
     battle.battle.begin()?;
@@ -2953,7 +2992,8 @@ pub(super) fn update(
             }
         }
         field.script_label = script.clone();
-        field.name = name;
+        field.name_auto = name == SPEAKER_FROM_SCRIPT;
+        field.name = if field.name_auto { person_name(simulation.world.map(&simulation.game.map), field.selected).unwrap_or_default() } else { name };
         match Vm::start(&field.data, &script) {
             Ok(mut vm) => {
                 // InitScriptContext clears locals/stack, but preserves comparisonResult.
@@ -3900,6 +3940,11 @@ pub(super) fn update(
                 Step::Host(host) => match host {
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
+                        if field.name_auto {
+                            if let Some(who) = person_name(simulation.world.map(&simulation.game.map), id) {
+                                field.name = who;
+                            }
+                        }
                         field.count_bows(id, address);
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
@@ -3931,6 +3976,11 @@ pub(super) fn update(
                         field.target(map)?;
                         if !field.actors.scripted() {
                             return Err("Original actor subsystem disabled".into());
+                        }
+                        if field.name_auto && command == "turnobject" {
+                            if let Some(who) = person_name(simulation.world.map(&simulation.game.map), id) {
+                                field.name = who;
+                            }
                         }
                         if id == 0xff && command == "turnobject" {
                             simulation.game.facing =
@@ -3992,7 +4042,7 @@ pub(super) fn update(
                         sound.sounds.heal_effect(session.state.party.len().max(1));
                         // FireRed's script closes no message before the effect: the line said last stays in the box through it.
                         if !field.last_page.is_empty() {
-                            simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                            simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                         }
                     }
                     Host::WaitFieldEffect(effect @ (FLDEFF_POKECENTER_HEAL | FLDEFF_HALL_OF_FAME_RECORD)) => {
@@ -4057,7 +4107,9 @@ pub(super) fn update(
                     Host::Message(address) => {
                         let pages = field.text(address)?;
                         field.text_song = field.song_of_text(address);
-                        simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                        // A system text ("It was placed in BOX ...") is the game's, not the person's whose script shows it: no name tag.
+                        field.speaker = if field.data.is_system_text(address) { String::new() } else { field.name.clone() };
+                        simulation.game.dialogue = Some((field.speaker.clone(), pages, 0));
                         field.message_ack = false;
                     }
                     Host::CloseMessage => {
@@ -4089,7 +4141,7 @@ pub(super) fn update(
                         if field.choice.as_mut().is_some_and(ChoiceList::resume) {
                             field.choice_answer = None;
                             if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
-                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                             }
                             field.waiting = Some(Host::Choice(Request::ReturnToListMenu));
                             return Ok(());
@@ -4107,7 +4159,7 @@ pub(super) fn update(
                             }
                             Opened::List(list) => {
                                 if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
-                                    simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                    simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                                 }
                                 field.choice = Some(list);
                                 field.choice_answer = None;
@@ -4318,7 +4370,7 @@ pub(super) fn update(
                         "CreatePCMenu" => {
                             session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
                             if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
-                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                             }
                             field.choice = Some(firered_native_prototype::pc_menu::menu(&session.state));
                             field.choice_answer = None;
@@ -4689,7 +4741,7 @@ pub(super) fn update(
                         "ShowDaycareLevelMenu" => {
                             session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
                             if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
-                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                simulation.game.dialogue = Some((field.speaker.clone(), vec![field.last_page.clone()], 0));
                             }
                             field.choice = Some(firered_native_prototype::breeding::level_menu(&session.data, &session.state)?);
                             field.choice_answer = None;
@@ -6647,6 +6699,37 @@ mod trainer_battle_tests {
         let walk = 16 * (sight - 1);
         assert!((60 + walk..=63 + walk).contains(&frames), "{frames} frames: 60 for the mark, {walk} for the walk (16 a tile), and the hand-overs");
     }
+    /// The owner's photo: a Rocket grunt's sighting line tagged "Original map scene". A scene that starts by itself (a sighting, a story
+    /// tile, an entry script) names no label of the game's own: a sighting's speaker is the seeing trainer, by its local id, and no map
+    /// has a person with an internal label for a name.
+    #[test]
+    fn a_scene_that_starts_by_itself_never_tags_a_line_with_an_internal_label() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0);
+        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let map = world.map("viridian_forest");
+        let trainers: Vec<u16> = field.actors.actors.iter().filter(|a| a.present && a.object.trainer_type != 0).map(|a| a.object.local_id).collect();
+        assert!(!trainers.is_empty());
+        for id in trainers {
+            let npc = map.npcs.iter().find(|n| n.local_id == id).expect("the trainer is a person of the map");
+            assert_eq!(person_name(map, id), Some(npc.name.clone()).filter(|n| !n.is_empty()), "a sighting names the trainer who saw the player");
+        }
+        assert_eq!(person_name(map, 0), None, "no one is no name");
+        // Nowhere is a person named by a label of the game's own, and no scene starts with one.
+        let internal = ["Original map scene", "Safari", "Repel"];
+        for m in &world.maps {
+            for n in &m.npcs {
+                assert!(!internal.contains(&n.name.as_str()), "{}: {}", m.id, n.name);
+            }
+        }
+        let source = include_str!("field_screen.rs").replace("\r\n", "\n");
+        let code = source.split("\n#[cfg(test)]\nmod tests").next().unwrap();
+        for line in code.lines().filter(|l| l.contains("pending_script = Some((") && !l.trim_start().starts_with("//")) {
+            assert!(!line.contains("Original map scene"), "{line}");
+        }
+    }
     /// R-2 D-6 (B-11): the Route 8 Twins' own two (trainer 484, built as the field builds them) decide in a double battle
     /// as the decomp draws. For each foe battler, from the generator's state as it stands: the four `simulatedRNG` draws,
     /// then ONE target draw `Random() & BIT_FLANK` (flipped when that place is absent; battle_ai_script_commands.c 302-324),
@@ -7238,6 +7321,34 @@ mod trainer_battle_tests {
         // A trainer's battle never asks (running is not FireRed's option there): straight to the party screen.
         let (_, screen, _) = setup(2, (50, 50), false);
         assert!(screen.use_next.is_none() && screen.team.as_ref().is_some_and(|t| t.forced));
+    }
+    /// The YES/NO question has one scheme (FireRed's yes/no box): the cursor starts on YES, left/right (D-pad) moves it, A (Space)
+    /// answers the lit one, B (Shift) is always NO; no A/B glyph sits on the buttons and the message holds no controls. Through the
+    /// real `controls` system: with the cursor on NO, A answers NO; on YES, A answers YES; B answers NO from YES.
+    #[test]
+    fn a_on_the_lit_answer_gives_that_answer_and_b_is_always_no() {
+        use super::super::battle_screen::{controls, Screen, UseNext};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let ask = |cursor: usize, key: KeyCode| {
+            let mut game = firered_native_prototype::Game::new(&world, "route1");
+            let session = Session::open(Default::default(), false, &mut game, &world);
+            let mut screen = Screen::new(false);
+            screen.active = true;
+            screen.use_next = Some(UseNext { cursor, answer: None, first: 1, single: false, shift: true });
+            let mut app = App::new();
+            app.insert_resource(screen)
+                .insert_resource(Preferences::load(Default::default()))
+                .insert_resource(super::super::battle_director::Director::default())
+                .insert_resource(session)
+                .insert_resource(ButtonInput::<KeyCode>::default())
+                .add_systems(Update, controls);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.update();
+            app.world().resource::<Screen>().use_next.as_ref().and_then(|u| u.answer)
+        };
+        assert_eq!(ask(1, KeyCode::Space), Some(false), "A with the cursor on NO answers NO");
+        assert_eq!(ask(0, KeyCode::Space), Some(true), "A with the cursor on YES answers YES");
+        assert_eq!(ask(0, KeyCode::ShiftLeft), Some(false), "B is always NO");
     }
     #[test]
     fn a_forced_switch_writes_back_as_a_chosen_one() {

@@ -512,7 +512,7 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (61, "SHED SKIN: battle_util.c 1835 (end of the turn)"),
     (14, "COMPOUND EYES: battle_script_commands.c 1069 (accuracycheck)"),
     (62, "GUTS: pokemon.c 2488 (the ATTACK), 2540 (no burn halving)"),
-    (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn and battle_scripts_1.s 2450 its script's jumpifability (both built with YAWN, engine tail), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: none in this game)"),
+    (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn and battle_scripts_1.s 2450 its script's jumpifability (both built with YAWN, engine tail), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: built, disobedience() in the attackcanceler)"),
     (22, "INTIMIDATE: battle_util.c 1775 (ON_SWITCHIN), 2220 (INTIMIDATE1, the battle's start), 2291 (INTIMIDATE2, a switch-in); 1699 is the Pokemon Tower GHOST battle's stop (not built)"),
     (56, "CUTE CHARM: battle_util.c 2065 (ABILITYEFFECT_ON_DAMAGE), with the love it gives at CANCELLER_IN_LOVE (1463); today's form (AB-1): 3 in 10, on_damage_ability_today, data/abilities.ts 798-808"),
     (28, "SYNCHRONIZE: battle_util.c 2186 (MOVEEND_SYNCHRONIZE_TARGET), 2202 (MOVEEND_SYNCHRONIZE_ATTACKER); SetMoveEffect's marker 2376-2386; today's form (AB-1): a bad poison is passed on as a bad poison, data/abilities.ts 4859-4866"),
@@ -546,7 +546,7 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (71, "ARENA TRAP: battle_main.c 3028-3037 (IsRunningFromBattleImpossible), 3203-3205 (switching, Battle::switch_blocked), not a FLYING or LEVITATE one; battle_ai_script_commands.c 1161 (get_ability); the AI's switching (battle_ai_switch_items.c 310) and roaming (battle_ai_scripts.s 3234) come with those"),
     (29, "CLEAR BODY: battle_script_commands.c 6705-6723 (ChangeStatBuffs: no lowering but its own or CURSE's), battle_scripts_1.s 3991 (INTIMIDATE's jumpifability)"),
     (52, "HYPER CUTTER: battle_script_commands.c 6740-6751 (ChangeStatBuffs: no ATTACK lowering but its own), battle_scripts_1.s 3992 (INTIMIDATE's jumpifability)"),
-    (15, "INSOMNIA: battle_script_commands.c 2170 (SetMoveEffect's sleep), 6554-6560 (jumpifcantmakeasleep: sleep moves, REST, YAWN), battle_scripts_1.s 2451 (YAWN), battle_util.c 1038 (ENDTURN_YAWN), 2113-2120 (cured at moveend); 3219 (a disobedient nap) comes with disobedience"),
+    (15, "INSOMNIA: battle_script_commands.c 2170 (SetMoveEffect's sleep), 6554-6560 (jumpifcantmakeasleep: sleep moves, REST, YAWN), battle_scripts_1.s 2451 (YAWN), battle_util.c 1038 (ENDTURN_YAWN), 2113-2120 (cured at moveend); 3219 (a disobedient nap): built in disobedience(), a Pokemon with INSOMNIA does not nap"),
     (17, "IMMUNITY: battle_script_commands.c 2177-2194, 2213, 2303-2319, 2336 (SetMoveEffect's poison and toxic), battle_scripts_1.s 691, 988 (TOXIC's and the poisoning moves' jumpifability), battle_util.c 2092-2097 (cured at moveend)"),
     (4, "BATTLE ARMOR: battle_script_commands.c 1196 (critcalc, with SHELL ARMOR)"),
     // D-376, batch 5: the last of Kanto's 27.
@@ -1479,6 +1479,85 @@ fn arm_destiny_bond(b: &Battle, r: &mut Run, only_with_effect: bool) {
 fn imprisoned(b: &Battle, side: usize, move_id: &str) -> bool {
     let other = battle::opposite(side);
     b.mons[other].status3 & battle::STATUS3_IMPRISONED_OTHERS != 0 && b.mons[other].moves.iter().any(|m| m == move_id)
+}
+
+/// IsMonDisobedient (battle_util.c 3143-3252), called from Cmd_attackcanceler: a traded Pokemon of the player's (its original trainer is not
+/// the player), never once the EARTHBADGE is held, disobeys above the level its badges allow: 10, 30 with the CASCADEBADGE, 50 with the
+/// RAINBOWBADGE, 70 with the MARSHBADGE. The draws are FireRed's own, in its order (Random() & 255 for the first and the second roll, then
+/// the third and the choices); there is no simulator draw to cross-check them with (no Gen 3 obedience in Showdown). Returns the script to go to
+/// and whether the move goes on with it (result 2) or is stopped as missed (result 1); None when the Pokemon obeys. Link and Pokedude
+/// battles are not in this game, and the fateful-encounter test is always true (no illegal MEW or DEOXYS).
+fn disobedience(b: &mut Battle, data: &BattleData, r: &mut Run, actor: usize) -> Result<Option<(Then, bool)>, String> {
+    if battle::side_of(actor) != 0 {
+        return Ok(None);
+    }
+    let Some((owner_id, owner_name)) = b.owner.clone() else { return Ok(None) };
+    let m = &b.mons[actor];
+    if !crate::core::is_other_trainer(m.ot_id, m.ot_name.as_deref(), owner_id, &owner_name) || b.obedience_badges & (1 << 7) != 0 {
+        return Ok(None);
+    }
+    let mut cap = 10u32;
+    for (bit, level) in [(1, 30), (3, 50), (5, 70)] {
+        if b.obedience_badges & (1 << bit) != 0 {
+            cap = level;
+        }
+    }
+    let level = u32::from(m.level);
+    if level <= cap {
+        return Ok(None);
+    }
+    let roll = |b: &mut Battle| u32::from(b.rng.next() & 255);
+    if (level + cap) * roll(b) >> 8 < cap {
+        return Ok(None);
+    }
+    // Not obedient.
+    if r.move_id == "MOVE_RAGE" {
+        b.mons[actor].status2 &= !(1 << 23); // STATUS2_RAGE
+    }
+    if b.mons[actor].status & 7 != 0 && matches!(r.move_id.as_str(), "MOVE_SNORE" | "MOVE_SLEEP_TALK") {
+        return Ok(Some((Then::Goto("BattleScript_IgnoresWhileAsleep"), false)));
+    }
+    let calc = (level + cap) * roll(b) >> 8;
+    if calc < cap && r.move_id != "MOVE_FOCUS_PUNCH" {
+        // CheckMoveLimitations(MOVE_LIMITATIONS_ALL) with the slot chosen already ruled out.
+        let moves = b.mons[actor].moves.clone();
+        let chosen = moves.iter().position(|m| *m == r.chosen).unwrap_or(0);
+        let mut unusable = 1u8 << chosen;
+        for i in 0..4 {
+            if moves.get(i).is_none_or(|m| m.is_empty() || m == "MOVE_NONE") || b.mons[actor].pp[i] == 0 || b.is_limited(actor, i) {
+                unusable |= 1 << i;
+            }
+        }
+        if unusable == 0xF {
+            r.chooser = usize::from(b.rng.next() & 3);
+            return Ok(Some((Then::Goto("BattleScript_MoveUsedLoafingAround"), false)));
+        }
+        let slot = loop {
+            let s = usize::from(b.rng.next() & 3);
+            if unusable & (1 << s) == 0 {
+                break s;
+            }
+        };
+        r.called = moves[slot].clone();
+        r.foe = called_move_target(b, data, actor, &r.called.clone())?;
+        return Ok(Some((Then::Goto("BattleScript_IgnoresAndUsesRandomMove"), true)));
+    }
+    let over = level - cap;
+    let calc = roll(b) as i32;
+    let m = &b.mons[actor];
+    if (calc as u32) < over && m.status & 0xFF == 0 && m.ability != 72 && m.ability != 15 && !b.mons.iter().any(|x| x.status2 & 0x70 != 0) {
+        return Ok(Some((Then::Goto("BattleScript_IgnoresAndFallsAsleep"), false)));
+    }
+    if calc - (over as i32) < over as i32 {
+        r.foe = actor;
+        r.self_hit = true;
+        r.unable = true;
+        b.unable[actor] = true;
+        r.damage = i64::from(if b.modern_abilities { battle::base_damage(&b.mons[actor], &b.mons[actor], 40, 0, false) } else { battle::base_damage_self_hit(&b.mons[actor]) });
+        return Ok(Some((Then::Goto("BattleScript_IgnoresAndHitsItself"), true)));
+    }
+    r.chooser = usize::from(b.rng.next() & 3);
+    Ok(Some((Then::Goto("BattleScript_MoveUsedLoafingAround"), false)))
 }
 
 /// AtkCanceller_UnableToUseMove (battle_util.c), its steps in order, from where the last one left off. A step that
@@ -3744,8 +3823,21 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.mv.move_type = 2;
                     r.aerilate = true;
                 }
-                // No no-PP stop or disobedience is built yet: past the canceller the move obeys (before the target's
-                // PROTECT, so a protected-against move counts as used).
+                // Cmd_attackcanceler 848-864: IsMonDisobedient, unless the move already obeyed or is a locked move's later turn
+                // (HITMARKER_OBEYS, STATUS2_MULTIPLETURNS). Result 1 stops the move as missed, 2 goes on with the script it set. (The
+                // no-PP stop, 838-844, is not built yet.) Past it the move obeys (before the target's PROTECT, so a
+                // protected-against move counts as used).
+                if !r.obeys && b.mons[actor].status2 & (1 << 12) == 0 {
+                    if let Some((t, goes_on)) = disobedience(b, data, &mut r, actor)? {
+                        if goes_on {
+                            r.obeys = true;
+                        } else {
+                            r.out.result |= MISSED;
+                        }
+                        then(&mut r, t)?;
+                        continue;
+                    }
+                }
                 r.obeys = true;
                 // D-374 SUCKER PUNCH (family 5, the pinned source's onTry): it fails unless the target chose a damaging
                 // move this turn and has not moved yet.
@@ -11008,6 +11100,40 @@ mod tests {
         b.chosen_move = [Some("MOVE_TACKLE".into()), Some("MOVE_GROWL".into()), None, None];
         end_of_turn(&mut b, &all).unwrap();
         assert!(!b.truant[0]);
+    }
+
+    /// Obedience (battle_util.c IsMonDisobedient): a traded level 25 Pokemon with no badges disobeys; over fixed seeds
+    /// it shows the random move, the nap, hitting itself and a loaf line. At level 10, with the EARTHBADGE, or with
+    /// the player as its original trainer it obeys on every seed.
+    #[test]
+    fn a_traded_pokemon_above_its_badges_disobeys() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let run = |seed: u32, level: u16, badges: u8, traded: bool| {
+            let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEER"], &["MOVE_GROWL"]);
+            b.owner = Some((1234, "RED".to_string()));
+            b.mons[0].level = level;
+            b.mons[0].ot_id = if traded { 5678 } else { 1234 };
+            b.mons[0].ot_name = Some(if traded { "SAIGE" } else { "RED" }.to_string());
+            b.set_obedience_badges(badges);
+            b.log.clear();
+            b.play(&d2, 0).unwrap();
+            b.log
+        };
+        let has = |log: &[String], s: &str| log.iter().any(|l| l.contains(s));
+        let (mut random, mut nap, mut hurt, mut loaf) = (false, false, false, false);
+        for seed in 1..400 {
+            let log = run(seed, 25, 0, true);
+            random |= has(&log, "ignored orders!") && has(&log, "used");
+            nap |= has(&log, "began to nap!");
+            hurt |= has(&log, "hurt itself");
+            loaf |= has(&log, "loafing around") || has(&log, "won't obey") || has(&log, "turned away");
+            for (level, badges, traded) in [(10, 0, true), (25, 1 << 7, true), (25, 0, false)] {
+                let log = run(seed, level, badges, traded);
+                assert!(!has(&log, "ignored") && !has(&log, "nap") && !has(&log, "loafing") && !has(&log, "obey") && !has(&log, "turned away"), "{seed} {level} {badges} {traded}: {log:?}");
+            }
+        }
+        assert!(random && nap && hurt && loaf, "{random} {nap} {hurt} {loaf}");
     }
 
     /// M3: BIDE stores energy for two turns ("is storing energy!") and then gives back twice the damage taken since

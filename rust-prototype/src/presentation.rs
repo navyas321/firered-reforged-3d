@@ -3884,7 +3884,7 @@ pub(super) fn keep_instances(
         }
         // One file a frame (a scene's entities are all made in the frame its root is added).
         let i = missing[0];
-        c.spawn((SceneRoot(handles[i].clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), Visibility::Hidden, LetsGoScene(id.clone(), i)));
+        c.spawn((SceneRoot(handles[i].clone()), scenery.scene_transform(id, *o), Visibility::Hidden, LetsGoScene(id.clone(), i)));
         return;
     }
 }
@@ -4006,7 +4006,7 @@ pub(super) fn rebuild(
         match place {
             Some(_) if scene_gone(&scenery, &field, &session, &preferences, &scene.0, scene.1) => c.entity(e).despawn(),
             Some(((_, o), in_view)) if preferences.letsgo_scenery => {
-                transform.translation = *o + Vec3::Y * scenery.level(&scene.0);
+                *transform = scenery.scene_transform(&scene.0, *o);
                 *visibility = if in_view { Visibility::Inherited } else { Visibility::Hidden };
                 kept.push((scene.0.clone(), scene.1));
             }
@@ -4030,7 +4030,7 @@ pub(super) fn rebuild(
                 }
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
                     made_scenes += 1;
-                    c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), LetsGoScene(id.clone(), i)));
+                    c.spawn((SceneRoot(h.clone()), scenery.scene_transform(id, *o), LetsGoScene(id.clone(), i)));
                 }
             }
         }
