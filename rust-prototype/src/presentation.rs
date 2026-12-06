@@ -3530,6 +3530,10 @@ pub(super) struct LetsGoScene(pub String, pub usize);
 /// flag is set (Vermilion's S.S. ANNE, whose `removeobject` sets it when the ship leaves). With MAP SCENES off the fixture shows everyone.
 fn scene_gone(scenery: &models::Scenery, field: &field_screen::Field, session: &super::persistence::Session, p: &Preferences, id: &str, i: usize) -> bool {
     let Some((map, graphics)) = scenery.gone_with.get(&(id.to_string(), i)) else { return false };
+    // The harbour's own ship is taken away when the ship sails: ss_anne_screen draws the sailing one (never two ships).
+    if id == map && field.departure.begun() {
+        return true;
+    }
     if !(p.actor_scenes && p.field_scripts) {
         return false;
     }
