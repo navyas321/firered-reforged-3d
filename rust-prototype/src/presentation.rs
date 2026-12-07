@@ -382,11 +382,7 @@ pub(super) fn setup(
         .parent()
         .unwrap()
         .to_path_buf();
-    let art_path = if asset_base.join("data/art.json").is_file() {
-        asset_base.join("data/art.json")
-    } else {
-        PathBuf::from("data/art.json")
-    };
+    let art_path = firered_native_prototype::data_file(&asset_base, "art.json");
     let source: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(art_path).expect("Original palette missing"))
             .expect("Invalid art palette");
