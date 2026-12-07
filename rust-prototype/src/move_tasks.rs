@@ -540,6 +540,34 @@ pub fn turn_secs(move_id: &str, turn: usize) -> f32 {
     table().get(move_id).and_then(|t| t.get(turn)).map_or(0., |t| t.length.max(t.tail) / FRAMES_PER_SEC)
 }
 
+/// The look's second (60 a second) by which every blend of the turn is back to none: the screen's tint, a model's tint and the backdrop's
+/// fade out. FireRed's HP bar drains only after the whole animation (the script ends with its blends undone, then healthbarupdate), so the
+/// bar waits for this (a frame past the last blended one: the last blended frame's own fade-out is read between it and the next).
+pub fn blends_over_secs(move_id: &str, turn: usize) -> f32 {
+    static CACHE: OnceLock<std::sync::Mutex<HashMap<(String, usize), f32>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(v) = cache.lock().ok().and_then(|c| c.get(&(move_id.to_string(), turn)).copied()) {
+        return v;
+    }
+    let turns = table().get(move_id);
+    let secs = turns.and_then(|ts| ts.get(turn).map(|t| (ts, t))).map_or(0., |(ts, t)| {
+        // Read the way the look is drawn: the last frame at which anything of the screen, a model or the backdrop is still blended, and two
+        // frames past it (so the fade of that last frame, read up to the next, is over too).
+        let ctx = Ctx { attacker: 0, target: 1, heights: [1.; SIDES], toward: [[0., 0., -1.], [0., 0., 1.], [0., 0., -1.], [0., 0., 1.]], ground_px: 0.03, view_px: 0.02 };
+        let end = t.length.max(t.tail).ceil() as usize + 60;
+        let shown = |f: usize| {
+            let o = evaluate_turn(t, &ctx, f as f32, false, ts.len() == 1 || turn >= 1, f32::INFINITY);
+            o.tint[3] > 0.002 || o.battler_tint.iter().any(|b| b[3] > 0.002) || o.backdrop.is_some()
+        };
+        (0..=end).rev().find(|f| shown(*f)).map_or(0., |last| (last + 2) as f32 / FRAMES_PER_SEC)
+    });
+    if let Ok(mut c) = cache.lock() {
+        c.insert((move_id.to_string(), turn), secs);
+    }
+    secs
+}
+
+
 /// How many turn entries a move's tasks have (1 for most; a two-turn move's 2).
 pub fn turn_count(move_id: &str) -> usize {
     table().get(move_id).map_or(0, Vec::len)
@@ -1285,6 +1313,35 @@ mod tests {
         // MEGA PUNCH, the owner's find: its impact background fades in, is restored at frame 113 and is gone with the look.
         let mega = table().get("MOVE_MEGA_PUNCH").expect("MEGA PUNCH");
         assert!(mega[0].tail >= 130., "the look lasts until its background is restored: {}", mega[0].tail);
+    }
+
+    /// The owner's find of 2026-12-07 (BRICK BREAK darkens the screen "after a move ends"): FireRed drains the bar only after the whole script,
+    /// its blends undone. For every turn of every move, `blends_over_secs` is a time by which the screen, the models and the backdrop are
+    /// all back to none, and no blend shows again after it; and BRICK BREAK's own is after its darkening (frame 72 to 150).
+    #[test]
+    fn every_move_s_blends_are_over_at_blends_over_secs() {
+        let c = ctx();
+        let mut checked = 0;
+        for (id, turns) in table() {
+            for (i, turn) in turns.iter().enumerate() {
+                let over = blends_over_secs(id, i) * FRAMES_PER_SEC;
+                let end = turn.length.max(turn.tail).max(over) + 1.;
+                let mut f = over;
+                while f <= end {
+                    let o = evaluate(id, i, &c, f, false, end);
+                    assert!(o.tint[3] <= 0.002 && o.battler_tint.iter().all(|t| t[3] <= 0.002) && o.backdrop.is_none(), "{id} turn {i}: a blend shows at frame {f} after it was over at {over}");
+                    f += 1.;
+                }
+                if turn.tint.iter().any(|s| s.iter().any(|v| v[3] > 0.002)) {
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 100, "{checked}");
+        // FireRed's wind-up darkening of BRICK BREAK is 72 to 91, held, undone by 150.
+        assert!(blends_over_secs("MOVE_BRICK_BREAK", 0) * FRAMES_PER_SEC >= 140., "{}", blends_over_secs("MOVE_BRICK_BREAK", 0));
+        let dark = evaluate("MOVE_BRICK_BREAK", 0, &c, 100., false, 150.);
+        assert!(dark.tint[3] > 0.05, "dark in the wind-up: {:?}", dark.tint);
     }
 
     /// The owner's find: WATER PULSE's blue flashed for a second. FireRed blends the background in at frame 6 (15 frames), keeps it while

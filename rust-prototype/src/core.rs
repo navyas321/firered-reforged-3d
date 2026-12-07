@@ -103,6 +103,9 @@ pub struct Trainer {
     #[serde(default)]
     pub encounter: String,
     pub party: Vec<(u16, u8, u8, u16, Vec<u16>)>,
+    /// FireRed's `.items` (trainers.h): what the trainer may use in a battle (TA-13); data made before this field has none.
+    #[serde(default)]
+    pub items: Vec<u16>,
 }
 impl Trainer {
     /// GetTrainerMoneyToGive: the class's base times the last Pokémon's level times 4, twice that in a
@@ -1374,14 +1377,30 @@ impl Slot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Bag {
     pub pockets: Vec<Vec<Slot>>,
+    /// When each item was got and last used, and each pocket's sort (the BAG's X): kept in the save, empty in an older one.
+    #[serde(default)]
+    pub meta: BagMeta,
     /// NO BAG LIMIT (the Modern rows): a full pocket grows by a slot instead of refusing the item. Not saved; the
     /// session sets it from the rule each frame (`State::follow_bag_rule`).
     #[serde(skip)]
     pub unlimited: bool,
 }
+/// The BAG's own notes beside the slots (the slots' order is the player's own and is the pockets' order): a counter that ticks at every
+/// item got or used, the tick of each item's last get and last use, and the sort each pocket shows (0 your order, 1 recently got, 2 last
+/// used, 3 name, 4 type). An older save has none: every item is as old as the others and the order is the player's.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BagMeta {
+    pub clock: u64,
+    pub got: std::collections::BTreeMap<u16, u64>,
+    pub used: std::collections::BTreeMap<u16, u64>,
+    pub sort: [u8; 5],
+}
+/// The sorts a pocket cycles through, and their names in the panel's header.
+pub const BAG_SORTS: [&str; 5] = ["YOUR ORDER", "RECENTLY GOT", "LAST USED", "NAME", "TYPE"];
 impl Default for Bag {
     fn default() -> Self {
         Self {
+            meta: BagMeta::default(),
             pockets: [42, 30, 13, 58, 43]
                 .iter()
                 .map(|&n| vec![Slot::default(); n])
@@ -1423,6 +1442,7 @@ impl Bag {
                 return false;
             }
             s.quantity += count;
+            self.stamp_got(item);
             return true;
         }
         let container = if p == 3 {
@@ -1457,6 +1477,27 @@ impl Bag {
             item,
             quantity: count,
         };
+        self.stamp_got(item);
+        true
+    }
+    fn stamp_got(&mut self, item: u16) {
+        self.meta.clock += 1;
+        self.meta.got.insert(item, self.meta.clock);
+    }
+    /// SELECT's move in the BAG (item_menu.c's move mode): the `from`th held item of a pocket goes to the `to`th place among the held ones, the
+    /// ones between shifting by one; the pocket's empty slots stay where they were. False for a place that is not there.
+    pub fn move_held(&mut self, pocket: usize, from: usize, to: usize) -> bool {
+        let Some(slots) = self.pockets.get_mut(pocket) else { return false };
+        let at: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].holds()).collect();
+        if from >= at.len() || to >= at.len() {
+            return false;
+        }
+        let mut held: Vec<Slot> = at.iter().map(|&i| slots[i].clone()).collect();
+        let one = held.remove(from);
+        held.insert(to, one);
+        for (i, slot) in at.into_iter().zip(held) {
+            slots[i] = slot;
+        }
         true
     }
     pub fn remove(&mut self, data: &Data, item: u16, count: u16) -> bool {
@@ -1476,6 +1517,8 @@ impl Bag {
         if s.quantity == 0 {
             s.item = 0;
         }
+        self.meta.clock += 1;
+        self.meta.used.insert(item, self.meta.clock);
         true
     }
 }
@@ -1705,6 +1748,10 @@ pub struct State {
     /// gSaveBlock1Ptr->registeredItem (item_menu.c): the key item the BAG's REGISTER put on SELECT; 0 none. Absent in an older save.
     #[serde(default)]
     pub registered_item: u16,
+    /// D-565: the second to fourth items on SELECT (the BAG's REGISTER fills up to `REGISTER_SLOTS`, the first in `registered_item`, FireRed's own
+    /// field, so a save from before and FireRed's own meaning of it are kept). Absent in an older save: none.
+    #[serde(default)]
+    pub registered_more: Vec<u16>,
     /// gSaveBlock1Ptr->coins (coins.c; the Game Corner's COINS). Absent in a save made before the Game Corner: 0 coins.
     #[serde(default)]
     pub coins: u16,
@@ -1872,6 +1919,15 @@ pub struct Rules {
     /// BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wild_size: Option<bool>,
+    /// TRAINERS (0.19.0 TA-1): ON is SMART, a trainer chooses by its class's level (design AI-trainers-and-wild-pokemon: BAD MOVE, TRY TO FAINT,
+    /// VIABILITY, the two-hit knock-out, a beginner's mistakes); OFF is ORIGINAL, FireRed's scripts exactly. On in Modern, off in FireRed original.
+    /// Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smart_trainers: Option<bool>,
+    /// WILD POKeMON (TA-2, TA-8): ON is SENSIBLE, a wild Pokemon still chooses at random but never a move that cannot work this turn; OFF is
+    /// ORIGINAL, FireRed's plain random choice. On in Modern, off in FireRed original. Missing from a save made before it: follows MODERN BATTLES.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensible_wild: Option<bool>,
     /// EGG NATURE (BR-6, ST-13): ON, an EVERSTONE held by a parent hands its nature to the egg (today's games); OFF, the egg's nature is random, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub egg_nature: Option<bool>,
@@ -1905,6 +1961,10 @@ pub struct Rules {
     /// Modern, PLAIN in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battle_scenes: Option<u8>,
+    /// BATTLE CAMERA (BC-24): 0 DYNAMIC (the camera moves slowly round the battle while the game waits, and follows a move), 1 STATIC (it
+    /// stands at home and moves only as it always did). DYNAMIC in both presets; missing from an older save: DYNAMIC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battle_camera: Option<u8>,
 }
 
 fn yes() -> bool {
@@ -1953,10 +2013,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true), egg_nature: Some(true), egg_ivs: Some(true), egg_mother_moves: Some(true), egg_ball: Some(true), egg_ability: Some(true), egg_cycles: Some(true), master_trainers: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), badge_boost: Some(false), wild_size: Some(true), day_night: Some(crate::daynight::DayNight::GameTime), battle_scenes: Some(0) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true), egg_nature: Some(true), egg_ivs: Some(true), egg_mother_moves: Some(true), egg_ball: Some(true), egg_ability: Some(true), egg_cycles: Some(true), master_trainers: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), badge_boost: Some(false), wild_size: Some(true), smart_trainers: Some(true), sensible_wild: Some(true), day_night: Some(crate::daynight::DayNight::GameTime), battle_scenes: Some(0), battle_camera: Some(0) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false), egg_nature: Some(false), egg_ivs: Some(false), egg_mother_moves: Some(false), egg_ball: Some(false), egg_ability: Some(false), egg_cycles: Some(false), master_trainers: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), badge_boost: Some(true), wild_size: Some(false), day_night: Some(crate::daynight::DayNight::AlwaysDay), battle_scenes: Some(1) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false), egg_nature: Some(false), egg_ivs: Some(false), egg_mother_moves: Some(false), egg_ball: Some(false), egg_ability: Some(false), egg_cycles: Some(false), master_trainers: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), badge_boost: Some(true), wild_size: Some(false), smart_trainers: Some(false), sensible_wild: Some(false), day_night: Some(crate::daynight::DayNight::AlwaysDay), battle_scenes: Some(1), battle_camera: Some(0) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -2016,7 +2076,7 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), egg_nature: Some(self.egg_nature()), egg_ivs: Some(self.egg_ivs()), egg_mother_moves: Some(self.egg_mother_moves()), egg_ball: Some(self.egg_ball()), egg_ability: Some(self.egg_ability()), egg_cycles: Some(self.egg_cycles()), master_trainers: Some(self.master_trainers()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), badge_boost: Some(self.badge_boost()), wild_size: Some(self.wild_size()), day_night: Some(self.day_night()), battle_scenes: Some(self.battle_scenes()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), egg_nature: Some(self.egg_nature()), egg_ivs: Some(self.egg_ivs()), egg_mother_moves: Some(self.egg_mother_moves()), egg_ball: Some(self.egg_ball()), egg_ability: Some(self.egg_ability()), egg_cycles: Some(self.egg_cycles()), master_trainers: Some(self.master_trainers()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), badge_boost: Some(self.badge_boost()), wild_size: Some(self.wild_size()), smart_trainers: Some(self.smart_trainers()), sensible_wild: Some(self.sensible_wild()), day_night: Some(self.day_night()), battle_scenes: Some(self.battle_scenes()), battle_camera: Some(self.battle_camera()), ..self }
     }
     /// TMS KEPT's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn tms_kept(self) -> bool {
@@ -2051,6 +2111,10 @@ impl Rules {
     pub fn battle_scenes(self) -> u8 {
         self.battle_scenes.unwrap_or(if self.split { 0 } else { 1 }).min(2)
     }
+    /// BATTLE CAMERA's value (0 DYNAMIC, 1 STATIC): the row's own, else DYNAMIC.
+    pub fn battle_camera(self) -> u8 {
+        self.battle_camera.unwrap_or(0).min(1)
+    }
     /// MEGA EVOLUTION's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn mega_evolution(self) -> bool {
         self.mega.unwrap_or(self.split)
@@ -2058,6 +2122,14 @@ impl Rules {
     /// WILD POKeMON'S SIZE AND AURA's value (SZ-6): the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn wild_size(self) -> bool {
         self.wild_size.unwrap_or(self.split)
+    }
+    /// TRAINERS' value (TA-1): the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn smart_trainers(self) -> bool {
+        self.smart_trainers.unwrap_or(self.split)
+    }
+    /// WILD POKeMON's value (TA-2): the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn sensible_wild(self) -> bool {
+        self.sensible_wild.unwrap_or(self.split)
     }
     /// EGG NATURE's value (BR-6): the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn egg_nature(self) -> bool {
@@ -2229,6 +2301,9 @@ pub enum PlayersScreen {
     /// The naming screen: the party's names.
     Naming,
 }
+
+/// How many items SELECT holds (D-565: FireRed's one, and three more).
+pub const REGISTER_SLOTS: usize = 4;
 
 impl State {
     /// `self` is the snapshot taken when a script began (what an abandoned script goes back to); `now` is the game as a screen
@@ -2610,6 +2685,7 @@ impl State {
             pc_items: starting_pc_items(),
             saved_music: 0,
             registered_item: 0,
+            registered_more: Vec::new(),
             coins: 0,
             berry_powder: 0,
             safari_balls: 0,
@@ -2681,6 +2757,33 @@ impl State {
         self.rules.unwrap_or_else(Rules::modern)
     }
     /// NO BAG LIMIT: the bag takes the rule's value (called every frame by the session, and after a rule changes in a test).
+    /// The items on SELECT, in the order they were registered (D-565): the one rule every place that reads the registered items asks.
+    pub fn registered(&self) -> Vec<u16> {
+        std::iter::once(self.registered_item).chain(self.registered_more.iter().copied()).filter(|id| *id != 0).collect()
+    }
+    /// REGISTER and DESELECT (item_menu.c Task_ItemMenuAction_ToggleSelect, for up to `REGISTER_SLOTS`): an item on SELECT comes off it, any other goes
+    /// on it. False when SELECT is full and the item is not on it (nothing changes).
+    pub fn toggle_registered(&mut self, id: u16) -> bool {
+        let mut now = self.registered();
+        if let Some(at) = now.iter().position(|x| *x == id) {
+            now.remove(at);
+        } else if now.len() < REGISTER_SLOTS {
+            now.push(id);
+        } else {
+            return false;
+        }
+        self.set_registered(&now);
+        true
+    }
+    /// Takes an item off SELECT (it is no longer in the bag).
+    pub fn drop_registered(&mut self, id: u16) {
+        let now: Vec<u16> = self.registered().into_iter().filter(|x| *x != id).collect();
+        self.set_registered(&now);
+    }
+    fn set_registered(&mut self, list: &[u16]) {
+        self.registered_item = list.first().copied().unwrap_or(0);
+        self.registered_more = list.iter().skip(1).copied().collect();
+    }
     pub fn follow_bag_rule(&mut self) {
         self.bag.unlimited = self.rules().bag_unlimited();
     }

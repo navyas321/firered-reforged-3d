@@ -95,7 +95,13 @@ pub(super) struct Art {
     beam_half: Handle<StandardMaterial>,
     /// A flat picture lying on a table or the floor: the TOWN MAP's (BL-3184).
     thing_map: Handle<StandardMaterial>,
+    /// D-562: the light in a room's way out, unlit, its colour set each frame to the hour outside (`daynight_scene::exit_light`).
+    mat_exit: Handle<StandardMaterial>,
 }
+
+/// D-562: one piece of the light that fills a way out of a room (a floor slab and an upright pane); the hour sets its colour.
+#[derive(Component)]
+pub(super) struct ExitLight;
 const GRASS: usize = 0;
 const PATH: usize = 1;
 const BARK: usize = 2;
@@ -426,7 +432,7 @@ pub(super) fn setup(
             }),
         );
     }
-    let colors = palette
+    let mut colors: Vec<Handle<StandardMaterial>> = palette
         .iter()
         .map(|&(r, g, b)| {
             materials.add(StandardMaterial {
@@ -437,6 +443,7 @@ pub(super) fn setup(
             })
         })
         .collect();
+    colors[WATER] = water_material(&mut materials, &server);
     // Kit ground textures repeat (the ground drawn from FireRed's layout lays them in world space).
     let repeat = |s: &mut bevy::image::ImageLoaderSettings| {
         s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
@@ -514,6 +521,7 @@ pub(super) fn setup(
             reflectance: 0.,
             ..default()
         }),
+        mat_exit: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.93, 0.72), unlit: true, ..default() }),
         mat_mark: materials.add(StandardMaterial { base_color: Color::srgb(0.92, 0.16, 0.14), unlit: true, ..default() }),
         mat_mark_edge: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, cull_mode: Some(bevy::render::render_resource::Face::Front), ..default() }),
         beam_full: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.86, 0.2), unlit: true, ..default() }),
@@ -1563,20 +1571,100 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
 /// On a map whose ground the game draws from FireRed's cells (`own`), the floor follows that ground a third of a tile
 /// under it, tile by tile (it has no pond), so it also closes the cracks where the border fill's tile-sized quads meet
 /// this ground's finer steps at a ledge: there the line of sight went out under the fill at a shallow angle.
+/// D-564 (water-look): water is Let's Go's own look, not a flat blue block. Its sea normal map (sea01_com_n, from the player's Let's Go
+/// file at Setup, `letsgo/kit/`) gives the ripples, its water colour (col_water) the shallow tint; the surface is see-through at the shore
+/// and deeper out (`shore_tint`) and the ripples slide (`animate_water`). Without the kit files the plain colour water stays, still
+/// see-through and glossy.
+const WATER_TILE: f32 = 0.4;
+fn water_material(materials: &mut Assets<StandardMaterial>, server: &AssetServer) -> Handle<StandardMaterial> {
+    let kit_has = |name: &str| {
+        let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+        base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit").join(name).exists()
+    };
+    let repeat = |s: &mut bevy::image::ImageLoaderSettings| {
+        s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+            address_mode_u: bevy::image::ImageAddressMode::Repeat,
+            address_mode_v: bevy::image::ImageAddressMode::Repeat,
+            ..bevy::image::ImageSamplerDescriptor::linear()
+        })
+    };
+    materials.add(StandardMaterial {
+        base_color: Color::srgba_u8(28, 128, 196, 230),
+        normal_map_texture: kit_has("sea01_com_n.png").then(|| server.load_with_settings("letsgo/kit/sea01_com_n.png".to_owned(), repeat)),
+        perceptual_roughness: 0.05,
+        reflectance: 0.9,
+        alpha_mode: AlphaMode::Blend,
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(WATER_TILE)),
+        ..default()
+    })
+}
+
+/// The ripples slide along the surface (the water material's own uv, shared by every pond, sea and pool).
+pub(super) fn animate_water(art: Option<Res<Art>>, mut materials: ResMut<Assets<StandardMaterial>>, time: Res<Time>) {
+    let Some(art) = art else { return };
+    if let Some(m) = materials.get_mut(&art.colors[WATER]) {
+        let t = time.elapsed_secs();
+        m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::splat(WATER_TILE), 0., Vec2::new(t * 0.03, t * 0.018));
+    }
+}
+
+/// A water vertex's colour: bright and see-through where it touches land (the shore band), deeper and darker out in the water.
+/// `wet` says whether a cell (as a vertex's three neighbours) is water of this body.
+/// How far (in tiles) the point `(px, pz)` of the water cell `(x, z)` is from the nearest land cell around it (a cell is a unit square on its
+/// centre); a point beside a lake's bank is 0, one in the middle of a small pond is still a tile or more from any bank.
+fn shore_distance(wet: impl Fn(i32, i32) -> bool, x: i32, z: i32, px: f32, pz: f32) -> f32 {
+    let mut best = f32::MAX;
+    for ox in -1..=1 {
+        for oz in -1..=1 {
+            if wet(x + ox, z + oz) {
+                continue;
+            }
+            let (cx, cz) = ((x + ox) as f32, (z + oz) as f32);
+            let (ddx, ddz) = (((px - cx).abs() - 0.5).max(0.), ((pz - cz).abs() - 0.5).max(0.));
+            best = best.min((ddx * ddx + ddz * ddz).sqrt());
+        }
+    }
+    best
+}
+/// A water vertex's colour from its distance to the bank: the body of the water, saturated blue-green, and a thin bright line of shallows
+/// where it meets the land (the first 0.3 of a tile, fading out).
+fn shore_tint(distance: f32) -> [f32; 4] {
+    let t = (1. - distance / SHORE_WIDTH).clamp(0., 1.);
+    let t = t * t * (3. - 2. * t);
+    [1.0 + 1.1 * t, 1.0 + 1.0 * t, 1.0 + 0.8 * t, 0.9 - 0.25 * t]
+}
+/// The shore line's width in tiles, and how finely each water cell is cut so the line can be that thin.
+const SHORE_WIDTH: f32 = 0.3;
+const WATER_CUT: usize = 4;
 /// S-17: FireRed's water cells on a fitted map, one surface per pond at the pond's own level (the import measures it: one
 /// rim below the lowest ground beside the pond), drawn with the water colour the field's blocks use; the banks are the
 /// ground's faces (spawn_ground).
 fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models::Heights) {
     for (level, cells) in &g.ponds {
         let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+        let mut col = Vec::<[f32; 4]>::new();
+        let wet: std::collections::HashSet<(i32, i32)> = cells.iter().copied().collect();
         for &(x, z) in cells {
             let first = pos.len() as u32;
-            for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
-                pos.push([x as f32 + dx, *level, z as f32 + dz]);
-                nrm.push([0., 1., 0.]);
-                uv.push([x as f32 + dx, z as f32 + dz]);
+            let n = WATER_CUT + 1;
+            for i in 0..n {
+                for j in 0..n {
+                    let (px, pz) = (x as f32 - 0.5 + i as f32 / WATER_CUT as f32, z as f32 - 0.5 + j as f32 / WATER_CUT as f32);
+                    pos.push([px, *level, pz]);
+                    nrm.push([0., 1., 0.]);
+                    uv.push([px, pz]);
+                    col.push(shore_tint(shore_distance(|a, b| wet.contains(&(a, b)), x, z, px, pz)));
+                }
             }
-            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            for i in 0..WATER_CUT as u32 {
+                for j in 0..WATER_CUT as u32 {
+                    let a = first + i * n as u32 + j;
+                    let b = a + 1;
+                    let c = a + n as u32 + 1;
+                    let d = a + n as u32;
+                    idx.extend([a, b, c, a, c, d]);
+                }
+            }
         }
         if idx.is_empty() {
             continue;
@@ -1585,6 +1673,7 @@ fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models:
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
             .with_inserted_indices(Indices::U32(idx));
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
     }
@@ -1889,6 +1978,14 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
         let at = |side: f32, up: f32, off: f32| Vec3::new(fx, y, fz) + along * side + Vec3::Y * up + out * off;
         // As wide as the doorway: a gate two or three tiles wide is one opening (WR-17).
         let wide = WIDE + (d.span.len() as f32 - 1.);
+        // A warp FireRed's story broke through a wall (the robbed house's back, Cerulean) is a hole, not a door: three cells of ragged stone, as the
+        // room inside draws them, and the way through open between them and the ground (rooms::BROKEN_WALL_HEIGHTS).
+        if firered_native_prototype::rooms::is_broken_wall_warp(world, m, d.cell) {
+            for (k, h) in firered_native_prototype::rooms::BROKEN_WALL_HEIGHTS.into_iter().enumerate() {
+                block(c, a, at(k as f32 - 1., h / 2., 0.15), size(1., h, 0.3), STONE);
+            }
+            continue;
+        }
         let fill = if d.door { WOOD } else { DARK };
         block(c, a, at(0., HIGH / 2., 0.02), size(wide, HIGH, 0.04), DARK);
         if d.door {
@@ -2617,6 +2714,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         })
         .collect();
     spawn_mats(c, a, meshes, &doors);
+    // D-562: the way out is not black: its opening cells are filled with the daylight outside, a slab on the floor and an upright pane
+    // across the outer edge (the way the mat faces), unlit and tinted by the hour (`daynight_scene::exit_light`).
+    for &o in &plan.openings {
+        let Some(out) = doors.iter().find_map(|d| d.cells.iter().find(|c| (o.0 - c.0).abs() + (o.1 - c.1).abs() == 1).map(|c| (o.0 - c.0, o.1 - c.1))) else { continue };
+        let (x, z) = (o.0 as f32, o.1 as f32);
+        let (edge_x, edge_z) = (x + out.0 as f32 * 0.5, z + out.1 as f32 * 0.5); // `out` is the step from the mat to the opening
+        let pane = if out.0 != 0 { Vec3::new(0.04, 1.3, 1.) } else { Vec3::new(1., 1.3, 0.04) };
+        for (at, size) in [(Vec3::new(x, 0.02, z), Vec3::new(1., 0.04, 1.)), (Vec3::new(edge_x, 0.65, edge_z), pane)] {
+            c.spawn((geo(), ExitLight, Mesh3d(a.cube.clone()), MeshMaterial3d(a.mat_exit.clone()), Transform::from_translation(at + origin()).with_scale(size), NotShadowCaster));
+        }
+    }
     for p in &plan.pieces {
         // The Vermilion Gym's beams are drawn once, by gym_beams (they switch off with the puzzle): the room's made "electric barrier" piece would show a second, never-switching beam on the same cells.
         if p.kind == "electric barrier" && m.id == firered_native_prototype::gym_beams::MAP {
@@ -3637,6 +3745,24 @@ pub(super) fn clear_view(world: &firered_native_prototype::World, map: &str, sce
     (pitch.max(PITCH_MOST), MIN_BOOM)
 }
 
+/// C40 (owner: the edge camera takes over too hard): how far toward the camera the view is looked at ahead, in tiles.
+const EDGE_EASE_TILES: f32 = 3.;
+
+/// `clear_view`, eased in over the last tiles before it bites: the view that player would have one and two tiles nearer to what
+/// stands behind him counts for 2/3 and 1/3 of the way, so the lift and the shorter boom begin early and meet the full guard at the
+/// wall instead of snapping there. Never less than `clear_view` at his own place, so RED is kept whole exactly as before.
+pub(super) fn eased_view(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, angle: f32, pitch: f32, longest: f32) -> (f32, f32) {
+    let (mut lifted, mut boom) = clear_view(world, map, scenery, letsgo, target, angle, pitch, longest);
+    let toward = Vec3::new(angle.sin(), 0., angle.cos());
+    for ring in [1., 2.] {
+        let w = 1. - ring / EDGE_EASE_TILES;
+        let (l, b) = clear_view(world, map, scenery, letsgo, target + toward * ring, angle, pitch, longest);
+        lifted = lifted.max(pitch + (l - pitch) * w);
+        boom = boom.min(longest + (b - longest) * w);
+    }
+    (lifted, boom.max(MIN_BOOM))
+}
+
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
 /// under `EYE_ABOVE_HEAD` above his head.
 pub(super) fn eye_of(target: Vec3, direction: Vec3, boom: f32, ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
@@ -4351,9 +4477,9 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, pitch, frame_boom);
+        let (lifted, distance) = eased_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, pitch, frame_boom);
         let lift = lifted - pitch;
-        rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 12. } else { 3.5 }) * dt).exp()) };
+        rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(p.angle, pitch + rig.3);
         // While it is still being lifted the boom is what that way gives.
         let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
@@ -4572,6 +4698,32 @@ mod tests {
         assert_eq!(squeeze_scale(7., 3., 6.85, 4.2), Vec3::new(1., 1., 3. / 4.2), "the Centers' counter: depth alone");
         assert_eq!(squeeze_scale(0.6, 2., 1., 1.), Vec3::new(0.6, 1., 1.), "width alone, never stretched");
         assert_eq!(squeeze_scale(0.4, 0.4, 1., 1.), Vec3::new(0.4, 1., 0.4), "both, past a half: counted, height kept");
+    }
+
+    /// C40: walking at what stands behind him, the camera's lift and boom move a little each tile (the pull eases in), never
+    /// less than the guard at his own place.
+    #[test]
+    fn the_edge_pull_eases_in_and_keeps_the_guard() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let scenery = models::Scenery::default();
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        // Pewter's south edge, the trees of row 24, a player walking south down column 45 toward them (the camera is south of him).
+        let mut last: Option<(f32, f32)> = None;
+        let mut worst_exact = 0f32;
+        let mut worst_eased = 0f32;
+        let mut prev_exact: Option<f32> = None;
+        for row in 14..=23 {
+            let target = Vec3::new(45., 0., row as f32) + Vec3::Y * 1.15;
+            let (el, eb) = eased_view(&world, "pewter", &scenery, false, target, 0., 0.42, longest);
+            let (xl, xb) = clear_view(&world, "pewter", &scenery, false, target, 0., 0.42, longest);
+            assert!(el >= xl - 1e-4 && eb <= xb + 1e-4, "row {row}: the guard holds ({el} {xl} {eb} {xb})");
+            assert!(eb >= MIN_BOOM, "row {row}: {eb}");
+            if let Some((pl, _)) = last { worst_eased = worst_eased.max(el - pl); }
+            if let Some(px) = prev_exact { worst_exact = worst_exact.max(xl - px); }
+            last = Some((el, eb));
+            prev_exact = Some(xl);
+        }
+        assert!(worst_exact == 0. || worst_eased < worst_exact, "eased {worst_eased} exact {worst_exact}");
     }
 
     /// What stands behind him never pulls the camera under the floor that keeps him whole in the frame: it is lifted over it
@@ -5024,4 +5176,20 @@ mod tests {
         }
         assert_eq!(crossings, 2, "the walk crosses the border and comes back");
     }
+    /// D-564: a water vertex on the shore is brighter and more see-through than one out in the pond.
+    #[test]
+    fn water_is_clearer_at_the_shore_than_out_in_the_pond() {
+        let pond: std::collections::HashSet<(i32, i32)> = (0..5).flat_map(|x| (0..5).map(move |z| (x, z))).collect();
+        let wet = |a: i32, b: i32| pond.contains(&(a, b));
+        let at_bank = shore_tint(shore_distance(wet, 0, 0, -0.5, -0.5));
+        let out = shore_tint(shore_distance(wet, 2, 2, 2.0, 2.0));
+        assert!(at_bank[3] < out[3] && at_bank[0] > out[0], "{at_bank:?} {out:?}");
+        // a small pond is mostly body, not all shore: a vertex 0.5 tile in from its bank is already the deep colour
+        let small: std::collections::HashSet<(i32, i32)> = (0..4).flat_map(|x| (0..4).map(move |z| (x, z))).collect();
+        let wet = |a: i32, b: i32| small.contains(&(a, b));
+        assert_eq!(shore_tint(shore_distance(wet, 1, 1, 1.0, 1.0)), shore_tint(1.0));
+        assert_eq!(shore_tint(1.0), [1.0, 1.0, 1.0, 0.9]);
+        assert!(shore_distance(wet, 0, 0, 0.0, 0.0) > SHORE_WIDTH);
+    }
+
 }

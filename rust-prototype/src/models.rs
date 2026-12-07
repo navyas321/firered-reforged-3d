@@ -1578,6 +1578,7 @@ pub(super) fn bow_clip_frame(f: f32) -> f32 {
 /// A person's talking move (Let's Go's speak01 loop), played while the line they say is printing; a pack without one
 /// has its Idle in this place and the person just stands (talk.rs).
 const TALK: usize = 11;
+const FAINT: usize = 5;
 /// The motions of a trainer's own clips (MOTIONS' places).
 const THROW: usize = 7;
 const LOSE_START: usize = 8;
@@ -2183,7 +2184,32 @@ pub(super) fn update(
                 transform.translation = Vec3::new(d.at[0], 0.025 + hop + d.lift + scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]), d.at[1]);
                 let goal = Quat::from_rotation_y(d.face[0].atan2(d.face[1]));
                 transform.rotation = if root.previous.is_none() { goal } else { transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp()) };
-                transform.scale = Vec3::splat(catalog.0.get(&root.key).map_or(1., |m| m.scale));
+                transform.scale = Vec3::splat(catalog.0.get(&root.key).map_or(1., |m| m.scale) * d.pop);
+                // D-589: the follower is the one doing the move: the same model steps up beside him, works on the cell and goes back to
+                // following, no second model (the scene's own is not spawned for it).
+                match field.fx.as_ref().filter(|fx| follow.slot == Some(fx.slot) && !battle.active) {
+                    Some(fx) => {
+                        let pose = firered_native_prototype::field_move::pose(fx.frames);
+                        let face = Vec3::new(s.game.facing.0 as f32, 0., s.game.facing.1 as f32);
+                        let side = Vec3::new(face.z, 0., -face.x);
+                        let at = s.displayed + side * 0.9 + face * 0.4;
+                        let target = Vec3::new(fx.target.0 as f32, at.y, fx.target.1 as f32);
+                        transform.translation = at + Vec3::Y * 0.025;
+                        transform.rotation = Quat::from_rotation_y((target.x - at.x).atan2(target.z - at.z));
+                        if let Some(h) = fx.bird {
+                            transform.translation = s.displayed + Vec3::Y * (0.025 + h);
+                            transform.rotation = Quat::from_rotation_y(face.x.atan2(face.z));
+                            root.action = Some((1, now + 1.));
+                        }
+                        transform.scale = Vec3::splat(pose.scale.max(0.001) * catalog.0.get(&root.key).map_or(1., |m| m.scale));
+                        if pose.attack && !root.attacked && root.ready {
+                            root.attacked = true;
+                            root.action = Some((3, now + ATTACK_LIMIT_SECS));
+                            root.acting = true;
+                        }
+                    }
+                    None => root.attacked = false,
+                }
                 true
             }
             Role::Battle(i) => {
@@ -2404,7 +2430,7 @@ pub(super) fn update(
         }
     }
     // A field move's scene (field_move.rs): its Pokemon's model comes in when the scene starts and goes when it is over.
-    if let Some(fx) = field.fx.as_ref().filter(|_| p.pokemon_models && !battle.active) {
+    if let Some(fx) = field.fx.as_ref().filter(|fx| p.pokemon_models && !battle.active && (follow.slot != Some(fx.slot) || follow.drawn.is_none())) {
         if !roots.iter().any(|(_, r, _, _, _)| matches!(r.role, Role::FieldMove)) {
             if let Some(key) = catalog.kind_of_dex(fx.species) {
                 spawn(&mut c, &catalog, &key, Role::FieldMove, s.displayed);
@@ -2582,6 +2608,31 @@ pub(super) fn ride_mount(
         c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
 }
+/// What the ridden mount's draw stands at, read from the world: whether its scene is ready and did not fail, how many meshes it holds and how
+/// many the camera may see, where it stands, how far the farthest of its meshes is from that, and where RED stands (None: no mount root).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct MountDraw {
+    pub ready: bool,
+    pub failed: bool,
+    pub meshes: usize,
+    pub seen: usize,
+    pub root: Vec3,
+    pub far: f32,
+    pub player: Option<Vec3>,
+}
+pub(super) fn mount_draw(roots: &Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: &Query<&Children>, meshes: &Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>) -> Option<MountDraw> {
+    let (entity, root, visibility, at) = roots.iter().find(|(_, r, _, _)| matches!(r.role, Role::Mount))?;
+    let (mut all, mut seen, mut far) = (0, 0, 0f32);
+    for child in children.iter_descendants(entity) {
+        if let Ok((inherited, place)) = meshes.get(child) {
+            all += 1;
+            seen += usize::from(inherited.get() && *visibility != Visibility::Hidden);
+            far = far.max(place.translation().distance(at.translation()));
+        }
+    }
+    let player = roots.iter().find(|(_, r, _, _)| matches!(r.role, Role::Player)).map(|(_, _, _, g)| g.translation());
+    Some(MountDraw { ready: root.ready, failed: root.failed, meshes: all, seen, root: at.translation(), far, player })
+}
 /// The follower's model (follower.rs): spawned for the Pokemon the player chose when its model is installed, and gone when another
 /// one is chosen or none. Where it stands and whether it is drawn is `update`'s (the `Role::Follower` arm).
 pub(super) fn follower_model(
@@ -2607,6 +2658,136 @@ pub(super) fn follower_model(
         }
     }
 }
+/// The ball the follower goes into and comes out of (follower.rs `Pop`): the battle's own send-out ball (its model and its Absorb and Open
+/// clips, battle_stage.rs) at the follower's feet, with a white flash as the ball takes it in and as it opens, the same look as the battle's.
+#[derive(Component)]
+pub(super) struct FieldBall {
+    key: &'static str,
+    gltf: Handle<bevy::gltf::Gltf>,
+    /// Its clips are in the animation player (they load after the scene).
+    nodes: Option<[AnimationNodeIndex; 9]>,
+    current: Option<usize>,
+    /// Every part as it came in (the bind pose): each clip starts from it, as the battle's ball does.
+    bind: Vec<(Entity, Transform)>,
+}
+#[derive(Component)]
+pub(super) struct FieldBallFlash(Handle<StandardMaterial>);
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn follower_ball(
+    mut c: Commands,
+    follow: Res<super::follow_field::Follow>,
+    catalog: Res<Catalog>,
+    s: Res<super::Simulation>,
+    p: Res<super::Preferences>,
+    scenery: Res<Scenery>,
+    gltfs: Res<Assets<bevy::gltf::Gltf>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut balls: Query<(Entity, &mut FieldBall, &mut Transform, &mut Visibility), Without<FieldBallFlash>>,
+    mut flashes: Query<(Entity, &FieldBallFlash, &mut Transform, &mut Visibility), Without<FieldBall>>,
+    children: Query<&Children>,
+    mut players: Query<&mut AnimationPlayer>,
+    mut bones: Query<&mut Transform, (Without<FieldBall>, Without<FieldBallFlash>)>,
+) {
+    use super::battle_stage::{ball_key, BALL_CLIP_NAMES, BALL_RADIUS, BALL_SCALE};
+    use firered_native_prototype::follower::{BALL_IN_SECS, BALL_OUT_SECS};
+    let drawn = follow.drawn.filter(|_| p.pokemon_models);
+    let key = drawn.map(|d| ball_key(d.item)).filter(|k| catalog.has(k));
+    // The ball of the Pokemon's own kind is brought in hidden while it follows, so its clips are in when the first one plays.
+    for (e, ball, _, _) in &balls {
+        if Some(ball.key) != key {
+            c.entity(e).despawn();
+        }
+    }
+    if let (Some(key), None) = (key, balls.iter().find(|(_, b, _, _)| Some(b.key) == key)) {
+        c.spawn((
+            FieldBall { key, gltf: catalog.gltf(key), nodes: None, current: None, bind: Vec::new() },
+            SceneRoot(catalog.scene(key)),
+            Transform::default().with_scale(Vec3::splat(BALL_SCALE)),
+            Visibility::Hidden,
+        ));
+    }
+    if flashes.is_empty() {
+        let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Add, double_sided: true, cull_mode: None, ..default() });
+        c.spawn((FieldBallFlash(material.clone()), Mesh3d(meshes.add(Sphere::new(1.).mesh().build())), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+    }
+    let playing = drawn.and_then(|d| d.ball.map(|b| (d, b)));
+    for (entity, mut ball, mut t, mut v) in &mut balls {
+        // The clips: the glTF's named animations, once the file and its scene are both there.
+        if ball.nodes.is_none() {
+            let Some(gltf) = gltfs.get(&ball.gltf) else { continue };
+            let names: Vec<Handle<AnimationClip>> = BALL_CLIP_NAMES.iter().filter_map(|n| gltf.named_animations.get(*n).cloned()).collect();
+            if names.len() != BALL_CLIP_NAMES.len() {
+                continue;
+            }
+            let (graph, indices) = AnimationGraph::from_clips(names);
+            let handle = graphs.add(graph);
+            let mut found = false;
+            for e in children.iter_descendants(entity) {
+                if players.get(e).is_ok() {
+                    c.entity(e).insert(AnimationGraphHandle(handle.clone()));
+                    found = true;
+                }
+            }
+            if found {
+                ball.bind = children.iter_descendants(entity).filter_map(|e| bones.get(e).ok().map(|t| (e, *t))).collect();
+                ball.nodes = Some(std::array::from_fn(|i| indices[i]));
+            }
+            continue;
+        }
+        let Some((d, (out, secs))) = playing else {
+            *v = Visibility::Hidden;
+            continue;
+        };
+        // At the follower's feet, in front of it as the battle's ball lies in front of its Pokemon; the model hangs two radii under its middle.
+        let at = [d.at[0] + d.face[0] * 0.3, d.at[1] + d.face[1] * 0.3];
+        let ground = scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+        t.translation = Vec3::new(at[0], 0.025 + ground - BALL_RADIUS, at[1]);
+        *v = Visibility::Inherited;
+        let Some(nodes) = ball.nodes else { continue };
+        let want = if out { 1 } else { 0 };
+        let changed = ball.current != Some(want);
+        if changed {
+            for (e, bind) in &ball.bind {
+                if let Ok(mut b) = bones.get_mut(*e) {
+                    *b = *bind;
+                }
+            }
+            ball.current = Some(want);
+        }
+        for e in children.iter_descendants(entity) {
+            if let Ok(mut player) = players.get_mut(e) {
+                if changed {
+                    player.stop_all();
+                    player.play(nodes[want]);
+                }
+                if let Some(active) = player.animation_mut(nodes[want]) {
+                    active.seek_to(secs);
+                    active.pause();
+                }
+            }
+        }
+    }
+    // The white flash: as the ball opens (coming out) or takes the Pokemon in (going in), a bright sphere that swells and fades.
+    for (_, flash, mut t, mut v) in &mut flashes {
+        let Some((d, (out, secs))) = playing else {
+            *v = Visibility::Hidden;
+            continue;
+        };
+        let k = (secs / if out { BALL_OUT_SECS } else { BALL_IN_SECS }).clamp(0., 1.);
+        let glow = (k * std::f32::consts::PI).sin();
+        let ground = scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]);
+        t.translation = Vec3::new(d.at[0], 0.25 + ground, d.at[1]);
+        t.scale = Vec3::splat(0.15 + 0.35 * if out { k } else { 1. - k });
+        *v = if glow > 0.02 { Visibility::Inherited } else { Visibility::Hidden };
+        if let Some(m) = materials.get_mut(&flash.0) {
+            m.base_color = Color::srgba(1., 1., 1., glow * 0.8);
+        }
+    }
+}
+
 impl Character {
     fn new(key: &str, role: Role) -> Self {
         Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None }
@@ -3452,5 +3633,45 @@ mod attack_clip_tests {
             assert_eq!(super::attack_clip(id, 6), 6, "{id}");
         }
         assert_eq!(super::attack_clip("MOVE_NOT_A_MOVE", 6), 6);
+    }
+}
+
+#[cfg(test)]
+mod mount_draw_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// The owner's find (0.17.3, Vermilion): RED rode with no bicycle drawn. A mount whose scene is ready and holds a mesh the camera may see is
+    /// drawn; one with no mesh, one that failed to load and one hidden are not, and `mount_draw` says which.
+    #[test]
+    fn a_ridden_mount_is_drawn_only_with_a_visible_mesh() {
+        let mut world = bevy::ecs::world::World::new();
+        let mut character = Character::new("thing_bicycle", Role::Mount);
+        character.ready = true;
+        let root = world.spawn((character, Visibility::Inherited, GlobalTransform::from_xyz(1., 0., 1.))).id();
+        let read = |world: &mut bevy::ecs::world::World| {
+            world
+                .run_system_once(
+                    |roots: Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: Query<&Children>, meshes: Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>| {
+                        mount_draw(&roots, &children, &meshes)
+                    },
+                )
+                .unwrap()
+        };
+        let counts = |d: Option<MountDraw>| d.map(|d| (d.ready, d.failed, d.meshes, d.seen));
+        assert_eq!(counts(read(&mut world)), Some((true, false, 0, 0)), "a mount with no mesh is nothing to see");
+        let mesh = world.spawn((Mesh3d(Handle::default()), InheritedVisibility::VISIBLE, GlobalTransform::from_xyz(1., 0.5, 1.), ChildOf(root))).id();
+        let d = read(&mut world).unwrap();
+        assert_eq!((d.meshes, d.seen), (1, 1), "a visible mesh under the mount is drawn");
+        assert!(d.far < 1. && d.root == Vec3::new(1., 0., 1.) && d.player.is_none(), "its meshes stand at the mount: {d:?}");
+        world.spawn((Character::new("red", Role::Player), Visibility::Inherited, GlobalTransform::from_xyz(1., 0., 1.)));
+        assert_eq!(read(&mut world).unwrap().player, Some(Vec3::new(1., 0., 1.)), "and RED's place is read too");
+        world.entity_mut(root).insert(Visibility::Hidden);
+        assert_eq!(counts(read(&mut world)), Some((true, false, 1, 0)), "a hidden mount is not");
+        world.entity_mut(root).insert(Visibility::Inherited);
+        world.entity_mut(mesh).insert(InheritedVisibility::HIDDEN);
+        assert_eq!(counts(read(&mut world)), Some((true, false, 1, 0)), "a mesh the camera may not see is not");
+        world.entity_mut(root).get_mut::<Character>().unwrap().failed = true;
+        assert_eq!(read(&mut world).map(|d| d.failed), Some(true), "a failed load is told");
     }
 }

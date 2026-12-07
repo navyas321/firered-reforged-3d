@@ -38,6 +38,8 @@ pub(super) struct Shown {
     pub powder: Option<u32>,
     /// The sun or the moon beside the place name (TD-14), none under ALWAYS DAY.
     pub mark: Option<Icon>,
+    /// D-565: SELECT's picker while it is open: the name of the item on each of the D-pad's up, right, down and left (none where nothing is).
+    pub picker: Option<[Option<String>; 4]>,
 }
 
 #[derive(Resource, Default)]
@@ -48,6 +50,10 @@ pub(super) struct FieldHud {
     /// The map last entered and when (real seconds), for the hint.
     map: String,
     entered: f32,
+    /// D-565: the party the ride hint was last worked out for (`ride_field::party_key`), and whether any of it could carry him: the hint is
+    /// worked out again only when the party changes, never every frame.
+    ride_party: Option<Vec<(u16, u8, bool)>>,
+    ride_ok: bool,
 }
 
 /// The map's hint in Free play: only where there is something true to say.
@@ -65,7 +71,7 @@ pub(super) fn hint(s: &Simulation) -> Option<&'static str> {
 }
 
 /// The prompt bar's items while walking. `ride`: None where riding is not allowed (no item), Some(false) on foot (the ride button: a
-/// tap rides, a hold takes the BICYCLE, D-261), Some(true) while he rides (the same button gets off).
+/// rides, D-565: only that), Some(true) while he rides (the same button gets off).
 pub(super) fn prompts(pad_ui: bool, pad: &Pad, look: bool, ride: Option<bool>, shoes: bool) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let mut v = if pad_ui {
@@ -78,7 +84,7 @@ pub(super) fn prompts(pad_ui: bool, pad: &Pad, look: bool, ride: Option<bool>, s
         v.retain(|(_, a)| a != "RUN");
     }
     if let Some(riding) = ride {
-        let action = if riding { "GET OFF" } else { "RIDE, HOLD BICYCLE" };
+        let action = if riding { "GET OFF" } else { "RIDE" };
         v.push(if pad_ui { p(pad.name(Gb::North), action) } else { p("X", action) });
     }
     if look {
@@ -113,6 +119,27 @@ pub(super) fn reading(line: &str, pad_ui: bool, pad: &Pad, choice: Option<&Choic
     (line.trim_end().to_string(), items)
 }
 
+/// The speaker's chip and the body of one shown page. FireRed's lines carry their speaker as a prefix ("{RIVAL}: ..." resolves to "GARY: ...",
+/// "MOM: ..."): a page that starts with "<NAME>: " takes NAME as its chip and drops the prefix from the body, so the speaker is shown once.
+/// A chip that is FireRed's default rival or player name (the map's person is named BLUE or RED) shows the save's own name instead; a page
+/// with no prefix keeps the script's speaker.
+pub(super) fn speaker_split(chip: &str, line: &str, player: &str, rival: &str) -> (String, String) {
+    use firered_native_prototype::core::{DEFAULT_PLAYER_NAME, DEFAULT_RIVAL_NAME};
+    let own = |name: &str| -> String {
+        if name == DEFAULT_RIVAL_NAME { rival.to_string() } else if name == DEFAULT_PLAYER_NAME { player.to_string() } else { name.to_string() }
+    };
+    if let Some((prefix, rest)) = line.split_once(": ") {
+        let name_like = !prefix.is_empty()
+            && prefix.chars().count() <= 12
+            && !prefix.contains('\n')
+            && (prefix == player || prefix == rival || prefix.chars().all(|c| c.is_uppercase() || c.is_ascii_digit() || matches!(c, ' ' | '-' | '.' | '\'')));
+        if name_like {
+            return (own(prefix), rest.to_string());
+        }
+    }
+    (own(chip), line.to_string())
+}
+
 /// TD-14: the mark for the hour the game is kept by now (the game's clock or the PC's); none under ALWAYS DAY. The hidden `--hour` switch
 /// writes the game's clock, so a picture run shows the mark of the hour it holds.
 fn day_mark(session: &super::persistence::Session) -> Option<Icon> {
@@ -142,8 +169,17 @@ pub(super) fn draw(
     ),
     (fonts, icons, time): (Option<Res<Fonts>>, Option<Res<Icons>>, Res<Time<Real>>),
     shop: Res<super::shop_screen::ShopScreen>,
+    (catalog, picker): (Option<Res<super::models::Catalog>>, Res<super::ride_field::SelectPicker>),
 ) {
     let hud = &mut *hud;
+    // D-565: the ride hint reads RIDE only while the party holds a Pokemon that could carry him; worked out when the party changes.
+    let key = super::ride_field::party_key(&session.state.party);
+    if hud.ride_party.as_ref() != Some(&key) {
+        if let Some(catalog) = &catalog {
+            hud.ride_ok = super::ride_field::any_rideable(&session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), &session.state.party);
+            hud.ride_party = Some(key);
+        }
+    }
     if hud.map != s.game.map {
         hud.map = s.game.map.clone();
         hud.entered = time.elapsed_secs();
@@ -167,7 +203,8 @@ pub(super) fn draw(
         prompts: match speaking {
             Some(items) => items,
             None if visible && free => {
-                let mut items = prompts(pad_ui, &pad, p.third_person, s.game.can_ride_here(&s.world).then_some(s.game.mount.is_some()), s.game.running_shoes);
+                let ride = (s.game.mount.is_some() || (hud.ride_ok && s.game.can_ride_here(&s.world))).then_some(s.game.mount.is_some());
+                let mut items = prompts(pad_ui, &pad, p.third_person, ride, s.game.running_shoes);
                 // A flyer under him: the ride button rises and lands (flight.rs FL-6).
                 if let Some(word) = firered_native_prototype::flight::prompt(&s.game, &s.world) {
                     if let Some(item) = items.iter_mut().find(|(_, action)| action == "GET OFF") {
@@ -186,6 +223,10 @@ pub(super) fn draw(
         coins: field.coins_box.then_some(session.state.coins).filter(|_| !screen_over),
         powder: field.powder_box.then_some(session.state.berry_powder).filter(|_| !screen_over),
         mark: day_mark(&session),
+        picker: picker.open.then(|| {
+            let name = |i: usize| picker.items.get(i).map(|id| super::bag_screen::item_name(&session.data, *id));
+            [name(0), name(1), name(2), name(3)]
+        }),
     };
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let state = format!("{shown:?}");
@@ -238,6 +279,33 @@ pub(super) fn draw(
                     }
                 });
             }
+            // D-565: SELECT's picker, the D-pad's four directions around the middle of the screen.
+            if let Some(names) = &shown.picker {
+                root.spawn(Node {
+                    position_type: PositionType::Absolute,
+                    left: percent(50.),
+                    top: percent(45.),
+                    margin: UiRect { left: px(-160.), top: px(-90.), ..default() },
+                    width: px(320.),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(8.),
+                    ..default()
+                })
+                .with_children(|x| {
+                    let chip = |x: &mut ChildSpawnerCommands, arrow: &str, name: &Option<String>| {
+                        if let Some(n) = name {
+                            parts::info_chip(x, &kit, Icon::Place, &format!("{arrow} {n}"), None);
+                        }
+                    };
+                    chip(x, "UP", &names[0]);
+                    x.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(24.), ..default() }).with_children(|r| {
+                        chip(r, "LEFT", &names[3]);
+                        chip(r, "RIGHT", &names[1]);
+                    });
+                    chip(x, "DOWN", &names[2]);
+                });
+            }
             if let Some(h) = &shown.hint {
                 parts::help_line(root, &kit, h);
             }
@@ -252,6 +320,44 @@ pub(super) fn draw(
 
 #[cfg(test)]
 mod tests {
+    use super::speaker_split;
+
+    /// The owner's photo (S.S. ANNE 2F): the chip said BLUE and the text "GARY: Bonjour!" for a rival named GARY. A prefixed page gives its
+    /// name as the chip with the body free of it; a page without keeps the script's speaker; the default names show the save's.
+    #[test]
+    fn the_speaker_is_shown_once_and_by_the_saves_names() {
+        let table: [(&str, &str, &str, &str); 7] = [
+            ("BLUE", "GARY: Bonjour!\nASH!", "GARY", "Bonjour!\nASH!"),
+            ("BLUE", "Bonjour!\nASH!", "GARY", "Bonjour!\nASH!"),
+            ("MOM", "MOM: Right.\nAll boys leave home.", "MOM", "Right.\nAll boys leave home."),
+            ("RED", "Hello there!", "ASH", "Hello there!"),
+            ("OAK", "Ah, so you are ASH?", "OAK", "Ah, so you are ASH?"),
+            ("BLUE", "ASH: Smell you later!", "ASH", "Smell you later!"),
+            ("SAILOR", "It is a ship: big.", "SAILOR", "It is a ship: big."),
+        ];
+        for (chip, line, want_chip, want_body) in table {
+            assert_eq!(speaker_split(chip, line, "ASH", "GARY"), (want_chip.to_string(), want_body.to_string()), "{line}");
+        }
+    }
+
+    /// A census over every script string: none shows a body that starts with its own chip name, whoever the rival and the player are.
+    #[test]
+    fn no_shown_body_starts_with_its_own_chip_name() {
+        let field = firered_native_prototype::field::Data::source();
+        let mut checked = 0;
+        for (_, text) in field.texts.iter() {
+            let text = text.replace("{PLAYER}", "ASH").replace("{RIVAL}", "GARY");
+            for page in text.split("\\p") {
+                let page = page.replace("\\n", "\n");
+                let (chip, body) = speaker_split("X", &page, "ASH", "GARY");
+                assert!(!chip.is_empty());
+                assert!(!body.starts_with(&format!("{chip}: ")), "{chip}: {body}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 1000, "{checked} pages");
+    }
+
     use super::*;
 
     #[test]
@@ -266,8 +372,8 @@ mod tests {
         }
         // The ride button where riding is allowed (D-261): X on the keyboard, Y on the controller; GET OFF while he rides.
         let riding = |pad_ui: bool, on: bool| prompts(pad_ui, &Pad::default(), false, Some(on), true).pop().unwrap();
-        assert_eq!(riding(false, false), ("X".to_string(), "RIDE, HOLD BICYCLE".to_string()));
-        assert_eq!(riding(true, false), ("Y".to_string(), "RIDE, HOLD BICYCLE".to_string()));
+        assert_eq!(riding(false, false), ("X".to_string(), "RIDE".to_string()));
+        assert_eq!(riding(true, false), ("Y".to_string(), "RIDE".to_string()));
         assert_eq!(riding(true, true).1, "GET OFF");
     }
 

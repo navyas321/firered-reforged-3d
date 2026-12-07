@@ -56,6 +56,8 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("bag_screen.rs", "choose", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
     ("bag_screen.rs", "back", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
     ("bag_screen.rs", "change the pocket", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
+    ("bag_screen.rs", "SELECT lifts an item to move it within its pocket", &[K::KeyN], Gesture("tap View")),
+    ("bag_screen.rs", "X changes the pocket's sort", &[K::KeyX], Key(FIELD, b(B::North))),
     // The shop (S-6): the Bag's keys, through the same buttons.
     ("shop_screen.rs", "move the cursor; how many", &MOVE, Key(FIELD, b(B::DPadDown))),
     ("shop_screen.rs", "choose", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
@@ -132,15 +134,17 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("choice_screen.rs", "a two-row list's direct keys", &[K::Digit1, K::Digit2], Key(Ctx::List { back: true, direct: true }, b(B::West))),
     ("main.rs", "open and close OPTION", &[K::Tab], Key(Ctx::Menu, b(B::East))),
     ("main.rs", "the volume rows of OPTION, SOUND", &[K::F21, K::F22], Option(b(B::South))),
-    ("main.rs", "hide or show the text box", &[K::F1], Gesture("tap View")),
+    ("main.rs", "hide or show the text box", &[K::F1], Key(FIELD, b(B::LeftTrigger2))),
     ("main.rs", "close OPTION; leave the practice battle", &[K::Escape], Key(FIGHT, b(B::Select))),
     ("main.rs", "game speed", &[K::KeyZ], Gesture("hold L3")),
     ("main.rs", "the practice battle (hidden runs only: battle_slice is off in a player's game)", &[K::KeyB], Key(FIELD, b(B::North))),
     ("main.rs", "save", &[K::F5], Via("SAVE in the start menu")),
     ("main.rs", "reset the camera", &[K::KeyR], Key(FIELD, b(B::RightThumb))),
-    ("team_screen.rs", "SELECT starts a switch", &[K::KeyN], Key(FIELD, b(B::LeftTrigger2))),
-    ("ride_field.rs", "use the item on SELECT", &[K::KeyN], Key(FIELD, b(B::LeftTrigger2))),
-    ("ride_field.rs", "ride; hold for the bicycle", &[K::KeyX], Key(FIELD, b(B::North))),
+    ("team_screen.rs", "SELECT starts a switch", &[K::KeyN], Gesture("tap View")),
+    ("ride_field.rs", "use the item on SELECT", &[K::KeyN], Gesture("tap View")),
+    ("ride_field.rs", "the SELECT picker: choose an item by its D-pad direction", &[K::ArrowUp, K::ArrowRight, K::ArrowDown, K::ArrowLeft], Key(FIELD, b(B::DPadUp))),
+    ("ride_field.rs", "the SELECT picker: put away", &[K::Escape, K::ShiftLeft], Key(FIELD, b(B::East))),
+    ("ride_field.rs", "ride", &[K::KeyX], Key(FIELD, b(B::North))),
     ("main.rs", "turn the camera", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
     ("main.rs", "talk, interact", &[K::Enter, K::Space], Key(FIELD, b(B::South))),
     ("main.rs", "walk", &MOVE, Key(FIELD, Source::Stick(Dir::Left))),
@@ -226,6 +230,38 @@ fn every_action_has_a_controller_route() {
     // The named exceptions are exactly the keyboard-only actions here.
     for (k, why) in KEYBOARD_ONLY {
         assert!(ACTIONS.iter().any(|(_, _, keys, r)| matches!(r, KeyboardOnly) && keys.contains(&k)), "KEYBOARD_ONLY lists {k:?} ({why}) but no action uses it");
+    }
+}
+
+/// The owner's find (0.17.3 on, the party screen's hint row read "LT SWITCH"): every SELECT route (the party's switch, the BAG's move, the key
+/// item on SELECT, any other switch or reorder, all on the game's SELECT key) is the controller's SELECT button (View, a tap), and no route puts
+/// that key on another button. SELECT's key is read from `team_screen::SELECT_KEY`, never repeated here.
+#[test]
+fn every_select_route_is_the_pads_select_button() {
+    use crate::bindings::{of, Pad as Way};
+    use firered_native_prototype::controls_guide::Role;
+    let select_key = crate::team_screen::SELECT_KEY;
+    let mut seen = 0;
+    for (file, action, keys, route) in ACTIONS {
+        if !keys.contains(&select_key) {
+            continue;
+        }
+        seen += 1;
+        match *route {
+            Gesture(why) => assert_eq!(why, "tap View", "{file}: \"{action}\""),
+            Key(_, Source::Button(button)) => assert_eq!(button, B::Select, "{file}: \"{action}\" is on {button:?}, not SELECT"),
+            other => panic!("{file}: \"{action}\": {other:?} is not the SELECT button"),
+        }
+    }
+    assert!(seen >= 2, "the party's switch and the key item are both SELECT routes");
+    // The guide's line, and what a tap of View sends outside battle.
+    assert!(matches!(of(Role::Select).map(|b| b.pad), Some(Way::Tap(B::Select))), "the guide names View for SELECT");
+    let (mut since, mut fired) = (None, false);
+    assert_eq!(super::view_gesture(&mut since, &mut fired, true, true, false, 1.0), None);
+    assert_eq!(super::view_gesture(&mut since, &mut fired, false, false, false, 1.1), Some(select_key), "a tap of View sends SELECT's key");
+    // LT is not SELECT in any context any more.
+    for ctx in [Ctx::Field, Ctx::Boxes, Ctx::Menu, Ctx::StartMenu, Ctx::List { back: true, direct: false }] {
+        assert!(!keys_for(ctx, b(B::LeftTrigger2), true, &mut 0).contains(&select_key), "{ctx:?}: LT must not send SELECT");
     }
 }
 

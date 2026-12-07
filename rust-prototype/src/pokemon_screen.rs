@@ -31,11 +31,66 @@ pub(super) struct Shown {
     pub pokerus: Vec<&'static str>,
 }
 
+/// The HP each party card shows. HP that rises (a POTION, a REVIVE, a heal from a bag item or a script) runs up the bar at FireRed's pace
+/// from the value it showed (`show::bar_value`: one HP a frame, a 48th of the maximum a frame for a small one) instead of jumping to the
+/// new value (the owner, 2026-12-07: "it doesn't show the hp going up animation but rather just jumps to full"); HP that falls, another
+/// Pokemon in the slot or a first sight shows at once.
+#[derive(Default, Debug)]
+pub(super) struct HpShown {
+    /// Per slot: the kind and the HP shown now.
+    seen: Vec<(u16, u16)>,
+    /// Per slot: (from, to, frames played) of a rise on the way.
+    rise: Vec<Option<(u16, u16, f32)>>,
+}
+
+impl HpShown {
+    /// One step of `frames` (60 a second) over the party's (kind, HP, maximum) per slot: what each card shows now, and whether any still moves.
+    pub(super) fn step(&mut self, party: &[(u16, u16, u16)], frames: f32) -> (Vec<u16>, bool) {
+        self.seen.resize(party.len(), (0, 0));
+        self.rise.resize(party.len(), None);
+        let mut moving = false;
+        let shown = party
+            .iter()
+            .enumerate()
+            .map(|(i, &(species, hp, max))| {
+                let (was_species, was) = self.seen[i];
+                let now = if was_species != species || self.seen[i] == (0, 0) || hp <= was && self.rise[i].is_none() {
+                    // A first sight, another Pokemon, or HP that did not rise: shown at once.
+                    self.rise[i] = None;
+                    hp
+                } else {
+                    if hp > was && self.rise[i].is_none_or(|(_, to, _)| to != hp) {
+                        self.rise[i] = Some((was, hp, 0.));
+                    } else if hp <= was {
+                        self.rise[i] = None;
+                    }
+                    match self.rise[i].as_mut() {
+                        Some((from, to, played)) => {
+                            *played += frames;
+                            let v = firered_native_prototype::show::bar_value(max, *from, *to, *played as u32);
+                            if v >= *to {
+                                self.rise[i] = None;
+                            }
+                            v
+                        }
+                        None => hp,
+                    }
+                };
+                self.seen[i] = (species, now);
+                moving |= now != hp;
+                now
+            })
+            .collect();
+        (shown, moving)
+    }
+}
+
 #[derive(Resource, Default)]
 pub(super) struct PokemonScreen {
     pub root: Option<Entity>,
     drawn: Option<String>,
     pub shown: Shown,
+    hp_shown: HpShown,
 }
 
 /// FireRed's type indexes of a kind ("{12, 3}" in the core data).
@@ -480,7 +535,7 @@ pub(super) fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rule
         // Esc closes the whole screen here, so BACK is Shift alone.
         (super::prompt_keys::OK, "Shift", "T", "Q", "E")
     };
-    let select = if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" };
+    let select = if pad_ui { pad.name(Gb::Select) } else { "N" };
     let updown = if pad_ui { "D-pad Up / Down" } else { "Up / Down" };
     // A line waits (item_flow: "wants to learn", "not compatible"): A goes on, whatever the mode under it.
     if team.note.is_some() {
@@ -506,7 +561,7 @@ pub(super) fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rule
         Mode::ForgetAsk(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
         Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::SwitchAsk(_) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
         Mode::UseItem if team.give => vec![p(a, "GIVE"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
-        Mode::ItemMenu(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK")],
+        Mode::ItemMenu(_) | Mode::HmMenu(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK")],
         Mode::Choose => {
             let mut bar = vec![p(a, "CHOOSE"), p(b, "CANCEL"), p(lb, "PREVIOUS"), p(rb, "NEXT")];
             // D-566: a trade's chooser offers the boxes too.
@@ -524,9 +579,9 @@ pub(super) fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rule
         Mode::List if team.picked.is_some() => vec![p(a, "MOVE HERE"), p(b, "PUT BACK")],
         Mode::List => {
             let mut bar = vec![p(a, "OK")];
-            // SELECT (LT on a pad, N on keys) starts a switch on the highlighted card (FireRed's party menu), as the game's SELECT does elsewhere.
+            // SELECT (View on a pad, N on keys) starts a switch on the highlighted card (FireRed's party menu), as the game's SELECT does elsewhere.
             if !team.order {
-                bar.push(p(if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" }, "SWITCH"));
+                bar.push(p(if pad_ui { pad.name(Gb::Select) } else { "N" }, "SWITCH"));
             }
             if rules.boxes_from_menu {
                 bar.push(p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"));
@@ -553,6 +608,7 @@ pub(super) fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
             firered_native_prototype::held_items::already_pages(&name, &held)[1].clone()
         }
         Mode::ItemMenu(_) => "Do what with an item?".into(),
+        Mode::HmMenu(_) => "Use which move?".into(),
         Mode::TeachAsk(_) | Mode::TeachStop(_) => {
             let (name, mv) = team.teaching.map_or_else(Default::default, |(slot, _, mv)| (party.get(slot).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default(), move_name(data, mv)));
             let label = if matches!(team.mode, Mode::TeachStop(_)) { "gText_StopLearningMove2" } else { "gText_PkmnNeedsToReplaceMove" };
@@ -689,12 +745,14 @@ pub(super) fn draw(
     battle: Res<super::battle_screen::Screen>,
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
     server: Res<AssetServer>,
+    time: Option<Res<Time>>,
 ) {
     let screen = &mut *screen;
     if !team.open {
         if let Some(root) = screen.root.take() {
             c.entity(root).despawn();
         }
+        screen.hp_shown = HpShown::default();
         screen.drawn = None;
         screen.shown = Shown::default();
         return;
@@ -731,7 +789,9 @@ pub(super) fn draw(
         pokerus: party.iter().map(|p| pokerus_word(p.pokerus)).collect(),
     };
     let swapping = team.swapping;
-    let state = format!("{shown:?} {swapping:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}/{}", p.species, p.held_item, p.follows)).collect::<Vec<_>>().join(","));
+    let frames = time.map_or(1., |t| t.delta_secs() * 60.);
+    let (hps, moving) = screen.hp_shown.step(&party.iter().map(|p| (p.species, p.hp, p.stats[0])).collect::<Vec<_>>(), frames);
+    let state = format!("{shown:?} {swapping:?} {hps:?} {moving} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}/{}", p.species, p.held_item, p.follows)).collect::<Vec<_>>().join(","));
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -749,7 +809,7 @@ pub(super) fn draw(
             let info = CardInfo {
                 name: super::battle_screen::party_name_of(data, p),
                 level: p.level,
-                hp: p.hp,
+                hp: hps[i],
                 max_hp: p.stats[0],
                 gender: start_menu::gender(data, p),
                 // GetMonAilment (party_menu.c 1755-1768): FNT, a status, else PKRS (JE-6).
@@ -870,6 +930,8 @@ pub(super) fn draw(
                                         parts::type_chip(ty, &kit, x);
                                     }
                                 });
+                                // The reminder folds the stats lines away (its picture is small, D-590).
+                                if !matches!(team.mode, Mode::Remember(_)) {
                                 id.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|hp| {
                                     hp.spawn(kit.text(t::NUMBER, "HP", t::INK_SOFT));
                                     parts::hp_bar(hp, m.hp, m.stats[0], None);
@@ -886,6 +948,7 @@ pub(super) fn draw(
                                     parts::exp_bar(xp, share, None);
                                     xp.spawn(kit.text(t::NUMBER, format!("{next} to Lv{}", m.level.saturating_add(1).min(100)), t::INK));
                                 });
+                                }
                         };
                         // SKILLS with the EV chart (JE-3): the portrait over the stats on the left, and the right column is the identity, the
                         // ability and the chart, large and centred in what is left, so every line clears the help bar.
@@ -918,18 +981,25 @@ pub(super) fn draw(
                         if matches!(team.mode, Mode::Teach(..) | Mode::RememberForget(..)) {
                             p.spawn(kit.text(t::DETAIL_NAME, super::battle_screen::party_name_of(data, m), t::INK));
                         } else {
-                            let size = if teaching.is_some() { t::COMPACT_DISC } else { disc_size(&team.mode) };
+                            let size = if teaching.is_some() {
+                                t::COMPACT_DISC
+                            } else if matches!(team.mode, Mode::Remember(_)) {
+                                // The list wins the space (D-590): the picture shrinks, never under REMINDER_DISC_MIN, and the stats lines fold away.
+                                super::list_window::reminder_disc(super::list_window::layout_height(window.width(), window.height()))
+                            } else {
+                                disc_size(&team.mode)
+                            };
                             p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
                                 parts::big_disc_sized(top, &kit, Some(portraits.picture_of(&server, team.cursor, &slot_key(data, m))), size);
                                 top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| identity(id));
                             });
                         }
                         // The lower half: moves and actions, or a Summary page.
-                        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|low| {
+                        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., min_height: px(0.), overflow: Overflow::clip(), ..default() }).with_children(|low| {
                             let lines = &shown.panel[2..];
                             match team.mode {
                                 // Moves: a type chip, the move's name and its PP.
-                                Mode::List | Mode::Actions(_) | Mode::ItemMenu(_) | Mode::SwitchAsk(_) | Mode::Choose | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
+                                Mode::List | Mode::Actions(_) | Mode::ItemMenu(_) | Mode::HmMenu(_) | Mode::SwitchAsk(_) | Mode::Choose | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
                                     // The move being taught, above the Pokemon's own: its type, class, name, numbers and FireRed's line.
                                     if let Some(id) = teaching {
                                         let (power, accuracy) = power_accuracy(data, id);
@@ -998,11 +1068,23 @@ pub(super) fn draw(
                                     if list.is_empty() {
                                         low.spawn(kit.text(t::BODY, "There are no moves to remember.", t::INK_SOFT));
                                     }
-                                    for (k, id) in list.iter().enumerate() {
+                                    // The rows that fit the panel above the text box (list_window.rs), the window sliding with the cursor.
+                                    let height = super::list_window::layout_height(window.width(), window.height());
+                                    let fixed = super::list_window::reminder_fixed(height);
+                                    let at_once = super::list_window::rows_in(super::list_window::panel_room(height, fixed), list.len(), t::ROW_H, t::CARD_ROW_GAP);
+                                    let top = super::list_window::window_top(cursor, at_once, list.len());
+                                    let (above, below) = super::list_window::hints(top, at_once, list.len());
+                                    if let Some(h) = above {
+                                        low.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
+                                    }
+                                    for (k, id) in list.iter().enumerate().skip(top).take(at_once) {
                                         let can = runnable.contains(id);
                                         let word = category_chip(data, *id, rules.split).map(|(w, _)| format!("{w}  ")).unwrap_or_default();
                                         let count = if can { format!("{word}PP {}", data.moves.get(id).map_or(0, |x| x.pp)) } else { "NOT YET".into() };
                                         parts::list_row(low, &kit, super::ui_icons::Icon::Tm, &move_name(data, *id), &count, k == cursor, accent, t::REMEMBER_ROW_W);
+                                    }
+                                    if let Some(h) = below {
+                                        low.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
                                     }
                                     if let Some(id) = list.get(cursor) {
                                         low.spawn(kit.text(t::BODY_SMALL, data.text.move_description(*id).unwrap_or_default().to_string(), t::INK_SOFT));
@@ -1011,7 +1093,15 @@ pub(super) fn draw(
                                 Mode::Teach(new_id, cursor) | Mode::RememberForget(new_id, cursor) => {
                                     // The four old moves and the NEW one as the MOVES page's rows, the focused one marked; "do not learn" is B, or A on NEW.
                                     let ids = [m.moves[0], m.moves[1], m.moves[2], m.moves[3], new_id];
-                                    for (k, id) in ids.iter().enumerate() {
+                                    // The rows that fit above the text box with the compare panel under them (list_window.rs), the window sliding with the cursor.
+                                    let height = super::list_window::layout_height(window.width(), window.height());
+                                    let at_once = super::list_window::rows_in(super::list_window::panel_room(height, super::list_window::forget_fixed()), ids.len(), super::list_window::move_row_h(), t::CARD_ROW_GAP);
+                                    let first = super::list_window::window_top(cursor, at_once, ids.len());
+                                    let (above, below) = super::list_window::hints(first, at_once, ids.len());
+                                    if let Some(h) = above {
+                                        low.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
+                                    }
+                                    for (k, id) in ids.iter().enumerate().skip(first).take(at_once) {
                                         let new = k == 4;
                                         low.spawn((
                                             Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), padding: UiRect::axes(px(t::MOVE_ROW_PAD.0), px(t::MOVE_ROW_PAD.1)), ..default() },
@@ -1033,6 +1123,9 @@ pub(super) fn draw(
                                             let colour = if new { t::INK } else { t::pp_colour(t::pp_state(m.pp[k], max_pp(data, m, k)), false, t::INK) };
                                             r.spawn(kit.text(t::NUMBER, count, colour));
                                         });
+                                    }
+                                    if let Some(h) = below {
+                                        low.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
                                     }
                                     // One compare panel: FORGET the focused old move, LEARN the new one, two aligned columns.
                                     let compare = forget_compare(data, m, new_id, cursor);
@@ -1093,7 +1186,13 @@ pub(super) fn draw(
                         if let Mode::ItemMenu(i) = team.mode {
                             p.spawn(parts::choice_node(team_screen::ACTIONS_SHAPE)).with_children(|r| {
                                 for (k, label) in team_screen::ITEM_MENU.iter().enumerate() {
-                                    parts::panel_button(r, &kit, label, k == i, accent);
+                                    parts::panel_button_with(r, &kit, label, k == i, accent, (Button, team_screen::Hit(k)));
+                                }
+                            });
+                        } else if let Mode::HmMenu(i) = team.mode {
+                            p.spawn(parts::choice_node(firered_native_prototype::list_move::Shape::Column)).with_children(|r| {
+                                for (k, field_move) in team.hm_moves.iter().enumerate() {
+                                    parts::panel_button_with(r, &kit, firered_native_prototype::field_move::FIELD_MOVES[*field_move].1, k == i, accent, (Button, team_screen::Hit(k)));
                                 }
                             });
                         } else if let Mode::TeachAsk(yes) | Mode::TeachStop(yes) | Mode::ForgetAsk(_, yes) | Mode::SwitchAsk(yes) = team.mode {
@@ -1104,7 +1203,7 @@ pub(super) fn draw(
                         } else if !matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
                             p.spawn(parts::choice_node(team_screen::ACTIONS_SHAPE)).with_children(|r| {
                                 for (i, a) in team.list().iter().enumerate() {
-                                    parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);
+                                    parts::panel_button_with(r, &kit, a.label(), team.mode == Mode::Actions(i), accent, (Button, team_screen::Hit(i)));
                                 }
                             });
                         }
@@ -1127,6 +1226,36 @@ pub(super) fn draw(
 mod tests {
     use super::*;
 
+    /// The owner's find of 2026-12-07 ("healing with an item like potion in bag ... just jumps to full"): on the party screen a card's HP that
+    /// rises runs up from the HP it showed over several frames at FireRed's pace (one HP a frame, ending exactly on the new value); HP that
+    /// falls, a new Pokemon in the slot and a first sight show at once. Every heal source reaches the card as an HP rise, so one rule serves
+    /// a POTION, a REVIVE, an ETHER-less heal from a script, or a Pokemon Center's.
+    #[test]
+    fn a_cards_hp_runs_up_when_it_rises_and_drops_at_once() {
+        let mut h = HpShown::default();
+        assert_eq!(h.step(&[(25, 10, 100), (4, 50, 100)], 1.).0, vec![10, 50], "a first sight shows at once");
+        // A POTION: 10 -> 30 on slot 0.
+        let mut seen = Vec::new();
+        for _ in 0..60 {
+            let (v, moving) = h.step(&[(25, 30, 100), (4, 50, 100)], 1.);
+            seen.push(v[0]);
+            assert_eq!(v[1], 50);
+            if !moving {
+                break;
+            }
+        }
+        assert!(seen.len() >= 5 && seen[0] < 30 && seen[0] > 10, "{seen:?}");
+        assert!(seen.windows(2).all(|w| w[0] <= w[1]) && seen.last() == Some(&30), "{seen:?}");
+        // A hit shows at once; so does another Pokemon in the slot.
+        assert_eq!(h.step(&[(25, 12, 100), (4, 50, 100)], 1.).0[0], 12);
+        assert_eq!(h.step(&[(7, 90, 100), (4, 50, 100)], 1.).0[0], 90);
+        // A small maximum runs a 48th of it a frame: a REVIVE of 20 takes 48 frames from 0.
+        let mut h = HpShown::default();
+        h.step(&[(25, 0, 20)], 1.);
+        let frames = (0..200).take_while(|_| h.step(&[(25, 20, 20)], 1.).1).count();
+        assert!(frames >= 40, "{frames}");
+    }
+
     /// NICKNAME has its own button (RT, F on the keyboard) on the list, named in the bar for the device in use, and the bar names it only
     /// for a Pokemon that is not an egg; the button's key is the one the team screen reads.
     #[test]
@@ -1142,7 +1271,7 @@ mod tests {
         assert_eq!(nick(true, false), None, "an egg cannot be named");
     }
 
-    /// The list's prompt bar names SWITCH on SELECT (LT on a pad, N on keys) and, with every cue the list can show, fits the 1280-wide layout
+    /// The list's prompt bar names SWITCH on SELECT (View on a pad, N on keys) and, with every cue the list can show, fits the 1280-wide layout
     /// (16:9 and 16:10 both lay out 1280 wide).
     #[test]
     fn the_lists_bar_names_switch_and_fits_the_screen() {
@@ -1157,7 +1286,7 @@ mod tests {
         for pad_ui in [true, false] {
             let bar = prompts(&team, pad_ui, &pad, rules, false, true, 4);
             let switch = bar.iter().find(|(_, w)| w == "SWITCH").expect("the list names SWITCH");
-            assert_eq!(switch.0, if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" });
+            assert_eq!(switch.0, if pad_ui { pad.name(Gb::Select) } else { "N" });
             assert_eq!(super::super::team_screen::SELECT_KEY, KeyCode::KeyN);
             let need: f32 = 2. * t::MARGIN
                 + bar.iter().map(|(g, a)| {

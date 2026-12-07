@@ -63,7 +63,7 @@ struct LgParams {
     scroll_a: vec4<f32>,
     scroll_b: vec4<f32>,
     tune: vec4<f32>,
-    white: vec4<f32>, // x: mix of the lit colour to white (the evolution scene); y: the stars' strength (sky dome only)
+    white: vec4<f32>, // x: mix of the lit colour to white (the evolution scene); y: the stars' strength (sky dome only); z: how much darker a model is drawn (night)
     // A stat change's stripes (FireRed's StatsChangeAnimation) over a character: x how much they show, y how far they have scrolled
     // (metres), z one tile's length (metres), w 1 for the downward arrows; then the field, the arrows' edge and their middle.
     stripe: vec4<f32>,
@@ -152,6 +152,7 @@ const F_FOLIAGE: u32 = 65536u;
 const F_EYE: u32 = 131072u;
 const F_PAINTED_DARKS: u32 = 262144u;
 const F_GRASS: u32 = 524288u;
+const F_BUILDING: u32 = 1048576u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
@@ -443,12 +444,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let t = dot(in.world_position.xyz - eye, line) / max(dot(line, line), 1e-4);
         let off = length(in.world_position.xyz - (eye + line * clamp(t, 0.0, 1.0)));
         let above = smoothstep(head.y - 1.2, head.y - 0.6, in.world_position.y);
-        let near = 1.0 - smoothstep(0.6 * fade_data.b.w, fade_data.b.w, off);
+        // C41 (cutaway.rs holds the same rule): a building thins only where it is in RED's way (a narrower strip round the line) and never
+        // past 60 percent, so it is see-through, not opened: the inside of a house is never shown through a hole.
+        let building = (lg.flags & F_BUILDING) != 0u;
+        let radius = select(fade_data.b.w, fade_data.b.w * 0.45, building);
+        let most = select(0.85, 0.6, building);
+        let near = 1.0 - smoothstep(0.6 * radius, radius, off);
         let between = smoothstep(0.02, 0.1, t) * (1.0 - smoothstep(0.85, 0.95, t));
-        var amount = fade_data.a.w * above * near * between * 0.85;
+        var amount = fade_data.a.w * above * near * between * most;
         // Scenery level with or above the camera that stands in it or right in front of it (a bush drawn over the lens, the camera inside a crown) is cleared whole,
         // wherever it is on the line: the picture never becomes a wall of leaves. Its edge fades over 1.6 to 3.2 metres from the eye.
-        if (in.world_position.y > eye.y - 0.5) {
+        if (in.world_position.y > eye.y - 0.5 && !building) {
             let from_eye = length(in.world_position.xyz - eye);
             amount = max(amount, fade_data.a.w * (1.0 - smoothstep(1.6, 3.2, from_eye)));
         }
@@ -514,6 +520,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
         out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);
+    }
+    // The models sit in the scene's light (`white.z`, set from the hour by `letsgo_material::dim_models`): the floor that holds them up
+    // at night is taken off, so a person, a Pokemon or a tree is as dark as the ground beside it.
+    if (lg.kind == KIND_CHAR || lg.kind == KIND_TREE || (lg.flags & F_FOLIAGE) != 0u) {
+        out.color = vec4<f32>(out.color.rgb * (1.0 - lg.white.z), out.color.a);
     }
     // The evolution scene's white: the lit colour drawn all white (alpha kept).
     if (lg.white.x > 0.0) {

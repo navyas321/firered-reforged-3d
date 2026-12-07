@@ -92,6 +92,28 @@ pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut image
     c.insert_resource(kit);
 }
 
+/// Makes every grey Let's Go picture an RGBA one once it has loaded (move_kit::widen_grey): a one-channel picture is sampled as red only.
+pub(super) fn widen_grey_pictures(kit: Option<Res<Kit>>, mut images: ResMut<Assets<Image>>, mut done: Local<std::collections::HashSet<AssetId<Image>>>) {
+    let Some(kit) = kit else { return };
+    if done.len() >= kit.external.len() {
+        return;
+    }
+    for h in kit.external.values() {
+        if done.contains(&h.id()) {
+            continue;
+        }
+        // (Not loaded yet: asked again next frame; `get_mut` also marks the asset modified, so only a loaded one is asked.)
+        let Some(img) = images.get(h) else { continue };
+        let may_be_grey = img.data.is_some();
+        done.insert(h.id());
+        if may_be_grey {
+            if let Some(img) = images.get_mut(h) {
+                move_kit::widen_grey(img);
+            }
+        }
+    }
+}
+
 /// Let's Go's effect models the dressed rows ask for, loaded at the game's start (O4); empty without Let's Go.
 #[derive(Resource, Default)]
 pub(super) struct LookScenes(pub HashMap<String, Handle<Scene>>);
@@ -424,7 +446,7 @@ pub(super) fn body(
 
 /// The user's body along the way to the target at `u` (0 to 1 of the look), `h` the part of it the hit is at (ML-15 a): out to
 /// the hit, a short hold, back. A fast move (priority) is snappy going out.
-fn lunge_k(u: f32, h: f32, fast: bool) -> f32 {
+pub(super) fn lunge_k(u: f32, h: f32, fast: bool) -> f32 {
     let hold = 0.10;
     let smooth = |x: f32| x * x * (3. - 2. * x);
     if u < h {
@@ -628,7 +650,7 @@ pub(super) fn draw(
     camera: Query<&GlobalTransform, (With<SceneCamera>, Without<LookPart>)>,
     ids: Query<Entity, With<LookPart>>,
     mut parts: Query<(&LookPart, &mut Transform, &mut GlobalTransform, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
-    (kit, mut mats, mut assets): (Res<Kit>, ResMut<Materials>, ResMut<Assets<StandardMaterial>>),
+    (kit, mut mats, mut assets, stage): (Res<Kit>, ResMut<Materials>, ResMut<Assets<StandardMaterial>>, Res<battle_stage::StageState>),
     mut stats: ResMut<DrawStats>,
     mut mine: Local<DrawLocal>,
     mut dense: dense::Dense,
@@ -695,13 +717,16 @@ pub(super) fn draw(
     let tint = ramp[1];
     let facing = camera.iter().next().map_or(Quat::IDENTITY, |g| g.compute_transform().rotation);
     // (With no scene camera the battle's own eye stands in: never the world's origin.)
-    let eye = camera.iter().next().map_or(layout.eye(), |g| g.translation());
+    let real_eye = camera.iter().next().map_or(layout.eye(), |g| g.translation());
+    // BC-21: what a part's size and reach are measured from is the reference pose of the look (the wide view when it began), so one look
+    // has one size from its first frame to its last whatever the camera does; only what faces the camera and the skin rule follow the real one.
+    let eye = if stage.reference().0.is_finite() && stage.reference().0 != Vec3::ZERO { stage.reference().0 } else { real_eye };
     // THE SKIN RULE: a joint of the TARGET's body (not its feet) is a place inside the body; a piece that starts or ends there is laid on
     // the body's surface facing the camera, so the depth test does not hide it in the body.
     let skin = |text: &str| -> Vec3 {
         let Some(a) = move_looks::anchor(text).filter(|a| !a.user && a.joint != "feet") else { return Vec3::ZERO };
         let at = target.at(&a.joint);
-        Vec3::new(eye.x - at.x, 0., eye.z - at.z).normalize_or_zero() * SKIN_PER_HEIGHT * target.height.max(MIN_HEIGHT_M)
+        Vec3::new(real_eye.x - at.x, 0., real_eye.z - at.z).normalize_or_zero() * SKIN_PER_HEIGHT * target.height.max(MIN_HEIGHT_M)
     };
     let (start, end) = (
         place_of(&row.start).unwrap_or(user.feet) + skin(&row.start),
@@ -994,7 +1019,7 @@ pub(super) fn marks(
             let Some(part) = big_moments::mark_part(name, *scale) else { continue };
             c.spawn((
                 LookMark { part, born: now, at, tint, side: ev.side },
-                Mesh3d(kit.ring.clone()),
+                Mesh3d(if big_moments::mark_is_ring(name) { kit.ring.clone() } else { kit.disc.clone() }),
                 MeshMaterial3d(mats.clear.clone()),
                 Transform::default(),
                 GlobalTransform::default(),
@@ -1104,6 +1129,7 @@ mod spawn_tests {
         }
         world.insert_resource(battle_screen::Screen::new(true));
         world.insert_resource(battle_director::Director::default());
+        world.init_resource::<battle_stage::StageState>();
         world.insert_resource(Assets::<bevy_hanabi::EffectAsset>::default());
         world.init_resource::<dense::DenseSettings>();
         world.init_resource::<dense::DenseKit>();
