@@ -100,7 +100,7 @@ fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
 #[derive(Resource)]
 pub(super) struct Field {
     pub(super) data: Data,
-    vm: Option<Vm>,
+    pub(super) vm: Option<Vm>,
     before: Option<State>,
     name: String,
     /// The speaker follows the script (`SPEAKER_FROM_SCRIPT`): each person it moves or turns becomes the one named.
@@ -164,6 +164,10 @@ pub(super) struct Field {
     pub(super) field_lent: Option<u16>,
     /// The field move's scene while it plays.
     pub(super) fx: Option<FieldMoveFx>,
+    /// D-585: a technique's use whose line is up or whose scene plays (field_move_use.rs).
+    pub(super) hm_use: Option<super::field_move_use::HmUse>,
+    /// The screen shake of the field move's scene this frame, in tiles (field_fx.rs).
+    pub(super) fx_shake: f32,
     /// The scenes of Navel Rock and Birth Island under way (legend.rs): the screen's shaking, the wing beats, the rock's bursting and the
     /// triangle's journey.
     pub(super) legend: firered_native_prototype::legend::Stage,
@@ -284,6 +288,12 @@ pub(super) struct Field {
     item_pc: Option<firered_native_prototype::item_pc::Flow>,
     /// The screen's fade a script asked for (script_music.rs); it ends with the script, in `stop`, as everything a script lit.
     pub(super) fade: super::script_music::ScriptFade,
+    /// A script opened the party chooser while its fade held the screen black: FireRed's field comes back from the menu with
+    /// FadeInFromBlack (FieldCB_ContinueScript), so the room fades in before the script's next line (the Day Care's cry).
+    fade_in_after_choice: bool,
+    /// D-582: the Route 5 Day Care's hand-over is over and the scene around it starts: the Pokemon's kind, leaving or taking back, the man's
+    /// cell, the cell the Pokemon stands on and the door (day_care_walk.rs); follow_field takes it and draws the Pokemon.
+    pub(super) day_care_walk: Option<(u16, bool, firered_native_prototype::Cell, firered_native_prototype::Cell, firered_native_prototype::Cell)>,
     /// Bill's teleporter scene (Route 25's Sea Cottage): the machines' lamps, the cable's ball and the sliding doors, drawn
     /// by teleporter_screen.rs.
     pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
@@ -300,9 +310,9 @@ impl Field {
     /// How far the lift's ride has moved the picture, in tiles (16 GBA pixels to a tile; lift::shake_pixels): 0 while it is not riding.
     pub(super) fn lift_shake(&self) -> f32 {
         if self.elevator_frames == 0 {
-            return 0.;
+            return self.fx_shake;
         }
-        firered_native_prototype::lift::shake_pixels(self.elevator_elapsed) as f32 / 16.
+        firered_native_prototype::lift::shake_pixels(self.elevator_elapsed) as f32 / 16. + self.fx_shake
     }
 
     /// How far the scenes of legend.rs pan the camera (ShakeScreen's, the rock burst's), in tiles: across to the camera's right and down.
@@ -423,6 +433,8 @@ impl Field {
             hall_of_fame: 0,
             hof_pc: false,
             flash_use: false,
+            hm_use: None,
+            fx_shake: 0.,
             surf_use: None,
             waterfall_use: false,
             flash_open: None,
@@ -454,6 +466,8 @@ impl Field {
             pc: Default::default(),
             item_pc: None,
             fade: Default::default(),
+            fade_in_after_choice: false,
+            day_care_walk: None,
             teleporter: Default::default(),
             departure: Default::default(),
         }
@@ -1591,7 +1605,7 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 return;
             }
             if let Some(trainer) = trainer {
-                lines.push((format!("Player defeated\n{}!", field.trainer_label), Some("STRINGID_PLAYERDEFEATEDTRAINER1")));
+                lines.push((firered_native_prototype::engine::trainer_end_line(true, player, &field.trainer_label), Some("STRINGID_PLAYERDEFEATEDTRAINER1")));
                 lines.extend(script_text(field, field.vm.as_ref().map_or(0, |vm| vm.battle_defeat_text)));
                 let base = session.data.trainer(trainer).map_or(0, |t| t.prize());
                 let prize = if battle.battle.prize_doubled { base * 2 } else { base };
@@ -1616,7 +1630,7 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                     lines.push((format!("{player} is out of\nusable POKéMON!"), Some("STRINGID_PLAYERWHITEOUT")));
                 }
                 if trainer.is_some() {
-                    lines.push((format!("Player lost against\n{}!", field.trainer_label), Some("STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER")));
+                    lines.push((firered_native_prototype::engine::trainer_end_line(false, player, &field.trainer_label), Some("STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER")));
                 }
             }
         }
@@ -1894,6 +1908,35 @@ fn forced_switch_back(field: &mut Field, battle: &mut firered_native_prototype::
 /// FLAG_SYS_SPECIAL_WILD_BATTLE (include/constants/flags.h 1334: SYS_FLAGS + 0x7): set by a script around the battle of a static
 /// Pokemon (the SNORLAX, the legendary birds) so the map's OnResume script removes it.
 const FLAG_SYS_SPECIAL_WILD_BATTLE: u16 = 0x807;
+
+/// D-582: the walk around the Route 5 Day Care's hand-over, from what the finished script did to the save: a Pokemon kept that was not (left) or
+/// one no longer kept (taken back). Its own script, and (kind, leaving, the man's cell, the Pokemon's cell, the door).
+#[allow(clippy::type_complexity)]
+fn day_care_hand_over(
+    field: &Field,
+    session: &Session,
+    simulation: &Simulation,
+    scripted: bool,
+) -> Option<(String, (u16, bool, firered_native_prototype::Cell, firered_native_prototype::Cell, firered_native_prototype::Cell))> {
+    use firered_native_prototype::{day_care_walk, Cell};
+    let map = simulation.world.map(&simulation.game.map);
+    if !scripted || map.source != "Route5_PokemonDayCare" {
+        return None;
+    }
+    let before = field.before.as_ref()?.route5_day_care.as_ref().map(|k| k.mon.species);
+    let after = session.state.route5_day_care.as_ref().map(|k| k.mon.species);
+    let (species, leaving) = match (before, after) {
+        (None, Some(s)) => (s, true),
+        (Some(s), None) => (s, false),
+        _ => return None,
+    };
+    let man = field.actors.actors.iter().find(|a| a.present && a.object.local_id == 1)?.at;
+    let player = simulation.game.position;
+    let door = day_care_walk::door_for(man, player);
+    day_care_walk::plan(map, man, door, leaving, player)?;
+    let seed = [Cell(0, -1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| man.offset(d)).find(|c| map.terrain_walkable(*c) && *c != player)?;
+    Some((day_care_walk::script_for(door, man, leaving), (species, leaving, man, seed, door)))
+}
 
 /// gBattleOutcome for a script's `GetBattleOutcome` (include/constants/battle.h 76-85): B_OUTCOME_WON 1, B_OUTCOME_LOST 2,
 /// B_OUTCOME_RAN 4, B_OUTCOME_CAUGHT 7; 0 while no battle has ended.
@@ -2962,7 +3005,7 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
-    scenery: Option<Res<super::models::Scenery>>,
+    (scenery, up): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>),
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
@@ -2985,6 +3028,11 @@ pub(super) fn update(
     // The team screen as a chooser and a trade's scene hold the script (it waits as `waitstate` does); an evolution after a battle does not.
     if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
+    }
+    // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
+    if std::mem::take(&mut field.fade_in_after_choice) && field.fade.is_held() && field.waiting.is_none() {
+        field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
+        field.waiting = Some(Host::WaitScreenFade);
     }
     // Who waves for a rematch is who the save has a mark for (the people's own movement reads it).
     field.actors.set_waving(&session.state.vs_seeker.ready);
@@ -3028,13 +3076,35 @@ pub(super) fn update(
         && field_takes_keys(&field, &simulation.game)
         && firered_native_prototype::flash::due(simulation.world.map(&simulation.game.map), &session.data, &session.state)
     {
+        // D-585: its line first ("A wild STARYU came to help!" / "{MON} used FLASH!"), then the scene (field_move_use.rs).
         if let Some(who) = firered_native_prototype::field_move::doer(&session.data, &session.state, firered_native_prototype::field_move::FLASH, None) {
-            if let Some(species) = who.species(&session.state.party) {
-                let target = simulation.game.position.offset(simulation.game.facing);
-                let move_id = firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::FLASH);
-                field.fx = Some(FieldMoveFx::new(who.slot(), species, move_id, target));
-                field.flash_use = true;
-                simulation.game.script_locked = true;
+            super::field_move_use::begin(&mut field, &mut simulation, &session, firered_native_prototype::field_move::FLASH, who, super::field_move_use::Then::Flash);
+        }
+    }
+    // D-583 / D-585 (Modern): A at a tree, a breakable rock or a boulder: the technique is used at once, no question, and its line is said first
+    // (field_move_use.rs). FireRed original runs the tree's own script from its top, as before.
+    if field.hm_use.is_none() && field.fx.is_none() && field.vm.is_none() {
+        use firered_native_prototype::field_move as fm;
+        let ahead = simulation.game.position.offset(simulation.game.facing);
+        let label = simulation.game.pending_script.as_ref().map(|(l, _)| l.clone());
+        let visit = match label.as_deref() {
+            Some("EventScript_CutTree") => fm::tree_visit(&session.data, &session.state).map(|(e, w)| (fm::CUT, e, w)),
+            Some("EventScript_RockSmash") => fm::rock_visit(&session.data, &session.state).map(|(e, w)| (fm::ROCK_SMASH, e, w)),
+            _ => None,
+        };
+        if let (Some((k, effect, who)), Some(label)) = (visit, label.as_ref()) {
+            if let Some(object) = field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.script == *label).map(|a| a.object.local_id) {
+                if super::field_move_use::begin(&mut field, &mut simulation, &session, k, who, super::field_move_use::Then::Script { effect, object }) {
+                    simulation.game.pending_script = None;
+                }
+            }
+        } else if label.as_deref() == Some("EventScript_StrengthBoulder") && fm::is_on(&session.data, &session.state, fm::STRENGTH) && simulation.game.surf.is_none() {
+            if let Some(who) = fm::doer(&session.data, &session.state, fm::STRENGTH, None) {
+                // FH-6: the flag FireRed's boulder script and its push read stays set for good.
+                session.state.events.flag_set(fm::FLAG_SYS_USE_STRENGTH);
+                if super::field_move_use::begin(&mut field, &mut simulation, &session, fm::STRENGTH, who, super::field_move_use::Then::Strength) {
+                    simulation.game.pending_script = None;
+                }
             }
         }
     }
@@ -3046,30 +3116,7 @@ pub(super) fn update(
         if script == "EventScript_StrengthBoulder" && firered_native_prototype::field_move::is_on(&session.data, &session.state, firered_native_prototype::field_move::STRENGTH) {
             session.state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
         }
-        // FH-5 (Modern): A at a small tree with CUT on cuts it at once, no question: FireRed's own effect script, as the card's CUT runs it.
-        // The same for a breakable rock and ROCK SMASH (FH-5: EventScript_FldEffRockSmash, as the card's ROCK SMASH runs it).
-        let visit = match script.as_str() {
-            "EventScript_CutTree" => firered_native_prototype::field_move::tree_visit(&session.data, &session.state),
-            "EventScript_RockSmash" => firered_native_prototype::field_move::rock_visit(&session.data, &session.state),
-            _ => None,
-        };
-        let script = match visit {
-            Some((effect, who)) => {
-                let ahead = simulation.game.position.offset(simulation.game.facing);
-                match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.script == script) {
-                    Some(thing) => {
-                        field.field_move = Some((thing.object.local_id, who.slot()));
-                        field.field_lent = match who {
-                            firered_native_prototype::field_move::Doer::Lent(species) => Some(species),
-                            firered_native_prototype::field_move::Doer::Team(_) => None,
-                        };
-                        effect.to_string()
-                    }
-                    None => script.clone(),
-                }
-            }
-            None => script.clone(),
-        };
+        let script = script.clone();
         // The object a script is about: the one chosen (a field move in the party card), else the one of this script standing in
         // front of the player (two trees share a script), else the first.
         let ahead = simulation.game.position.offset(simulation.game.facing);
@@ -3135,7 +3182,10 @@ pub(super) fn update(
     } else {
         time.delta_secs_f64().min(0.25) * f64::from(prefs.game_speed)
     };
-    field.actor_time += delta;
+    // C26: a menu or screen holds the people (no one walks under the BAG or the start menu); the script's own clocks go on.
+    if !up.is_some_and(|u| u.0) {
+        field.actor_time += delta;
+    }
     // The frames that went by, for the music's fades and the screen's (a script waits for them as FireRed's does).
     let frames = (delta * firered_native_prototype::TICK_HZ) as f32;
     script_music.tick(frames, sound.sounds.fanfare_waiting());
@@ -3195,6 +3245,7 @@ pub(super) fn update(
             field.pc.tick();
             field.teleporter.tick();
             let flash_scene = field.flash_use;
+            field.fx_shake = field.fx.as_ref().and_then(|fx| firered_native_prototype::field_move::index_of(&session.data, fx.move_id).map(|k| firered_native_prototype::field_fx::shake(k, fx.frames))).unwrap_or(0.);
             if let Some(fx) = field.fx.as_mut().filter(|fx| fx.flying) {
                 // FLY: out and standing; the escape scene ends it (escape_scene.rs).
                 fx.frames = (fx.frames + 1).min(firered_native_prototype::field_move::BACK_AT - 1);
@@ -3204,9 +3255,12 @@ pub(super) fn update(
                     // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on. (FLASH's own sound is below.)
                     fx.released = true;
                     if !flash_scene {
-                        // FieldMoveCallback_CutTree: SE_M_CUT; the rock's (FieldCallback_UseRockSmash's effect, 134): SE_M_ROCK_THROW.
-                        let rock = fx.move_id == firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::ROCK_SMASH);
-                        sound.sounds.effect(if rock { "SE_M_ROCK_THROW" } else { "SE_M_CUT" });
+                        // The scene's sound by the technique's table (field_move.rs `sound`): CUT's cut, the rock's throw, STRENGTH's; SURF, WATERFALL
+                        // and FLY have none of their own here (they no longer play CUT's).
+                        let cue = firered_native_prototype::field_move::index_of(&session.data, fx.move_id).and_then(firered_native_prototype::field_move::technique).and_then(|t| t.sound);
+                        if let Some(cue) = cue {
+                            sound.sounds.effect(cue);
+                        }
                     }
                 }
                 if firered_native_prototype::field_move::over(fx.frames) {
@@ -4044,7 +4098,13 @@ pub(super) fn update(
                         warp_by_script(&mut field, &mut simulation, &mut session, map, x, y)?;
                         return Ok(());
                     }
+                    // D-582: FireRed's Day Care script is over; what it did to the kept Pokemon starts the walk around it.
+                    let hand_over = day_care_hand_over(&field, &session, &simulation, prefs.actor_scenes && prefs.field_scripts);
                     field.stop();
+                    if let Some((script, walk)) = hand_over {
+                        simulation.game.pending_script = Some((script, SPEAKER_FROM_SCRIPT.into()));
+                        field.day_care_walk = Some(walk);
+                    }
                     // The player stays held while a map's entry scripts and scenes are still to be looked at.
                     simulation.game.script_locked = field.entering;
                     simulation.game.dialogue = None;
@@ -4833,6 +4893,7 @@ pub(super) fn update(
                                 session.state.events.var_set(0x8004, super::team_screen::CHOOSE_CANCEL)?;
                             } else {
                                 team.open_for_choice();
+                                field.fade_in_after_choice = field.fade.is_held();
                                 team.trade_boxes = trade && session.state.rules().boxes_from_menu;
                                 return Ok(());
                             }
@@ -5612,6 +5673,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     .init_resource::<super::script_music::ScriptMusic>()
     .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .init_resource::<super::boxes_screen::BoxesScreen>()
+    .init_resource::<super::screens_up::ScreensUp>()
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
     .add_systems(Update, update);
@@ -6337,6 +6399,29 @@ mod startup_check_tests {
 mod text_tests {
     /// Script text reaches the screen as the decompilation has it: POKéMON keeps its accent, and the
     /// ellipsis and the male and female signs stay as they are (the font has them all).
+    /// The owner's 0.17.4 find ("it says player ... in a lot of places"): every text of the field's scripts, signs, mail, the PC and the
+    /// rest that holds {PLAYER} says the save's own name (ASH) when it is shown, never "PLAYER", "Player" or the placeholder.
+    #[test]
+    fn every_field_text_with_the_player_in_it_says_the_saves_name() {
+        let field = firered_native_prototype::field::Data::source();
+        let names = ["ASH".to_string(), "GARY".to_string()];
+        let (mut held, mut shown) = (0, 0);
+        for (address, raw) in &field.texts {
+            if !raw.contains("{PLAYER}") {
+                continue;
+            }
+            held += 1;
+            // A text with a control code the field does not port is not shown at all (decode_pages says so); the rest say the name.
+            if let Ok(pages) = super::decode_pages(raw, &[], &names) {
+                shown += 1;
+                let said = pages.join(" ");
+                assert!(said.contains("ASH"), "text {address}: {said}");
+                assert!(!said.contains("PLAYER") && !said.contains("Player") && !said.contains("{PLAYER}"), "text {address}: {said}");
+            }
+        }
+        assert!(held >= 10 && shown * 2 >= held, "the census saw {held} texts, {shown} shown");
+    }
+
     #[test]
     fn script_text_keeps_the_accent_the_ellipsis_and_the_gender_signs() {
         let field = firered_native_prototype::field::Data::source();
@@ -6798,6 +6883,7 @@ mod trainer_battle_tests {
         .init_resource::<crate::script_music::ScriptMusic>()
         .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<crate::boxes_screen::BoxesScreen>()
+        .init_resource::<crate::screens_up::ScreensUp>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -7229,6 +7315,8 @@ mod trainer_battle_tests {
             let mut session = Session::open(Default::default(), false, &mut game, &world);
             let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
             session.state.party.push(mon);
+            // A save whose player chose a name of his own: every line says it, never "RED" or "Player".
+            session.state.player_name = Some("ASH".to_string());
             let mut field = Field::new(0);
             let mut screen = super::super::battle_screen::Screen::new(false);
             start_trainer_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
@@ -7243,8 +7331,8 @@ mod trainer_battle_tests {
         say_battle_end(&mut field, &mut screen, &session);
         say_battle_end(&mut field, &mut screen, &session);
         let prize = session.data.trainer(102).unwrap().prize();
-        assert!(said(&screen, "Player defeated\nBUG CATCHER RICK!"), "{:?}", screen.battle.log);
-        let got = format!("RED got {}\nfor winning!", firered_native_prototype::money(prize));
+        assert!(said(&screen, "ASH defeated\nBUG CATCHER RICK!"), "{:?}", screen.battle.log);
+        let got = format!("ASH got {}\nfor winning!", firered_native_prototype::money(prize));
         assert_eq!(screen.battle.log.iter().filter(|l| **l == got).count(), 1, "{:?}", screen.battle.log);
         assert!(!said(&screen, "OAK: Hm! Excellent!"));
         // The first battle (the Oak-lab rival) won: OAK's lesson after the prize.
@@ -7252,18 +7340,18 @@ mod trainer_battle_tests {
         screen.battle.winner = Some(0);
         say_battle_end(&mut field, &mut screen, &session);
         let at = |screen: &super::super::battle_screen::Screen, p: &str| screen.battle.log.iter().position(|l| l.starts_with(p));
-        assert!(at(&screen, "RED got ").is_some() && at(&screen, "RED got ") < at(&screen, "OAK: Hm! Excellent!"), "{:?}", screen.battle.log);
+        assert!(at(&screen, "ASH got ").is_some() && at(&screen, "ASH got ") < at(&screen, "OAK: Hm! Excellent!"), "{:?}", screen.battle.log);
         // Lost against RICK: out of usable POKéMON, then whom to.
         let (mut field, mut screen, session) = start(102, 0);
         screen.battle.winner = Some(1);
         say_battle_end(&mut field, &mut screen, &session);
-        assert!(said(&screen, "RED is out of\nusable POKéMON!") && said(&screen, "Player lost against\nBUG CATCHER RICK!"), "{:?}", screen.battle.log);
+        assert!(said(&screen, "ASH is out of\nusable POKéMON!") && said(&screen, "ASH lost against\nBUG CATCHER RICK!"), "{:?}", screen.battle.log);
         // The first battle lost: OAK pays (his last page), no whiteout line.
         let (mut field, mut screen, session) = start(326, 9);
         screen.battle.winner = Some(1);
         say_battle_end(&mut field, &mut screen, &session);
         assert!(said(&screen, "However, since you had no warning\nthis time, I'll pay for you."), "{:?}", screen.battle.log);
-        assert!(!said(&screen, "RED is out of\nusable POKéMON!"));
+        assert!(!said(&screen, "ASH is out of\nusable POKéMON!"));
     }
 
     /// The victory scene from the player's win (#408's rest): the won trainer battle's own end lines (say_battle_end), turned into
@@ -7931,6 +8019,7 @@ mod chooser_tests {
             .init_resource::<super::super::battle_director::Director>()
             .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
             .init_resource::<super::super::follow_field::Follow>()
+            .init_resource::<super::super::follow_field::DayCareScene>()
             .add_systems(Update, super::super::follow_field::observe)
             .add_systems(Update, super::super::music::update.after(update));
         app.add_systems(Update, super::super::sound_device::advance);
@@ -8120,6 +8209,7 @@ mod chooser_tests {
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<super::super::screens_up::ScreensUp>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -8222,6 +8312,8 @@ mod chooser_tests {
     pub(super) struct Talk {
         /// Every line the box and the trade's scene said, in order.
         pub(super) said: Vec<String>,
+        /// The lines said while a script's fade held the screen black (nobody sees them: FireRed's field fades in first).
+        pub(super) dark: Vec<String>,
         /// The kind in the traded slot when the scene's last line waited for A: still the one sent (the C swaps when A ends it).
         at_a: Option<u16>,
     }
@@ -8244,6 +8336,7 @@ mod chooser_tests {
             assert_eq!(sim.game.pending_script.as_ref().map(|s| s.0.as_str()), Some(script), "A on the person starts their script");
         }
         let (mut said, mut started, mut answered, mut at_a) = (Vec::new(), false, 0, None);
+        let mut dark = Vec::new();
         for frame in 0..6000 {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
             {
@@ -8259,8 +8352,12 @@ mod chooser_tests {
             if app.world().resource::<Field>().active() {
                 started = true;
             }
+            let black = app.world().resource::<Field>().fade.is_held();
             let mut note = |line: String| {
                 if said.last() != Some(&line) {
+                    if black {
+                        dark.push(line.clone());
+                    }
                     said.push(line);
                 }
             };
@@ -8336,7 +8433,7 @@ mod chooser_tests {
             }
             let sim = app.world().resource::<Simulation>();
             if started && !app.world().resource::<Field>().active() && sim.game.dialogue.is_none() && app.world().resource::<Evolution>().run.is_none() {
-                return Talk { said, at_a };
+                return Talk { said, dark, at_a };
             }
         }
         panic!("{script} did not end: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
@@ -8412,7 +8509,7 @@ mod chooser_tests {
         });
     }
 
-    /// FV-3, FV-6, FV-8, FV-11 through the real path, from the player's A on the trader in Cerulean's POKeMON CENTER: with REGIONAL FORMS
+    /// FV-3, FV-6, FV-8, FV-11 through the real path, from the player's A on the trader in Cerulean's badge house: with REGIONAL FORMS
     /// off nobody is there; on, FireRed's own trade flow runs (the question, the chooser, the scene, FireRed's lines). A Kanto RATTATA
     /// is taken and the Alolan RATTATA comes at its level (OT KALANI, the form's own types and abilities, friendship 70), the form is
     /// seen on the POKeDEX, and it is not the Kanto form the trader asks for any more (the second talk refuses it in FireRed's words); a
@@ -8421,11 +8518,11 @@ mod chooser_tests {
     fn an_alolan_trader_takes_a_kanto_rattata_and_gives_an_alolan_one() {
         use firered_native_prototype::{core::Rules, forms};
         const SCRIPT: &str = "OwnScene_AlolanTrade_Rattata";
-        let mut app = app_in("CeruleanCity_PokemonCenter_1F", &[("CHARMANDER", 12), ("RATTATA", 9)], &[], &[]);
+        let mut app = app_in("CeruleanCity_House1", &[("CHARMANDER", 12), ("RATTATA", 9)], &[], &[]);
         // Off: no one is there to talk to.
         app.world_mut().resource_mut::<Session>().state.rules = Some(Rules::firered());
         own_people_in(&mut app);
-        assert!(!app.world().resource::<Simulation>().world.map("cerulean_center").npcs.iter().any(|n| n.script == SCRIPT), "REGIONAL FORMS off: no trader");
+        assert!(!app.world().resource::<Simulation>().world.map("cerulean_house1").npcs.iter().any(|n| n.script == SCRIPT), "REGIONAL FORMS off: no trader");
         // On.
         app.world_mut().resource_mut::<Session>().state.rules = Some(Rules::modern());
         own_people_in(&mut app);
@@ -8460,7 +8557,7 @@ mod chooser_tests {
     }
 
     /// FV-3: one trader per kind, ten in all, each with a flag of its own (FireRed's unused 0x0B0 to 0x0BA but 0x0B6, listed in game-flags.json),
-    /// and the Centers they stand in are Cerulean, Vermilion, Route 10, Lavender, Celadon and Fuchsia.
+    /// and the places they stand in are Cerulean's badge house (two, moved there from its Center), and the Vermilion, Route 10, Lavender, Celadon and Fuchsia Centers.
     #[test]
     fn each_alolan_trader_has_a_flag_of_its_own_and_a_place_in_a_center() {
         let kinds = ["RATTATA", "GEODUDE", "DIGLETT", "SANDSHREW", "VULPIX", "RAICHU", "MAROWAK", "MEOWTH", "GRIMER", "EXEGGUTOR"];
@@ -8472,7 +8569,7 @@ mod chooser_tests {
             let p = people.iter().find(|p| p.id == format!("ALOLAN_TRADER_{k}")).expect(k);
             *centers.entry(p.map.clone()).or_default() += 1;
         }
-        assert_eq!(centers.into_iter().collect::<Vec<_>>(), [("celadon_center".to_string(), 2), ("cerulean_center".to_string(), 2), ("fuchsia_center".to_string(), 1), ("lavender_center".to_string(), 2), ("route10_center".to_string(), 1), ("vermilion_center".to_string(), 2)]);
+        assert_eq!(centers.into_iter().collect::<Vec<_>>(), [("celadon_center".to_string(), 2), ("cerulean_house1".to_string(), 2), ("fuchsia_center".to_string(), 1), ("lavender_center".to_string(), 2), ("route10_center".to_string(), 1), ("vermilion_center".to_string(), 2)]);
     }
 
     /// SAIGE in the Underground Path's north house, the same way: a NIDORAN-male for MS. NIDO, FireRed's side of the table (never
@@ -8587,6 +8684,7 @@ mod scripted_walk_tests {
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
+        .init_resource::<super::super::screens_up::ScreensUp>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -8699,6 +8797,7 @@ mod ss_anne_tests {
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
+        .init_resource::<super::super::screens_up::ScreensUp>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);

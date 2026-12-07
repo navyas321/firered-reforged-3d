@@ -561,7 +561,7 @@ pub(super) fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rule
         Mode::ForgetAsk(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
         Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::SwitchAsk(_) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
         Mode::UseItem if team.give => vec![p(a, "GIVE"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
-        Mode::ItemMenu(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK")],
+        Mode::ItemMenu(_) | Mode::HmMenu(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK")],
         Mode::Choose => {
             let mut bar = vec![p(a, "CHOOSE"), p(b, "CANCEL"), p(lb, "PREVIOUS"), p(rb, "NEXT")];
             // D-566: a trade's chooser offers the boxes too.
@@ -608,6 +608,7 @@ pub(super) fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
             firered_native_prototype::held_items::already_pages(&name, &held)[1].clone()
         }
         Mode::ItemMenu(_) => "Do what with an item?".into(),
+        Mode::HmMenu(_) => "Use which move?".into(),
         Mode::TeachAsk(_) | Mode::TeachStop(_) => {
             let (name, mv) = team.teaching.map_or_else(Default::default, |(slot, _, mv)| (party.get(slot).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default(), move_name(data, mv)));
             let label = if matches!(team.mode, Mode::TeachStop(_)) { "gText_StopLearningMove2" } else { "gText_PkmnNeedsToReplaceMove" };
@@ -929,6 +930,8 @@ pub(super) fn draw(
                                         parts::type_chip(ty, &kit, x);
                                     }
                                 });
+                                // The reminder folds the stats lines away (its picture is small, D-590).
+                                if !matches!(team.mode, Mode::Remember(_)) {
                                 id.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|hp| {
                                     hp.spawn(kit.text(t::NUMBER, "HP", t::INK_SOFT));
                                     parts::hp_bar(hp, m.hp, m.stats[0], None);
@@ -945,6 +948,7 @@ pub(super) fn draw(
                                     parts::exp_bar(xp, share, None);
                                     xp.spawn(kit.text(t::NUMBER, format!("{next} to Lv{}", m.level.saturating_add(1).min(100)), t::INK));
                                 });
+                                }
                         };
                         // SKILLS with the EV chart (JE-3): the portrait over the stats on the left, and the right column is the identity, the
                         // ability and the chart, large and centred in what is left, so every line clears the help bar.
@@ -977,18 +981,25 @@ pub(super) fn draw(
                         if matches!(team.mode, Mode::Teach(..) | Mode::RememberForget(..)) {
                             p.spawn(kit.text(t::DETAIL_NAME, super::battle_screen::party_name_of(data, m), t::INK));
                         } else {
-                            let size = if teaching.is_some() { t::COMPACT_DISC } else { disc_size(&team.mode) };
+                            let size = if teaching.is_some() {
+                                t::COMPACT_DISC
+                            } else if matches!(team.mode, Mode::Remember(_)) {
+                                // The list wins the space (D-590): the picture shrinks, never under REMINDER_DISC_MIN, and the stats lines fold away.
+                                super::list_window::reminder_disc(super::list_window::layout_height(window.width(), window.height()))
+                            } else {
+                                disc_size(&team.mode)
+                            };
                             p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
                                 parts::big_disc_sized(top, &kit, Some(portraits.picture_of(&server, team.cursor, &slot_key(data, m))), size);
                                 top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| identity(id));
                             });
                         }
                         // The lower half: moves and actions, or a Summary page.
-                        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|low| {
+                        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., min_height: px(0.), overflow: Overflow::clip(), ..default() }).with_children(|low| {
                             let lines = &shown.panel[2..];
                             match team.mode {
                                 // Moves: a type chip, the move's name and its PP.
-                                Mode::List | Mode::Actions(_) | Mode::ItemMenu(_) | Mode::SwitchAsk(_) | Mode::Choose | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
+                                Mode::List | Mode::Actions(_) | Mode::ItemMenu(_) | Mode::HmMenu(_) | Mode::SwitchAsk(_) | Mode::Choose | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
                                     // The move being taught, above the Pokemon's own: its type, class, name, numbers and FireRed's line.
                                     if let Some(id) = teaching {
                                         let (power, accuracy) = power_accuracy(data, id);
@@ -1057,11 +1068,23 @@ pub(super) fn draw(
                                     if list.is_empty() {
                                         low.spawn(kit.text(t::BODY, "There are no moves to remember.", t::INK_SOFT));
                                     }
-                                    for (k, id) in list.iter().enumerate() {
+                                    // The rows that fit the panel above the text box (list_window.rs), the window sliding with the cursor.
+                                    let height = super::list_window::layout_height(window.width(), window.height());
+                                    let fixed = super::list_window::reminder_fixed(height);
+                                    let at_once = super::list_window::rows_in(super::list_window::panel_room(height, fixed), list.len(), t::ROW_H, t::CARD_ROW_GAP);
+                                    let top = super::list_window::window_top(cursor, at_once, list.len());
+                                    let (above, below) = super::list_window::hints(top, at_once, list.len());
+                                    if let Some(h) = above {
+                                        low.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
+                                    }
+                                    for (k, id) in list.iter().enumerate().skip(top).take(at_once) {
                                         let can = runnable.contains(id);
                                         let word = category_chip(data, *id, rules.split).map(|(w, _)| format!("{w}  ")).unwrap_or_default();
                                         let count = if can { format!("{word}PP {}", data.moves.get(id).map_or(0, |x| x.pp)) } else { "NOT YET".into() };
                                         parts::list_row(low, &kit, super::ui_icons::Icon::Tm, &move_name(data, *id), &count, k == cursor, accent, t::REMEMBER_ROW_W);
+                                    }
+                                    if let Some(h) = below {
+                                        low.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
                                     }
                                     if let Some(id) = list.get(cursor) {
                                         low.spawn(kit.text(t::BODY_SMALL, data.text.move_description(*id).unwrap_or_default().to_string(), t::INK_SOFT));
@@ -1070,7 +1093,15 @@ pub(super) fn draw(
                                 Mode::Teach(new_id, cursor) | Mode::RememberForget(new_id, cursor) => {
                                     // The four old moves and the NEW one as the MOVES page's rows, the focused one marked; "do not learn" is B, or A on NEW.
                                     let ids = [m.moves[0], m.moves[1], m.moves[2], m.moves[3], new_id];
-                                    for (k, id) in ids.iter().enumerate() {
+                                    // The rows that fit above the text box with the compare panel under them (list_window.rs), the window sliding with the cursor.
+                                    let height = super::list_window::layout_height(window.width(), window.height());
+                                    let at_once = super::list_window::rows_in(super::list_window::panel_room(height, super::list_window::forget_fixed()), ids.len(), super::list_window::move_row_h(), t::CARD_ROW_GAP);
+                                    let first = super::list_window::window_top(cursor, at_once, ids.len());
+                                    let (above, below) = super::list_window::hints(first, at_once, ids.len());
+                                    if let Some(h) = above {
+                                        low.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
+                                    }
+                                    for (k, id) in ids.iter().enumerate().skip(first).take(at_once) {
                                         let new = k == 4;
                                         low.spawn((
                                             Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), padding: UiRect::axes(px(t::MOVE_ROW_PAD.0), px(t::MOVE_ROW_PAD.1)), ..default() },
@@ -1092,6 +1123,9 @@ pub(super) fn draw(
                                             let colour = if new { t::INK } else { t::pp_colour(t::pp_state(m.pp[k], max_pp(data, m, k)), false, t::INK) };
                                             r.spawn(kit.text(t::NUMBER, count, colour));
                                         });
+                                    }
+                                    if let Some(h) = below {
+                                        low.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
                                     }
                                     // One compare panel: FORGET the focused old move, LEARN the new one, two aligned columns.
                                     let compare = forget_compare(data, m, new_id, cursor);
@@ -1152,7 +1186,13 @@ pub(super) fn draw(
                         if let Mode::ItemMenu(i) = team.mode {
                             p.spawn(parts::choice_node(team_screen::ACTIONS_SHAPE)).with_children(|r| {
                                 for (k, label) in team_screen::ITEM_MENU.iter().enumerate() {
-                                    parts::panel_button(r, &kit, label, k == i, accent);
+                                    parts::panel_button_with(r, &kit, label, k == i, accent, (Button, team_screen::Hit(k)));
+                                }
+                            });
+                        } else if let Mode::HmMenu(i) = team.mode {
+                            p.spawn(parts::choice_node(firered_native_prototype::list_move::Shape::Column)).with_children(|r| {
+                                for (k, field_move) in team.hm_moves.iter().enumerate() {
+                                    parts::panel_button_with(r, &kit, firered_native_prototype::field_move::FIELD_MOVES[*field_move].1, k == i, accent, (Button, team_screen::Hit(k)));
                                 }
                             });
                         } else if let Mode::TeachAsk(yes) | Mode::TeachStop(yes) | Mode::ForgetAsk(_, yes) | Mode::SwitchAsk(yes) = team.mode {
@@ -1163,7 +1203,7 @@ pub(super) fn draw(
                         } else if !matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
                             p.spawn(parts::choice_node(team_screen::ACTIONS_SHAPE)).with_children(|r| {
                                 for (i, a) in team.list().iter().enumerate() {
-                                    parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);
+                                    parts::panel_button_with(r, &kit, a.label(), team.mode == Mode::Actions(i), accent, (Button, team_screen::Hit(i)));
                                 }
                             });
                         }

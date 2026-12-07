@@ -340,6 +340,14 @@ fn choose_move(team: &mut Team, state: &mut State, data: &Data, runnable: &Runna
 
 /// "Forget which move?" for the move that waits: the answer teaches it in a slot, or not at all.
 fn forget(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, choice: Option<usize>) {
+    // An HM's move stays (the one shared check, learn::forget_refusal): the line, and the question is still open.
+    if let (Some(c), Some(&(slot, mv))) = (choice, team.waiting.front()) {
+        if state.party.get(slot).is_some_and(|mon| learn::forget_refusal(data, mon, c).is_some()) {
+            team.after_note = Some(Mode::Teach(mv, c));
+            say(team, vec![learn::HM_MOVE_CANT_BE_FORGOTTEN.to_string()]);
+            return;
+        }
+    }
     let Some((slot, mv)) = team.waiting.pop_front() else { return };
     let Some(mon) = state.party.get_mut(slot) else { return };
     let name = name_of(data, mon);
@@ -552,8 +560,10 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
         (Mode::Teach(_, 4), Press::Confirm) if team.teaching.is_some() => team.mode = Mode::TeachStop(true),
         (Mode::Teach(_, c), Press::Confirm) if team.teaching.is_some() => {
             let Some((slot, _, _)) = team.teaching else { return Then::Stay };
-            let Some(old) = state.party.get(slot).map(|m| m.moves[c]).filter(|m| *m != 0) else { return Then::Stay };
-            if tm_case::is_hm_move(data, old) {
+            if state.party.get(slot).map_or(true, |m| m.moves[c] == 0) {
+                return Then::Stay;
+            }
+            if state.party.get(slot).is_some_and(|m| learn::forget_refusal(data, m, c).is_some()) {
                 // The summary's move choice refuses an HM's move (gText_PokeSum_HmMovesCantBeForgotten).
                 if let Mode::Teach(mv, _) = team.mode {
                     team.after_note = Some(Mode::Teach(mv, c));
@@ -883,6 +893,34 @@ mod tests {
         assert!(matches!(team.mode, Mode::Teach(..)), "{:?}", team.mode);
         press(&mut team, Press::Confirm, &mut state, &data, &run);
         assert!(lines(&team).iter().any(|l| l.contains("learned")));
+    }
+
+    /// Out of battle too: a RARE CANDY's "Forget which move?" refuses an HM's move and keeps the question; the next slot forgets.
+    #[test]
+    fn a_rare_candy_s_question_never_forgets_an_hm_move() {
+        let (data, mut state, run) = setup();
+        let candy = give(&mut state, &data, "ITEM_RARE_CANDY", 3);
+        state.party[0].moves = [data.ids["MOVE_CUT"], data.ids["MOVE_GROWL"], data.ids["MOVE_TACKLE"], data.ids["MOVE_LEER"]];
+        state.party[0].level = 12;
+        state.party[0].experience = data.experience[data.species[&state.party[0].species].growth][12];
+        let before = state.party[0].moves;
+        let mut team = Team::default();
+        begin(&mut team, &mut state, &data, candy);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        while team.note.is_some() {
+            press(&mut team, Press::Confirm, &mut state, &data, &run);
+        }
+        assert!(matches!(team.mode, Mode::Teach(_, 0)), "{:?}", team.mode);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(lines(&team), vec!["HM moves can't be
+forgotten now.".to_string()]);
+        dismiss(&mut team, &mut state, &data, &run);
+        assert!(matches!(team.mode, Mode::Teach(_, 0)), "the question is still open: {:?}", team.mode);
+        assert_eq!(state.party[0].moves, before, "CUT stays");
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert!(lines(&team).iter().any(|l| l.contains("learned")));
+        assert_eq!(state.party[0].moves[0], data.ids["MOVE_CUT"]);
     }
 
     #[test]

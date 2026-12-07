@@ -190,7 +190,7 @@ pub fn has_all_kanto_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 68] = [
+pub const VM_SPECIALS: [&str; 71] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -262,6 +262,10 @@ pub const VM_SPECIALS: [&str; 68] = [
     "JohtoStarterOpen",
     // D-570(1): whether the pier sailor lets the player onto the empty dock (mew_truck::dock_open).
     "MewDockOpen",
+    // D-579: the Mega Stone givers' questions (own_scenes.rs): the MEGA EVOLUTION rule, a full-friendship Pokemon, an AERODACTYL in the party.
+    "MegaRuleOn",
+    "PartyHasFullFriendship",
+    "PartyHasAerodactyl",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -532,6 +536,17 @@ const AIDE_EXPLAIN: &str = "Route15_WestEntrance_2F_Text_ExplainExpShare";
 /// JE-2: OAK's aide in the Route 11 gate (data/maps/Route11_EastEntrance_2F/scripts.inc), who gives the ITEMFINDER at 30 kinds caught: the
 /// last line of both his talks (the one that gives it and every later one) explains it, and under Modern one line follows it.
 const JUDGE_AIDE_EXPLAIN: &str = "Route11_EastEntrance_2F_Text_ExplainItemfinder";
+/// BADGE STAT BOOSTS off (Modern): the BADGE GUIDE in Cerulean's house drops the stat line of a badge that raised a stat (BOULDER, THUNDER,
+/// SOUL, VOLCANO) and keeps what still holds: the move the badge lets the player use outside of battle. The obedience lines (CASCADE,
+/// RAINBOW, MARSH, EARTH) stay as FireRed's: the disobedience they tell of is the game's own rule (owner's decision). With the rule on the
+/// house is FireRed's own, unchanged.
+const BADGE_GUIDE_MODERN: [(&str, &str); 4] = [
+    ("CeruleanCity_House1_Text_AttackStatFlash", "This BADGE lets you use the move\\nFLASH outside of battle."),
+    ("CeruleanCity_House1_Text_SpeedStatFly", "This BADGE lets you use the move\\nFLY outside of battle."),
+    ("CeruleanCity_House1_Text_DefenseStatSurf", "This BADGE lets you use the move\\nSURF outside of battle."),
+    ("CeruleanCity_House1_Text_SpStatsWaterfall", "This BADGE lets you use the move\\nWATERFALL outside of battle."),
+];
+
 /// JE-6: the Pokemon Center nurse's line before she takes the team (pkmn_center_nurse.inc, EventScript_PkmnCenterNurse_HealPkmn).
 const NURSE_TAKES_TEAM: &str = "Text_TakeYourPkmnForFewSeconds";
 
@@ -840,6 +855,11 @@ impl Vm {
                     let own = data.text(value)?.trim_end_matches('$');
                     self.text_override = Some((value, format!("{own}\\p{}$", crate::judge::AIDE_LINE)));
                     state.events.flag_set(crate::game_flags::id(crate::game_flags::JUDGE_FROM_OAKS_AIDE));
+                }
+                if !state.rules().badge_boost() {
+                    if let Some((_, line)) = BADGE_GUIDE_MODERN.iter().find(|(label, _)| data.labels.get(*label) == Some(&value)) {
+                        self.text_override = Some((value, format!("{line}$")));
+                    }
                 }
             }
             "copylocal" => {
@@ -1320,6 +1340,19 @@ impl Vm {
                     // D-570(1): the pier sailor's answer once the S.S. ANNE has left: 1 when he lets the player onto the empty dock.
                     "MewDockOpen" => {
                         state.events.var_set(result, u16::from(crate::mew_truck::dock_open(state)))?;
+                        return Ok(None);
+                    }
+                    // D-579: Giovanni's stones and the three new givers ask these (own-scenes.json).
+                    "MegaRuleOn" => {
+                        state.events.var_set(result, u16::from(state.rules().mega_evolution()))?;
+                        return Ok(None);
+                    }
+                    "PartyHasFullFriendship" => {
+                        state.events.var_set(result, u16::from(state.party.iter().any(|m| !m.is_egg && m.friendship == 255)))?;
+                        return Ok(None);
+                    }
+                    "PartyHasAerodactyl" => {
+                        state.events.var_set(result, u16::from(state.party.iter().any(|m| !m.is_egg && m.species == 142)))?;
                         return Ok(None);
                     }
                     // PX-10: how many Johto starters OAK can give now (own_scenes::johto_starters_open).

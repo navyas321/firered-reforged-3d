@@ -980,6 +980,22 @@ impl Actors {
                 _ => (display(a.at, a.task.as_ref()), a.facing),
             })
     }
+    /// Where a person is DRAWN (C35): `displayed`, eased a little away from a standing person it would overlap (people_spacing.rs).
+    /// Only the models and the marks above them ask for this; collision, talk and scripts use the cells as FireRed has them.
+    pub fn displayed_apart(&self, id: u16) -> Option<([f32; 2], Cell)> {
+        let (at, facing) = self.displayed(id)?;
+        let standing = |a: &Actor| a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none();
+        if !self.actors.iter().any(|a| a.object.local_id == id && standing(a)) {
+            return Some((at, facing));
+        }
+        let people: Vec<(u16, [f32; 2])> = self
+            .actors
+            .iter()
+            .filter(|a| standing(a))
+            .map(|a| (a.object.local_id, [a.at.0 as f32, a.at.1 as f32]))
+            .collect();
+        Some((crate::people_spacing::eased_apart(&people).get(&id).copied().unwrap_or(at), facing))
+    }
     /// The pace (tiles a second) of the step this person is taking, from its own step's length and ticks (FireRed's
     /// movement: 16 ticks a tile walking, 32 slowly, 8 and 4 quickly, a far jump two tiles in 32), None when it takes no
     /// step between two cells (it stands, or walks in place).
@@ -2143,8 +2159,16 @@ mod tests {
         state.events.flag_set(0x821);
         hm_given(&mut state);
         let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
-        assert!(!v.asked && v.effect_slot == Some(0), "a team Pokemon that could learn it, no question: asked {}, effect {:?}", v.asked, v.effect_slot);
+        // D-583: the Bulbasaur could learn CUT but was never taught it: it is not the doer, the default is lent.
+        assert!(!v.asked && v.effect_slot == Some(crate::field_move::LENT_SLOT as i16), "a team Pokemon that could learn it but does not know it: the default is lent, no question: asked {}, effect {:?}", v.asked, v.effect_slot);
         assert!(!standing(&actors), "the tree is gone");
+        // The same team with the Bulbasaur taught CUT: it does it itself.
+        let (mut state, mut actors, mut game) = start();
+        state.events.flag_set(0x821);
+        hm_given(&mut state);
+        state.party[0].moves[1] = core.ids["MOVE_CUT"];
+        let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
+        assert!(!v.asked && v.effect_slot == Some(0), "a team Pokemon that knows it does it: asked {}, effect {:?}", v.asked, v.effect_slot);
         let cut_machine = 50; // CanMonLearnTMHM counts HM01 as 50
         let cannot = *core.tmhm_learnsets.keys().filter(|s| !core.can_learn_tmhm(**s, cut_machine)).min().expect("a kind that cannot learn CUT");
         let (mut state, mut actors, mut game) = start();
@@ -2305,7 +2329,13 @@ mod tests {
         state.events.flag_set(badge06);
         hm_given(&mut state);
         let v = visit(&mut state, &mut actors, &mut game, &mut world);
-        assert!(!v.asked && v.effect_slot == Some(0) && v.encounter_asked && !standing(&actors), "Modern, a team Pokemon: asked {}, effect {:?}", v.asked, v.effect_slot);
+        assert!(!v.asked && v.effect_slot == Some(crate::field_move::LENT_SLOT as i16) && v.encounter_asked && !standing(&actors), "Modern, a team Pokemon that could learn it but does not know it (D-583): the default is lent: asked {}, effect {:?}", v.asked, v.effect_slot);
+        let (mut state, mut actors, mut game) = start();
+        state.events.flag_set(badge06);
+        hm_given(&mut state);
+        state.party[0].moves[1] = core.ids["MOVE_ROCK_SMASH"];
+        let v = visit(&mut state, &mut actors, &mut game, &mut world);
+        assert!(!v.asked && v.effect_slot == Some(0) && v.encounter_asked && !standing(&actors), "Modern, a team Pokemon that knows it: asked {}, effect {:?}", v.asked, v.effect_slot);
         let cannot = *core.tmhm_learnsets.keys().filter(|s| !core.can_learn_tmhm(**s, 55)).min().expect("a kind that cannot learn ROCK SMASH");
         let (mut state, mut actors, mut game) = start();
         state.party[0].species = cannot;

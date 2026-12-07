@@ -33,6 +33,10 @@
     {"name": "ITEM_KANGASKHANITE", "number": "410", "access": "constant"},
     {"name": "ITEM_PINSIRITE", "number": "411", "access": "constant"},
     {"name": "ITEM_GYARADOSITE", "number": "412", "access": "constant"},
+    {"name": "ITEM_ALAKAZITE", "number": "407", "access": "constant"},
+    {"name": "ITEM_GENGARITE", "number": "409", "access": "constant"},
+    {"name": "ITEM_AERODACTYLITE", "number": "413", "access": "constant"},
+    {"name": "FLAG_RESCUED_MR_FUJI", "number": "0x23C", "access": "read"},
     {"name": "FLAG_HIDE_CELADON_ROCKETS", "number": "0x05F", "access": "read"},
     {"name": "FLAG_BADGE02_GET", "number": "0x821", "access": "read"},
     {"name": "FLAG_BADGE03_GET", "number": "0x822", "access": "read"},
@@ -160,10 +164,10 @@
     },
     {
       "id": "ALOLAN_TRADER_RATTATA",
-      "map": "cerulean_center",
+      "map": "cerulean_house1",
       "at": [
         1,
-        5
+        3
       ],
       "facing": "east",
       "kind": "OBJ_EVENT_GFX_LASS",
@@ -176,16 +180,16 @@
       ],
       "script": "OwnScene_AlolanTrade_Rattata",
       "built": true,
-      "why": "FV-3: trades a Kanto RATTATA for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 9). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+      "why": "FV-3: trades a Kanto RATTATA for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 9). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner). Moved from Cerulean's Pokemon Center to the badge guide's house (the owner's call, with C35's spacing): she stands apart from the other trader there, on open floor, under both presets (the rule above still decides whether she is there)."
     },
     {
       "id": "ALOLAN_TRADER_GEODUDE",
-      "map": "cerulean_center",
+      "map": "cerulean_house1",
       "at": [
-        1,
-        7
+        8,
+        3
       ],
-      "facing": "east",
+      "facing": "west",
       "kind": "OBJ_EVENT_GFX_BOY",
       "local_id": 211,
       "when": [
@@ -196,7 +200,7 @@
       ],
       "script": "OwnScene_AlolanTrade_Geodude",
       "built": true,
-      "why": "FV-3: trades a Kanto GEODUDE for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 10). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+      "why": "FV-3: trades a Kanto GEODUDE for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 10). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner). Moved from Cerulean's Pokemon Center to the badge guide's house (the owner's call, with C35's spacing): she stands apart from the other trader there, on open floor, under both presets (the rule above still decides whether she is there)."
     },
     {
       "id": "ALOLAN_TRADER_DIGLETT",
@@ -370,6 +374,10 @@
       "local_id": 220,
       "when": [
         {
+          "rule": "mega_evolution",
+          "set": true
+        },
+        {
           "flag": "FLAG_HIDE_CELADON_ROCKETS",
           "set": true
         },
@@ -395,6 +403,10 @@
       "local_id": 221,
       "when": [
         {
+          "rule": "mega_evolution",
+          "set": true
+        },
+        {
           "flag": "FLAG_HIDE_CELADON_ROCKETS",
           "set": true
         }
@@ -414,6 +426,10 @@
       "kind": "OBJ_EVENT_GFX_SAILOR",
       "local_id": 222,
       "when": [
+        {
+          "rule": "mega_evolution",
+          "set": true
+        },
         {
           "flag": "FLAG_HIDE_CELADON_ROCKETS",
           "set": true
@@ -435,6 +451,10 @@
       "local_id": 223,
       "when": [
         {
+          "rule": "mega_evolution",
+          "set": true
+        },
+        {
           "flag": "FLAG_HIDE_CELADON_ROCKETS",
           "set": true
         }
@@ -454,6 +474,10 @@
       "kind": "OBJ_EVENT_GFX_BUG_CATCHER",
       "local_id": 224,
       "when": [
+        {
+          "rule": "mega_evolution",
+          "set": true
+        },
         {
           "flag": "FLAG_HIDE_CELADON_ROCKETS",
           "set": true
@@ -475,6 +499,10 @@
       "local_id": 225,
       "when": [
         {
+          "rule": "mega_evolution",
+          "set": true
+        },
+        {
           "flag": "FLAG_HIDE_CELADON_ROCKETS",
           "set": true
         }
@@ -495,6 +523,10 @@
       "local_id": 226,
       "when": [
         {
+          "rule": "mega_evolution",
+          "set": true
+        },
+        {
           "flag": "FLAG_HIDE_CELADON_ROCKETS",
           "set": true
         }
@@ -502,6 +534,61 @@
       "script": "OwnScene_MegaStone_Kangaskhan",
       "built": true,
       "why": "0.17.0 Mega Evolution part 2 (D-256, MEGA-evolution.md MG-12a): gives KANGASKHANITE once, in the safari_east_rest_house stretch, after the Celadon Hideout (the player has the KEY STONE by then). A save past the Hideout meets the person the same way."
+    },
+    {
+      "id": "MEGA_GIFT_STONE_ALAKAZAM",
+      "map": "celadon_dept_store_roof",
+      "at": [
+        9,
+        7
+      ],
+      "facing": "south",
+      "kind": "OBJ_EVENT_GFX_LASS",
+      "local_id": 764,
+      "when": [
+        {"rule": "mega_evolution", "set": true},
+        {"var": "VAR_GAME_MEGA_GIFT_STEP", "op": "ge", "value": 1}
+      ],
+      "script": "OwnScene_MegaStone_Alakazam",
+      "built": true,
+      "why": "D-579 (Mega Evolution, Modern only): a girl on the Celadon Dept. Store roof gives ALAKAZITE once, after the player holds the KEY STONE (FireRed original has none of the stones)."
+    },
+    {
+      "id": "MEGA_GIFT_STONE_GENGAR",
+      "map": "lavender_volunteer_house",
+      "at": [
+        6,
+        3
+      ],
+      "facing": "north",
+      "kind": "OBJ_EVENT_GFX_BEAUTY",
+      "local_id": 765,
+      "when": [
+        {"rule": "mega_evolution", "set": true},
+        {"var": "VAR_GAME_MEGA_GIFT_STEP", "op": "ge", "value": 1},
+        {"flag": "FLAG_RESCUED_MR_FUJI", "set": true}
+      ],
+      "script": "OwnScene_MegaStone_Gengar",
+      "built": true,
+      "why": "D-579 (Mega Evolution, Modern only): a person in MR. FUJI's house gives GENGARITE once, after POKeMON TOWER (MR. FUJI is rescued) and the KEY STONE, for showing a Pokemon with full friendship."
+    },
+    {
+      "id": "MEGA_GIFT_STONE_AERODACTYL",
+      "map": "pewter_museum",
+      "at": [
+        14,
+        6
+      ],
+      "facing": "south",
+      "kind": "OBJ_EVENT_GFX_SCIENTIST",
+      "local_id": 766,
+      "when": [
+        {"rule": "mega_evolution", "set": true},
+        {"var": "VAR_GAME_MEGA_GIFT_STEP", "op": "ge", "value": 1}
+      ],
+      "script": "OwnScene_MegaStone_Aerodactyl",
+      "built": true,
+      "why": "D-579 (Mega Evolution, Modern only): the PEWTER MUSEUM's scientist gives AERODACTYLITE once, after the KEY STONE, for being shown a living AERODACTYL."
     },
     {
       "id": "MEWTWO_STONES",
@@ -1220,7 +1307,7 @@
     {"label": "OwnScene_RepelAgain_Super", "commands": ["lockall", "msgbox Text_RepelWoreOff, MSGBOX_DEFAULT", "msgbox OwnScene_Text_RepelAgain_Super, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_RepelAgain_Declined", "removeitem ITEM_SUPER_REPEL, 1", "setvar VAR_REPEL_STEP_COUNT, 200", "msgbox OwnScene_Text_RepelUsed_Super, MSGBOX_DEFAULT", "releaseall", "end"]},
     {"label": "OwnScene_RepelAgain_Max", "commands": ["lockall", "msgbox Text_RepelWoreOff, MSGBOX_DEFAULT", "msgbox OwnScene_Text_RepelAgain_Max, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_RepelAgain_Declined", "removeitem ITEM_MAX_REPEL, 1", "setvar VAR_REPEL_STEP_COUNT, 250", "msgbox OwnScene_Text_RepelUsed_Max, MSGBOX_DEFAULT", "releaseall", "end"]},
     {"label": "OwnScene_RepelAgain_Declined", "commands": ["releaseall", "end"]},
-    {"label": "OwnScene_Hideout_Giovanni_AfterBattle", "commands": ["msgbox RocketHideout_B4F_Text_GiovanniPostBattle", "call OwnScene_Hideout_Stones", "goto OwnScene_Hideout_Giovanni_Resume"]},
+    {"label": "OwnScene_Hideout_Giovanni_AfterBattle", "commands": ["msgbox RocketHideout_B4F_Text_GiovanniPostBattle", "specialvar VAR_RESULT, MegaRuleOn", "goto_if_eq VAR_RESULT, 0, OwnScene_Hideout_Giovanni_Resume", "call OwnScene_Hideout_Stones", "goto OwnScene_Hideout_Giovanni_Resume"]},
     {"label": "OwnScene_Hideout_Giovanni_Waits", "commands": ["lock", "faceplayer", "call OwnScene_Hideout_Stones", "release", "end"]},
     {"label": "OwnScene_HallOfFame_Warp", "commands": ["warp 3, 9, 11, 6", "return"]},
     {"label": "OwnScene_Credits_End", "commands": ["warp 3, 0, 6, 8", "return"]},
@@ -1244,6 +1331,14 @@
     {"label": "OwnScene_MegaStone_Pinsir_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
     {"label": "OwnScene_MegaStone_Kangaskhan", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEGA_STONE_KANGASKHAN, OwnScene_MegaStone_Kangaskhan_Given", "checkitemspace ITEM_KANGASKHANITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MegaStoneKangaskhan", "giveitem_msg OwnScene_Text_MegaStoneReceivedKangaskhan, ITEM_KANGASKHANITE, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEGA_STONE_KANGASKHAN", "release", "end"]},
     {"label": "OwnScene_MegaStone_Kangaskhan_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Alakazam", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEGA_STONE_ALAKAZAM, OwnScene_MegaStone_Alakazam_Given", "checkitemspace ITEM_ALAKAZITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MegaStoneAlakazam", "giveitem_msg OwnScene_Text_MegaStoneReceivedAlakazam, ITEM_ALAKAZITE, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEGA_STONE_ALAKAZAM", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Alakazam_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Gengar", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEGA_STONE_GENGAR, OwnScene_MegaStone_Gengar_Given", "specialvar VAR_RESULT, PartyHasFullFriendship", "goto_if_eq VAR_RESULT, 0, OwnScene_MegaStone_Gengar_Ask", "checkitemspace ITEM_GENGARITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MegaStoneGengar", "giveitem_msg OwnScene_Text_MegaStoneReceivedGengar, ITEM_GENGARITE, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEGA_STONE_GENGAR", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Gengar_Ask", "commands": ["msgbox OwnScene_Text_MegaStoneGengarAsk", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Gengar_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Aerodactyl", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEGA_STONE_AERODACTYL, OwnScene_MegaStone_Aerodactyl_Given", "specialvar VAR_RESULT, PartyHasAerodactyl", "goto_if_eq VAR_RESULT, 0, OwnScene_MegaStone_Aerodactyl_Ask", "checkitemspace ITEM_AERODACTYLITE, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MegaStoneAerodactyl", "giveitem_msg OwnScene_Text_MegaStoneReceivedAerodactyl, ITEM_AERODACTYLITE, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEGA_STONE_AERODACTYL", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Aerodactyl_Ask", "commands": ["msgbox OwnScene_Text_MegaStoneAerodactylAsk", "release", "end"]},
+    {"label": "OwnScene_MegaStone_Aerodactyl_Given", "commands": ["msgbox OwnScene_Text_MegaStoneGiven", "release", "end"]},
     {"label": "OwnScene_MegaStone_NoRoom", "commands": ["msgbox OwnScene_Text_MegaStoneNoRoom", "release", "end"]},
     {"label": "OwnScene_MewtwoStones", "commands": ["lock", "faceplayer", "goto_if_set FLAG_GAME_MEWTWO_STONE_X, OwnScene_MewtwoStones_Y", "checkitemspace ITEM_MEWTWONITE_X, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "msgbox OwnScene_Text_MewtwoStonesOffer", "giveitem_msg OwnScene_Text_MewtwoStoneReceivedX, ITEM_MEWTWONITE_X, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEWTWO_STONE_X", "goto OwnScene_MewtwoStones_Y"]},
     {"label": "OwnScene_MewtwoStones_Y", "commands": ["goto_if_set FLAG_GAME_MEWTWO_STONE_Y, OwnScene_MewtwoStones_Given", "checkitemspace ITEM_MEWTWONITE_Y, 1", "goto_if_eq VAR_RESULT, FALSE, OwnScene_MegaStone_NoRoom", "giveitem_msg OwnScene_Text_MewtwoStoneReceivedY, ITEM_MEWTWONITE_Y, 1, MUS_OBTAIN_KEY_ITEM", "setflag FLAG_GAME_MEWTWO_STONE_Y", "msgbox OwnScene_Text_MewtwoStonesAfter", "release", "end"]},
@@ -1738,6 +1833,10 @@
         "return"
       ]
     },
+    {"label": "OwnScene_DayCare_Leave_Down", "commands": ["lockall", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "delay 48", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_FaceDown", "waitmovement 1", "releaseall", "end"]},
+    {"label": "OwnScene_DayCare_Leave_Right", "commands": ["lockall", "applymovement 1, Route16_NorthEntrance_1F_Movement_WalkRight", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "delay 48", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, FourIsland_IcefallCave_Back_Movement_UnusedWalkLeft", "waitmovement 1", "applymovement 1, Common_Movement_FaceDown", "waitmovement 1", "releaseall", "end"]},
+    {"label": "OwnScene_DayCare_Take_Down", "commands": ["lockall", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "delay 64", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_FaceDown", "waitmovement 1", "releaseall", "end"]},
+    {"label": "OwnScene_DayCare_Take_Right", "commands": ["lockall", "applymovement 1, Route16_NorthEntrance_1F_Movement_WalkRight", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "delay 64", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, FourIsland_IcefallCave_Back_Movement_UnusedWalkLeft", "waitmovement 1", "applymovement 1, Common_Movement_FaceDown", "waitmovement 1", "releaseall", "end"]},
     {"label": "OwnScene_Pier_Plaque", "commands": ["lock", "msgbox OwnScene_Text_MewPlaque, MSGBOX_DEFAULT", "release", "end"]},
     {"label": "OwnScene_MewTruck", "commands": ["lock", "msgbox OwnScene_Text_MewTruck, MSGBOX_DEFAULT", "release", "end"]},
     {"label": "OwnScene_MewTruck_Moved", "commands": ["lock", "msgbox OwnScene_Text_MewTruckMoved, MSGBOX_DEFAULT", "release", "end"]},
@@ -1809,6 +1908,14 @@
     {"label": "OwnScene_Text_MegaStoneReceivedPinsir", "line": "{PLAYER} received PINSIRITE."},
     {"label": "OwnScene_Text_MegaStoneKangaskhan", "line": "A KANGASKHAN carries its baby\\nthrough the whole SAFARI ZONE.\\pTake this KANGASKHANITE. A\\nKANGASKHAN that holds it can\\nMEGA EVOLVE."},
     {"label": "OwnScene_Text_MegaStoneReceivedKangaskhan", "line": "{PLAYER} received KANGASKHANITE."},
+    {"label": "OwnScene_Text_MegaStoneAlakazam", "line": "I come up here to think.\\nMy ALAKAZAM does the rest.\\pTake this ALAKAZITE. An ALAKAZAM\\nthat holds it can MEGA EVOLVE."},
+    {"label": "OwnScene_Text_MegaStoneReceivedAlakazam", "line": "{PLAYER} received ALAKAZITE."},
+    {"label": "OwnScene_Text_MegaStoneGengarAsk", "line": "MR. FUJI taught me that a stone\\nanswers to a bond, not to a cage.\\pShow me a POKeMON that loves\\nyou with all its heart. Then I will\\nshare what I keep."},
+    {"label": "OwnScene_Text_MegaStoneGengar", "line": "What a bond! That POKeMON would\\nfollow you anywhere, even into the\\ndark of the TOWER.\\pTake this GENGARITE. A GENGAR\\nthat holds it can MEGA EVOLVE."},
+    {"label": "OwnScene_Text_MegaStoneReceivedGengar", "line": "{PLAYER} received GENGARITE."},
+    {"label": "OwnScene_Text_MegaStoneAerodactylAsk", "line": "Fossils are my life.\\pDo you have an AERODACTYL, alive\\nand with you? Show me one, and\\nI will give you something."},
+    {"label": "OwnScene_Text_MegaStoneAerodactyl", "line": "An AERODACTYL, alive! The old\\nskies are not lost after all.\\pTake this AERODACTYLITE. An\\nAERODACTYL that holds it can\\nMEGA EVOLVE."},
+    {"label": "OwnScene_Text_MegaStoneReceivedAerodactyl", "line": "{PLAYER} received AERODACTYLITE."},
     {"label": "OwnScene_Text_MegaStoneGiven", "line": "Keep it with its holder.\\nMEGA EVOLUTION needs the\\nKEY STONE, too."},
     {"label": "OwnScene_Text_MegaStoneNoRoom", "line": "Your BAG is full.\\nCome back when you have room."},
     {"label": "OwnScene_Text_MewtwoStonesOffer", "line": "BLUE: So you caught MEWTWO.\\nI knew you would.\\pI found two odd stones in this\\ncave. They are yours."},

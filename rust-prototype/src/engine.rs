@@ -1412,12 +1412,26 @@ raised its {stat}!"), r);
     Ok(())
 }
 
+/// FireRed writes "Player" where the save's own name goes in the two lines that end a trainer battle (sText_PlayerDefeatedLinkTrainerTrainer1,
+/// sText_PlayerWhiteoutAgainstTrainer: they are the link battle's words, with no name to fill). Every expansion of a battle string takes the
+/// save's name in that place (the owner's 0.17.4 find: "it says Player defeated").
+pub fn name_the_player(text: &str, player: &str) -> String {
+    text.replace("{B_PLAYER_NAME}", player)
+}
+
+/// The line that ends a trainer battle by `id` (STRINGID_PLAYERDEFEATEDTRAINER1 or STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER's second page): the
+/// save's name and the trainer's "{class} {name}" in their places, its first page's line break kept.
+pub fn trainer_end_line(win: bool, player: &str, trainer: &str) -> String {
+    let head = if win { "{B_PLAYER_NAME} defeated" } else { "{B_PLAYER_NAME} lost against" };
+    format!("{}\n{trainer}!", name_the_player(head, player))
+}
+
 /// A FireRed battle string's pages, as the text says them (battle_message.c; the table of the engine's data): "\\p" ends a page,
 /// "\\n" and "\\l" are line breaks, "{B_PLAYER_NAME}" is `player`. OAK's lessons in the first battle (battle_message.c
 /// 507-515: gText_ForPetesSake, gText_InflictingDamageIsKey, gText_WinEarnsPrizeMoney and the rest) are such strings.
 pub fn string_pages(id: &str, player: &str) -> Vec<String> {
     let Some(raw) = active().and_then(|all| all.strings.get(id)) else { return Vec::new() };
-    page_waits(&raw.replace("{B_PLAYER_NAME}", player)).into_iter().map(|(page, _)| page.replace("\\n", "\n").replace("\\l", "\n")).collect()
+    page_waits(&name_the_player(raw, player)).into_iter().map(|(page, _)| page.replace("\\n", "\n").replace("\\l", "\n")).collect()
 }
 
 /// A string's pages as FireRed's text printer shows them, each with whether it waits for the button: the string is split at
@@ -8692,6 +8706,51 @@ mod tests {
         assert!(done, "TAKE DOWN never hit");
     }
 
+    /// The owner's find of 2026-12-07 (IVYSAUR's SEED BOMB "looks like it's missing animation" in a trainer battle): every move added past
+    /// FireRed's 354 that the engine plays is shown to the director by an AttackAnimation of its own id, used by the foe and by the player.
+    #[test]
+    fn every_added_move_the_engine_plays_shows_an_attack_animation_for_both_sides() {
+        // The game's path for an added move: under MODERN BATTLES, on Modern's data (engine::active under set_modern(true)).
+        let (d, all) = data();
+        let (d, all) = (d.with_modern_numbers().unwrap(), all.with_modern_numbers().unwrap());
+        set_modern(true);
+        let names: Vec<String> = battle::modern_table()["added_moves"].as_object().unwrap().keys().cloned().collect();
+        let (mut played, mut missing, mut unclaimed) = (0, Vec::new(), Vec::<String>::new());
+        for m in &names {
+            if !claims(&all, m, true) {
+                unclaimed.push(m.clone());
+                continue;
+            }
+            // The look the director would draw for it: a row with parts.
+            if crate::move_looks::looks().row_for(m, false).is_none_or(|r| r.parts.is_empty()) {
+                missing.push(format!("{m}: no look row with parts"));
+            }
+            for foe_uses in [true, false] {
+                let (mine, theirs): (&[&str], &[&str]) = if foe_uses { (&["MOVE_GROWL"], &[m.as_str()]) } else { (&[m.as_str()], &["MOVE_GROWL"]) };
+                let (mut b, d2) = engine_battle(&d, &all, 4, mine, theirs);
+                b.split = true;
+                let side = u8::from(foe_uses);
+                if b.play(&d2, 0).is_err() {
+                    missing.push(format!("{m}: the engine stopped"));
+                    continue;
+                }
+                let shown = b.show_events().iter().any(|e| matches!(e, crate::show::ShowEvent::AttackAnimation { move_id, side: s, .. } if move_id == m && *s == side));
+                // FireRed plays no animation for a move that did not happen: a miss, a failure, a heal at full HP (ROOST, "HP is full!").
+                let no_effect = b.log.iter().any(|l| l.contains("attack missed!") || l.contains("But it failed!") || l.contains("HP is full!") || l.contains("avoided the attack"));
+                if shown {
+                    played += 1;
+                } else if no_effect {
+                    played += 1;
+                } else {
+                    missing.push(format!("{m} (foe {foe_uses}): {:?}", b.log));
+                }
+            }
+        }
+        assert!(played > 100, "{played} added moves were played; the engine does not claim {} of {}: {unclaimed:?}", unclaimed.len(), names.len());
+        assert!(missing.is_empty(), "{} with no animation: {missing:#?}", missing.len());
+    }
+
+
     /// The owner's find of 2026-12-07 (an item's heal "just jumps to full"; in battle the bar filled only when the foe's hit came): every way a
     /// Pokemon's HP rises in battle is a bar that runs up from the old value at FireRed's pace, as an event of its own (HealthBarUpdate): the
     /// moves that heal (RECOVER, REST, GIGA_DRAIN), LEFTOVERS and a berry at the turn's end. (The BAG's and the foe's items are tested where they
@@ -8746,6 +8805,28 @@ mod tests {
         }
         assert!(seen.is_empty(), "{seen:#?}");
     }
+    /// The owner's 0.17.4 find ("Player defeated Lt. Surge"): every battle string that holds {B_PLAYER_NAME}, or FireRed's own "Player" where
+    /// a name goes, is said with the save's name ("ASH") and never with the word; and the two lines that end a trainer battle too.
+    #[test]
+    fn every_battle_string_with_the_player_in_it_says_the_saves_name() {
+        let (_d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let mut held = 0;
+        for (id, raw) in &all.strings {
+            if !raw.contains("{B_PLAYER_NAME}") {
+                continue;
+            }
+            held += 1;
+            let said = name_the_player(raw, "ASH");
+            assert!(said.contains("ASH"), "{id}: {said}");
+            assert!(!said.contains("Player") && !said.contains("{B_PLAYER_NAME}"), "{id}: {said}");
+        }
+        assert!(held >= 10, "the census saw {held} strings");
+        assert_eq!(trainer_end_line(true, "ASH", "LT.SURGE"), "ASH defeated\nLT.SURGE!");
+        assert_eq!(trainer_end_line(false, "ASH", "LT.SURGE"), "ASH lost against\nLT.SURGE!");
+        assert_eq!(string_pages("STRINGID_PLAYERDEFEATEDTRAINER1", "ASH")[0], "ASH defeated\n{B_TRAINER1_CLASS} {B_TRAINER1_NAME}!");
+    }
+
     /// A played battle on the new engine with some of the whole data's moves added to today's 52.
     fn engine_battle(d: &battle::Data, all: &BattleData, seed: u32, mine: &[&str], theirs: &[&str]) -> (Battle, battle::Data) {
         let mut d = d.clone();
