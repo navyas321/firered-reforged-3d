@@ -1597,9 +1597,10 @@ function Invoke-CensusCommand {
     $py = Join-Path $Wt 'rust-prototype\tools\world_gaps_report.py'
     $json = Join-Path $dir 'world-gaps.json'
     $world = Join-Path $Wt 'rust-prototype\data\world.json'
-    $null = & python.exe -I $py --world $world --assets (Join-Path $script:AssetsDir 'assets') --out (Join-Path $dir 'world-gaps.md') --json $json 2>&1 | Out-String
+    $pyOut = ''
+    try { $pyOut = & python.exe -I $py --world $world --assets (Join-Path $script:AssetsDir 'assets') --out (Join-Path $dir 'world-gaps.md') --json $json 2>&1 | Out-String } catch { $pyOut = "$($_.Exception.Message)" }
     $rep = if (Test-Path -LiteralPath $json) { Read-Json $json } else { $null }
-    if (-not $rep) { Say 'census: the world gaps report left no result (no import, or an older one)'; return }
+    if (-not $rep) { Say "census: NOT A RESULT for classes A, D, E, F: $(Get-Oneline "$pyOut" 220)"; Invoke-WarpCensus $exe $stamp $buildDir; return }
     $what = @{ A = 'a cell one walks on whose top surface is water'; D = "FireRed water drawn as land (planks, pier, ship): an invisible wall"; E = 'FireRed water under two or more water surfaces (two kinds of water)'; F = "a cell one walks on drawn with the game's fall-back green ground" }
     $groups = @()
     foreach ($mp in $rep.maps.PSObject.Properties) {
