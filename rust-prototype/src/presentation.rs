@@ -1971,6 +1971,14 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
         let at = |side: f32, up: f32, off: f32| Vec3::new(fx, y, fz) + along * side + Vec3::Y * up + out * off;
         // As wide as the doorway: a gate two or three tiles wide is one opening (WR-17).
         let wide = WIDE + (d.span.len() as f32 - 1.);
+        // A warp FireRed's story broke through a wall (the robbed house's back, Cerulean) is a hole, not a door: three cells of ragged stone, as the
+        // room inside draws them, and the way through open between them and the ground (rooms::BROKEN_WALL_HEIGHTS).
+        if firered_native_prototype::rooms::is_broken_wall_warp(world, m, d.cell) {
+            for (k, h) in firered_native_prototype::rooms::BROKEN_WALL_HEIGHTS.into_iter().enumerate() {
+                block(c, a, at(k as f32 - 1., h / 2., 0.15), size(1., h, 0.3), STONE);
+            }
+            continue;
+        }
         let fill = if d.door { WOOD } else { DARK };
         block(c, a, at(0., HIGH / 2., 0.02), size(wide, HIGH, 0.04), DARK);
         if d.door {

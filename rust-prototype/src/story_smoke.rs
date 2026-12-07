@@ -28,7 +28,7 @@
 //! FR3D_STORY_HALF=first ends the run at Cerulean City, FR3D_STORY_HALF=second at MISTY's CASCADEBADGE; the third half (the
 //! THUNDERBADGE) starts from the state the second leaves: FR3D_STORY_FROM=<story-state-04.json of the second half's run>,
 //! FR3D_STORY_AFTER=MISTY's CASCADEBADGE.
-use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_league, story_smoke_marsh, story_smoke_rainbow, story_smoke_soul, story_smoke_thunder, story_smoke_volcano, welcome_screen};
+use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_league, story_smoke_marsh, story_smoke_rainbow, story_smoke_after, story_smoke_soul, story_smoke_thunder, story_smoke_volcano, welcome_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
@@ -231,6 +231,32 @@ const SHOES_FIRERED: &[Beat] = &[
 /// ends at Cerulean City and leaves its saved state), or the second half alone (FR3D_STORY_FROM names that saved state).
 const FIRST_HALF_ENDS: &str = "Cerulean City";
 
+/// The whole chain of the story's beats, in FireRed's order (the files in the order a run plays them): the one list the play test's
+/// route (playtest-route.json, story_route.rs) is checked against and a run takes its beats from.
+pub(super) fn chain() -> Vec<&'static Beat> {
+    BEATS
+        .iter()
+        .chain(story_smoke_cascade::BEATS.iter())
+        .chain(story_smoke_thunder::BEATS.iter())
+        .chain(story_smoke_flute::BEATS.iter())
+        .chain(story_smoke_soul::BEATS.iter())
+        .chain(story_smoke_marsh::BEATS.iter())
+        .chain(story_smoke_volcano::BEATS.iter())
+        .chain(story_smoke_league::BEATS.iter())
+        .chain(story_smoke_rainbow::BEATS.iter())
+        .chain(story_smoke_after::BEATS.iter())
+        .collect()
+}
+
+/// A fault the run found (0.18.0, the play test's watcher): its kind, the signature that makes the same fault of two runs one record, the words
+/// of it, and whether the picture (story-stopped.png) is asked for already. `story_watch::watch` writes the record.
+pub(super) struct Fault {
+    pub kind: &'static str,
+    pub signature: String,
+    pub text: String,
+    pub picture: bool,
+}
+
 
 /// A beat not reached in this many frames stops the run (four minutes at the runner's 240 frames a second).
 const BEAT_FRAMES: u32 = 240 * 240;
@@ -361,6 +387,10 @@ pub(super) struct StorySmoke {
     act: usize,
     beat_t: u32,
     act_t: u32,
+    /// Where a `Go` found no way: (map, cell, act_t of the first search, act_t of the last). From the same cell the search is not run again for
+    /// 240 frames: it covers the whole world, and run on every frame for a player who has nowhere to go it made the run crawl at about two frames
+    /// a second, so the watcher's 7200 frames of nothing took longer than the leg's whole clock (0.18.0 play test, found by the stuck proof).
+    no_way: Option<(String, Cell, u32, u32)>,
     /// For Talk: the cell to stand on and the way to face, once chosen.
     talk_spot: Option<(Cell, Cell)>,
     /// The row a list the game asks for is answered with (Act::Floor), by the cursor's keys.
@@ -412,6 +442,11 @@ pub(super) struct StorySmoke {
     /// How many lines of the battle's own log are in `said` already (the foe's Mega Evolution is known from its line, 0.19.0).
     battle_said: usize,
     last_statue: Option<(String, Cell)>,
+    /// Where this run's first beat stands in the whole chain (None for the RUNNING SHOES proofs, whose beats are their own).
+    chain_start: Option<usize>,
+    /// The fault the run found and has not written yet, and whether one was found (the result is never a pass then).
+    fault: Option<Fault>,
+    faulted: bool,
 }
 
 #[derive(Default)]
@@ -442,7 +477,9 @@ impl StorySmoke {
         let from = std::env::var_os("FR3D_STORY_FROM").map(PathBuf::from);
         let first_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "first");
         let second_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "second");
-        let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).chain(story_smoke_thunder::BEATS.iter()).chain(story_smoke_flute::BEATS.iter()).chain(story_smoke_soul::BEATS.iter()).chain(story_smoke_marsh::BEATS.iter()).chain(story_smoke_volcano::BEATS.iter()).chain(story_smoke_league::BEATS.iter()).chain(story_smoke_rainbow::BEATS.iter()).collect();
+        let mut beats = chain();
+        let mut chain_start = Some(0);
+        let mut bad_after: Option<String> = None;
         if first_only {
             beats.truncate(BEATS.len());
         } else if second_only {
@@ -457,16 +494,79 @@ impl StorySmoke {
         let shoes = std::env::var("FR3D_STORY_SHOES").ok();
         if shoes.as_deref() == Some("modern") {
             beats = BEATS.iter().take(3).chain(SHOES_MODERN.iter()).collect();
+            chain_start = None;
         } else if shoes.as_deref() == Some("firered") {
             beats = SHOES_FIRERED.iter().collect();
+            chain_start = None;
         } else if from.is_some() {
             // A run from a saved state plays the beats after the one the state was saved at (FR3D_STORY_AFTER names it; the
             // default is the first half's end, Cerulean City).
             let after = std::env::var("FR3D_STORY_AFTER").unwrap_or_else(|_| FIRST_HALF_ENDS.to_string());
-            let at = beats.iter().position(|b| b.name == after).map_or(0, |i| i + 1);
-            beats.drain(..at);
+            // A name that is no beat of the chain ends the run at its start (a run from beat 0 would play the story over a state far
+            // on): the words say the run could not be made, so the runner files no bug for it.
+            match beats.iter().position(|b| b.name == after) {
+                Some(i) => {
+                    beats.drain(..=i);
+                    chain_start = Some(i + 1);
+                }
+                None => bad_after = Some(format!("FR3D_STORY_AFTER names no beat of the chain ({after:?}): the run could not be read")),
+            }
         }
-        Self { result: enabled.then_some(result), saves, beats, from, ..default() }
+        Self { result: enabled.then_some(result), saves, beats, from, chain_start, stopped_at: bad_after, ..default() }
+    }
+    /// A fault found: the run ends (the result says it did not pass) and the watcher writes the record with the picture and the state at it.
+    /// The first fault of a run is the only one.
+    pub(super) fn raise(&mut self, kind: &'static str, signature: String, text: String, picture: bool) {
+        if self.faulted {
+            return;
+        }
+        self.faulted = true;
+        self.stopped_at.get_or_insert_with(|| format!("{kind}: {text}"));
+        self.fault = Some(Fault { kind, signature, text, picture });
+        let end = self.frames + 30;
+        self.finish_at = Some(self.finish_at.map_or(end, |f| f.max(end)));
+    }
+    /// What the watcher reads (story_watch.rs): the run has not ended, the fault to write, where the run stands.
+    pub(super) fn finishing(&self) -> bool {
+        self.done || self.finish_at.is_some()
+    }
+    pub(super) fn faulted(&self) -> bool {
+        self.faulted
+    }
+    pub(super) fn take_fault(&mut self) -> Option<Fault> {
+        self.fault.take()
+    }
+    pub(super) fn frames(&self) -> u32 {
+        self.frames
+    }
+    pub(super) fn beat_name(&self) -> Option<&'static str> {
+        self.beats.get(self.beat).map(|b| b.name)
+    }
+    /// The beat in hand's place in the whole chain (None when the run's beats are not the chain's, or all are reached).
+    pub(super) fn chain_index(&self) -> Option<usize> {
+        self.chain_start.filter(|_| self.beat < self.beats.len()).map(|s| s + self.beat)
+    }
+    pub(super) fn act_index(&self) -> usize {
+        self.act
+    }
+    /// The act in hand as the run's own notes name it (`Go("route2", None)`), "none" when the beat has no act left.
+    pub(super) fn act_text(&self) -> String {
+        self.beats.get(self.beat).and_then(|b| b.acts.get(self.act)).map_or_else(|| "none".to_string(), |a| format!("{a:?}"))
+    }
+    pub(super) fn acts_in_beat(&self) -> usize {
+        self.beats.get(self.beat).map_or(0, |b| b.acts.len())
+    }
+    pub(super) fn last_said(&self) -> &str {
+        &self.last_said
+    }
+    pub(super) fn reached_count(&self) -> usize {
+        self.reached.len()
+    }
+    pub(super) fn reached_name(&self, i: usize) -> Option<&str> {
+        self.reached.get(i).and_then(|r| r["beat"].as_str())
+    }
+    pub(super) fn log_tail(&self, n: usize) -> Vec<String> {
+        self.log.iter().rev().take(n).rev().cloned().collect()
     }
     fn note(&mut self, line: String) {
         eprintln!("[story-smoke] {line}");
@@ -764,6 +864,10 @@ pub(super) fn drive(
         title.base = sm.saves.clone();
         if let Some(from) = sm.from.clone() {
             // The second half: LOAD GAME on the state the first half left at Cerulean City.
+            if sm.stopped_at.is_some() {
+                sm.finish_at = Some(sm.frames + 30);
+                return;
+            }
             match std::fs::copy(&from, super::files::path(&sm.saves, super::files::Slot::Manual(1))) {
                 Ok(_) => {
                     title.pending = Some(launcher::Act::Load(super::files::Slot::Manual(1)));
@@ -911,6 +1015,7 @@ pub(super) fn drive(
         sm.lift_to = None;
         (sm.losses, sm.lost) = (0, false);
         (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map, sm.pick) = (0, 0, 0, None, None, None, None);
+        sm.no_way = None;
         if sm.beat == sm.beats.len() {
             // A few frames more, so the last beat's picture is saved before the run ends.
             sm.finish_at = Some(sm.frames + 30);
@@ -941,6 +1046,8 @@ pub(super) fn drive(
         );
         sm.stopped_at = Some(format!("{}: {why}", beat.name));
         sm.note(format!("STOPPED at {}: {why}", beat.name));
+        let held_by = if field.script_label.is_empty() { act.clone() } else { field.script_label.clone() };
+        sm.raise("beat-timeout", format!("beat-timeout|{}|{held_by}", s.game.map), format!("{}: {why}", beat.name), true);
         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("story-stopped.png")));
         sm.shots.push("story-stopped.png".into());
         sm.finish_at = Some(sm.frames + 30);
@@ -1035,6 +1142,7 @@ pub(super) fn drive(
         sm.losses = sm.losses.saturating_add(1);
         if let Some(i) = beat.acts.iter().position(|a| matches!(a, Act::Train(..))) {
             (sm.act, sm.act_t, sm.goal_level) = (i, 0, None);
+            sm.no_way = None;
             sm.note(format!("lost a trainer battle ({} in this beat): back to training, two levels past the lead's", sm.losses));
             return;
         }
@@ -1043,6 +1151,7 @@ pub(super) fn drive(
     let next = |sm: &mut StorySmoke| {
         sm.act += 1;
         sm.act_t = 0;
+        sm.no_way = None;
         sm.pick = None;
         sm.talk_spot = None;
         sm.goal_level = None;
@@ -1067,9 +1176,10 @@ pub(super) fn drive(
         return;
     }
     match act {
-        Act::Go(map, cell) => match route(&s.world, &at, map, cell.map(|(x, y)| Cell(x, y))) {
+        Act::Go(map, cell) => match (if sm.no_way.as_ref().is_some_and(|(m, c, _, last)| *m == at.map && *c == at.cell && sm.act_t < last + 240) { return } else { route(&s.world, &at, map, cell.map(|(x, y)| Cell(x, y))) }) {
             Some(path) if path.is_empty() => next(sm),
             Some(path) => {
+                sm.no_way = None;
                 if sm.act_t % 1200 == 0 {
                     let left = path.len();
                     sm.note(format!("walking to {map}: at {} {:?} facing {:?}, {left} steps left, next {:?}", at.map, at.cell, s.game.facing, path[0]));
@@ -1077,7 +1187,12 @@ pub(super) fn drive(
                 keys.press(arrow(path[0], &p));
             }
             None => {
-                if sm.act_t % 600 == 1 {
+                let first = match &sm.no_way {
+                    Some((m, c, first, _)) if *m == at.map && *c == at.cell => *first,
+                    _ => sm.act_t,
+                };
+                sm.no_way = Some((at.map.clone(), at.cell, first, sm.act_t));
+                if sm.act_t == first || (sm.act_t - first) % 1200 == 0 {
                     let dirs: Vec<String> = [firered_native_prototype::NORTH, firered_native_prototype::SOUTH, firered_native_prototype::WEST, firered_native_prototype::EAST]
                         .iter()
                         .map(|d| format!("{d:?} {:?}", step(&s.world, &at, *d).map(|a| (a.map, a.cell))))
@@ -1674,7 +1789,7 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
     sm.done = true;
     // A picture run passes when it took the pictures it was asked for; it proves nothing about the story's beats, and
     // its result says which it was ("picture_run"), so it is never read as a story run.
-    let passed = sm.reached.len() == sm.beats.len() || sm.pictured || (sm.leg && !sm.reached.is_empty());
+    let passed = (sm.reached.len() == sm.beats.len() || sm.pictured || (sm.leg && !sm.reached.is_empty())) && !sm.faulted;
     let json = serde_json::json!({
         "passed": passed,
         "picture_run": sm.pictured,

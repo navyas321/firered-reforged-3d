@@ -30,6 +30,8 @@
   "REGIONAL FORMS": "F32",
   "POISON IN THE FIELD": "F28",
  "WILD SIZE AND AURA": "F10",
+  "TRAINERS": "KanaMode",
+  "WILD POKEMON": "IntlYen",
   "DAY AND NIGHT": "F9",
   "AUTOSAVE": "F17",
   "FULLSCREEN": "KeyF",

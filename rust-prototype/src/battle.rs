@@ -1715,7 +1715,7 @@ const AI_COMMANDS: &[&str] = &[
     "get_weather", "get_protect_count", "is_first_turn_for", "get_curr_move_type", "if_user_faster", "if_level_cond",
     "if_more_than", "if_less_than", "if_side_affecting", "get_move_effect_from_result", "get_turn_count", "if_not_double_battle",
     "if_in_hwords", "if_not_in_hwords", "if_target_not_taunted", "get_gender", "get_stockpile_count", "get_hold_effect",
-    "get_used_held_item", "if_any_move_disabled", "if_any_move_encored", "count_alive_pokemon", "if_status_in_party",
+    "get_used_held_item", "if_any_move_disabled", "if_any_move_encored", "count_alive_pokemon", "if_status_in_party", "get_considered_move_effect",
 ];
 /// Commands `choose_as` runs only as a shortcut of the source under today's rules (D-221, D-241); `AI_FAITHFUL`
 /// says which of them follow the source on the new engine's path.
@@ -2007,12 +2007,131 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
     // (battle_ai_script_commands.c 326-330).
     choose_picking(data, user, rng, split, |_| (foe, view))
 }
+/// TA-11, TA-12: which of a SMART trainer's Pokemon still to come it sends in against `foe`. Each is scored by what it knows the matchup to be:
+/// the most its own moves do to the foe (low roll, as a share of the foe's HP) less the most a move of the foe's types (an 80 power move, the
+/// foe's own better attack) does to it (as a share of its HP), and a bonus for knocking the foe out first. It reads only the foe's kind, types, HP
+/// and stats (TA-6), never its moves. An expert holds its last-listed Pokemon (its ace) back while another is left (TA-12). The index into
+/// `candidates`; ties go to the earlier one.
+pub fn smart_switch_in(data: &Data, split: bool, level: crate::ai_smart::Level, foe: &Mon, candidates: &[&Mon]) -> usize {
+    let mut best: (i32, usize) = (i32::MIN, 0);
+    let ace = candidates.len().saturating_sub(1);
+    for (i, c) in candidates.iter().enumerate() {
+        if level == crate::ai_smart::Level::Expert && candidates.len() > 1 && i == ace {
+            continue;
+        }
+        let score = matchup_score(data, split, c, foe);
+        if score > best.0 {
+            best = (score, i);
+        }
+    }
+    best.1
+}
+/// How well `c` stands against `foe` as it is now (TA-11): what it does to the foe less what the foe's types do to it, each as a share of the
+/// HP it hits, and 100 more when it knocks the foe out and is the faster.
+pub fn matchup_score(data: &Data, split: bool, c: &Mon, foe: &Mon) -> i32 {
+    let physical = foe.stats[1] >= foe.stats[4];
+    let mut dealt = 0u32;
+    for slot in 0..c.moves.len().min(4) {
+        if c.pp.get(slot).copied().unwrap_or(0) == 0 {
+            continue;
+        }
+        if let Some(mv) = ai_move(data, &c.moves[slot]) {
+            if mv.power >= 2 {
+                dealt = dealt.max(typed_damage_as(c, foe, mv.power, mv.move_type, false, is_physical(split, &mv)).0 * 85 / 100);
+            }
+        }
+    }
+    let mut taken = 0u32;
+    for t in foe.types {
+        taken = taken.max(typed_damage_as(foe, c, 80, t, false, physical).0 * 85 / 100);
+    }
+    let share = |d: u32, hp: u16| (d.min(hp.max(1) as u32) * 100 / hp.max(1) as u32) as i32;
+    let mut score = share(dealt, foe.hp) - share(taken, c.hp);
+    if dealt >= foe.hp as u32 && c.stats[3] > foe.stats[3] {
+        score += 100;
+    }
+    score
+}
+/// TA-13: one of a trainer's bag items (battle_ai_switch_items.c, AI_TrySwitchOrUseItem): what it restores (`heal`, 0xFFFF all) and whether it
+/// cures a condition.
+#[derive(Clone, Debug)]
+pub struct FoeItem {
+    pub name: String,
+    pub heal: u16,
+    pub cure: bool,
+}
+impl FoeItem {
+    /// An item by its constant's name ("ITEM_FULL_RESTORE"): the potions and the full heals a trainer carries; none for any other.
+    pub fn from_constant(constant: &str) -> Option<FoeItem> {
+        let (heal, cure) = match constant {
+            "ITEM_POTION" => (20, false),
+            "ITEM_SUPER_POTION" => (50, false),
+            "ITEM_HYPER_POTION" => (200, false),
+            "ITEM_MAX_POTION" => (0xFFFF, false),
+            "ITEM_FULL_RESTORE" => (0xFFFF, true),
+            "ITEM_FULL_HEAL" => (0, true),
+            _ => return None,
+        };
+        Some(FoeItem { name: constant.trim_start_matches("ITEM_").replace('_', " "), heal, cure })
+    }
+    /// An item by its number in the game's names table, which holds every kind of constant (id 19 is RATTATA, FLY and FULL RESTORE alike):
+    /// only the ITEM_ names count.
+    pub fn from_id(ids: &std::collections::HashMap<String, u16>, id: u16) -> Option<FoeItem> {
+        ids.iter().find(|(k, v)| k.starts_with("ITEM_") && **v == id).and_then(|(k, _)| FoeItem::from_constant(k))
+    }
+}
+/// TA-8: a wild Pokemon under SENSIBLE chooses at random among the moves FireRed's BAD MOVE script lets stand (never a turn wasted while a
+/// move works); with none left, any it can use. The draw is the battle's own.
+pub fn choose_sensible(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool, view: AiView) -> Result<usize, String> {
+    let roots = vec!["AI_CheckBadMove".to_string()];
+    let ai = choose_picking_roots(data, &roots, user, rng, split, |_| (foe, view))?;
+    let allowed = crate::ai_smart::sensible_allowed(&ai.scores, user.moves.len());
+    if allowed.is_empty() {
+        return Ok(ai.slot);
+    }
+    Ok(allowed[rng.next() as usize % allowed.len()])
+}
+/// TA-3 to TA-7: a SMART trainer's choice. FireRed's own scripts of its level score the moves (`ai_smart::roots`), the two-hit knock-out is
+/// counted from the engine's own damage (`typed_damage_as`, the low roll), and a beginner errs one time in four (`ai_smart::refine`). It reads
+/// only what FireRed's scripts read (TA-6: the foe's kind, types, HP, status and what it has shown).
+pub fn choose_smart(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool, view: AiView, level: crate::ai_smart::Level) -> Result<usize, String> {
+    let roots: Vec<String> = crate::ai_smart::roots(level).iter().map(|r| r.to_string()).collect();
+    let ai = choose_picking_roots(data, &roots, user, rng, split, |_| (foe, view))?;
+    let mut damage = [0u32; 4];
+    for slot in 0..user.moves.len().min(4) {
+        if user.pp[slot] == 0 || ai.scores[slot] == 0 {
+            continue;
+        }
+        if let Some(mv) = ai_move(data, &user.moves[slot]) {
+            if mv.power >= 2 {
+                // the lowest roll of the damage range: 85 percent (the simulated roll of FireRed's own check is 100 to 85)
+                damage[slot] = typed_damage_as(user, foe, mv.power, mv.move_type, false, is_physical(split, &mv)).0 * 85 / 100;
+            }
+        }
+    }
+    let one_hit = (0..4).any(|i| damage[i] != 0 && damage[i] >= foe.hp as u32);
+    let bonus: [i16; 4] = std::array::from_fn(|i| crate::ai_smart::two_hit_bonus(level, damage[i], foe.hp as u32, one_hit));
+    let (mistake, tie) = (rng.next(), rng.next());
+    Ok(crate::ai_smart::refine(&ai.scores, &bonus, level, user.moves.len(), mistake, tie))
+}
 /// `choose_in` for a decision whose target is picked after the four simulated rolls, as BattleAI_SetupAIData does
 /// (battle_ai_script_commands.c 302-324: the loop draws `simulatedRNG` for each move, then in a double battle
 /// `gBattlerTarget = Random() & BIT_FLANK`). `pick` runs at that point, with the battle's generator, and answers the
 /// target and what the decision sees; in a single battle it draws nothing.
 pub fn choose_picking<'a>(
     data: &Data,
+    user: &Mon,
+    rng: &mut Rng,
+    split: bool,
+    pick: impl FnOnce(&mut Rng) -> (&'a Mon, AiView),
+) -> Result<AiDecision, String> {
+    choose_picking_roots(data, &data.ai_roots, user, rng, split, pick)
+}
+/// `choose_picking` with the decision scripts it runs named (TA-3: SMART gives a trainer the scripts of its level, a wild Pokemon under
+/// SENSIBLE only BAD MOVE). A name the data has no script for is left out.
+pub fn choose_picking_roots<'a>(
+    data: &Data,
+    roots: &[String],
     user: &Mon,
     rng: &mut Rng,
     split: bool,
@@ -2031,7 +2150,7 @@ pub fn choose_picking<'a>(
     // AI_THINKING_STRUCT->funcResult (zeroed by BattleAI_SetupAIData): kept from move to move and from script to
     // script (the scripts run outer, the moves inner, 362-373); only count_alive_pokemon sets it afresh.
     let mut result = String::from("0");
-    for root in &data.ai_roots {
+    for root in roots.iter().filter(|r| data.labels.contains_key(r.as_str())) {
         for slot in 0..user.moves.len() {
             if user.pp[slot] == 0 {
                 scores[slot] = 0;
@@ -2141,6 +2260,8 @@ pub fn choose_picking<'a>(
                     "if_side_affecting" => {
                         jump = view.side_status[usize::from(a[0] != "AI_USER")] & side_status_bits(&a[1])? != 0;
                     }
+                    // Cmd_get_considered_move_effect (battle_ai_script_commands.c, AI_HPAware): the effect of the move being scored.
+                    "get_considered_move_effect" => result = mv.effect.clone(),
                     // Cmd_get_move_effect_from_result (1840-1845): the effect of the move in the result.
                     "get_move_effect_from_result" => {
                         result = ai_move(data, &result).map_or_else(|| "EFFECT_HIT".into(), |m| m.effect);
@@ -2445,6 +2566,24 @@ pub struct Battle {
     pub foe_decided: Option<usize>,
     #[serde(default)]
     pub is_wild: bool,
+    /// TA-1, TA-2: the TRAINERS and WILD POKEMON rows and this trainer's level (`ai_smart`); a battle from before the rows is ORIGINAL.
+    #[serde(default)]
+    pub smart_ai: crate::ai_smart::Rules,
+    /// TA-6: what a SMART trainer has seen of the player's side (kinds and the moves they showed), kept when the player switches.
+    #[serde(default)]
+    pub seen: crate::ai_smart::Seen,
+    /// TA-10, TA-13: the trainer's Pokemon still to come (kept equal to the field's bench), its bag, and its name for the lines; `foe_swap` is the
+    /// bench place the Pokemon in battle changed places with this turn (the field takes it up), `foe_switched_last` that it switched last turn.
+    #[serde(skip)]
+    pub foe_bench: Vec<Mon>,
+    #[serde(skip)]
+    pub foe_items: Vec<FoeItem>,
+    #[serde(skip)]
+    pub foe_label: String,
+    #[serde(skip)]
+    pub foe_swap: Option<usize>,
+    #[serde(skip)]
+    pub foe_switched_last: bool,
     /// BATTLE_TYPE_LEGENDARY (StartLegendaryBattle): the song is MUS_VS_LEGEND and the way in is the blur (battle_blur.rs).
     #[serde(default)]
     pub legendary: bool,
@@ -2894,6 +3033,18 @@ impl Battle {
     /// Why the player's Pokémon cannot be switched out, in FireRed's words, or None
     /// (HandleTurnActionSelectionState: a foe's Shadow Tag, Arena Trap or Magnet Pull; wrapped, under
     /// Mean Look or rooted by Ingrain). The same tests as running away, without Run Away or a Smoke Ball.
+    /// Whether the Pokemon of `side` cannot leave: wrapped, under MEAN LOOK, rooted by INGRAIN, or held by the other side's SHADOW TAG, ARENA
+    /// TRAP or MAGNET PULL (the tests of `switch_blocked`, for either side; FireRed's ShouldSwitch reads the same ones).
+    pub fn is_trapped(&self, side: usize) -> bool {
+        let (own, foe) = (&self.mons[side], &self.mons[side ^ 1]);
+        let ability = match foe.ability {
+            23 => crate::engine::shadow_tag_holds(self.modern_abilities, foe, own),
+            71 => own.ability != 26 && !own.types.contains(&2),
+            42 => own.types.contains(&8),
+            _ => false,
+        };
+        ability || own.status2 & ((0b111 << 13) | (1 << 26)) != 0 || own.status3 & (1 << 10) != 0
+    }
     pub fn switch_blocked(&self) -> Option<String> {
         let (own, foe) = (&self.mons[0], &self.mons[1]);
         let ability = match foe.ability {
@@ -2937,6 +3088,13 @@ impl Battle {
                 "OAK: A battle is won by reducing your opponent's HP to zero.".into(),
             ],
             is_wild: false,
+            smart_ai: Default::default(),
+            seen: Default::default(),
+            foe_bench: Vec::new(),
+            foe_items: Vec::new(),
+            foe_label: String::new(),
+            foe_swap: None,
+            foe_switched_last: false,
             legendary: false,
             legendary_song: 0,
             roamer: false,
@@ -3095,6 +3253,13 @@ impl Battle {
                 "OAK: A battle is won by reducing your opponent's HP to zero.".into(),
             ],
             is_wild: false,
+            smart_ai: Default::default(),
+            seen: Default::default(),
+            foe_bench: Vec::new(),
+            foe_items: Vec::new(),
+            foe_label: String::new(),
+            foe_swap: None,
+            foe_switched_last: false,
             legendary: false,
             legendary_song: 0,
             roamer: false,
@@ -3240,6 +3405,13 @@ impl Battle {
             foe_decided: None,
             log: vec![format!("Wild {w_name} appeared! Go, {p_name}!")],
             is_wild: true,
+            smart_ai: Default::default(),
+            seen: Default::default(),
+            foe_bench: Vec::new(),
+            foe_items: Vec::new(),
+            foe_label: String::new(),
+            foe_swap: None,
+            foe_switched_last: false,
             legendary: false,
             legendary_song: 0,
             roamer: false,
@@ -4264,6 +4436,12 @@ impl Battle {
     fn foe_choice(&mut self, data: &Data) -> Result<usize, String> {
         // A trainer's Pokemon chooses by FireRed's decision scripts; while a comparison case is told (MA-0), the case
         // names the choice for a trainer too ("foe_slot"), as the simulator's battles have no decision scripts.
+        if !self.is_wild && !TELLING.with(std::cell::Cell::get) && self.smart_ai.smart_trainers {
+            let view = self.ai_view();
+            let slot = choose_smart(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split, view, self.smart_ai.level)?;
+            self.last_ai = None;
+            return Ok(slot);
+        }
         if !self.is_wild && !TELLING.with(std::cell::Cell::get) {
             let view = self.ai_view();
             let ai = choose_in(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split, view)?;
@@ -4274,6 +4452,15 @@ impl Battle {
         self.last_ai = None;
         if self.mons[1].moves.is_empty() {
             return Err("The wild Pok\u{e9}mon has no move".into());
+        }
+        // TA-9: an event Pokemon (a legendary, a static or roaming one) thinks like a seasoned trainer under TRAINERS: SMART.
+        if self.is_wild && (self.legendary || self.roamer) && self.smart_ai.smart_trainers && !TELLING.with(std::cell::Cell::get) {
+            let view = self.ai_view();
+            return choose_smart(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split, view, crate::ai_smart::Level::Seasoned);
+        }
+        if self.is_wild && self.smart_ai.sensible_wild && !TELLING.with(std::cell::Cell::get) {
+            let view = self.ai_view();
+            return choose_sensible(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split, view);
         }
         loop {
             // MA-0: a case names the foe's choice ("foe_slot", the slot of its "move N").
@@ -5208,6 +5395,128 @@ impl Battle {
         }
         Ok(())
     }
+    /// The most a move the player has SHOWN (TA-6, `seen`) does to `c` (the high roll, a hit that lands), never a move it has not used.
+    fn seen_threat(&self, data: &Data, c: &Mon) -> u32 {
+        let me = &self.mons[0];
+        let mut worst = 0u32;
+        for id in self.seen.moves_of(&me.species) {
+            if let Some(mv) = ai_move(data, id) {
+                if mv.power >= 2 {
+                    worst = worst.max(typed_damage_as(me, c, mv.power, mv.move_type, false, is_physical(self.split, &mv)).0);
+                }
+            }
+        }
+        worst
+    }
+    /// TA-10, TA-13 (AI_TrySwitchOrUseItem, battle_ai_switch_items.c, with the design's cases): a SMART trainer in a single battle asks, before the
+    /// turn's moves, whether to switch (the cases of `ai_smart::should_switch`) or use an item (`ai_smart::item_use`). True when the turn went to
+    /// one: the foe then does not move. It reads only what it may know (the player's Pokemon in front of it and the moves it has shown).
+    fn foe_acts(&mut self, data: &Data) -> Result<bool, String> {
+        use crate::ai_smart::{Condition, ItemUse, Level, SwitchCase};
+        let level = self.smart_ai.level;
+        let last = std::mem::take(&mut self.foe_switched_last);
+        if self.is_wild || self.double || !self.smart_ai.smart_trainers || level == Level::Beginner || TELLING.with(std::cell::Cell::get) {
+            return Ok(false);
+        }
+        if self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 || (self.foe_bench.is_empty() && self.foe_items.is_empty()) {
+            return Ok(false);
+        }
+        // A locked move (a charge, a rampage, a rollout) is played out: no switch and no item (the choice is made before FireRed's AI runs).
+        if self.locked_slot(1).is_some() {
+            return Ok(false);
+        }
+        let (me, foe) = (self.mons[0].clone(), self.mons[1].clone());
+        // what its own moves do to the player (the low roll)
+        let (mut touches, mut ko) = (false, false);
+        for slot in 0..foe.moves.len().min(4) {
+            if foe.pp.get(slot).copied().unwrap_or(0) == 0 {
+                continue;
+            }
+            if let Some(mv) = ai_move(data, &foe.moves[slot]) {
+                if mv.power >= 2 {
+                    let d = typed_damage_as(&foe, &me, mv.power, mv.move_type, false, is_physical(self.split, &mv)).0 * 85 / 100;
+                    touches |= d > 0;
+                    ko |= d >= me.hp as u32;
+                }
+            }
+        }
+        let current = matchup_score(data, self.split, &foe, &me);
+        let mates: Vec<&Mon> = self.foe_bench.iter().collect();
+        let best_mate = if mates.is_empty() { None } else { Some(smart_switch_in(data, self.split, level, &me, &mates)) };
+        let mate_score = best_mate.map(|i| matchup_score(data, self.split, mates[i], &me));
+        let resists = best_mate.is_some_and(|i| {
+            let c = mates[i];
+            let taken = self.seen_threat(data, c);
+            !self.seen.moves_of(&me.species).is_empty() && taken * 4 < c.hp as u32 && mate_score.unwrap_or(i32::MIN) > 0
+        });
+        let encored_useless = self.encore_slot(1).and_then(|s| foe.moves.get(s)).and_then(|id| ai_move(data, id)).is_some_and(|mv| mv.power < 2);
+        let trapped = self.is_trapped(1);
+        let case = SwitchCase {
+            no_move_touches: !touches,
+            can_ko_now: ko,
+            mate_resists_and_hits_back: resists,
+            attack_two_down: foe.stages[0] <= 4,
+            healthy_mate: mates.iter().any(|m| u32::from(m.hp) * 2 > u32::from(m.stats[0])),
+            locked_useless: encored_useless,
+            mates_all_worse: mate_score.is_none_or(|s| s <= current),
+            switched_last_turn: last,
+        };
+        if let (true, Some(pick)) = (!trapped && crate::ai_smart::should_switch(level, case), best_mate) {
+            let (out, label) = (foe.name.to_uppercase(), self.foe_label.clone());
+            self.say(format!("{label} withdrew {out}!"), Some("STRINGID_RETURNMON"));
+            self.show(crate::show::ShowEvent::ReturnToBall { side: 1, ball: foe.poke_ball });
+            self.switch_out_abilities(1);
+            let old = self.mons[1].clone();
+            let new = std::mem::replace(&mut self.foe_bench[pick], old);
+            let line = format!("{label} sent out {}!", new.name.to_uppercase());
+            self.switch_in_saying(data, 1, new, line, "STRINGID_SWITCHINMON")?;
+            self.foe_swap = Some(pick);
+            self.foe_switched_last = true;
+            return Ok(true);
+        }
+        // items: an expert's (TA-13)
+        let status = if foe.status & 7 != 0 {
+            Condition::Sleep
+        } else if foe.status & 32 != 0 {
+            Condition::Freeze
+        } else if foe.status & 64 != 0 {
+            Condition::Paralysis
+        } else if foe.status & (8 | 128) != 0 {
+            Condition::Poison
+        } else {
+            Condition::Healthy
+        };
+        let max = u32::from(foe.stats[0]);
+        let next_hit = self.seen_threat(data, &foe);
+        let items = self.foe_items.len().min(255) as u8;
+        if let Some(act) = crate::ai_smart::item_use(level, u32::from(foe.hp), max, next_hit, status, items) {
+            let want = |i: &FoeItem| match act {
+                ItemUse::Heal => i.heal > 0,
+                ItemUse::Cure => i.cure,
+            };
+            // A cure the bag does not have is not the end of it: the same turn may still call for a potion.
+            let heal_wanted = u32::from(foe.hp) * 3 < max && next_hit < u32::from(foe.hp);
+            let at = self.foe_items.iter().position(want).or_else(|| if act == ItemUse::Cure && heal_wanted { self.foe_items.iter().position(|i| i.heal > 0) } else { None });
+            if let Some(at) = at {
+                let item = self.foe_items.remove(at);
+                let label = self.foe_label.clone();
+                self.say(format!("{label} used {}!", item.name), Some("STRINGID_TRAINER1USEDITEM"));
+                let from = self.mons[1].hp;
+                if item.heal > 0 {
+                    let to = if item.heal == 0xFFFF { max as u16 } else { (u32::from(from) + u32::from(item.heal)).min(max) as u16 };
+                    self.mons[1].hp = to;
+                    self.show(crate::show::ShowEvent::DataHpUpdate { side: 1, from, to, max: max as u16, substitute: false });
+                }
+                if item.cure {
+                    // FULL RESTORE and FULL HEAL end the status, the confusion (status2 bits 0-2) and the NIGHTMARE (bit 27).
+                    self.mons[1].status = 0;
+                    self.mons[1].status2 &= !(7 | (1 << 27));
+                }
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
     pub fn play(&mut self, data: &Data, player_slot: usize) -> Result<(), String> {
         let out = self.play_with(data, player_slot);
         self.drop_struggle();
@@ -5273,7 +5582,14 @@ impl Battle {
         if self.roamer_flees() {
             return Ok(());
         }
+        // The turn's log and events start here, before the foe's switch or item: its lines belong to this turn.
+        self.log.clear();
+        self.clear_show();
+        self.log_starts = self.log_starts.wrapping_add(1);
+        // TA-10, TA-13: a SMART trainer may spend the turn on a switch or an item; it comes before the moves and the foe does not move.
+        let acted = self.foe_acts(data)?;
         let enemy_slot = match self.locked_slot(1) {
+            _ if acted => 0,
             Some(slot) => slot,
             None if self.no_usable_move(1) => self.take_struggle(1),
             None => match self.encore_slot(1) {
@@ -5285,12 +5601,14 @@ impl Battle {
             },
         };
         let slots = [player_slot, enemy_slot];
-        self.chosen_move = [Some(self.mons[0].moves[player_slot].clone()), Some(self.mons[1].moves[enemy_slot].clone()), None, None];
+        {
+            let (kind, mv) = (self.mons[0].species.clone(), self.mons[0].moves[player_slot].clone());
+            self.seen.see_move(&kind, &mv);
+        }
+        // A foe that switched or used an item chose no move this turn.
+        self.chosen_move = [Some(self.mons[0].moves[player_slot].clone()), if acted { None } else { Some(self.mons[1].moves[enemy_slot].clone()) }, None, None];
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
-        self.log.clear();
-        self.clear_show();
-        self.log_starts = self.log_starts.wrapping_add(1);
         // BattleScript_NoMovesLeft's selection line (STRINGID_PKMNHASNOMOVESLEFT) for the player's STRUGGLE.
         if self.mons[0].moves.last().map(String::as_str) == Some(STRUGGLE) {
             self.say(format!("{} has no\nmoves left!", self.mons[0].name.to_uppercase()), Some("STRINGID_PKMNHASNOMOVESLEFT"));
@@ -5315,7 +5633,9 @@ impl Battle {
         let held = |side: usize| engine_on.and_then(|_| engine_held(&self.mons[side]));
         let p_speed = strike_speed(&self.mons[0], weather, held(0).as_ref(), self.random_turn, self.modern_status);
         let e_speed = strike_speed(&self.mons[1], weather, held(1).as_ref(), self.random_turn, self.modern_status);
-        let first = if p_prio != e_prio {
+        let first = if acted {
+            0
+        } else if p_prio != e_prio {
             if p_prio > e_prio {
                 0
             } else {
@@ -5334,6 +5654,9 @@ impl Battle {
             let foe = opposite(actor);
             if self.mons[actor].hp == 0 || self.mons[foe].hp == 0 {
                 break;
+            }
+            if acted && actor == 1 {
+                continue;
             }
             let id = self.mons[actor].moves[slots[actor]].clone();
             // E-1d (D-370): every move is the engine's, which checks what stops a Pokémon before its move itself
@@ -6519,6 +6842,118 @@ mod tests {
         m
     }
 
+    /// TA-8, TA-5: through FireRed's own scripts on a real position. A wild Pokemon under SENSIBLE never uses the status move that cannot work on a
+    /// sleeper while TACKLE can; a trainer with the foe on 1 HP always takes the move that knocks out, an expert every time and a beginner
+    /// except on the one draw in four it errs.
+    #[test]
+    fn sensible_wild_and_smart_trainer_choices_follow_the_scripts() {
+        let data = Data::source();
+        let user = kind(&data, "Rattata", 20, &["MOVE_SLEEP_POWDER", "MOVE_TACKLE"]);
+        let mut sleeper = kind(&data, "Pidgey", 10, &["MOVE_GROWL"]);
+        sleeper.status = 3;
+        let mut picks = [0; 2];
+        for seed in 0..300 {
+            let mut rng = Rng { state: seed, calls: 0 };
+            picks[choose_sensible(&data, &user, &sleeper, &mut rng, false, AiView::default()).unwrap()] += 1;
+        }
+        assert_eq!(picks, [0, 300], "SLEEP POWDER at a sleeper is the turn BAD MOVE refuses");
+        let user = kind(&data, "Rattata", 20, &["MOVE_GROWL", "MOVE_TACKLE"]);
+        let mut weak = kind(&data, "Pidgey", 3, &["MOVE_GROWL"]);
+        weak.hp = 1;
+        let mut errs = 0;
+        for seed in 0..400 {
+            for level in [crate::ai_smart::Level::Expert, crate::ai_smart::Level::Beginner] {
+                let mut rng = Rng { state: seed, calls: 0 };
+                let slot = choose_smart(&data, &user, &weak, &mut rng, false, AiView::default(), level).unwrap();
+                if level == crate::ai_smart::Level::Expert {
+                    assert_eq!(slot, 1, "an expert takes the knock-out every time (seed {seed})");
+                } else if slot != 1 {
+                    errs += 1;
+                }
+            }
+        }
+        assert!(errs <= 400 / 3, "a beginner errs at most about one time in four: {errs}");
+    }
+
+    /// A SMART foe's switch is said in the turn's own log (the lines are not wiped by the turn's start), it chose no move that turn, the item
+    /// lookup takes ITEM_ names only (id 19 is also RATTATA and FLY), and a trainer with no cure in the bag still heals.
+    #[test]
+    fn a_smart_foes_switch_is_said_and_its_items_are_looked_up_by_item_names() {
+        use crate::ai_smart::{Level, Rules};
+        let data = Data::source();
+        let player = kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]);
+        let foe = kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]);
+        let mut b = Battle::from_matchup(&data, player, foe, 5);
+        b.smart_ai = Rules { smart_trainers: true, sensible_wild: false, level: Level::Expert };
+        b.foe_label = "LEADER TEST".into();
+        b.is_wild = false;
+        b.foe_bench = vec![kind(&data, "Squirtle", 30, &["MOVE_WATER_GUN"])];
+        b.play(&data, 0).unwrap();
+        assert!(b.log.iter().any(|l| l.contains("withdrew PIKACHU")) && b.log.iter().any(|l| l.contains("sent out SQUIRTLE")), "{:?}", b.log);
+        assert_eq!(b.chosen_move[1], None, "a foe that switched chose no move");
+        for _ in 0..40 {
+            let ids: std::collections::HashMap<String, u16> = [("SPECIES_RATTATA", 19), ("MOVE_FLY", 19), ("ITEM_FULL_RESTORE", 19), ("ITEM_POTION", 13)].iter().map(|(k, v)| (k.to_string(), *v)).collect();
+            assert_eq!(FoeItem::from_id(&ids, 19).map(|i| i.name), Some("FULL RESTORE".to_string()));
+        }
+        // With only potions in the bag, a status the bag cannot cure does not stop the heal.
+        let mut b = Battle::from_matchup(&data, kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]), kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]), 5);
+        b.smart_ai = Rules { smart_trainers: true, sensible_wild: false, level: Level::Expert };
+        b.is_wild = false;
+        b.mons[1].status = 2; // asleep
+        b.mons[1].hp = b.mons[1].stats[0] / 5;
+        let before = b.mons[1].hp;
+        b.foe_items = vec![FoeItem::from_constant("ITEM_HYPER_POTION").unwrap()];
+        assert!(b.foe_acts(&data).unwrap() && b.mons[1].hp > before);
+        // A trapped Pokemon does not switch.
+        let mut b = Battle::from_matchup(&data, kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]), kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]), 5);
+        b.smart_ai = Rules { smart_trainers: true, sensible_wild: false, level: Level::Expert };
+        b.is_wild = false;
+        b.foe_bench = vec![kind(&data, "Squirtle", 30, &["MOVE_WATER_GUN"])];
+        b.mons[1].status2 |= 1 << 26; // MEAN LOOK
+        assert!(!b.foe_acts(&data).unwrap());
+    }
+
+    /// TA-10, TA-13 (comparison cases for FireRed's AI_TrySwitchOrUseItem): an expert whose only move cannot touch the foe leaves for the team
+    /// mate that can, the turn goes to the switch and the bench takes its place; a seasoned trainer does the same, a beginner never; an expert
+    /// at a fifth of its HP uses its potion once, a seasoned one does not, and nobody uses a bag it does not have.
+    #[test]
+    fn a_smart_trainer_switches_and_uses_items_by_its_level() {
+        use crate::ai_smart::{Level, Rules};
+        let data = Data::source();
+        let build = |level: Level| {
+            let player = kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]);
+            let foe = kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]);
+            let mut b = Battle::from_matchup(&data, player, foe, 5);
+            b.smart_ai = Rules { smart_trainers: true, sensible_wild: false, level };
+            b.foe_label = "LEADER TEST".into();
+            b.is_wild = false;
+            b
+        };
+        for (level, switches) in [(Level::Expert, true), (Level::Seasoned, true), (Level::Beginner, false)] {
+            let mut b = build(level);
+            b.foe_bench = vec![kind(&data, "Squirtle", 30, &["MOVE_WATER_GUN"])];
+            let acted = b.foe_acts(&data).unwrap();
+            assert_eq!(acted, switches, "{level:?}");
+            if switches {
+                assert_eq!((b.mons[1].species.as_str(), b.foe_swap, b.foe_bench[0].species.as_str()), ("Squirtle", Some(0), "Pikachu"), "{level:?}");
+                assert!(b.foe_switched_last);
+                assert!(!b.foe_acts(&data).unwrap(), "never two switches in a row");
+            }
+        }
+        for (level, uses) in [(Level::Expert, true), (Level::Seasoned, false)] {
+            let mut b = build(level);
+            b.mons[1].hp = b.mons[1].stats[0] / 5;
+            let before = b.mons[1].hp;
+            b.foe_items = vec![FoeItem::from_constant("ITEM_HYPER_POTION").unwrap()];
+            assert_eq!(b.foe_acts(&data).unwrap(), uses, "{level:?}");
+            assert_eq!(b.mons[1].hp > before, uses, "{level:?}");
+            assert_eq!(b.foe_items.len(), usize::from(!uses), "{level:?}: the item is used up once");
+        }
+        let mut none = build(Level::Expert);
+        none.mons[1].hp = 1;
+        assert!(!none.foe_acts(&data).unwrap(), "no bag, no bench, nothing to do");
+    }
+
     /// PR #69 review: after a STRUGGLE, a trainer's decision scripts read the target's last move (AI_CV_DefenseUp4
     /// and the like): STRUGGLE is a move there (power 50, NORMAL), not an unknown one that stops the turn. A trainer's
     /// METAPOD with HARDEN, the viability script on, against a player out of PP, to the battle's end.
@@ -6788,7 +7223,7 @@ mod tests {
         // Every listed command runs.
         let args = |c: &str| -> Vec<&str> {
             match c {
-                "end" | "get_how_powerful_move_is" | "get_move_power_from_result" | "get_move_type_from_result" | "get_target_type1" | "get_target_type2" | "get_user_type1" | "get_user_type2" | "get_weather" | "get_curr_move_type" | "get_move_effect_from_result" | "get_turn_count" => vec![],
+                "end" | "get_how_powerful_move_is" | "get_move_power_from_result" | "get_move_type_from_result" | "get_target_type1" | "get_target_type2" | "get_user_type1" | "get_user_type2" | "get_weather" | "get_curr_move_type" | "get_move_effect_from_result" | "get_turn_count" | "get_considered_move_effect" => vec![],
                 "goto" | "if_can_faint" | "if_target_faster" | "if_user_faster" | "if_user_has_no_attacking_moves" | "if_not_double_battle" | "if_target_not_taunted" => vec!["YES"],
                 "score" => vec!["+1"],
                 "if_effect" | "if_not_effect" => vec!["EFFECT_HIT", "YES"],
