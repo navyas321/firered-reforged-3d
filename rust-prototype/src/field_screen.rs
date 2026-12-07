@@ -1513,6 +1513,7 @@ pub(super) fn send_in(
     mut battle: ResMut<super::battle_screen::Screen>,
     mut session: ResMut<Session>,
     prefs: Res<Preferences>,
+    director: Res<super::battle_director::Director>,
 ) {
     if !battle.active || !battle.integrated {
         return;
@@ -1535,6 +1536,8 @@ pub(super) fn send_in(
         sync_trainer_bench(&mut field, &mut battle.battle, &mut session);
     }
     team_in_battle(&mut field, &mut battle, &mut session);
+    // A locked move, a recharge, ENCORE or STRUGGLE chooses the turn: the menu is skipped and the move is used (battle_main.c 3118-3160).
+    battle.auto_move(&mut session, director.choosing());
     if trainer {
         field.trainer_party_slot = field.wild_party_slot;
         next_foe(&mut field, &mut battle, &mut session, !prefs.battle_set);
