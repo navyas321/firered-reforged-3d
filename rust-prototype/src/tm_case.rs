@@ -52,15 +52,16 @@ pub fn check(data: &Data, mon: &Pokemon, item: u16) -> Option<(Teach, u16)> {
 }
 
 /// A line of the TM CASE (tm_case.c GetTMNumberAndMoveString): the machine's number and the move's name. The owner asked
-/// (0.17.4) for the two kinds to read apart at a glance, so a TM is "TM03" and an HM "HM01", each in two digits.
+/// (0.17.4) numbers of one width: "No.03" for a TM and "No.01" for an HM, two digits each (D-586: FireRed writes an HM's with
+/// one; a deliberate departure). The HM's own mark is its disc and the "HM " the BAG puts before its row.
 pub fn line(data: &Data, _shops: &Shops, item: u16) -> String {
     let Some(first) = data.ids.get("ITEM_TM01").copied() else { return String::new() };
     let Some(move_id) = data.tm_hm_move(item) else { return String::new() };
     let name = data.text.move_names.get(&move_id.to_string()).cloned().unwrap_or_default();
     if is_hm_item(data, item) {
-        format!("HM{:02} {name}", item - data.ids["ITEM_HM01"] + 1)
+        format!("No.{:02} {name}", item - data.ids["ITEM_HM01"] + 1)
     } else {
-        format!("TM{:02} {name}", item - first + 1)
+        format!("No.{:02} {name}", item - first + 1)
     }
 }
 
@@ -113,10 +114,12 @@ mod tests {
             assert!(!line(&d, &s, item).is_empty());
             // A TM reads "TM03", an HM "HM01": two digits each, the HM's number its own.
             if machine >= 50 {
-                assert!(line(&d, &s, item).starts_with(&format!("HM{:02} ", machine - 49)), "{}", line(&d, &s, item));
+                assert!(line(&d, &s, item).starts_with(&format!("No.{:02} ", machine - 49)), "{}", line(&d, &s, item));
                 assert!(is_hm_item(&d, item));
+                // An HM cannot be sold (price 0) or given (held_items::offer, tested there); the BAG's TM CASE menu has no TOSS.
+                assert_eq!(crate::shops::price(&d, item), 0, "HM {} sells", machine - 49);
             } else {
-                assert!(line(&d, &s, item).starts_with(&format!("TM{:02} ", machine + 1)), "{}", line(&d, &s, item));
+                assert!(line(&d, &s, item).starts_with(&format!("No.{:02} ", machine + 1)), "{}", line(&d, &s, item));
                 assert!(!is_hm_item(&d, item));
             }
             // Someone can learn it (every machine in FireRed has a learner), counted over the table.

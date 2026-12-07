@@ -1248,7 +1248,7 @@ pub(super) fn drive(
         323 => {
             let b = &bag_shown.shown;
             let names: Vec<&str> = b.rows.iter().map(|r| r.0.as_str()).collect();
-            sm.check("USE on the TM CASE opens its list: the HM first, then the TMs, each as FireRed writes it", b.pocket == "TM CASE" && names == ["HM01 CUT", "TM06 TOXIC"], format!("{} {names:?}", b.pocket));
+            sm.check("USE on the TM CASE opens its list: the HM first, then the TMs, each as FireRed writes it", b.pocket == "TM CASE" && names == ["HM No.01 CUT", "No.06 TOXIC"], format!("{} {names:?}", b.pocket));
             let wide = overflow(bag_shown.root);
             sm.check("the TM CASE: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-case-list");
@@ -1415,7 +1415,7 @@ pub(super) fn drive(
         348 => {
             let names: Vec<String> = bag_shown.shown.rows.iter().map(|r| r.0.clone()).collect();
             let kept = session.state.rules().tms_kept();
-            let want: Vec<&str> = if kept { vec!["HM01 CUT", "TM06 TOXIC"] } else { vec!["HM01 CUT"] };
+            let want: Vec<&str> = if kept { vec!["HM No.01 CUT", "No.06 TOXIC"] } else { vec!["HM No.01 CUT"] };
             sm.check("back on the TM CASE: the HM, and the TM too when the rules keep it", !team.open && bag_shown.shown.pocket == "TM CASE" && names == want, format!("{} {names:?}", bag_shown.shown.pocket));
             keys.press(KeyCode::ShiftLeft);
             sm.step = 349;

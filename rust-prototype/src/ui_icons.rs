@@ -30,7 +30,7 @@ pub enum Icon {
     KeyItem,
     Berry,
     Tm,
-    /// An HM's disc (tm_case.c ANIM_HM): a dark disc with a gold band, not a TM's.
+    /// An HM's disc (tm_case.c ANIM_HM): a gold disc with a darker rim, not a TM's.
     Hm,
     /// A TM's disc tinted by its move's type (tm_case.c TintDiscpriteByType): the type's index 0..=18.
     TmType(u8),
@@ -268,8 +268,8 @@ fn shapes(icon: Icon) -> Vec<(Shape, Option<[u8; 4]>)> {
             (Shape::Ring { c: v(0.5, 0.5), r: 0.24, w: 0.03 }, Some([255, 255, 255, 120])),
         ],
         Icon::Hm => vec![
-            (Shape::Circle { c: v(0.5, 0.5), r: 0.36 }, Some([0x3A, 0x3F, 0x4D, 255])),
-            (Shape::Ring { c: v(0.5, 0.5), r: 0.27, w: 0.05 }, Some(GOLD)),
+            (Shape::Circle { c: v(0.5, 0.5), r: 0.36 }, Some([0x8A, 0x5A, 0x08, 255])),
+            (Shape::Circle { c: v(0.5, 0.5), r: 0.30 }, Some(GOLD)),
             (Shape::Circle { c: v(0.5, 0.5), r: 0.1 }, Some(W)),
         ],
         Icon::TmType(ty) => {
