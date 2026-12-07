@@ -934,7 +934,9 @@ pub(super) fn drive(
             }
         }
         Step::StandByBen => {
-            let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.at);
+            // FR3D_TRAINER_LOCAL picks another trainer of Route 3 (8 = bug catcher COLTON with the net, 5 = GREG); BEN (9) when unset.
+            let who: u16 = std::env::var("FR3D_TRAINER_LOCAL").ok().and_then(|v| v.parse().ok()).unwrap_or(9);
+            let ben = field.actors.actors.iter().find(|a| a.object.local_id == who).map(|a| a.at);
             let map = s.world.map(&s.game.map);
             if let Some(at) = ben {
                 let spot = [Cell(2, 2), Cell(-2, 2), Cell(1, 3), Cell(-1, 3), Cell(2, 1), Cell(-2, 1), Cell(0, 2)]
