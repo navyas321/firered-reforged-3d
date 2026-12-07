@@ -216,6 +216,9 @@ pub(super) struct Field {
     /// The frames of the ride that have gone (the shake's count), and the floor the current-floor window names while it is up.
     pub(super) elevator_elapsed: u32,
     pub(super) lift_floor: Option<&'static str>,
+    /// setholewarp and setdivewarp (overworld.c gFixedHoleWarp, gFixedDiveWarp): the maps a fall through a hole and a dive lead to.
+    pub(super) fixed_hole: Option<[u8; 2]>,
+    pub(super) fixed_dive: Option<[u8; 2]>,
     /// The Pokemon League room's lighting (DoPokemonLeagueLightingEffect, league.rs): the palette it shows, ticked a game frame at a time.
     /// None outside the League rooms. The renderer reads `step` for the room's tint.
     pub(super) league_light: Option<firered_native_prototype::league::Lighting>,
@@ -415,6 +418,8 @@ impl Field {
             ferry_east: false,
             elevator_elapsed: 0,
             lift_floor: None,
+            fixed_hole: None,
+            fixed_dive: None,
             league_light: None,
             coins_box: false,
             powder_box: false,
@@ -3478,6 +3483,29 @@ pub(super) fn update(
             && field.waiting.is_none()
             && !replay.active
         {
+            // IcefallCaveIcePerStepCallback (field_tasks.c 183): thin ice cracks under a step and cracked ice breaks, and the player falls through.
+            {
+                let here = simulation.game.map.clone();
+                let source = simulation.world.map(&here).source.clone();
+                match firered_native_prototype::specials_rest::ice_step(&source, simulation.game.position, &mut session.state) {
+                    Ok(step) => {
+                        use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE, IceStep};
+                        let (cell, metatile) = match step {
+                            IceStep::Cracks(c) => (Some(c), CRACKED_ICE),
+                            IceStep::Breaks(c) => (Some(c), ICE_HOLE),
+                            IceStep::Nothing => (None, 0),
+                        };
+                        if let (Some(cell), Some(m)) = (cell, simulation.world.maps.iter_mut().find(|m| m.id == here)) {
+                            m.set_metatile(cell, metatile, false);
+                            simulation.dirty = true;
+                        }
+                    }
+                    Err(e) => {
+                        session.error = format!("Original ice step unavailable: {e}");
+                        return;
+                    }
+                }
+            }
             let map = simulation.world.map(&simulation.game.map);
             let behavior = map.behavior(simulation.game.position);
             let secret_base = map.source.contains("SecretBase_");
@@ -4479,6 +4507,20 @@ pub(super) fn update(
                         let target_map = field.actor_data.map_id(number)?.to_string();
                         simulation.game.escape_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
                     }
+                    Host::FixedWarp { hole, map } => {
+                        if hole {
+                            field.fixed_hole = Some(map);
+                        } else {
+                            field.fixed_dive = Some(map);
+                        }
+                    }
+                    // warphole: the fall takes the player's own tile on the map it leads to (SetWarpDestination with x, y = the player's).
+                    Host::HoleWarp { map } => {
+                        let number = map.or(field.fixed_hole).ok_or("warphole to MAP_UNDEFINED with no setholewarp before it")?;
+                        let at = simulation.game.position;
+                        warp_by_script(&mut field, &mut simulation, &mut session, number, at.0 as u16, at.1 as u16)?;
+                        return Ok(());
+                    }
                     Host::Special { name, destination } => match name.as_str() {
                         // GetPlayerFacingDirection (field_specials.c): DIR_SOUTH 1, DIR_NORTH 2, DIR_WEST 3, DIR_EAST 4, as VAR_FACING has them.
                         "GetPlayerFacingDirection" => {
@@ -5407,6 +5449,42 @@ pub(super) fn update(
                                 vm.call_label(data, "OwnScene_Credits_End")?;
                             }
                             return Ok(());
+                        }
+                        // OverworldWhiteOutGetMoneyLoss (overworld.c 271): STR_VAR_1 is the money the whiteout takes, for Text_WhitedOutLostMoney.
+                        "OverworldWhiteOutGetMoneyLoss" => {
+                            let loss = firered_native_prototype::specials_rest::whiteout_money_text(&session.state);
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = loss;
+                            }
+                        }
+                        // GetMartClerkObjectId (field_specials.c 1794): the local id of the clerk of this Mart.
+                        "GetMartClerkObjectId" => {
+                            let source = simulation.world.map(&simulation.game.map).source.clone();
+                            session.state.events.var_set(destination.unwrap_or(0x800d), firered_native_prototype::specials_rest::mart_clerk_object(&source))?;
+                        }
+                        // StickerManGetBragFlags (field_specials.c 1733): VAR_0x8004 to 0x8006 the three counts, and the result's three bits.
+                        "StickerManGetBragFlags" => {
+                            let (result, [clears, eggs, wins]) = firered_native_prototype::specials_rest::sticker_man_brags(&session.state);
+                            for (var, value) in [(0x8004, clears), (0x8005, eggs), (0x8006, wins)] {
+                                session.state.events.var_set(var, value)?;
+                            }
+                            session.state.events.var_set(destination.unwrap_or(0x800d), result)?;
+                        }
+                        // UpdateLoreleiDollCollection (field_specials.c 2512): her dolls appear as the HALL OF FAME is entered again and again.
+                        "UpdateLoreleiDollCollection" => {
+                            for flag in firered_native_prototype::specials_rest::lorelei_dolls_shown(session.state.hall_of_fame_entries()) {
+                                session.state.events.flag_clear(flag);
+                            }
+                        }
+                        // SetIcefallCaveCrackedIceMetatiles (field_tasks.c 152): the ice walked on before is cracked when the cave loads.
+                        "SetIcefallCaveCrackedIceMetatiles" => {
+                            let here = simulation.game.map.clone();
+                            if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
+                                for cell in firered_native_prototype::specials_rest::cracked_ice(&session.state) {
+                                    m.set_metatile(cell, firered_native_prototype::specials_rest::CRACKED_ICE, false);
+                                }
+                                simulation.dirty = true;
+                            }
                         }
                         "NullFieldSpecial"
                         | "SetUpTrainerMovement"
