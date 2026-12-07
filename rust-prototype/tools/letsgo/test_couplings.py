@@ -173,6 +173,34 @@ def test_the_rest_of_the_area_is_read_only_for_a_cell_nothing_nearer_fills():
     assert [(f['cell'], f['source']['model'], f['shrunk']) for f in out] == [([0, 0], 'far', False), ([6, 0], 'own', False)] and asked == [1], out
 
 
+def test_a_run_writes_the_walls_of_the_maps_it_makes_and_of_no_other(tmp_path=None, monkeypatch=None):
+    """The dock's walls file was written by a whole import in one process and by a run of the dock alone (which wrote every map's),
+    but not by the part of a whole import that makes the dock: the same map, three answers. Now a run writes the walls of the maps
+    it makes, the harbours among them, and an empty list is no map."""
+    import tempfile
+    harbour = next(iter(imp.HARBOURS))
+    order = imp.table_order()
+    assert imp.made_here(order, [harbour]) == [harbour]
+    assert imp.made_here(order, [order[3], harbour, order[1]]) == [order[1], order[3], harbour]
+    assert imp.made_here(order, None) == list(order) + list(imp.HARBOURS)
+    out = str(tmp_path) if tmp_path is not None else tempfile.mkdtemp()
+    json.dump({'a': {}, 'b': {}}, open(os.path.join(out, 'scenery.json'), 'w'))
+    for mid in 'ab':
+        json.dump(dict(res=1, grid=[[0.0]]), open(os.path.join(out, mid + '_height.json'), 'w'))
+    asked = []
+    kept = imp.world, imp.wall_faces.write_walls
+    imp.world, imp.wall_faces.write_walls = (lambda: {'a': {}, 'b': {}}), (lambda out, mid, *rest: asked.append(mid) or [])
+    try:
+        imp.write_walls(out, [], log=lambda line: None)
+        assert asked == []
+        imp.write_walls(out, ['b'], log=lambda line: None)
+        assert asked == ['b']
+        imp.write_walls(out, log=lambda line: None)
+        assert asked == ['b', 'a', 'b']
+    finally:
+        imp.world, imp.wall_faces.write_walls = kept
+
+
 def test_no_process_state_is_left_between_maps():
     """The two couplings were arguments and switches: what the maps before it in the PROCESS kept (kept_by_model, the plan pass's
     pickles) and which maps the RUN makes after it (`later` from the run's list). Neither exists any more."""

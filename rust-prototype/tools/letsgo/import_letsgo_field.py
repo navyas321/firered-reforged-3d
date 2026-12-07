@@ -2406,13 +2406,20 @@ def make_exterior(mid, models, out):
                 fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
 
 
+def made_here(order, want):
+    """The maps a run of `want` (None or empty: all) makes, the harbours with them: the maps whose walls file that run writes. The
+    harbours were left out, so a whole import in several parts never wrote the dock's walls file and one in a single process did."""
+    return [k for k in list(order) + list(HARBOURS) if not want or k in want]
+
+
 def write_walls(out, mids=None, log=print):
     """D-260: <map>_walls.json for every map of scenery.json (or `mids`), from the scenes as written: the blocked cells that still
     show nothing on a side one meets them from. The game stands its own filler on each (models.rs reads the file, world_fill.rs
-    fillers). A file of its own, so the files of a released map stay byte for byte what they were."""
+    fillers). A file of its own, so the files of a released map stay byte for byte what they were. `mids` None is every map; an
+    empty list is none (a run that made only a harbour once wrote every map's walls again because its list of table maps was empty)."""
     maps = world()
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
-    for mid in mids or list(manifest):
+    for mid in list(manifest) if mids is None else mids:
         if mid not in manifest or not os.path.exists(os.path.join(out, mid + '_height.json')):
             continue
         hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
@@ -2519,7 +2526,7 @@ def main(romfs, out, work, only=None, log=print):
             log(f'{mid}: the harbour of {HARBOURS[mid]["like"]} drawn at its own place: pier, sea and ship')
             json.dump(manifest, open(path, 'w'), indent=1)
     if not os.environ.get('FR3D_LETSGO_NO_WALLS'):
-        write_walls(out, [k for k in order if not want or k in want], log=log)
+        write_walls(out, made_here(order, want), log=log)
 
 
 if __name__ == '__main__':
