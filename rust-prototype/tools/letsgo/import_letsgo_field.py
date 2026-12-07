@@ -1137,7 +1137,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             yield from sorted(cands[1:], key=lambda c: building_area(models, c[0], c[1]))
         else:
             yield from cands[1:]
-    tried, best = [], None
+    tried, best, pin_best = [], None, None
     if pinned:
         free_doors = {(i % len(fm['tiles'][0]), i // len(fm['tiles'][0])) for i, b_ in enumerate(fm.get('behaviors') or []) if b_ in area_rules.DOOR_BEHAVIOURS}
         entry = dict(entry, cells=list(entry['cells']) + sorted(free_doors))
@@ -1174,6 +1174,8 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
                 kept = [p for p in parts if p['key'] in keep_k]
                 for kx, kz in area_rules.pinned_axes():
                     cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz)
+                    if cells and (pin_best is None or len(cells) < len(pin_best['cells'])):
+                        pin_best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False, axis=(kx, kz))
                     if not cells:
                         fitted = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False, axis=(kx, kz))
                         break
@@ -1182,7 +1184,8 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             if fitted:
                 log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} FITTED at its door face: scale {fitted["scale"]}, width x {fitted["axis"][0]:.2f} depth z {fitted["axis"][1]:.2f} (D-595)')
                 return fitted
-            log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} covers {len((best or {}).get("cells", [])) or "cells"} cell(s) one walks on after every uniform and pinned fit: STAND-IN for this building (D-595)')
+            log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} covers {len((pin_best or best or {}).get("cells", [])) or "cells"} cell(s) one walks on after every uniform and pinned fit: STAND-IN for this building (D-595)'
+                f'{" " + str((pin_best or {}).get("cells", [])[:6]) if pin_best else ""}')
             continue
         if own and cand is cands[0] and best is not None:
             log(f'entry {entry["at"]} ({entry["kind"]}): its own building keeps {len(best["cells"])} cell(s) one walks on under its walls at best scale {best["scale"]}: {best["cells"][:8]}')
@@ -1195,6 +1198,12 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
     # those cells listed (`cells`); a Gym half its size, a Center at six tenths, was a toy. Any other way in no building fits
     # keeps the kind's stand-in, the game's own door.
     if pinned:
+        if pin_best is not None:
+            # D-617: no entry is ever "not drawn" (the owner's missing-door fault; a missing building is worse than eaves over a path): the building
+            # of the kind that covers the fewest cells at its best pinned fit, the cells it still covers listed.
+            log(f'entry {entry["at"]} ({entry["kind"]}): keeps the building of {pin_best["rec"]["name"]} {pin_best["door"]["node"]} at its best pinned fit '
+                f'(scale {pin_best["scale"]}, axes {pin_best["axis"]}): {len(pin_best["cells"])} cell(s) one walks on stay under its walls: {pin_best["cells"][:6]}')
+            return pin_best
         return None      # D-595: every candidate was tried, fitted or logged as a stand-in for its building
     if own and best is not None:
         log(f'entry {entry["at"]} ({entry["kind"]}): its own building keeps {len(best["cells"])} cell(s) one walks on under its walls at its best scale {best["scale"]}: {best["cells"][:6]}')
@@ -1465,6 +1474,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         for rec_d in md['own_doors'].values():
             taken.setdefault(md['rec']['name'], set()).update(building_of(models, *rec_d))
     placed_buildings = []
+    area_rules.STRICT_PLACED = map_generation(mid) == 4
+    standin_tiles = []
     owned_doors = {door_key(rec_, d_) for md in md_list for rec_, d_ in md['own_doors'].values()}
     for e in all_entries:
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
@@ -1509,10 +1520,47 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         placed_buildings.append((rec, set(pl['keep'])))
         if not mine:
             report['standins'].append(b)
+            standin_tiles.append((tuple(e['at']), e['kind']))
         if rec['name'] in {m2['row']['model'] for m2 in md_list}:
             taken.setdefault(rec['name'], set()).update(pl['keep'])
         log(f'{mid}: entry {e["at"]} ({e["kind"]}): building of {rec["name"]} {d["node"]} at scale {k}'
             + (' (its own)' if mine else '') + (' SCALED DOWN' if pl['shrunk'] else ''))
+    # D-614 (maps batch 1): where a stand-in building takes an entry and the model's own building of that entry stands there too (its door
+    # was too far from the entry to pair), the model's own building is hidden WHOLE, every part of its group as one unit; the stand-in
+    # takes its place (D-595: a stand-in for that building alone; never some parts of a building hidden and others kept).
+    if map_generation(mid) == 4:
+        for md in md_list:
+            taken_here = taken.get(md['rec']['name'], set())
+            by_group = {}
+            for p in md['rec']['wparts']:
+                if p['verts']:
+                    by_group.setdefault(p['group'], []).append(p)
+            log(f'{mid}: D-614 looks at {len(by_group)} part groups for {len(standin_tiles)} stand-in entries ({sum(1 for ps in by_group.values() if any(chr(99) + "ombldg_gate" in q["path"].lower() or "labo" in q["path"].lower() for q in ps))} gate or lab groups)')
+            for (tx_, tz_), kind_ in standin_tiles:
+                for g_, ps in sorted(by_group.items()):
+                    keys = {(p['group'], p['first']) for p in ps}
+                    if keys & taken_here or keys & md['gone']:
+                        continue
+                    is_gate = any('combldg_gate' in q['path'].lower() for q in ps)
+                    is_lab = any('labo' in q['path'].lower() for q in ps)
+                    if not (is_gate and kind_ == 'gate') and not is_lab:
+                        continue      # only a gate (for a gate's entry) or the lab: a landmark (Silph Co.) keeps its own model
+                    x0, x1, z0, z1 = world_fit._bbox([v for p in ps for v in p['verts']])
+                    # its door may be too far from the entry to pair (a gate drawn up to PAIR_REACH+ cells from FireRed's): the nearest such entry
+                    near = math.hypot(max(x0 - tx_, 0.0, tx_ - x1), max(z0 - tz_, 0.0, tz_ - z1))
+                    if near <= 9.0 and (x1 - x0) <= 10 and (z1 - z0) <= 10:
+                        md['gone'] |= keys
+                        log(f'{mid}: the model own building at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} ({len(keys)} parts) stands at the entry {(tx_, tz_)} '
+                            f'({kind_}) a stand-in takes: hidden whole (D-614)')
+            # (the same rule for a gate no entry reaches at all: FireRed has no way in there, so the model's gate there has no place; whole too)
+            for g_, ps in sorted(by_group.items()):
+                keys = {(p['group'], p['first']) for p in ps}
+                if keys & taken_here or keys & md['gone'] or not any('combldg_gate' in q['path'].lower() for q in ps):
+                    continue
+                x0, x1, z0, z1 = world_fit._bbox([v for p in ps for v in p['verts']])
+                if (x1 - x0) <= 10 and (z1 - z0) <= 10:
+                    md['gone'] |= keys
+                    log(f'{mid}: the model own gate at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} ({len(keys)} parts) has no way in of FireRed: hidden whole (D-614)')
     # S-7: one grass for every patch. A patch of FireRed's tall grass (cells side by side) is drawn with the area's own
     # Let's Go grass when its models cover every cell of it, else with the kit's grass on every cell of it: never two
     # kinds in one patch.

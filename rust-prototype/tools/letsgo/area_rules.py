@@ -415,6 +415,9 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
 BUILDING_SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75)                 # SF-4a: one scale within a quarter
 
 
+STRICT_PLACED = False   # set by the importer for maps batch 1: a placed building's roofs over the cells one walks on count too
+
+
 def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0):
     """SF-4a: the cells one walks on (other than `free`, the entry's own) that a building covers half or more of with
     its standing triangles, placed so its door's face `src_face` lands on `dst_face` and scaled by k on all axes
@@ -429,8 +432,13 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx
                 continue        # S-22: a light-table sheet lies on the ground it is over: floor, not a wall
             t = [(dst_face[0] + k * kx * (v[0] - src_face[0]), k * v[1] + dy, dst_face[1] + k * kz * (v[2] - src_face[1])) for v in tri]
             cx, cz = sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3
-            for sx, sz in world_fit.low_samples(t, ground(cx, cz)):
+            g = ground(cx, cz)
+            for sx, sz in world_fit.low_samples(t, g):
                 samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
+            if STRICT_PLACED and max(v[1] for v in t) - g > world_fit.HIGH and min(v[1] for v in t) - g <= world_fit.OVERHEAD:
+                # maps batch 1: a roof or a porch the report counts (a whole triangle standing above a quarter tile, not wholly above head height)
+                for sx, sz in world_fit.tri_samples(t):
+                    samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
     free = set(free)
     cells = sorted(c for c, ss in samples.items() if c not in free and walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2)
     return cells, dy
@@ -729,8 +737,9 @@ def footprint(t, k):
                 if _STRICT_FILL and t['kind'] != 'fence' and max(v[1] for v in q) > world_fit.HIGH and min(v[1] for v in q) <= world_fit.OVERHEAD:
                     # the report's own measure (maps batch 1): a triangle that stands above a quarter tile and starts no higher than
                     # head height (2.0) covers all of its footprint: a crown sloping up from 1.0 covers the cell under its low edge
+                    lo_, hi_ = min(v[1] for v in q), max(v[1] for v in q)
                     for sx, sz in world_fit.tri_samples(q):
-                        cells.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), []).append((sx, sz, (world_fit.HIGH + world_fit.HEAD) / 2))
+                        cells.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), []).append((sx, sz, (lo_, hi_)))
         cache[key] = cells
     return cache[key]
 
@@ -755,6 +764,15 @@ def ways_in(fm):
     return out
 
 
+def _hits(y, foot, g, top):
+    """Whether a footprint point of height y (a number, or a strict triangle's (low, high)) over a cell of ground g counts against it: a number
+    between HIGH and `top`; a triangle (the report's own measure: its high above a quarter tile, its low not above OVERHEAD, whatever the ground
+    under it stands at)."""
+    if isinstance(y, tuple):
+        return foot + y[1] - g > world_fit.HIGH and foot + y[0] - g <= world_fit.OVERHEAD
+    return world_fit.HIGH < foot + y - g < top
+
+
 def reaches(fm, t, x, z, k, ground=None, taken=None, ways=()):
     """The cells one walks on that a thing placed at cell (x, z), scaled by k, stands on (SF-5a): half or more of the
     cell's samples hold its geometry between HIGH and head height above that cell's own ground, counted with what
@@ -770,7 +788,7 @@ def reaches(fm, t, x, z, k, ground=None, taken=None, ways=()):
             continue
         g = ground(cx, cz)
         top = float('inf') if (cx, cz) in ways else world_fit.HEAD
-        hit = {(sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts if world_fit.HIGH < foot + y - g < top}
+        hit = {(sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts if _hits(y, foot, g, top)}
         if len(hit | (taken or {}).get((cx, cz), set())) >= half:
             out.append((cx, cz))
     return out
@@ -786,7 +804,7 @@ def add_taken(fm, t, x, z, k, ground, taken, ways=()):
             g = ground(cx, cz)
             top = float('inf') if (cx, cz) in ways else world_fit.HEAD
             taken.setdefault((cx, cz), set()).update((sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts
-                                                     if world_fit.HIGH < foot + y - g < top)
+                                                     if _hits(y, foot, g, top))
 
 
 def blocks_walk(fm, t, x, z, k, ground=None, taken=None, ways=()):
