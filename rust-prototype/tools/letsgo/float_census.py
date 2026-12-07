@@ -53,9 +53,34 @@ def census(pieces, ground, offset=0.0, tolerance=TOLERANCE):
     return out
 
 
+# What a tree stands on is its stem: the leaves, the leaf cards and the shadow decal are drawn round and under it (the shadow table lies on the
+# ground, the card hangs from the crown) and say nothing about where the foot is. A boulder's foot is its rock part, not the grass blend that
+# shares its vertices.
+STEM = re.compile(r'stem|trunk|bark|root', re.I)
+NOT_FOOT = re.compile(r'shadow|leaf|card|grass', re.I)
+
+
+def foot_vertices(kind, parts):
+    """The vertices a piece's foot is the lowest of: [(material, [vertices])] of the node -> vertices. A tree: its stem's (all of its pieces when
+    it has no stem material, minus shadow, leaf and card parts); a hedge: all; a boulder: its rock part (the part whose material is not a grass)."""
+    if kind == 'tree':
+        stems = [v for m, v in parts if STEM.search(m.split('|')[-1])]
+        if stems:
+            return [x for v in stems for x in v]
+        rest = [v for m, v in parts if not NOT_FOOT.search(m)] or [v for _, v in parts]
+        return [x for v in rest for x in v]
+    if kind == 'boulder':
+        rock = [v for m, v in parts if not NOT_FOOT.search(m.split('|')[-1])] or [v for _, v in parts]
+        return [x for v in rock for x in v]
+    return [x for _, v in parts for x in v]
+
+
 def read_scene(path):
-    """([(kind, node name, [vertices])] of the standing pieces, [(x, y, z)] of the ground triangles' vertices), positions in tiles (the scene's
-    root node is applied)."""
+    """([(kind, node name, [foot vertices])] of the standing pieces, [(x, y, z)] of the ground triangles' vertices), positions in tiles (the scene's
+    root node is applied). A piece's vertices are the ones its triangles use (a node's primitives share one vertex buffer), see foot_vertices.
+    The map's ramp is not applied to either: the game turns the scene by the map's ramp and tilts the height grid by the same ramp
+    (models.rs scene_transform / Heights::tilt, both about the map's centre), so a piece's gap to the grid is the same with and without it, and
+    the level the game lifts both by drops out the same way."""
     b = open(path, 'rb').read()
     jl = struct.unpack('<I', b[12:16])[0]
     j = json.loads(b[20:20 + jl])
@@ -80,16 +105,21 @@ def read_scene(path):
     for n in j['nodes']:
         if 'mesh' not in n:
             continue
+        parts = {}
         for prim in j['meshes'][n['mesh']]['primitives']:
             mat = j['materials'][prim['material']]['name'] if 'material' in prim else ''
             kind = piece_kind(mat)
             if kind is None and not scenery_kinds.is_ground(mat):
                 continue
-            pos = [(p[0] * scale[0] + move[0], p[1] * scale[1] + move[1], p[2] * scale[2] + move[2]) for p in acc(prim['attributes']['POSITION'])]
+            pos = acc(prim['attributes']['POSITION'])
+            used = sorted({i[0] for i in acc(prim['indices'])}) if 'indices' in prim else range(len(pos))
+            vs = [(pos[i][0] * scale[0] + move[0], pos[i][1] * scale[1] + move[1], pos[i][2] * scale[2] + move[2]) for i in used]
             if kind is None:
-                ground.extend(pos)
+                ground.extend(vs)
             else:
-                pieces.append((kind, n.get('name', ''), pos))
+                parts.setdefault(kind, []).append((mat, vs))
+        for kind, ps in parts.items():
+            pieces.append((kind, n.get('name', ''), foot_vertices(kind, ps)))
     return pieces, ground
 
 
