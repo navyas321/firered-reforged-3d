@@ -14,7 +14,7 @@ WATCHED = ('rust-prototype/tools/letsgo/', 'installer/recipes.json')
 
 
 def touches_importer(files):
-    return any(f.replace('\', '/').startswith(WATCHED) for f in files)
+    return any(f.replace(chr(92), '/').startswith(WATCHED) for f in files)
 
 
 def rule19_ok(files, body):
@@ -23,7 +23,7 @@ def rule19_ok(files, body):
         return True
     for line in (body or '').splitlines():
         m = re.match(r'\s*(?:[-*]\s*)?Rule 19:\s*(.+)', line, re.I)
-        if m and re.search(r'[\/]|\w\.\w', m.group(1)):
+        if m and len(m.group(1).strip()) > 4 and re.search('[/' + chr(92) * 2 + ']|[A-Za-z0-9_][.][A-Za-z0-9_]', m.group(1)):
             return True
     return False
 
@@ -31,7 +31,7 @@ def rule19_ok(files, body):
 def test():
     imp, other = ['rust-prototype/tools/letsgo/import_x.py'], ['README.md']
     assert rule19_ok(other, '')
-    assert rule19_ok(['installer/recipes.json'], 'Rule 19: ran once, log C:\fb\c11.log') is True
+    assert rule19_ok(['installer/recipes.json'], 'Rule 19: ran once, log fb'+chr(92)+'c11.log') is True
     assert rule19_ok(imp, 'Summary\nRule 19: run in c11-setup/import.log\n')
     assert rule19_ok(imp, '- Rule 19: folder gym-run9/t')
     assert not rule19_ok(imp, '')
