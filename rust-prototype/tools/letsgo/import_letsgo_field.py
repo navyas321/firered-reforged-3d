@@ -111,7 +111,7 @@ MAPS = {
     'viridian_forest': dict(),
     'route3': dict(),
     'route2': dict(),
-    'mt_moon_1f': dict(),
+    'mt_moon_1f': dict(fills_from=['route3']),   # R1: its door is on Route 4, after it in the table; Route 3 ends at its foot and has the boulders
     'mt_moon_b1f': dict(),
     'digletts_cave_north_entrance': dict(),
     'digletts_cave_b1f': dict(),
@@ -1281,7 +1281,8 @@ def later_in_table(mid, order=None):
 
 def fill_sources(mid, maps, order=None):
     """R1 (fill pool): the maps whose kept things (`<map>_kept.json`) a map's fills may take, in the table's order: its true
-    neighbours (FireRed's connections and warps, world.json) and the maps its MAPS row names (`fills_from`), those BEFORE
+    neighbours (FireRed's connections and warps, world.json), the maps its MAPS row names (`fills_from`) and, through a
+    neighbour that is a cave, that cave's own sources, those BEFORE
     it in the table only (a map after it is not made yet in a whole run, so it is never read in any run)."""
     order = table_order() if order is None else order
     if mid not in order:
@@ -1293,6 +1294,11 @@ def fill_sources(mid, maps, order=None):
     if late:
         raise SystemExit(f"{mid}: fills_from names {late}, not before it in the table: a map takes fills only from maps made before it")
     near = {c['map'] for c in fm['connections']} | {wp['map'] for wp in fm.get('warps', [])} | named
+    # A cave keeps nothing of its own for another map (MC-8: its models are left out of its kept file), so a map beside a cave takes
+    # what that cave takes: a cave's lower floors fill from the maps its first floor fills from (the whole-import proof of R1 found
+    # Mt. Moon B1F and B2F, Diglett's Cave and Rock Tunnel B1F with no boulder at all: their only neighbours are caves).
+    for k in [k for k in before if k in near and maps[k].get('map_type') == 'MAP_TYPE_UNDERGROUND']:
+        near |= set(fill_sources(k, maps, order))
     return [k for k in before if k in near]
 
 
