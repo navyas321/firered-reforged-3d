@@ -137,7 +137,7 @@ impl Plugin for TitleGatePlugin {
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
             render.add_systems(ExtractSchedule, report_pipelines);
         }
-        app.init_resource::<StartLog>().add_systems(PreStartup, || note(format!("app built at {} ms", super::gpu_watch::since_start()))).add_systems(Update, trace.after(super::presentation::rebuild));
+        app.add_systems(Update, show_window).init_resource::<StartLog>().add_systems(PreStartup, || note(format!("app built at {} ms", super::gpu_watch::since_start()))).add_systems(Update, trace.after(super::presentation::rebuild));
         if self.0 {
             app.add_systems(Startup, cover.after(super::style_sheet::setup)).add_systems(Update, (update.after(super::presentation::rebuild), cover_motion.after(update)));
         }
@@ -253,6 +253,60 @@ fn update(
         if timed_out {
             let what = missing(&server, &residency, &people, snap.roots - snap.roots_over, (world, drawn, song, idle.0, !deferred.is_empty()));
             note(format!("not ready at the lift: {what}"));
+        }
+    }
+}
+
+/// ST-10: the window of a player's start is shown when the loading screen is whole.
+#[derive(Resource)]
+pub struct ShowWindow {
+    pending: bool,
+    calm: u32,
+    first_ms: Option<u128>,
+    shown_ms: Option<u128>,
+    asked: bool,
+}
+
+impl ShowWindow {
+    /// `pending`: the window was made hidden and waits to be shown (a player's start); a test run's never is.
+    pub fn new(pending: bool) -> Self {
+        Self { pending, calm: 0, first_ms: None, shown_ms: None, asked: false }
+    }
+}
+
+/// Milliseconds after the first frame at which the window is shown whatever is not ready.
+const SHOW_LATEST_MS: u128 = 1500;
+/// Milliseconds after it is shown at which a window that has no focus asks for it, once.
+const ASK_FOCUS_MS: u128 = 500;
+
+/// Whether the hidden window is shown now: the cover is drawn and nothing waits to be compiled for `CALM_FRAMES` frames in a row, or
+/// `SHOW_LATEST_MS` have passed since the first frame.
+fn show_now(calm: u32, waited_ms: u128, cover_drawn: bool) -> bool {
+    (cover_drawn && calm >= CALM_FRAMES) || waited_ms >= SHOW_LATEST_MS
+}
+
+/// Whether a shown window that is not focused asks for focus now (once).
+fn ask_focus(since_shown_ms: u128, focused: bool, asked: bool) -> bool {
+    !asked && !focused && since_shown_ms >= ASK_FOCUS_MS
+}
+
+fn show_window(mut show: ResMut<ShowWindow>, idle: Res<PipelinesIdle>, covers: Query<(), With<Cover>>, mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
+    let now = super::gpu_watch::since_start();
+    let Ok(mut window) = windows.single_mut() else { return };
+    if show.pending {
+        let first = *show.first_ms.get_or_insert(now);
+        show.calm = if idle.0 { show.calm + 1 } else { 0 };
+        if show_now(show.calm, now - first, !covers.is_empty()) {
+            window.visible = true;
+            show.pending = false;
+            show.shown_ms = Some(now);
+            note(format!("window shown at {now} ms"));
+        }
+    } else if let Some(at) = show.shown_ms {
+        if ask_focus(now - at, window.focused, show.asked) {
+            window.focused = true;
+            show.asked = true;
+            note(format!("window asked for focus at {now} ms"));
         }
     }
 }
@@ -441,6 +495,15 @@ mod tests {
     use super::*;
 
     /// The gate opens only after CALM_FRAMES frames in a row with everything ready; a frame that is not ready starts again.
+    #[test]
+    fn the_hidden_window_is_shown_when_the_cover_is_whole_or_after_one_and_a_half_seconds() {
+        assert!(!show_now(CALM_FRAMES, 100, false), "no cover drawn yet");
+        assert!(!show_now(CALM_FRAMES - 1, 100, true), "a pipeline still waits");
+        assert!(show_now(CALM_FRAMES, 100, true));
+        assert!(show_now(0, SHOW_LATEST_MS, false), "never later than 1.5 s");
+        assert!(ask_focus(ASK_FOCUS_MS, false, false) && !ask_focus(ASK_FOCUS_MS, false, true) && !ask_focus(ASK_FOCUS_MS, true, false) && !ask_focus(100, false, false), "focus is asked once, half a second on, only if missing");
+    }
+
     #[test]
     fn with_reduced_motion_the_lift_is_a_cut() {
         assert!(cover_alpha(0.01, true) == 0., "gone on the first frame");

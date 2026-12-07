@@ -1178,6 +1178,35 @@ fn main() {
     }
     // ResetMenuAndMonGlobals seeds transient wild RNG on session initialization.
     let field = field_screen::Field::new(persistence.state.rng.next16());
+    // ST-10: a player's start (not a test run) keeps its window hidden until the loading screen is whole (title_gate::show_window).
+    let player_start = !force_fullscreen && (!test_run(&args)
+                                && capture.is_none()
+                                && !smoke
+                                && !battle_smoke
+                                && !field_smoke
+                                && !scene_smoke
+                                && !pad_smoke
+                                && probe.is_none()
+                                && !grass_smoke
+                                && model_sheet.is_none()
+                                && model_probe.is_none()
+                                && look_sheet.is_none()
+                                && dense_smoke.is_none()
+                                && style_sheet.is_none()
+                                && !roam_smoke
+                                && !battle_flow
+                                && !battle_looks
+                                && !team_smoke
+                                && !service_smoke
+                                && !shop_smoke
+                                && !ride_smoke
+                                && !own_smoke
+                                && !exhibit_smoke
+                                && !choice_smoke
+                                && !slot_smoke
+                                && !bill_smoke
+                                && !pc_smoke
+                                && !launcher_smoke);
     App::new()
         .insert_resource(field_screen::Replay::new(
             field_smoke || scene_smoke,
@@ -1289,35 +1318,7 @@ fn main() {
                         // needs no focus). A test run asked to be fullscreen has to be shown. Every run that
                         // TEST_FLAGS calls a test run is hidden, so a new test mode is hidden without being
                         // added here (the story smoke was missing from the list below and drew on the screen).
-                        visible: force_fullscreen
-                            || (!test_run(&args)
-                                && capture.is_none()
-                                && !smoke
-                                && !battle_smoke
-                                && !field_smoke
-                                && !scene_smoke
-                                && !pad_smoke
-                                && probe.is_none()
-                                && !grass_smoke
-                                && model_sheet.is_none()
-                                && model_probe.is_none()
-                                && look_sheet.is_none()
-                                && dense_smoke.is_none()
-                                && style_sheet.is_none()
-                                && !roam_smoke
-                                && !battle_flow
-                                && !battle_looks
-                                && !team_smoke
-                                && !service_smoke
-                                && !shop_smoke
-                                && !ride_smoke
-                                && !own_smoke
-                                && !exhibit_smoke
-                                && !choice_smoke
-                                && !slot_smoke
-                                && !bill_smoke
-                                && !pc_smoke
-                                && !launcher_smoke),
+                        visible: force_fullscreen,
                         ..default()
                     }),
                     ..default()
@@ -1352,6 +1353,7 @@ fn main() {
         .add_plugins(gpu_surface::SurfaceGuard)
         // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
         .add_plugins(title_gate::TitleGatePlugin(launcher_smoke || (!qa && !args.iter().any(|a| a == "--launcher"))))
+        .insert_resource(title_gate::ShowWindow::new(player_start))
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
