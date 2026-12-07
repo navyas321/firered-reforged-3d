@@ -8774,7 +8774,10 @@ mod chooser_tests {
         let lines = ["Braille_Text_Everything", "Braille_Text_HasMeaning1", "Braille_Text_Existence", "Braille_Text_HasMeaning2", "Braille_Text_BeingAlive", "Braille_Text_HasMeaning3", "Braille_Text_HaveDreams"];
         let field = firered_native_prototype::field::Data::source();
         let widths: Vec<u16> = lines.iter().map(|l| firered_native_prototype::braille::width(&firered_native_prototype::braille::encode(field.text(field.labels[*l]).unwrap()).unwrap())).collect();
-        assert_eq!(talk.cursors, widths.iter().map(|w| (w + 27, 130)).collect::<Vec<_>>());
+        // The rig sees the cursor once a frame: a cursor put at the place the last one was (the same width) is one sighting.
+        let mut want: Vec<(u16, u16)> = widths.iter().map(|w| (w + 27, 130)).collect();
+        want.dedup();
+        assert_eq!(talk.cursors, want);
         assert!(app.world().resource::<Field>().braille_cursor.is_none(), "the cursor is gone when the script ends");
     }
 
