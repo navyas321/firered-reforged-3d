@@ -130,6 +130,8 @@ enum Step {
     SetupFollower,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=clock`): hold the game's hour (the hidden `--hour` switch, set by the script) and let the light settle.
     SetHour(f32),
+    /// The party's slot becomes the follower (follower::choose): the README's follower still.
+    MakeFollower(usize),
     /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
 }
@@ -210,6 +212,9 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tourall") {
             return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::TourAll], min_checks: 1, max_frames: 4_000_000, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("readme") {
+            return Self { result: enabled.then_some(result), script: readme_script(), min_checks: 1, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("follower") {
             return Self { result: enabled.then_some(result), script: follower_script(), min_checks: 6, ..default() };
@@ -455,6 +460,16 @@ fn follower_script() -> Vec<Step> {
 /// 0.18.0 (play test C03, `FR3D_RIDE_SMOKE=clock`): the clock stepped through its four parts (03:00 night, 06:00 dawn, 12:30 day, 19:00 dusk) on
 /// Route 1, each pictured (ride-clock-*.png) and checked (the light is the hour's, the game's clock stands at it), then the same four hours in the
 /// player's house, where the hour is ignored (the room's own light). The hour is held as the hidden `--hour` switch holds it (TD-16).
+/// The README's two stills in one run (`FR3D_RIDE_SMOKE=readme`): RED riding the ARCANINE on Route 1 by day (readme-ride-pokemon.png), then on foot
+/// with the ARCANINE walking behind him (readme-follower-pokemon.png). The mon is whole and in frame in the game's own camera.
+fn readme_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::Setup, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::SetHour(12.5), Step::Wait(60)];
+    v.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(150), Step::Check("on the ARCANINE"), Step::WalkThree(KeyCode::ArrowUp), Step::Wait(20), Step::Shot("readme-ride-pokemon")]);
+    v.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(40), Step::MakeFollower(1), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)]);
+    v.extend([Step::Hold(KeyCode::ArrowUp, 50), Step::Wait(40), Step::Shot("readme-follower-pokemon")]);
+    v
+}
+
 fn clock_script() -> Vec<Step> {
     let hours: [(f32, &str); 4] = [(3., "night"), (6., "dawn"), (12.5, "day"), (19., "dusk")];
     let mut v = vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
@@ -1239,6 +1254,11 @@ pub(super) fn drive(
                     }
                 }
             }
+        }
+        Step::MakeFollower(slot) => {
+            let persistence::Session { state, .. } = &mut *session;
+            let _ = firered_native_prototype::follower::choose(&mut state.party, slot);
+            sm.next();
         }
         Step::SetHour(h) => {
             pin.0 = Some(h);
