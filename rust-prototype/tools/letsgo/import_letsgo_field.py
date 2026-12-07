@@ -1912,7 +1912,9 @@ def make_ship(mid, rows, models, out, work, wet=None):
     root = (row['root'][0], row['root'][1], SCALE)
     pier = models.get(spec['pier'][0], spec['pier'][1], root)
     pier_dst = os.path.join(out, '%s_pier.glb' % mid)
-    gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root)
+    # R4 (0.18.0): the pier's own truck (nodes truck_main, truck_glass) is not drawn: the one truck of the dock is FireRed's, on FireRed's
+    # own truck cells (55..57, 1..3 of the dock), drawn by the game (truck_draw.rs) where STRENGTH moves it (D-570(1)).
+    gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root, drop=lambda n, c: 'truck' in n.lower())
     sea = models.get(spec['sea'][0], spec['sea'][1], root)
     sea_dst = os.path.join(out, '%s_sea.glb' % mid)
     gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root,
