@@ -287,6 +287,9 @@ pub(super) struct Field {
     /// A script opened the party chooser while its fade held the screen black: FireRed's field comes back from the menu with
     /// FadeInFromBlack (FieldCB_ContinueScript), so the room fades in before the script's next line (the Day Care's cry).
     fade_in_after_choice: bool,
+    /// D-582: the Route 5 Day Care's hand-over is over and the scene around it starts: the Pokemon's kind, leaving or taking back, the man's
+    /// cell, the cell the Pokemon stands on and the door (day_care_walk.rs); follow_field takes it and draws the Pokemon.
+    pub(super) day_care_walk: Option<(u16, bool, firered_native_prototype::Cell, firered_native_prototype::Cell, firered_native_prototype::Cell)>,
     /// Bill's teleporter scene (Route 25's Sea Cottage): the machines' lamps, the cable's ball and the sliding doors, drawn
     /// by teleporter_screen.rs.
     pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
@@ -458,6 +461,7 @@ impl Field {
             item_pc: None,
             fade: Default::default(),
             fade_in_after_choice: false,
+            day_care_walk: None,
             teleporter: Default::default(),
             departure: Default::default(),
         }
@@ -1896,6 +1900,35 @@ fn forced_switch_back(field: &mut Field, battle: &mut firered_native_prototype::
 /// FLAG_SYS_SPECIAL_WILD_BATTLE (include/constants/flags.h 1334: SYS_FLAGS + 0x7): set by a script around the battle of a static
 /// Pokemon (the SNORLAX, the legendary birds) so the map's OnResume script removes it.
 const FLAG_SYS_SPECIAL_WILD_BATTLE: u16 = 0x807;
+
+/// D-582: the walk around the Route 5 Day Care's hand-over, from what the finished script did to the save: a Pokemon kept that was not (left) or
+/// one no longer kept (taken back). Its own script, and (kind, leaving, the man's cell, the Pokemon's cell, the door).
+#[allow(clippy::type_complexity)]
+fn day_care_hand_over(
+    field: &Field,
+    session: &Session,
+    simulation: &Simulation,
+    scripted: bool,
+) -> Option<(String, (u16, bool, firered_native_prototype::Cell, firered_native_prototype::Cell, firered_native_prototype::Cell))> {
+    use firered_native_prototype::{day_care_walk, Cell};
+    let map = simulation.world.map(&simulation.game.map);
+    if !scripted || map.source != "Route5_PokemonDayCare" {
+        return None;
+    }
+    let before = field.before.as_ref()?.route5_day_care.as_ref().map(|k| k.mon.species);
+    let after = session.state.route5_day_care.as_ref().map(|k| k.mon.species);
+    let (species, leaving) = match (before, after) {
+        (None, Some(s)) => (s, true),
+        (Some(s), None) => (s, false),
+        _ => return None,
+    };
+    let man = field.actors.actors.iter().find(|a| a.present && a.object.local_id == 1)?.at;
+    let player = simulation.game.position;
+    let door = day_care_walk::door_for(man, player);
+    day_care_walk::plan(map, man, door, leaving, player)?;
+    let seed = [Cell(0, -1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| man.offset(d)).find(|c| map.terrain_walkable(*c) && *c != player)?;
+    Some((day_care_walk::script_for(door, man, leaving), (species, leaving, man, seed, door)))
+}
 
 /// gBattleOutcome for a script's `GetBattleOutcome` (include/constants/battle.h 76-85): B_OUTCOME_WON 1, B_OUTCOME_LOST 2,
 /// B_OUTCOME_RAN 4, B_OUTCOME_CAUGHT 7; 0 while no battle has ended.
@@ -4051,7 +4084,13 @@ pub(super) fn update(
                         warp_by_script(&mut field, &mut simulation, &mut session, map, x, y)?;
                         return Ok(());
                     }
+                    // D-582: FireRed's Day Care script is over; what it did to the kept Pokemon starts the walk around it.
+                    let hand_over = day_care_hand_over(&field, &session, &simulation, prefs.actor_scenes && prefs.field_scripts);
                     field.stop();
+                    if let Some((script, walk)) = hand_over {
+                        simulation.game.pending_script = Some((script, SPEAKER_FROM_SCRIPT.into()));
+                        field.day_care_walk = Some(walk);
+                    }
                     // The player stays held while a map's entry scripts and scenes are still to be looked at.
                     simulation.game.script_locked = field.entering;
                     simulation.game.dialogue = None;

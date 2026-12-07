@@ -1601,6 +1601,7 @@ fn main() {
             }
         })
         .init_resource::<follow_field::Follow>()
+        .init_resource::<follow_field::DayCareScene>()
         .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
         .add_systems(Update, follow_field::talk.after(input).before(advance))
         .add_systems(Update, models::follower_model.after(follow_field::observe))

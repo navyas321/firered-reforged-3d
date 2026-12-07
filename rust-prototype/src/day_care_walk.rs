@@ -103,6 +103,89 @@ pub fn steps(walks: &[Walk]) -> u32 {
     walks.iter().map(|w| w.from + w.path.len() as u32).max().unwrap_or(0)
 }
 
+/// How fast a Pokemon walks the last cells to the door (tiles a second): FireRed's walk, 16 ticks a tile.
+pub const PACE: f32 = 60. / 16.;
+
+/// Where the drawn Pokemon is this frame and how it is turned.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shown {
+    pub at: [f32; 2],
+    pub face: [f32; 2],
+    pub moving: bool,
+}
+
+/// The Pokemon of the scene as the field draws it (the follower's own drawn model, no new kind of object): it follows the man's drawn place
+/// along his way one tile behind (`follower::Trail`); leaving, it walks the last tile to the door when he stands in it and is gone there;
+/// taking back, it is not there until it comes out of the door as he steps off it. `look` is one frame's look at the man.
+#[derive(Clone, Debug)]
+pub struct Escort {
+    trail: crate::follower::Trail,
+    map: String,
+    door: [f32; 2],
+    leaving: bool,
+    /// Taking back: the man has stood in the door and the Pokemon has come out.
+    out: bool,
+    /// The man has stood in the door.
+    at_door: bool,
+    gone: bool,
+    /// Leaving: where the Pokemon is on its last tiles to the door.
+    last: Option<[f32; 2]>,
+}
+
+fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+impl Escort {
+    /// `seed`: where the Pokemon stands before the man sets off (leaving) and `man`: where he stands.
+    pub fn new(map: &str, man: [f32; 2], seed: [f32; 2], door: Cell, leaving: bool) -> Self {
+        let mut trail = crate::follower::Trail::default();
+        trail.reset(map, seed);
+        trail.observe(map, man, false, None);
+        Escort { trail, map: map.into(), door: [door.0 as f32, door.1 as f32], leaving, out: false, at_door: false, gone: false, last: None }
+    }
+
+    /// One look at the man (drawn at `man`, `dt` seconds after the last): the Pokemon's place, None when it is not on the map (not out yet,
+    /// or gone through the door).
+    pub fn look(&mut self, man: [f32; 2], dt: f32) -> Option<Shown> {
+        let at_door = dist(man, self.door) < 0.02;
+        if at_door {
+            self.at_door = true;
+        }
+        if self.leaving {
+            if self.gone {
+                return None;
+            }
+            if self.at_door && at_door {
+                // He stands in the door: it walks the last tile on its own and is gone through it.
+                let from = self.last.unwrap_or(self.trail.at());
+                let d = dist(from, self.door);
+                if d <= PACE * dt.max(1e-3) {
+                    self.gone = true;
+                    return None;
+                }
+                let step = PACE * dt.max(1e-3) / d;
+                let to = [from[0] + (self.door[0] - from[0]) * step, from[1] + (self.door[1] - from[1]) * step];
+                self.last = Some(to);
+                return Some(Shown { at: to, face: [(self.door[0] - from[0]) / d, (self.door[1] - from[1]) / d], moving: true });
+            }
+            self.trail.observe(&self.map, man, false, None);
+            return Some(Shown { at: self.trail.at(), face: self.trail.facing(), moving: self.trail.moving() });
+        }
+        // Taking back: it comes out of the door as he steps off it.
+        if !self.out {
+            if self.at_door && dist(man, self.door) > 0.3 {
+                self.out = true;
+                self.trail.reset(&self.map, self.door);
+            } else {
+                return None;
+            }
+        }
+        self.trail.observe(&self.map, man, false, None);
+        Some(Shown { at: self.trail.at(), face: self.trail.facing(), moving: self.trail.moving() })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +266,65 @@ mod tests {
                 }
                 let n = steps(&walks);
                 assert!(n >= 6 && n < 40, "{n} steps");
+            }
+        }
+    }
+
+    /// The drawn Pokemon of the scene: the man's drawn place goes along the plan's cells (a tile in 16 frames, the script's pause at the door,
+    /// the way back). Leaving, it follows him one tile behind to the door and is gone after, for every later frame; taking back, it is not
+    /// there while he fetches it, comes out of the door as he steps off it and follows one tile behind to where he stood.
+    #[test]
+    fn the_drawn_pokemon_follows_the_man_to_the_door_and_is_gone_after() {
+        let (world, id) = room();
+        let map = world.map(&id);
+        let man = Cell(4, 4);
+        let player = Cell(4, 5);
+        let door = door_for(man, player);
+        for leaving in [true, false] {
+            let walks = plan(map, man, door, leaving, player).unwrap();
+            let there = &walks[0].path;
+            let back = &walks.iter().rev().find(|w| w.who == Who::Man).unwrap().path;
+            let pause = if leaving { 48 } else { 64 };
+            // The man's drawn place frame by frame.
+            let mut frames: Vec<[f32; 2]> = vec![];
+            let along = |path: &Vec<Cell>, frames: &mut Vec<[f32; 2]>| {
+                for p in path.windows(2) {
+                    for f in 1..=16 {
+                        let k = f as f32 / 16.;
+                        frames.push([p[0].0 as f32 + (p[1].0 - p[0].0) as f32 * k, p[0].1 as f32 + (p[1].1 - p[0].1) as f32 * k]);
+                    }
+                }
+            };
+            along(there, &mut frames);
+            let door_frame = frames.len();
+            let stay = *frames.last().unwrap();
+            frames.extend(std::iter::repeat(stay).take(pause));
+            let back_from = frames.len();
+            along(back, &mut frames);
+            let seed = [man.0 as f32, man.1 as f32 - 1.];
+            let mut escort = Escort::new(&id, [man.0 as f32, man.1 as f32], seed, door, leaving);
+            let mut seen = vec![];
+            for (i, f) in frames.iter().enumerate() {
+                seen.push((i, escort.look(*f, 1. / 60.)));
+            }
+            if leaving {
+                // One tile behind him on the way (never ahead of him, never more than a tile and a bit off him), through the door at the pause.
+                for (i, s) in seen.iter().take(door_frame) {
+                    let s = s.expect("it is drawn on the way to the door");
+                    assert!(dist(s.at, frames[*i]) <= crate::follower::GAP + 0.05, "frame {i}: {:?} is off the man {:?}", s.at, frames[*i]);
+                }
+                let gone_at = seen.iter().position(|(_, s)| s.is_none()).expect("it goes through the door");
+                assert!(gone_at >= door_frame && gone_at < back_from, "it is gone at the door, frame {gone_at}");
+                assert!(seen[gone_at..].iter().all(|(_, s)| s.is_none()), "and stays gone");
+            } else {
+                // Not there while he goes to the door and waits; out at the door as he steps off it; one tile behind him after.
+                assert!(seen.iter().take(back_from).all(|(_, s)| s.is_none()), "not there while he fetches it");
+                let first = seen.iter().position(|(_, s)| s.is_some()).expect("it comes out");
+                assert!(first >= back_from && first < back_from + 8, "out as he steps off the door: frame {first}");
+                assert!(dist(seen[first].1.unwrap().at, [door.0 as f32, door.1 as f32]) < 0.01, "it comes out of the door");
+                for (i, s) in seen.iter().skip(first) {
+                    assert!(dist(s.unwrap().at, frames[*i]) <= crate::follower::GAP + 0.05, "frame {i}: off the man");
+                }
             }
         }
     }
