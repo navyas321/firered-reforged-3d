@@ -79,14 +79,14 @@ pub(super) fn draw(
     };
     if ui.root.is_none() {
         let full = Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() };
-        let key = |kind: u16, form: u8| super::models::species_form_key(&session.data, kind, form);
-        let from = session.state.party.get(run.slot).map_or_else(|| key(run.into, 0), |m| super::models::pokemon_key(&session.data, m));
-        let into = run.trade.as_ref().map_or(0, |t| t.into_form);
-        let pics = [portraits.of_kind(&server, &from), portraits.of_kind(&server, &key(run.into, into))];
+        // The two portraits are the trade's own two kinds (a boxed trade's too: the Pokemon sent is the box's, not the party slot's).
+        let (from, into) = super::evolution_screen::trade_keys(run, &session);
+        let pics = [portraits.of_kind(&server, &from), portraits.of_kind(&server, &into)];
         let root = c
             .spawn((full.clone(), GlobalZIndex(t::MENU_Z + 1), Visibility::Inherited))
             .with_children(|root| {
-                root.spawn((Piece::Backdrop, full.clone(), BackgroundColor(Color::BLACK)));
+                // As black as the first frame's update makes it (clear for a cable with no art yet): not one black frame before it.
+                root.spawn((Piece::Backdrop, full.clone(), BackgroundColor(Color::srgba(0., 0., 0., if cable.art == Art::None { 0. } else { 1. }))));
                 // The GBA's 240 by 160 box, the window's height, in the middle.
                 root.spawn(Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, ..default() }).with_children(|w| {
                     w.spawn(Node { height: percent(100.), aspect_ratio: Some(GBA.x / GBA.y), overflow: Overflow::clip(), ..default() }).with_children(|b| {
