@@ -22,6 +22,7 @@ pub fn data_file_from(setting: Option<&std::ffi::OsStr>, base: &std::path::Path,
 }
 use std::collections::{HashMap, HashSet};
 pub mod actors;
+pub mod warp_fx;
 pub mod swim;
 pub mod escape;
 pub mod photo;
