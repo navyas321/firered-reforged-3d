@@ -1,7 +1,7 @@
 //! The engine's soaks (BL-3039 proof 6, M5): many battles of random teams from the kinds' own moves, played to their
 //! end on the engine, under FireRed's rules or MODERN BATTLES; a turn that errs or a battle that never ends is a
 //! fault. Since E-1d (D-370) every battle is the engine's, so the side-by-side comparison with today's rules (the
-//! gate before M4) is gone with them. Run by hand: `cargo test --release --lib engine_sweep -- --ignored --nocapture`.
+//! gate before M4) is gone with them. Run in the slow job (or by hand): `cargo test --release --lib engine_sweep -- --ignored --nocapture`.
 
 
 use crate::battle::{self, Battle, Mon};
@@ -26,7 +26,7 @@ fn fighter(data: &battle::Data, index: usize, level: u16, set: usize) -> Mon {
 /// error, none may go on past 300 turns, and HP and PP stay in range. A side out of PP STRUGGLES (BL-3091), so
 /// that is no ending; the turns it happens in are counted. SOAK_BATTLES sets how many (default 2000).
 #[test]
-#[ignore = "by hand: the gate before M4 (proof 6)"]
+#[ignore = "slow: the soak, SOAK_BATTLES battles (the gate before M4, proof 6)"]
 fn soak_firered_original() {
     soak(false, false);
 }
@@ -34,7 +34,7 @@ fn soak_firered_original() {
 /// The soak over every move the engine claims: each fighter gets four of them at random (REFLECT, MIST, CHARGE,
 /// MINIMIZE, DISABLE... that no released kind knows yet).
 #[test]
-#[ignore = "by hand: the gate before M4 (proof 6)"]
+#[ignore = "slow: the soak, SOAK_BATTLES battles (the gate before M4, proof 6)"]
 fn soak_every_engine_move() {
     soak(true, false);
 }
@@ -44,21 +44,21 @@ fn soak_every_engine_move() {
 /// comparison runner sets them. Run it in a process of its own (`--exact`): the engine's data is set once per
 /// process, and the test refuses to run on FireRed's numbers.
 #[test]
-#[ignore = "by hand: M5, the soak under Modern (run alone)"]
+#[ignore = "slow: M5, the soak under Modern (run alone: the engine's data is set once per process)"]
 fn soak_modern() {
     soak(false, true);
 }
 
 /// M5: every move the engine claims, under Modern (run alone, as soak_modern).
 #[test]
-#[ignore = "by hand: M5, the soak under Modern (run alone)"]
+#[ignore = "slow: M5, the soak under Modern (run alone: the engine's data is set once per process)"]
 fn soak_every_engine_move_modern() {
     soak(true, true);
 }
 
 fn soak(every_move: bool, modern: bool) {
     let mut data = battle::Data::source();
-    let mut all = BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+    let mut all = BattleData::load(&crate::game_data("battle_all.json")).unwrap();
     // Under Modern both tables take Modern's numbers before the engine is given its data (as ma0's run_one_case).
     if modern {
         data = data.with_modern_numbers().unwrap();

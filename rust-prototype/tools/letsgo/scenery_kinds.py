@@ -155,37 +155,88 @@ def door_kind(name):
     return next((k for k, pats in table()['_doors'] if any(p.search(n) for p in pats)), None)
 
 
-SCENERY_RECIPE = 46  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
+RECIPES = os.path.join(HERE, '..', '..', '..', 'installer', 'recipes.json')   # Setup's table; the copy of these tools Setup carries has none beside it
+AREA_WORDS = ('all', 'kit', 'battle', 'spawns')   # what a row's `areas` may name besides a map
 
 
-def import_recipe(letsgo_dir):
-    """The recipe a Let's Go scenery import was made by: Setup's own note (letsgo/import.json) when there is one;
-    otherwise read from what the import wrote (every map with its fills' scenes: SCENERY_RECIPE, else older).
-    None when there is no import."""
+def scenery_rows(recipes=None):
+    """The rows of the letsgo_scenery group in Setup's table (installer/recipes.json), oldest first: every change to what the
+    scenery import makes, one row each. A row's id is its board piece's id; the rows that were recipe numbers are
+    `letsgo_scenery-<n>` and carry the number in `was`. None when the table is not beside these tools."""
+    path = recipes or RECIPES
+    if not os.path.exists(path):
+        return None
+    return next(r['rows'] for r in json.load(open(path, encoding='utf-8'))['recipes'] if r['group'] == 'letsgo_scenery')
+
+
+def import_note(letsgo_dir):
+    """What Setup's own note (letsgo/import.json) says made a Let's Go scenery import: (the frozen recipe number, the ids of the
+    rows it lists). A note without a number says 0. None when there is no note for the scenery."""
     note = os.path.join(letsgo_dir, 'import.json')
     if os.path.exists(note):
         try:
             for n in json.load(open(note, encoding='utf-8')):
-                if n.get('group') == 'letsgo_scenery' and isinstance(n.get('recipe'), int):
-                    return n['recipe']
-        except (ValueError, AttributeError):
+                if n.get('group') == 'letsgo_scenery':
+                    recipe = n.get('recipe')
+                    return (recipe if isinstance(recipe, int) else 0, [i for i in n.get('rows') or [] if isinstance(i, str)])
+        except (ValueError, AttributeError, TypeError):
             pass
+    return None
+
+
+def missing_rows(note, rows):
+    """The rows of the table an import's note lacks, in the table's order. A note with recipe R holds every row with `was` up
+    to R, and every row it lists by id."""
+    recipe, ids = note
+    return [r for r in rows if not (r.get('was') is not None and r['was'] <= recipe) and r['id'] not in ids]
+
+
+def older_import(letsgo_dir, rows=None):
+    """One line when the import here lacks a row of the table (which rows, what to do), else None: a tool that reads an import
+    says this instead of failing on a field the old import lacks. With Setup's note: the rows of the table the note does not
+    hold. Without one (an importer run by hand): read from what the import wrote (every map with its fills' scenes and its
+    models, else older)."""
+    again = 'make the scenery again (Setup, or tools/letsgo/import_letsgo_field.py).'
+    note = import_note(letsgo_dir)
+    if note is not None:
+        rows = scenery_rows() if rows is None else rows
+        lacks = missing_rows(note, rows) if rows is not None else []
+        if not lacks:
+            return None
+        ids = [r['id'] for r in lacks]
+        named = ', '.join(ids) if len(ids) <= 4 else '%s, %s ... %s' % (ids[0], ids[1], ids[-1])
+        made = 'recipe %d' % note[0] if not note[1] else 'the %d rows its note lists' % len(note[1])
+        return (f"The Let's Go scenery in {letsgo_dir} was made by {made} and lacks {len(ids)} row(s) of installer/recipes.json "
+                f"this tool needs ({named}): {again}")
     path = os.path.join(letsgo_dir, 'scenery.json')
     if not os.path.exists(path):
         return None
     manifest = json.load(open(path, encoding='utf-8'))
-    return SCENERY_RECIPE if manifest and all('models' in e and 'buildings' in e.get('fit', {}) for e in manifest.values()) else SCENERY_RECIPE - 1
-
-
-def older_import(letsgo_dir, need=SCENERY_RECIPE):
-    """One line when the import here is older than a tool needs (which recipe it has, which it needs, what to do),
-    else None: a tool that reads an import says this instead of failing on a field the old import lacks."""
-    have = import_recipe(letsgo_dir)
-    if have is None or have >= need:
+    if manifest and all('models' in e and 'buildings' in e.get('fit', {}) for e in manifest.values()):
         return None
-    what = f'recipe {have}' if os.path.exists(os.path.join(letsgo_dir, 'import.json')) else f'an importer older than recipe {need}'
-    return (f"The Let's Go scenery in {letsgo_dir} was made by {what}; this tool needs recipe {need}: make the scenery "
-            f"again (Setup, or tools/letsgo/import_letsgo_field.py).")
+    return (f"The Let's Go scenery in {letsgo_dir} was made by an older importer (its maps lack the fills' scenes or the models "
+            f"this tool reads): {again}")
+
+
+def row_faults(table, maps):
+    """What is wrong with the rows of a recipe table (the parsed installer/recipes.json), one plain line each; empty when it
+    is sound. A row's id is in the whole table once (it is a board piece's id, so two branches cannot pick the same one), and
+    every `areas` entry is "all", "kit", "battle", "spawns" or a map in `maps`."""
+    faults, seen = [], set()
+    for group in table['recipes']:
+        for row in group.get('rows', []):
+            rid = row.get('id')
+            if not rid or rid in seen:
+                faults.append('%s: row id %r is %s' % (group['group'], rid, 'in the table twice' if rid else 'missing'))
+            seen.add(rid)
+            areas = row.get('areas')
+            areas = [areas] if isinstance(areas, str) else areas
+            if not areas:
+                faults.append('%s: row %s names no areas' % (group['group'], rid))
+            for a in areas or []:
+                if a not in AREA_WORDS and a not in maps:
+                    faults.append('%s: row %s names %r, which is no map and none of %s' % (group['group'], rid, a, ', '.join(AREA_WORDS)))
+    return faults
 
 
 def unclassified(materials):

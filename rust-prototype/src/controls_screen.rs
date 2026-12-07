@@ -279,7 +279,7 @@ mod tests {
     /// height, and the bar's three texts across its width.
     #[test]
     fn every_line_of_every_page_fits_its_box() {
-        let intro = Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let intro = Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let measure = |ty: t::Type, text: &str| -> f32 {
             let font = if ty.bold { t::POPPINS_BOLD } else { t::POPPINS_MEDIUM };
             let face = ttf_parser::Face::parse(font, 0).unwrap();

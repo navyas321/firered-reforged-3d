@@ -291,7 +291,7 @@ mod tests {
         use crate::field::Data as Scripts;
         use crate::World;
         let (data, scripts) = (Data::source(), Scripts::source());
-        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
         let mut actors = Actors::default();
         actors.load_fixture(&data, "pallet", &mut world);
         let mut game = crate::Game::new(&world, "pallet");

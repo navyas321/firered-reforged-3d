@@ -231,7 +231,7 @@ mod tests {
     use crate::{Service, World};
 
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).unwrap()
+        World::load(&crate::game_data("world.json")).unwrap()
     }
 
     /// field_effect.c: the first ball at frame 0 and one more every 25, the jingle 32 after the last, three waves of 32,

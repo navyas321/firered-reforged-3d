@@ -286,7 +286,7 @@ mod tests {
     /// (or with a cast out, or a roaming touch begun) it is FireRed's refusal, and an item that is no rod is no rod.
     #[test]
     fn use_on_a_rod_casts_facing_water_and_is_refused_anywhere_else() {
-        let world = World::load(std::path::Path::new("data/world.json")).expect("world.json");
+        let world = World::load(&firered_native_prototype::game_data("world.json")).expect("world.json");
         let data = Data::source();
         let mut game = Game::new(&world, "viridian");
         game.position = Cell(10, 27);

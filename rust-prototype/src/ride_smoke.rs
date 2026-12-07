@@ -17,27 +17,6 @@ use firered_native_prototype::Cell;
 use firered_native_prototype::core::{OtId, Play, Pokemon};
 use std::path::PathBuf;
 
-/// A picture with fewer distinct colours than this is flat (a sky and the HUD, or black): the world was not drawn.
-const FLAT_BELOW: usize = 40;
-
-/// The flat pictures so far: each shot's name and its distinct colours (the observer on every screenshot fills it, the check reads it).
-static SHOT_COLOURS: std::sync::Mutex<Vec<(String, usize)>> = std::sync::Mutex::new(Vec::new());
-
-/// How many distinct colours a picture's pixels (4 bytes each) hold, sampled every 5th pixel of the middle band: the world's part of the
-/// window, not the HUD strips (the top 12% and the bottom 8%).
-fn distinct_colours(data: &[u8], width: usize, height: usize) -> usize {
-    let mut seen = std::collections::HashSet::new();
-    for y in (height * 12 / 100..height * 92 / 100).step_by(5) {
-        for x in (0..width).step_by(5) {
-            let at = (y * width + x) * 4;
-            if let Some(px) = data.get(at..at + 3) {
-                seen.insert([px[0] >> 2, px[1] >> 2, px[2] >> 2]);
-            }
-        }
-    }
-    seen.len()
-}
-
 /// The pictures a run took that are flat, named: a blank still must never let a capture or a tour report PASS.
 /// What --capture --shots really waits for (world_shots.rs): REAL seconds after the place is made, `FIRST` for the first place of the run (the area models and every
 /// texture load) and `NEW_MAP` for each next one (its pieces are made and drawn), counted on the clock and not in frames (a hidden run's frames are unpaced: 60
@@ -54,9 +33,7 @@ fn held_enough(waited: f32, first: bool) -> bool {
     waited >= if first { super::world_shots::FIRST } else { SETTLE_NEXT_SECS }
 }
 
-fn flat_pictures() -> Vec<String> {
-    SHOT_COLOURS.lock().map(|v| v.iter().filter(|(_, n)| *n < FLAT_BELOW).map(|(name, n)| format!("{name} ({n} colours)")).collect()).unwrap_or_default()
-}
+use super::flat_check::flat_pictures;
 
 /// One thing the script does; the frames between two steps are counted by the steps themselves.
 #[derive(Clone, Debug)]
@@ -662,14 +639,7 @@ pub(super) fn drive(
         keys.release(k);
     }
     let shot = |sm: &mut RideSmoke, c: &mut Commands, name: &str| {
-        let label = name.to_string();
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png")))).observe(move |cap: On<ScreenshotCaptured>| {
-            let (w, h) = (cap.image.width() as usize, cap.image.height() as usize);
-            let n = cap.image.data.as_deref().map_or(0, |d| distinct_colours(d, w, h));
-            if let Ok(mut v) = SHOT_COLOURS.lock() {
-                v.push((label.clone(), n));
-            }
-        });
+        super::flat_check::shoot(c, path.with_file_name(format!("{name}.png")));
         sm.shots.push(format!("{name}.png"));
     };
     if field.sighting() && !sm.sighted && p.field_scripts {
@@ -934,7 +904,9 @@ pub(super) fn drive(
             }
         }
         Step::StandByBen => {
-            let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.at);
+            // FR3D_TRAINER_LOCAL picks another trainer of Route 3 (8 = bug catcher COLTON with the net, 5 = GREG); BEN (9) when unset.
+            let who: u16 = std::env::var("FR3D_TRAINER_LOCAL").ok().and_then(|v| v.parse().ok()).unwrap_or(9);
+            let ben = field.actors.actors.iter().find(|a| a.object.local_id == who).map(|a| a.at);
             let map = s.world.map(&s.game.map);
             if let Some(at) = ben {
                 let spot = [Cell(2, 2), Cell(-2, 2), Cell(1, 3), Cell(-1, 3), Cell(2, 1), Cell(-2, 1), Cell(0, 2)]
@@ -1728,21 +1700,5 @@ pub(super) fn drive(
             sm.check(name, ok, detail);
             sm.next();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{FLAT_BELOW, distinct_colours};
-
-    /// A flat picture (a sky colour and nothing else, as the blank stills of 2026-12-07 were) counts few colours and is flat; a picture with a
-    /// varied world counts many and is not.
-    #[test]
-    fn a_flat_picture_is_flat_and_a_drawn_one_is_not() {
-        let (w, h) = (320usize, 180usize);
-        let flat: Vec<u8> = (0..w * h).flat_map(|_| [0x8A, 0xC8, 0xE0, 0xFF]).collect();
-        assert!(distinct_colours(&flat, w, h) < FLAT_BELOW);
-        let drawn: Vec<u8> = (0..w * h).flat_map(|i| { let (x, y) = ((i % w) as u8, (i / w) as u8); [x.wrapping_mul(3), y.wrapping_mul(5), x ^ y, 0xFF] }).collect();
-        assert!(distinct_colours(&drawn, w, h) >= FLAT_BELOW);
     }
 }

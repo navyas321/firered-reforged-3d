@@ -156,6 +156,16 @@ pub const FIRERED_TRAPPING: [&str; 6] = ["MOVE_BIND", "MOVE_WRAP", "MOVE_FIRE_SP
 /// list with the reason for each. FireRed's style: its placeholders, capitals for moves, a break where its box breaks.
 pub const ADDED_LINES: &[(&str, &str, &str)] = &[
     (
+        "STRINGID_MODERN_SIMPLE_BEAM",
+        "{B_DEF_NAME_WITH_PREFIX} acquired\\nSIMPLE!",
+        "SIMPLE BEAM (Modern's added moves, added-moves-swaps-splits): the ability it gives",
+    ),
+    (
+        "STRINGID_MODERN_ENTRAINMENT",
+        "{B_DEF_NAME_WITH_PREFIX} acquired\\n{B_DEF_ABILITY}!",
+        "ENTRAINMENT (Modern's added moves, added-moves-swaps-splits): the user's ability, which the target now has",
+    ),
+    (
         "STRINGID_MODERN_POWER_SWAP",
         "{B_ATK_NAME_WITH_PREFIX} swapped its\\nATTACK/SP. ATK changes!",
         "POWER SWAP (Modern's added moves, added-moves-swaps-splits): FireRed has no move that swaps stat changes",
@@ -474,7 +484,7 @@ mod tests {
     /// M1: the import's counts equal the original's, and every move reaches a script that exists.
     #[test]
     fn every_move_effect_kind_ability_and_hold_effect_is_there() {
-        let d = BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        let d = BattleData::load(&crate::game_data("battle_all.json")).unwrap();
         assert_eq!(d.moves.len() - 1, 354, "moves (and MOVE_NONE)");
         assert_eq!(d.effects.len(), 214, "move effects");
         // The 386 of the original and the 18 Alolan forms (FV-1) the game adds beside them.

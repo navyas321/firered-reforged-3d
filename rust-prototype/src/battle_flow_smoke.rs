@@ -483,7 +483,7 @@ pub(super) fn drive(
     let shot = |c: &mut Commands, sm: &mut BattleFlowSmoke, name: String| {
         if !sm.shots.contains(&name) {
             let file = path.with_file_name(format!("battle-flow-{name}.png"));
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+            crate::flat_check::shoot(c, file);
             sm.shots.push(name);
         }
     };
@@ -511,7 +511,7 @@ pub(super) fn drive(
                 sm.ball_shots += 1;
                 let name = format!("ball-{}-{:02}-{at}", case_name_of(sm), sm.ball_shots);
                 let file = path.with_file_name(format!("battle-flow-{name}.png"));
-                c.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+                crate::flat_check::shoot(&mut c, file);
                 sm.shots.push(name);
             }
         }

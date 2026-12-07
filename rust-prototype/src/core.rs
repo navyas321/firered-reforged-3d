@@ -338,7 +338,7 @@ impl Data {
         Some(self.encounter_songs.kinds.get(&t.encounter).copied().unwrap_or(self.encounter_songs.default))
     }
     pub fn source() -> Self {
-        let mut data: Self = serde_json::from_str(&crate::made(include_str!("../data/core.json"))).expect("pinned core tables");
+        let mut data: Self = serde_json::from_str(&crate::made(include_str!(concat!(env!("FR3D_DATA_DIR"), "/core.json")))).expect("pinned core tables");
         // MA-W: the moves Modern adds, numbered above FireRed's 354, and Let's Go's learn lists.
         crate::added_moves::add_to(&mut data).expect("Modern's added moves");
         // MG-3: the KEY STONE and the 15 Mega Stones.
@@ -1793,6 +1793,10 @@ pub struct State {
     /// GAME_STAT_HATCHED_EGGS (daycare.c AddHatchedMonToParty's scene): the eggs hatched. Absent in a save made before it: none.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub hatched_eggs: u32,
+    /// GAME_STAT_ENTERED_HOF (hall_of_fame.c): the times the HALL OF FAME was entered, which goes on past the `HOF_RECORDS` teams kept. Absent in a save
+    /// made before it: the records it has (`hall_of_fame_entries`).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub entered_hof: u32,
     /// CHAMPION_SAVEWARP (save_location.c 105-111, SetPostgameFlags; sevii_story.rs): set when Celio links the network to Hoenn (SV-6), the one
     /// effect of FireRed's postgame flags this game has. Absent in a save made before it: off.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -2385,6 +2389,10 @@ impl State {
         *s = Slot { item, quantity: count };
         true
     }
+    /// CheckPCHasItem (item.c 453): some slot of the PC holds the item with at least `count` of it.
+    pub fn pc_has(&self, item: u16, count: u16) -> bool {
+        self.pc_items.iter().any(|s| s.item == item && s.quantity >= count)
+    }
     /// RemovePCItem (item.c 416).
     pub fn pc_remove(&mut self, item: u16, count: u16) {
         if item == 0 {
@@ -2694,6 +2702,7 @@ impl State {
             route5_day_care: None,
             day_care: DayCare::default(),
             hatched_eggs: 0,
+            entered_hof: 0,
             champion_save_warp: false,
             // NewGameInitData: ResetFameChecker.
             fame_checker: Some(crate::fame_checker::FameChecker::new()),
@@ -2710,7 +2719,12 @@ impl State {
         mon.is_other_trainer(self.trainer_id, self.player_name())
     }
     /// EnterHallOfFame (hall_of_fame.c): the team (the first six) is recorded with the time played; the oldest of 50 goes.
+    /// GAME_STAT_ENTERED_HOF: the stat, or the records a save from before it holds.
+    pub fn hall_of_fame_entries(&self) -> u32 {
+        self.entered_hof.max(self.hall_of_fame.len() as u32)
+    }
     pub fn enter_hall_of_fame(&mut self) {
+        self.entered_hof = self.hall_of_fame_entries().saturating_add(1);
         self.hall_of_fame.push(HofRecord { play_seconds: self.play_seconds, team: self.party.iter().take(6).cloned().collect() });
         if self.hall_of_fame.len() > HOF_RECORDS {
             self.hall_of_fame.remove(0);

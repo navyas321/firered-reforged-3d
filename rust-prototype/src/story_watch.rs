@@ -395,7 +395,7 @@ pub(super) fn watch(
         // `raise` kept the fault it was given for the next frame; this frame writes it, so it is dropped (one record per fault).
         let _ = sm.take_fault();
         if !picture_asked {
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(PICTURE)));
+            crate::flat_check::shoot(&mut c, dir.join(PICTURE));
         }
         let state_at = match session.snapshot(&s.game) {
             Ok(bytes) => std::fs::write(dir.join(FAULT_STATE), bytes).ok().map(|()| FAULT_STATE),

@@ -301,7 +301,7 @@ pub(super) fn capture(
     let Some(dir) = ts.dir.clone() else { return };
     let _ = std::fs::create_dir_all(&dir);
     let file = format!("talk-{:02}.png", ts.taken);
-    c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(&file)));
+    crate::flat_check::shoot(&mut c, dir.join(&file));
     let now = time.elapsed_secs();
     let n = ts.taken;
     ts.pictures.push(serde_json::json!({
