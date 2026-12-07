@@ -8689,13 +8689,20 @@ mod tests {
     /// FireRed's 354 that the engine plays is shown to the director by an AttackAnimation of its own id, used by the foe and by the player.
     #[test]
     fn every_added_move_the_engine_plays_shows_an_attack_animation_for_both_sides() {
+        // The game's path for an added move: under MODERN BATTLES, on Modern's data (engine::active under set_modern(true)).
         let (d, all) = data();
-        let _ = DATA.set(Some(all.clone()));
+        let (d, all) = (d.with_modern_numbers().unwrap(), all.with_modern_numbers().unwrap());
+        set_modern(true);
         let names: Vec<String> = battle::modern_table()["added_moves"].as_object().unwrap().keys().cloned().collect();
-        let (mut played, mut missing) = (0, Vec::new());
+        let (mut played, mut missing, mut unclaimed) = (0, Vec::new(), Vec::<String>::new());
         for m in &names {
             if !claims(&all, m, true) {
+                unclaimed.push(m.clone());
                 continue;
+            }
+            // The look the director would draw for it: a row with parts.
+            if crate::move_looks::looks().row_for(m, false).is_none_or(|r| r.parts.is_empty()) {
+                missing.push(format!("{m}: no look row with parts"));
             }
             for foe_uses in [true, false] {
                 let (mine, theirs): (&[&str], &[&str]) = if foe_uses { (&["MOVE_GROWL"], &[m.as_str()]) } else { (&[m.as_str()], &["MOVE_GROWL"]) };
@@ -8714,7 +8721,7 @@ mod tests {
                 }
             }
         }
-        assert!(played > 100, "{played} added moves were played");
+        assert!(played > 100, "{played} added moves were played; the engine does not claim {} of {}: {unclaimed:?}", unclaimed.len(), names.len());
         assert!(missing.is_empty(), "{} with no animation: {missing:#?}", missing.len());
     }
 
