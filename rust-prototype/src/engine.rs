@@ -7431,7 +7431,11 @@ fn trace(b: &mut Battle, data: &BattleData) -> Result<(), String> {
 /// "X's INTIMIDATE cuts Y's ATTACK!"; a SUBSTITUTE, CLEAR BODY, HYPER CUTTER or WHITE SMOKE stops it); again
 /// while one is marked.
 fn intimidate(b: &mut Battle, data: &BattleData) -> Result<(), String> {
-    while let Some(holder) = (0..b.mons.len()).find(|&i| b.mons[i].ability == 22 && b.mons[i].status3 & STATUS3_INTIMIDATE_POKES != 0) {
+    // The target is the foe that is on the field when it fires: a holder whose foe has fainted and not been replaced yet (a double faint: the
+    // player's replacement is in before the foe's) keeps its mark and fires when the replacement is in, so the drop lands on the newcomer,
+    // never on the one that fell (the owner's find, 0.17.3: "intimidate cut the stack of the previously fainted pkmn, not the incoming one").
+    let foe_has_fallen = |b: &Battle, holder: usize| (0..b.mons.len()).any(|i| battle::side_of(i) != battle::side_of(holder) && !b.absent[i] && b.mons[i].hp == 0);
+    while let Some(holder) = (0..b.mons.len()).find(|&i| b.mons[i].ability == 22 && b.mons[i].status3 & STATUS3_INTIMIDATE_POKES != 0 && !foe_has_fallen(b, i)) {
         b.mons[holder].status3 &= !STATUS3_INTIMIDATE_POKES;
         // AbilityBattleEffects(ABILITYEFFECT_INTIMIDATE1, 0, ...) records INTIMIDATE for battler 0, whoever has it
         // (battle_util.c 2421-2422).
@@ -10711,6 +10715,33 @@ mod tests {
         b.mons[0].ability = 0;
         battle_start(&mut b, &all).unwrap();
         assert!(b.log.is_empty() && b.mons[1].stages[0] == 6);
+    }
+
+    /// The owner's find (0.17.3 on): INTIMIDATE cut the stage of the foe that had fainted, not the one that came in. A holder whose foe has
+    /// fallen and not been replaced keeps its mark (nothing is cut, nothing said); when the replacement is in, the drop lands on it. Through the
+    /// real path the game takes: the faint's end-of-action step with the foe down, then the foe's send-in.
+    #[test]
+    fn intimidate_waits_for_the_replacement_and_cuts_the_one_that_came_in() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 8);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Ekans", 12, &["MOVE_WRAP"], &all);
+        b.mons[0].ability = 22;
+        b.mons[0].status3 |= STATUS3_INTIMIDATE_POKES;
+        b.mons[1] = mon(&d, "Pidgey", 12, &["MOVE_GROWL"], &all);
+        b.mons[1].hp = 0;
+        b.log.clear();
+        fainted_actions_case6(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].stages[0], 6, "nothing is cut on the one that fell");
+        assert_ne!(b.mons[0].status3 & STATUS3_INTIMIDATE_POKES, 0, "the holder keeps its mark");
+        assert!(b.log.iter().all(|l| !l.contains("cuts")), "{:?}", b.log);
+        let mut next = mon(&d, "Rattata", 12, &["MOVE_TACKLE"], &all);
+        next.ability = 0;
+        b.send_in(&d, 1, next).unwrap();
+        assert_eq!(b.mons[1].species.to_uppercase(), "RATTATA");
+        assert_eq!(b.mons[1].stages[0], 5, "the drop lands on the incoming Pokemon");
+        assert_eq!(b.mons[0].status3 & STATUS3_INTIMIDATE_POKES, 0);
+        assert!(b.log.iter().any(|l| l.contains("cuts")), "{:?}", b.log);
     }
 
     /// CUTE CHARM: a contact hit on it makes a user of the other gender fall in love one time in three, with the
