@@ -113,6 +113,10 @@ enum Step {
     UseFame,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=flight`): a Story game with a CHARIZARD in the team, the THUNDERBADGE and the HM of FLY in the bag.
     SetupFlight,
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=tourall`): the map tour. Every map reachable from the player's bedroom by warps and connections (read from the map
+    /// data, none listed by hand), each entered at its spawn cell and pictured from four sides and above (tour-<map>-n|e|s|w|top.png); the
+    /// runner makes one contact sheet per map from them. `FR3D_TOUR_FROM` and `FR3D_TOUR_COUNT` cut the list into batches.
+    TourAll,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=follower`): a Story game with a PIDGEY that follows him, on Route 1.
     SetupFollower,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=clock`): hold the game's hour (the hidden `--hour` switch, set by the script) and let the light settle.
@@ -155,6 +159,14 @@ pub(super) struct RideSmoke {
     min_checks: usize,
     /// The hour the script holds (SetHour), for the clock checks.
     hour: f32,
+    /// A cap on the frames of a run (0: the usual 30 000); the map tour is long.
+    max_frames: u32,
+    /// The map tour: the maps to visit, the place in the list, the maps pictured and the maps that could not be.
+    tour: Vec<String>,
+    tour_i: usize,
+    tour_reachable: usize,
+    tour_reached: Vec<String>,
+    tour_failed: Vec<(String, String)>,
 }
 
 impl RideSmoke {
@@ -176,6 +188,9 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tour") {
             return Self { result: enabled.then_some(result), script: tour_script(), min_checks: 19 + 19 + 7, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tourall") {
+            return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::TourAll], min_checks: 1, max_frames: 4_000_000, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("follower") {
             return Self { result: enabled.then_some(result), script: follower_script(), min_checks: 6, ..default() };
@@ -534,7 +549,7 @@ pub(super) fn drive(
         sm.done = true;
         exit.write(if passed { AppExit::Success } else { AppExit::error() });
     };
-    if sm.frames > 30_000 {
+    if sm.frames > if sm.max_frames == 0 { 30_000 } else { sm.max_frames } {
         sm.check("finishes in time", false, format!("stopped at step {} {:?}", sm.at, sm.script.get(sm.at)));
         finish(sm, &mut exit, &session);
         return;
@@ -969,6 +984,91 @@ pub(super) fn drive(
             };
             sm.check(name, ok, detail);
             sm.next();
+        }
+        Step::TourAll => {
+            let env_n = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok());
+            if sm.tour.is_empty() && sm.tour_i == 0 && sm.tour_reachable == 0 {
+                // The reachable set, read from the map data: from the bedroom over every warp and connection into a map the data has.
+                let mut seen: Vec<String> = vec!["bedroom".to_string()];
+                let mut at = 0;
+                while at < seen.len() {
+                    let m = s.world.map(&seen[at]);
+                    let next: Vec<String> = m.warps.iter().map(|w| w.map.clone()).chain(m.connections.iter().map(|c| c.map.clone())).collect();
+                    for n in next {
+                        if !seen.contains(&n) && s.world.maps.iter().any(|m| m.id == n) {
+                            seen.push(n);
+                        }
+                    }
+                    at += 1;
+                }
+                seen.sort();
+                sm.tour_reachable = seen.len();
+                let from = env_n("FR3D_TOUR_FROM").unwrap_or(0);
+                let count = env_n("FR3D_TOUR_COUNT").unwrap_or(usize::MAX);
+                sm.tour = seen.into_iter().skip(from).take(count).collect();
+                p.third_person = true;
+                p.wild_encounters = false;
+                p.roaming = false;
+                sm.t = 0;
+                return;
+            }
+            let Some(map) = sm.tour.get(sm.tour_i).cloned() else {
+                // The list is done: the coverage, beside the result, and one check that says whether every map got its pictures.
+                let all: Vec<&str> = s.world.maps.iter().map(|m| m.id.as_str()).collect();
+                let doc = serde_json::json!({ "reachable_total": sm.tour_reachable, "visited": sm.tour, "reached": sm.tour_reached,
+                    "failed": sm.tour_failed.iter().map(|(m, why)| serde_json::json!({"map": m, "why": why})).collect::<Vec<_>>(), "maps_in_data": all.len() });
+                let _ = std::fs::write(path.with_file_name("tour-result.json"), serde_json::to_string_pretty(&doc).unwrap_or_default());
+                let ok = sm.tour_failed.is_empty() && sm.tour_reached.len() == sm.tour.len();
+                sm.check("tour: every map of the batch was pictured", ok, format!("{} of {} maps pictured ({} reachable in all), failed {:?}", sm.tour_reached.len(), sm.tour.len(), sm.tour_reachable, sm.tour_failed));
+                sm.next();
+                return;
+            };
+            // sm.t counts the frames on this map: 1 places him, then the scenery is waited for, then each view takes 14 frames.
+            let ready = |s: &Simulation, sm: &RideSmoke| {
+                let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
+                let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
+                (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240)
+            };
+            const VIEWS: [(&str, f32, f32); 5] = [("n", 0., 0.42), ("e", std::f32::consts::FRAC_PI_2, 0.42), ("s", std::f32::consts::PI, 0.42), ("w", 4.712_389, 0.42), ("top", 0., 1.5)];
+            if sm.t == 1 {
+                let spawn = s.world.map(&map).spawn;
+                s.place(&map, spawn, Some(Cell(0, 1)));
+                p.angle = 0.;
+                p.pitch = 0.42;
+                sm.sub = 0;
+            } else if sm.t > 1 && sm.sub == 0 {
+                if ready(&s, sm) {
+                    sm.sub = 1;
+                    sm.cell_from = None;
+                    sm.walked = Some(u64::from(sm.t));
+                } else if sm.t > 1800 {
+                    sm.tour_failed.push((map.clone(), "its scenery was not loaded after 1800 frames".to_string()));
+                    sm.tour_i += 1;
+                    sm.t = 0;
+                }
+            } else if sm.sub >= 1 {
+                // sub 1..=5: the view being taken; its frame inside is t minus where the scenery was ready.
+                let base = sm.walked.unwrap_or(0) as u32;
+                let view = (sm.sub - 1) as usize;
+                let (name, angle, pitch) = VIEWS[view];
+                let local = sm.t - base - 14 * (sm.sub - 1);
+                if local == 1 {
+                    p.angle = angle;
+                    p.pitch = pitch;
+                } else if local == 12 {
+                    shot(sm, &mut c, &format!("tour-{map}-{name}"));
+                } else if local >= 14 {
+                    if sm.sub as usize == VIEWS.len() {
+                        sm.tour_reached.push(map.clone());
+                        sm.tour_i += 1;
+                        sm.t = 0;
+                        p.angle = 0.;
+                        p.pitch = 0.42;
+                    } else {
+                        sm.sub += 1;
+                    }
+                }
+            }
         }
         Step::SetHour(h) => {
             pin.0 = Some(h);
