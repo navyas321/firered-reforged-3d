@@ -1176,6 +1176,39 @@ def place_building(models, cands, entry, fm, ground, log=print):
     return None
 
 
+def tree_fits(md, aparts, fm, ground, log, mid):
+    """SF-15: a tree standing on a cell FireRed blocks whose crown or branches below head height cover a cell one walks on is
+    centred on its cell and scaled down by up to 15% (area_rules.tree_fit); one that no such scale clears is left and logged
+    for a decision, never cut. Returns the parts with the fitted trees moved (md['shift'] carries the move to the scene)."""
+    behaviours = fm.get('behaviors') or []
+    w = len(fm['tiles'][0])
+    free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
+    moved = {}
+    for t in area_rules.things(aparts):
+        if t['kind'] != 'tree' or any(p['key'] in md['shift'] for p in t['parts']):
+            continue
+        parts = [p for p in t['parts'] if p['kind'] == 'tree']
+        if not parts:
+            continue
+        tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
+        if area_rules.walkable(fm, round(tx), round(tz)):
+            continue            # SF-5 takes a tree whose middle stands on a cell one walks on
+        f = area_rules.tree_fit(t['parts'], fm, ground, free)
+        if f is None:
+            continue
+        where = f'tree at ({tx:.1f}, {tz:.1f})'
+        if f['after'] > 0:
+            log(f'{mid}: {where} has {f["before"]} cell(s) one walks on under its crown below head height and no scale down to 85% clears them '
+                f'(best leaves {f["after"]}): left as it is, for a decision (SF-15)')
+            continue
+        tx0, tz0 = md['root'][0], md['root'][1]
+        for p in t['parts']:
+            moved[p['key']] = area_rules.moved_part(p, f)
+            md['shift'][p['key']] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
+        log(f'{mid}: {where} centred on its cell and scaled to {f["kx"]:.2f}: cells one walks on under its crown {f["before"]} -> 0 (SF-15)')
+    return [moved.get(p['key'], p) for p in aparts]
+
+
 def footprint_fits(md, aparts, placed, fm, ground, log, mid):
     """SF-14: a building no door places (the model's own gate, lab or house left where it is) whose walls stand on cells FireRed
     walks is fitted to its footprint (area_rules.footprint_fit): shifted up to two cells and scaled along one axis by up to 15%,
@@ -1484,6 +1517,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
         if not md['cave'] and north:
             aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid)
+            aparts = tree_fits(md, aparts, fm, ground, log, mid)
         ladder_keep = set()
         if cave:
             # MC-3: a ladder on (within a cell of) a FireRed warp to another floor of the cave is kept and moved onto that warp

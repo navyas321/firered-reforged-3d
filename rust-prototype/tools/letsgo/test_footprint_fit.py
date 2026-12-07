@@ -33,3 +33,21 @@ def test_sf14_a_building_one_cell_off_its_footprint_is_shifted_onto_it_and_one_t
     assert area_rules.footprint_fit([wall_box(1.6, 4.4, 0.6, 2.4)], fm, ground) is None
     big = area_rules.footprint_fit([wall_box(-1.0, 7.0, -1.0, 4.0)], fm, ground)
     assert big is not None and big['after'] > 0
+
+
+def test_sf15_a_tree_on_a_blocked_cell_is_scaled_down_until_its_crown_leaves_the_open_cells():
+    fm = dict(tiles=['.....', '.....', '..X..', '.....', '.....'])
+    ground = lambda x, z: 0.0
+    # trunk (miki) on the blocked cell (2, 2); a low crown disc 2.3 across (reaches 1.6 from the middle: over four open cells), 1 tile up
+    n = 12
+    tris = [('miki', ((1.9, 0.0, 1.9), (2.1, 0.0, 1.9), (2.1, 1.0, 2.1)))]
+    import math
+    for i in range(n):
+        a, b = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
+        r = 1.6
+        tris.append(('happa', ((2.0, 1.0, 2.0), (2.0 + r * math.cos(a), 1.0, 2.0 + r * math.sin(a)), (2.0 + r * math.cos(b), 1.0, 2.0 + r * math.sin(b)))))
+    part = dict(key=(0, 0), kind='tree', tris=tris, bbox=(0.4, 3.6, 0.4, 3.6), centre=(2.0, 2.0))
+    f = area_rules.tree_fit([part], fm, ground)
+    assert f is not None and f['before'] > 0
+    assert f['after'] == 0 or f['kx'] == 0.85          # cleared, or best at the 15% limit (logged for a decision)
+    assert 0.85 <= f['kx'] == f['kz'] <= 1.0

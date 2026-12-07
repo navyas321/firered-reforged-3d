@@ -462,11 +462,8 @@ def building_clusters(parts):
     return list(out.values())
 
 
-def footprint_fit(cluster, fm, ground, free=()):
-    """SF-14 (the footprint fit of a building no door places): a building whose standing walls cover a cell one walks on is moved
-    by up to two cells and scaled along one axis by up to 15% (about its middle) to the placement that covers the fewest such
-    cells (`free`: door cells, never counted); 0 left is a fit. Returns dict(dx, dz, kx, kz, cx, cz, before, after, parts) with the
-    smallest change that reaches the fewest cells, or None when the building covers none to begin with."""
+def _cover(cluster, fm, ground, free, cx=None, cz=None):
+    """The open-cell cover of a cluster of parts: (cells_at(dx, dz, kx, kz), cx, cz, pts); None with no standing sample."""
     import numpy as np
     pts = []
     for p in cluster:
@@ -482,7 +479,8 @@ def footprint_fit(cluster, fm, ground, free=()):
     pts = np.array(sorted(set(pts)), dtype=float)
     xs0 = [p['bbox'][0] for p in cluster] + [p['bbox'][1] for p in cluster]
     zs0 = [p['bbox'][2] for p in cluster] + [p['bbox'][3] for p in cluster]
-    cx, cz = (min(xs0) + max(xs0)) / 2, (min(zs0) + max(zs0)) / 2
+    if cx is None:
+        cx, cz = (min(xs0) + max(xs0)) / 2, (min(zs0) + max(zs0)) / 2
     free = set(free)
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     ok = np.array([[0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'XW' and (x, z) not in free for x in range(-2, w + 2)]
@@ -498,6 +496,18 @@ def footprint_fit(cluster, fm, ground, free=()):
         uniq, cnt = np.unique(key, return_counts=True)
         need = world_fit.SUB ** 2 / 2 / (kx * kz)
         return sum(1 for k, c in zip(uniq.tolist(), cnt.tolist()) if c > need and ok[k // (w + 4), k % (w + 4)])
+    return cells_at, cx, cz
+
+
+def footprint_fit(cluster, fm, ground, free=()):
+    """SF-14 (the footprint fit of a building no door places): a building whose standing walls cover a cell one walks on is moved
+    by up to two cells and scaled along one axis by up to 15% (about its middle) to the placement that covers the fewest such
+    cells (`free`: door cells, never counted); 0 left is a fit. Returns dict(dx, dz, kx, kz, cx, cz, before, after, parts) with the
+    smallest change that reaches the fewest cells, or None when the building covers none to begin with."""
+    cov = _cover(cluster, fm, ground, free)
+    if cov is None:
+        return None
+    cells_at, cx, cz = cov
     before = cells_at(0, 0, 1, 1)
     if before == 0:
         return None
@@ -511,6 +521,35 @@ def footprint_fit(cluster, fm, ground, free=()):
                     best = (cost, dict(dx=dx, dz=dz, kx=kx, kz=kz))
     out = dict(best[1], cx=cx, cz=cz, before=before, after=best[0][0], parts=[p['key'] for p in cluster])
     return out
+
+
+def tree_fit(parts, fm, ground, free=()):
+    """SF-15: a tree whose trunk stands on a cell FireRed blocks, with parts below head height over a cell one walks on: centred on
+    its trunk's cell and scaled down on the ground (x and z, about the cell's middle) by up to 15% to the first scale that leaves
+    none. Returns dict(dx, dz, kx, kz, cx, cz, before, after) (after 0 is a fit; the largest scale that reaches the fewest cells
+    otherwise), or None when it covers none to begin with."""
+    trunks = [p for p in parts if any('miki' in (n or '').lower() for n, _ in p['tris'])] or parts
+    tx = sum(p['centre'][0] for p in trunks) / len(trunks)
+    tz = sum(p['centre'][1] for p in trunks) / len(trunks)
+    cx, cz = float(round(tx)), float(round(tz))
+    cov = _cover(parts, fm, ground, free, cx, cz)
+    if cov is None:
+        return None
+    cells_at, _, _ = cov
+    before = cells_at(0, 0, 1, 1)
+    if before == 0:
+        return None
+    best = None
+    for dx, dz in ((0.0, 0.0), (cx - tx, cz - tz)):
+        for k in (1.0, 0.95, 0.9, 0.85):
+            n = cells_at(dx, dz, k, k)
+            if best is None or n < best[0]:
+                best = (n, dict(dx=dx, dz=dz, kx=k, kz=k))
+            if n == 0:
+                break
+        if best[0] == 0:
+            break
+    return dict(best[1], cx=cx, cz=cz, before=before, after=best[0])
 
 
 def moved_part(p, f):
