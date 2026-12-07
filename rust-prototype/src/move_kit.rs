@@ -60,6 +60,8 @@ pub(super) struct Kit {
     pub sphere: Handle<Mesh>,
     pub cone: Handle<Mesh>,
     pub ring: Handle<Mesh>,
+    /// A filled flat disc: what a ground mark is (a scorch drawn as the thin ring read as a halo).
+    pub disc: Handle<Mesh>,
     pub cylinder: Handle<Mesh>,
     pub slash: Handle<Mesh>,
     pub quad: Handle<Mesh>,
@@ -74,6 +76,7 @@ impl Kit {
             sphere: meshes.add(Sphere::new(1.).mesh().uv(24, 12)),
             cone: meshes.add(Cone::new(0.5, 1.)),
             ring: meshes.add(Annulus::new(0.82, 1.)),
+            disc: meshes.add(Circle::new(1.)),
             cylinder: meshes.add(Cylinder::new(1., 1.)),
             slash: meshes.add(slash_mesh()),
             quad: meshes.add(Rectangle::new(1., 1.)),

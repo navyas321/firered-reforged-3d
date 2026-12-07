@@ -103,6 +103,11 @@ pub struct BallPart(pub usize, pub usize, pub usize);
 
 const DOT: f32 = 18.;
 
+/// The rows a trainer battle shows: both sides', at every moment of the battle (the opening, a turn of moves, a faint, a send-out).
+pub fn rows(trainer: bool, own: Option<[Ball; SLOTS]>, foe: Option<[Ball; SLOTS]>) -> [Option<[Ball; SLOTS]>; 2] {
+    if trainer { [own, foe] } else { [None, None] }
+}
+
 /// Spawns each side's tray once, and each frame shows the trays in a trainer battle only and colours every dot from the live battle.
 pub fn draw(
     mut c: Commands,
@@ -116,8 +121,11 @@ pub fn draw(
     mut paints: Query<(&BallPart, &mut BackgroundColor, Option<&mut BorderColor>), Without<Dot>>,
     mut shown: Local<[Option<[Ball; SLOTS]>; 2]>,
 ) {
-    if trays.iter().next().is_none() {
-        for side in 0..2usize {
+    // Each side's tray is made once, when that side's card exists (one may be there a frame before the other: a side whose tray was left
+    // for later would show no row for the whole battle).
+    let have: Vec<usize> = trays.iter().map(|(t, _)| t.0).collect();
+    if have.len() < 2 {
+        for side in (0..2usize).filter(|side| !have.contains(side)) {
             let Some((card, _)) = cards.iter().find(|(_, p)| **p == battle_screen::CardPart::Card(side)) else { continue };
             c.entity(card).with_children(|card| {
                 card.spawn((
@@ -200,9 +208,8 @@ pub fn draw(
             }
             balls
         });
-        // The rows show at the opening and around a send-out only (the party status summary), not the whole battle.
-        let up = director.player.summary;
-        [Some(own).filter(|_| up[0]), foe.filter(|_| up[1])]
+        // D-575: in a trainer battle both rows stay up for the whole battle (the owner's find of 2026-12-07: they vanished after the opening).
+        rows(true, Some(own), foe)
     } else {
         [None, None]
     };
