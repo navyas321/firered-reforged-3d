@@ -31,6 +31,7 @@ use super::letsgo_material::{self, FieldMaterial};
 use super::models::{self, Catalog, Role};
 use super::persistence::Session;
 use super::sound_device::SoundPlayer;
+use super::trade_cable;
 use super::ui_icons::Icons;
 use super::ui_parts::{self as parts, Kit};
 use super::ui_tokens::{self as t, Fonts};
@@ -90,29 +91,6 @@ const PULSE_F0: f32 = 1.2;
 const PULSE_F1: f32 = 4.2;
 /// The model stands this much above the middle of the picture (the text box takes the bottom), as a share of the distance.
 const LIFT: f32 = 0.085;
-// The trade's table (seconds from its start; trade_scene.c DoTradeAnim_Wireless counts frames at 60 a second).
-/// "Bye-bye, X!": 80 frames after "X will be sent to Y." (STATE_BYE_BYE), and the Pokémon goes into its ball.
-const TRADE_BYE_AT: f32 = 80. / 60.;
-/// The Pokémon is taken into the ball over this long.
-const TRADE_IN_SECS: f32 = 0.5;
-/// The player's ball leaves (rising out of the picture) and the other ball comes down, crossing it; SE_WARP_OUT at the start of
-/// the crossing and SE_WARP_IN when they pass (STATE_WAIT_FADE_IN_TO_CROSSING, STATE_CROSSING_MON_PICS_MOVE).
-const TRADE_OUT_AT: f32 = 3.0;
-const TRADE_OUT_SECS: f32 = 1.6;
-const TRADE_DROP_AT: f32 = 3.4;
-const TRADE_PASS_AT: f32 = 3.9;
-/// The ball lands and bounces four times (sTradeBallVerticalVelocityTable's four bounces, SE_BALL_BOUNCE_1 to 4), then rests.
-const TRADE_LAND_AT: f32 = 4.6;
-const TRADE_BOUNCES: [(f32, f32, f32); 4] = [(4.6, 0.35, 0.55), (4.95, 0.35, 0.3), (5.3, 0.3, 0.16), (5.6, 0.3, 0.07)];
-/// The ball opens (SE_BALL_OPEN) and the other Pokémon stands out of it, white at first.
-const TRADE_OPEN_AT: f32 = 6.4;
-/// "Y sent over Z." with Z's cry (STATE_NEW_MON_MSG).
-const TRADE_SENT_OVER_AT: f32 = 6.6;
-/// "Take good care of Z!": the cry, then the fanfare, then 250 frames (STATE_TAKE_CARE_OF_MON).
-const TRADE_CARE_AT: f32 = TRADE_SENT_OVER_AT + 1.2 + 250. / 60.;
-/// 60 frames later the line waits for A (STATE_AFTER_NEW_MON_DELAY, STATE_END_LINK_TRADE).
-const TRADE_END_AT: f32 = TRADE_CARE_AT + 60. / 60.;
-const _: () = assert!(TRADE_BYE_AT + TRADE_IN_SECS < TRADE_OUT_AT && TRADE_DROP_AT < TRADE_PASS_AT && TRADE_PASS_AT < TRADE_LAND_AT && TRADE_BOUNCES[3].0 + TRADE_BOUNCES[3].1 < TRADE_OPEN_AT && TRADE_OPEN_AT < TRADE_SENT_OVER_AT);
 /// How many lights fly in, and how many specks of dust fall.
 const LIGHTS: u32 = 56;
 const DUST: u32 = 44;
@@ -246,67 +224,41 @@ pub(super) fn look_at(t: f32) -> Look {
     }
 }
 
-/// The stage `t` seconds into a trade: the player's Pokémon taken into its ball (it shrinks and whitens), the other one standing out
-/// of its ball white and draining to its colours; the balls themselves are `trade_balls`.
-pub(super) fn trade_look(t: f32) -> Look {
-    let t = t.clamp(0., TRADE_END_AT);
-    let ramp = |from: f32, to: f32| smooth((t - from) / (to - from));
-    let bell = |centre: f32, width: f32| (1. - (t - centre).abs() / width).clamp(0., 1.);
-    let taken = ramp(TRADE_BYE_AT, TRADE_BYE_AT + TRADE_IN_SECS);
+/// The stage `t` seconds into a trade (trade_cable::stage): the player's Pokémon taken into its ball (it shrinks and whitens), the
+/// other one standing out of its ball white and draining to its colours; the balls themselves are `trade_cable::stage(t).balls`.
+pub(super) fn trade_look(m: trade_cable::Mode, t: f32) -> Look {
+    let v = trade_cable::stage(m, t);
     Look {
-        old_size: 1. - taken,
-        old_white: taken,
-        new_size: ramp(TRADE_OPEN_AT, TRADE_OPEN_AT + 0.7),
-        new_white: 1. - ramp(TRADE_OPEN_AT + 0.2, TRADE_OPEN_AT + 1.4),
+        old_size: v.old_size,
+        old_white: v.old_white,
+        new_size: v.new_size,
+        new_white: v.new_white,
         ball: 0.,
-        glow: 0.45 * bell(TRADE_BYE_AT + 0.25, 0.45) + 0.6 * bell(TRADE_OPEN_AT + 0.3, 0.7),
+        glow: v.glow,
         charge: 0.,
         rays: 0.,
         warm: 0.,
-        dust: ramp(TRADE_OPEN_AT + 0.6, TRADE_OPEN_AT + 1.4),
+        dust: if v.focus_new && m == trade_cable::Mode::Fire { smooth((t - trade_cable::start(m, trade_cable::Beat::Show) - 0.3) / 0.8) * (1. - smooth((t - trade_cable::start(m, trade_cable::Beat::NewMsg)) / 2.)) } else { 0. },
         flash: 0.,
         dolly: DOLLY_REST,
-        focus_new: t >= TRADE_OPEN_AT,
+        focus_new: v.focus_new,
     }
 }
 
-/// Where the two balls are `t` seconds into a trade: (size 0 to 1, x, height of its foot), the distances in model heights. The
-/// player's ball takes the Pokémon in, rests, then rises out of the picture; the other ball comes down from above crossing it,
-/// lands, bounces four times (`TRADE_BOUNCES`: start, length, height), rests, and shuts out at the opening.
-pub(super) fn trade_balls(t: f32) -> [(f32, f32, f32); 2] {
-    let ramp = |from: f32, to: f32| smooth((t - from) / (to - from));
-    const REST: f32 = 0.0;
-    const TOP: f32 = 2.0;
-    // The player's ball: grows where the Pokémon stood, drops to the floor beside it, rests, rises away.
-    let mine = {
-        let size = ramp(TRADE_BYE_AT, TRADE_BYE_AT + TRADE_IN_SECS) * (1. - ramp(TRADE_OUT_AT + TRADE_OUT_SECS - 0.2, TRADE_OUT_AT + TRADE_OUT_SECS));
-        let drop = ramp(TRADE_BYE_AT + 0.2, TRADE_BYE_AT + 0.8);
-        let rise = ramp(TRADE_OUT_AT, TRADE_OUT_AT + TRADE_OUT_SECS);
-        (size, lerp(0., -0.45, rise) + lerp(0., -0.2, drop), lerp(0.5, REST, drop) + TOP * rise * rise)
-    };
-    // The other ball: it falls (quickening) from the top, crossing the first, then bounces.
-    let fall = ((t - TRADE_DROP_AT) / (TRADE_LAND_AT - TRADE_DROP_AT)).clamp(0., 1.);
-    let mut height = lerp(TOP, REST, fall);
-    for (start, length, hop) in TRADE_BOUNCES {
-        if t >= start && t < start + length {
-            let u = (t - start) / length;
-            height = REST + hop * 4. * u * (1. - u);
-        }
-    }
-    let theirs = ((t >= TRADE_DROP_AT) as u8 as f32 * (1. - ramp(TRADE_OPEN_AT, TRADE_OPEN_AT + 0.4)), lerp(0.45, 0., fall), height);
-    [mine, theirs]
+/// How a run's trade is shown (FireRed's cable part for anything that is not a trade).
+pub(super) fn trade_mode(run: &Run) -> trade_cable::Mode {
+    run.trade.as_ref().map_or_else(Default::default, |t| t.mode)
 }
 
-/// FireRed's four lines of the trade (strings.c gText_XWillBeSentToY, gText_ByeByeVar1, gText_XSentOverY, gText_TakeGoodCareOfX) at `t`.
+/// FireRed's four lines of the trade (strings.c gText_XWillBeSentToY, gText_ByeByeVar1, gText_XSentOverY, gText_TakeGoodCareOfX) at `t`;
+/// none while the cable part is on (the window is cleared there).
 fn trade_line(run: &Run, trade: &Trade, t: f32) -> String {
-    if t < TRADE_BYE_AT {
-        format!("{} will be\nsent to {}.", run.name, trade.ot_name)
-    } else if t < TRADE_SENT_OVER_AT {
-        format!("Bye-bye, {}!", run.name)
-    } else if t < TRADE_CARE_AT {
-        format!("{} sent over {}.", trade.ot_name, trade.new_name)
-    } else {
-        format!("Take good care of {}!", trade.new_name)
+    match trade_cable::line(trade.mode, t) {
+        trade_cable::Line::Nothing => String::new(),
+        trade_cable::Line::WillBeSent => format!("{} will be\nsent to {}.", run.name, trade.ot_name),
+        trade_cable::Line::ByeBye => format!("Bye-bye, {}!", run.name),
+        trade_cable::Line::SentOver => format!("{} sent over {}.", trade.ot_name, trade.new_name),
+        trade_cable::Line::TakeCare => format!("Take good care of {}!", trade.new_name),
     }
 }
 
@@ -363,6 +315,8 @@ pub(super) struct Trade {
     pub balls: [u16; 2],
     /// The form of the Pokémon that comes (FV-3: an Alolan trader's).
     pub into_form: u8,
+    /// FireRed's cable part, or Let's Go's own trade scene where the player's files have it (`trade_scene::mode`).
+    pub mode: trade_cable::Mode,
     /// The sent Pokémon sits in a box (box, place) and is a copy here (D-566): it is read and replaced there, never in the party.
     pub boxed: Option<(usize, usize, firered_native_prototype::core::Pokemon)>,
 }
@@ -371,7 +325,7 @@ pub(super) struct Trade {
 impl PartialEq for Trade {
     fn eq(&self, other: &Self) -> bool {
         let boxed = |t: &Trade| t.boxed.as_ref().map(|(b, p, m)| (*b, *p, m.species, m.level));
-        self.ot_name == other.ot_name && self.new_name == other.new_name && self.balls == other.balls && self.into_form == other.into_form && boxed(self) == boxed(other)
+        self.ot_name == other.ot_name && self.new_name == other.new_name && self.balls == other.balls && self.into_form == other.into_form && self.mode == other.mode && boxed(self) == boxed(other)
     }
 }
 
@@ -396,16 +350,13 @@ pub(super) struct Shown {
 struct Cues {
     started: bool,
     cried: bool,
+    started_cry: bool,
     intro: bool,
     song_on: bool,
     swapped: bool,
     fanfare_waits: bool,
-    // A trade's sounds and its change, each once (`trade_update`).
-    bye: bool,
-    out: bool,
-    pass: bool,
-    bounces: u8,
-    opened: bool,
+    // A trade's sounds (trade_cable::cues, the frame each is due) and its cries, each once (`trade_update`).
+    cue: u16,
     sent_over: bool,
 }
 
@@ -475,7 +426,7 @@ pub(super) fn line(run: &Run, into_name: &str) -> String {
     if let Some(trade) = &run.trade {
         return match run.phase {
             Phase::Hold(t) => trade_line(run, trade, t),
-            _ => trade_line(run, trade, TRADE_END_AT),
+            _ => trade_line(run, trade, trade_cable::end_at(trade.mode)),
         };
     }
     match run.phase {
@@ -674,43 +625,27 @@ fn trade_update(run: &mut Run, cues: &mut Cues, incoming: &mut Option<firered_na
     match run.phase {
         Phase::Hold(s) => {
             let t = s + dt;
-            let fx = |sound: &mut SoundPlayer, name: &str| sound.sounds.effect(name);
-            if !cues.cried {
+            let m = run.trade.as_ref().map_or_else(Default::default, |t| t.mode);
+            if !cues.started_cry && t >= trade_cable::start(m, trade_cable::Beat::Msg) {
                 // STATE_SEND_MSG: the line and the cry of the Pokémon sent (an egg has none; the game has no eggs).
-                cues.cried = true;
+                cues.started_cry = true;
                 if let Some(m) = sent(run, session) {
                     sound.sounds.cry(m.species, CryMode::Normal, 0);
                 }
             }
-            if !cues.bye && t >= TRADE_BYE_AT {
-                cues.bye = true;
-                fx(sound, "SE_BALL");
+            // The sounds, each at its frame in FireRed's state list (trade_cable::cues).
+            let cue_list = trade_cable::cues(m);
+            while usize::from(cues.cue) < cue_list.len() && t * trade_cable::FPS >= cue_list[usize::from(cues.cue)].0 as f32 {
+                sound.sounds.effect(cue_list[usize::from(cues.cue)].1);
+                cues.cue += 1;
             }
-            if !cues.out && t >= TRADE_OUT_AT {
-                cues.out = true;
-                fx(sound, "SE_WARP_OUT");
-            }
-            if !cues.pass && t >= TRADE_PASS_AT {
-                cues.pass = true;
-                fx(sound, "SE_WARP_IN");
-            }
-            while usize::from(cues.bounces) < TRADE_BOUNCES.len() && t >= TRADE_BOUNCES[usize::from(cues.bounces)].0 {
-                fx(sound, ["SE_BALL_BOUNCE_1", "SE_BALL_BOUNCE_2", "SE_BALL_BOUNCE_3", "SE_BALL_BOUNCE_4"][usize::from(cues.bounces)]);
-                cues.bounces += 1;
-            }
-            if !cues.opened && t >= TRADE_OPEN_AT {
-                // The ball opens on the stage only: the party and the POKeDEX change when A ends the last line (below), as the C's
-                // STATE_TRY_EVOLUTION does after STATE_END_LINK_TRADE's wait for A (trade_scene.c 1776).
-                cues.opened = true;
-                fx(sound, "SE_BALL_OPEN");
-            }
-            if !cues.sent_over && t >= TRADE_SENT_OVER_AT {
-                // STATE_NEW_MON_MSG: the line and the cry of the one that came; the fanfare follows the cry (STATE_TAKE_CARE_OF_MON).
+            // STATE_DELAY_FOR_MON_ANIM: the cry of the one that came after the 61 frames; the fanfare follows the cry (STATE_TAKE_CARE_OF_MON).
+            if !cues.sent_over && t >= trade_cable::start(m, trade_cable::Beat::WaitCry) {
                 cues.sent_over = true;
                 sound.sounds.cry(run.into, CryMode::Normal, 0);
                 cues.fanfare_waits = true;
             }
-            run.phase = if t >= TRADE_END_AT { Phase::Done } else { Phase::Hold(t) };
+            run.phase = if t >= trade_cable::end_at(m) { Phase::Done } else { Phase::Hold(t) };
             false
         }
         // STATE_END_LINK_TRADE waits for A; STATE_TRY_EVOLUTION then calls TradeMons (1054): the Pokémon that came (at friendship 70:
@@ -746,7 +681,7 @@ fn trade_update(run: &mut Run, cues: &mut Cues, incoming: &mut Option<firered_na
 // ---- The stage ---------------------------------------------------------------------------------------------------------
 /// Where the stage stands, far from every map and from the portraits (render layer `LAYER_BASE + SLOT`).
 const AT: Vec3 = Vec3::new(6000., 0., 6000.);
-const SLOT: usize = 16;
+pub(super) const SLOT: usize = 16;
 /// Where a model that is not there yet waits.
 const HIDE: Vec3 = Vec3::new(0., -2000., 0.);
 /// The camera looks at the model from the front, a little from the side and above.
@@ -799,6 +734,10 @@ impl Stage {
     pub fn image(&self) -> Option<Handle<Image>> {
         self.parts.as_ref().map(|p| p.image.clone())
     }
+    /// The stage's own camera (the trade scene turns it off while Let's Go's scene draws into the same picture).
+    pub fn camera(&self) -> Option<Entity> {
+        self.parts.as_ref().map(|p| p.camera)
+    }
 }
 
 /// The full-screen white over the stage (the burst's flash), under the text box.
@@ -817,6 +756,20 @@ fn rnd(i: u32, k: u32) -> f32 {
 }
 
 /// A soft round glow (white, its alpha falling to nothing at the edge); `core` makes its middle stay bright longer.
+/// A ball's picture for a sphere (top to bottom): red, a dark band, white.
+fn ball_image() -> Image {
+    let (w, h) = (4usize, 64usize);
+    let mut data = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let v = (y as f32 + 0.5) / h as f32;
+        let px: [u8; 4] = if (v - 0.5).abs() < 0.05 { [30, 30, 36, 255] } else if v < 0.5 { [220, 40, 40, 255] } else { [245, 245, 245, 255] };
+        for _ in 0..w {
+            data.extend(px);
+        }
+    }
+    Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
+}
+
 fn glow_image(size: usize, core: f32) -> Image {
     let mut data = Vec::with_capacity(size * size * 4);
     for y in 0..size {
@@ -851,21 +804,23 @@ fn glow_material(mats: &mut Assets<StandardMaterial>, texture: &Handle<Image>, c
 /// The model of a kind put on the stage at `at`, or (a kind without one) its picture on a card.
 /// A ball for a trade: Let's Go's model of it (the kind of ball the Pokémon was caught in, the same keys the battle and the Center's
 /// healing use), or a plain sphere where not even the POKe BALL's is in the game. Both are the model's real size, 8.5 cm across.
-fn spawn_ball(c: &mut Commands, catalog: Option<&Catalog>, mats: &mut Assets<StandardMaterial>, sphere: &Handle<Mesh>, layers: &RenderLayers, ball: u16, at: Vec3) -> Actor {
+pub(super) fn spawn_ball(c: &mut Commands, catalog: Option<&Catalog>, mats: &mut Assets<StandardMaterial>, images: &mut Assets<Image>, sphere: &Handle<Mesh>, layers: &RenderLayers, ball: u16, at: Vec3) -> Actor {
     let key = super::battle_stage::ball_key(ball);
     if let Some(catalog) = catalog.filter(|cat| cat.has(key)) {
         let entity = models::spawn(c, catalog, key, Role::Portrait(SLOT), at);
         return Actor { entity, height: BALL_SIZE, middle: 0., base: None, picture: None, owned: HashMap::new() };
     }
-    let material = mats.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() });
+    // No ball model here: a plain ball, red above and white below its band.
+    let picture = images.add(ball_image());
+    let material = mats.add(StandardMaterial { base_color: Color::WHITE, base_color_texture: Some(picture), unlit: true, ..default() });
     let entity = c.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(material), Transform::from_translation(at).with_scale(Vec3::splat(BALL_SIZE)), Visibility::Inherited, layers.clone())).id();
     Actor { entity, height: BALL_SIZE, middle: BALL_SIZE * 0.5, base: Some(Vec3::splat(BALL_SIZE)), picture: None, owned: HashMap::new() }
 }
 
 /// The ball model is 8.5 cm across at its own size (battle_stage.rs BALL_SCALE).
-const BALL_SIZE: f32 = 0.085;
-/// A trade's ball is drawn this share of the height of the Pokémon in view across.
-const TRADE_BALL_SHARE: f32 = 0.25;
+pub(super) const BALL_SIZE: f32 = 0.085;
+/// The stage camera's vertical field of view.
+const CAMERA_FOV: f32 = 45. * std::f32::consts::PI / 180.;
 
 pub(super) fn spawn_actor(c: &mut Commands, catalog: Option<&Catalog>, server: &AssetServer, mats: &mut Assets<StandardMaterial>, card: &Handle<Mesh>, layers: &RenderLayers, key: &str, at: Vec3) -> Actor {
     if let Some(catalog) = catalog.filter(|cat| cat.has(key)) {
@@ -883,6 +838,43 @@ pub(super) fn spawn_actor(c: &mut Commands, catalog: Option<&Catalog>, server: &
         c.entity(entity).insert(MeshMaterial3d(m.clone()));
     }
     Actor { entity, height: PICTURE_HEIGHT, middle: PICTURE_HEIGHT * 0.5, base: Some(Vec3::splat(PICTURE_HEIGHT)), picture: material, owned: HashMap::new() }
+}
+
+/// The model keys of the kind on the stage at the start and of the kind it becomes (a trade's: the one that comes, in its own form).
+pub(super) fn trade_keys(run: &Run, session: &Session) -> (String, String) {
+    let from = sent(run, session).map_or(run.into, |m| m.species);
+    // FV-7, FV-10: the form is drawn: an evolved Pokémon keeps it where the next kind has it; a trade's is the one that comes.
+    let from_form = sent(run, session).map_or(0, |m| m.form);
+    let into_form = run.trade.as_ref().map_or_else(|| if session.data.forms.has(run.into, from_form) { from_form } else { 0 }, |t| t.into_form);
+    // SH-3: a shiny Pokemon evolves into its shiny colours too.
+    let shiny = sent(run, session).is_some_and(|m| m.is_shiny());
+    let from_key = sent(run, session).map_or_else(|| models::species_form_key(&session.data, from, from_form), |m| models::pokemon_key(&session.data, m));
+    (from_key, models::worn_key(models::species_form_key(&session.data, run.into, into_form), shiny))
+}
+
+/// An actor's own copies of its materials (so its white is its own) and its white, 0 to 1: a model goes white in the shader, a picture by
+/// brightening. The trade scene (`trade_scene`) dresses its actors the same way.
+pub(super) fn dress(actor: &mut Actor, white: f32, c: &mut Commands, children: &Query<&Children>, mesh_mats: &Query<&MeshMaterial3d<FieldMaterial>>, field_mats: &mut Assets<FieldMaterial>, mats: &mut Assets<StandardMaterial>) {
+    for d in children.iter_descendants(actor.entity) {
+        if actor.owned.contains_key(&d) {
+            continue;
+        }
+        let Ok(m) = mesh_mats.get(d) else { continue };
+        if let Some(copy) = field_mats.get(&m.0).cloned() {
+            let own = field_mats.add(copy);
+            c.entity(d).insert(MeshMaterial3d(own.clone()));
+            actor.owned.insert(d, own);
+        }
+    }
+    for own in actor.owned.values() {
+        if let Some(m) = field_mats.get_mut(own) {
+            letsgo_material::set_white(m, white);
+        }
+    }
+    if let Some(m) = actor.picture.as_ref().and_then(|h| mats.get_mut(h)) {
+        let k = 1. + 30. * white;
+        m.base_color = Color::linear_rgb(k, k, k);
+    }
 }
 
 /// Builds and removes the stage with the scene, and moves it by `look` every frame.
@@ -931,7 +923,7 @@ pub(super) fn stage(
         let old = spawn_actor(&mut c, cat, &server, &mut mats, &card, &layers, &from_key, AT);
         let new = spawn_actor(&mut c, cat, &server, &mut mats, &card, &layers, &into_key, AT + HIDE);
         let balls = match &run.trade {
-            Some(trade) => trade.balls.iter().map(|b| spawn_ball(&mut c, cat, &mut mats, &ball_mesh, &layers, *b, AT + HIDE)).collect(),
+            Some(trade) => trade.balls.iter().map(|b| spawn_ball(&mut c, cat, &mut mats, &mut images, &ball_mesh, &layers, *b, AT + HIDE)).collect(),
             None => Vec::new(),
         };
         let camera = c
@@ -972,8 +964,8 @@ pub(super) fn stage(
     let Some(p) = st.parts.as_mut() else { return };
     p.clock += dt;
     let look = match run.phase {
-        Phase::Hold(t) if run.trade.is_some() => trade_look(t),
-        Phase::Done if run.trade.is_some() => trade_look(TRADE_END_AT),
+        Phase::Hold(t) if run.trade.is_some() => trade_look(trade_mode(run), t),
+        Phase::Done if run.trade.is_some() => trade_look(trade_mode(run), trade_cable::end_at(trade_mode(run))),
         Phase::Hold(t) => look_at(t),
         Phase::Stopping(at, s) => stopped_look(at, s),
         Phase::Done => look_at(END_AT),
@@ -982,56 +974,46 @@ pub(super) fn stage(
     p.charge_phase += dt * (0.3 + 1.7 * look.charge);
 
     // Each kind: its size and place, and its own copy of its materials so its white is its own.
-    for (actor, size, white) in [(&mut p.old, look.old_size, look.old_white), (&mut p.new, look.new_size, look.new_white)] {
+    // A trade's stage (trade_cable::stage): the old kind slides in from the left and rises to its ball; the GBA's pixels (160 high) become
+    // the world's through the height the camera sees at the old kind's distance.
+    let trade_view = match (&run.trade, run.phase) {
+        (Some(_), Phase::Hold(t)) => Some(trade_cable::stage(trade_mode(run), t)),
+        (Some(_), Phase::Done) => Some(trade_cable::stage(trade_mode(run), trade_cable::end_at(trade_mode(run)))),
+        _ => None,
+    };
+    let pixel = |height: f32| 2. * look.dolly * height * (CAMERA_FOV / 2.).tan() / 160.;
+    let old_at = trade_view.map_or((0., 0.), |v| (v.old_dx * pixel(p.old.height), -v.old_dy * pixel(p.old.height)));
+    for (actor, size, white, (dx, dy)) in [(&mut p.old, look.old_size, look.old_white, old_at), (&mut p.new, look.new_size, look.new_white, (0., 0.))] {
         if actor.base.is_none() {
             actor.base = transforms.get(actor.entity).ok().map(|t| t.scale);
         }
         if let (Some(base), Ok(mut tf)) = (actor.base, transforms.get_mut(actor.entity)) {
             let there = size > 0.002;
-            tf.translation = if there { AT + Vec3::Y * (actor.middle * (1. - size)) } else { AT + HIDE };
+            tf.translation = if there { AT + Vec3::new(dx, actor.middle * (1. - size) + dy, 0.) } else { AT + HIDE };
             tf.scale = base * size.max(0.001);
         }
-        for d in children.iter_descendants(actor.entity) {
-            if actor.owned.contains_key(&d) {
-                continue;
-            }
-            let Ok(m) = mesh_mats.get(d) else { continue };
-            if let Some(copy) = field_mats.get(&m.0).cloned() {
-                let own = field_mats.add(copy);
-                c.entity(d).insert(MeshMaterial3d(own.clone()));
-                actor.owned.insert(d, own);
-            }
-        }
-        for own in actor.owned.values() {
-            if let Some(m) = field_mats.get_mut(own) {
-                letsgo_material::set_white(m, white);
-            }
-        }
-        if let Some(m) = actor.picture.as_ref().and_then(|h| mats.get_mut(h)) {
-            let k = 1. + 30. * white;
-            m.base_color = Color::linear_rgb(k, k, k);
-        }
+        dress(actor, white, &mut c, &children, &mesh_mats, &mut field_mats, &mut mats);
     }
 
-    // A trade's two balls, in model heights of the Pokémon in view (the camera's own unit), each a share of that height across.
-    if let Phase::Hold(t) = run.phase {
-        let unit = (if look.focus_new { p.new.height } else { p.old.height }).max(0.3);
-        for (ball, (size, x, y)) in p.balls.iter_mut().zip(trade_balls(t)) {
-            if ball.base.is_none() {
-                ball.base = transforms.get(ball.entity).ok().map(|t| t.scale);
-            }
-            let k = TRADE_BALL_SHARE * unit / BALL_SIZE * size;
-            if let (Some(base), Ok(mut tf)) = (ball.base, transforms.get_mut(ball.entity)) {
-                tf.translation = if size > 0.002 { AT + Vec3::new(x * unit, y * unit + ball.middle * k, 0.) } else { AT + HIDE };
-                tf.scale = base * k.max(0.001);
-            }
-        }
-    }
     // The camera: on the kind in view, pushing in or pulling back, the model a little above the middle of the picture.
     let (h, middle) = if look.focus_new { (p.new.height, p.new.middle) } else { (p.old.height, p.old.middle) };
     let d = look.dolly * h;
     let aim = AT + Vec3::Y * (middle - LIFT * d);
     let eye = aim + VIEW.normalize() * d;
+    // A trade's two balls (trade_cable::stage), in the GBA's pixels about the middle of the picture, 18 across.
+    if let Some(v) = trade_view {
+        let px = 2. * d * (CAMERA_FOV / 2.).tan() / 160.;
+        for (ball, (size, x, y, _white)) in p.balls.iter_mut().zip(v.balls) {
+            if ball.base.is_none() {
+                ball.base = transforms.get(ball.entity).ok().map(|t| t.scale);
+            }
+            let k = 18. * px / BALL_SIZE * size;
+            if let (Some(base), Ok(mut tf)) = (ball.base, transforms.get_mut(ball.entity)) {
+                tf.translation = if size > 0.002 { Vec3::new(AT.x + x * px, aim.y - y * px, AT.z) } else { AT + HIDE };
+                tf.scale = base * k.max(0.001);
+            }
+        }
+    }
     if let Ok(mut tf) = transforms.get_mut(p.camera) {
         *tf = Transform::from_translation(eye).looking_at(aim, Vec3::Y);
     }
@@ -1153,8 +1135,11 @@ pub(super) fn draw(
                 root.spawn((ImageNode::new(image), full.clone()));
             }
             root.spawn((full.clone(), BackgroundColor(Color::srgba(1., 1., 1., 0.)), Flash));
-            root.spawn(Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), bottom: px(t::TEXT_BOX_BOTTOM), justify_content: JustifyContent::Center, ..default() })
-                .with_children(|b| parts::text_box(b, &kit, None, &shown.line, t::TEXT_BOX_W, cue.as_deref()));
+            // The cable part of a trade has no window (FireRed clears it): an empty line draws no box.
+            if !shown.line.is_empty() {
+                root.spawn(Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), bottom: px(t::TEXT_BOX_BOTTOM), justify_content: JustifyContent::Center, ..default() })
+                    .with_children(|b| parts::text_box(b, &kit, None, &shown.line, t::TEXT_BOX_W, cue.as_deref()));
+            }
             if !shown.prompts.is_empty() {
                 let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
                 parts::prompt_bar(root, &kit, &pr);

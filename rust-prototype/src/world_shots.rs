@@ -14,6 +14,7 @@
 //! - `window`: optional, true takes the whole window (the field's HUD and the darkness of a dark map, darkness.rs, which are
 //!   not part of the scene's own picture) instead of the scene's picture;
 //! - `ship`: optional, true puts the S.S. ANNE at her berth (FLAG_HIDE_SS_ANNE cleared) before the shot.
+//! - `flags`: optional, a list of flag numbers set before the shot (a story state a picture needs: the National POKeDEX, a switch pressed).
 //! - `lit`: optional, true or false sets FLASH's light (FLAG_SYS_FLASH_ACTIVE) before the shot: a dark map is lit or dark.
 //!
 //! `--sky-probe` (with `--shots`): wherever nothing of the world is drawn the picture is pure magenta (the clear
@@ -49,6 +50,7 @@ pub(super) struct Shot {
     pub lit: Option<bool>,
     /// The S.S. ANNE is at her berth (FLAG_HIDE_SS_ANNE cleared before the shot, as with the ticket in hand).
     pub ship: bool,
+    pub flags: Vec<u16>,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -98,6 +100,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 window: s["window"].as_bool().unwrap_or(false),
                 lit: s["lit"].as_bool(),
                 ship: s["ship"].as_bool().unwrap_or(false),
+                flags: s["flags"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u16).collect()).unwrap_or_default(),
             })
         })
         .collect()
@@ -176,6 +179,9 @@ pub(super) fn drive(
             for o in data.maps["ssanne_exterior"].objects.iter().filter(|o| o.graphics == "OBJ_EVENT_GFX_SS_ANNE") {
                 session.state.events.flag_clear(o.flag);
             }
+        }
+        for flag in &shot.flags {
+            session.state.events.flag_set(*flag);
         }
         let new_map = s.game.map != map;
         if new_map {

@@ -520,9 +520,12 @@ mod tests {
         assert!(!holds("LEGEND_RAYQUAZA", &state_with(Rules::modern(), &[groudon], false)) && !holds("LEGEND_RAYQUAZA", &state_with(Rules::modern(), &[kyogre], false)));
         assert!(!holds("LEGEND_RAYQUAZA", &state_with(Rules::firered(), &[groudon, kyogre], false)));
         assert!(!holds("LEGEND_RAYQUAZA", &state_with(Rules::modern(), &[groudon, kyogre, rayquaza], false)), "gone for good");
-        assert!(holds("LEGEND_MEW", &state_with(Rules::modern(), &[0x2BC], false)));
-        assert!(!holds("LEGEND_MEW", &state_with(Rules::modern(), &[], false)) && !holds("LEGEND_MEW", &state_with(Rules::firered(), &[0x2BC], false)));
-        assert!(!holds("LEGEND_MEW", &state_with(Rules::modern(), &[0x2BC, mew], false)), "gone for good");
+        // D-570(1): MEW waits once the secret switch under the Mew truck was pressed (FLAG_GAME_MEW_SWITCH), no longer after MEWTWO.
+        let switch = 0x0E8;
+        assert!(holds("LEGEND_MEW", &state_with(Rules::modern(), &[switch], false)));
+        assert!(!holds("LEGEND_MEW", &state_with(Rules::modern(), &[], false)) && !holds("LEGEND_MEW", &state_with(Rules::firered(), &[switch], false)));
+        assert!(!holds("LEGEND_MEW", &state_with(Rules::modern(), &[0x2BC], false)), "MEWTWO alone no longer brings it");
+        assert!(!holds("LEGEND_MEW", &state_with(Rules::modern(), &[switch, mew], false)), "gone for good");
         assert!(holds("LEGEND_CELEBI", &state_with(Rules::modern(), &[], true)));
         assert!(!holds("LEGEND_CELEBI", &state_with(Rules::modern(), &[], false)) && !holds("LEGEND_CELEBI", &state_with(Rules::firered(), &[], true)));
         assert!(!holds("LEGEND_CELEBI", &state_with(Rules::modern(), &[celebi], true)), "gone for good");

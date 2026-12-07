@@ -463,7 +463,7 @@ mod tests {
         }
         println!("THINGS: {total} objects");
         // The Sevii maps brought the rest: FireRed's map.json files place 178 balls (the game's own scenes add two), 58 boulders and 97 rocks.
-        assert_eq!(total, 395, "the things on the maps: 181 balls, 49 cut trees, 58 boulders, 97 rocks, 2 + 3 + 2 + 1 + 1 + 1 of the rest");
+        assert_eq!(total, 396, "the things on the maps: 181 balls, 49 cut trees, 58 boulders, 97 rocks, 2 + 3 + 2 + 1 + 1 + 1 of the rest, and the Mew truck's plaque");
         // A Pokemon placed in the world is not a person; a graphic with no row is not one; people are.
         for pokemon in ["SNORLAX", "CLEFAIRY", "PIKACHU"] {
             assert!(!t.is_person(&format!("{PREFIX}{pokemon}")), "{pokemon}");
@@ -607,7 +607,7 @@ mod tests {
         let placed: BTreeSet<&str> = actors.maps.values().flat_map(|m| m.objects.iter().map(|o| t.kind(&o.graphics))).collect();
         let scripted: BTreeSet<String> = variable_values(&actors, &Scripts::source()).iter().filter_map(|v| t.picture(v.1)).collect();
         // Section 3: the Gym Leaders and the Elite Four whose maps are not imported yet keep their rows.
-        let to_come = ["SABRINA", "BLAINE", "LORELEI", "BRUNO", "AGATHA", "LANCE"];
+        let to_come = ["SABRINA", "BLAINE", "LORELEI", "BRUNO", "AGATHA", "LANCE", "REMAKER_DESK", "MEW_TRUCK", "MEW_SWITCH"]; // REMAKER_DESK: placed by own-scenes.json (D-570(2)); MEW_TRUCK and MEW_SWITCH: own people of the empty dock (D-570(1)); none is on a FireRed map
         for (name, row) in &t.kinds {
             assert!(placed.contains(name.as_str()) || scripted.contains(&format!("{PREFIX}{name}")) || to_come.contains(&name.as_str()), "{name}: no such kind on the maps");
             if let Some(pack) = &row.pack {

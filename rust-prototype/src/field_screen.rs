@@ -1075,6 +1075,7 @@ fn start_tower_battle(
             money: 0,
             encounter: String::new(),
             party,
+            items: Vec::new(),
         },
     );
     if encounter.double {
@@ -1127,6 +1128,7 @@ fn start_trainer_battle(
     );
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
+    set_ai(&mut battle.battle, &session.state, Some(t.cls.as_str()));
     set_mega(&mut battle.battle, &session.data, &session.state, battle.modern);
     if mega.is_some() {
         battle.battle.set_mega_opponent(&t.name);
@@ -1157,6 +1159,14 @@ fn start_trainer_battle(
     field.trainer_fainted.clear();
     field.trainer_bench = foes;
     field.trainer_label = t.label(session.state.rival_name());
+    // TA-10, TA-13: the bench and the bag the battle's SMART trainer switches and uses items from.
+    battle.battle.foe_bench = field.trainer_bench.iter().cloned().collect();
+    battle.battle.foe_label = field.trainer_label.clone();
+    battle.battle.foe_items = t
+        .items
+        .iter()
+        .filter_map(|id| firered_native_prototype::battle::FoeItem::from_id(&session.data.ids, *id))
+        .collect();
     battle.opening = super::battle_director::opening_lines(Some(&field.trainer_label), &battle.battle.mons[1].name);
     // The person the battle is with is drawn behind its Pokemon: the object the running script belongs to (the field's
     // selected object, one of the map the battle started on); a battle with no such person (a coordinate trigger, a script of
@@ -1205,6 +1215,7 @@ fn start_double_battle(
     battle.battle = Battle::from_double(&battle.data, mine, foes, session.state.rng.state)?;
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
+    set_ai(&mut battle.battle, &session.state, Some(t.cls.as_str()));
     set_mega(&mut battle.battle, &session.data, &session.state, battle.modern);
     battle.battle.set_badges(badge_bits(&session.state));
     battle.battle.set_obedience_badges(real_badge_bits(&session.state));
@@ -1521,6 +1532,7 @@ pub(super) fn send_in(
     }
     if trainer {
         field.wild_party_slot = field.trainer_party_slot;
+        sync_trainer_bench(&mut field, &mut battle.battle, &mut session);
     }
     team_in_battle(&mut field, &mut battle, &mut session);
     if trainer {
@@ -1715,6 +1727,10 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
 fn foe_pick(field: &Field, battle: &super::battle_screen::Screen) -> usize {
     let Some(all) = firered_native_prototype::engine::active() else { return 0 };
     let mons: Vec<&firered_native_prototype::battle::Mon> = field.trainer_bench.iter().collect();
+    let smart = battle.battle.smart_ai;
+    if smart.smart_trainers && smart.level != firered_native_prototype::ai_smart::Level::Beginner && !mons.is_empty() {
+        return firered_native_prototype::battle::smart_switch_in(&battle.data, battle.battle.split, smart.level, &battle.battle.mons[0], &mons);
+    }
     match firered_native_prototype::engine::most_suitable_switch_in(&battle.battle, all, 1, &mons) {
         Ok(pick) => pick.unwrap_or(0),
         Err(e) => {
@@ -1722,6 +1738,27 @@ fn foe_pick(field: &Field, battle: &super::battle_screen::Screen) -> usize {
             0
         }
     }
+}
+
+/// TA-10: a SMART trainer that switched in the turn just played (`Battle::foe_swap`) changed places with a Pokemon of its bench: the field's bench
+/// and party places follow, and the battle's copy of the bench is kept equal to the field's.
+fn sync_trainer_bench(field: &mut Field, b: &mut firered_native_prototype::battle::Battle, session: &mut Session) {
+    if let Some(pick) = b.foe_swap.take() {
+        // The newcomer is seen, and the experience of the fight is shared afresh (as for a replacement, bring_next_foe).
+        let kind = session.data.ids.get(&format!("SPECIES_{}", b.mons[1].species.to_ascii_uppercase())).copied();
+        if let Some(kind) = kind {
+            let _ = session.state.pokedex.set_seen(kind, b.mons[1].personality);
+        }
+        field.participants = 1 << field.wild_party_slot;
+        if pick < field.trainer_bench.len() && pick < b.foe_bench.len() {
+            field.trainer_bench[pick] = b.foe_bench[pick].clone();
+            if let Some(index) = field.trainer_bench_index.get_mut(pick) {
+                std::mem::swap(index, &mut field.trainer_active_index);
+            }
+        }
+    }
+    // The bench the battle reads is always the field's (ROAR, WHIRLWIND and HEAL BELL change a Pokemon without changing the count).
+    b.foe_bench = field.trainer_bench.iter().cloned().collect();
 }
 
 /// The trainer's next Pokémon comes in: the one it chose (foe_pick).
@@ -2226,6 +2263,16 @@ pub(super) fn real_badge_bits(state: &firered_native_prototype::core::State) -> 
 
 /// MEGA EVOLUTION as a battle starts (MG-1, MG-4): the rules row (on only with MODERN BATTLES' numbers, as every Modern rule here)
 /// and whether the bag holds the KEY STONE. The other side's Key Stone is the trainer logic's, never given here.
+/// TRAINERS and WILD POKEMON (0.19.0 TA-1, TA-2): how this battle's foes choose their moves, from the rows and the trainer's class (`class`, None
+/// for a wild Pokemon).
+pub(super) fn set_ai(battle: &mut firered_native_prototype::battle::Battle, state: &firered_native_prototype::core::State, class: Option<&str>) {
+    let rules = state.rules();
+    battle.smart_ai = firered_native_prototype::ai_smart::Rules {
+        smart_trainers: rules.smart_trainers(),
+        sensible_wild: rules.sensible_wild(),
+        level: class.map(firered_native_prototype::ai_smart::level_of_class).unwrap_or_default(),
+    };
+}
 pub(super) fn set_mega(battle: &mut firered_native_prototype::battle::Battle, data: &firered_native_prototype::core::Data, state: &firered_native_prototype::core::State, modern: bool) {
     battle.set_mega_rule(state.rules().mega_evolution() && modern);
     battle.set_key_stone(0, state.bag.has(data, firered_native_prototype::mega::KEY_STONE_ITEM, 1));
@@ -2407,6 +2454,7 @@ pub(super) fn begin_wild_battle_as(
     battle.battle.ground = rule_ground(simulation);
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.set_modern_abilities(state.rules().abilities() && battle.modern);
+    set_ai(&mut battle.battle, state, None);
     set_mega(&mut battle.battle, data, state, battle.modern);
     battle.battle.set_badges(badge_bits(state));
     battle.battle.set_obedience_badges(real_badge_bits(state));
@@ -4878,7 +4926,7 @@ pub(super) fn update(
                                 name,
                                 into: mon.species,
                                 phase: super::evolution_screen::Phase::Hold(0.),
-                                trade: Some(super::evolution_screen::Trade { ot_name: row.ot_name.clone(), new_name: row.nickname.clone(), balls: [sent.poke_ball, ball_poke], into_form: mon.form, boxed: field.trade_from.map(|(b, i)| (b, i, sent.clone())) }),
+                                trade: Some(super::evolution_screen::Trade { ot_name: row.ot_name.clone(), new_name: row.nickname.clone(), balls: [sent.poke_ball, ball_poke], into_form: mon.form, boxed: field.trade_from.map(|(b, i)| (b, i, sent.clone())), mode: super::trade_scene::mode() }),
                             });
                             evolution.incoming = Some(mon);
                             return Ok(());

@@ -198,6 +198,7 @@ for tname, body in re.findall(r'\[(TRAINER_\w+)\]\s*=\s*\{(.*?)\n    \},', read(
         key=tname, pic=re.search(r'\.trainerPic\s*=\s*(TRAINER_PIC_\w+)', body)[1], cls=class_names.get(cls, ''), name=re.search(r'\.trainerName\s*=\s*_\("([^"]*)"\)', body)[1],
         double='doubleBattle = TRUE' in body, female='F_TRAINER_FEMALE' in body,
         encounter=re.search(r'\.encounterMusic_gender\s*=\s*(TRAINER_ENCOUNTER_MUSIC_\w+)', body)[1],
+        items=[ids[n] for n in re.findall(r'ITEM_\w+', (re.search(r'\.items\s*=\s*\{([^}]*)\}', body) or [None, ''])[1])],
         money=money.get(cls, money_default), party=parties[party[1]])
 # PlayTrainerEncounterMusic (battle_setup.c): which song each kind of encounter music plays, read from FireRed's own switch.
 encounter_song_ids = dict((n, int(v)) for n, v in re.findall(r'#define\s+(MUS_ENCOUNTER_\w+)\s+(\d+)', read('include/constants/songs.h')))
