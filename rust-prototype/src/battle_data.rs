@@ -188,7 +188,7 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
     ),
     (
         "STRINGID_MODERN_MEGA_REACT",
-        "{B_ATK_NAME_WITH_PREFIX}'s {B_BUFF1} is\\nreacting to {B_BUFF2}'s\\nKEY STONE!",
+        "{B_ATK_NAME_WITH_PREFIX}'s {B_BUFF1} is\\nreacting to\\p{B_BUFF2}'s\\nKEY STONE!",
         "A Mega Evolution begins (MG-11, G2): FireRed has no Mega Evolution; the later games' line in FireRed's letter case",
     ),
     (
