@@ -2184,7 +2184,7 @@ pub(super) fn update(
                 transform.translation = Vec3::new(d.at[0], 0.025 + hop + d.lift + scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]), d.at[1]);
                 let goal = Quat::from_rotation_y(d.face[0].atan2(d.face[1]));
                 transform.rotation = if root.previous.is_none() { goal } else { transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp()) };
-                transform.scale = Vec3::splat(catalog.0.get(&root.key).map_or(1., |m| m.scale));
+                transform.scale = Vec3::splat(catalog.0.get(&root.key).map_or(1., |m| m.scale) * d.pop);
                 true
             }
             Role::Battle(i) => {

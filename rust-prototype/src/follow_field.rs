@@ -12,6 +12,8 @@ pub(super) struct Drawn {
     pub lift: f32,
     pub gone: f32,
     pub moving: bool,
+    /// The size it is drawn at while it goes into or comes out of its ball (1 when it stands out).
+    pub pop: f32,
 }
 
 /// How long the Pokemon stays put away after a script last moved the player (seconds): a scene's steps with pauses between them are one scene.
@@ -35,6 +37,8 @@ pub(super) struct Follow {
     /// Smooth following: the heading it is drawn with (eased toward the trail's), and how long since it last moved.
     shown_face: Option<[f32; 2]>,
     still_for: f32,
+    /// Going into its ball when a battle starts and out of it when it is over (follower::Pop).
+    pop: follower::Pop,
 }
 
 /// One look at the player, drawn at `head`: the trail takes it. Across a map's edge (a connection between the two maps) the trail is carried
@@ -99,11 +103,15 @@ pub(super) fn observe(
         battle: battle.active,
     };
     follow.hidden = follower::hidden(&scene);
+    // Into the ball for a battle and out of it again: what the rules say stands beside the player is asked as if no battle were on.
+    let asked = follower::hidden(&Scene { battle: false, ..scene });
+    let want = asked.is_none().then(|| follow.key.clone()).flatten();
+    let pop = follow.pop.step(want.as_deref(), battle.active, time.delta_secs());
     if !s.game.dialogue.is_some() {
         follow.turned = false;
     }
     let trail = &follow.trail;
-    follow.drawn = follow.hidden.is_none().then(|| {
+    follow.drawn = pop.filter(|_| asked.is_none()).map(|pop| {
         let mut face = trail.facing();
         if follow.turned {
             let (at, to) = (trail.at(), head);
@@ -118,7 +126,7 @@ pub(super) fn observe(
         let (face, still_for, moving) = follower::smooth(follow.shown_face, follow.still_for, face, trail.moving(), trail.gone(), time.delta_secs());
         follow.shown_face = Some(face);
         follow.still_for = still_for;
-        Drawn { at: trail.at(), face, lift: trail.lift(), gone: trail.gone(), moving }
+        Drawn { at: trail.at(), face, lift: trail.lift(), gone: trail.gone(), moving, pop }
     });
 }
 
