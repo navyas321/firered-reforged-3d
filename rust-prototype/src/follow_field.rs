@@ -95,6 +95,15 @@ pub(super) fn observe(
         (Some(c), Some(key)) if p.pokemon_models => (c.has(key), c.height(key), c.stride(key)),
         _ => (false, 0., [0.; 3]),
     };
+    // How far behind it walks: its own size, so no kind overlaps RED (follower::gap_for).
+    let gap = match (&catalog, &follow.key) {
+        (Some(c), Some(key)) if model => {
+            let s = c.size(key);
+            follower::gap_for([s.x, s.y, s.z], c.turn_envelope(key).map(|e| e.0))
+        }
+        _ => follower::GAP,
+    };
+    follow.trail.set_gap(gap);
     let scene = Scene {
         rule,
         mon: who,
