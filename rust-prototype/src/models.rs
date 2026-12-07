@@ -207,6 +207,7 @@ pub(super) fn load_glb<A: Asset>(server: &AssetServer, path: bevy::asset::AssetP
     use bevy::asset::LoadState;
     let reads = server.get_path_id(path.clone()).is_none_or(|id| matches!(server.get_load_state(id), None | Some(LoadState::NotLoaded | LoadState::Failed(_))));
     if reads {
+        super::title_gate::asked(&path.path().to_string_lossy());
         eprintln!("[glb] t={:.3} read {path} for {}", super::stutter_smoke::seconds(), std::panic::Location::caller());
     }
     server.load(path)
@@ -1670,6 +1671,7 @@ pub(super) fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let from = std::time::Instant::now();
     // assets/models/slice-models.json beside the exe (written by tools/letsgo importers from the
     // player's own Let's Go RomFS) overrides the built-in default, so release builds can use imported models.
     let args: Vec<String> = std::env::args().collect();
@@ -1730,6 +1732,7 @@ pub(super) fn setup(
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
+    super::title_gate::span("models", from);
 }
 /// A kind the made files let carry RED on land (RD-1): its model's key, the ride-walk speed (metres a second at the size it is
 /// made), the factor the mount is drawn at, how high the rider's origin goes, and how high the mount's ride pose reaches at that size.
@@ -2173,6 +2176,10 @@ pub(super) fn update(
                 // A battle on the world draws the foe's person as its own (the stage's person stands where the strip puts it): the one
                 // the field draws is not drawn twice.
                 shown &= !(battle.active && battle_stage::world_battle() && battle.trainer_graphics.is_some() && field.selected_person() == id);
+                // The person who walked up to the player is the foe of the battle: his field model is not drawn beside the stage's, whichever
+                // object the script was about (C9: his shoes showed at the camera). Another person of his kind standing close to the player
+                // is the one: a person of the foe's own model within three cells of the player (`foe_is_here`).
+                shown &= !(battle.active && battle_stage::world_battle() && foe_is_here(foe_trainer, &root.key, transform.translation, s.displayed));
                 // A tree being cut (MOVEMENT_ACTION_CUT_TREE): it splits and falls over the animation's frames, then blinks away.
                 if let Some(f) = field.actors.cut_frames(id) {
                     let split = (f as f32 / firered_native_prototype::actors::CUT_TREE_ANIMATION as f32).min(1.);
@@ -2847,6 +2854,14 @@ impl Character {
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
         if self.ready { Load::Ready } else if self.failed { Load::Failed } else { Load::Pending }
+    }
+    /// Its load is over, one way or the other (the title waits for every one, title_gate.rs).
+    pub(super) fn load_over(&self) -> bool {
+        self.ready || self.failed
+    }
+    /// A person or Pokemon of the view: not the warm-up's draw off screen nor the look report's.
+    pub(super) fn counts_for_title(&self) -> bool {
+        !matches!(self.role, Role::Warm | Role::Sheet | Role::SheetField)
     }
     /// A person whose model is still loading: the arrival fade waits for it (fade.rs).
     pub(super) fn person_pending(&self) -> bool {
@@ -3957,3 +3972,66 @@ mod mount_draw_tests {
         assert_eq!(read(&mut world).map(|d| d.failed), Some(true), "a failed load is told");
     }
 }
+
+/// A person of the foe's own model standing within three cells of the player in a battle on the world is the foe who walked up to him.
+fn foe_is_here(foe: Option<&str>, key: &str, at: Vec3, player: Vec3) -> bool {
+    foe == Some(key) && Vec2::new(at.x - player.x, at.z - player.z).length() <= 3.
+}
+
+#[cfg(test)]
+mod foe_hiding_tests {
+    use super::*;
+
+    /// C9, a census: of the people standing round the player in a battle on the world, exactly the foe's own model within three cells is
+    /// not drawn (his shoes at the camera); a person of another model, or of his model far away, stays.
+    #[test]
+    fn the_foe_who_walked_up_is_not_drawn_beside_the_stage_person() {
+        let player = Vec3::new(10., 0., 6.);
+        let crowd = [
+            ("tr0083_00_bugcatcher", Vec3::new(10., 0., 7.), true),
+            ("tr0083_00_bugcatcher", Vec3::new(12., 0., 8.), true),
+            ("tr0083_00_bugcatcher", Vec3::new(21., 0., -14.), false),
+            ("tr0071_00_clerkm", Vec3::new(10., 0., 7.), false),
+        ];
+        for (key, at, hidden) in crowd {
+            assert_eq!(foe_is_here(Some("tr0083_00_bugcatcher"), key, at, player), hidden, "{key} at {at:?}");
+            assert!(!foe_is_here(None, key, at, player), "no foe, nobody is hidden");
+        }
+    }
+
+    /// C9, through the world: the root of the foe who walked up is set hidden the way `update` sets it (`foe_is_here`), and every mesh under it, the
+    /// shoes, a prop in his hand and a part under that, is not drawn: a mesh is drawn only while no ancestor is hidden, and none of them sets itself
+    /// visible (a child that did would show his shoes at the camera beside the stage's person).
+    #[test]
+    fn hiding_the_foe_hides_every_mesh_of_his_tree_shoes_and_props_included() {
+        let mut world = bevy::ecs::world::World::new();
+        let player = Vec3::new(10., 0., 6.);
+        let foe = "tr0083_00_bugcatcher";
+        let person = |world: &mut bevy::ecs::world::World, key: &str, at: Vec3| {
+            let hidden = foe_is_here(Some(foe), key, at, player);
+            let root = world.spawn((Character::new(key, Role::Npc(1)), if hidden { Visibility::Hidden } else { Visibility::Inherited })).id();
+            let body = world.spawn((Name::new("body"), Mesh3d(Handle::default()), Visibility::Inherited, ChildOf(root))).id();
+            let shoes = world.spawn((Name::new("shoes"), Mesh3d(Handle::default()), Visibility::Inherited, ChildOf(body))).id();
+            let prop = world.spawn((Name::new("ball in hand"), Visibility::Inherited, ChildOf(body))).id();
+            let part = world.spawn((Name::new("ball part"), Mesh3d(Handle::default()), Visibility::Inherited, ChildOf(prop))).id();
+            (hidden, [body, shoes, part])
+        };
+        let drawn = |world: &bevy::ecs::world::World, mut e: Entity| loop {
+            if *world.entity(e).get::<Visibility>().unwrap() == Visibility::Hidden {
+                return false;
+            }
+            match world.entity(e).get::<ChildOf>() {
+                Some(p) => e = p.parent(),
+                None => return true,
+            }
+        };
+        for (key, at) in [(foe, Vec3::new(10., 0., 7.)), (foe, Vec3::new(21., 0., -14.)), ("tr0071_00_clerkm", Vec3::new(10., 0., 7.))] {
+            let (hidden, meshes) = person(&mut world, key, at);
+            for m in meshes {
+                assert_eq!(drawn(&world, m), !hidden, "{key} at {at:?}: {:?}", world.entity(m).get::<Name>());
+                assert_ne!(*world.entity(m).get::<Visibility>().unwrap(), Visibility::Visible, "a mesh that sets itself visible would show through a hidden root");
+            }
+        }
+    }
+}
+
