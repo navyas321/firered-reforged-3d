@@ -109,5 +109,20 @@ def main(argv):
             print('  %s first: %s' % (k, v[:6]))
 
 
+def ship_rooms(proto):
+    """S12: the S.S. ANNE's rooms, one line each, from the room plans the game draws (room-plans.json): the ways through drawn as a made door, the
+    portholes kept (S4 takes none from a wall that holds a door), and the stairs. A count that gets worse is a fault."""
+    plans = json.load(open(os.path.join(proto, 'room-plans.json'), encoding='utf-8'))['rooms']
+    total = {'cabin door': 0, 'porthole': 0, 'stairs': 0}
+    for name in sorted(n for n in plans if n.startswith('SSAnne_')):
+        count = {k: sum(1 for p in plans[name] if p['kind'] == k) for k in total}
+        for k, v in count.items():
+            total[k] += v
+        print('  %-24s doors %2d  portholes %2d  stairs %d' % (name, count['cabin door'], count['porthole'], count['stairs']), flush=True)
+    print('ship rooms: doors %d, portholes kept %d, stairs %d' % (total['cabin door'], total['porthole'], total['stairs']), flush=True)
+    return total
+
+
 if __name__ == '__main__':
     main(sys.argv)
+    ship_rooms(os.path.normpath(os.path.join(HERE, '..', '..')))
