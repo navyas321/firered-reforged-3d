@@ -611,6 +611,8 @@ impl Screen {
             return;
         }
         let hp_before = state.party[slot].hp;
+        // The battler's HP as the bar shows it now: the bar runs from here (BattleScript_ItemRestoreHP's healthbarupdate).
+        let shown_before = active.then(|| self.battle.mons[0].hp);
         let hp_full = hp_before == state.party[slot].stats[0];
         let out = iu::apply(data, item, &mut state.party[slot], mv, battler.as_mut());
         if let Some(b) = battler {
@@ -638,6 +640,15 @@ impl Screen {
         if self.battle.first_battle && self.battle.flags & 4 == 0 && data.ids.get("ITEM_POTION") == Some(&item) {
             self.battle.flags |= 4;
             firered_native_prototype::engine::say_oak(&mut self.battle, "gText_KeepAnEyeOnHP", state.player_name());
+        }
+        // The HP the item gave runs up the bar at FireRed's pace on its own beat, before the item's line and the foe's turn
+        // (BattleScript_ItemRestoreHP: healthbarupdate, datahpupdate, then the message); never left for the next hit's bar to find.
+        if let Some(from) = shown_before {
+            let (to, max) = (self.battle.mons[0].hp, self.battle.mons[0].stats[0]);
+            if to != from {
+                self.battle.show(firered_native_prototype::show::ShowEvent::HealthBarUpdate { side: 0, from, to, max, plays: true });
+                self.battle.show(firered_native_prototype::show::ShowEvent::DataHpUpdate { side: 0, from, to, max, substitute: false });
+            }
         }
         self.battle.log.extend(lines);
         if let Err(e) = self.battle.use_item(&self.data) {
@@ -4349,6 +4360,33 @@ mod tests {
             screen.use_item_now(potion, 0, 0, &mut s);
             assert!(screen.battle.log.iter().filter(|l| **l == said).count() <= usize::from(first), "once: {:?}", screen.battle.log);
         }
+    }
+
+    /// The owner's find of 2026-12-07 ("healing with an item like potion ... just jumps to full ... in battle the hp doesn't fill on its own but
+    /// rather an enemy damaging move fills and then depletes it"): a POTION from the BAG is a bar of its own that runs up from the old value,
+    /// FireRed's BattleScript_ItemRestoreHP (healthbarupdate, datahpupdate, the line), and it comes before anything the foe does.
+    #[test]
+    fn a_potion_from_the_bag_runs_the_bar_up_before_the_foe_moves() {
+        use super::super::battle_director::{turn_beats, Beat};
+        let mut s = session(Some(0));
+        carry(&mut s, &[("ITEM_POTION", 3)]);
+        let mut screen = wild_screen(&s, true);
+        screen.battle.first_battle = false;
+        screen.battle.flags = 3;
+        let max = screen.battle.mons[0].stats[0];
+        screen.battle.mons[0].hp = 1;
+        let potion = s.data.ids["ITEM_POTION"];
+        screen.use_item_now(potion, 0, 0, &mut s);
+        let to = screen.battle.mons[0].hp;
+        assert!(to > 1, "the potion healed");
+        let beats = turn_beats(&screen.battle.show_events(), false, "", true);
+        let up = beats.iter().position(|b| matches!(b, Beat::Bar { side: 0, from: 1, to: t, .. } if *t == to));
+        assert!(up.is_some(), "a bar runs up 1 -> {to} on its own beat: {beats:?}");
+        let foe = beats.iter().position(|b| matches!(b, Beat::Bar { side: 1, .. } | Beat::Act(_)));
+        assert!(foe.is_none_or(|f| up.unwrap() < f), "the bar rises before the foe moves: {beats:?}");
+        // At FireRed's pace: more than one frame, from the old value.
+        let shown: Vec<u16> = (0..200).map(|f| firered_native_prototype::show::bar_value(max, 1, to, f)).collect();
+        assert!(shown[0] <= 2 && shown.iter().filter(|v| **v < to).count() >= 2, "{shown:?}");
     }
 
     /// CH-2, CH-3, CH-11 (c): with the team and every box full, FireRed's line is shown in the BAG, the BAG stays open,

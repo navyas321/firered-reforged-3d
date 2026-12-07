@@ -8685,6 +8685,60 @@ mod tests {
         assert!(done, "TAKE DOWN never hit");
     }
 
+    /// The owner's find of 2026-12-07 (an item's heal "just jumps to full"; in battle the bar filled only when the foe's hit came): every way a
+    /// Pokemon's HP rises in battle is a bar that runs up from the old value at FireRed's pace, as an event of its own (HealthBarUpdate): the
+    /// moves that heal (RECOVER, REST, GIGA_DRAIN), LEFTOVERS and a berry at the turn's end. (The BAG's and the foe's items are tested where they
+    /// are used, `battle_screen` and `battle`.)
+    #[test]
+    fn every_heal_source_runs_the_bar_up_from_the_old_value() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let rises = |b: &Battle, side: u8, from: u16, to: u16| {
+            b.show_events().iter().any(|e| matches!(e, crate::show::ShowEvent::HealthBarUpdate { side: s, from: f, to: t, plays: true, .. } if *s == side && *f == from && *t == to))
+        };
+        let frames = |max: u16, from: u16, to: u16| -> Vec<u16> { (0..300).map(|f| crate::show::bar_value(max, from, to, f)).take_while(|v| *v != to).chain([to]).collect() };
+        let mut seen = Vec::new();
+        // The moves that heal the user.
+        for m in ["MOVE_RECOVER", "MOVE_REST", "MOVE_GIGA_DRAIN"] {
+            if !runs_today(&all, m) {
+                seen.push(format!("{m} is not built"));
+                continue;
+            }
+            let (mut b, d2) = engine_battle(&d, &all, 4, &[m, "MOVE_GROWL"], &["MOVE_GROWL"]);
+            b.mons[1].hp = b.mons[1].stats[0];
+            b.mons[0].hp = b.mons[0].stats[0] / 3;
+            let (from, max) = (b.mons[0].hp, b.mons[0].stats[0]);
+            b.play(&d2, 0).unwrap();
+            let to = b.mons[0].hp;
+            if to <= from {
+                seen.push(format!("{m} did not heal ({from} -> {to}): {:?}", b.log));
+            } else if !rises(&b, 0, from, to) {
+                seen.push(format!("{m}: no bar runs up {from} -> {to}: {:?}", b.show_events()));
+            } else if frames(max, from, to).len() < 3 {
+                seen.push(format!("{m}: the bar takes under 3 frames"));
+            }
+        }
+        // The turn's end: LEFTOVERS and an ORAN BERRY.
+        let mut b = Battle::new(&d, 5);
+        b.flags = 3;
+        b.is_wild = true;
+        b.mons[0] = mon(&d, "Pidgey", 30, &["MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &all);
+        b.mons[0].hp = 10;
+        b.mons[0].held_item = Some("ITEM_LEFTOVERS".into());
+        b.mons[0].held_item_name = "LEFTOVERS".into();
+        b.mons[1].hp = b.mons[1].stats[0] / 2;
+        b.mons[1].held_item = Some("ITEM_ORAN_BERRY".into());
+        b.mons[1].held_item_name = "ORAN BERRY".into();
+        let (hp0, hp1) = (b.mons[0].hp, b.mons[1].hp);
+        end_of_turn(&mut b, &all).unwrap();
+        for (what, side, from, to) in [("LEFTOVERS", 0u8, hp0, b.mons[0].hp), ("ORAN BERRY", 1u8, hp1, b.mons[1].hp)] {
+            if !rises(&b, side, from, to) {
+                seen.push(format!("{what}: no bar runs up {from} -> {to}: {:?}", b.show_events()));
+            }
+        }
+        assert!(seen.is_empty(), "{seen:#?}");
+    }
     /// A played battle on the new engine with some of the whole data's moves added to today's 52.
     fn engine_battle(d: &battle::Data, all: &BattleData, seed: u32, mine: &[&str], theirs: &[&str]) -> (Battle, battle::Data) {
         let mut d = d.clone();
