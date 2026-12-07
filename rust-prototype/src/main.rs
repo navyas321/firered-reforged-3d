@@ -1503,6 +1503,7 @@ fn main() {
         .add_systems(Update, heal_screen::update.after(models::update))
         .add_systems(Startup, move_look::setup)
         .add_systems(Update, move_look::warm)
+        .add_systems(Update, move_look::widen_grey_pictures)
         .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
