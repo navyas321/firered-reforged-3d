@@ -4250,13 +4250,14 @@ fainted!".into(), id: None },
         use firered_native_prototype::move_tasks::{evaluate, Ctx, SIDES};
         let ctx = Ctx { attacker: 0, target: 1, heights: [1.; SIDES], toward: [[0., 0., -1.], [0., 0., 1.], [0., 0., -1.], [0., 0., 1.]], ground_px: 0.03, view_px: 0.02 };
         let mut p = Player::default();
-        p.boxes[1] = Some(BoxMon { side: 1, name: "FOE".into(), species: "SPECIES_RATTATA".into(), level: 5, hp: 100, max: 100, status: 0, form: None });
         p.begin(vec![
             Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_BRICK_BREAK".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 },
             Beat::UntilHit,
             Beat::Bar { side: 1, from: 100, to: 40, max: 100 },
             Beat::Choose,
         ]);
+        // `begin` starts the player afresh (its boxes too): the foe's box is put after it.
+        p.boxes[1] = Some(BoxMon { side: 1, name: "FOE".into(), species: "SPECIES_RATTATA".into(), level: 5, hp: 100, max: 100, status: 0, form: None });
         let (mut dark_seen, mut drained_at) = (false, None);
         for _ in 0..1200 {
             p.step(1. / 60., false, false);
