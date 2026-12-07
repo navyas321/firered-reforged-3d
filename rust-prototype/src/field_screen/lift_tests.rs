@@ -68,7 +68,8 @@ fn the_hideouts_lift_rides_to_every_floor_its_list_offers() {
     let lift = "rocket_hideout_elevator";
     let floors = [("B1F", "rocket_hideout_b1f"), ("B2F", "rocket_hideout_b2f"), ("B4F", "rocket_hideout_b4f")];
     for (_, from) in floors {
-        for (name, to) in floors {
+        // The list's four rows: the three floors, and Exit, which leaves the doors where they were.
+        for (name, to) in floors.into_iter().chain([("Exit", from)]) {
             let (mut app, _dir) = rig(lift, Cell(2, 4), false, &[]);
             // The list's keys are the game's own system (choice_screen::controls), run before the field's update as the game orders them.
             app.init_resource::<super::super::menu_repeat::MenuRepeat>()
