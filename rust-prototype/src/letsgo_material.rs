@@ -744,6 +744,15 @@ pub(super) fn fade(
     line.0 = want;
 }
 
+/// A plain piece's standard material in the field material's own shader (kind 0, no flags: the same PBR lighting as it had), so it reads
+/// the shared fade buffer as every world material does (SWEET SCENT's red, `FadeParams::e`).
+pub(super) fn plain(base: &StandardMaterial, fade: &FadeBuffer) -> FieldMaterial {
+    FieldMaterial {
+        base: base.clone(),
+        extension: LgExt { p: LgParams { light_ref: LIGHT_REF, tune: TUNE, ..Default::default() }, fade: fade.0.clone(), ..Default::default() },
+    }
+}
+
 /// The evolution scene's white (0 to 1): this material's lit colour mixed to white, the same for every kind of material.
 pub(super) fn set_white(m: &mut FieldMaterial, amount: f32) {
     m.extension.p.white.x = amount.clamp(0., 1.);

@@ -132,6 +132,12 @@ enum Step {
     SetupFlight,
     /// `FR3D_RIDE_SMOKE=scent`: SWEET SCENT's red at its full (8 of 16), on or off (the field's own `sweet_use`).
     Scent(bool),
+    /// The player's model is drawn (a person model of the player, shown).
+    PlayerDrawn,
+    /// The scene camera has not moved for 15 frames.
+    CamSteady,
+    /// Remember the camera's place (the still taken now).
+    CamMark,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=tourall`): the map tour. Every map reachable from the player's bedroom by warps and connections (read from the map
     /// data, none listed by hand), each entered at its spawn cell and pictured from four sides and above (tour-<map>-n|e|s|w|top.png); the
     /// runner makes one contact sheet per map from them. `FR3D_TOUR_FROM` and `FR3D_TOUR_COUNT` cut the list into batches.
@@ -159,6 +165,9 @@ enum Step {
 pub(super) struct RideSmoke {
     result: Option<PathBuf>,
     script: Vec<Step>,
+    cam_last: Option<Vec3>,
+    cam_still: u32,
+    cam_mark: Option<Vec3>,
     at: usize,
     t: u32,
     frames: u32,
@@ -594,8 +603,9 @@ fn look8_script() -> Vec<Step> {
 /// SWEET SCENT's red (0.19.0): the world drawn plain, then at the full tint (the field shader fades every material but a person's or a
 /// Pokemon's, FireRed's background palettes), then plain again. The player stands in the middle and is not faded.
 fn scent_script() -> Vec<Step> {
-    vec![Step::Wait(40), Step::Setup, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Shot("ride-scent-0-plain"),
-        Step::Wait(60), Step::Shot("ride-scent-0-plain"), Step::Wait(20), Step::Scent(true), Step::Wait(10), Step::Shot("ride-scent-1-red"), Step::Wait(40), Step::Check("scent: the red is on"), Step::Scent(false), Step::Wait(20), Step::Shot("ride-scent-2-plain-again"), Step::Wait(80)]
+    vec![Step::Wait(40), Step::Setup, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::PlayerDrawn, Step::CamSteady, Step::Shot("ride-scent-0-plain"), Step::CamMark,
+        Step::Scent(true), Step::Wait(10), Step::Shot("ride-scent-1-red"), Step::Wait(10), Step::Check("scent: the red is on"), Step::Check("scent: the same camera as the plain still"),
+        Step::Scent(false), Step::Wait(10), Step::Shot("ride-scent-2-plain-again"), Step::Wait(40)]
 }
 
 fn flight_script() -> Vec<Step> {
@@ -1069,8 +1079,34 @@ pub(super) fn drive(
             field.sweet_use = on.then(|| field_move::Scent { t: field_move::SCENT_FADE, failing: None });
             sm.next();
         }
+        Step::PlayerDrawn => {
+            if drawn.0.iter().any(|(_, c, v, _)| c.is_player() && *v != Visibility::Hidden) {
+                sm.next();
+            } else if sm.t > 1500 {
+                sm.check("the player's model is drawn", false, "never".into());
+                sm.next();
+            }
+        }
+        Step::CamSteady => {
+            let now = camera.single().ok().map(|t| t.translation);
+            sm.cam_still = if now.is_some() && now == sm.cam_last { sm.cam_still + 1 } else { 0 };
+            sm.cam_last = now;
+            if sm.cam_still >= 15 || sm.t > 1500 {
+                sm.next();
+            }
+        }
+        Step::CamMark => {
+            sm.cam_mark = camera.single().ok().map(|t| t.translation);
+            sm.next();
+        }
         Step::Check(name) if name.starts_with("scent: ") => {
-            sm.check(name, field.sweet_use.is_some_and(|k| k.y() == 8), format!("{:?}", field.sweet_use));
+            let (ok, detail) = if name.ends_with("the same camera as the plain still") {
+                let now = camera.single().ok().map(|t| t.translation);
+                (matches!((now, sm.cam_mark), (Some(a), Some(b)) if a.distance(b) < 0.02), format!("{now:?} against {:?}", sm.cam_mark))
+            } else {
+                (field.sweet_use.is_some_and(|k| k.y() == 8), format!("{:?}", field.sweet_use))
+            };
+            sm.check(name, ok, detail);
             sm.next();
         }
         Step::SetupFlight => {

@@ -3116,41 +3116,35 @@ pub(super) fn sweet_tint(field: Res<Field>, simulation: Res<Simulation>, mut lin
     }
 }
 
-/// The same red for the pieces drawn with a plain material (Let's Go scenery off, and the pieces the field shader does not draw): every
-/// standard material but the ones the player's own parts wear is mixed toward red while the scent is on, and put back after.
+/// A piece drawn with a plain material while SWEET SCENT's red is on: what it wore is kept to put back.
+#[derive(Component)]
+pub(super) struct ScentPlain(Handle<StandardMaterial>);
+
+/// The same red for the pieces drawn with a plain material (the ground, Let's Go scenery off): while the scent is on each wears its material
+/// in the field shader (`letsgo_material::plain`, the same PBR lighting), which mixes the lit colour toward red by the one shared value,
+/// as it does every other world material; after the scent the plain material is put back. The player's own block parts are left as they are.
 pub(super) fn sweet_tint_plain(
+    mut c: Commands,
     field: Res<Field>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    pieces: Query<(&MeshMaterial3d<StandardMaterial>, Has<super::PlayerPart>)>,
-    mut original: Local<std::collections::HashMap<AssetId<StandardMaterial>, Color>>,
-    mut last: Local<f32>,
+    fade: Option<Res<super::letsgo_material::FadeBuffer>>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut wrapped: ResMut<Assets<super::letsgo_material::FieldMaterial>>,
+    pieces: Query<(Entity, &MeshMaterial3d<StandardMaterial>), (Without<ScentPlain>, Without<super::PlayerPart>)>,
+    worn: Query<(Entity, &ScentPlain)>,
+    mut cache: Local<std::collections::HashMap<AssetId<StandardMaterial>, Handle<super::letsgo_material::FieldMaterial>>>,
 ) {
-    let red = field.sweet_use.map_or(0., |s| s.red());
-    if red == 0. && original.is_empty() {
-        return;
-    }
-    let player: std::collections::HashSet<AssetId<StandardMaterial>> = pieces.iter().filter(|(_, p)| *p).map(|(m, _)| m.0.id()).collect();
-    if red == *last && red > 0. && pieces.iter().all(|(m, _)| player.contains(&m.0.id()) || original.contains_key(&m.0.id())) {
-        return;
-    }
-    *last = red;
-    if red == 0. {
-        for (id, color) in original.drain() {
-            if let Some(m) = materials.get_mut(id) {
-                m.base_color = color;
-            }
+    if field.sweet_use.is_some() {
+        let Some(fade) = fade else { return };
+        for (e, m) in &pieces {
+            let Some(base) = standard.get(&m.0) else { continue };
+            let handle = cache.entry(m.0.id()).or_insert_with(|| wrapped.add(super::letsgo_material::plain(base, &fade))).clone();
+            c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), ScentPlain(m.0.clone())));
         }
-        return;
-    }
-    for (handle, _) in pieces.iter() {
-        let id = handle.0.id();
-        if player.contains(&id) {
-            continue;
+    } else if !worn.is_empty() {
+        for (e, w) in &worn {
+            c.entity(e).remove::<(MeshMaterial3d<super::letsgo_material::FieldMaterial>, ScentPlain)>().insert(MeshMaterial3d(w.0.clone()));
         }
-        let Some(m) = materials.get_mut(id) else { continue };
-        let base = *original.entry(id).or_insert(m.base_color);
-        let l = base.to_linear();
-        m.base_color = Color::LinearRgba(LinearRgba { red: l.red + (1. - l.red) * red, green: l.green * (1. - red), blue: l.blue * (1. - red), alpha: l.alpha });
+        cache.clear();
     }
 }
 

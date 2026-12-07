@@ -545,7 +545,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let here = in.world_position.xyz - fade_data.f.xyz;
         let he = lg.kind == KIND_CHAR && length(here.xz) < 0.55 && here.y > -0.5 && here.y < 2.6;
         if (!he) {
-            out.color = vec4<f32>(mix(out.color.rgb, vec3<f32>(1.0, 0.0, 0.0), clamp(fade_data.e.x, 0.0, 1.0)), out.color.a);
+            // BlendPalette (palette.c): each channel moves toward the colour by y/16, on the palette's own (gamma) values.
+            let gamma = pow(max(out.color.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+            let blended = mix(gamma, vec3<f32>(1.0, 0.0, 0.0), clamp(fade_data.e.x, 0.0, 1.0));
+            out.color = vec4<f32>(pow(blended, vec3<f32>(2.2)), out.color.a);
         }
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
