@@ -59,7 +59,7 @@ pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// D-570(1): 0x0E7 and 0x0E8 (the Mew truck moved, the secret switch pressed).
 /// 0.23.0 (SV-12 to SV-14): 0x0E0 to 0x0E5, the three starters CELIO gave, the two fossils taken in Ruin Valley and the event tickets (0x0C2 to 0x0DF are left
 /// for the work of the other branches; the scan finds a false hit on 0x0C8, 0x0D3, 0x0DC and 0x0DE).
-pub const EXTRA_FLAGS: [u16; 40] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C2, 0x0C4, 0x0C5, 0x0C6, 0x0C7, 0x0C9, 0x0CA, 0x0CB, 0x0CC, 0x0CD, 0x0CE, 0x0CF, 0x0D0, 0x0D1, 0x0E0, 0x0E1, 0x0E2, 0x0E3, 0x0E4, 0x0E5, 0x0E6, 0x0E7, 0x0E8];
+pub const EXTRA_FLAGS: [u16; 43] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C2, 0x0C4, 0x0C5, 0x0C6, 0x0C7, 0x0C9, 0x0CA, 0x0CB, 0x0CC, 0x0CD, 0x0CE, 0x0CF, 0x0D0, 0x0D1, 0x0E0, 0x0E1, 0x0E2, 0x0E3, 0x0E4, 0x0E5, 0x0E6, 0x0E7, 0x0E8, 0x0E9, 0x0EA, 0x0EB];
 /// Whether a number is one of the game's own flags' places (the range or the list beside it).
 pub fn is_reserved_flag(n: u16) -> bool {
     FLAGS.contains(&n) || EXTRA_FLAGS.contains(&n)
@@ -1468,7 +1468,7 @@ mod tests {
         let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
         let mut world = world();
         let mut sources = HashSet::new();
-        for p in file().people.iter().filter(|p| p.id.starts_with("MEGA_STONE_") || p.id == "HIDEOUT_GIOVANNI_WAITS" || p.id == "MEWTWO_STONES") {
+        for p in file().people.iter().filter(|p| p.id.starts_with("MEGA_STONE_") || p.id.starts_with("MEGA_GIFT_STONE_") || p.id == "HIDEOUT_GIOVANNI_WAITS" || p.id == "MEWTWO_STONES") {
             let script = file().scripts.iter().find(|s| s.label == p.script).unwrap();
             for c in &script.commands {
                 if let Some(item) = c.strip_prefix("checkitemspace ").and_then(|c| c.split(',').next()) {
@@ -1498,7 +1498,7 @@ mod tests {
         let stones: Vec<String> = crate::mega::KEYS.iter().map(|k| crate::mega::form_named(k).unwrap().stone.clone()).collect();
         assert_eq!(stones.len(), 15);
         for stone in stones.iter().chain(["ITEM_KEY_STONE".to_string()].iter()) {
-            let have = sources.contains(stone) || file().scripts.iter().any(|s| s.label.starts_with("OwnScene_Hideout_Stone") && s.commands.iter().any(|c| c.starts_with("checkitemspace ") && c.contains(stone.as_str())));
+            let have = sources.contains(stone) || file().scripts.iter().any(|s| (s.label.starts_with("OwnScene_Hideout_Stone") || s.label.starts_with("OwnScene_MewtwoStones")) && s.commands.iter().any(|c| c.starts_with("checkitemspace ") && c.contains(stone.as_str())));
             assert!(have, "{stone} has a giver under Modern");
         }
     }

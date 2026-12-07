@@ -536,7 +536,7 @@
       "why": "0.17.0 Mega Evolution part 2 (D-256, MEGA-evolution.md MG-12a): gives KANGASKHANITE once, in the safari_east_rest_house stretch, after the Celadon Hideout (the player has the KEY STONE by then). A save past the Hideout meets the person the same way."
     },
     {
-      "id": "MEGA_STONE_ALAKAZAM",
+      "id": "MEGA_GIFT_STONE_ALAKAZAM",
       "map": "celadon_dept_store_roof",
       "at": [
         9,
@@ -554,7 +554,7 @@
       "why": "D-579 (Mega Evolution, Modern only): a girl on the Celadon Dept. Store roof gives ALAKAZITE once, after the player holds the KEY STONE (FireRed original has none of the stones)."
     },
     {
-      "id": "MEGA_STONE_GENGAR",
+      "id": "MEGA_GIFT_STONE_GENGAR",
       "map": "lavender_volunteer_house",
       "at": [
         6,
@@ -573,7 +573,7 @@
       "why": "D-579 (Mega Evolution, Modern only): a person in MR. FUJI's house gives GENGARITE once, after POKeMON TOWER (MR. FUJI is rescued) and the KEY STONE, for showing a Pokemon with full friendship."
     },
     {
-      "id": "MEGA_STONE_AERODACTYL",
+      "id": "MEGA_GIFT_STONE_AERODACTYL",
       "map": "pewter_museum",
       "at": [
         14,
