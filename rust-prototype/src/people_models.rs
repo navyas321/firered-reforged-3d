@@ -594,7 +594,7 @@ mod tests {
         let placed: BTreeSet<&str> = actors.maps.values().flat_map(|m| m.objects.iter().map(|o| t.kind(&o.graphics))).collect();
         let scripted: BTreeSet<String> = variable_values(&actors, &Scripts::source()).iter().filter_map(|v| t.picture(v.1)).collect();
         // Section 3: the Gym Leaders and the Elite Four whose maps are not imported yet keep their rows.
-        let to_come = ["SABRINA", "BLAINE", "LORELEI", "BRUNO", "AGATHA", "LANCE"];
+        let to_come = ["SABRINA", "BLAINE", "LORELEI", "BRUNO", "AGATHA", "LANCE", "REMAKER_DESK"]; // REMAKER_DESK: placed by own-scenes.json (D-570(2)), not on a FireRed map
         for (name, row) in &t.kinds {
             assert!(placed.contains(name.as_str()) || scripted.contains(&format!("{PREFIX}{name}")) || to_come.contains(&name.as_str()), "{name}: no such kind on the maps");
             if let Some(pack) = &row.pack {
