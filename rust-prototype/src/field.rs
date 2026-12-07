@@ -17,6 +17,9 @@ pub struct Data {
     /// Oak's rating of the POKeDEX (prof_pc.c GetProfOaksRatingMessageByCount), imported: tools/import_field.py.
     #[serde(default)]
     pub rating: Rating,
+    /// FireRed's MAPSEC_* names in the order of its enum (tools/import_field.py): the number a Pokemon's met location holds is a place in it.
+    #[serde(default)]
+    pub map_sections: Vec<String>,
     /// The texts this game says differently (own-words.json, own_words.rs), by the address of FireRed's text: the game's line.
     #[serde(skip)]
     pub own: HashMap<u32, String>,
@@ -386,6 +389,16 @@ pub enum Host {
         warp_id: u8,
         x: u16,
         y: u16,
+    },
+    /// setholewarp / setdivewarp (scrcmd.c 831-852, overworld.c SetFixedHoleWarp / SetFixedDiveWarp): the map the next fall through a hole
+    /// (or dive) leads to; the tile and warp number are read and ignored, as FireRed's are (the fall takes the player's own tile).
+    FixedWarp {
+        hole: bool,
+        map: [u8; 2],
+    },
+    /// warphole (scrcmd.c 757-775): a fall to `map` (None: MAP_UNDEFINED, the map setholewarp set) at the tile the player stands on.
+    HoleWarp {
+        map: Option<[u8; 2]>,
     },
     Door {
         open: bool,
@@ -1692,7 +1705,9 @@ impl Vm {
                 let num = self.value(data, state)?;
                 *self.strings.get_mut(i).ok_or("Invalid string buffer")? = num.to_string();
             }
-            "warp" | "warpsilent" => {
+            // ScrCmd_warpteleport (scrcmd.c 726-739) and ScrCmd_warpspinenter (1510-1525): the same operands as `warp`; the teleport's fade and
+            // spin are the effects of the arrival, which this engine does not draw, so each is a plain warp.
+            "warp" | "warpsilent" | "warpteleport" | "warpspinenter" => {
                 let group = self.byte(data)?;
                 let num = self.byte(data)?;
                 let warp_id = self.byte(data)?;
@@ -1705,6 +1720,82 @@ impl Vm {
                     y,
                 }));
             }
+            // ScrCmd_setholewarp / ScrCmd_setdivewarp (scrcmd.c 831-852): the fixed fall and dive maps, kept by the field (the globals of
+            // overworld.c); the warp number and tile are ignored by FireRed's fall (it takes the player's own tile).
+            "setholewarp" | "setdivewarp" => {
+                let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                let (_x, _y) = (self.value(data, state)?, self.value(data, state)?);
+                return Ok(Some(Host::FixedWarp { hole: name == "setholewarp", map: [group, num] }));
+            }
+            // ScrCmd_warphole (scrcmd.c 757-775): MAP_UNDEFINED (0xFF, 0xFF) falls to the map setholewarp fixed.
+            "warphole" => {
+                let (group, num) = (self.byte(data)?, self.byte(data)?);
+                return Ok(Some(Host::HoleWarp { map: if (group, num) == (0xFF, 0xFF) { None } else { Some([group, num]) } }));
+            }
+            // ScrCmd_addpcitem / ScrCmd_checkpcitem (scrcmd.c, item.c AddPCItem 385, CheckPCHasItem): the PC's own storage; VAR_RESULT is 1 when
+            // the item went in (the stack holds up to 999, or a free slot), or when the PC holds that many.
+            "addpcitem" | "checkpcitem" => {
+                let item = self.value(data, state)?;
+                let quantity = self.value(data, state)?;
+                let result = if name == "addpcitem" { state.pc_add(item, quantity) } else { state.pc_has(item, quantity) };
+                Self::result(state, u16::from(result))?;
+            }
+            // ScrCmd_setberrytree (scrcmd.c 1257-1268): FireRed has no berry trees here: the body is commented out, nothing happens. The three
+            // operand bytes the macro writes are read so the next command is the next command.
+            "setberrytree" => {
+                for _ in 0..3 {
+                    self.byte(data)?;
+                }
+            }
+            // ScrCmd_addelevmenuitem and ScrCmd_showelevmenu (scrcmd.c): FireRed's bodies are commented out (FRLG: nop); only the operands are read.
+            "addelevmenuitem" => {
+                self.byte(data)?;
+                for _ in 0..3 {
+                    self.half(data)?;
+                }
+            }
+            "showelevmenu" => {}
+            // ScrCmd_setmonmetlocation (scrcmd.c 1597-1606): the party slot (a variable's value) and the place (a byte); a slot past the party is
+            // left alone (`partyIndex < PARTY_SIZE`, and SetMonData on an empty slot changes nothing). The game keeps a Pokemon's place by its
+            // map section's name: the byte is its place in FireRed's MAPSEC enum, or one of the three special values (constants/region_map_sections.h).
+            "setmonmetlocation" => {
+                let slot = usize::from(self.value(data, state)?);
+                let location = usize::from(self.byte(data)?);
+                if let Some(mon) = state.party.get_mut(slot) {
+                    mon.met_place = Some(
+                        match location {
+                            0xFD => "METLOC_SPECIAL_EGG".to_string(),
+                            0xFE => "METLOC_IN_GAME_TRADE".to_string(),
+                            0xFF => "METLOC_FATEFUL_ENCOUNTER".to_string(),
+                            n if n == data.map_sections.len() => "MAPSEC_NONE".to_string(),
+                            n => data.map_sections.get(n).cloned().ok_or_else(|| format!("setmonmetlocation: no map section numbered {n}"))?,
+                        },
+                    );
+                }
+            }
+            // ScrCmd_gotobeatenscript (scrcmd.c 1589-1593): the script the continue-script battle named (sTrainerABattleScriptRetAddr); the
+            // engine keeps it in `post_battle_pc` for a battle not yet won, as `gotopostbattlescript` keeps the one after the command.
+            "gotobeatenscript" => {
+                self.pc = self.post_battle_pc.take();
+            }
+            // ScrCmd_messageautoscroll (scrcmd.c 1275-1284): the text, scrolled by itself; shown as `message` is.
+            "messageautoscroll" => {
+                let address = self.word(data)?;
+                let address = if address == 0 { self.locals[0] } else { address };
+                return Ok(Some(Host::Message(address)));
+            }
+            // ScrCmd_braillemessage and ScrCmd_getbraillestringwidth (scrcmd.c): only the arms, until the braille panel (braille-signs) is
+            // built: the text is read and not drawn, and the width is 0 (VAR_0x8004), so FireRed's wait for the button goes on at once.
+            "braillemessage" => {
+                self.word(data)?;
+            }
+            "getbraillestringwidth" => {
+                self.word(data)?;
+                Self::write(state, 0x8004, 0)?;
+            }
+            // ScrCmd_trywondercardscript (scrcmd.c): a wonder card's script when the save holds a valid one (the RAM script); this game has none,
+            // so the script goes on, as FireRed's does with none.
+            "trywondercardscript" => {}
             // ScrCmd_setwarp: only the destination is set; the warp itself comes when the script is over.
             "setwarp" => {
                 let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
@@ -3466,5 +3557,161 @@ mod tests {
         };
         assert_eq!(lessons(crate::core::Rules::modern()), 2, "Modern: taught twice");
         assert_eq!(lessons(crate::core::Rules::firered()), 1, "FireRed original: taught once, refused the second time");
+    }
+}
+
+/// The script commands that had no arm (0.18.2 script-commands-rest): each is run on its own, written into the script archive after the
+/// real scripts with the operands FireRed's macro writes (asm/macros/event.inc), and its effect read from what the runner answers.
+#[cfg(test)]
+mod rest_tests {
+    use super::*;
+    use crate::core::State;
+
+    /// Runs `name` with `operands`, then `then` (more bytes), then `end`; returns the first thing the runner answers, the machine and the
+    /// state. A half is two bytes, little-endian; a variable operand below 0x4000 is its own value.
+    fn run_one(name: &str, operands: &[u8], then: &[u8]) -> (Result<Step, String>, Vm, State, Data) {
+        let core = crate::core::Data::source();
+        run_with(name, operands, then, State::new(&core, 42, 1234))
+    }
+    fn run_with(name: &str, operands: &[u8], then: &[u8], mut state: State) -> (Result<Step, String>, Vm, State, Data) {
+        let mut field = Data::source();
+        let core = crate::core::Data::source();
+        let op = |n: &str| field.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some(n)).unwrap_or_else(|| panic!("no {n}")) as u8;
+        let (cmd, end) = (op(name), op("end"));
+        let at = field.bytes.len() as u32;
+        field.bytes.push(cmd);
+        field.bytes.extend_from_slice(operands);
+        field.bytes.extend_from_slice(then);
+        field.bytes.push(end);
+        let mut vm = Vm::start(&field, "EventScript_Return").unwrap();
+        vm.pc = Some(at);
+        let step = vm.run(&field, &core, &mut state, 8);
+        (step, vm, state, field)
+    }
+    fn host(step: Result<Step, String>) -> Host {
+        match step.unwrap() {
+            Step::Host(h) => h,
+            Step::End => panic!("the script ended with nothing asked"),
+            Step::Budget => panic!("budget"),
+        }
+    }
+    fn half(v: u16) -> [u8; 2] {
+        v.to_le_bytes()
+    }
+    fn word(v: u32) -> [u8; 4] {
+        v.to_le_bytes()
+    }
+    fn ended(name: &str, operands: &[u8]) -> (Vm, State) {
+        let (step, vm, state, _) = run_one(name, operands, &[]);
+        assert!(matches!(step, Ok(Step::End)), "{name}: ran to the end with its operands read: {:?}", step.err());
+        (vm, state)
+    }
+
+    #[test]
+    fn warpteleport_and_warpspinenter_warp_as_warp_does() {
+        for name in ["warpteleport", "warpspinenter"] {
+            let ops = [&[3u8, 4, 0xFF][..], &half(5), &half(6)].concat();
+            let Host::Warp { map, warp_id, x, y } = host(run_one(name, &ops, &[]).0) else { panic!("{name}") };
+            assert_eq!((map, warp_id, x, y), ([3, 4], 0xFF, 5, 6), "{name}");
+        }
+    }
+
+    #[test]
+    fn warphole_falls_to_the_named_map_or_the_one_setholewarp_fixed() {
+        assert!(matches!(host(run_one("warphole", &[7, 8], &[]).0), Host::HoleWarp { map: Some([7, 8]) }));
+        assert!(matches!(host(run_one("warphole", &[0xFF, 0xFF], &[]).0), Host::HoleWarp { map: None }));
+    }
+
+    #[test]
+    fn setholewarp_and_setdivewarp_fix_the_map_of_the_next_fall_and_dive() {
+        for (name, hole) in [("setholewarp", true), ("setdivewarp", false)] {
+            let ops = [&[9u8, 10, 0xFF][..], &half(1), &half(2)].concat();
+            let Host::FixedWarp { hole: h, map } = host(run_one(name, &ops, &[]).0) else { panic!("{name}") };
+            assert_eq!((h, map), (hole, [9, 10]), "{name}");
+        }
+    }
+
+    #[test]
+    fn messageautoscroll_shows_its_text() {
+        assert!(matches!(host(run_one("messageautoscroll", &word(0x1234), &[]).0), Host::Message(0x1234)));
+    }
+
+    #[test]
+    fn braillemessage_reads_its_text_and_getbraillestringwidth_writes_a_width() {
+        ended("braillemessage", &word(0x1234));
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        state.events.var_set(0x8004, 9).unwrap();
+        let (step, _, state, _) = run_with("getbraillestringwidth", &word(0x1234), &[], state);
+        assert!(matches!(step, Ok(Step::End)));
+        assert_eq!(state.events.var_get(0x8004), Ok(0));
+    }
+
+    #[test]
+    fn addpcitem_puts_the_item_in_the_pc_and_checkpcitem_asks_for_that_many() {
+        let core = crate::core::Data::source();
+        let ops = [&half(4)[..], &half(2)].concat();
+        let (step, _, state, _) = run_with("addpcitem", &ops, &[], State::new(&core, 42, 1234));
+        assert!(matches!(step, Ok(Step::End)));
+        assert_eq!(state.events.var_get(0x800d), Ok(1));
+        assert!(state.pc_has(4, 2) && !state.pc_has(4, 3));
+        let mut state = state;
+        for (asked, want) in [(2u16, 1u16), (3, 0)] {
+            let ops = [&half(4)[..], &half(asked)].concat();
+            let (step, _, next, _) = run_with("checkpcitem", &ops, &[], state);
+            assert!(matches!(step, Ok(Step::End)));
+            assert_eq!(next.events.var_get(0x800d), Ok(want), "asked for {asked}");
+            state = next;
+        }
+    }
+
+    #[test]
+    fn setberrytree_and_the_lift_menu_commands_read_their_operands_and_do_nothing() {
+        ended("setberrytree", &[1, 2, 3]);
+        ended("addelevmenuitem", &[1, 2, 0, 3, 0, 4, 0]);
+        ended("showelevmenu", &[]);
+    }
+
+    #[test]
+    fn setmonmetlocation_sets_the_place_a_pokemon_was_met_by_its_map_section() {
+        let core = crate::core::Data::source();
+        let field = Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let mon = crate::core::Pokemon::create(&core, &mut state.rng.clone(), core.ids["SPECIES_PIDGEY"], 10, 15, Some(1), crate::core::OtId::Player, 1).unwrap();
+        state.party.push(mon);
+        let sections = &field.map_sections;
+        assert_eq!((sections[0x58].as_str(), sections[0x8F].as_str()), ("MAPSEC_PALLET_TOWN", "MAPSEC_ONE_ISLAND"), "KANTO_MAPSEC_START and SEVII_MAPSEC_START");
+        let at = |slot: u16, place: u8, state: State| run_with("setmonmetlocation", &[&half(slot)[..], &[place]].concat(), &[], state).2;
+        let state = at(0, 0x58, state);
+        assert_eq!(state.party[0].met_place.as_deref(), Some("MAPSEC_PALLET_TOWN"));
+        let state = at(0, 0xFE, state);
+        assert_eq!(state.party[0].met_place.as_deref(), Some("METLOC_IN_GAME_TRADE"));
+        let state = at(5, 0x59, state);
+        assert_eq!(state.party[0].met_place.as_deref(), Some("METLOC_IN_GAME_TRADE"), "a slot past the party changes nothing");
+    }
+
+    #[test]
+    fn trywondercardscript_goes_on_with_no_card() {
+        ended("trywondercardscript", &[]);
+    }
+
+    /// gotobeatenscript: the script goes on at the address the battle's command kept, not at the command after it.
+    #[test]
+    fn gotobeatenscript_goes_to_the_script_the_battle_kept() {
+        let mut field = Data::source();
+        let core = crate::core::Data::source();
+        let op = |f: &Data, n: &str| f.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some(n)).unwrap() as u8;
+        let (beaten, message, end) = (op(&field, "gotobeatenscript"), op(&field, "message"), op(&field, "end"));
+        let target = field.bytes.len() as u32;
+        field.bytes.push(end);
+        let at = field.bytes.len() as u32;
+        field.bytes.push(beaten);
+        field.bytes.push(message);
+        field.bytes.extend_from_slice(&word(0x1234));
+        let mut state = State::new(&core, 42, 1234);
+        let mut vm = Vm::start(&field, "EventScript_Return").unwrap();
+        vm.pc = Some(at);
+        vm.post_battle_pc = Some(target);
+        assert!(matches!(vm.run(&field, &core, &mut state, 8), Ok(Step::End)), "the message after the command was never reached");
     }
 }

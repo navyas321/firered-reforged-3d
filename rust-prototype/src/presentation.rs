@@ -408,11 +408,11 @@ pub(super) fn setup(
     palette[LEAF_LIGHT] = color("tree_palette", 1);
     palette[BARK] = color("tree_palette", 5);
     let mut textures = HashMap::new();
-    for name in simulation
-        .world
-        .maps
-        .iter()
-        .map(|m| format!("{}_ground", m.id))
+    // Only the ground pictures this install holds are asked for: the import makes one for some maps, and a request for the rest is a
+    // "Path not found" line each (one run logged 216). A map without one draws the block ground, with no request.
+    let held = ground_pictures_held(simulation.world.maps.iter().map(|m| m.id.as_str()), &|id| super::models::asset_root().join(format!("textures/{id}_ground.png")).is_file());
+    for name in held
+        .into_iter()
         .chain(
             ["roof", "wall", "lab_roof", "lab_wall", "window", "door"]
                 .into_iter()
@@ -2205,11 +2205,11 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         if inside { BARK } else if cave { STONE } else { GRASS },
     );
     }
-    if preferences.source_art && !kit {
+    if let (true, Some(picture)) = (preferences.source_art && !kit, a.textures.get(&format!("{}_ground", m.id))) {
         surface(
             c,
             meshes,
-            a.textures[&format!("{}_ground", m.id)].clone(),
+            picture.clone(),
             [
                 Vec3::new(-0.5, 0.018, depth - 0.5),
                 Vec3::new(width - 0.5, 0.018, depth - 0.5),
@@ -4586,8 +4586,25 @@ pub(super) fn animate(
     }
 }
 
+/// The texture names (`<map>_ground`) of the maps whose ground picture the install holds, in map order.
+pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, installed: &dyn Fn(&str) -> bool) -> Vec<String> {
+    maps.filter(|id| installed(id)).map(|id| format!("{id}_ground")).collect()
+}
+
 #[cfg(test)]
 mod tests {
+    /// A map whose import made no ground picture is never asked for one (it drew the block ground and logged "Path not found").
+    #[test]
+    fn a_map_absent_from_the_installed_ground_pictures_makes_no_request() {
+        let installed = ["pallet", "route1"];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let held = super::ground_pictures_held(["pallet", "viridian", "route1", "route2"].into_iter(), &|id| {
+            asked.borrow_mut().push(id.to_string());
+            installed.contains(&id)
+        });
+        assert_eq!(held, ["pallet_ground", "route1_ground"]);
+        assert!(!held.iter().any(|n| n.starts_with("viridian") || n.starts_with("route2")));
+    }
     /// BS-7, through the real path of the gust: a big hit's mark event is taken into the gust, grass near it leans away and a tree sways, one
     /// beyond the radius is not touched, and when the seconds are over every piece is exactly as the wind alone leaves it.
     #[test]
