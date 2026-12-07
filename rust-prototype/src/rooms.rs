@@ -1896,16 +1896,18 @@ mod tests {
     #[test]
     fn every_warp_of_a_room_shows_its_marker() {
         let w = world();
-        let mut bad: Vec<String> = Vec::new();
-        let mut looked = 0;
+        let mut bad: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        let (mut looked, mut warps, mut skipped) = (0, 0, 0);
         for m in w.maps.iter().filter(|m| m.indoor && !m.warps.is_empty()) {
             let p = plan(m);
             if !p.complete() {
+                skipped += 1;
                 continue;
             }
             looked += 1;
             let steps = stair_steps(m, &p);
             for warp in &m.warps {
+                warps += 1;
                 let c = warp.at;
                 let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
                 let shown = p.openings.contains(&c)
@@ -1918,11 +1920,13 @@ mod tests {
                     || near(&p.openings)
                     || p.pieces.iter().any(|q| STAIRS.contains(&q.kind.as_str()) && near(&q.cells));
                 if !shown {
-                    bad.push(format!("{} warp at ({}, {}) to {}", m.id, c.0, c.1, warp.map));
+                    bad.entry(m.id.clone()).or_default().push(format!("({}, {}) to {}", c.0, c.1, warp.map));
                 }
             }
         }
+        let missed: usize = bad.values().map(Vec::len).sum();
+        eprintln!("warp census: {warps} warps in {looked} rooms ({skipped} rooms not built yet, left out), {missed} with nothing drawn on them, in {} rooms", bad.len());
         assert!(looked > 0, "no room was looked at");
-        assert!(bad.is_empty(), "{} warps with nothing drawn on them, in {looked} rooms: {bad:#?}", bad.len());
+        assert!(bad.is_empty(), "{missed} warps with nothing drawn on them (a door, an opening that shows the light outside, a mat or a way between floors is what shows one), by map: {bad:#?}");
     }
 }
