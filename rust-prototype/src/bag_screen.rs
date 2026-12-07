@@ -56,6 +56,9 @@ impl Action {
     }
 }
 
+/// REGISTER with SELECT full (D-565's four slots; FireRed has one, so the line is the game's own).
+pub(super) const SELECT_FULL: &str = "SELECT already holds four items.\nDESELECT one first.";
+
 /// The actions for an item in a pocket: Key Items cannot be tossed (D-61); they are used, registered and left (item_menu.c, the key
 /// items' context menu: USE, REGISTER, CANCEL).
 pub(super) fn actions(pocket: usize) -> Vec<Action> {
@@ -111,6 +114,8 @@ pub(super) struct BagScreen {
     /// Opened from a card's ITEM menu, GIVE (party_menu.c CursorCB_Give: the BAG in PARTY_GIVE mode): A on an item gives it to the
     /// Pokemon in this slot at once, no menu; B goes back to the card.
     pub give: Option<usize>,
+    /// SELECT's move: the place in the list the lifted item came from (it is carried up and down, A or SELECT puts it down, B puts it back).
+    pub moving: Option<usize>,
 }
 
 /// One press on the open screen.
@@ -186,14 +191,87 @@ pub(super) fn items(session: &persistence::Session, pocket: usize) -> Vec<(u16, 
     if in_pouch(pocket) {
         return firered_native_prototype::tm_case::listed(&session.data, &session.state, pocket);
     }
-    session
+    let held: Vec<(u16, u16)> = session
         .state
         .bag
         .pockets
         .get(pocket)
         .map(|slots| slots.iter().filter(|s| s.holds()).map(|s| (s.item, s.quantity)).collect())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    sorted(&session.data, &session.state.bag, pocket, held)
 }
+
+/// The pocket's sort (X): 0 the player's own order (the slots', which SELECT's move changes), 1 recently got, 2 last used (the newest
+/// first; an item never got or used since the notes began is as old as the others, so those keep the player's order), 3 name, 4 type
+/// (the item's use, then name). A sort only changes what is shown; the slots stay as the player put them.
+pub(super) fn sorted(data: &Data, bag: &firered_native_prototype::core::Bag, pocket: usize, mut list: Vec<(u16, u16)>) -> Vec<(u16, u16)> {
+    use std::cmp::Reverse;
+    let by = |m: &std::collections::BTreeMap<u16, u64>, id: &u16| Reverse(m.get(id).copied().unwrap_or(0));
+    match bag.meta.sort.get(pocket).copied().unwrap_or(0) {
+        1 => list.sort_by_key(|(id, _)| by(&bag.meta.got, id)),
+        2 => list.sort_by_key(|(id, _)| by(&bag.meta.used, id)),
+        3 => list.sort_by_key(|(id, _)| item_name(data, *id)),
+        4 => list.sort_by_key(|(id, _)| (item_type(data, *id), item_name(data, *id))),
+        _ => {}
+    }
+    list
+}
+
+/// An item's type for the TYPE sort: its field use as the data names it (medicine, balls, stones...), items with none last.
+fn item_type(data: &Data, id: u16) -> String {
+    data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()).filter(|s| *s != "NULL").map_or("~".to_string(), |s| s.to_string())
+}
+
+/// SELECT and X in the list (and, while an item is lifted, the arrows, A and B): true when the frame's key was theirs.
+fn reorder(bag: &mut BagScreen, session: &mut persistence::Session, keys: &ButtonInput<KeyCode>) -> bool {
+    let pocket = bag.pocket;
+    if bag.give.is_some() || in_pouch(pocket) || !matches!(bag.mode, Mode::List) {
+        bag.moving = None;
+        return false;
+    }
+    let len = items(session, pocket).len();
+    let cursor = bag.cursors[pocket].min(len.saturating_sub(1));
+    let any = |ks: &[KeyCode]| ks.iter().any(|k| keys.just_pressed(*k));
+    let select = keys.just_pressed(super::team_screen::SELECT_KEY);
+    if let Some(origin) = bag.moving {
+        if any(&[KeyCode::ArrowUp, KeyCode::KeyW]) && cursor > 0 && session.state.bag.move_held(pocket, cursor, cursor - 1) {
+            bag.cursors[pocket] = cursor - 1;
+        } else if any(&[KeyCode::ArrowDown, KeyCode::KeyS]) && cursor + 1 < len && session.state.bag.move_held(pocket, cursor, cursor + 1) {
+            bag.cursors[pocket] = cursor + 1;
+        } else if select || any(&[KeyCode::Space, KeyCode::Enter]) {
+            bag.moving = None;
+        } else if any(&[KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape]) {
+            session.state.bag.move_held(pocket, cursor, origin);
+            bag.cursors[pocket] = origin;
+            bag.moving = None;
+        } else if !any(&[KeyCode::ArrowUp, KeyCode::KeyW, KeyCode::ArrowDown, KeyCode::KeyS]) && !any(&[KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::KeyA, KeyCode::KeyD, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::KeyX]) {
+            return false;
+        }
+        return true;
+    }
+    if select && len >= 2 {
+        if session.state.bag.meta.sort[pocket] == 0 {
+            bag.moving = Some(cursor);
+        } else {
+            super::sound_device::ask("menu.refuse");
+            bag.mode = Mode::Message(SORT_FIRST.to_string());
+        }
+        return true;
+    }
+    if keys.just_pressed(KeyCode::KeyX) {
+        let id = items(session, pocket).get(cursor).map(|(id, _)| *id);
+        let sort = &mut session.state.bag.meta.sort[pocket];
+        *sort = (*sort + 1) % firered_native_prototype::core::BAG_SORTS.len() as u8;
+        if let Some(at) = id.and_then(|id| items(session, pocket).iter().position(|(i, _)| *i == id)) {
+            bag.cursors[pocket] = at;
+        }
+        return true;
+    }
+    false
+}
+
+/// SELECT's move is on the player's own order only.
+pub(super) const SORT_FIRST: &str = "Set the sort to YOUR ORDER first.\n(Press X until it says so.)";
 
 /// FireRed's line for an item used where it can't be (item_menu.c gText_OakForbidsUseOfItemHere).
 pub(super) fn cant_use_line(player: &str) -> String {
@@ -321,6 +399,7 @@ pub(super) fn use_line(data: &Data, id: u16, player: &str) -> String {
 impl BagScreen {
     pub fn open_bag(&mut self) {
         self.open = true;
+        self.moving = None;
         self.mode = Mode::List;
     }
     fn cursor(&self) -> usize {
@@ -467,6 +546,9 @@ pub(super) fn controls(
         (KeyCode::KeyQ, Press::PrevTab),
         (KeyCode::KeyE, Press::NextTab),
     ];
+    if reorder(&mut bag, &mut session, &keys) {
+        return;
+    }
     for (key, press) in presses {
         if !keys.just_pressed(key) {
             continue;
@@ -474,7 +556,7 @@ pub(super) fn controls(
         let list = items(&session, bag.pocket);
         let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
         let current = list.get(cursor).copied();
-        bag.registered_here = current.is_some_and(|(id, _)| session.state.registered_item == id);
+        bag.registered_here = current.is_some_and(|(id, _)| session.state.registered().contains(&id));
         let name = current.map(|(id, _)| item_name(&session.data, id)).unwrap_or_default();
         let says = current.map(|(id, _)| use_line(&session.data, id, session.state.player_name())).unwrap_or_default();
         // A REPEL (FieldUseFunc_Repel, item_use.c 550-571): its line is said in the BAG, which stays open.
@@ -624,8 +706,10 @@ pub(super) fn controls(
             }
         }
         if let (Effect::Register, Some((id, _))) = (effect.clone(), current) {
-            // The item on SELECT is this one, or none when it was.
-            session.state.registered_item = if session.state.registered_item == id { 0 } else { id };
+            // The item is on SELECT or off it (D-565: up to four); with four on it already, the BAG says so and nothing changes.
+            if !session.state.toggle_registered(id) {
+                bag.mode = Mode::Message(SELECT_FULL.to_string());
+            }
         }
         if let (Effect::Toss(n), Some((id, _))) = (effect.clone(), current) {
             let persistence::Session { data, state, .. } = &mut *session;
@@ -804,5 +888,133 @@ mod exp_share_line_tests {
         assert_eq!(super::item_description(&data, share, true), super::EXP_SHARE_ON_LINE);
         assert!(super::item_description(&data, share, false).starts_with("An item to be held by a POK"));
         assert_eq!(super::item_description(&data, egg, true), super::item_description(&data, egg, false));
+    }
+}
+
+#[cfg(test)]
+mod order_and_sort_tests {
+    use firered_native_prototype::core::{Bag, Data, Events};
+
+    fn bag_with(data: &Data, names: &[&str]) -> Bag {
+        let mut bag = Bag::default();
+        let mut events = Events::default();
+        for n in names {
+            assert!(bag.add(data, &mut events, data.ids[&format!("ITEM_{n}")], 1), "{n}");
+        }
+        bag
+    }
+    fn names(data: &Data, bag: &Bag, pocket: usize) -> Vec<String> {
+        let list: Vec<(u16, u16)> = bag.pockets[pocket].iter().filter(|s| s.holds()).map(|s| (s.item, s.quantity)).collect();
+        super::sorted(data, bag, pocket, list).iter().map(|(id, _)| super::item_name(data, *id)).collect()
+    }
+
+    /// SELECT's move: the lifted item goes to its new place among the held ones, the others shift by one, the empty slots stay; the order is
+    /// the slots', so it is the save's, and an older save (no notes) opens in the player's own order.
+    #[test]
+    fn select_moves_an_item_within_its_pocket_and_the_order_is_in_the_save() {
+        let data = Data::source();
+        let mut bag = bag_with(&data, &["POTION", "ANTIDOTE", "REVIVE", "ESCAPE_ROPE"]);
+        assert_eq!(names(&data, &bag, 0), ["POTION", "ANTIDOTE", "REVIVE", "ESCAPE ROPE"]);
+        assert!(bag.move_held(0, 0, 2));
+        assert_eq!(names(&data, &bag, 0), ["ANTIDOTE", "REVIVE", "POTION", "ESCAPE ROPE"], "the others shift up");
+        assert!(bag.move_held(0, 3, 0));
+        assert_eq!(names(&data, &bag, 0), ["ESCAPE ROPE", "ANTIDOTE", "REVIVE", "POTION"]);
+        assert!(!bag.move_held(0, 0, 9) && !bag.move_held(9, 0, 1), "a place that is not there");
+        // A hole (an item used up) stays a hole: the held ones move among themselves.
+        let revive = data.ids["ITEM_REVIVE"];
+        assert!(bag.remove(&data, revive, 1));
+        assert!(bag.move_held(0, 2, 0));
+        assert_eq!(names(&data, &bag, 0), ["POTION", "ESCAPE ROPE", "ANTIDOTE"]);
+        // The save keeps the order, the notes and each pocket's sort; a save from before has none and loads.
+        bag.meta.sort[0] = 3;
+        let json = serde_json::to_string(&bag).unwrap();
+        let back: Bag = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.pockets[0].iter().map(|s| s.item).collect::<Vec<_>>(), bag.pockets[0].iter().map(|s| s.item).collect::<Vec<_>>());
+        assert_eq!(back.meta, bag.meta);
+        let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+        old.as_object_mut().unwrap().remove("meta");
+        let old: Bag = serde_json::from_value(old).unwrap();
+        assert_eq!(old.meta, Default::default());
+        assert_eq!(names(&data, &old, 0), ["POTION", "ESCAPE ROPE", "ANTIDOTE"], "an older save is in its own order");
+    }
+
+    /// SELECT through the real path (`reorder`, the one the game's keys reach): it lifts the item under the cursor, the arrows carry it, A
+    /// puts it down; B puts it back where it came from; a sort other than the player's order refuses SELECT; X cycles the sorts per pocket and
+    /// the cursor stays on its item.
+    #[test]
+    fn select_lifts_the_arrows_carry_and_b_puts_it_back() {
+        use super::{reorder, BagScreen, Mode};
+        use bevy::prelude::{ButtonInput, KeyCode};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route8");
+        let mut session = super::super::persistence::Session::open(Default::default(), false, &mut game, &world);
+        for n in ["POTION", "ANTIDOTE", "REVIVE"] {
+            let id = session.data.ids[&format!("ITEM_{n}")];
+            let super::super::persistence::Session { data, state, .. } = &mut session;
+            state.bag.add(data, &mut state.events, id, 1);
+        }
+        let order = |s: &super::super::persistence::Session| super::items(s, 0).iter().map(|(id, _)| super::item_name(&s.data, *id)).collect::<Vec<_>>();
+        let start = order(&session);
+        let mut bag = BagScreen::default();
+        bag.open_bag();
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let mut tap = |bag: &mut BagScreen, session: &mut super::super::persistence::Session, key: KeyCode| {
+            keys.clear();
+            keys.press(key);
+            let used = reorder(bag, session, &keys);
+            keys.release(key);
+            used
+        };
+        // Lift the first, carry it two places down, put it down with A.
+        assert!(tap(&mut bag, &mut session, super::super::team_screen::SELECT_KEY));
+        assert_eq!(bag.moving, Some(0));
+        assert!(tap(&mut bag, &mut session, KeyCode::ArrowDown) && tap(&mut bag, &mut session, KeyCode::ArrowDown));
+        assert_eq!(bag.cursors[0], 2);
+        assert!(tap(&mut bag, &mut session, KeyCode::Space));
+        assert_eq!(bag.moving, None);
+        let moved = order(&session);
+        let mut want = start.clone();
+        let first = want.remove(0);
+        want.insert(2, first);
+        assert_eq!(moved, want, "the first item is now third");
+        // Lift it again and press B: it goes back where it was lifted from.
+        assert!(tap(&mut bag, &mut session, super::super::team_screen::SELECT_KEY));
+        assert!(tap(&mut bag, &mut session, KeyCode::ArrowUp));
+        assert!(tap(&mut bag, &mut session, KeyCode::Escape));
+        assert_eq!((order(&session), bag.cursors[0], bag.moving), (moved.clone(), 2, None));
+        // X cycles the sort, the cursor stays on its item, and SELECT refuses a sort that is not the player's order.
+        let on = moved[2].clone();
+        assert!(tap(&mut bag, &mut session, KeyCode::KeyX));
+        assert_eq!(session.state.bag.meta.sort[0], 1);
+        assert_eq!(super::item_name(&session.data, super::items(&session, 0)[bag.cursors[0]].0), on, "the cursor stays on its item");
+        assert!(tap(&mut bag, &mut session, super::super::team_screen::SELECT_KEY));
+        assert!(matches!(bag.mode, Mode::Message(_)) && bag.moving.is_none(), "SELECT refuses while a sort is on");
+        // The other pockets keep their own sort.
+        assert_eq!(session.state.bag.meta.sort[1], 0);
+    }
+
+    /// X's sorts: recently got and last used are the newest first (an item with no note keeps its place after those that have one), name is
+    /// alphabetical, type groups by use then name; none of them touches the slots.
+    #[test]
+    fn the_sorts_show_the_pocket_in_each_order_and_leave_the_slots_alone() {
+        let data = Data::source();
+        let mut bag = bag_with(&data, &["POTION", "ANTIDOTE", "REVIVE", "ESCAPE_ROPE"]);
+        let slots: Vec<u16> = bag.pockets[0].iter().map(|s| s.item).collect();
+        bag.meta.sort[0] = 1;
+        assert_eq!(names(&data, &bag, 0), ["ESCAPE ROPE", "REVIVE", "ANTIDOTE", "POTION"], "the last got first");
+        // Using the POTION puts it first under "last used"; the others never used keep the player's order after it.
+        let potion = data.ids["ITEM_POTION"];
+        assert!(bag.add(&data, &mut Events::default(), potion, 1));
+        assert!(bag.remove(&data, potion, 1));
+        bag.meta.sort[0] = 2;
+        assert_eq!(names(&data, &bag, 0), ["POTION", "ANTIDOTE", "REVIVE", "ESCAPE ROPE"]);
+        bag.meta.sort[0] = 3;
+        assert_eq!(names(&data, &bag, 0), ["ANTIDOTE", "ESCAPE ROPE", "POTION", "REVIVE"]);
+        bag.meta.sort[0] = 4;
+        let by_type = names(&data, &bag, 0);
+        assert_eq!(by_type.len(), 4);
+        assert!(by_type.iter().position(|n| n == "POTION") < by_type.iter().position(|n| n == "REVIVE") || by_type.iter().position(|n| n == "REVIVE") < by_type.iter().position(|n| n == "POTION"));
+        assert_eq!(bag.pockets[0].iter().map(|s| s.item).collect::<Vec<_>>(), slots, "a sort never moves a slot");
+        assert_eq!(super::SORT_FIRST.lines().count(), 2);
     }
 }

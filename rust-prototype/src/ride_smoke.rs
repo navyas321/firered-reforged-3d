@@ -98,6 +98,8 @@ enum Step {
     SetupDayCare,
     /// Stand beside the person whose script this is, facing him, and press A.
     TalkTo(&'static str),
+    /// Run a script by its label, as the field starts one.
+    RunScript(&'static str),
     /// A pressed every few frames until the script has ended and the field is free (the questions are answered by their first row, the
     /// chooser by its first Pokemon).
     Mash,
@@ -113,7 +115,7 @@ enum Step {
     UseFame,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=flight`): a Story game with a CHARIZARD in the team, the THUNDERBADGE and the HM of FLY in the bag.
     SetupFlight,
-    /// Hold a key for this many frames (a direction to fly, X for the hold that flies him back).
+    /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
 }
 
@@ -171,6 +173,9 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look8") {
             return Self { result: enabled.then_some(result), script: look8_script(), min_checks: 19, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("gym") {
+            return Self { result: enabled.then_some(result), script: gym_script(), min_checks: 0, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("daycare") {
             return Self { result: enabled.then_some(result), script: daycare_script(), min_checks: 4, ..default() };
         }
@@ -178,7 +183,7 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: fame_script(), min_checks: 4, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("flight") {
-            return Self { result: enabled.then_some(result), script: flight_script(), min_checks: 9, ..default() };
+            return Self { result: enabled.then_some(result), script: flight_script(), min_checks: 8, ..default() };
         }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60),
             // The map the run starts on is built before the scenery is known to the field; a placement builds it again with it.
@@ -232,12 +237,14 @@ fn bicycle_script() -> Vec<Step> {
     let still = |name: &'static str, face: Cell| [Step::Place("route1", 12, 30, face), Step::Wait(90), Step::Shot(name), Step::Wait(10)];
     // COLD: the first frames after the ride starts and after it ends, with no wait for the model.
     let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Wait(60), Step::Shot("bike-a0-on-foot"), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-a1-mount-f2"), Step::Wait(6), Step::Shot("bike-a2-mount-f8"),
-        Step::Wait(15), Step::Shot("bike-a3-mount-f23"), Step::Wait(40), Step::Shot("bike-a4-mount-f63"), Step::Wait(100), Step::Check("on the bicycle"), Step::Shot("bike-00-on")];
+        Step::Wait(15), Step::Shot("bike-a3-mount-f23"), Step::Wait(40), Step::Shot("bike-a4-mount-f63"), Step::Wait(100), Step::Check("on the bicycle"), Step::Check("the bicycle is drawn"), Step::Shot("bike-00-on")];
     v.extend(still("bike-01-idle-side", Cell(1, 0)));
     v.extend(still("bike-02-idle-front", Cell(0, 1)));
     v.extend(still("bike-03-idle-behind", Cell(0, -1)));
     v.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(60), Step::RideHold(KeyCode::ArrowUp, "bike-04-route1-riding"), Step::Check("the bicycle's speed")]);
-    v.extend([Step::Place("cerulean", 30, 30, Cell(-1, 0)), Step::Wait(90), Step::RideHold(KeyCode::ArrowLeft, "bike-05-cerulean-riding"), Step::Check("the bicycle's speed")]);
+    v.extend([Step::Place("cerulean", 30, 30, Cell(-1, 0)), Step::Wait(90), Step::RideHold(KeyCode::ArrowLeft, "bike-05-cerulean-riding"), Step::Check("the bicycle's speed"), Step::Check("the bicycle is drawn")]);
+    // The owner's find (0.17.3): Vermilion City, with Let's Go's scenery on, RED rode with no bicycle drawn.
+    v.extend([Step::Place("vermilion", 14, 14, Cell(1, 0)), Step::Scenery, Step::Wait(120), Step::Check("on the bicycle"), Step::Check("the bicycle is drawn"), Step::Shot("bike-08-vermilion")]);
     v.extend([Step::BikeAsk, Step::Wait(2), Step::Shot("bike-b1-off-f2"), Step::Wait(6), Step::Shot("bike-b2-off-f8"), Step::Wait(50), Step::Check("off the bicycle"), Step::Shot("bike-06-off"), Step::Wait(10)]);
     v.extend([Step::SetupBicycle(true), Step::Wait(30), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-c1-pokemon-f2"), Step::Wait(6), Step::Shot("bike-c2-pokemon-f8"), Step::Wait(142), Step::Check("the Pokemon first"), Step::Shot("bike-07-with-pokemon"), Step::Wait(60)]);
     v
@@ -277,6 +284,17 @@ fn seeker_script() -> Vec<Step> {
 
 /// 0.17.0, Route 5's Day Care and the Move Deleter from the player's own A press on the person: FireRed's scripts, the party chooser,
 /// the steps walked, the fee. Pictures ride-daycare-*.png.
+/// PR #580 (the owner's 0.17.3 bug: the first switch in LT. SURGE's gym removed the Let's Go room): the gym just after entry, beams full,
+/// then after the script that the first trash-can switch runs (half the beams). Pictures ride-gym-*.png.
+fn gym_script() -> Vec<Step> {
+    vec![
+        Step::Wait(40), Step::SetupDayCare, Step::Wait(60), Step::ScriptsOn,
+        Step::Place("vermilion_gym", 5, 17, Cell(0, -1)), Step::Scenery, Step::RunScript("VermilionCity_Gym_EventScript_SetBeamsOn"), Step::Wait(240), Step::Shot("ride-gym-01-entry"),
+        Step::RunScript("VermilionCity_Gym_EventScript_SetOneBeamOff"), Step::Wait(240), Step::Shot("ride-gym-02-first-switch"),
+        Step::Wait(10),
+    ]
+}
+
 fn daycare_script() -> Vec<Step> {
     const MAN: &str = "Route5_PokemonDayCare_EventScript_DaycareMan";
     const DELETER: &str = "FuchsiaCity_House3_EventScript_MoveDeleter";
@@ -401,8 +419,7 @@ fn look8_script() -> Vec<Step> {
 
 /// 0.18.0, FL-1 to FL-13 played with real key events from Pallet's shore: the CHARIZARD carries him (the ride button), flies low and is
 /// stopped by the pond as a walker is; X rises into the sky over the pond; X over the water is refused ("You can't land here yet.", no
-/// SURF); X over the shore lands; the sky over Route 1 (not yet stood on) turns him round with its line; holding X flies him back to the
-/// tile he rose from. Pictures ride-flight-*.png.
+/// SURF); X over the shore lands; the sky over Route 1 (not yet stood on) turns him round with its line. Pictures ride-flight-*.png.
 fn flight_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupFlight, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
     v.extend([Step::BikeAsk, Step::Wait(150), Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
@@ -412,7 +429,6 @@ fn flight_script() -> Vec<Step> {
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(20), Step::Check("no landing on the water"), Step::Dismiss, Step::Wait(20)]);
     v.extend([Step::Hold(KeyCode::ArrowUp, 12), Step::Wait(10), Step::Press(KeyCode::KeyX), Step::Wait(140), Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(140), Step::Hold(KeyCode::ArrowUp, 140), Step::Wait(20), Step::Check("a closed sky turns him round"), Step::Shot("ride-flight-07-closed-sky"), Step::Dismiss, Step::Wait(20)]);
-    v.extend([Step::Hold(KeyCode::KeyX, 60), Step::Wait(150), Step::Check("held X: back on the tile he rose from"), Step::Shot("ride-flight-08-home"), Step::Wait(10)]);
     v
 }
 
@@ -438,6 +454,7 @@ pub(super) fn drive(
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
     (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
     fame: Res<super::fame_screen::FameScreen>,
+    drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -620,6 +637,13 @@ pub(super) fn drive(
                 m.pp = [30, 35, 40, 25];
             }
             sm.next();
+        }
+        Step::RunScript(label) => {
+            if sm.t == 1 {
+                s.game.pending_script = Some((label.to_string(), String::new()));
+            } else if sm.t > 20 && s.game.pending_script.is_none() && !field.active() {
+                sm.next();
+            }
         }
         Step::TalkTo(script) => {
             let person = field.actors.actors.iter().find(|a| a.present && a.object.script == script).map(|a| a.at);
@@ -1177,8 +1201,16 @@ pub(super) fn drive(
                 "on the ARCANINE" => (ridden.is_some_and(|(m, sp, pid)| sp == species("SPECIES_ARCANINE") && m.pid == pid && m.slot == 1), format!("{:?}", s.game.mount)),
                 "on the bicycle" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
                 "the bicycle's speed" => (sm.walked.is_some_and(|t| (600..=900).contains(&t)), format!("{:?} hundredths of a tick a cell: six ticks a tile and one to turn is 700", sm.walked)),
+                // The mount's own scene is ready, did not fail, holds meshes, and the camera may see them (owner 0.17.3, Vermilion: RED rode with no bicycle drawn).
+                "the bicycle is drawn" => {
+                    let state = super::models::mount_draw(&drawn.0, &drawn.1, &drawn.2);
+                    // Read from the world, not from a picture: its meshes are all seen, and they stand at RED (the bicycle under him, within two metres).
+                    let at_red = state.is_some_and(|d| d.player.is_some_and(|p| d.root.distance(p) < 2.) && d.far < 3.);
+                    (state.is_some_and(|d| d.ready && !d.failed && d.meshes > 0 && d.seen == d.meshes) && at_red, format!("{state:?}"))
+                }
                 "off the bicycle" => (s.game.mount.is_none(), format!("{:?}", s.game.mount)),
-                "the Pokemon first" => (s.game.mount.is_some_and(|m| m.species == species("SPECIES_ARCANINE") && m.slot == 1), format!("{:?}", s.game.mount)),
+                // D-565: the BICYCLE is only ever the item's: used with a Pokemon able to carry him it is still the bicycle.
+                "the Pokemon first" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
                 "on the one asked for" => (s.game.mount.is_some() && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
                 "the ONIX's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 2, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),
                 "the AERODACTYL's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 3, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),

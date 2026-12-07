@@ -374,6 +374,24 @@ class Bodies(unittest.TestCase):
             born = [p for p in row['parts'] if p['from'] == 'end' and p['to'] == 'end' and abs(p['t0'] * row['length'] - last) <= 3]
             self.assertTrue(born, f'{mid}: nothing is born at the target at its last sound (frame {last} of {row["length"]})')
 
+    def test_no_sound_plays_over_nothing_inside_a_look(self):
+        """THE GAP SOUND RULE (the late sound rule's follow-up): a sound FireRed's script plays inside a look, after its first piece
+        is born, has a piece of ours alive within three frames of it, for every move."""
+        sounds = load('data/move-sounds.json')['moves']
+        silent = []
+        for mid, v in sounds.items():
+            if mid not in LOOKS or not isinstance(v, dict) or not v.get('turns'):
+                continue
+            row, n = LOOKS[mid], LOOKS[mid]['length']
+            spans = [(p['t0'] * n, p['t1'] * n + (p.get('life', 0) * n if p['kind'] == 'emitter' else 0)) for p in row['parts']]
+            if not spans:
+                continue
+            first = min(a for a, _ in spans)
+            for c in [c['frame'] for c in v['turns'][0].get('cues', []) if 'frame' in c]:
+                if c > 0 and c >= first and not any(a - 3 <= c <= b + 3 for a, b in spans):
+                    silent.append((mid, c))
+        self.assertEqual(silent, [])
+
 
 if __name__ == '__main__':
     unittest.main()

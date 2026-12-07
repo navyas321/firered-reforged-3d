@@ -30,7 +30,11 @@ pub(super) fn dense_or_own(e: &Emitter, dense_on: bool) -> Emitting {
 }
 
 /// The kit's own plain pictures, by name, and the frames of each one's sheet.
-pub(super) const PICTURES: [(&str, u32); 10] = [("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1), ("arrow_up", 1), ("arrow_down", 1)];
+pub(super) const PICTURES: [(&str, u32); 17] = [
+    ("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1), ("arrow_up", 1), ("arrow_down", 1),
+    // The status conditions' own sprites (FireRed's Z letter, magenta heart, duck, cube of ice, ghostly spirit and devil), drawn as shapes.
+    ("heart", 1), ("zed", 1), ("duck", 1), ("cube", 1), ("ghost", 1), ("devil", 1), ("star", 1),
+];
 const N: usize = 64;
 
 /// The picture a CORE is drawn with (THE CORE RULE: an alpha-blended core beside every additive piece). The kit's own pictures are white with
@@ -56,6 +60,8 @@ pub(super) struct Kit {
     pub sphere: Handle<Mesh>,
     pub cone: Handle<Mesh>,
     pub ring: Handle<Mesh>,
+    /// A filled flat disc: what a ground mark is (a scorch drawn as the thin ring read as a halo).
+    pub disc: Handle<Mesh>,
     pub cylinder: Handle<Mesh>,
     pub slash: Handle<Mesh>,
     pub quad: Handle<Mesh>,
@@ -70,6 +76,7 @@ impl Kit {
             sphere: meshes.add(Sphere::new(1.).mesh().uv(24, 12)),
             cone: meshes.add(Cone::new(0.5, 1.)),
             ring: meshes.add(Annulus::new(0.82, 1.)),
+            disc: meshes.add(Circle::new(1.)),
             cylinder: meshes.add(Cylinder::new(1., 1.)),
             slash: meshes.add(slash_mesh()),
             quad: meshes.add(Rectangle::new(1., 1.)),
@@ -90,7 +97,7 @@ impl Kit {
 /// (colour to 4 bits a channel, opacity to twelfths), made the first time it is wanted and kept. A look makes none of its own.
 #[derive(Resource)]
 pub(super) struct Materials {
-    cache: HashMap<(u8, u8, bool, u8, [u8; 3]), Handle<StandardMaterial>>,
+    cache: HashMap<Key, Handle<StandardMaterial>>,
     /// What a piece wears before it is drawn (and is not drawn in).
     pub clear: Handle<StandardMaterial>,
     /// How many shared materials have been made (none may be made while a look plays: the hidden run asserts it; it is also logged beside a slow frame).
@@ -149,21 +156,56 @@ fn external_names() -> &'static [String] {
     EXTERNAL.get().map_or(&[][..], |v| v.as_slice())
 }
 
-/// A shared material's identity: picture (255 none), sheet frame, additive, opacity step, colour steps.
-pub(super) type Key = (u8, u8, bool, u8, [u8; 3]);
+/// A shared material's identity: picture (65535 none; the kit's and Let's Go's pictures share one numbering, 16 bits wide so that no picture is dropped), sheet frame, additive, opacity step, colour steps.
+pub(super) type Key = (u16, u8, bool, u8, [u8; 3]);
 /// Colour to 2 bits a channel (0 to 3 thirds) and opacity to sixths: a small closed set (all of it made at a battle's start).
 const COLOUR_STEPS: f32 = 3.;
 const ALPHA_STEPS: f32 = 6.;
 
 /// The key of a picture, frame, blend, colour and opacity (None when the opacity steps to nothing: it is not drawn).
 pub(super) fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3], alpha: f32) -> Option<Key> {
+    // THE ONE RULE at the one door every material is asked at: no path, however it got its picture, can blend one with no alpha.
+    let picture = picture_for(picture, add);
     let a = (alpha.clamp(0., 1.) * ALPHA_STEPS).round() as u8;
     if a == 0 {
         return None;
     }
     let q = |c: f32| (c.clamp(0., 1.) * COLOUR_STEPS).round() as u8;
-    let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n).or_else(|| external_names().iter().position(|e| e == n).map(|i| PICTURES.len() + i))).filter(|i| *i < 250).map_or(255, |i| i as u8);
+    let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n).or_else(|| external_names().iter().position(|e| e == n).map(|i| PICTURES.len() + i))).filter(|i| *i < usize::from(u16::MAX)).map_or(u16::MAX, |i| i as u16);
     Some((which, frame.min(255) as u8, add, a, [q(rgb[0]), q(rgb[1]), q(rgb[2])]))
+}
+
+/// A picture whose light is in its RED channel alone (Let's Go's effect pictures are single-channel textures read as grey: 234 of Setup's 307
+/// are RGBA with green and blue empty, three more are one-channel PNGs that load as R8 or RG8): drawn added in a type's colour (yellow for
+/// THUNDERBOLT) it multiplies to red only, a red cast over the whole effect (the owner: "a little red leftover"). It is made the same grey in
+/// all three channels (and keeps its alpha, when it has one). True when the image was changed.
+pub(super) fn widen_grey(image: &mut Image) -> bool {
+    use bevy::render::render_resource::TextureFormat as F;
+    let Some(data) = image.data.as_mut() else { return false };
+    if matches!(image.texture_descriptor.format, F::Rgba8Unorm | F::Rgba8UnormSrgb) {
+        // RGBA with nothing in green and blue but something in red: the red is the grey.
+        let (mut red, mut other) = (0u8, 0u8);
+        for p in data.chunks(4) {
+            red = red.max(p[0]);
+            other = other.max(p[1]).max(p[2]);
+        }
+        if other > 3 || red <= 3 {
+            return false;
+        }
+        for p in data.chunks_mut(4) {
+            (p[1], p[2]) = (p[0], p[0]);
+        }
+        return true;
+    }
+    let step = match image.texture_descriptor.format {
+        F::R8Unorm => 1,
+        F::Rg8Unorm => 2,
+        _ => return false,
+    };
+    let out: Vec<u8> = data.chunks(step).flat_map(|p| [p[0], p[0], p[0], if step == 2 { p[1] } else { 255 }]).collect();
+    image.data = Some(out);
+    image.texture_descriptor.format = F::Rgba8UnormSrgb;
+    true
 }
 
 /// A crescent in the XY plane, a claw's mark: an arc of 130 degrees, thick in the middle and sharp at both ends.
@@ -251,6 +293,55 @@ fn picture_alpha(name: &str, u: f32, v: f32, frame: u32) -> f32 {
             let v = if name == "arrow_up" { v } else { -v };
             let chevron = |shift: f32| (1. - (v - (-0.75 + u.abs() * 1.0 + shift)).abs() / 0.26).max(0.);
             ((chevron(0.) + chevron(0.7) * 0.7) * (1. - u.abs() * 1.05).max(0.)).min(1.)
+        }
+        // A heart (the infatuation's): the classic curve, point down.
+        "heart" => {
+            let (x, y) = (u * 1.25, -v * 1.25 + 0.15);
+            let f = (x * x + y * y - 1.).powi(3) - x * x * y.powi(3);
+            (0.5 - f * 6.).clamp(0., 1.)
+        }
+        // The sleeper's letter Z: a bar over, a bar under and the stroke from the top right to the bottom left.
+        "zed" => {
+            let bar = |c: f32| (1. - ((v - c).abs() / 0.17).powi(4)).max(0.) * (1. - ((u.abs() - 0.0) / 0.85).powi(6)).max(0.);
+            let diag = (1. - ((u + v * 0.9).abs() / 0.2).powi(4)).max(0.) * (1. - (v.abs() / 0.75).powi(6)).max(0.);
+            bar(-0.68).max(bar(0.68)).max(diag).min(1.)
+        }
+        // The confused one's duck: a body, a head and a beak, facing right.
+        "duck" => {
+            let e = |cx: f32, cy: f32, rx: f32, ry: f32| (1. - (((u - cx) / rx).powi(2) + ((v - cy) / ry).powi(2))).max(0.).powf(0.35);
+            let beak = (1. - (((u - 0.82).abs() / 0.2) + ((v + 0.38).abs() / 0.1))).max(0.);
+            e(-0.1, 0.25, 0.7, 0.45).max(e(0.38, -0.25, 0.33, 0.33)).max(beak).min(1.)
+        }
+        // The ice cube: a rounded square, clear inside, bright at its edge and its upper left.
+        "cube" => {
+            let m = u.abs().max(v.abs());
+            let body = (1. - ((m - 0.0) / 0.9).powi(8)).max(0.);
+            let edge = (1. - ((m - 0.84).abs() / 0.12)).max(0.);
+            let shine = (1. - (((u + 0.45).powi(2) + (v + 0.45).powi(2)).sqrt() / 0.4)).max(0.);
+            (body * 0.42 + edge * 0.6 + shine * 0.5).min(1.) * (1. - ((m - 0.0) / 0.97).powi(14)).max(0.)
+        }
+        // A ghostly spirit (the curse's): a dome with a ragged hem, two dark eyes.
+        "ghost" => {
+            let hem = 0.55 + (u * 9.).sin() * 0.07;
+            let dome = if v < 0. { (1. - ((u / 0.7).powi(2) + (v / 0.9).powi(2))).max(0.) } else { (1. - (u / 0.7).powi(2)).max(0.) * (1. - ((v - 0.1) / (hem + 0.2)).max(0.).powi(2)) };
+            let eye = |cx: f32| (1. - (((u - cx) / 0.12).powi(2) + ((v + 0.15) / 0.17).powi(2))).max(0.);
+            (dome.powf(0.4) - (eye(-0.25) + eye(0.25)) * 0.9).clamp(0., 1.)
+        }
+        // A little devil (the nightmare's): a round head, two horns, eyes cut out.
+        "devil" => {
+            let head = (1. - (((u / 0.62).powi(2)) + (((v - 0.2) / 0.62).powi(2)))).max(0.).powf(0.4);
+            let horn = |s: f32| {
+                let half = 0.2 * ((v + 0.95) / 0.6).clamp(0., 1.);
+                if (-0.95..-0.3).contains(&v) { ((half - (u - s * 0.45).abs()) / 0.06).clamp(0., 1.) } else { 0. }
+            };
+            let eye = |cx: f32| (1. - (((u - cx) / 0.14).powi(2) + ((v - 0.12) / 0.1).powi(2))).max(0.);
+            (head.max(horn(1.)).max(horn(-1.)) - (eye(-0.26) + eye(0.26)) * 0.9).clamp(0., 1.)
+        }
+        // A five-pointed star.
+        "star" => {
+            let a = u.atan2(-v);
+            let edge = 0.28 + 0.66 * (1. - (a * 2.5).sin().abs());
+            ((edge - d) / 0.1).clamp(0., 1.)
         }
         // A leaf: a pointed ellipse.
         "leaf" => (1. - (u * u * 4. + v * v * 0.9)).max(0.).powf(0.6),
@@ -501,5 +592,39 @@ mod tests {
         }
         assert_eq!(core_picture(None), None, "a plain piece has a plain core");
         assert_eq!(core_picture(Some("puff")), Some("puff"), "a kit picture's core is its own");
+    }
+
+    /// The owner's find of 2026-12-07 (THUNDERBOLT keeps "a little red leftover" after the box fix): a grey Let's Go picture loads as one channel
+    /// and is sampled as red only. `widen_grey` makes it RGBA of the same grey, and the census: every blended draw's material key, for any
+    /// picture the rows can wear, is a kit picture's key (the rule is at the door `key_of`, so no path can skip it), every kit-or-dressed
+    /// picture a row names is known, and the grey is no longer red.
+    #[test]
+    fn no_picture_is_drawn_red_or_boxed_by_any_path() {
+        let mut grey = Image::new(Extent3d { width: 2, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![0, 200], TextureFormat::R8Unorm, RenderAssetUsages::default());
+        assert!(widen_grey(&mut grey));
+        assert_eq!(grey.data.as_deref(), Some(&[0, 0, 0, 255, 200, 200, 200, 255][..]));
+        let mut with_alpha = Image::new(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![90, 40], TextureFormat::Rg8Unorm, RenderAssetUsages::default());
+        assert!(widen_grey(&mut with_alpha) && with_alpha.data.as_deref() == Some(&[90, 90, 90, 40][..]));
+        let mut rgba = picture("soft", 1);
+        assert!(!widen_grey(&mut rgba), "a kit picture (white) is left as it is");
+        let mut red_only = Image::new(Extent3d { width: 2, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![0, 0, 0, 255, 200, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+        assert!(widen_grey(&mut red_only) && red_only.data.as_deref() == Some(&[0, 0, 0, 255, 200, 200, 200, 255][..]), "light in red alone is grey");
+        let mut coloured = Image::new(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![200, 90, 10, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+        assert!(!widen_grey(&mut coloured), "a picture with its own colour is left as it is");
+        // The door: a blended key never wears a picture without alpha, whichever path asks.
+        for name in ["lg:fxpt_0_ring001_m", "lg:fxpt_3_blur005_m", "lg:anything"] {
+            assert_eq!(key_of(Some(name), 0, false, [1., 0.5, 0.], 1.), key_of(Some("soft"), 0, false, [1., 0.5, 0.], 1.), "{name}");
+        }
+        // Every row's every part (the file's own, undressed) wears a kit picture or none.
+        let looks = firered_native_prototype::move_looks::looks();
+        for (id, row) in &looks.moves {
+            for p in &row.parts {
+                let name = match p {
+                    firered_native_prototype::move_looks::Piece::Emitter(e) => Some(e.picture.as_str()),
+                    firered_native_prototype::move_looks::Piece::Mesh(m) => m.picture_name(),
+                };
+                assert!(name.is_none_or(|n| n == "type" || PICTURES.iter().any(|(p, _)| *p == n)), "{id}: a part wears {name:?}, which is not a kit picture");
+            }
+        }
     }
 }

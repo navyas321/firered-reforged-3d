@@ -24,7 +24,7 @@ pub fn number(row: &serde_json::Value) -> Option<u16> {
 
 /// The added moves' lines for the Summary's MOVES page and REMEMBER MOVES (MM-11): one line each in FireRed's short
 /// style, written for this game (no game's text), at most FireRed's longest line (78 characters). Let's Go's added
-/// moves, the ones kinds 1 to 151 can come by; Brilliant Diamond's come with their own learn lists.
+/// moves, then the rest of the added moves (the newest level-up lists' and Brilliant Diamond's): every added move has one.
 pub const DESCRIPTIONS: &[(&str, &str)] = &[
     ("MOVE_AIR_SLASH", "The foe is struck with a blade of air. It may make the foe flinch."),
     ("MOVE_AQUA_JET", "The user lunges at the foe at high speed. It is sure to strike first."),
@@ -54,6 +54,160 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
     ("MOVE_SUCKER_PUNCH", "Strikes first if the foe is readying an attack. It fails otherwise."),
     ("MOVE_U_TURN", "The user attacks, then hurries back to switch with a waiting POKéMON."),
     ("MOVE_X_SCISSOR", "The user slashes the foe with its scythes or claws crossed like scissors."),
+    ("MOVE_ACID_SPRAY", "Spits a liquid that may sharply lower the foe's SP. DEF."),
+    ("MOVE_ACROBATICS", "A nimble strike that hits harder if the user holds no item."),
+    ("MOVE_ACUPRESSURE", "The user presses a pressure point to sharply raise one of its stats."),
+    ("MOVE_AFTER_YOU", "The user helps the target and makes it move right after the user."),
+    ("MOVE_ALLY_SWITCH", "The user trades places with an ally. It always goes first."),
+    ("MOVE_AQUA_RING", "A veil of water restores a little HP every turn."),
+    ("MOVE_AQUA_TAIL", "The user attacks by swinging its tail as if it were a wave."),
+    ("MOVE_ASSURANCE", "Hits twice as hard if the foe has already been hurt this turn."),
+    ("MOVE_AURORA_VEIL", "A veil that weakens damage to the user's side. Works only in hail."),
+    ("MOVE_AUTOTOMIZE", "The user sheds weight to sharply raise its SPEED."),
+    ("MOVE_AVALANCHE", "Hits twice as hard if the user was hurt first. It strikes late."),
+    ("MOVE_BABY_DOLL_EYES", "The user stares with big eyes to lower the foe's ATTACK. Strikes first."),
+    ("MOVE_BELCH", "The user lets out a damaging belch. It works only after eating a BERRY."),
+    ("MOVE_BOOMBURST", "A deafening blast of sound that damages everything around the user."),
+    ("MOVE_BRAVE_BIRD", "The user dives at the foe at full power. It is hurt by recoil."),
+    ("MOVE_BRINE", "Hits twice as hard if the foe's HP is down to half or less."),
+    ("MOVE_BUG_BITE", "The user bites the foe and eats any BERRY it holds."),
+    ("MOVE_BULLDOZE", "The user stomps the ground, hitting all around and lowering SPEED."),
+    ("MOVE_BULLET_PUNCH", "The user strikes with a hard punch. It is sure to strike first."),
+    ("MOVE_BURN_UP", "The user burns itself out. Its FIRE type is lost after the attack."),
+    ("MOVE_CHARGE_BEAM", "A beam of electricity that may raise the user's SP. ATK."),
+    ("MOVE_CIRCLE_THROW", "The foe is thrown and a waiting POKéMON is dragged in. Strikes last."),
+    ("MOVE_CLOSE_COMBAT", "An all-out brawl that lowers the user's DEFENSE and SP. DEF."),
+    ("MOVE_COIL", "The user coils up to raise its ATTACK, DEFENSE and accuracy."),
+    ("MOVE_COPYCAT", "The user copies the move used just before it by any POKéMON."),
+    ("MOVE_COTTON_GUARD", "The user wraps itself in cotton to drastically raise its DEFENSE."),
+    ("MOVE_CROSS_POISON", "A slash that may poison the foe. It has a high critical-hit ratio."),
+    ("MOVE_DEFOG", "A strong wind lowers the foe's evasion and clears hazards from the field."),
+    ("MOVE_DISARMING_VOICE", "A charming cry that damages the foe. It never misses."),
+    ("MOVE_DISCHARGE", "A flare of electricity hits all around the user. It may paralyze."),
+    ("MOVE_DOUBLE_HIT", "The user slams the foe with a tail or vine two times in a row."),
+    ("MOVE_DRACO_METEOR", "Comets fall on the foe. The user's SP. ATK falls sharply after."),
+    ("MOVE_DRAGON_ASCENT", "The user soars and strikes. It lowers the user's DEFENSE and SP. DEF."),
+    ("MOVE_DRAGON_HAMMER", "The user swings its whole body like a hammer to hit the foe."),
+    ("MOVE_DRAGON_RUSH", "The user tackles with menace. It may make the foe flinch."),
+    ("MOVE_DRAINING_KISS", "A kiss that damages the foe. The user recovers most of the damage as HP."),
+    ("MOVE_DRAIN_PUNCH", "A punch that damages the foe. The user recovers half of it as HP."),
+    ("MOVE_DUAL_CHOP", "The user attacks with brutal hits, striking the foe two times in a row."),
+    ("MOVE_EARTH_POWER", "The ground erupts under the foe. It may lower the foe's SP. DEF."),
+    ("MOVE_ECHOED_VOICE", "A cry that grows stronger when used again each turn."),
+    ("MOVE_EERIE_IMPULSE", "An eerie pulse sharply lowers the foe's SP. ATK."),
+    ("MOVE_ELECTRIC_TERRAIN", "Electricity covers the field for five turns. Nobody falls asleep."),
+    ("MOVE_ELECTRO_BALL", "Hits harder the faster the user is than the foe."),
+    ("MOVE_ENERGY_BALL", "A ball of natural energy that may lower the foe's SP. DEF."),
+    ("MOVE_ENTRAINMENT", "The user dances to make the foe's ability the same as its own."),
+    ("MOVE_FAIRY_WIND", "The user stirs up a fairy wind and strikes the foe with it."),
+    ("MOVE_FELL_STINGER", "If this move knocks out the foe, the user's ATTACK rises sharply."),
+    ("MOVE_FINAL_GAMBIT", "The user risks everything: it faints and deals damage equal to its HP."),
+    ("MOVE_FIRE_FANG", "The user bites with flame-cloaked fangs. It may burn or make the foe flinch."),
+    ("MOVE_FLAME_CHARGE", "The user cloaks itself in flame and charges. It raises the user's SPEED."),
+    ("MOVE_FLING", "The user flings its held item at the foe. Power depends on the item."),
+    ("MOVE_FLOWER_SHIELD", "A flower shield raises the DEFENSE of every GRASS-type POKéMON."),
+    ("MOVE_FOCUS_BLAST", "The user focuses its mind and blasts the foe. It may lower SP. DEF."),
+    ("MOVE_FORCE_PALM", "The foe is hit with a shock wave from the palm. It may paralyze."),
+    ("MOVE_FREEZE_DRY", "The foe is chilled to the bone. It may freeze and is strong against WATER."),
+    ("MOVE_FROST_BREATH", "A cold breath that always lands a critical hit on the foe."),
+    ("MOVE_GASTRO_ACID", "Stomach acid is spat out. The foe's ability stops working."),
+    ("MOVE_GIGA_IMPACT", "The user charges with all its power. It must rest on the next turn."),
+    ("MOVE_GRASSY_TERRAIN", "Grass covers the field for five turns, healing POKéMON a little each turn."),
+    ("MOVE_GRASS_KNOT", "A snare of grass trips the foe. It hurts a heavier foe more."),
+    ("MOVE_GRAVITY", "Gravity grows for five turns. Flying POKéMON and levitation fail."),
+    ("MOVE_GUARD_SPLIT", "The user shares its DEFENSE and SP. DEF with the foe by averaging them."),
+    ("MOVE_GUARD_SWAP", "The user and the foe swap their DEFENSE and SP. DEF changes."),
+    ("MOVE_GUNK_SHOT", "The user shoots filthy garbage at the foe. It may poison the foe."),
+    ("MOVE_GYRO_BALL", "Hits harder the slower the user is than the foe."),
+    ("MOVE_HAMMER_ARM", "The user swings a strong fist like a hammer. It lowers the user's SPEED."),
+    ("MOVE_HEAD_SMASH", "A life-risking headbutt with very strong recoil damage."),
+    ("MOVE_HEALING_WISH", "The user faints and a waiting POKéMON is fully healed."),
+    ("MOVE_HEAL_PULSE", "The user emits a healing pulse that restores half of the target's HP."),
+    ("MOVE_HEAVY_SLAM", "The user slams the foe. It hits harder the heavier the user is."),
+    ("MOVE_HEX", "Hits twice as hard if the foe has a status problem."),
+    ("MOVE_HIGH_HORSEPOWER", "The user fiercely attacks the foe with its full body."),
+    ("MOVE_HONE_CLAWS", "The user sharpens its claws to raise its ATTACK and accuracy."),
+    ("MOVE_HURRICANE", "Wraps the foe in a fierce wind. It may confuse the foe."),
+    ("MOVE_ICE_FANG", "The user bites with cold-infused fangs. It may freeze or make the foe flinch."),
+    ("MOVE_ICICLE_CRASH", "The user attacks by blasting icicles. It may make the foe flinch."),
+    ("MOVE_INCINERATE", "The foe is burned with fire. A BERRY or gem it holds is burned up."),
+    ("MOVE_INFERNO", "The foe is engulfed in intense fire. It is sure to burn the foe."),
+    ("MOVE_INFESTATION", "The foe is infested and attacked for four to five turns."),
+    ("MOVE_IRON_HEAD", "The user slams the foe with a hard head. It may make the foe flinch."),
+    ("MOVE_LASER_FOCUS", "The user focuses its mind. Its next attack is sure to be a critical hit."),
+    ("MOVE_LAST_RESORT", "Works only after the user has used all its other moves."),
+    ("MOVE_LAVA_PLUME", "Scarlet flames torch all around the user. It may burn them."),
+    ("MOVE_LEAFAGE", "The user attacks by pelting the foe with leaves."),
+    ("MOVE_LEAF_STORM", "A storm of sharp leaves. The user's SP. ATK falls sharply after."),
+    ("MOVE_LEAF_TORNADO", "A whirl of leaves hits the foe. It may lower the foe's accuracy."),
+    ("MOVE_LIFE_DEW", "The user scatters water that restores the HP of itself and its allies."),
+    ("MOVE_LIQUIDATION", "A blast of water that may lower the foe's DEFENSE."),
+    ("MOVE_LOW_SWEEP", "A low attack at the foe's legs that lowers its SPEED."),
+    ("MOVE_LUNGE", "The user makes a lunge at the foe. It lowers the foe's ATTACK."),
+    ("MOVE_MAGIC_ROOM", "A bizarre area forms for five turns. Held items stop working."),
+    ("MOVE_MAGNETIC_FLUX", "Raises DEFENSE and SP. DEF of allies with PLUS or MINUS."),
+    ("MOVE_MAGNET_RISE", "The user floats on electromagnetism for five turns. GROUND moves miss."),
+    ("MOVE_METAL_BURST", "Returns 1.5 times the damage the user last took from the foe."),
+    ("MOVE_MISTY_TERRAIN", "Mist covers the field for five turns. DRAGON moves are weakened."),
+    ("MOVE_NIGHT_SLASH", "The user slashes the instant it can. It has a high critical-hit ratio."),
+    ("MOVE_NOBLE_ROAR", "The user roars to lower the foe's ATTACK and SP. ATK."),
+    ("MOVE_NUZZLE", "The user rubs its electrified cheeks on the foe. It paralyzes the foe."),
+    ("MOVE_ORIGIN_PULSE", "The user hits all foes with countless beams of light."),
+    ("MOVE_PAYBACK", "Hits twice as hard if the user moves after the foe."),
+    ("MOVE_PETAL_BLIZZARD", "A fierce blizzard of petals hits everything around the user."),
+    ("MOVE_PHANTOM_FORCE", "The user vanishes, then strikes on the next turn. It ignores PROTECT."),
+    ("MOVE_PLAY_NICE", "The user befriends the foe and lowers its ATTACK. It never misses."),
+    ("MOVE_PLUCK", "The user pecks the foe and eats any BERRY it holds."),
+    ("MOVE_POWER_GEM", "The user attacks with a ray of light that sparkles like a gem."),
+    ("MOVE_POWER_SPLIT", "The user shares its ATTACK and SP. ATK with the foe by averaging them."),
+    ("MOVE_POWER_SWAP", "The user and the foe swap their ATTACK and SP. ATK changes."),
+    ("MOVE_POWER_TRICK", "The user swaps its own ATTACK and DEFENSE."),
+    ("MOVE_POWER_UP_PUNCH", "Each hit with this fist raises the user's ATTACK."),
+    ("MOVE_PRECIPICE_BLADES", "Fiery blades of stone rise from the ground and hit all foes."),
+    ("MOVE_PSYCHO_CUT", "Tangible blades of psychic power. It has a high critical-hit ratio."),
+    ("MOVE_PSYCHO_SHIFT", "The user passes its own status problem on to the foe."),
+    ("MOVE_PSYSHOCK", "A strange wave hits the foe's physical DEFENSE instead of SP. DEF."),
+    ("MOVE_QUASH", "The user suppresses the foe and makes it move last this turn."),
+    ("MOVE_QUICK_GUARD", "Protects the user's side from priority moves for one turn."),
+    ("MOVE_RAGE_POWDER", "The user scatters a powder to make the foes aim only at it."),
+    ("MOVE_RAZOR_SHELL", "The user cuts with sharp shells. It may lower the foe's DEFENSE."),
+    ("MOVE_REFLECT_TYPE", "The user takes on the same type as the foe."),
+    ("MOVE_ROCK_CLIMB", "A charge that may confuse the foe."),
+    ("MOVE_ROCK_POLISH", "The user polishes its body to sharply raise its SPEED."),
+    ("MOVE_ROUND", "A song that hits harder when others use it in the same turn."),
+    ("MOVE_SEED_BOMB", "The user slams a barrage of hard-shelled seeds down on the foe."),
+    ("MOVE_SHADOW_CLAW", "The user slashes with a claw made of shadow. High critical-hit ratio."),
+    ("MOVE_SHADOW_SNEAK", "The user extends its shadow and strikes. It is sure to strike first."),
+    ("MOVE_SIMPLE_BEAM", "A mysterious beam makes the foe's ability SIMPLE."),
+    ("MOVE_SMACK_DOWN", "The foe is knocked out of the air and loses its flying advantage."),
+    ("MOVE_SNARL", "The user yells as if to vent frustration. It lowers the foe's SP. ATK."),
+    ("MOVE_SOAK", "The user shoots water at the foe and makes it a WATER type."),
+    ("MOVE_SPIKY_SHIELD", "Blocks any attack. Contact hurts the attacker. It may fail if repeated."),
+    ("MOVE_STICKY_WEB", "A web is laid on the foe's side to lower the SPEED of arrivals."),
+    ("MOVE_STOMPING_TANTRUM", "Hits twice as hard if the user's last move failed."),
+    ("MOVE_STONE_EDGE", "Stabs the foe with sharpened stones. It has a high critical-hit ratio."),
+    ("MOVE_STORED_POWER", "The user attacks with stored power. It hits harder with each stat raised."),
+    ("MOVE_STRENGTH_SAP", "The user restores HP by the foe's ATTACK, then lowers the foe's ATTACK."),
+    ("MOVE_STRUGGLE_BUG", "The user resists and attacks all foes. It lowers their SP. ATK."),
+    ("MOVE_SWITCHEROO", "The user trades items with the foe faster than the eye can follow."),
+    ("MOVE_TAILWIND", "A whirlwind blows for four turns and doubles the SPEED of the user's side."),
+    ("MOVE_TEARFUL_LOOK", "The user gets teary eyed. It lowers the foe's ATTACK and SP. ATK."),
+    ("MOVE_THROAT_CHOP", "A chop to the throat. The foe cannot use sound moves for two turns."),
+    ("MOVE_THUNDER_FANG", "The user bites with electrified fangs. It may paralyze or make the foe flinch."),
+    ("MOVE_TOXIC_SPIKES", "Poison spikes are laid on the foe's side to poison arrivals."),
+    ("MOVE_TOXIC_THREAD", "Poison thread lowers the foe's SPEED and poisons it."),
+    ("MOVE_TRICK_ROOM", "A bizarre area forms for five turns. The slowest POKéMON moves first."),
+    ("MOVE_VACUUM_WAVE", "The user whirls its fists to send a wave. It is sure to strike first."),
+    ("MOVE_VENOM_DRENCH", "Poisonous liquid lowers ATTACK, SP. ATK and SPEED of a poisoned foe."),
+    ("MOVE_VENOSHOCK", "Hits twice as hard if the foe is poisoned."),
+    ("MOVE_VOLT_SWITCH", "The user attacks, then hurries back to switch with a waiting POKéMON."),
+    ("MOVE_WIDE_GUARD", "Protects the user's side from moves that hit many POKéMON for a turn."),
+    ("MOVE_WILD_CHARGE", "The user rams the foe cloaked in electricity. Recoil hurts the user."),
+    ("MOVE_WONDER_ROOM", "A bizarre area forms for five turns. DEFENSE and SP. DEF are swapped."),
+    ("MOVE_WOOD_HAMMER", "The user slams its rugged body into the foe. Recoil hurts the user."),
+    ("MOVE_WORK_UP", "The user is roused and its ATTACK and SP. ATK rise."),
+    ("MOVE_WORRY_SEED", "A seed that causes worry makes the foe's ability INSOMNIA."),
+    ("MOVE_ZEN_HEADBUTT", "The user focuses its willpower and rams the foe. It may make it flinch."),
 ];
 
 /// Whether a move is one of the moves Modern adds (a row of the shipped table's `added_moves`).
@@ -150,7 +304,7 @@ mod tests {
     }
 
     /// MA-W points 1 and 3: the game's tables hold every added move under its constant and number, with the name
-    /// in FireRed's capitals; every Let's Go move has its own line, no longer than FireRed's longest.
+    /// in FireRed's capitals; every added move has its own line, no longer than FireRed's longest.
     #[test]
     fn the_tables_name_every_added_move() {
         let d = crate::core::Data::source();
@@ -167,14 +321,15 @@ mod tests {
         // FireRed's own numbers are untouched.
         assert_eq!((d.ids["MOVE_POUND"], d.ids["MOVE_PSYCHO_BOOST"]), (1, 354));
         for (k, row) in added {
-            if row["learned_by"].as_array().unwrap().iter().any(|w| w["game"] == "letsgo" && w["partner"] == false) {
-                let line = d.text.move_description(d.ids[k]).unwrap_or_else(|| panic!("{k}: no line"));
-                assert!(line.chars().count() <= 78 && !line.contains('\n'), "{k}: {line}");
-            }
+            // EVERY added move has its line (a blank learn / forget panel was the owner's find on SEED BOMB), no longer than FireRed's.
+            let line = d.text.move_description(d.ids[k]).unwrap_or_else(|| panic!("{k}: no line"));
+            assert!(!line.trim().is_empty() && line.chars().count() <= 78 && !line.contains('\n'), "{k}: {line}");
         }
         for (k, _) in DESCRIPTIONS {
             assert!(added.contains_key(*k), "{k}: a line for a move the table lacks");
         }
+        // The owner's SEED BOMB: its description is the line the learn / forget panel shows.
+        assert!(d.text.move_description(d.ids["MOVE_SEED_BOMB"]).is_some_and(|l| l.starts_with("The user slams a barrage of hard-shelled seeds")));
         // Let's Go's list for kinds 1 to 151 only.
         assert_eq!(d.modern_learnsets.len(), 151);
         assert!(!d.modern_learnsets.contains_key(&d.ids["SPECIES_CHIKORITA"]));

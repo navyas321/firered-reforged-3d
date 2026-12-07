@@ -185,12 +185,13 @@ pub enum CellKind {
 /// The fixture rule of the facts (research/furniture-facts.md): a cell counts when its behaviour is not
 /// MB_NORMAL or its collision bits are set.
 pub fn is_fixture(map: &Map, c: Cell) -> bool {
-    map.in_bounds(c) && (map.behavior(c) != 0 || (map.cell(c) >> 10) & 3 != 0)
+    // Read as shipped: a gate a script opens (setmetatile) is still the room's fixture, so the room keeps its Let's Go look.
+    map.in_bounds(c) && (map.behavior(c) != 0 || (map.shipped_cell(c) >> 10) & 3 != 0)
 }
 
 /// The metatile of a cell and its tileset's folder.
 pub fn metatile(map: &Map, c: Cell) -> (String, u16) {
-    let mid = map.cell(c) & 0x3ff;
+    let mid = map.shipped_cell(c) & 0x3ff;
     let ts = map.tilesets.get(usize::from(mid >= PRIMARY_COUNT)).cloned().unwrap_or_default();
     (ts, mid)
 }
@@ -504,6 +505,35 @@ pub fn laid_whole(map: &Map, piece: &Piece, size: [f32; 2]) -> bool {
 pub fn has_beside(plan: &Plan, kind: &str, c: Cell) -> bool {
     plan.pieces.iter().any(|p| p.kind == kind && p.cells.iter().any(|q| (q.0 - c.0).abs() + (q.1 - c.1).abs() <= 1))
 }
+/// The house FireRed's Team Rocket robbed (Cerulean's, behind the BADGE GUY's): the hole they broke in the back wall, three cells wide at x 2 to 4, is
+/// the way out to the back (the warp at (3, 1)).
+const BROKEN_WALL_MAP: &str = "CeruleanCity_House1";
+/// How high the hole's three cells stand, left to right as the room shows them, in metres: the left side high, the middle rubble to the knee, the
+/// right side lower. The room (`broken_wall`) and the outside (presentation.rs, the doorway of the hole's warp) draw the same.
+pub const BROKEN_WALL_HEIGHTS: [f32; 3] = [1.6, 0.3, 1.0];
+/// Whether the warp at `c` of `m` is the hole Team Rocket broke in the robbed house's back wall (FireRed's cell (3, 1) of that house): a hole, not a door.
+pub fn is_broken_wall_warp(world: &crate::World, m: &Map, c: Cell) -> bool {
+    m.warps.iter().any(|w| w.at == c && world.map(&w.map).source == BROKEN_WALL_MAP && w.to == Cell(3, 1))
+}
+/// The back wall, broken open: the doorway's frame and its door give way to a ragged gap (the left side of it stands high, the middle is rubble to
+/// the knee, the right side stands lower), and the cell of the warp is floor the player walks out over.
+fn broken_wall(out: &mut Plan) {
+    let hole = |r: &Rect| r.lo[0] > 1.4 && r.hi[0] < 4.6 && r.lo[1] < 1.4;
+    out.walls.retain(|b| !hole(&b.rect));
+    for (x, height) in [(2, BROKEN_WALL_HEIGHTS[0]), (3, BROKEN_WALL_HEIGHTS[1]), (4, BROKEN_WALL_HEIGHTS[2])] {
+        out.walls.push(WallBox { rect: Rect { lo: [x as f32 - 0.5, -0.5], hi: [x as f32 + 0.5, 0.5] }, height });
+        // The frame cells at the sides stay blocked (FireRed's doorway cells x 2 and 4); the middle one, the warp's, is open floor.
+        if x != 3 {
+            out.walls.push(WallBox { rect: Rect { lo: [x as f32 - 0.5, 0.5], hi: [x as f32 + 0.5, 1.5] }, height: height.min(0.7) });
+        }
+    }
+    out.door_cells.retain(|c| *c != Cell(3, 1));
+    out.door_mats.retain(|m| m != &vec![Cell(3, 2)]);
+    out.doors.retain(|d| d.row != vec![Cell(3, 1)]);
+    if !out.floor.contains(&Cell(3, 1)) {
+        out.floor.push(Cell(3, 1));
+    }
+}
 /// The floor a map is on, where its id says: "2f" is 2, "b1f" is -1, the Underground Path's tunnel is below its entrances. None for a map that is
 /// no floor of a building (the ground, a town).
 pub fn level_of(id: &str) -> Option<i32> {
@@ -537,7 +567,7 @@ pub fn plan(map: &Map) -> Plan {
             _ => {}
         }
     }
-    let blocked = |c: Cell| !map.terrain_walkable(c);
+    let blocked = |c: Cell| !map.shipped_walkable(c);
     // The wall mass before tops: outside the map, void and wall cells, things hung on the wall, a blocked doorway.
     let base_band = |c: Cell| {
         !map.in_bounds(c)
@@ -770,6 +800,9 @@ pub fn plan(map: &Map) -> Plan {
             out.doors.push(Door { row: vec![c], mat: vec![s], toward: Cell(0, 1), framed: true });
         }
     }
+    if map.source == BROKEN_WALL_MAP {
+        broken_wall(&mut out);
+    }
     out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
     out
 }
@@ -902,7 +935,7 @@ pub fn open_cover(map: &Map, outline: Rect) -> Vec<(Cell, f32)> {
         for x in (outline.lo[0] + 0.5).floor() as i32..=(outline.hi[0] + 0.5).floor() as i32 {
             let c = Cell(x, z);
             let share = outline.covers(c);
-            if map.in_bounds(c) && map.terrain_walkable(c) && share > 0.02 {
+            if map.in_bounds(c) && map.shipped_walkable(c) && share > 0.02 {
                 out.push((c, share));
             }
         }
@@ -957,7 +990,7 @@ pub fn complete_stair_warps(map: &mut Map) {
                 || map.signs.iter().any(|s| s.at == c)
                 || map.npcs.iter().any(|n| n.at == c)
                 || plan.pieces.iter().any(|q| !q.stand && q.cells.contains(&c));
-            if !taken && map.in_bounds(c) && map.terrain_walkable(c) {
+            if !taken && map.in_bounds(c) && map.shipped_walkable(c) {
                 add.push((c, to, dest.clone()));
             }
         }
@@ -979,6 +1012,101 @@ pub fn built(map: &Map) -> bool {
 mod tests {
     use super::*;
     use crate::World;
+
+    /// The owner's find of 2026-12-07 (0.17.3, "pressing just the first switch in LT. SURGE's gym removes all Let's Go assets"): a script's
+    /// `setmetatile` (SURGE's beams going from shut to half to gone) changed the cells the room is matched on, a fixture then had a metatile
+    /// with no row in the kind table, the plan was incomplete and the gym fell back to plain blocks. The room is matched on the map as it
+    /// shipped: through the real scripts (the beams on, the first switch, the second switch) the room's plan stays complete and the same.
+    #[test]
+    fn a_script_s_setmetatile_never_changes_the_room_the_map_is_matched_on() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        let mut w = world();
+        let m = w.maps.iter_mut().find(|m| m.source == "VermilionCity_Gym").unwrap();
+        let before = format!("{:?}", plan(m).pieces);
+        assert!(plan(m).complete() && room(m).is_some(), "the gym is a room the plan completes as shipped");
+        let mut changed = 0;
+        use crate::gym_beams::{Beams, Glow};
+        for (label, glow) in [("VermilionCity_Gym_EventScript_SetBeamsOn", Glow::Full), ("VermilionCity_Gym_EventScript_SetOneBeamOff", Glow::Half), ("VermilionCity_Gym_EventScript_SetBeamsOff", Glow::Off)] {
+            let mut vm = Vm::start(&field, label).unwrap();
+            for _ in 0..4096 {
+                match vm.run(&field, &core, &mut state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => break,
+                    Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => {
+                        m.set_metatile(Cell(i32::from(x), i32::from(y)), metatile, impassable);
+                        changed += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(plan(m).complete(), "{label}: the room is still complete (missing {:?}, unclear {:?})", plan(m).missing, plan(m).unclear);
+            assert_eq!(format!("{:?}", plan(m).pieces), before, "{label}: the room's pieces are the shipped ones");
+            // The gate's look follows the CURRENT cells (the room's own made barrier piece is not drawn there, presentation.rs): the beams
+            // drawn are those of the cells' metatiles now, a lit bar stands only on a cell the player cannot walk, and none stand once off.
+            let beams = Beams::of(m).unwrap();
+            assert_eq!(beams.state(), Some(glow), "{label}: every bar cell shows the state the script made");
+            let blocked: Vec<Cell> = beams.bars.iter().map(|b| b.0).filter(|c| !m.walkable(*c)).collect();
+            match glow {
+                Glow::Full => assert_eq!(beams.marked(), blocked, "{label}: a bar on every blocked cell"),
+                Glow::Half => assert!(!beams.marked().is_empty(), "{label}: the bars flicker"),
+                Glow::Off => assert!(beams.marked().is_empty() && blocked.is_empty(), "{label}: no bar, the way through open"),
+            }
+        }
+        assert!(changed >= 10, "the scripts changed the gates' cells ({changed})");
+    }
+
+    /// Every script of a room map's own that asks for a `setmetatile` (the gyms' gates and quiz doors, the Hideout's and Silph Co.'s doors,
+    /// Seafoam, Victory Road, the Mansion's switches): run from its first command, in a fresh state and in one with the story's flags set
+    /// (so the branches behind a flag run too), with the metatiles it asks for applied to the map; after each the room's plan stays complete
+    /// (the match is on the map as shipped), and at least the gyms and a door or two were really checked.
+    #[test]
+    fn every_script_s_setmetatile_on_a_room_map_leaves_its_plan_complete() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let world = world();
+        let rooms_here: Vec<&Map> = world.maps.iter().filter(|m| m.indoor && room(m).is_some() && plan(m).complete()).collect();
+        assert!(!rooms_here.is_empty());
+        let (mut ran, mut changed_maps) = (0, std::collections::BTreeSet::new());
+        let mut labels: Vec<&String> = field.labels.keys().collect();
+        labels.sort();
+        for label in labels {
+            let Some(m) = rooms_here.iter().find(|m| label.starts_with(&format!("{}_", m.source))) else { continue };
+            for flags in [false, true] {
+                let mut state = crate::core::State::new(&core, 1, 2);
+                if flags {
+                    for f in 0x21..0x300u16 {
+                        state.events.flag_set(f);
+                    }
+                }
+                let mut map = (*m).clone();
+                let mut vm = match Vm::start(&field, label) {
+                    Ok(vm) => vm,
+                    Err(_) => continue,
+                };
+                let mut changed = false;
+                for _ in 0..4096 {
+                    match vm.run(&field, &core, &mut state, 64) {
+                        Ok(Step::End) | Err(_) => break,
+                        Ok(Step::Host(Host::SetMetatile { x, y, metatile, impassable })) => {
+                            map.set_metatile(Cell(i32::from(x), i32::from(y)), metatile, impassable);
+                            changed = true;
+                        }
+                        Ok(_) => {}
+                    }
+                }
+                ran += 1;
+                if changed {
+                    changed_maps.insert(map.source.clone());
+                    let p = plan(&map);
+                    assert!(p.complete(), "{label} (flags set: {flags}): the room is incomplete after the script (missing {:?}, unclear {:?})", p.missing, p.unclear);
+                }
+            }
+        }
+        assert!(ran > 100, "scripts of room maps were run ({ran})");
+        assert!(changed_maps.contains("VermilionCity_Gym"), "the Vermilion Gym's scripts were checked: {changed_maps:?}");
+        eprintln!("setmetatile on room maps checked: {changed_maps:?}");
+    }
 
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
@@ -1049,6 +1177,20 @@ mod tests {
         assert_eq!(
             built,
             [
+                "CeladonCity_Condominiums_1F",
+                "CeladonCity_Condominiums_2F",
+                "CeladonCity_Condominiums_3F",
+                "CeladonCity_Condominiums_Roof",
+                "CeladonCity_Condominiums_RoofRoom",
+                "CeladonCity_DepartmentStore_1F",
+                "CeladonCity_DepartmentStore_2F",
+                "CeladonCity_DepartmentStore_3F",
+                "CeladonCity_DepartmentStore_4F",
+                "CeladonCity_DepartmentStore_5F",
+                "CeladonCity_DepartmentStore_Roof",
+                "CeladonCity_GameCorner",
+                "CeladonCity_House1",
+                "CeladonCity_PokemonCenter_1F",
                 "CeruleanCity_BikeShop",
                 "CeruleanCity_Gym",
                 "CeruleanCity_House1",
@@ -1058,8 +1200,26 @@ mod tests {
                 "CeruleanCity_House5",
                 "CeruleanCity_Mart",
                 "CeruleanCity_PokemonCenter_1F",
+                "CinnabarIsland_Mart",
+                "CinnabarIsland_PokemonCenter_1F",
+                "CinnabarIsland_PokemonLab_Entrance",
+                "CinnabarIsland_PokemonLab_ExperimentRoom",
+                "CinnabarIsland_PokemonLab_Lounge",
+                "CinnabarIsland_PokemonLab_ResearchRoom",
+                "FuchsiaCity_House1",
+                "FuchsiaCity_House2",
+                "FuchsiaCity_House3",
+                "FuchsiaCity_Mart",
+                "FuchsiaCity_PokemonCenter_1F",
+                "FuchsiaCity_SafariZone_Office",
+                "FuchsiaCity_WardensHouse",
                 "IndigoPlateau_PokemonCenter_1F",
                 "IndigoPlateau_PokemonCenter_2F",
+                "LavenderTown_House1",
+                "LavenderTown_House2",
+                "LavenderTown_Mart",
+                "LavenderTown_PokemonCenter_1F",
+                "LavenderTown_VolunteerPokemonHouse",
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
                 "PalletTown_ProfessorOaksLab",
@@ -1078,6 +1238,10 @@ mod tests {
                 "PokemonLeague_HallOfFame",
                 "PokemonLeague_LancesRoom",
                 "PokemonLeague_LoreleisRoom",
+                "PokemonMansion_1F",
+                "PokemonMansion_2F",
+                "PokemonMansion_3F",
+                "PokemonMansion_B1F",
                 "PokemonTower_1F",
                 "PokemonTower_2F",
                 "PokemonTower_3F",
@@ -1089,8 +1253,19 @@ mod tests {
                 "RocketHideout_B2F",
                 "RocketHideout_B3F",
                 "RocketHideout_B4F",
+                "Route10_PokemonCenter_1F",
                 "Route11_EastEntrance_1F",
                 "Route11_EastEntrance_2F",
+                "Route12_FishingHouse",
+                "Route12_NorthEntrance_1F",
+                "Route12_NorthEntrance_2F",
+                "Route15_WestEntrance_1F",
+                "Route15_WestEntrance_2F",
+                "Route16_House",
+                "Route16_NorthEntrance_1F",
+                "Route16_NorthEntrance_2F",
+                "Route18_EastEntrance_1F",
+                "Route18_EastEntrance_2F",
                 "Route22_NorthEntrance",
                 "Route25_SeaCottage",
                 "Route2_EastBuilding",
@@ -1100,6 +1275,8 @@ mod tests {
                 "Route4_PokemonCenter_1F",
                 "Route4_PokemonCenter_2F",
                 "Route5_PokemonDayCare",
+                "Route7_EastEntrance",
+                "Route8_WestEntrance",
                 "SSAnne_1F_Corridor",
                 "SSAnne_1F_Room1",
                 "SSAnne_1F_Room2",
@@ -1124,9 +1301,31 @@ mod tests {
                 "SSAnne_B1F_Room5",
                 "SSAnne_CaptainsOffice",
                 "SSAnne_Kitchen",
+                "SaffronCity_CopycatsHouse_1F",
+                "SaffronCity_CopycatsHouse_2F",
+                "SaffronCity_Dojo",
+                "SaffronCity_House",
+                "SaffronCity_Mart",
+                "SaffronCity_MrPsychicsHouse",
+                "SaffronCity_PokemonCenter_1F",
+                "SaffronCity_PokemonTrainerFanClub",
+                "SilphCo_10F",
+                "SilphCo_11F",
+                "SilphCo_1F",
+                "SilphCo_2F",
+                "SilphCo_3F",
+                "SilphCo_4F",
+                "SilphCo_5F",
+                "SilphCo_6F",
+                "SilphCo_7F",
+                "SilphCo_8F",
+                "SilphCo_9F",
+                "UndergroundPath_EastEntrance",
+                "UndergroundPath_EastWestTunnel",
                 "UndergroundPath_NorthEntrance",
                 "UndergroundPath_NorthSouthTunnel",
                 "UndergroundPath_SouthEntrance",
+                "UndergroundPath_WestEntrance",
                 "VermilionCity_Gym",
                 "VermilionCity_House1",
                 "VermilionCity_House2",
@@ -1150,11 +1349,21 @@ mod tests {
     #[test]
     fn every_listed_room_is_imported_and_built() {
         let w = world();
+        // Every incomplete room is named at once (not only the first), with the metatiles that have no row.
+        let mut bad = Vec::new();
         for r in &rooms().rooms {
             let m = w.maps.iter().find(|m| m.source == r.map).unwrap_or_else(|| panic!("{} is not in the import", r.map));
             let p = plan(m);
-            assert!(p.complete(), "{}: fixtures with no row {:?}, unclear {:?}", r.map, p.missing, p.unclear);
+            if !p.complete() {
+                let mut ids: Vec<u16> = p.missing.iter().map(|(_, id)| *id).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                bad.push(format!("{}: metatiles with no row {:?}, unclear {:?}", r.map, ids, p.unclear));
+            }
         }
+        assert!(bad.is_empty(), "{} rooms are not complete:
+{}", bad.len(), bad.join("
+"));
         assert!(built_maps(&w).len() >= 2);
     }
 
@@ -1901,6 +2110,27 @@ mod tests {
         }
         assert!(pairs > 10, "the pairs were found ({pairs})");
         assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// The robbed house's back wall is broken open: no framed door at the warp, the wall there low rubble, its cell floor.
+    #[test]
+    fn the_robbed_house_has_a_hole_in_its_back_wall() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "CeruleanCity_House1").unwrap();
+        let p = plan(m);
+        assert!(p.doors.iter().all(|d| d.row != vec![Cell(3, 1)]) && !p.door_cells.contains(&Cell(3, 1)), "no door in the hole");
+        assert!(p.floor.contains(&Cell(3, 1)), "its cell is walked on");
+        let height = |x: f32| p.walls.iter().filter(|b| b.rect.lo[0] < x && b.rect.hi[0] > x && b.rect.lo[1] < 0.).map(|b| b.height).fold(f32::MIN, f32::max);
+        assert!(height(3.) < 0.5 && height(2.) > 1.4, "rubble in the middle, the wall standing at its sides: {} {}", height(3.), height(2.));
+    }
+
+    /// The hole is a hole outside too: the warp at Cerulean's (10, 8) into the robbed house's back is the broken wall, its front door (10, 11) is a door.
+    #[test]
+    fn the_back_hole_is_a_hole_outside_and_the_front_is_a_door() {
+        let w = world();
+        let city = w.maps.iter().find(|m| m.id == "cerulean").unwrap();
+        assert!(is_broken_wall_warp(&w, city, Cell(10, 8)) && !is_broken_wall_warp(&w, city, Cell(10, 11)));
+        assert_eq!(w.maps.iter().filter(|m| m.warps.iter().any(|x| is_broken_wall_warp(&w, m, x.at))).count(), 1, "one map has the hole");
     }
 
     /// Stairs point the way they go: a stairs' warp to a floor above is drawn going up, one to a floor below going down.

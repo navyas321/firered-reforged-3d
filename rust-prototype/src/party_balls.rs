@@ -87,7 +87,8 @@ fn parts(b: Ball) -> [Color; 5] {
         Ball::Healthy => [Color::srgb(0.92, 0.46, 0.30), cream, grey, Color::srgb(1., 1., 1.), ink],
         Ball::Status => [dark, dark, dark, dark, ink],
         Ball::Fainted => [grey, cream, dark, cream, ink],
-        Ball::Empty => [Color::NONE, Color::NONE, Color::NONE, Color::NONE, ink],
+        // The hollow ball (tile +1) has the dark band across the middle, broken by the button's ring: the band and the ring are the ink.
+        Ball::Empty => [Color::NONE, Color::NONE, ink, Color::NONE, ink],
     }
 }
 
@@ -103,6 +104,28 @@ pub struct BallPart(pub usize, pub usize, pub usize);
 
 const DOT: f32 = 18.;
 
+/// The rows a trainer battle shows: both sides', at every moment of the battle (the opening, a turn of moves, a faint, a send-out).
+pub fn rows(trainer: bool, own: Option<[Ball; SLOTS]>, foe: Option<[Ball; SLOTS]>) -> [Option<[Ball; SLOTS]>; 2] {
+    if trainer { [own, foe] } else { [None, None] }
+}
+
+/// A side's ball row as a node: it hangs under its card (absolute, `top: 100%`), the player's under the left end, the trainer's under the right
+/// end, so it takes no room in the card and both sides' cards stand on one line with or without it (the owner's find, 0.17.3).
+pub fn tray_node(side: usize) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        top: percent(100.),
+        left: if side == 0 { px(10.) } else { Val::Auto },
+        right: if side == 1 { px(10.) } else { Val::Auto },
+        margin: UiRect::top(px(6.)),
+        padding: UiRect::axes(px(10.), px(5.)),
+        column_gap: px(5.),
+        align_items: AlignItems::Center,
+        display: Display::None,
+        ..default()
+    }
+}
+
 /// Spawns each side's tray once, and each frame shows the trays in a trainer battle only and colours every dot from the live battle.
 pub fn draw(
     mut c: Commands,
@@ -116,37 +139,32 @@ pub fn draw(
     mut paints: Query<(&BallPart, &mut BackgroundColor, Option<&mut BorderColor>), Without<Dot>>,
     mut shown: Local<[Option<[Ball; SLOTS]>; 2]>,
 ) {
-    if trays.iter().next().is_none() {
-        for side in 0..2usize {
+    // Each side's tray is made once, when that side's card exists (one may be there a frame before the other: a side whose tray was left
+    // for later would show no row for the whole battle).
+    let have: Vec<usize> = trays.iter().map(|(t, _)| t.0).collect();
+    if have.len() < 2 {
+        for side in (0..2usize).filter(|side| !have.contains(side)) {
             let Some((card, _)) = cards.iter().find(|(_, p)| **p == battle_screen::CardPart::Card(side)) else { continue };
             c.entity(card).with_children(|card| {
                 card.spawn((
                     Tray(side),
                     Visibility::Visible,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        top: percent(100.),
-                        // The player's tray under the left end of its card, the trainer's under the right end.
-                        left: if side == 0 { px(10.) } else { Val::Auto },
-                        right: if side == 1 { px(10.) } else { Val::Auto },
-                        margin: UiRect::top(px(6.)),
-                        padding: UiRect::axes(px(10.), px(5.)),
-                        column_gap: px(5.),
-                        align_items: AlignItems::Center,
-                        display: Display::None,
-                        ..default()
-                    },
+                    tray_node(side),
                     BackgroundColor(super::ui_tokens::BATTLE_CARD_FILL.with_alpha(0.85)),
                     BorderRadius::all(px(DOT)),
                 ))
                 .with_children(|tray| {
                     for slot in 0..SLOTS {
                         // A small Poke Ball: red top, white bottom, the band across and the button in the middle.
+                        // Each half is a half disc (rounded on its outer corners to the ball's inner radius): the clip of a rounded box is a rectangle's,
+                        // so a square half poked its corners past the outline.
+                        let inner = px((DOT - 3.) / 2.);
                         let half = |part: usize, top: bool| {
                             (
                                 BallPart(side, slot, part),
                                 Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), top: if top { px(0.) } else { percent(50.) }, height: percent(50.), ..default() },
                                 BackgroundColor(Color::NONE),
+                                if top { BorderRadius::top(inner) } else { BorderRadius::bottom(inner) },
                             )
                         };
                         tray.spawn((
@@ -200,9 +218,8 @@ pub fn draw(
             }
             balls
         });
-        // The rows show at the opening and around a send-out only (the party status summary), not the whole battle.
-        let up = director.player.summary;
-        [Some(own).filter(|_| up[0]), foe.filter(|_| up[1])]
+        // D-575: in a trainer battle both rows stay up for the whole battle (the owner's find of 2026-12-07: they vanished after the opening).
+        rows(true, Some(own), foe)
     } else {
         [None, None]
     };
@@ -252,5 +269,16 @@ mod tests {
         assert_eq!(next, [Ball::Fainted, Ball::Healthy, Ball::Healthy, Ball::Empty, Ball::Empty, Ball::Empty]);
         // A status condition has its own ball; the player's slots are the party's own order.
         assert_eq!(player_balls(&[(30, 0), (0, 0), (12, 1)]), [Ball::Healthy, Ball::Fainted, Ball::Status, Ball::Empty, Ball::Empty, Ball::Empty]);
+    }
+
+    /// The owner's find of 2026-12-07 ("The empty pokeballs are missing the line across the middle"): FireRed's hollow ball (tile +1) has the
+    /// dark band across the middle and the button's ring; the band is drawn in the outline's ink, not left clear.
+    #[test]
+    fn an_empty_ball_has_the_band_across_the_middle_and_the_button_ring() {
+        let empty = parts(Ball::Empty);
+        assert_ne!(empty[2], Color::NONE, "the band is drawn");
+        assert_eq!(empty[2], empty[4], "in the outline's ink");
+        assert_eq!(empty[0], Color::NONE, "the halves stay hollow");
+        assert_eq!(empty[1], Color::NONE);
     }
 }

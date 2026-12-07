@@ -94,10 +94,24 @@ impl TeamSmoke {
 const STRIP: [(&str, &str, usize, bool); 3] = [("SPECIES_WEEDLE", "KAKUNA", 7, false), ("SPECIES_CHARMANDER", "CHARMELEON", 16, false), ("SPECIES_WEEDLE", "KAKUNA", 7, true)];
 
 /// The moments of an in-game trade the stills are taken at (seconds into its scene), then one more when "Take good care" waits for A:
-/// the first line, the ball taking the Pokemon in, the balls crossing, the other ball bouncing, the new Pokemon out of its ball.
-const TRADE_STILLS: [f32; 5] = [0.7, 1.9, 3.9, 5.1, 7.0];
-/// What the line of each of the six stills says (FireRed's, evolution_screen::trade_line).
-const TRADE_LINES: [&str; 6] = ["will be\nsent to REYLEY.", "Bye-bye,", "Bye-bye,", "Bye-bye,", "REYLEY sent over MIMIEN.", "Take good care of MIMIEN!"];
+/// the first line, the ball let go, the flash before the cable, the Pokemon pictures crossing, the other ball bouncing, the new one's line.
+const TRADE_STILLS: [f32; 6] = [1.5, 2.9, 7.0, 11.7, 20.4, 21.7];
+/// What the line of each of the seven stills says (FireRed's, evolution_screen::trade_line); empty where the cable part clears the window.
+const TRADE_LINES: [&str; 7] = ["will be
+sent to REYLEY.", "Bye-bye,", "", "", "", "REYLEY sent over MIMIEN.", "Take good care of MIMIEN!"];
+/// With Let's Go's trade scene (the player's files): the first line, "Bye-bye", the scene's opening on the stage, the ball's change taking the
+/// Pokemon in, the ball leaving, the pipes, the other ball landing, its opening, the new one's line; then "Take good care".
+const LETS_STILLS: [f32; 9] = [1.5, 2.45, 4.0, 5.75, 7.6, 11.25, 14.9, 17.1, 18.1];
+const LETS_LINES: [&str; 10] = ["will be
+sent to REYLEY.", "Bye-bye,", "", "", "", "", "", "", "REYLEY sent over MIMIEN.", "Take good care of MIMIEN!"];
+
+/// The stills of a trade by how it is shown: (the times, the lines).
+fn trade_stills(m: super::trade_cable::Mode) -> (&'static [f32], &'static [&'static str]) {
+    match m {
+        super::trade_cable::Mode::Fire => (&TRADE_STILLS, &TRADE_LINES),
+        super::trade_cable::Mode::Lets => (&LETS_STILLS, &LETS_LINES),
+    }
+}
 
 /// The places two states differ (up to ten), by their JSON paths.
 fn json_diff(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut Vec<String>) {
@@ -1234,7 +1248,7 @@ pub(super) fn drive(
         323 => {
             let b = &bag_shown.shown;
             let names: Vec<&str> = b.rows.iter().map(|r| r.0.as_str()).collect();
-            sm.check("USE on the TM CASE opens its list: the HM first, then the TMs, each as FireRed writes it", b.pocket == "TM CASE" && names == ["No.1 CUT", "No.06 TOXIC"], format!("{} {names:?}", b.pocket));
+            sm.check("USE on the TM CASE opens its list: the HM first, then the TMs, each as FireRed writes it", b.pocket == "TM CASE" && names == ["HM No.01 CUT", "No.06 TOXIC"], format!("{} {names:?}", b.pocket));
             let wide = overflow(bag_shown.root);
             sm.check("the TM CASE: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-case-list");
@@ -1401,7 +1415,7 @@ pub(super) fn drive(
         348 => {
             let names: Vec<String> = bag_shown.shown.rows.iter().map(|r| r.0.clone()).collect();
             let kept = session.state.rules().tms_kept();
-            let want: Vec<&str> = if kept { vec!["No.1 CUT", "No.06 TOXIC"] } else { vec!["No.1 CUT"] };
+            let want: Vec<&str> = if kept { vec!["HM No.01 CUT", "No.06 TOXIC"] } else { vec!["HM No.01 CUT"] };
             sm.check("back on the TM CASE: the HM, and the TM too when the rules keep it", !team.open && bag_shown.shown.pocket == "TM CASE" && names == want, format!("{} {names:?}", bag_shown.shown.pocket));
             keys.press(KeyCode::ShiftLeft);
             sm.step = 349;
@@ -1892,7 +1906,18 @@ pub(super) fn drive(
             sm.step = 124;
             sm.wait = 20;
         }
+        124 if evo.run.is_some() => {
+            // The press came while the cry or the fanfare still sounded: the scene stays until the fanfare ends, then the next press ends it.
+            eprintln!("evolution order: scene open at frame {}, fanfare playing {}", sound.sounds.frames60, sound.sounds.fanfare_waiting());
+            if !sound.sounds.fanfare_waiting() {
+                keys.press(KeyCode::Space);
+            }
+            sm.wait = 20;
+        }
         124 => {
+            let fanfare = sound.sounds.waits.last().copied();
+            eprintln!("evolution order: scene closed at frame {}, fanfare {:?}", sound.sounds.frames60, fanfare);
+            sm.check("the scene closed after the fanfare ended", !sound.sounds.fanfare_waiting() && fanfare.is_some_and(|f| f.ended <= sound.sounds.frames60), format!("{fanfare:?}"));
             sm.check("A ends the scene", evo.run.is_none(), format!("{:?}", evo.run));
             // FireRed's sounds, in its order: the old kind's cry, the intro (263), the new kind's cry, the fanfare (259).
             use firered_native_prototype::sound::{CryMode, Request, song_number};
@@ -1985,40 +2010,109 @@ pub(super) fn drive(
                 }
                 let mr_mime = session.data.ids["SPECIES_MR_MIME"];
                 let got = session.state.party.get(sm.trade_slot);
-                sm.check("the trade's six stills were taken", sm.strip_shot == 6, format!("{} stills", sm.strip_shot));
+                let count = trade_stills(super::trade_scene::mode()).0.len() + 1;
+                sm.check("the trade's stills were all taken", sm.strip_shot == count, format!("{} stills of {count}", sm.strip_shot));
                 sm.check(
                     "the Pokemon in the sent one's place is the table's MIMIEN, not the player's, at friendship 70, and the script set its flag",
                     got.is_some_and(|m| m.species == mr_mime && m.nickname.as_deref() == Some("MIMIEN") && m.ot_name.as_deref() == Some("REYLEY") && m.friendship == 70 && session.state.is_other_trainer(m))
                         && session.state.events.flag_get(0x248),
                     format!("{:?}", got.map(|m| (m.species, m.nickname.clone(), m.ot_name.clone(), m.friendship))),
                 );
-                sm.step = if sm.lesson { 420 } else { 99 };
+                sm.step = 5080;
                 sm.wait = 5;
                 return;
             };
+            let (times, lines) = trade_stills(evolution_screen::trade_mode(&run));
             let due = match run.phase {
-                evolution_screen::Phase::Hold(t) => sm.strip_shot < TRADE_STILLS.len() && t >= TRADE_STILLS[sm.strip_shot],
-                evolution_screen::Phase::Done => sm.strip_shot == TRADE_STILLS.len(),
+                evolution_screen::Phase::Hold(t) => sm.strip_shot < times.len() && t >= times[sm.strip_shot],
+                evolution_screen::Phase::Done => sm.strip_shot == times.len(),
                 _ => false,
             };
             if due {
-                let want = TRADE_LINES[sm.strip_shot];
-                sm.check(&format!("trade still {}: FireRed's line", sm.strip_shot + 1), evo.shown.line.contains(want), format!("{:?} for {want:?}", evo.shown.line));
-                if sm.strip_shot == TRADE_STILLS.len() {
+                let want = lines[sm.strip_shot];
+                sm.check(&format!("trade still {}: FireRed's line", sm.strip_shot + 1), (if want.is_empty() { evo.shown.line.is_empty() } else { evo.shown.line.contains(want) }), format!("{:?} for {want:?}", evo.shown.line));
+                if sm.strip_shot == times.len() {
                     let old = session.state.party.get(sm.trade_slot).map(|m| m.species);
                     sm.check("the last line waits for A with the sent Pokemon still in the team", old == Some(session.data.ids["SPECIES_ABRA"]), format!("{old:?}"));
                 }
                 shot(sm, &mut c, &format!("trade-{}", sm.strip_shot + 1));
                 sm.strip_shot += 1;
                 // The last still is taken before A ends the scene (the picture is of the frame the key leaves alone).
-                sm.wait = if sm.strip_shot == TRADE_STILLS.len() + 1 { 30 } else { 1 };
+                sm.wait = if sm.strip_shot == times.len() + 1 { 30 } else { 1 };
                 return;
             }
             // A ends the last line.
-            if matches!(run.phase, evolution_screen::Phase::Done) && sm.strip_shot == TRADE_STILLS.len() + 1 {
+            if matches!(run.phase, evolution_screen::Phase::Done) && sm.strip_shot == times.len() + 1 {
                 keys.press(KeyCode::Space);
             }
             sm.wait = 1;
+        }
+        // D-566, an in-game trade of a BOXED Pokemon through the real path (Vermilion's ELYSSA wants a SPEAROW for her FARFETCH'D): a SPEAROW is
+        // put in box 1's last place, the script asks (YES), X on the chooser opens the boxes, A on the SPEAROW chooses it, the scene runs,
+        // A ends it: the FARFETCH'D sits in that box place, the party is as it was, and the trade's flag is set.
+        5080 => {
+            let persistence::Session { data, state, .. } = &mut *session;
+            match firered_native_prototype::encounter::create_land_mon(data, state, "SPEAROW", 9) {
+                Ok(spearow) => {
+                    state.storage.boxes[0][29] = Some(firered_native_prototype::core::BoxPokemon::from(spearow));
+                    sm.trade_slot = state.party.len();
+                    s.game.pending_script = Some(("VermilionCity_House2_EventScript_Elyssa".into(), "ELYSSA".into()));
+                    s.game.script_locked = true;
+                    prefs.field_scripts = true;
+                    prefs.actor_scenes = true;
+                    sm.strip_shot = 0;
+                    sm.step_frames = 0;
+                    sm.step = 5081;
+                }
+                Err(e) => {
+                    sm.check("a SPEAROW to box", false, e);
+                    sm.step = if sm.lesson { 420 } else { 99 };
+                }
+            }
+            sm.wait = 1;
+        }
+        5081 => {
+            // The boxes, opened by the chooser: the cursor on the SPEAROW, A.
+            if boxes.open && boxes.choosing {
+                boxes.box_id = 0;
+                boxes.cursor = super::boxes_screen::Place::Box(29);
+                keys.press(KeyCode::Space);
+                sm.wait = 6;
+                return;
+            }
+            if team.open && team.mode == team_screen::Mode::Choose {
+                sm.check("a trade's chooser offers the boxes (X BOXES)", team.trade_boxes && shown.prompts.iter().any(|(_, a)| a == "BOXES"), format!("{} {:?}", team.trade_boxes, shown.prompts));
+                keys.press(KeyCode::KeyX);
+                sm.wait = 6;
+                return;
+            }
+            if let Some(run) = evo.run.clone() {
+                sm.strip_shot = 1;
+                if matches!(run.phase, evolution_screen::Phase::Done) {
+                    keys.press(KeyCode::Space);
+                }
+                sm.wait = 4;
+                return;
+            }
+            if sm.strip_shot == 0 || s.game.script_locked || s.game.dialogue.is_some() {
+                sm.step_frames += 1;
+                if sm.step_frames % 4 == 0 {
+                    keys.press(KeyCode::Space);
+                }
+                sm.wait = 1;
+                return;
+            }
+            let farfetchd = session.data.ids["SPECIES_FARFETCHD"];
+            let boxed = session.state.storage.boxes[0][29].clone().and_then(|b| b.into_pokemon(&session.data).ok());
+            sm.check(
+                "the boxed SPEAROW is traded in its place: the FARFETCH'D sits in box 1's last place, the trade's flag is set",
+                boxed.as_ref().is_some_and(|m| m.species == farfetchd && session.state.is_other_trainer(m)) && session.state.events.flag_get(0x24D),
+                format!("{:?}", boxed.map(|m| (m.species, m.nickname.clone()))),
+            );
+            sm.check("the party is as it was: no one came in, no one left", session.state.party.len() == sm.trade_slot && !session.state.party.iter().any(|m| m.species == farfetchd), format!("{} in the party", session.state.party.len()));
+            sm.check("the save holds it as one step", s.game.dialogue.is_none() && session.snapshot(&s.game).is_ok(), String::new());
+            sm.step = if sm.lesson { 420 } else { 99 };
+            sm.wait = 5;
         }
         // A on a person runs that person's own script (BL-3248, rule 16): from the real A key (Space) through the key table and the field's update
         // to the person's script label having started. Nothing is named: the first people of the world's maps that have a script and no service.

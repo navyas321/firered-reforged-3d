@@ -875,7 +875,7 @@ impl Actors {
     /// StartStrengthAnim): it is on the new cell and still on the old one from the first frame, as every step is. False (nothing changes)
     /// where no boulder stands still.
     pub fn push_boulder(&mut self, at: Cell, d: Cell) -> bool {
-        let Some(a) = self.actors.iter_mut().find(|a| a.present && a.at == at && a.task.is_none() && a.walk.step.is_none() && a.object.script == "EventScript_StrengthBoulder") else {
+        let Some(a) = self.actors.iter_mut().find(|a| a.present && a.at == at && a.task.is_none() && a.walk.step.is_none() && crate::mew_truck::is_pushable_script(&a.object.script)) else {
             return false;
         };
         let frames = u16::from(crate::strength::PUSH_FRAMES);
@@ -883,6 +883,18 @@ impl Actors {
         a.at = to;
         a.walk.step = Some(Stride { from: at, to, remaining: frames, duration: frames });
         true
+    }
+    /// A thing of this script that was pushed and has come to rest off the cell of its template is taken off the map (the game's own people of
+    /// that script stand again on their own cells when the flag they are tied to says so: mew_truck.rs). True when one was.
+    pub fn take_pushed(&mut self, script: &str) -> bool {
+        let mut any = false;
+        for a in &mut self.actors {
+            if a.present && a.object.script == script && a.task.is_none() && a.walk.step.is_none() && a.at != a.object.at {
+                a.present = false;
+                any = true;
+            }
+        }
+        any
     }
     /// HandleBoulderFallThroughHole (field_control_avatar.c 1066-1074): a boulder that has come to rest on a hole (MB_FALL_WARP) falls
     /// through: the object is removed from the room (RemoveObjectEventByLocalIdAndMap: its own hiding flag is not touched, so it is
@@ -2131,8 +2143,16 @@ mod tests {
         state.events.flag_set(0x821);
         hm_given(&mut state);
         let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
-        assert!(!v.asked && v.effect_slot == Some(0), "a team Pokemon that could learn it, no question: asked {}, effect {:?}", v.asked, v.effect_slot);
+        // D-583: the Bulbasaur could learn CUT but was never taught it: it is not the doer, the default is lent.
+        assert!(!v.asked && v.effect_slot == Some(crate::field_move::LENT_SLOT as i16), "a team Pokemon that could learn it but does not know it: the default is lent, no question: asked {}, effect {:?}", v.asked, v.effect_slot);
         assert!(!standing(&actors), "the tree is gone");
+        // The same team with the Bulbasaur taught CUT: it does it itself.
+        let (mut state, mut actors, mut game) = start();
+        state.events.flag_set(0x821);
+        hm_given(&mut state);
+        state.party[0].moves[1] = core.ids["MOVE_CUT"];
+        let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
+        assert!(!v.asked && v.effect_slot == Some(0), "a team Pokemon that knows it does it: asked {}, effect {:?}", v.asked, v.effect_slot);
         let cut_machine = 50; // CanMonLearnTMHM counts HM01 as 50
         let cannot = *core.tmhm_learnsets.keys().filter(|s| !core.can_learn_tmhm(**s, cut_machine)).min().expect("a kind that cannot learn CUT");
         let (mut state, mut actors, mut game) = start();
@@ -2293,7 +2313,13 @@ mod tests {
         state.events.flag_set(badge06);
         hm_given(&mut state);
         let v = visit(&mut state, &mut actors, &mut game, &mut world);
-        assert!(!v.asked && v.effect_slot == Some(0) && v.encounter_asked && !standing(&actors), "Modern, a team Pokemon: asked {}, effect {:?}", v.asked, v.effect_slot);
+        assert!(!v.asked && v.effect_slot == Some(crate::field_move::LENT_SLOT as i16) && v.encounter_asked && !standing(&actors), "Modern, a team Pokemon that could learn it but does not know it (D-583): the default is lent: asked {}, effect {:?}", v.asked, v.effect_slot);
+        let (mut state, mut actors, mut game) = start();
+        state.events.flag_set(badge06);
+        hm_given(&mut state);
+        state.party[0].moves[1] = core.ids["MOVE_ROCK_SMASH"];
+        let v = visit(&mut state, &mut actors, &mut game, &mut world);
+        assert!(!v.asked && v.effect_slot == Some(0) && v.encounter_asked && !standing(&actors), "Modern, a team Pokemon that knows it: asked {}, effect {:?}", v.asked, v.effect_slot);
         let cannot = *core.tmhm_learnsets.keys().filter(|s| !core.can_learn_tmhm(**s, 55)).min().expect("a kind that cannot learn ROCK SMASH");
         let (mut state, mut actors, mut game) = start();
         state.party[0].species = cannot;

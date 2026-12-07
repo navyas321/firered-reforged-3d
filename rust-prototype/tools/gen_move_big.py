@@ -25,7 +25,8 @@ NAMED = {
 MARK_OF_TYPE = {'FIRE': 'scorch', 'WATER': 'puddle', 'ICE': 'frost', 'GROUND': 'crack', 'ROCK': 'crack', 'GRASS': 'cut_grass', 'ELECTRIC': 'static',
                 'DARK': 'shadow', 'GHOST': 'shadow', 'POISON': 'puddle', 'PSYCHIC': 'ring', 'DRAGON': 'scorch', 'STEEL': 'static', 'FAIRY': 'ring',
                 'NORMAL': 'dust', 'FIGHTING': 'crack', 'FLYING': 'dust', 'BUG': 'cut_grass'}
-# The marks: a flat disc each, one piece (MO-30), drawn by the kit's own ring. r is a part of the height of the target, alpha runs
+# The marks: a flat disc each, one piece (MO-30), drawn as a filled disc on the ground (a scorch drawn as a thin ring read as a halo round the
+# Pokemon, the owner's find of 2026-12-07); only the marks that ARE a ring (`ring=True`: the PSYCHIC ring, the Mega scene's wind) use the kit's ring. r is a part of the height of the target, alpha runs
 # over the mark's 8 seconds, `blend` is "dark" for the ones that take light away.
 MARKS = {
     'scorch': dict(r=0.7, blend='dark', alpha=[0.75, 0.0], white=0.0),
@@ -37,17 +38,17 @@ MARKS = {
     'cut_grass': dict(r=0.7, blend='add', alpha=[0.5, 0.0], white=0.1),
     'static': dict(r=0.6, blend='add', alpha=[0.6, 0.0], white=0.5),
     'shadow': dict(r=0.7, blend='dark', alpha=[0.6, 0.0], white=0.0),
-    'ring': dict(r=0.6, blend='add', alpha=[0.5, 0.0], white=0.4),
+    'ring': dict(r=0.6, blend='add', alpha=[0.5, 0.0], white=0.4, ring=True),
     'dust': dict(r=0.5, blend='add', alpha=[0.45, 0.0], white=0.6),
     # The Mega scene's field (MO-28): light on the ground and a ring of wind in the grass.
     'light': dict(r=1.1, blend='add', alpha=[0.6, 0.0], white=0.8),
-    'wind': dict(r=1.5, blend='add', alpha=[0.35, 0.0], white=0.5),
+    'wind': dict(r=1.5, blend='add', alpha=[0.35, 0.0], white=0.5, ring=True),
 }
 # The legendary each signature move is its own (MO-28): its camera starts on that one's face. The move is the event whoever uses it (SMEARGLE
 # too), but only the legendary gets the extra shot. Matched on the species' name.
 LEGEND = {'MOVE_AEROBLAST': ['LUGIA'], 'MOVE_SACRED_FIRE': ['HO_OH', 'HO-OH', 'HOOH'], 'MOVE_DOOM_DESIRE': ['JIRACHI'], 'MOVE_PSYCHO_BOOST': ['DEOXYS'],
           'MOVE_LUSTER_PURGE': ['LATIOS'], 'MOVE_MIST_BALL': ['LATIAS']}
-FADE_SECS = 8.0
+FADE_SECS = 1.0
 MOST_MARKS = 6
 
 

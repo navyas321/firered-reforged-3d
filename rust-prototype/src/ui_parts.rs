@@ -801,6 +801,11 @@ pub fn big_disc_sized(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<P
     });
 }
 
+/// Whether the big disc draws a ground shadow under its picture: for a Pokemon (a model, FireRed's battle picture) and the bare disc, not for an item.
+pub fn grounded(picture: Option<&Portrait>) -> bool {
+    !matches!(picture, Some(Portrait::Item(_)))
+}
+
 /// The big disc with its radial light, ground shadow and the model (`model`: drawn larger than the disc,
 /// standing out of it) or an item (centred, smaller) on it.
 pub fn big_disc(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrait>) {
@@ -818,19 +823,23 @@ pub fn big_disc(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrai
                 }
                 return;
             }
-            d.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(t::GROUND_INSET),
-                    right: px(t::GROUND_INSET),
-                    bottom: px(t::GROUND_BOTTOM),
-                    height: px(t::GROUND_H),
-                    ..default()
-                },
-                BackgroundColor(t::GROUND_SHADOW),
-                round(t::GROUND_H / 2.),
-                BoxShadow(vec![ShadowStyle { color: t::GROUND_SHADOW, x_offset: px(0.), y_offset: px(0.), spread_radius: px(0.), blur_radius: px(t::GROUND_BLUR) }]),
-            ));
+            // The ground shadow is a Pokemon's (it stands on it). An item's picture (the BAG, the shops, a held item) has none: the dark bar
+            // under it looked like a stray line (the owner's find, 0.17.3).
+            if grounded(picture.as_ref()) {
+                d.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(t::GROUND_INSET),
+                        right: px(t::GROUND_INSET),
+                        bottom: px(t::GROUND_BOTTOM),
+                        height: px(t::GROUND_H),
+                        ..default()
+                    },
+                    BackgroundColor(t::GROUND_SHADOW),
+                    round(t::GROUND_H / 2.),
+                    BoxShadow(vec![ShadowStyle { color: t::GROUND_SHADOW, x_offset: px(0.), y_offset: px(0.), spread_radius: px(0.), blur_radius: px(t::GROUND_BLUR) }]),
+                ));
+            }
             if let Some(picture) = &picture {
                 picture_in(d, kit, picture, false, true);
             }
@@ -846,7 +855,8 @@ fn picture_in(d: &mut ChildSpawnerCommands, kit: &Kit, picture: &Portrait, faint
         Portrait::Model(img) if big => (img, (t::BIG_PICTURE_OFFSET.0, t::BIG_PICTURE_OFFSET.1, t::BIG_PICTURE)),
         Portrait::Model(img) => (img, (t::PORTRAIT_OFFSET.0, t::PORTRAIT_OFFSET.1, t::PORTRAIT)),
         Portrait::Battle(img) => (img, centred(if big { t::BATTLE_BIG } else { t::BATTLE_CARD })),
-        Portrait::Item(img) => (img, centred(t::BIG_ITEM)),
+        // An item has no shadow under it: it is in the disc's middle.
+        Portrait::Item(img) => (img, ((disc - t::BIG_ITEM) / 2., (disc - t::BIG_ITEM) / 2., t::BIG_ITEM)),
         Portrait::Icon(img) => {
             // FireRed's 32 by 32 frame in the middle of the disc, at its size.
             let (left, top, size) = centred(if big { t::BIG_MON_ICON } else { t::CARD_MON_ICON });
