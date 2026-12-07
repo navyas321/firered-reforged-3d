@@ -387,6 +387,10 @@ pub(super) struct StorySmoke {
     act: usize,
     beat_t: u32,
     act_t: u32,
+    /// Where a `Go` found no way: (map, cell, act_t of the first search, act_t of the last). From the same cell the search is not run again for
+    /// 240 frames: it covers the whole world, and run on every frame for a player who has nowhere to go it made the run crawl at about two frames
+    /// a second, so the watcher's 7200 frames of nothing took longer than the leg's whole clock (0.18.0 play test, found by the stuck proof).
+    no_way: Option<(String, Cell, u32, u32)>,
     /// For Talk: the cell to stand on and the way to face, once chosen.
     talk_spot: Option<(Cell, Cell)>,
     /// The row a list the game asks for is answered with (Act::Floor), by the cursor's keys.
@@ -1011,6 +1015,7 @@ pub(super) fn drive(
         sm.lift_to = None;
         (sm.losses, sm.lost) = (0, false);
         (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map, sm.pick) = (0, 0, 0, None, None, None, None);
+        sm.no_way = None;
         if sm.beat == sm.beats.len() {
             // A few frames more, so the last beat's picture is saved before the run ends.
             sm.finish_at = Some(sm.frames + 30);
@@ -1137,6 +1142,7 @@ pub(super) fn drive(
         sm.losses = sm.losses.saturating_add(1);
         if let Some(i) = beat.acts.iter().position(|a| matches!(a, Act::Train(..))) {
             (sm.act, sm.act_t, sm.goal_level) = (i, 0, None);
+            sm.no_way = None;
             sm.note(format!("lost a trainer battle ({} in this beat): back to training, two levels past the lead's", sm.losses));
             return;
         }
@@ -1145,6 +1151,7 @@ pub(super) fn drive(
     let next = |sm: &mut StorySmoke| {
         sm.act += 1;
         sm.act_t = 0;
+        sm.no_way = None;
         sm.pick = None;
         sm.talk_spot = None;
         sm.goal_level = None;
@@ -1169,9 +1176,10 @@ pub(super) fn drive(
         return;
     }
     match act {
-        Act::Go(map, cell) => match route(&s.world, &at, map, cell.map(|(x, y)| Cell(x, y))) {
+        Act::Go(map, cell) => match (if sm.no_way.as_ref().is_some_and(|(m, c, _, last)| *m == at.map && *c == at.cell && sm.act_t < last + 240) { return } else { route(&s.world, &at, map, cell.map(|(x, y)| Cell(x, y))) }) {
             Some(path) if path.is_empty() => next(sm),
             Some(path) => {
+                sm.no_way = None;
                 if sm.act_t % 1200 == 0 {
                     let left = path.len();
                     sm.note(format!("walking to {map}: at {} {:?} facing {:?}, {left} steps left, next {:?}", at.map, at.cell, s.game.facing, path[0]));
@@ -1179,7 +1187,12 @@ pub(super) fn drive(
                 keys.press(arrow(path[0], &p));
             }
             None => {
-                if sm.act_t % 600 == 1 {
+                let first = match &sm.no_way {
+                    Some((m, c, first, _)) if *m == at.map && *c == at.cell => *first,
+                    _ => sm.act_t,
+                };
+                sm.no_way = Some((at.map.clone(), at.cell, first, sm.act_t));
+                if sm.act_t == first || (sm.act_t - first) % 1200 == 0 {
                     let dirs: Vec<String> = [firered_native_prototype::NORTH, firered_native_prototype::SOUTH, firered_native_prototype::WEST, firered_native_prototype::EAST]
                         .iter()
                         .map(|d| format!("{d:?} {:?}", step(&s.world, &at, *d).map(|a| (a.map, a.cell))))
