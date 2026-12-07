@@ -357,6 +357,11 @@ pub fn model_key(graphics: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+/// A Pokemon FireRed places asleep (the SNORLAX of Route 12 and 16, lying until the POKe FLUTE wakes it): the field draws it in its sleeping
+/// pose, held, eyes shut, and it never turns to the player. The one rule every such object goes through.
+pub fn lies_asleep(key: &str) -> bool {
+    key == "snorlax"
+}
 /// The catalog key the field draws a picture with, given the keys the player's models hold (`has`): the table's model,
 /// else the older import's model of that kind (`was`), else the table's key (not held: the stand-in).
 pub fn model_key_in(graphics: &str, has: impl Fn(&str) -> bool) -> Option<&'static str> {
@@ -424,6 +429,14 @@ mod tests {
         println!("PM-1 stand-ins, all maps: {total} of {placed}");
         assert!(placed > 700, "{placed}");
         assert_eq!(total, 0);
+    }
+    /// The sleeping SNORLAX of FireRed's maps: every placed object of that picture lies asleep, drawn by the snorlax model, and is not a person.
+    #[test]
+    fn every_placed_snorlax_lies_asleep() {
+        let actors = Actors::source();
+        let placed: Vec<&str> = actors.maps.values().flat_map(|m| m.objects.iter()).map(|o| o.graphics.as_str()).filter(|g| model_key(g).is_some_and(lies_asleep)).collect();
+        assert_eq!(placed.len(), 2, "Route 12's and Route 16's");
+        assert!(placed.iter().all(|g| *g == "OBJ_EVENT_GFX_SNORLAX" && !table().is_person(g)));
     }
     /// BL-3184 (THINGS-not-people): the pictures FireRed places that are not people, on all of the game's maps: how many objects and
     /// maps each has (printed for the record), that none is a person, and what draws each. A graphic with no row is not a person
