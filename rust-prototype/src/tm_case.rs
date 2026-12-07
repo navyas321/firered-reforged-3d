@@ -157,7 +157,7 @@ mod tests {
         // The first TM brought the TM CASE among the key items (item.c AddBagItem).
         assert!(st.bag.has(&d, d.ids["ITEM_TM_CASE"], 1));
         let order: Vec<String> = listed(&d, &st, TM_POCKET).iter().map(|&(i, _)| line(&d, &s, i)).collect();
-        assert_eq!(order, ["HM01 CUT", "HM04 STRENGTH", "TM03 WATER PULSE", "TM39 ROCK TOMB"]);
+        assert_eq!(order, ["No.01 CUT", "No.04 STRENGTH", "No.03 WATER PULSE", "No.39 ROCK TOMB"]);
         assert_eq!(pouch_of(&d, d.ids["ITEM_TM_CASE"]), Some(TM_POCKET));
         assert_eq!(pouch_of(&d, d.ids["ITEM_BERRY_POUCH"]), Some(BERRY_POCKET));
         {
