@@ -1566,6 +1566,23 @@ function Invoke-TourCommand {
                 $out = Join-Path $tourDir "$mname.jpg"
                 try { [void](New-TourSheet $dir $mname $out) } catch { Say "tour: sheet of $mname not made: $($_.Exception.Message)" }
             }
+            # D-563 (the owner, 2026-12-07: "the warp point missing door ... make sure the playtest catches it"): the warps of this batch's maps
+            # with no door or marker drawn (the same rule as the rooms.rs census test), one world-look record each, the map's sheet as its picture.
+            $resultFile = Join-Path $dir 'tour-result.json'
+            if (Test-Path -LiteralPath $resultFile) {
+                try {
+                    $tr = Get-Content -LiteralPath $resultFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                    foreach ($g in @($tr.warp_gaps)) {
+                        if (-not $g.map) { continue }
+                        $pic = Join-Path $tourDir "$($g.map).jpg"
+                        $f = [pscustomobject]@{ kind = 'world-look'; signature = "world-look|$($g.map)|warp|$($g.x),$($g.z)"; beat = 'tour warp marker'; act = ''; map = "$($g.map)"; cell = @([int]$g.x, [int]$g.z)
+                            text = "Warp marker missing on $($g.map) at ($($g.x), $($g.z)): the warp to $($g.to) has no door, mat, stairs, ladder, hole or opening drawn on it."
+                            log_tail = @(); picture = $(if (Test-Path -LiteralPath $pic) { $pic } else { '' }); state_at = $null }
+                        $c = @{} + $ctx; $c.source = 'tour'
+                        [void](Add-Fault $f $c)
+                    }
+                } catch { Say "tour: warp gaps of batch $n not read: $($_.Exception.Message)" }
+            }
             $from += $TourBatch; $n++
         }
     } finally { }

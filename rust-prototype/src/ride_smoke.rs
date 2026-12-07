@@ -207,6 +207,8 @@ pub(super) struct RideSmoke {
     tour_all: Vec<String>,
     tour_reached: Vec<String>,
     tour_failed: Vec<(String, String)>,
+    /// The warps of the tour's maps with no door or marker drawn (D-563: `rooms::warps_without_marker`), as (map, x, z, to).
+    tour_warp_gaps: Vec<(String, i32, i32, String)>,
 }
 
 impl RideSmoke {
@@ -1259,7 +1261,8 @@ pub(super) fn drive(
                 // The list is done: the coverage, beside the result, and one check that says whether every map got its pictures.
                 let all: Vec<&str> = s.world.maps.iter().map(|m| m.id.as_str()).collect();
                 let doc = serde_json::json!({ "reachable_total": sm.tour_reachable, "reachable": sm.tour_all, "visited": sm.tour, "reached": sm.tour_reached,
-                    "failed": sm.tour_failed.iter().map(|(m, why)| serde_json::json!({"map": m, "why": why})).collect::<Vec<_>>(), "maps_in_data": all.len() });
+                    "failed": sm.tour_failed.iter().map(|(m, why)| serde_json::json!({"map": m, "why": why})).collect::<Vec<_>>(), "maps_in_data": all.len(),
+                    "warp_gaps": sm.tour_warp_gaps.iter().map(|(m, x, z, to)| serde_json::json!({"map": m, "x": x, "z": z, "to": to})).collect::<Vec<_>>() });
                 let _ = std::fs::write(path.with_file_name("tour-result.json"), serde_json::to_string_pretty(&doc).unwrap_or_default());
                 let ok = sm.tour_failed.is_empty() && sm.tour_reached.len() == sm.tour.len();
                 sm.check("tour: every map of the batch was pictured", ok, format!("{} of {} maps pictured ({} reachable in all), failed {:?}", sm.tour_reached.len(), sm.tour.len(), sm.tour_reachable, sm.tour_failed));
@@ -1304,7 +1307,14 @@ pub(super) fn drive(
                     shot(sm, &mut c, &format!("tour-{map}-{name}"));
                 } else if local >= 14 {
                     if sm.sub as usize == VIEWS.len() {
-                        sm.tour_reached.push(map.clone());
+                        // D-563: every warp of the map shows a door or a marker; the gaps go to tour-result.json for the playtest to file.
+                    if let Some(gaps) = firered_native_prototype::rooms::warps_without_marker(&s.world, s.world.map(&map)) {
+                        for c in gaps {
+                            let to = s.world.map(&map).warps.iter().find(|x| x.at == c).map(|x| x.map.clone()).unwrap_or_default();
+                            sm.tour_warp_gaps.push((map.clone(), c.0, c.1, to));
+                        }
+                    }
+                    sm.tour_reached.push(map.clone());
                         sm.tour_i += 1;
                         sm.t = 0;
                         p.angle = 0.;
