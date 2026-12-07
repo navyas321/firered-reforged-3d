@@ -616,15 +616,18 @@ impl World {
         } else {
             "right"
         };
-        let c = m.connections.iter().find(|c| c.direction == direction)?;
-        let target = self.map(&c.map);
-        let p = match direction {
-            "up" => Cell(p.0 - c.offset, target.height() as i32 + p.1),
-            "down" => Cell(p.0 - c.offset, p.1 - m.height() as i32),
-            "left" => Cell(target.width() as i32 + p.0, p.1 - c.offset),
-            _ => Cell(p.0 - m.width() as i32, p.1 - c.offset),
-        };
-        target.in_bounds(p).then_some((c.map.clone(), p))
+        // A side may hold several connections (Water Path's west edge meets Green Path, Six Island and Ruin Valley, each along its own rows):
+        // the one whose map the cell falls on in is the way across.
+        m.connections.iter().filter(|c| c.direction == direction).find_map(|c| {
+            let target = self.map(&c.map);
+            let p = match direction {
+                "up" => Cell(p.0 - c.offset, target.height() as i32 + p.1),
+                "down" => Cell(p.0 - c.offset, p.1 - m.height() as i32),
+                "left" => Cell(target.width() as i32 + p.0, p.1 - c.offset),
+                _ => Cell(p.0 - m.width() as i32, p.1 - c.offset),
+            };
+            target.in_bounds(p).then_some((c.map.clone(), p))
+        })
     }
 }
 /// sBehaviorSurfable (metatile_behavior.c 5-17): POND, FAST, DEEP water, WATERFALL, OCEAN, UNUSED, CYCLING ROAD water and the
@@ -1872,6 +1875,53 @@ mod tests {
         eprintln!("arrivals: {seen} warps, heals and FLY spots, {lifts} lift ways out");
         assert!(seen > 1200 && lifts > 0, "{seen} arrivals, {lifts} lift ways out");
         assert!(problems.is_empty(), "{} arrivals with no way off them:
+{}", problems.len(), problems.join("
+"));
+    }
+
+    /// 0.18.1: every connection of every map (both directions) can be crossed. Along the shared border some pair of cells is one FireRed's own
+    /// collision lets you cross (both cells open as the maps shipped), and the game's collision lets you cross that same pair, there and back.
+    /// Borders FireRed itself has no crossing on are printed, not failed.
+    #[test]
+    fn every_connection_can_be_crossed_where_firered_can() {
+        let w = world();
+        let (mut borders, mut problems, mut shut) = (0, Vec::new(), Vec::new());
+        for m in &w.maps {
+            for c in &m.connections {
+                let (d, cells): (Cell, Vec<Cell>) = match c.direction.as_str() {
+                    "up" => (NORTH, (0..m.width() as i32).map(|x| Cell(x, 0)).collect()),
+                    "down" => (SOUTH, (0..m.width() as i32).map(|x| Cell(x, m.height() as i32 - 1)).collect()),
+                    "left" => (WEST, (0..m.height() as i32).map(|y| Cell(0, y)).collect()),
+                    _ => (EAST, (0..m.height() as i32).map(|y| Cell(m.width() as i32 - 1, y)).collect()),
+                };
+                borders += 1;
+                let (mut firered, mut game, mut first) = (0, 0, None);
+                for at in cells {
+                    let Some((tid, to)) = w.destination(&m.id, at.offset(d)) else { continue };
+                    let t = w.map(&tid);
+                    if !(m.shipped_walkable(at) && t.shipped_walkable(to)) {
+                        continue;
+                    }
+                    firered += 1;
+                    let el = |mm: &Map, p: Cell| if mm.elevation(p) == 15 { 0 } else { mm.elevation(p) };
+                    let there = collision(&w, &m.id, at, el(m, at), d) == Collision::None;
+                    let back = collision(&w, &tid, to, el(t, to), Cell(-d.0, -d.1)) == Collision::None;
+                    if there && back {
+                        game += 1;
+                    } else if first.is_none() {
+                        first = Some((at, to, collision(&w, &m.id, at, el(m, at), d), collision(&w, &tid, to, el(t, to), Cell(-d.0, -d.1))));
+                    }
+                }
+                if firered == 0 {
+                    shut.push(format!("{} {} -> {}", m.id, c.direction, c.map));
+                } else if game == 0 {
+                    problems.push(format!("{} {} -> {}: {firered} pairs open in FireRed, none in the game; first {:?}", m.id, c.direction, c.map, first));
+                }
+            }
+        }
+        eprintln!("connections: {borders} borders; none open in FireRed itself: {shut:?}");
+        assert!(borders > 100, "{borders} borders");
+        assert!(problems.is_empty(), "{} borders the game cannot cross:
 {}", problems.len(), problems.join("
 "));
     }

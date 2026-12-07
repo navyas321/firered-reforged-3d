@@ -1849,6 +1849,10 @@ fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u
     r.buff1 = STAT_NAMES[usize::from(stat)].into();
     let i = usize::from(stat) - 1;
     let ability = b.mons[active].ability;
+    // SIMPLE (an added ability, Showdown's number 86; data/abilities.ts simple onChangeBoost): every stat change of its holder is
+    // doubled, whoever made it (a move's, its own, an item's). The animation reads the doubled change too.
+    let change = if b.modern_abilities && ability == 86 { change.saturating_mul(2) } else { change };
+    r.stat.1 = change;
     let stopped_by = |r: &mut Run, script: &'static str, once: bool| -> (bool, Then) {
         if rest != ALLOW_PTR {
             return (false, Then::Next);
@@ -1885,7 +1889,7 @@ fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u
         if ability == 19 && rest == 0 {
             return (false, Then::Next); // SHIELD DUST
         }
-        r.buff2 = format!("{}fell!", if change == -2 { "harshly " } else { "" });
+        r.buff2 = format!("{}fell!", if change <= -2 { "harshly " } else { "" });
         r.chooser = if b.mons[active].stages[i] == 0 { 2 } else { usize::from(r.foe == active) };
     } else {
         r.buff2 = rose_words(i32::from(change));
@@ -6403,6 +6407,27 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                 true
                             }
                         }
+                        // simplebeam: not on a SIMPLE or TRUANT holder; the ability becomes SIMPLE (Showdown's number 86).
+                        "simple_beam" => {
+                            let ability = b.mons[target].ability;
+                            if ability == 86 || ability == 54 {
+                                false
+                            } else {
+                                b.mons[target].ability = 86;
+                                true
+                            }
+                        }
+                        // entrainment: the target takes the user's ability, unless it has it already, is a TRUANT holder, or the user's is one that
+                        // cannot be passed on (WONDER GUARD 25, TRACE 36, FORECAST 59: Showdown's noentrain flag).
+                        "entrainment" => {
+                            let (mine, theirs) = (b.mons[user].ability, b.mons[target].ability);
+                            if mine == theirs || theirs == 54 || matches!(mine, 25 | 36 | 59) {
+                                false
+                            } else {
+                                b.mons[target].ability = mine;
+                                true
+                            }
+                        }
                         // soak: the target becomes pure WATER, unless it is that already.
                         "soak" => {
                             if b.mons[target].types == [11, 11] {
@@ -9190,14 +9215,14 @@ mod tests {
     const ADDED_NOT_ON_ENGINE: &[&str] = &[
         "MOVE_ACROBATICS", "MOVE_ACUPRESSURE", "MOVE_AFTER_YOU", "MOVE_ALLY_SWITCH", "MOVE_AQUA_RING", "MOVE_ASSURANCE", "MOVE_AURORA_VEIL",
         "MOVE_AUTOTOMIZE", "MOVE_AVALANCHE", "MOVE_BELCH", "MOVE_BRINE", "MOVE_BUG_BITE", "MOVE_BURN_UP", "MOVE_COPYCAT", "MOVE_COTTON_GUARD",
-        "MOVE_DEFOG", "MOVE_ECHOED_VOICE", "MOVE_EERIE_IMPULSE", "MOVE_ELECTRIC_TERRAIN", "MOVE_ELECTRO_BALL", "MOVE_ENTRAINMENT",
+        "MOVE_DEFOG", "MOVE_ECHOED_VOICE", "MOVE_EERIE_IMPULSE", "MOVE_ELECTRIC_TERRAIN", "MOVE_ELECTRO_BALL", 
         "MOVE_FELL_STINGER", "MOVE_FINAL_GAMBIT", "MOVE_FLING", "MOVE_FLOWER_SHIELD", "MOVE_FREEZE_DRY", "MOVE_GASTRO_ACID", "MOVE_GRASSY_TERRAIN",
         "MOVE_GRASS_KNOT", "MOVE_GRAVITY", "MOVE_GYRO_BALL", "MOVE_HEALING_WISH", "MOVE_HEAL_PULSE",
         "MOVE_HEAVY_SLAM", "MOVE_HEX", "MOVE_HURRICANE", "MOVE_INCINERATE", "MOVE_LASER_FOCUS", "MOVE_LAST_RESORT", "MOVE_LIFE_DEW",
         "MOVE_MAGIC_ROOM", "MOVE_MAGNETIC_FLUX", "MOVE_MAGNET_RISE", "MOVE_METAL_BURST", "MOVE_MISTY_TERRAIN", "MOVE_PAYBACK", "MOVE_PHANTOM_FORCE",
         "MOVE_PLUCK", "MOVE_POWER_TRICK", "MOVE_PSYCHO_SHIFT", "MOVE_QUASH", "MOVE_QUICK_GUARD",
-        "MOVE_RAGE_POWDER", "MOVE_ROUND", "MOVE_SIMPLE_BEAM", "MOVE_SMACK_DOWN", "MOVE_SPIKY_SHIELD",
-        "MOVE_STICKY_WEB", "MOVE_STOMPING_TANTRUM", "MOVE_STORED_POWER", "MOVE_STRENGTH_SAP", "MOVE_SWITCHEROO", "MOVE_TAILWIND", "MOVE_THROAT_CHOP",
+        "MOVE_RAGE_POWDER", "MOVE_ROUND", "MOVE_SMACK_DOWN", "MOVE_SPIKY_SHIELD",
+        "MOVE_STICKY_WEB", "MOVE_STOMPING_TANTRUM", "MOVE_STORED_POWER", "MOVE_STRENGTH_SAP", "MOVE_TAILWIND", "MOVE_THROAT_CHOP",
         "MOVE_TOXIC_SPIKES", "MOVE_TOXIC_THREAD", "MOVE_TRICK_ROOM", "MOVE_VENOM_DRENCH", "MOVE_VENOSHOCK", "MOVE_WIDE_GUARD", "MOVE_WONDER_ROOM",
         
     ];
@@ -9269,6 +9294,66 @@ mod tests {
         b.mons[1].status2 |= 1 << 24;
         run_move(&mut b, &all, 0, 0).unwrap();
         assert!(b.mons[1].ability != 15 && b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+    }
+
+    #[test]
+    fn simple_beam_and_entrainment_change_the_targets_ability() {
+        let (mut b, all) = own_battle(&["MOVE_SIMPLE_BEAM"], "Pidgey");
+        assert!(runs_today(&all, "MOVE_SIMPLE_BEAM"), "{:?}", missing(&all, "MOVE_SIMPLE_BEAM", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].ability, 86, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("acquired SIMPLE!")), "{:?}", b.log);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "a SIMPLE holder: {:?}", b.log);
+        // ENTRAINMENT: BULBASAUR's ability goes to the target; the same ability, a TRUANT target and a WONDER GUARD user all fail it.
+        for (mine, theirs, works) in [(65u8, 51u8, true), (65, 65, false), (65, 54, false), (25, 51, false), (36, 51, false)] {
+            let (mut b, all) = own_battle(&["MOVE_ENTRAINMENT"], "Pidgey");
+            assert!(runs_today(&all, "MOVE_ENTRAINMENT"), "{:?}", missing(&all, "MOVE_ENTRAINMENT", BUILT));
+            (b.mons[0].ability, b.mons[1].ability) = (mine, theirs);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!(b.mons[1].ability, if works { mine } else { theirs }, "{mine} {theirs}: {:?}", b.log);
+            assert_eq!(b.log.iter().any(|l| l == "But it failed!"), !works, "{mine} {theirs}: {:?}", b.log);
+        }
+    }
+
+    /// SIMPLE (ability 86) doubles its holder's stat changes under Modern's abilities, and its name is the line's: ENTRAINMENT passing it on says
+    /// so; FireRed's abilities leave a stat change as it is.
+    #[test]
+    fn simple_doubles_stat_changes_and_has_a_name() {
+        let go = |modern: bool, mv: &str, holder: usize| {
+            let (mut b, all) = own_battle(&[mv, "MOVE_GROWL"], "Pidgey");
+            b.modern_abilities = modern;
+            b.mons[holder].ability = 86;
+            run_move(&mut b, &all, 0, if mv == "MOVE_SWORDS_DANCE" { 0 } else { 1 }).unwrap();
+            b
+        };
+        // GROWL at a SIMPLE foe: -1 becomes -2 ("harshly fell!"); SWORDS DANCE by a SIMPLE user: +2 becomes +4.
+        let b = go(true, "MOVE_SWORDS_DANCE", 0);
+        assert_eq!(b.mons[0].stages[0], 10, "{:?}", b.log);
+        let b = go(true, "MOVE_TACKLE", 1);
+        assert_eq!(b.mons[1].stages[0], 4, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("harshly fell!")), "{:?}", b.log);
+        let b = go(false, "MOVE_TACKLE", 1);
+        assert_eq!(b.mons[1].stages[0], 5, "FireRed's abilities have no SIMPLE: {:?}", b.log);
+        // ENTRAINMENT with the new ability: the line names it.
+        let (mut b, all) = own_battle(&["MOVE_ENTRAINMENT"], "Pidgey");
+        b.mons[0].ability = 86;
+        b.mons[1].ability = 51;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].ability, 86, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("acquired SIMPLE!")), "{:?}", b.log);
+    }
+
+    #[test]
+    fn switcheroo_swaps_the_two_items_as_trick_does() {
+        let (mut b, all) = own_battle(&["MOVE_SWITCHEROO"], "Pidgey");
+        assert!(runs_today(&all, "MOVE_SWITCHEROO"), "{:?}", missing(&all, "MOVE_SWITCHEROO", BUILT));
+        (b.mons[0].held_item, b.mons[0].held_item_name, b.mons[0].held_item_id) = (Some("ITEM_ORAN_BERRY".into()), "ORAN BERRY".into(), 139);
+        (b.mons[1].held_item, b.mons[1].held_item_name, b.mons[1].held_item_id) = (Some("ITEM_LEFTOVERS".into()), "LEFTOVERS".into(), 200);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].held_item.as_deref(), b.mons[0].held_item_id), (Some("ITEM_LEFTOVERS"), 200), "{:?}", b.log);
+        assert_eq!((b.mons[1].held_item.as_deref(), b.mons[1].held_item_id), (Some("ITEM_ORAN_BERRY"), 139), "{:?}", b.log);
     }
 
     #[test]
