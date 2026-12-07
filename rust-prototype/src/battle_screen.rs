@@ -121,7 +121,7 @@ pub(super) fn battle_items(session: &super::persistence::Session, pocket: usize)
     let safari = session.data.ids.get("ITEM_SAFARI_BALL").copied();
     super::bag_screen::items(session, pocket)
         .into_iter()
-        .filter(|(id, _)| Some(*id) != safari && super::item_use::battle_bag(&session.data, *id) != super::item_use::BattleBag::NoUse)
+        .filter(|(id, _)| Some(*id) != safari && firered_native_prototype::item_use::battle_bag(&session.data, *id) != firered_native_prototype::item_use::BattleBag::NoUse)
         .collect()
 }
 
