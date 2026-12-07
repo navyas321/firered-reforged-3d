@@ -542,9 +542,9 @@ pub fn turn_secs(move_id: &str, turn: usize) -> f32 {
 
 /// The look's second (60 a second) by which every blend of the turn is back to none: the screen's tint, a model's tint and the backdrop's
 /// fade out. FireRed's HP bar drains only after the whole animation (the script ends with its blends undone, then healthbarupdate), so the
-/// bar waits for this.
+/// bar waits for this (a frame past the last blended one: the last blended frame's own fade-out is read between it and the next).
 pub fn blends_over_secs(move_id: &str, turn: usize) -> f32 {
-    table().get(move_id).and_then(|t| t.get(turn)).map_or(0., |t| t.tail / FRAMES_PER_SEC)
+    table().get(move_id).and_then(|t| t.get(turn)).map_or(0., |t| if t.tail > 0. { (t.tail + 1.) / FRAMES_PER_SEC } else { 0. })
 }
 
 /// How many turn entries a move's tasks have (1 for most; a two-turn move's 2).
