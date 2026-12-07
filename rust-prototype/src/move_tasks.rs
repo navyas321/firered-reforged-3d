@@ -22,7 +22,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
-const FILE: &str = include_str!("../data/move-screen-tasks.json");
+const FILE: &str = include_str!(concat!(env!("FR3D_DATA_DIR"), "/move-screen-tasks.json"));
 pub const FRAMES_PER_SEC: f32 = 60.0;
 /// A task whose data states no length plays this many frames.
 const DEFAULT_FRAMES: f32 = 30.0;

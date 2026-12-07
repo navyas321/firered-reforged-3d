@@ -84,7 +84,7 @@ mod tests {
     use crate::{Input, NORTH};
 
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).expect("world.json")
+        World::load(&crate::game_data("world.json")).expect("world.json")
     }
 
     fn walk_through(world: &World, from: &str, at: Cell) -> Game {

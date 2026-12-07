@@ -1092,7 +1092,7 @@ mod tests {
     #[test]
     fn f5_saves_this_game_s_own_save_or_opens_the_menu() {
         use super::super::files::{Slot, path};
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let base = std::env::temp_dir().join(format!("fr3d-f5-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
@@ -1115,7 +1115,7 @@ mod tests {
     #[test]
     fn the_autosave_s_save_is_its_own_only_while_it_holds_that_game() {
         use super::super::files::{Card, Slot, card, path};
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let base = std::env::temp_dir().join(format!("fr3d-autosave-own-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();

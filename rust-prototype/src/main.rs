@@ -2774,7 +2774,7 @@ mod font_safe_tests {
         }
         assert!(files >= 10, "only {files} data files found");
         // Map names, as the text box shows them.
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for m in &world.maps {
             check(&m.name, &format!("world.json {} name", m.id));
         }

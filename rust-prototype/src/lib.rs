@@ -1,5 +1,11 @@
 //! Native simulation derived from pinned pret/pokefirered; no renderer or guest runtime.
 use serde::{Deserialize, Serialize};
+
+/// T3: a file of the imported game data, from the ONE data set the build was made with (`FR3D_GAME_DATA`, see build.rs; the tree's own `data`
+/// folder when it was not set). The tests read the imported data through this and nowhere else, so what they read is what the build compiled in.
+pub fn game_data(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("FR3D_DATA_DIR")).join(name)
+}
 use std::collections::{HashMap, HashSet};
 pub mod actors;
 pub mod swim;
@@ -1673,7 +1679,7 @@ mod tests {
         assert_eq!(made("It cost \\u00a5500! \u{a5}1,000 \\u00e9"), "It cost \\ue000500! \u{e000}1,000 \\u00e9");
     }
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).unwrap()
+        World::load(&game_data("world.json")).unwrap()
     }
     /// S-2, setmetatile: the cell's metatile and collision change, its elevation stays; outside the map, nothing.
     #[test]
@@ -1713,7 +1719,7 @@ mod tests {
     /// one, exactly the ones it placed before; the script runner's objects are the world's, by local id.
     #[test]
     fn free_play_places_only_objects_without_a_flag() {
-        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/world.json").unwrap()).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world.json")).unwrap()).unwrap();
         let w = world();
         let runner = crate::actors::Data::source();
         let mut flagged = 0;

@@ -23,7 +23,21 @@ fn changes() -> Option<String> {
     Some(hash.get(..12)?.to_string())
 }
 
+/// T3: the one data folder the game's compiled-in data and the tests read (`FR3D_DATA_DIR`): FR3D_GAME_DATA when it is set (the folder
+/// tools/make_data.ps1 made, and CI's own output), else the tree's own `data` folder.
+fn game_data() {
+    println!("cargo:rerun-if-env-changed=FR3D_GAME_DATA");
+    let tree = Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it")).join("data");
+    let dir = match std::env::var_os("FR3D_GAME_DATA").filter(|d| !d.is_empty()) {
+        Some(dir) => std::path::absolute(Path::new(&dir)).unwrap_or_else(|e| panic!("FR3D_GAME_DATA {dir:?} is not a path: {e}")),
+        None => tree,
+    };
+    assert!(dir.join("world.json").is_file(), "{} holds no world.json: run tools/make_data.ps1 and set FR3D_GAME_DATA to the folder it prints", dir.display());
+    println!("cargo:rustc-env=FR3D_DATA_DIR={}", dir.display());
+}
+
 fn main() {
+    game_data();
     // The last commit that changed the game's own files, not HEAD: a commit to tools, documents or CI
     // leaves the stamp unchanged, so the game is not rebuilt and its smokes' results stay valid
     // (tools/run-smoke.ps1 works it out the same way). Without history for those files, HEAD.

@@ -1,3 +1,4 @@
+
 //! The engine's soaks (BL-3039 proof 6, M5): many battles of random teams from the kinds' own moves, played to their
 //! end on the engine, under FireRed's rules or MODERN BATTLES; a turn that errs or a battle that never ends is a
 //! fault. Since E-1d (D-370) every battle is the engine's, so the side-by-side comparison with today's rules (the
@@ -58,7 +59,7 @@ fn soak_every_engine_move_modern() {
 
 fn soak(every_move: bool, modern: bool) {
     let mut data = battle::Data::source();
-    let mut all = BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+    let mut all = BattleData::load(&crate::game_data("battle_all.json")).unwrap();
     // Under Modern both tables take Modern's numbers before the engine is given its data (as ma0's run_one_case).
     if modern {
         data = data.with_modern_numbers().unwrap();

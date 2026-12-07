@@ -89,7 +89,7 @@ mod tests {
         Data::source()
     }
     fn shops() -> Shops {
-        Shops::load(std::path::Path::new("data/shops.json")).expect("shops.json")
+        Shops::load(&crate::game_data("shops.json")).expect("shops.json")
     }
     fn mon(data: &Data, name: &str) -> Pokemon {
         let mut rng = crate::core::Rng { state: 3, calls: 0 };

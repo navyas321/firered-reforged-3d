@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn a_shot_past_a_maps_edge_stands_on_the_map_beyond() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         // Route 24 is 40 tiles tall and Cerulean City joins its south edge 12 tiles to the west: (11, 45) is Cerulean's (23, 5).
         assert_eq!(resolve(&world, "route24", 11., 45.), ("cerulean".to_string(), 23., 5.));
         assert_eq!(resolve(&world, "route24", 11., 20.), ("route24".to_string(), 11., 20.));

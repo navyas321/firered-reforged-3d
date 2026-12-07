@@ -980,7 +980,7 @@ mod order_and_sort_tests {
     fn select_lifts_the_arrows_carry_and_b_puts_it_back() {
         use super::{reorder, BagScreen, Mode};
         use bevy::prelude::{ButtonInput, KeyCode};
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "route8");
         let mut session = super::super::persistence::Session::open(Default::default(), false, &mut game, &world);
         for n in ["POTION", "ANTIDOTE", "REVIVE"] {

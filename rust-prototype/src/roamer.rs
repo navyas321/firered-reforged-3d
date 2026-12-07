@@ -447,7 +447,7 @@ mod tests {
             }
         }
         assert!(SETS.iter().all(|s| !firsts.contains(&s[0])), "the pair never walks Kanto's maps, the three never the islands'");
-        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let wild = crate::encounter::Data::source();
         for map in &firsts {
             assert!(world.maps.iter().any(|m| m.id == *map), "{map} is not a map of the game");

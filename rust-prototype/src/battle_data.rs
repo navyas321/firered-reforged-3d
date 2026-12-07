@@ -474,7 +474,7 @@ mod tests {
     /// M1: the import's counts equal the original's, and every move reaches a script that exists.
     #[test]
     fn every_move_effect_kind_ability_and_hold_effect_is_there() {
-        let d = BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        let d = BattleData::load(&crate::game_data("battle_all.json")).unwrap();
         assert_eq!(d.moves.len() - 1, 354, "moves (and MOVE_NONE)");
         assert_eq!(d.effects.len(), 214, "move effects");
         // The 386 of the original and the 18 Alolan forms (FV-1) the game adds beside them.
