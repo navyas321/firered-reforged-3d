@@ -60,6 +60,41 @@ class Bundles:
     def of_type(self, name):
         return [o for o in self.env.objects if o.type.name == name]
 
+    def missing_cabs(self):
+        """The bundles the loaded ones name as externals and that are not loaded."""
+        have = {cab for cab, _ in self.idx}
+        need = set()
+        seen = {}
+        for o in self.env.objects:
+            seen[id(o.assets_file)] = o.assets_file
+        for f in seen.values():
+            for e in getattr(f, 'externals', None) or []:
+                need.add(cab_of(e.path))
+        return need - have
+
+
+def dependency_files(base, mons_no, missing, loaded):
+    """The files among a kind's own (`pmNNNN_*` in battle, common and field) that hold a bundle in `missing` (CAB names), none already `loaded`.
+    A bundle's own CAB name is plain text in its first bytes, so a file is told by reading the head, not by opening it."""
+    if not missing:
+        return []
+    wanted = [m.replace('cab-', '').encode() for m in missing]
+    done = {os.path.normcase(os.path.abspath(f)) for f in loaded}
+    found = []
+    for sub in ('common', 'battle', 'field'):
+        folder = os.path.join(base, sub)
+        if not os.path.isdir(folder):
+            continue
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if not name.startswith('pm%04d_' % mons_no) or not os.path.isfile(path) or os.path.normcase(os.path.abspath(path)) in done:
+                continue
+            with open(path, 'rb') as f:
+                head = f.read(8192).lower()
+            if any(w in head for w in wanted):
+                found.append(path)
+    return found
+
 
 def pokemons_dir(romfs):
     return os.path.join(romfs, *POKEMON_DIR)
@@ -240,6 +275,12 @@ def read_kind(romfs, row):
         raise ValueError('%s: the battle prefab bundle is not in the RomFS' % row['AssetBundleName'])
     files = [paths[k] for k in ('battle', 'common_shape', 'common_colour', 'battle_clips', 'field_clips') if os.path.exists(paths[k])]
     B = Bundles(files)
+    # A form that shares another form's picture (UNOWN's letters: the colour picture is the first form's, `common/pm0201_11_00`) names its
+    # bundle only as an external of its materials: the bundle holding it is found among the kind's own files, and loaded with the rest.
+    more = dependency_files(base, row['MonsNo'], B.missing_cabs(), files)
+    if more:
+        files += more
+        B = Bundles(files)
     battle_cab = [cab_of(o.assets_file.name) for o in B.of_type('Animator')][0]
     trs = transforms(B, battle_cab)
     # The clips first: Origin's scale in them is the rest scale (BD-5).

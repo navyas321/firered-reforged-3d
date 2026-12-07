@@ -12,6 +12,7 @@ import bdsp_clips as bc
 import bdsp_import as bi
 import bdsp_reader as br
 import bdsp_stages as st
+import bdsp_unity as bu
 import test_bdsp_reader as tr
 
 
@@ -135,3 +136,19 @@ def test_a_female_look_that_cannot_be_read_is_listed_and_the_normal_model_stays(
     manifest = json.loads((tmp_path / 'models' / 'slice-models.json').read_text())
     assert [e['key'] for e in manifest] == ['bd0152'] and 'female' in manifest[0]['looks_not_made']
     assert os.listdir(tmp_path / 'models' / 'bd0152') == ['bd0152.glb']
+
+
+def test_a_bundle_a_form_borrows_its_picture_from_is_found_among_the_kinds_own_files(tmp_path):
+    """UNOWN's letters name the first form's colour bundle only as an external of their materials: dependency_files finds the file of the
+    kind (pmNNNN_*) whose head holds that bundle's CAB name, and no other (not a loaded one, not another kind's, not one with another CAB)."""
+    base = tmp_path
+    for sub in ('common', 'battle', 'field'):
+        (base / sub).mkdir()
+    cab = 'b81fb577323fd6e46fad6d221ca6cf3d'
+    (base / 'common' / 'pm0201_11_00').write_bytes(b'UnityFS\0' + ('CAB-' + cab).encode() + b'\0' * 64)
+    (base / 'common' / 'pm0201_12').write_bytes(b'UnityFS\0CAB-00000000000000000000000000000001\0')
+    (base / 'common' / 'pm0202_11_00').write_bytes(('CAB-' + cab).encode())
+    loaded = [str(base / 'common' / 'pm0201_12')]
+    assert bu.dependency_files(str(base), 201, {'cab-' + cab}, loaded) == [str(base / 'common' / 'pm0201_11_00')]
+    assert bu.dependency_files(str(base), 201, set(), loaded) == []
+    assert bu.dependency_files(str(base), 201, {'cab-' + cab}, loaded + [str(base / 'common' / 'pm0201_11_00')]) == []
