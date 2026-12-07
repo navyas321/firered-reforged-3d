@@ -2121,6 +2121,48 @@ mod tests {
         assert!(p.walls.iter().any(|b| b.height == WALL_LOW), "the near wall of a house is still low");
     }
 
+    /// The owner's find (12-07, the S.S. ANNE's 2F corridor: "blue walks out of the wall and doesn't come down the stairs"): a person who stands
+    /// on a warp cell (a scripted walk starts there: the rival out of the Captain's door, a guard out of the stairs) stands where the room draws
+    /// a way through: a stairs piece's cell or a door's cell. Every FireRed object and every own person of every built room is checked; the
+    /// ones that do not are listed and named here with the reason, so a new one fails.
+    #[test]
+    fn a_person_who_starts_on_a_warp_starts_on_the_drawn_stairs_or_door() {
+        let w = world();
+        let actors = crate::actors::Data::source();
+        let mut starts: Vec<(String, String, Cell)> = vec![];
+        for m in built_maps(&w) {
+            if let Some(a) = actors.maps.get(&m.id) {
+                for o in &a.objects {
+                    starts.push((m.id.clone(), format!("FireRed object {} ({})", o.local_id, o.graphics), o.at));
+                }
+            }
+            for p in crate::own_scenes::file().people.iter().filter(|p| p.map == m.id) {
+                starts.push((m.id.clone(), format!("own person {}", p.id), p.at));
+            }
+        }
+        let mut faults = vec![];
+        for (id, who, at) in starts {
+            let m = w.maps.iter().find(|m| m.id == id).unwrap();
+            if !m.warps.iter().any(|x| x.at == at) {
+                continue;
+            }
+            let p = plan(m);
+            let drawn = stair_steps(m, &p).iter().any(|(c, _)| *c == at)
+                || p.pieces.iter().any(|q| (q.kind.contains("stairs") || q.kind.contains("door")) && q.cells.contains(&at))
+                || p.doors.iter().any(|d| d.row.contains(&at))
+                || p.door_cells.contains(&at)
+                || p.openings.contains(&at);
+            if !drawn {
+                faults.push(format!("{id} {at:?}: {who} starts on a warp where no stairs or door is drawn"));
+            }
+        }
+        assert!(faults.is_empty() || faults.iter().all(|f| KNOWN_WARP_STARTS.iter().any(|k| f.starts_with(k))), "{faults:#?}");
+        println!("warp starts without a drawn way: {faults:#?}");
+    }
+
+    /// People that start on a warp cell where the room draws no stairs or door, named with why (none yet: the first run lists them).
+    const KNOWN_WARP_STARTS: [&str; 0] = [];
+
     /// D-576 / S1-S2, the first step: what the plan of the S.S. ANNE's 1F corridor holds (run by hand: `cargo test --lib dump_ssanne -- --ignored --nocapture`).
     #[test]
     #[ignore]
