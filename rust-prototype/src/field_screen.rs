@@ -216,6 +216,9 @@ pub(super) struct Field {
     /// The frames of the ride that have gone (the shake's count), and the floor the current-floor window names while it is up.
     pub(super) elevator_elapsed: u32,
     pub(super) lift_floor: Option<&'static str>,
+    /// setholewarp and setdivewarp (overworld.c gFixedHoleWarp, gFixedDiveWarp): the maps a fall through a hole and a dive lead to.
+    pub(super) fixed_hole: Option<[u8; 2]>,
+    pub(super) fixed_dive: Option<[u8; 2]>,
     /// The Pokemon League room's lighting (DoPokemonLeagueLightingEffect, league.rs): the palette it shows, ticked a game frame at a time.
     /// None outside the League rooms. The renderer reads `step` for the room's tint.
     pub(super) league_light: Option<firered_native_prototype::league::Lighting>,
@@ -299,6 +302,12 @@ pub(super) struct Field {
     pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
     /// The S.S. ANNE leaving (Vermilion's harbour): the ship, its wake and its smoke, drawn by ss_anne_screen.rs.
     pub(super) departure: firered_native_prototype::ss_anne_scene::Departure,
+    /// The player's own effect at a warp (warp_fx.rs): the spin out, the spin in, the fall. One frame a tick.
+    pub(super) warp_fx: Option<firered_native_prototype::warp_fx::Effect>,
+    /// The warp that waits for the spin out to end (map, tile, and the way the spin in ends facing), made by `WaitWarpFx`.
+    pub(super) warp_then: Option<([u8; 2], u16, u16, Option<firered_native_prototype::Cell>)>,
+    /// What the effect shows now: the rise above his cell, the camera's shake, whether he is hidden.
+    pub(super) warp_frame: firered_native_prototype::warp_fx::Frame,
 }
 impl Field {
     /// The present person nearest to this place (a map object's local id), for a run that starts a battle with them.
@@ -309,10 +318,40 @@ impl Field {
     }
     /// How far the lift's ride has moved the picture, in tiles (16 GBA pixels to a tile; lift::shake_pixels): 0 while it is not riding.
     pub(super) fn lift_shake(&self) -> f32 {
+        let landing = self.warp_frame.shake_px / 16.;
         if self.elevator_frames == 0 {
-            return self.fx_shake;
+            return self.fx_shake + landing;
         }
-        firered_native_prototype::lift::shake_pixels(self.elevator_elapsed) as f32 / 16. + self.fx_shake
+        firered_native_prototype::lift::shake_pixels(self.elevator_elapsed) as f32 / 16. + self.fx_shake + landing
+    }
+    /// How far the warp's effect has the player above his tile, in tiles (16 pixels to a tile).
+    pub(super) fn warp_rise(&self) -> f32 {
+        self.warp_frame.rise_px / 16.
+    }
+    /// The fall's first frames: he is not drawn.
+    pub(super) fn warp_hidden(&self) -> bool {
+        self.warp_frame.hidden
+    }
+    /// Starts an effect: he looks as its first frame has him from now on (the map's first frame is drawn before it is stepped).
+    fn begin_warp_fx(&mut self, effect: firered_native_prototype::warp_fx::Effect) {
+        self.warp_frame = effect.first_look();
+        self.warp_fx = Some(effect);
+    }
+    /// One frame of the warp's effect (warp_fx.rs): he turns, rises or falls; the sound is returned for the caller to play.
+    fn warp_step(&mut self, facing: &mut firered_native_prototype::Cell) -> Option<&'static str> {
+        let effect = self.warp_fx.as_mut()?;
+        let f = effect.step();
+        if let Some(d) = f.facing {
+            *facing = d;
+        }
+        let sound = f.sound;
+        let done = f.done;
+        self.warp_frame = f;
+        if done {
+            self.warp_fx = None;
+            self.warp_frame = Default::default();
+        }
+        sound
     }
 
     /// How far the scenes of legend.rs pan the camera (ShakeScreen's, the rock burst's), in tiles: across to the camera's right and down.
@@ -415,6 +454,8 @@ impl Field {
             ferry_east: false,
             elevator_elapsed: 0,
             lift_floor: None,
+            fixed_hole: None,
+            fixed_dive: None,
             league_light: None,
             coins_box: false,
             powder_box: false,
@@ -470,6 +511,9 @@ impl Field {
             day_care_walk: None,
             teleporter: Default::default(),
             departure: Default::default(),
+            warp_fx: None,
+            warp_then: None,
+            warp_frame: Default::default(),
         }
     }
     /// A host step (battle result, movement, ...) is still pending.
@@ -3166,9 +3210,21 @@ pub(super) fn update(
     // The ship's second horn (Task_SSAnneRun) is asked for inside the frames' loop and sounded after it.
     let mut ship_horn = false;
     let mut lift_bell = false;
+    let mut warp_sounds: Vec<&'static str> = Vec::new();
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
+            // The player's own effect at a warp: a frame a tick, his hands held until it is over.
+            if field.warp_fx.is_some() {
+                let mut facing = simulation.game.facing;
+                warp_sounds.extend(field.warp_step(&mut facing));
+                simulation.game.facing = facing;
+                if field.warp_fx.is_some() && field.vm.is_none() && field.entry.is_empty() {
+                    simulation.game.script_locked = true;
+                } else if field.warp_fx.is_none() && field.vm.is_none() && field.entry.is_empty() && !field.entering {
+                    simulation.game.script_locked = false;
+                }
+            }
             ship_horn |= field.departure.tick().horn;
             // The lift's ride ends with its bell (Task_ElevatorShake: PlaySE(SE_DING_DONG)).
             if field.elevator_frames == 1 {
@@ -3262,6 +3318,9 @@ pub(super) fn update(
         }
         Ok(())
     })();
+    for hook in warp_sounds {
+        sound.sounds.hook(hook);
+    }
     if ship_horn {
         sound.sounds.effect_number(firered_native_prototype::ss_anne_scene::SE_SS_ANNE_HORN);
     }
@@ -3478,6 +3537,29 @@ pub(super) fn update(
             && field.waiting.is_none()
             && !replay.active
         {
+            // IcefallCaveIcePerStepCallback (field_tasks.c 183): thin ice cracks under a step and cracked ice breaks, and the player falls through.
+            {
+                let here = simulation.game.map.clone();
+                let source = simulation.world.map(&here).source.clone();
+                match firered_native_prototype::specials_rest::ice_step(&source, simulation.game.position, &mut session.state) {
+                    Ok(step) => {
+                        use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE, IceStep};
+                        let (cell, metatile) = match step {
+                            IceStep::Cracks(c) => (Some(c), CRACKED_ICE),
+                            IceStep::Breaks(c) => (Some(c), ICE_HOLE),
+                            IceStep::Nothing => (None, 0),
+                        };
+                        if let (Some(cell), Some(m)) = (cell, simulation.world.maps.iter_mut().find(|m| m.id == here)) {
+                            m.set_metatile(cell, metatile, false);
+                            simulation.dirty = true;
+                        }
+                    }
+                    Err(e) => {
+                        session.error = format!("Original ice step unavailable: {e}");
+                        return;
+                    }
+                }
+            }
             let map = simulation.world.map(&simulation.game.map);
             let behavior = map.behavior(simulation.game.position);
             let secret_base = map.source.contains("SecretBase_");
@@ -3964,6 +4046,20 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
+                // `warpteleport`: until he is out of sight; then the warp, with the spin in waiting at the other end.
+                Host::WaitWarpFx => {
+                    if field.warp_fx.is_some() {
+                        return Ok(());
+                    }
+                    if let Some((number, x, y, goal)) = field.warp_then.take() {
+                        field.waiting = None;
+                        warp_by_script(&mut field, &mut simulation, &mut session, number, x, y)?;
+                        if let Some(goal) = goal {
+                            field.begin_warp_fx(firered_native_prototype::warp_fx::Effect::into(goal));
+                        }
+                        return Ok(());
+                    }
+                }
                 // The shop is open: the script waits for it (shop_screen.rs); its close lets the script go on.
                 // The PC's storage (the boxes) is open: the script waits for it to close (`waitstate`).
                 Host::Special { ref name, .. } if name == "ShowPokemonStorageSystemPC" => {
@@ -4403,7 +4499,7 @@ pub(super) fn update(
                         session.state.events.var_set(y, at.1 as u16)?;
                     }
                     // Waits the field makes itself after the two below; the script never asks for them.
-                    Host::WaitMusicPause | Host::WaitScreenFade => {}
+                    Host::WaitMusicPause | Host::WaitScreenFade | Host::WaitWarpFx => {}
                     // The music a script asks for (script_music.rs): at the command, through the one path every song takes.
                     Host::Music(cmd) => {
                         let default = simulation.world.map(&simulation.game.map).music;
@@ -4427,8 +4523,22 @@ pub(super) fn update(
                         warp_id: _,
                         x,
                         y,
+                        how,
                     } => {
+                        use firered_native_prototype::{field::WarpHow, warp_fx::Effect};
+                        let facing = simulation.game.facing;
+                        if how == WarpHow::Teleport {
+                            // Task_TeleportWarp: he spins up out of sight first; the warp follows (WaitWarpFx).
+                            field.warp_fx = Some(Effect::out(facing));
+                            field.warp_then = Some((number, x, y, Some(facing)));
+                            field.waiting = Some(Host::WaitWarpFx);
+                            return Ok(());
+                        }
                         warp_by_script(&mut field, &mut simulation, &mut session, number, x, y)?;
+                        if how == WarpHow::SpinEnter {
+                            // SavePlayerFacingDirectionForTeleport: he comes down facing as he did.
+                            field.begin_warp_fx(Effect::into(facing));
+                        }
                         return Ok(());
                     }
                     Host::TrainerBattle {
@@ -4478,6 +4588,23 @@ pub(super) fn update(
                     Host::EscapeWarp { map: number, x, y } => {
                         let target_map = field.actor_data.map_id(number)?.to_string();
                         simulation.game.escape_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
+                    }
+                    Host::FixedWarp { hole, map } => {
+                        if hole {
+                            field.fixed_hole = Some(map);
+                        } else {
+                            field.fixed_dive = Some(map);
+                        }
+                    }
+                    // warphole: the fall takes the player's own tile on the map it leads to (SetWarpDestination with x, y = the player's).
+                    Host::HoleWarp { map } => {
+                        let number = map.or(field.fixed_hole).ok_or("warphole to MAP_UNDEFINED with no setholewarp before it")?;
+                        let at = simulation.game.position;
+                        let facing = simulation.game.facing;
+                        warp_by_script(&mut field, &mut simulation, &mut session, number, at.0 as u16, at.1 as u16)?;
+                        // FieldCB_FallWarpExit: he falls out of the ceiling into the map below.
+                        field.begin_warp_fx(firered_native_prototype::warp_fx::Effect::fall(facing));
+                        return Ok(());
                     }
                     Host::Special { name, destination } => match name.as_str() {
                         // GetPlayerFacingDirection (field_specials.c): DIR_SOUTH 1, DIR_NORTH 2, DIR_WEST 3, DIR_EAST 4, as VAR_FACING has them.
@@ -5243,6 +5370,15 @@ pub(super) fn update(
                                 return Ok(());
                             }
                         }
+                        // The Cable Club's questions to the game, answered as FireRed answers them with nothing to link to: no bad egg is in the team
+                        // (IsBadEggInParty, a party with no egg that cannot hatch: this game makes none), no Enigma Berry is held (the bag has none),
+                        // and no Wireless Adapter is plugged in (IsWirelessAdapterConnected), so the Union Room attendant says FireRed's
+                        // "adapter not connected" line and the Direct Corner attendant offers the cable rooms (cable_club.inc). CloseLink ends a
+                        // link that was never opened.
+                        "IsBadEggInParty" | "DoesPartyHaveEnigmaBerry" | "IsWirelessAdapterConnected" => {
+                            session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
+                        }
+                        "CloseLink" => {}
                         // NameRaterWasNicknameChanged (field_specials.c 1619): whether slot 0x8004's name is no longer the one
                         // ChangePokemonNickname kept in the third string.
                         "NameRaterWasNicknameChanged" => {
@@ -5392,6 +5528,42 @@ pub(super) fn update(
                                 vm.call_label(data, "OwnScene_Credits_End")?;
                             }
                             return Ok(());
+                        }
+                        // OverworldWhiteOutGetMoneyLoss (overworld.c 271): STR_VAR_1 is the money the whiteout takes, for Text_WhitedOutLostMoney.
+                        "OverworldWhiteOutGetMoneyLoss" => {
+                            let loss = firered_native_prototype::specials_rest::whiteout_money_text(&session.state);
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = loss;
+                            }
+                        }
+                        // GetMartClerkObjectId (field_specials.c 1794): the local id of the clerk of this Mart.
+                        "GetMartClerkObjectId" => {
+                            let source = simulation.world.map(&simulation.game.map).source.clone();
+                            session.state.events.var_set(destination.unwrap_or(0x800d), firered_native_prototype::specials_rest::mart_clerk_object(&source))?;
+                        }
+                        // StickerManGetBragFlags (field_specials.c 1733): VAR_0x8004 to 0x8006 the three counts, and the result's three bits.
+                        "StickerManGetBragFlags" => {
+                            let (result, [clears, eggs, wins]) = firered_native_prototype::specials_rest::sticker_man_brags(&session.state);
+                            for (var, value) in [(0x8004, clears), (0x8005, eggs), (0x8006, wins)] {
+                                session.state.events.var_set(var, value)?;
+                            }
+                            session.state.events.var_set(destination.unwrap_or(0x800d), result)?;
+                        }
+                        // UpdateLoreleiDollCollection (field_specials.c 2512): her dolls appear as the HALL OF FAME is entered again and again.
+                        "UpdateLoreleiDollCollection" => {
+                            for flag in firered_native_prototype::specials_rest::lorelei_dolls_shown(session.state.hall_of_fame_entries()) {
+                                session.state.events.flag_clear(flag);
+                            }
+                        }
+                        // SetIcefallCaveCrackedIceMetatiles (field_tasks.c 152): the ice walked on before is cracked when the cave loads.
+                        "SetIcefallCaveCrackedIceMetatiles" => {
+                            let here = simulation.game.map.clone();
+                            if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
+                                for cell in firered_native_prototype::specials_rest::cracked_ice(&session.state) {
+                                    m.set_metatile(cell, firered_native_prototype::specials_rest::CRACKED_ICE, false);
+                                }
+                                simulation.dirty = true;
+                            }
                         }
                         "NullFieldSpecial"
                         | "SetUpTrainerMovement"
@@ -8313,6 +8485,25 @@ mod chooser_tests {
         panic!("{script} did not end: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
     }
 
+    /// The three attendants upstairs in a Pokemon Center, by A on each, with no link partner and no Wireless Adapter: FireRed's own lines
+    /// (cable_club.inc), never the "closed for now" line, and no script leads the player to the link rooms (whose doors are gone from the
+    /// world). The Direct Corner attendant offers the cable rooms and, on CANCEL, says FireRed's "Please do visit again."
+    #[test]
+    fn the_center_attendants_answer_as_firered_does_with_no_partner_and_no_adapter() {
+        const POKEDEX_GET: u16 = 0x829;
+        let said = |script: &str, answers: &[u16]| {
+            let mut app = app_in("ViridianCity_PokemonCenter_2F", &[("CHARMANDER", 8), ("SQUIRTLE", 8)], &[POKEDEX_GET], &[]);
+            talk(&mut app, script, answers, Pick::Cancel).said.join("
+")
+        };
+        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
+        let union = said("Common_EventScript_UnionRoomAttendant", &[]);
+        assert!(union.contains("Wireless") && union.contains("not connected properly") && !union.contains(closed), "{union}");
+        let wireless = said("Common_EventScript_WirelessClubAttendant", &[0]);
+        assert!(wireless.contains("TEALA") && !wireless.contains(closed), "{wireless}");
+        let direct = said("Common_EventScript_DirectCornerAttendant", &[2]);
+        assert!(direct.contains("Welcome to the POKéMON CABLE") && direct.contains("Please do visit again") && !direct.contains(closed), "{direct}");
+    }
     /// `special ChoosePartyMon` (FireRed's party_menu_specials.c:14 with the team screen as its chooser): Daisy's grooming in Pallet
     /// Town with two Pokemon, started by A on her. The script asks, the team screen opens as the chooser, the script waits; slot 2
     /// chosen, VAR_0x8004 is 1 and FireRed's own script goes on with slot 2 (the grooming raises ITS friendship and no other's); B
@@ -10150,6 +10341,8 @@ mod fame_tests;
 #[cfg(test)]
 mod end_row_tests;
 #[cfg(test)]
+mod trainer_census;
+#[cfg(test)]
 mod day_care_tests;
 
 #[cfg(test)]
@@ -10157,6 +10350,9 @@ mod safari_tests;
 
 #[cfg(test)]
 mod lift_tests;
+
+#[cfg(test)]
+mod warp_arrival_tests;
 
 #[cfg(test)]
 mod vermilion_gym_tests {

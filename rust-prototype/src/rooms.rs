@@ -1788,6 +1788,33 @@ mod tests {
         assert!(unbuilt.is_empty(), "{unbuilt:#?}");
     }
 
+    /// The walls census's one rule, for one building: (whole-cell walls left in what is drawn, the cells pieces hold, the cells of a ship's solid
+    /// mass, the wall cells with no room beside them). A building is right when the first is no more than the other two together.
+    fn whole_walls_left(m: &Map, p: &Plan, drawn: &[WallBox]) -> (usize, usize, usize, usize) {
+        let whole_left = drawn.iter().filter(|b| b.height != LEDGE && b.rect.size().iter().all(|s| *s > PARTITION + 0.001)).count();
+        let held = p.pieces.iter().filter(|q| q.class != Class::Wall && !q.stand).count() + p.pieces.iter().filter(|q| q.class == Class::Wall).map(|q| q.cells.len()).sum::<usize>();
+        // wall cells that draw nothing: no room beside them
+        let solid: std::collections::HashSet<Cell> = p.walls.iter().map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
+        let nothing = solid.iter().filter(|c| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| !m.in_bounds(c.offset(*d)) || solid.contains(&c.offset(*d)))).count();
+        // S2': the ship's wall mass is solid (a cell with no room beside it keeps its top), so those cells are whole too.
+        let solid_ship = if m.source.starts_with("SSAnne_") { nothing } else { 0 };
+        (whole_left, held, solid_ship, nothing)
+    }
+
+    /// W10 (the walls census's two cases): Red's house (1F) as the builder draws it leaves no whole wall cell but the ones pieces hold; the same
+    /// house drawn with its walls as its cells (no partitions) leaves more.
+    #[test]
+    fn the_walls_census_says_zero_for_a_good_building_and_more_for_a_bad_one() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_1F").unwrap();
+        assert!(built(m) && thin_walls(m), "the good case is a built building");
+        let p = plan(m);
+        let (left, held, ship, _) = whole_walls_left(m, &p, &drawn_walls(m, &p));
+        assert!(left <= held + ship, "a building known good: {left} whole wall cells, {held} held");
+        let (left, held, ship, _) = whole_walls_left(m, &p, &p.walls);
+        assert!(left > held + ship, "the same house with its walls as whole cells: the census must see {left} whole cells against {held} held");
+    }
+
     /// Every building the builder makes has thin walls: no whole cell is left but a ledge, a cell a piece fills or one something hangs on
     /// between two rooms (a house, a Center, a gym, the ship); what is not a building (the Underground Path's tunnel) keeps its cells.
     /// The census (cargo test -- --nocapture): maps changed, the whole-cell wall area before and after, the wall cells that face no room.
@@ -1806,13 +1833,7 @@ mod tests {
             changed += 1;
             before += area(&p.walls);
             after += area(&drawn);
-            let whole_left = drawn.iter().filter(|b| b.height != LEDGE && b.rect.size().iter().all(|s| *s > PARTITION + 0.001)).count();
-            let held = p.pieces.iter().filter(|q| q.class != Class::Wall && !q.stand).count() + p.pieces.iter().filter(|q| q.class == Class::Wall).map(|q| q.cells.len()).sum::<usize>();
-            // wall cells that draw nothing: no room beside them
-            let solid: std::collections::HashSet<Cell> = p.walls.iter().map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
-            let nothing = solid.iter().filter(|c| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| !m.in_bounds(c.offset(*d)) || solid.contains(&c.offset(*d)))).count();
-            // S2': the ship's wall mass is solid (a cell with no room beside it keeps its top), so those cells are whole too.
-            let solid_ship = if m.source.starts_with("SSAnne_") { nothing } else { 0 };
+            let (whole_left, held, solid_ship, nothing) = whole_walls_left(m, &p, &drawn);
             assert!(whole_left <= held + solid_ship, "{}: {whole_left} whole wall cells left, only {held} held by pieces and {solid_ship} solid mass", m.source);
             if nothing > 0 {
                 faceless.push(format!("{} {nothing}", m.source));
@@ -2258,83 +2279,103 @@ mod tests {
     /// The gym and Elite Four census: each leader stands at FireRed's cell facing south; every cell FireRed lets one walk on foot is
     /// drawn as floor (a pool cell as water), the leader stands on floor, and a path over that floor runs from a way in to the cell
     /// before the leader (the warps inside a room count as steps, FireRed's Saffron).
+    /// The gym census's one rule, for one leader's room and its plan: the faults named as lines (none for a room as FireRed has it).
+    fn leader_room_faults(m: &Map, p: &Plan, source: &str, who: &str, x: i32, y: i32) -> Vec<String> {
+        let mut bad: Vec<String> = Vec::new();
+        // The world as imported holds every object, the ones a flag hides too (Giovanni, until the badges); `World::load` drops those.
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world.json")).unwrap()).unwrap();
+        let entry = raw["maps"].as_array().unwrap().iter().find(|e| e["source"] == source).unwrap();
+        let leader = entry["npcs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["at"] == serde_json::json!([x, y]) && (who.is_empty() || n["script"].as_str().unwrap().ends_with(&format!("_{who}"))))
+            .unwrap_or_else(|| panic!("{source}: nobody at {x},{y}"));
+        if leader["movement"] != "MOVEMENT_TYPE_FACE_DOWN" {
+            bad.push(format!("{source}: {who} faces {}", leader["movement"]));
+        }
+        // Drawn floor under every cell FireRed lets one walk.
+        let mut undrawn = Vec::new();
+        let under_a_piece = |c: Cell| p.pieces.iter().any(|q| q.cells.contains(&c));
+        for z in 0..m.height() as i32 {
+            for xx in 0..m.width() as i32 {
+                let c = Cell(xx, z);
+                if m.terrain_walkable(c) && !p.floor.contains(&c) && !(m.water(c) && p.water.contains(&c)) && !under_a_piece(c) {
+                    undrawn.push((xx, z));
+                }
+            }
+        }
+        if !undrawn.is_empty() {
+            bad.push(format!("{source}: walkable cells with no floor drawn: {undrawn:?}"));
+        }
+        // And no bare floor where FireRed blocks: a blocked cell with floor drawn holds a piece or a wall. (A room the builder does not
+        // make yet is drawn from FireRed's own cells, block for block, so there is nothing to compare.)
+        let bare: Vec<(i32, i32)> = p
+            .floor
+            .iter()
+            .filter(|c| built(m) && !m.terrain_walkable(**c) && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0))
+            .map(|c| (c.0, c.1))
+            .collect();
+        if !bare.is_empty() {
+            bad.push(format!("{source}: floor drawn where FireRed blocks, with nothing on it: {bare:?}"));
+        }
+        if !p.floor.contains(&Cell(x, y)) || p.water.contains(&Cell(x, y)) {
+            bad.push(format!("{source}: the leader's cell {x},{y} is not drawn as floor"));
+        }
+        // A way from a way in to the cell before the leader, on foot, over floor.
+        let front = Cell(x, y + 1);
+        let shut = gates(source);
+        let steppable = |c: Cell| (m.terrain_walkable(c) || shut.contains(&c)) && !m.water(c) && p.floor.contains(&c) && !m.npcs.iter().any(|n| n.at == c && c != front);
+        let mut seen: std::collections::HashSet<Cell> = Default::default();
+        let mut todo: Vec<Cell> = m.warps.iter().filter(|k| k.map != m.id).map(|k| k.at).collect();
+        let mut reached = false;
+        while let Some(c) = todo.pop() {
+            if !seen.insert(c) {
+                continue;
+            }
+            if c == front {
+                reached = true;
+                break;
+            }
+            for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
+                let n = c.offset(d);
+                if steppable(n) {
+                    todo.push(n);
+                }
+            }
+            for k in m.warps.iter().filter(|k| k.map == m.id && k.at == c) {
+                todo.push(k.to);
+            }
+        }
+        if !reached {
+            bad.push(format!("{source}: no way over drawn floor from the door to {}, {} (before {})", front.0, front.1, if who.is_empty() { "the champion" } else { who }));
+        }
+        bad
+    }
+
     #[test]
     fn the_gyms_and_the_elite_four_stand_and_draw_where_firered_has_them() {
         let w = world();
         let mut bad: Vec<String> = Vec::new();
         for (source, who, x, y) in LEADER_ROOMS {
             let m = w.maps.iter().find(|m| m.source == source).unwrap();
-            let p = plan(m);
-            // The world as imported holds every object, the ones a flag hides too (Giovanni, until the badges); `World::load` drops those.
-            let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world.json")).unwrap()).unwrap();
-            let entry = raw["maps"].as_array().unwrap().iter().find(|e| e["source"] == source).unwrap();
-            let leader = entry["npcs"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|n| n["at"] == serde_json::json!([x, y]) && (who.is_empty() || n["script"].as_str().unwrap().ends_with(&format!("_{who}"))))
-                .unwrap_or_else(|| panic!("{source}: nobody at {x},{y}"));
-            if leader["movement"] != "MOVEMENT_TYPE_FACE_DOWN" {
-                bad.push(format!("{source}: {who} faces {}", leader["movement"]));
-            }
-            // Drawn floor under every cell FireRed lets one walk.
-            let mut undrawn = Vec::new();
-            let under_a_piece = |c: Cell| p.pieces.iter().any(|q| q.cells.contains(&c));
-            for z in 0..m.height() as i32 {
-                for xx in 0..m.width() as i32 {
-                    let c = Cell(xx, z);
-                    if m.terrain_walkable(c) && !p.floor.contains(&c) && !(m.water(c) && p.water.contains(&c)) && !under_a_piece(c) {
-                        undrawn.push((xx, z));
-                    }
-                }
-            }
-            if !undrawn.is_empty() {
-                bad.push(format!("{source}: walkable cells with no floor drawn: {undrawn:?}"));
-            }
-            // And no bare floor where FireRed blocks: a blocked cell with floor drawn holds a piece or a wall. (A room the builder does not
-            // make yet is drawn from FireRed's own cells, block for block, so there is nothing to compare.)
-            let bare: Vec<(i32, i32)> = p
-                .floor
-                .iter()
-                .filter(|c| built(m) && !m.terrain_walkable(**c) && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0))
-                .map(|c| (c.0, c.1))
-                .collect();
-            if !bare.is_empty() {
-                bad.push(format!("{source}: floor drawn where FireRed blocks, with nothing on it: {bare:?}"));
-            }
-            if !p.floor.contains(&Cell(x, y)) || p.water.contains(&Cell(x, y)) {
-                bad.push(format!("{source}: the leader's cell {x},{y} is not drawn as floor"));
-            }
-            // A way from a way in to the cell before the leader, on foot, over floor.
-            let front = Cell(x, y + 1);
-            let shut = gates(source);
-            let steppable = |c: Cell| (m.terrain_walkable(c) || shut.contains(&c)) && !m.water(c) && p.floor.contains(&c) && !m.npcs.iter().any(|n| n.at == c && c != front);
-            let mut seen: std::collections::HashSet<Cell> = Default::default();
-            let mut todo: Vec<Cell> = m.warps.iter().filter(|k| k.map != m.id).map(|k| k.at).collect();
-            let mut reached = false;
-            while let Some(c) = todo.pop() {
-                if !seen.insert(c) {
-                    continue;
-                }
-                if c == front {
-                    reached = true;
-                    break;
-                }
-                for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
-                    let n = c.offset(d);
-                    if steppable(n) {
-                        todo.push(n);
-                    }
-                }
-                for k in m.warps.iter().filter(|k| k.map == m.id && k.at == c) {
-                    todo.push(k.to);
-                }
-            }
-            if !reached {
-                bad.push(format!("{source}: no way over drawn floor from the door to {}, {} (before {})", front.0, front.1, if who.is_empty() { "the champion" } else { who }));
-            }
+            bad.extend(leader_room_faults(m, &plan(m), source, who, x, y));
         }
         assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// W10 (the gym census's two cases): Brock's gym, as built, has no fault; the same gym with the floor under its leader taken away has some.
+    #[test]
+    fn the_gym_census_says_zero_for_a_good_room_and_more_for_a_bad_one() {
+        let w = world();
+        let (source, who, x, y) = LEADER_ROOMS[0];
+        let m = w.maps.iter().find(|m| m.source == source).unwrap();
+        let good = plan(m);
+        let faults = leader_room_faults(m, &good, source, who, x, y);
+        assert!(faults.is_empty(), "a gym known good: {faults:#?}");
+        let mut bad = good.clone();
+        bad.floor.retain(|c| *c != Cell(x, y));
+        assert!(!leader_room_faults(m, &bad, source, who, x, y).is_empty(), "the leader's cell has no floor: the census must say so");
     }
 
     /// RC-27: the burgled house's hole in the wall carries no doormat (a bare way through), and the ransacked bookcase's cells
@@ -2637,33 +2678,100 @@ mod tests {
     /// built room, each drawn stairs whose own warp leads to a floor the map ids put above or below it is drawn going that way. The ones whose
     /// target is on the same floor or no floor (a stairs into a cave or another building's ground floor) are counted apart: the pairs test
     /// above is what holds them. The count is printed (`--nocapture`).
+    /// The stairs census's one rule, for one room and its plan: (stairs that lead to a floor above or below, stairs that lead to the same floor
+    /// or none, the ones drawn the wrong way as lines).
+    fn stairs_by_their_warps(m: &Map, p: &Plan) -> (usize, usize, Vec<String>) {
+        let (mut decided, mut undecided, mut bad) = (0usize, 0usize, Vec::<String>::new());
+        for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
+            let up = q.stairs.unwrap().0;
+            let leads = |c: &Cell| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().find_map(|d| m.warps.iter().find(|x| x.at == c.offset(*d)));
+            let Some(warp) = q.cells.iter().find_map(leads) else {
+                undecided += 1;
+                continue;
+            };
+            match level_of(&warp.map).zip(level_of(&m.id)).filter(|(a, b)| a != b) {
+                Some((to, here)) => {
+                    decided += 1;
+                    if (to > here) != up {
+                        bad.push(format!("{} draws its {} stairs {} but the warp leads to {}", m.id, q.kind, if up { "up" } else { "down" }, warp.map));
+                    }
+                }
+                None => undecided += 1,
+            }
+        }
+        (decided, undecided, bad)
+    }
+
     #[test]
     fn a_stairs_goes_the_way_its_warp_leads() {
         let w = world();
         let (mut decided, mut undecided, mut bad) = (0usize, 0usize, Vec::<String>::new());
         for m in w.maps.iter().filter(|m| m.indoor) {
-            let p = plan(m);
-            for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
-                let up = q.stairs.unwrap().0;
-                let leads = |c: &Cell| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().find_map(|d| m.warps.iter().find(|x| x.at == c.offset(*d)));
-                let Some(warp) = q.cells.iter().find_map(leads) else {
-                    undecided += 1;
-                    continue;
-                };
-                match level_of(&warp.map).zip(level_of(&m.id)).filter(|(a, b)| a != b) {
-                    Some((to, here)) => {
-                        decided += 1;
-                        if (to > here) != up {
-                            bad.push(format!("{} draws its {} stairs {} but the warp leads to {}", m.id, q.kind, if up { "up" } else { "down" }, warp.map));
-                        }
-                    }
-                    None => undecided += 1,
-                }
-            }
+            let (d, u, b) = stairs_by_their_warps(m, &plan(m));
+            (decided, undecided) = (decided + d, undecided + u);
+            bad.extend(b);
         }
         eprintln!("stairs census: {decided} drawn stairs lead to a floor above or below, {undecided} to the same floor or none, {} disagree", bad.len());
         assert!(decided > 20, "the stairs were found ({decided})");
         assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// W10 (the stairs census's two cases): a room of FireRed's whose stairs lead to another floor (the first of the named ones that draws such
+    /// a stairs: Red's house, a Celadon department store floor, the Pokemon Tower, Silph Co) draws them the way the warps lead, so the
+    /// census's rule says 0 disagreeing; the same plan with every stairs turned the other way says more than 0.
+    #[test]
+    fn the_stairs_census_says_zero_for_a_good_room_and_more_for_a_bad_one() {
+        let w = world();
+        let named = ["PalletTown_PlayersHouse_2F", "PalletTown_PlayersHouse_1F", "CeladonCity_DepartmentStore_2F", "PokemonTower_2F", "SilphCo_2F"];
+        let (m, good) = named
+            .iter()
+            .filter_map(|n| w.maps.iter().find(|m| m.source == *n))
+            .map(|m| (m, plan(m)))
+            .find(|(m, p)| stairs_by_their_warps(m, p).0 > 0)
+            .expect("one of the named rooms draws a stairs that leads to another floor");
+        let bad = stairs_by_their_warps(m, &good).2;
+        assert!(bad.is_empty(), "a room known good ({}): {bad:?}", m.source);
+        let mut turned = good.clone();
+        for q in turned.pieces.iter_mut() {
+            if let Some((up, side)) = q.stairs {
+                q.stairs = Some((!up, side));
+            }
+        }
+        assert!(!stairs_by_their_warps(m, &turned).2.is_empty(), "the same stairs turned the wrong way: the census must disagree");
+    }
+
+    /// The warp census's one rule (D-563), for one room: whether the warp at `c` of room `m` shows a FireRed marker in its plan: it lies in an
+    /// opening, a door, on a mat, on a cell the room marks or bare, on a stairs step, or beside an opening or a stairs piece.
+    fn shows_a_marker(m: &Map, p: &Plan, steps: &[(Cell, bool)], c: Cell) -> bool {
+        let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
+        p.openings.contains(&c)
+            || p.door_cells.contains(&c)
+            || p.door_mats.iter().any(|mat| mat.contains(&c))
+            || p.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
+            || p.marked.contains(&c)
+            || rooms().rooms.iter().any(|r| r.map == m.source && r.bare.contains(&c))
+            || steps.iter().any(|(s, _)| *s == c)
+            || near(&p.openings)
+            || p.pieces.iter().any(|q| STAIRS.contains(&q.kind.as_str()) && near(&q.cells))
+    }
+
+    /// W10 (the warp census's two cases): the census's rule says 0 for a room known good (Red's house, 1F: its warps are on the mat and on the
+    /// stairs, and the census above passes on it) and more than 0 for the same room with everything that marks a warp taken out of its plan.
+    #[test]
+    fn the_warp_census_says_zero_for_a_good_room_and_more_for_a_bad_one() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_1F").expect("Red's house 1F is in the world");
+        let count = |p: &Plan| {
+            let steps = stair_steps(m, p);
+            m.warps.iter().filter(|x| x.source_index != LANE && !shows_a_marker(m, p, &steps, x.at)).count()
+        };
+        let good = plan(m);
+        assert!(good.complete() && m.warps.iter().any(|x| x.source_index != LANE), "the good case is a complete room with warps");
+        assert_eq!(count(&good), 0, "a room known good: every warp shows its marker");
+        let mut bad = good.clone();
+        (bad.openings, bad.door_cells, bad.door_mats, bad.doors, bad.marked) = Default::default();
+        bad.pieces.retain(|q| !STAIRS.contains(&q.kind.as_str()));
+        assert!(count(&bad) > 0, "the same room with no door, mat, opening, mark or stairs drawn: the census must find its warps bare ({})", count(&bad));
     }
 
     /// D-563: every warp of a room shows its FireRed marker: it lies on a mat, in a door or an opening, on a way between floors (the cell
@@ -2671,19 +2779,7 @@ mod tests {
     #[test]
     fn every_warp_of_a_room_shows_its_marker() {
         let w = world();
-        // Whether the warp at `c` of room `m` shows a FireRed marker in its plan (the rule of the census, one place).
-        let shown = |m: &Map, p: &Plan, steps: &[(Cell, bool)], c: Cell| -> bool {
-            let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
-            p.openings.contains(&c)
-                || p.door_cells.contains(&c)
-                || p.door_mats.iter().any(|mat| mat.contains(&c))
-                || p.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
-                || p.marked.contains(&c)
-                || rooms().rooms.iter().any(|r| r.map == m.source && r.bare.contains(&c))
-                || steps.iter().any(|(s, _)| *s == c)
-                || near(&p.openings)
-                || p.pieces.iter().any(|q| STAIRS.contains(&q.kind.as_str()) && near(&q.cells))
-        };
+        let shown = shows_a_marker;
         let mut bad: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
         // D-624, report only: the same census over the rooms whose plan is not complete (not built yet, a stand-in) and the indoor side of every
         // outdoor door (the arrival cell of each warp from outside into a room). Printed by name; the hard assert follows rooms batch 3.
@@ -2807,25 +2903,6 @@ mod tests {
     // Two Island's Game Corner: the biker stands on the cell of the exit warp, a floor cell the room marks with a doormat (D-563), not a door
     // in a wall: he does not walk out of a wall, so nothing is missing (the owner's find was a person coming out of a wall or stairs).
     const KNOWN_WARP_STARTS: [&str; 1] = ["two_island_game_corner Cell(5, 8): FireRed object 2 (OBJ_EVENT_GFX_BIKER)"];
-
-    /// D-576 / S1-S2, the first step: what the plan of the S.S. ANNE's 1F corridor holds (run by hand: `cargo test --lib dump_ssanne -- --ignored --nocapture`).
-    #[test]
-    #[ignore]
-    fn dump_ssanne_1f_corridor_plan() {
-        let w = world();
-        let m = w.maps.iter().find(|m| m.source == "SSAnne_1F_Corridor").unwrap();
-        let p = plan(m);
-        println!("complete {} floor {} walls {} pieces {} openings {:?} door_cells {:?} doors {}", p.complete(), p.floor.len(), p.walls.len(), p.pieces.len(), p.openings, p.door_cells, p.doors.len());
-        for q in &p.pieces {
-            println!("piece {} cells {:?}", q.kind, q.cells);
-        }
-        for b in &p.walls {
-            println!("wall lo {:?} hi {:?} height {}", b.rect.lo, b.rect.hi, b.height);
-        }
-        for warp in &m.warps {
-            println!("warp {:?} to {}", warp.at, warp.map);
-        }
-    }
 
     /// Stairs point the way they go: a stairs' warp to a floor above is drawn going up, one to a floor below going down.
     #[test]

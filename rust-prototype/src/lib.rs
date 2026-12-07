@@ -22,6 +22,7 @@ pub fn data_file_from(setting: Option<&std::ffi::OsStr>, base: &std::path::Path,
 }
 use std::collections::{HashMap, HashSet};
 pub mod actors;
+pub mod warp_fx;
 pub mod swim;
 pub mod escape;
 pub mod photo;
@@ -79,6 +80,7 @@ pub mod free;
 pub mod gait;
 pub mod fame_checker;
 pub mod fan_club;
+pub mod specials_rest;
 pub mod game_flags;
 pub mod gym_beams;
 pub mod held_items;
@@ -1899,14 +1901,11 @@ mod tests {
 "));
     }
 
-    /// 0.18.1: every connection of every map (both directions) can be crossed. Along the shared border some pair of cells is one FireRed's own
-    /// collision lets you cross (both cells open as the maps shipped), and the game's collision lets you cross that same pair, there and back.
-    /// Borders FireRed itself has no crossing on are printed, not failed.
-    #[test]
-    fn every_connection_can_be_crossed_where_firered_can() {
-        let w = world();
+    /// The connections census as a function of the world (W10): the borders it looked at, the ones the game cannot cross though FireRed can, and the
+    /// ones FireRed has no crossing on. `only` limits it to one map's own borders.
+    fn connection_census(w: &World, only: Option<&str>) -> (usize, Vec<String>, Vec<String>) {
         let (mut borders, mut problems, mut shut) = (0, Vec::new(), Vec::new());
-        for m in &w.maps {
+        for m in w.maps.iter().filter(|m| only.map_or(true, |o| m.id == o)) {
             for c in &m.connections {
                 let (d, cells): (Cell, Vec<Cell>) = match c.direction.as_str() {
                     "up" => (NORTH, (0..m.width() as i32).map(|x| Cell(x, 0)).collect()),
@@ -1939,6 +1938,31 @@ mod tests {
                 }
             }
         }
+        (borders, problems, shut)
+    }
+
+    /// W10: the connections census says nothing of Route 1 as shipped and something of Route 1 with one connection dropped: the way Viridian
+    /// City leads down to Route 1 taken out of Viridian, so the pair FireRed lets you cross is crossable one way only.
+    #[test]
+    fn the_connections_census_says_zero_for_a_good_route_and_more_for_a_bad_one() {
+        let good = world();
+        let (borders, problems, _) = connection_census(&good, Some("route1"));
+        assert_eq!((borders, problems.len()), (2, 0), "Route 1 as shipped: {problems:?}");
+        let mut bad = good.clone();
+        let viridian = bad.maps.iter_mut().find(|m| m.id == "viridian").unwrap();
+        viridian.connections.retain(|c| !(c.direction == "down" && c.map == "route1"));
+        let (_, problems, _) = connection_census(&bad, Some("route1"));
+        assert_eq!(problems.len(), 1, "Route 1 with Viridian's way down dropped: {problems:?}");
+        assert!(problems[0].starts_with("route1 up -> viridian"), "{problems:?}");
+    }
+
+    /// 0.18.1: every connection of every map (both directions) can be crossed. Along the shared border some pair of cells is one FireRed's own
+    /// collision lets you cross (both cells open as the maps shipped), and the game's collision lets you cross that same pair, there and back.
+    /// Borders FireRed itself has no crossing on are printed, not failed.
+    #[test]
+    fn every_connection_can_be_crossed_where_firered_can() {
+        let w = world();
+        let (borders, problems, shut) = connection_census(&w, None);
         eprintln!("connections: {borders} borders; none open in FireRed itself: {shut:?}");
         assert!(borders > 100, "{borders} borders");
         assert!(problems.is_empty(), "{} borders the game cannot cross:
@@ -2460,6 +2484,20 @@ mod tests {
     /// the doors of the Silph Co. lift (a dynamic warp, set by the way in) and the two holes of Seafoam B3F (they land on B2F's
     /// own cells, which lead up to B1F). The gates' two warps each into Saffron City are in, and Saffron's 15 warps and its Gym's
     /// 33 pads are all there.
+    /// The link rooms (Union Room, Trade Center) are not in the game, and neither are the warps to them: no warp of any map leads to a map
+    /// that is not there, and the two door cells upstairs in a Pokemon Center are blocked cells with no warp, as FireRed draws them.
+    #[test]
+    fn no_warp_leads_to_a_map_that_is_not_in_the_game() {
+        let w = world();
+        for m in &w.maps {
+            assert!(m.warps.iter().all(|x| w.maps.iter().any(|t| t.id == x.map)), "{}", m.id);
+        }
+        let m = w.map("viridian_center_2f");
+        for cell in [Cell(5, 1), Cell(9, 1)] {
+            assert!(!m.warps.iter().any(|x| x.at == cell) && !m.terrain_walkable(cell), "{cell:?}");
+        }
+        assert!(w.map("viridian_center").warps.iter().any(|x| x.map == "viridian_center_2f"), "the stairs up go to the 2F");
+    }
     #[test]
     fn every_warp_of_the_new_maps_has_its_way_back() {
         let w = world();

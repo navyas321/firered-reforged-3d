@@ -68,5 +68,42 @@ class OneWater(unittest.TestCase):
                 self.assertTrue(not (has_sea and written), (has_sea, levels))
 
 
+class DockPlace(unittest.TestCase):
+    """E1-E3 (LOOK-ssanne-exterior.md): the dock's place from its warps, its town side, the backdrop and what stands on the walk."""
+    def dock(self):
+        rows = ['WWXXXWWWWWWWWWWW'] * 3 + ['WW...WWWWWWWWWWW'] * 4 + ['WWWWWWWWWWWWWWWW'] * 8
+        fm = fm_of(rows)
+        fm.update(id='dock', warps=[dict(at=[6, 1], map='town', to=[1, 20]), dict(at=[7, 1], map='town', to=[2, 20]), dict(at=[8, 1], map='town', to=[3, 20]),
+                                     dict(at=[3, 6], map='ship', to=[0, 0])])
+        return fm
+
+    def test_the_place_is_the_warps_agreed_shift(self):
+        fm = self.dock()
+        self.assertEqual(hr.place_from_warps(fm, 'town'), (5, -19))
+        fm['warps'][1]['to'] = [5, 20]
+        with self.assertRaises(SystemExit):
+            hr.place_from_warps(fm, 'town')
+
+    def test_the_town_lies_on_the_side_of_the_warps_and_stays_off_the_walk(self):
+        import area_rules
+        fm = self.dock()
+        orig = area_rules.walkable
+        area_rules.walkable = lambda f, x, z: f['tiles'][z][x] == '.'
+        try:
+            self.assertEqual(hr.town_side(fm, 'town'), 'up')
+            keep = hr.town_backdrop(fm, 'up')
+            self.assertTrue(keep(9, 0) and keep(3, -4), 'the rows next to the edge and what lies beyond it are the backdrop')
+            self.assertFalse(keep(3, 2), 'within two cells of the walk it is not')
+            self.assertFalse(keep(7, 9), 'the far side is not')
+        finally:
+            area_rules.walkable = orig
+
+    def test_only_a_thing_that_stands_is_taken_off_a_walkable_cell(self):
+        walk = {(3, 4)}
+        self.assertTrue(hr.stands_on_walk('fence_iron', (3, 4), walk))
+        self.assertFalse(hr.stands_on_walk('fence_iron', (5, 4), walk))
+        self.assertFalse(hr.stands_on_walk('tile_pier', (3, 4), walk))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,0 +1,82 @@
+[
+ {
+  "name": "ride-look19-r17-1-top",
+  "map": "route17",
+  "x": 8,
+  "z": 6,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "the narrow north lane (x 2-14): fence on both rails, Route 16 beyond with no fence across the lane"
+ },
+ {
+  "name": "ride-look19-r17-2-widen",
+  "map": "route17",
+  "x": 11,
+  "z": 16,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "looking back at row 10 where the lane widens east: the fence turns along the cross row, no boulder"
+ },
+ {
+  "name": "ride-look19-r17-3-mid",
+  "map": "route17",
+  "x": 12,
+  "z": 80,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "the same place as the 12-05 picture: fence and lamps on both rails, road under the whole lane, no green strip at the left"
+ },
+ {
+  "name": "ride-look19-r17-4-west",
+  "map": "route17",
+  "x": 3,
+  "z": 60,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "beside the west rail: fence, a lamp, trees outside it, sea beyond; nothing standing in the lane"
+ },
+ {
+  "name": "ride-look19-r17-5-narrow",
+  "map": "route17",
+  "x": 12,
+  "z": 142,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "the lane narrowing at row 137-138: fence follows both sides in"
+ },
+ {
+  "name": "ride-look19-r17-6-end",
+  "map": "route17",
+  "x": 12,
+  "z": 157,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "the 8 ledges of row 158 and Route 18 beyond: no bench or lamp in Route 18's lane"
+ },
+ {
+  "name": "ride-look19-r18-1",
+  "map": "route18",
+  "x": 12,
+  "z": 4,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "Route 18's lane and its turn east with ground of its own model"
+ },
+ {
+  "name": "ride-look19-r16-1",
+  "map": "route16",
+  "x": 8,
+  "z": 17,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "Route 16's south lane: nothing changed but the missing overhang"
+ }
+]
