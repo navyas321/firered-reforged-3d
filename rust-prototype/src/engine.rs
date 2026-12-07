@@ -41,6 +41,11 @@ static MODERN_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// The engine's data: Modern's numbers in a battle under the Modern rules, else FireRed's. None only when it could
 /// not be loaded (the game stops at start then; a battle says so).
 pub fn active() -> Option<&'static BattleData> {
+    // A test's own data for its own thread (a script broken on purpose), over the loaded one.
+    #[cfg(test)]
+    if let Some(own) = TEST_DATA.with(std::cell::Cell::get) {
+        return Some(own);
+    }
     let data = loaded()?;
     let modern = TEST_MODERN.with(|t| t.get()).unwrap_or_else(|| MODERN_ON.load(std::sync::atomic::Ordering::Relaxed));
     if !modern {
@@ -62,6 +67,11 @@ pub fn set_modern(modern: bool) {
     TEST_MODERN.with(|t| t.set(Some(modern)));
     #[cfg(not(test))]
     MODERN_ON.store(modern, std::sync::atomic::Ordering::Relaxed);
+}
+#[cfg(test)]
+thread_local! {
+    /// This thread's own battle data, over the loaded one (tests).
+    static TEST_DATA: std::cell::Cell<Option<&'static BattleData>> = const { std::cell::Cell::new(None) };
 }
 thread_local! {
     /// This thread's own Modern switch, over the global one (tests).
@@ -8854,30 +8864,36 @@ mod tests {
         assert!(new.is_empty(), "{} moves answer an error and are not in KNOWN_ERRORS: {new:#?}", new.len());
     }
 
-    /// battle-error-never-stops: a move whose script reaches a command the engine has not built (POUND's first command swapped for a made-up one,
-    /// in a copy of the data) never stops the battle: the move says "But it failed!", the error is noted once, and the other battlers still move.
+    /// battle-error-never-stops: a move whose script reaches a command the engine has not built (POUND's first command swapped for a jump to a label that is
+    /// not there, in a copy of the data this test's thread plays with) never stops the battle: through the real double turn the move says "But it failed!",
+    /// the other three battlers still move, and the error is noted once.
     #[test]
     fn a_move_the_engine_cannot_play_fails_and_the_turn_goes_on() {
         let (d, all) = data();
-        let _ = DATA.set(Some(all.clone()));
         let mut broken = all.clone();
         let pc = broken.labels[broken.script_of("MOVE_POUND").unwrap()];
-        broken.instructions[pc].0 = "notbuiltcommand".to_string();
+        // A jump to a label that is not there: the engine claims the move (its commands are built), and the run answers an error.
+        broken.instructions[pc] = ("goto".to_string(), vec!["BattleScript_NoSuchLabel".to_string()]);
+        TEST_DATA.with(|t| t.set(Some(Box::leak(Box::new(broken)))));
         let mut d = d.clone();
-        for m in ["MOVE_POUND", "MOVE_TACKLE"] {
+        for m in ["MOVE_POUND", "MOVE_GROWL"] {
             d.moves.insert(m.to_string(), move_of(&all, m).unwrap());
         }
         let party = |a: &str, b: &str, mv: &str| vec![mon(&d, a, 30, &[mv], &all), mon(&d, b, 30, &[mv], &all)];
-        let mut b = Battle::from_double(&d, party("Pikachu", "Pidgey", "MOVE_POUND"), party("Rattata", "Spearow", "MOVE_TACKLE"), 11).unwrap();
-        for i in 0..4 {
-            b.mons[i].hp = 999;
+        let mut b = Battle::from_double(&d, party("Pikachu", "Pidgey", "MOVE_POUND"), party("Rattata", "Spearow", "MOVE_GROWL"), 11).unwrap();
+        for (i, speed) in [90u16, 60, 80, 20].into_iter().enumerate() {
+            (b.mons[i].hp, b.mons[i].stats[3]) = (999, speed);
         }
-        // Battler 0's POUND is the broken script; 1's TACKLE and 2's POUND (the same broken one) follow in the same turn.
-        run_move_or_fail(&mut b, &broken, 0, 0, false, Some(1)).expect("an engine error does not stop the turn");
-        run_move_or_fail(&mut b, &broken, 2, 0, false, Some(3)).expect("nor the second");
+        // Battlers 0 and 2 use the broken POUND; 1 and 3 GROWL.
+        let go: [battle::DoubleAction; 4] = std::array::from_fn(|i| battle::DoubleAction::Move { slot: 0, target: Some([1, 0, 3, 2][i]) });
+        let played = b.play_double(&d, go);
+        TEST_DATA.with(|t| t.set(None));
+        played.expect("an engine error does not stop the turn");
         assert_eq!(b.log.iter().filter(|l| l.as_str() == "But it failed!").count(), 2, "both POUNDs fail: {:?}", b.log);
-        run_move_or_fail(&mut b, &all, 1, 0, false, Some(0)).unwrap();
-        assert!(b.mons[0].hp < 999, "the move after them still hits: {:?}", b.log);
+        assert!(b.winner.is_none(), "{:?}", b.log);
+        let who: Vec<usize> = b.used.iter().map(|(_, w)| *w).collect();
+        assert!(who.contains(&1) && who.contains(&3), "the GROWLs after the failed moves still happen: {who:?} {:?}", b.log);
+        assert!(b.mons[0].stages[0] < 6 && b.mons[2].stages[0] < 6, "and they land: {:?}", b.log);
         let seen = FAILED_MOVES.lock().unwrap_or_else(|p| p.into_inner());
         assert_eq!(seen.iter().filter(|(m, _)| m == "MOVE_POUND").count(), 1, "noted once, not once a use: {seen:?}");
     }
