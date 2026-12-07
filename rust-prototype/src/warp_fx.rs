@@ -20,8 +20,9 @@ pub const PLAYER_SCREEN_Y: i32 = 80;
 pub const TURN_EVERY: i32 = 8;
 /// The sprite is 32 tall: a rise past the top of the screen by this much is out of sight (the out effect's end; the in effect's start).
 const OUT_OF_SIGHT: i32 = 32;
-/// FallWarpEffect_3: the sprite starts this far above the ground, on the screen's top edge: y2 = -(y + centerToCornerVecY + (-2 * it)).
-pub const FALL_FROM_PX: i32 = PLAYER_SCREEN_Y + 16;
+/// FallWarpEffect_3 (field_effect.c): y2 = -(y + centerToCornerVecY + gSpriteCoordOffsetY - 2 * centerToCornerVecY) = -(80 - 16 - 8 + 32): the sprite
+/// starts 88 px above the ground (gSpriteCoordOffsetY is -8 with the camera still: UpdateCameraPanning), just off the screen's top edge.
+pub const FALL_FROM_PX: i32 = PLAYER_SCREEN_Y + 8;
 
 /// sTeleportFacingDirectionSequence: south to west to north to east and round.
 pub fn turned(d: Cell) -> Cell {
@@ -277,9 +278,9 @@ mod tests {
     fn the_fall_hides_him_drops_him_with_a_sound_and_shakes_the_screen_as_he_lands() {
         let frames = run(Effect::fall(Cell(0, 1)), 200);
         assert!(frames[0].hidden && frames[1].sound == Some(SOUND_FALL));
-        // 1, 2, 4, then 8 a frame from 96 px up.
+        // 1, 2, 4, then 8 a frame from 88 px up.
         let rises: Vec<f32> = frames[2..].iter().map(|f| f.rise_px).take_while(|r| *r > 0.).collect();
-        assert_eq!(&rises[..4], &[95., 93., 89., 81.]);
+        assert_eq!(&rises[..4], &[87., 85., 81., 73.]);
         assert!(rises.windows(2).all(|w| w[0] > w[1]));
         let land = frames.iter().position(|f| f.sound == Some(SOUND_LAND)).unwrap();
         assert_eq!(frames[land].rise_px, 0.);
