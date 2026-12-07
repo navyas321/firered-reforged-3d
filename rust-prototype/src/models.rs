@@ -2180,13 +2180,13 @@ pub(super) fn update(
                 let yaw = if s.free_active && !s.game.script_locked { s.free.yaw }
                     else { (s.game.facing.0 as f32).atan2(s.game.facing.1 as f32) };
                 // Lifted off the ground while the ESCAPE ROPE's effect has him up (escape_scene.rs); the camera stays where he was.
-                transform.translation = s.displayed + Vec3::Y * (0.025 + lift.0);
+                transform.translation = s.displayed + Vec3::Y * (0.025 + lift.0 + field.warp_rise());
                 // Turn towards the heading over a few frames instead of snapping.
                 let goal = Quat::from_rotation_y(yaw);
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
                 // Not drawn while the camera is pushed right up to him (presentation (MIN_BOOM: it never is)).
-                p.red_model && !close.0 && !(battle.active && battle_stage::world_battle())
+                p.red_model && !close.0 && !field.warp_hidden() && !(battle.active && battle_stage::world_battle())
             }
             Role::FieldMove => {
                 let Some(fx) = field.fx.as_ref() else {

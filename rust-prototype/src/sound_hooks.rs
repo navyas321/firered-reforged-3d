@@ -99,6 +99,12 @@ pub const HOOKS: &[(&str, Sound)] = &[
     // as he lands). The three are song table entries the sound importer renders like every effect.
     ("escape.spin", Sound::Effect("SE_WARP_IN")),
     ("escape.arrive", Sound::Effect("SE_WARP_OUT")),
+    // The teleport and the hole (field_fadetransition.c Task_TeleportWarp: PlaySE(SE_WARP_IN); FieldCB_TeleportWarpIn: PlaySE(SE_WARP_OUT);
+    // field_effect.c FallWarpEffect_3: PlaySE(SE_FALL); FallWarpEffect_4 on the ground: PlaySE(SE_M_STRENGTH)).
+    ("warp.out", Sound::Effect("SE_WARP_IN")),
+    ("warp.in", Sound::Effect("SE_WARP_OUT")),
+    ("fall", Sound::Effect("SE_FALL")),
+    ("fall.land", Sound::Effect("SE_M_STRENGTH")),
     ("escape.land", Sound::Effect("SE_CLICK")),
     // item_use.c FieldUseFunc_Repel 554: PlaySE(SE_REPEL) as a REPEL is used.
     ("item.repel", Sound::Effect("SE_REPEL")),

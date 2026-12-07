@@ -304,6 +304,12 @@ pub(super) struct Field {
     pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
     /// The S.S. ANNE leaving (Vermilion's harbour): the ship, its wake and its smoke, drawn by ss_anne_screen.rs.
     pub(super) departure: firered_native_prototype::ss_anne_scene::Departure,
+    /// The player's own effect at a warp (warp_fx.rs): the spin out, the spin in, the fall. One frame a tick.
+    pub(super) warp_fx: Option<firered_native_prototype::warp_fx::Effect>,
+    /// The warp that waits for the spin out to end (map, tile, and the way the spin in ends facing), made by `WaitWarpFx`.
+    pub(super) warp_then: Option<([u8; 2], u16, u16, Option<firered_native_prototype::Cell>)>,
+    /// What the effect shows now: the rise above his cell, the camera's shake, whether he is hidden.
+    pub(super) warp_frame: firered_native_prototype::warp_fx::Frame,
 }
 impl Field {
     /// The present person nearest to this place (a map object's local id), for a run that starts a battle with them.
@@ -314,10 +320,40 @@ impl Field {
     }
     /// How far the lift's ride has moved the picture, in tiles (16 GBA pixels to a tile; lift::shake_pixels): 0 while it is not riding.
     pub(super) fn lift_shake(&self) -> f32 {
+        let landing = self.warp_frame.shake_px / 16.;
         if self.elevator_frames == 0 {
-            return self.fx_shake;
+            return self.fx_shake + landing;
         }
-        firered_native_prototype::lift::shake_pixels(self.elevator_elapsed) as f32 / 16. + self.fx_shake
+        firered_native_prototype::lift::shake_pixels(self.elevator_elapsed) as f32 / 16. + self.fx_shake + landing
+    }
+    /// How far the warp's effect has the player above his tile, in tiles (16 pixels to a tile).
+    pub(super) fn warp_rise(&self) -> f32 {
+        self.warp_frame.rise_px / 16.
+    }
+    /// The fall's first frames: he is not drawn.
+    pub(super) fn warp_hidden(&self) -> bool {
+        self.warp_frame.hidden
+    }
+    /// Starts an effect: he looks as its first frame has him from now on (the map's first frame is drawn before it is stepped).
+    fn begin_warp_fx(&mut self, effect: firered_native_prototype::warp_fx::Effect) {
+        self.warp_frame = effect.first_look();
+        self.warp_fx = Some(effect);
+    }
+    /// One frame of the warp's effect (warp_fx.rs): he turns, rises or falls; the sound is returned for the caller to play.
+    fn warp_step(&mut self, facing: &mut firered_native_prototype::Cell) -> Option<&'static str> {
+        let effect = self.warp_fx.as_mut()?;
+        let f = effect.step();
+        if let Some(d) = f.facing {
+            *facing = d;
+        }
+        let sound = f.sound;
+        let done = f.done;
+        self.warp_frame = f;
+        if done {
+            self.warp_fx = None;
+            self.warp_frame = Default::default();
+        }
+        sound
     }
 
     /// How far the scenes of legend.rs pan the camera (ShakeScreen's, the rock burst's), in tiles: across to the camera's right and down.
@@ -478,6 +514,9 @@ impl Field {
             day_care_walk: None,
             teleporter: Default::default(),
             departure: Default::default(),
+            warp_fx: None,
+            warp_then: None,
+            warp_frame: Default::default(),
         }
     }
     /// A host step (battle result, movement, ...) is still pending.
@@ -3243,9 +3282,21 @@ pub(super) fn update(
     // The ship's second horn (Task_SSAnneRun) is asked for inside the frames' loop and sounded after it.
     let mut ship_horn = false;
     let mut lift_bell = false;
+    let mut warp_sounds: Vec<&'static str> = Vec::new();
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
+            // The player's own effect at a warp: a frame a tick, his hands held until it is over.
+            if field.warp_fx.is_some() {
+                let mut facing = simulation.game.facing;
+                warp_sounds.extend(field.warp_step(&mut facing));
+                simulation.game.facing = facing;
+                if field.warp_fx.is_some() && field.vm.is_none() && field.entry.is_empty() {
+                    simulation.game.script_locked = true;
+                } else if field.warp_fx.is_none() && field.vm.is_none() && field.entry.is_empty() && !field.entering {
+                    simulation.game.script_locked = false;
+                }
+            }
             ship_horn |= field.departure.tick().horn;
             // The lift's ride ends with its bell (Task_ElevatorShake: PlaySE(SE_DING_DONG)).
             if field.elevator_frames == 1 {
@@ -3339,6 +3390,9 @@ pub(super) fn update(
         }
         Ok(())
     })();
+    for hook in warp_sounds {
+        sound.sounds.hook(hook);
+    }
     if ship_horn {
         sound.sounds.effect_number(firered_native_prototype::ss_anne_scene::SE_SS_ANNE_HORN);
     }
@@ -4064,6 +4118,20 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
+                // `warpteleport`: until he is out of sight; then the warp, with the spin in waiting at the other end.
+                Host::WaitWarpFx => {
+                    if field.warp_fx.is_some() {
+                        return Ok(());
+                    }
+                    if let Some((number, x, y, goal)) = field.warp_then.take() {
+                        field.waiting = None;
+                        warp_by_script(&mut field, &mut simulation, &mut session, number, x, y)?;
+                        if let Some(goal) = goal {
+                            field.begin_warp_fx(firered_native_prototype::warp_fx::Effect::into(goal));
+                        }
+                        return Ok(());
+                    }
+                }
                 // The shop is open: the script waits for it (shop_screen.rs); its close lets the script go on.
                 // The PC's storage (the boxes) is open: the script waits for it to close (`waitstate`).
                 Host::Special { ref name, .. } if name == "ShowPokemonStorageSystemPC" => {
@@ -4509,7 +4577,7 @@ pub(super) fn update(
                         session.state.events.var_set(y, at.1 as u16)?;
                     }
                     // Waits the field makes itself after the two below; the script never asks for them.
-                    Host::WaitMusicPause | Host::WaitScreenFade => {}
+                    Host::WaitMusicPause | Host::WaitScreenFade | Host::WaitWarpFx => {}
                     // The music a script asks for (script_music.rs): at the command, through the one path every song takes.
                     Host::Music(cmd) => {
                         let default = simulation.world.map(&simulation.game.map).music;
@@ -4533,8 +4601,22 @@ pub(super) fn update(
                         warp_id: _,
                         x,
                         y,
+                        how,
                     } => {
+                        use firered_native_prototype::{field::WarpHow, warp_fx::Effect};
+                        let facing = simulation.game.facing;
+                        if how == WarpHow::Teleport {
+                            // Task_TeleportWarp: he spins up out of sight first; the warp follows (WaitWarpFx).
+                            field.warp_fx = Some(Effect::out(facing));
+                            field.warp_then = Some((number, x, y, Some(facing)));
+                            field.waiting = Some(Host::WaitWarpFx);
+                            return Ok(());
+                        }
                         warp_by_script(&mut field, &mut simulation, &mut session, number, x, y)?;
+                        if how == WarpHow::SpinEnter {
+                            // SavePlayerFacingDirectionForTeleport: he comes down facing as he did.
+                            field.begin_warp_fx(Effect::into(facing));
+                        }
                         return Ok(());
                     }
                     Host::TrainerBattle {
@@ -4596,7 +4678,10 @@ pub(super) fn update(
                     Host::HoleWarp { map } => {
                         let number = map.or(field.fixed_hole).ok_or("warphole to MAP_UNDEFINED with no setholewarp before it")?;
                         let at = simulation.game.position;
+                        let facing = simulation.game.facing;
                         warp_by_script(&mut field, &mut simulation, &mut session, number, at.0 as u16, at.1 as u16)?;
+                        // FieldCB_FallWarpExit: he falls out of the ceiling into the map below.
+                        field.begin_warp_fx(firered_native_prototype::warp_fx::Effect::fall(facing));
                         return Ok(());
                     }
                     Host::Special { name, destination } => match name.as_str() {
@@ -10654,6 +10739,9 @@ mod safari_tests;
 
 #[cfg(test)]
 mod lift_tests;
+
+#[cfg(test)]
+mod warp_arrival_tests;
 
 #[cfg(test)]
 mod vermilion_gym_tests {
