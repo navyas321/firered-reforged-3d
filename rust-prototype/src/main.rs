@@ -29,6 +29,7 @@ mod pc_smoke;
 mod teleporter_screen;
 mod ferry_screen;
 mod ss_anne_screen;
+mod desk_egg;
 mod battle_director;
 mod battle_flow_smoke;
 mod battle_strip;
@@ -46,6 +47,9 @@ mod looks_smoke;
 mod display;
 mod letsgo_material;
 mod evolution_screen;
+mod trade_cable;
+mod trade_cable_screen;
+mod trade_scene;
 mod hatch_screen;
 mod after_catch;
 mod scripted_battle;
@@ -79,7 +83,13 @@ mod story_smoke_soul;
 mod story_smoke_marsh;
 mod story_smoke_thunder;
 mod story_smoke_league;
+mod story_smoke_after;
 mod story_smoke_volcano;
+// The play test's route (playtest-route.json) and the watcher that writes a bug's record the moment it is hit (0.18.0). The route's readers
+// for the runner and the state-maker come with their own pieces.
+#[allow(dead_code)]
+mod story_route;
+mod story_watch;
 mod story_smoke_rainbow;
 mod menu_repeat;
 mod prompt_keys;
@@ -568,6 +578,10 @@ fn main() {
         .unwrap()
         .to_path_buf();
     firered_native_prototype::crash_log::set_dir(&base);
+    // The play test's watcher: a story-smoke run's panic is written down (story-fault.json) before the game dies.
+    if args.iter().any(|a| a == "--story-smoke") {
+        story_watch::arm_panic_hook(&base);
+    }
     // BL-3107: Setup at work in this folder: say so and close, before any window (never in a test run).
     if setup_marker::stop_if_updating(&base, test_run(&args)) {
         return;
@@ -1159,6 +1173,8 @@ fn main() {
         .add_systems(PreUpdate, launcher_smoke::drive.after(gamepad::translate))
         .insert_resource(story_smoke::StorySmoke::new(args.iter().any(|a| a == "--story-smoke"), base.join("story-smoke-result.json"), base.join("story-smoke-saves")))
         .add_systems(PreUpdate, story_smoke::drive.after(gamepad::translate))
+        .insert_resource(story_watch::StoryWatch::new(args.iter().any(|a| a == "--story-smoke"), base.clone()))
+        .add_systems(PreUpdate, story_watch::watch.after(story_smoke::drive))
         .insert_resource(battle)
         .insert_resource(battle_screen::Replay::new(
             battle_smoke,
@@ -1389,7 +1405,11 @@ fn main() {
         .add_systems(Update, after_catch::draw)
         .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
+        .init_resource::<trade_cable_screen::CableUi>()
+        .init_resource::<trade_scene::TradeScene>()
+        .add_systems(Update, trade_cable_screen::draw.after(evolution_screen::update))
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
+        .add_systems(Update, trade_scene::update.after(evolution_screen::stage))
         .init_resource::<hatch_screen::HatchStage>()
         .add_systems(Update, hatch_screen::update.after(evolution_screen::update))
         .add_systems(Update, hatch_screen::stage.after(hatch_screen::update))
@@ -1536,6 +1556,7 @@ fn main() {
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .init_resource::<ss_anne_screen::ShipDraw>()
         .add_systems(Update, ss_anne_screen::update.after(models::update))
+        .add_systems(Update, desk_egg::update.after(models::update))
         .init_resource::<ferry_screen::FerryDraw>()
         .add_systems(Update, ferry_screen::update.after(presentation::animate).after(battle_stage::camera))
         .add_systems(Update, roam_smoke::check)
@@ -1934,6 +1955,17 @@ fn input(
         if pick == Some(KeyCode::F10) {
             let mut r = session.state.rules();
             r.wild_size = Some(!r.wild_size());
+            session.state.rules = Some(r);
+        }
+        // TRAINERS and WILD POKEMON (0.19.0 TA-1, TA-2): SMART or ORIGINAL, SENSIBLE or ORIGINAL.
+        if pick == Some(KeyCode::KanaMode) {
+            let mut r = session.state.rules();
+            r.smart_trainers = Some(!r.smart_trainers());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::IntlYen) {
+            let mut r = session.state.rules();
+            r.sensible_wild = Some(!r.sensible_wild());
             session.state.rules = Some(r);
         }
         // DAY AND NIGHT (0.20.0, TD-1): GAME TIME, PC CLOCK, ALWAYS DAY; left goes back, right and A go on.
