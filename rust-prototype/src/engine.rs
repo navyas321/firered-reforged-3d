@@ -2502,10 +2502,17 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
 
 /// The move that reaches the battle screen: `run_move_at`, and an error of the engine (a command or branch not built yet) never stops the
 /// battle or the game. The turn goes on: the move says "But it failed!" (STRINGID_BUTITFAILED), and the error with the move, both Pokemon and
-/// the game's version is written to crash-log.txt once for each move and error (battle-error-never-stops). `target` is `run_move_at`'s.
-pub fn run_move_or_fail(b: &mut Battle, data: &BattleData, actor: usize, slot: usize, foe_moves_later: bool, target: Option<usize>) {
-    if let Err(e) = run_move_at(b, data, actor, slot, foe_moves_later, target) {
-        move_failed(b, actor, slot, target, &e);
+/// the game's version is written to crash-log.txt once for each move and error (battle-error-never-stops). `target` is `run_move_at`'s. Only the
+/// question of a mid-move pick (AWAITING_PICK) still comes back as an error: the battle screen takes it as the stop it is.
+pub fn run_move_or_fail(b: &mut Battle, data: &BattleData, actor: usize, slot: usize, foe_moves_later: bool, target: Option<usize>) -> Result<(), String> {
+    match run_move_at(b, data, actor, slot, foe_moves_later, target) {
+        // The player's pick in the middle of the move (BATON PASS, Battle::ask_mid_move) stops the run with its question: not a fault.
+        Err(e) if e == AWAITING_PICK => Err(e),
+        Err(e) => {
+            move_failed(b, actor, slot, target, &e);
+            Ok(())
+        }
+        Ok(_) => Ok(()),
     }
 }
 

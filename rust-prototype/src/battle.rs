@@ -4917,7 +4917,7 @@ impl Battle {
         // (attackcanceler, AtkCanceller_UnableToUseMove). A move it does not claim is an error, never another rule.
         let all = engine_data()?;
         if crate::engine::claims(all, &id, self.split) {
-            crate::engine::run_move_or_fail(self, all, 1, slot, false, None);
+            crate::engine::run_move_or_fail(self, all, 1, slot, false, None)?;
         } else {
             crate::engine::move_failed(self, 1, slot, None, &format!("{id} is not on the battle engine yet"));
         }
@@ -5382,7 +5382,7 @@ impl Battle {
             let later = target != actor && turn.order[turn.pos..].contains(&target);
             // A move at its user keeps a single battle's run (the script sets its own target).
             let at = if target == actor { None } else { Some(target) };
-            crate::engine::run_move_or_fail(self, all, actor, slot, later, at);
+            crate::engine::run_move_or_fail(self, all, actor, slot, later, at)?;
             self.report_double_faints(&mut turn.reported);
             // HandleAction_TryFinish: the faints are handled now, not at the turn's end.
             if self.turn_faints(turn)? {
@@ -5683,7 +5683,7 @@ impl Battle {
                 self.encore_slot(actor).unwrap_or(slots[actor])
             };
             if crate::engine::claims(all, &id, self.split) {
-                crate::engine::run_move_or_fail(self, all, actor, slot, actor == first, None);
+                crate::engine::run_move_or_fail(self, all, actor, slot, actor == first, None)?;
             } else {
                 crate::engine::move_failed(self, actor, slot, None, &format!("{id} is not on the battle engine yet"));
             }
