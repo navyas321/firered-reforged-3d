@@ -830,11 +830,15 @@ pub(super) fn translate(
     let mut fresh: Vec<(Entity, Source)> = down.into_iter().filter(|k| !pad.held.contains_key(k)).collect();
     fresh.sort_by_key(|(e, s)| (e.to_bits(), format!("{s:?}")));
     let mut pad_style = None;
+    // The last button seen (owner's Y that does not open the BOXES): each press's button as the pad sent it (an unmapped one reads Other(n))
+    // and the key it became on this screen, in the input trail, so one trail from his pad says which button Y is.
+    let mut seen: Vec<String> = Vec::new();
     for k in fresh {
         if let Ok((_, gamepad)) = pads.get(k.0) {
             pad_style = Some(style_of(gamepad));
         }
         let mut mapped = keys_for(ctx, k.1, p.battle_slice, &mut pad.row);
+        seen.push(format!("pad button {:?} on {:?} -> keys {:?}", k.1, ctx, mapped));
         if ctx == Ctx::Menu {
             if let Some(i) = mapped.iter().position(|key| super::option_screen::all().any(|r| r.key == *key)) {
                 pad.option_pick = Some(mapped.remove(i));
@@ -844,6 +848,9 @@ pub(super) fn translate(
             keys.press(*key);
         }
         pad.held.insert(k, mapped);
+    }
+    if !seen.is_empty() {
+        write_trail(&mut pad.trail, &mut pad.trail_lines, &p.path, &seen);
     }
 
     // Prompt mode follows the device in use (input_gate); button names follow the controller last used.
@@ -2221,7 +2228,7 @@ mod tests {
         assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
         // BL-3218: the rows are sorted under BATTLES, CATCHING, TEAM, THE FIELD, SAVING, BREEDING; each row's three buttons give its key.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        for (label, key) in [("EGG CYCLES", KeyCode::Lang5), ("EGG ABILITY", KeyCode::Lang4), ("EGG BALL", KeyCode::Lang3), ("EGG MOVES FROM THE MOTHER", KeyCode::Lang2), ("EGG IVS", KeyCode::Lang1), ("EGG NATURE", KeyCode::F35), ("AUTOSAVE", KeyCode::F17), ("MASTER TRAINERS", KeyCode::F6), ("DAY AND NIGHT", KeyCode::F9), ("WILD POKEMON", KeyCode::IntlYen), ("TRAINERS", KeyCode::KanaMode), ("WILD SIZE AND AURA", KeyCode::F10), ("POISON IN THE FIELD", KeyCode::F28), ("REGIONAL FORMS", KeyCode::F32), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("REPEL: USE ANOTHER", KeyCode::F4), ("NO BAG LIMIT", KeyCode::F3), ("TMS NOT USED UP", KeyCode::F2), ("FREE PREMIER BALL", KeyCode::F31), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("BATTLE SCENES", KeyCode::Convert), ("BADGE STAT BOOSTS", KeyCode::F7), ("MEGA EVOLUTION", KeyCode::F33), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
+        for (label, key) in [("EGG CYCLES", KeyCode::Lang5), ("EGG ABILITY", KeyCode::Lang4), ("EGG BALL", KeyCode::Lang3), ("EGG MOVES FROM THE MOTHER", KeyCode::Lang2), ("EGG IVS", KeyCode::Lang1), ("EGG NATURE", KeyCode::F35), ("AUTOSAVE", KeyCode::F17), ("MASTER TRAINERS", KeyCode::F6), ("DAY AND NIGHT", KeyCode::F9), ("WILD POKEMON", KeyCode::IntlYen), ("TRAINERS", KeyCode::KanaMode), ("WILD SIZE AND AURA", KeyCode::F10), ("POISON IN THE FIELD", KeyCode::F28), ("REGIONAL FORMS", KeyCode::F32), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("REPEL: USE ANOTHER", KeyCode::F4), ("NO BAG LIMIT", KeyCode::F3), ("TMS NOT USED UP", KeyCode::F2), ("FREE PREMIER BALL", KeyCode::F31), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("BATTLE CAMERA", KeyCode::NonConvert), ("BATTLE SCENES", KeyCode::Convert), ("BADGE STAT BOOSTS", KeyCode::F7), ("MEGA EVOLUTION", KeyCode::F33), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
             assert_eq!(at(row).label, label);
             let table: serde_json::Value = serde_json::from_str(include_str!("../option-keys.json")).unwrap();
             assert_eq!(table["rows"][label].as_str(), Some(format!("{key:?}").as_str()), "{label}: option-keys.json");

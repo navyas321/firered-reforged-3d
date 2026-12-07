@@ -196,8 +196,27 @@ def test_owner_file():
         print('388 of 388 cries equal the decomposition\'s own samples')
 
 
+def test_join_repeat():
+    """WS-8: the second pass's last FADE frames are blended into the first pass's last frames, so the jump from the end of the repeat back to
+    its start lands on the sample that always came next, and nothing before the blend changes."""
+    import array
+    once, twice = 3000, 5600
+    pcm = array.array('h', [((i * 37) % 2001) - 1000 for i in range(2 * twice)])
+    out = array.array('h')
+    out.frombytes(s.join_repeat(pcm.tobytes(), once, twice))
+    assert len(out) == len(pcm)
+    assert list(out[:2 * (twice - s.FADE)]) == list(pcm[:2 * (twice - s.FADE)]), 'before the blend nothing changes'
+    assert list(out[2 * twice - 2:2 * twice]) == list(pcm[2 * once - 2:2 * once]), 'the last frame is the first pass last frame'
+    half = s.FADE // 2
+    for c in (0, 1):
+        want = round(pcm[2 * (twice - s.FADE + half - 1) + c] * 0.5 + pcm[2 * (once - s.FADE + half - 1) + c] * 0.5)
+        assert abs(out[2 * (twice - s.FADE + half - 1) + c] - want) <= 1, 'halfway through the blend, the mean of the two passes'
+    assert s.REPEAT_MIN > s.FADE, 'a repeat is longer than its blend'
+
+
 if __name__ == '__main__':
     test_unpack()
+    test_join_repeat()
     test_files()
     test_owner_file()
     print('import_sound tests passed')
