@@ -2679,14 +2679,6 @@ fn run_called_move(b: &mut Battle, data: &BattleData, r: &mut Run, actor: usize,
     Ok(())
 }
 
-/// A double battle's branch of an effect that is not on the engine yet (D-5): a named error, never a single battle's answer.
-fn doubles_not_built(b: &Battle, r: &Run, what: &str) -> Result<(), String> {
-    if b.double {
-        return Err(format!("{}: {what} has a double battle branch (a target other than the one foe) that is not on the engine yet", r.move_id));
-    }
-    Ok(())
-}
-
 /// gCurrentTurnActionNumber != gBattlersCount - 1: the move is not the last action of the turn (SNATCH, MAGIC COAT, PROTECT). A single battle's
 /// `foe_moves_later` is the same fact for two battlers.
 fn not_last_action(b: &Battle, r: &Run) -> bool {
@@ -4198,27 +4190,22 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // Cmd_ppreduce (battle_script_commands.c 1122-1160): one PP, and one more for a target with PRESSURE
                 // (not the user; a move at the foe's side or both counts the foes with it), unless this move's command
                 // set ppNotAffectedByPressure. In a single battle each case is the foe's PRESSURE.
+                // A double battle counts them all: ON_FIELD (a move at all others) every other battler with it, OTHER_SIDE (a move at both foes or
+                // the foe's field) each foe with it. A single battle has the one foe.
                 let mut deduct: u8 = 1;
-                let at_self = data.moves.get(&r.move_id).is_some_and(|m| m.target == "MOVE_TARGET_USER");
-                if !r.no_pressure && !at_self && b.mons[target_of(b, &r, actor)].ability == 46 {
-                    deduct += 1;
+                let kind = data.moves.get(&r.move_id).map(|m| m.target.as_str());
+                let at_self = kind == Some("MOVE_TARGET_USER");
+                if !r.no_pressure && !at_self {
+                    let holders = |all: bool| b.battlers().filter(|&i| i != actor && b.mons[i].ability == 46 && (all || battle::side_of(i) != battle::side_of(actor))).count() as u8;
+                    deduct += match kind {
+                        Some("MOVE_TARGET_FOES_AND_ALLY") if b.double => holders(true),
+                        Some("MOVE_TARGET_BOTH" | "MOVE_TARGET_OPPONENTS_FIELD") if b.double => holders(false),
+                        _ => u8::from(b.mons[target_of(b, &r, actor)].ability == 46),
+                    };
                 }
                 let skip = hit_marker_bit("HITMARKER_NO_PPDEDUCT").unwrap_or(0) | hit_marker_bit("HITMARKER_NO_ATTACKSTRING").unwrap_or(0);
                 if r.hit_marker & skip != 0 {
                     continue;
-                }
-                // The count of PRESSURE holders for a move at both foes, the other side, or all others (1130-1138: COUNT_OTHER_SIDE,
-                // COUNT_ON_FIELD) is a double battle's branch: not on the engine yet, so a holder among them stops the move, named.
-                if b.double && !r.no_pressure && !at_self {
-                    let holders = |all: bool| b.battlers().any(|i| i != actor && b.mons[i].ability == 46 && (all || battle::side_of(i) != battle::side_of(actor)));
-                    let reached = match data.moves.get(&r.move_id).map(|m| m.target.as_str()) {
-                        Some("MOVE_TARGET_FOES_AND_ALLY") => holders(true),
-                        Some("MOVE_TARGET_BOTH" | "MOVE_TARGET_OPPONENTS_FIELD") => holders(false),
-                        _ => false,
-                    };
-                    if reached {
-                        return Err(format!("{}: PRESSURE's PP count for a move that hits many (battle_script_commands.c 1130-1138) is not on the double battle engine yet", r.move_id));
-                    }
                 }
                 if let Some(pp) = b.mons[actor].pp.get_mut(slot).filter(|pp| **pp != 0) {
                     b.not_first_strike[actor] = true;
@@ -8814,10 +8801,13 @@ mod tests {
                     let party = |a: &str, b: &str, mv: &str| vec![mon(&d, a, 30, &[mv], all), mon(&d, b, 30, &[mv], all)];
                     let mut b = Battle::from_double(&d, party("Bulbasaur", "Pikachu", m), party("Pidgey", "Rattata", "MOVE_GROWL"), 5).unwrap();
                     b.split = battle::category(m).is_some();
+                    // A foe with PRESSURE on each place: the PP count for a move at many (battle_script_commands.c 1130-1138) is on the census too.
+                    (b.mons[1].ability, b.mons[3].ability) = (46, 46);
                     run_move_at(&mut b, all, 0, 0, false, Some(1)).err()
                 } else {
                     let (mut b, _) = engine_battle(&d, all, 5, &[m], &["MOVE_GROWL"]);
                     b.split = battle::category(m).is_some();
+                    b.mons[1].ability = 46;
                     run_move(&mut b, all, 0, 0).err()
                 }
             }));
@@ -8864,34 +8854,54 @@ mod tests {
         assert!(new.is_empty(), "{} moves answer an error and are not in KNOWN_ERRORS: {new:#?}", new.len());
     }
 
-    /// battle-error-never-stops: a move the engine cannot play (EARTHQUAKE against a PRESSURE holder in a double battle: PP count for a move at many is
-    /// not built) never stops the battle: the turn goes on through the real double turn, the move says "But it failed!", the other three battlers
-    /// still move, and the error is noted once.
+    /// battle-error-never-stops: a move whose script reaches a command the engine has not built (POUND's first command swapped for a made-up one,
+    /// in a copy of the data) never stops the battle: the move says "But it failed!", the error is noted once, and the other battlers still move.
     #[test]
     fn a_move_the_engine_cannot_play_fails_and_the_turn_goes_on() {
         let (d, all) = data();
         let _ = DATA.set(Some(all.clone()));
+        let mut broken = all.clone();
+        let pc = broken.labels[broken.script_of("MOVE_POUND").unwrap()];
+        broken.instructions[pc].0 = "notbuiltcommand".to_string();
         let mut d = d.clone();
-        for m in ["MOVE_EARTHQUAKE", "MOVE_POUND"] {
+        for m in ["MOVE_POUND", "MOVE_TACKLE"] {
             d.moves.insert(m.to_string(), move_of(&all, m).unwrap());
         }
         let party = |a: &str, b: &str, mv: &str| vec![mon(&d, a, 30, &[mv], &all), mon(&d, b, 30, &[mv], &all)];
-        let mut b = Battle::from_double(&d, party("Pikachu", "Pidgey", "MOVE_EARTHQUAKE"), party("Rattata", "Spearow", "MOVE_POUND"), 11).unwrap();
-        for (i, speed) in [90u16, 60, 80, 20].into_iter().enumerate() {
-            (b.mons[i].hp, b.mons[i].stats[3]) = (999, speed);
+        let mut b = Battle::from_double(&d, party("Pikachu", "Pidgey", "MOVE_POUND"), party("Rattata", "Spearow", "MOVE_TACKLE"), 11).unwrap();
+        for i in 0..4 {
+            b.mons[i].hp = 999;
         }
-        // A foe with PRESSURE: the PP count for a move at everyone else is the branch not built.
-        b.mons[1].ability = 46;
-        // Battlers 0 and 2 use EARTHQUAKE; 1 and 3 POUND.
-        let go: [battle::DoubleAction; 4] = std::array::from_fn(|i| battle::DoubleAction::Move { slot: 0, target: Some([1, 0, 3, 2][i]) });
-        b.play_double(&d, go).expect("an engine error does not stop the turn");
-        assert_eq!(b.log.iter().filter(|l| l.as_str() == "But it failed!").count(), 2, "both EARTHQUAKEs fail: {:?}", b.log);
-        assert!(b.winner.is_none(), "{:?}", b.log);
-        let who: Vec<usize> = b.used.iter().map(|(_, w)| *w).collect();
-        assert!(who.contains(&1) && who.contains(&3), "the POUNDs after the failed moves still happen: {who:?} {:?}", b.log);
-        assert_eq!(b.mons[0].hp < 999 || b.mons[2].hp < 999, true, "and they hit: {:?}", b.log);
+        // Battler 0's POUND is the broken script; 1's TACKLE and 2's POUND (the same broken one) follow in the same turn.
+        run_move_or_fail(&mut b, &broken, 0, 0, false, Some(1)).expect("an engine error does not stop the turn");
+        run_move_or_fail(&mut b, &broken, 2, 0, false, Some(3)).expect("nor the second");
+        assert_eq!(b.log.iter().filter(|l| l.as_str() == "But it failed!").count(), 2, "both POUNDs fail: {:?}", b.log);
+        run_move_or_fail(&mut b, &all, 1, 0, false, Some(0)).unwrap();
+        assert!(b.mons[0].hp < 999, "the move after them still hits: {:?}", b.log);
         let seen = FAILED_MOVES.lock().unwrap_or_else(|p| p.into_inner());
-        assert_eq!(seen.iter().filter(|(m, _)| m == "MOVE_EARTHQUAKE").count(), 1, "noted once, not once a use: {seen:?}");
+        assert_eq!(seen.iter().filter(|(m, _)| m == "MOVE_POUND").count(), 1, "noted once, not once a use: {seen:?}");
+    }
+
+    /// pressure-pp-spread-moves-doubles (Cmd_ppreduce 1122-1160): a move at both foes takes one PP more for each foe with PRESSURE, a move at all
+    /// others one more for each other battler with it (the user's partner too), and a move at one foe for that foe's.
+    #[test]
+    fn pressure_takes_pp_for_every_holder_a_move_reaches_in_a_double_battle() {
+        let pp_after = |mv: &str, pressure: [bool; 4]| -> u8 {
+            let (d, mut b) = known_doubles([&[mv], &["MOVE_GROWL"], &["MOVE_GROWL"], &["MOVE_GROWL"]], 21);
+            for (i, p) in pressure.into_iter().enumerate() {
+                b.mons[i].ability = if p { 46 } else { 0 };
+            }
+            let before = b.mons[0].pp[0];
+            known_turn(&mut b, &d, [Some(3), None, None, None]);
+            before - b.mons[0].pp[0]
+        };
+        // EARTHQUAKE (all others), SURF (both foes), TACKLE (one foe, aimed at battler 3).
+        assert_eq!(pp_after("MOVE_EARTHQUAKE", [false, true, true, true]), 4, "foe, partner and the other foe");
+        assert_eq!(pp_after("MOVE_EARTHQUAKE", [true, false, false, false]), 1, "the user's own PRESSURE counts for nothing");
+        assert_eq!(pp_after("MOVE_SURF", [false, true, true, true]), 3, "both foes, not the partner");
+        assert_eq!(pp_after("MOVE_SURF", [false, false, true, false]), 1, "the partner's PRESSURE is not reached");
+        assert_eq!(pp_after("MOVE_TACKLE", [false, true, false, true]), 2, "the aimed foe's alone");
+        assert_eq!(pp_after("MOVE_TACKLE", [false, true, true, false]), 1, "a PRESSURE holder that is not the target takes none");
     }
 
     /// firered-moves-known-errors: a double battle of Pikachu (0) and Pidgey (2) against Rattata (1) and Spearow (3), each with the moves given
