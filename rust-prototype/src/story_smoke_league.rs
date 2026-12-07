@@ -1,5 +1,5 @@
 //! The story smoke's eighth half (0.21.0, story stretch 8): from BLAINE's VOLCANOBADGE to the credits. It starts from the state the seventh half
-//! leaves (`FR3D_STORY_FROM=<the state>` with `FR3D_STORY_AFTER=BILL's offer on Cinnabar Island: the ferry is not sailing yet`), like every half,
+//! leaves (`FR3D_STORY_FROM=<the state>` with `FR3D_STORY_AFTER=BILL's offer on Cinnabar Island: declined, he waits at the Center`), like every half,
 //! and plays as the others do: each beat is known from what the game shows (the map the player stands on, the BAG, a trainer beaten, a line the
 //! game said), never from a variable, and nothing is set or placed by hand.
 //!
