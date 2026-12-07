@@ -98,6 +98,18 @@ pub(super) fn observe(
         (Some(c), Some(key)) if p.pokemon_models => (c.has(key), c.height(key), c.stride(key)),
         _ => (false, 0., [0.; 3]),
     };
+    // How far behind it walks: its own size, so no kind overlaps RED (follower::gap_for).
+    let gap = match (&catalog, &follow.key) {
+        (Some(c), Some(key)) if model => {
+            // `size` is written for scenery things only (a Pokemon entry has none), so the drawn envelope (scaled, in the world's
+            // units) is the footprint; a kind without one is judged by half its drawn height.
+            let s = c.size(key);
+            let env = c.turn_envelope(key).map(|e| e.0).or_else(|| (s.x == 0. && s.z == 0.).then(|| c.height(key) / 2.));
+            follower::gap_for([s.x, s.y, s.z], env)
+        }
+        _ => follower::GAP,
+    };
+    follow.trail.set_gap(gap);
     let scene = Scene {
         rule,
         mon: who,
