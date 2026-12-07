@@ -2131,6 +2131,10 @@ pub(super) fn update(
                 // A battle on the world draws the foe's person as its own (the stage's person stands where the strip puts it): the one
                 // the field draws is not drawn twice.
                 shown &= !(battle.active && battle_stage::world_battle() && battle.trainer_graphics.is_some() && field.selected_person() == id);
+                // The person who walked up to the player is the foe of the battle: his field model is not drawn beside the stage's, whichever
+                // object the script was about (C9: his shoes showed at the camera). Another person of his kind standing close to the player
+                // is the one: a person of the foe's own model within three cells of the player (`foe_is_here`).
+                shown &= !(battle.active && battle_stage::world_battle() && foe_is_here(foe_trainer, &root.key, transform.translation, s.displayed));
                 // A tree being cut (MOVEMENT_ACTION_CUT_TREE): it splits and falls over the animation's frames, then blinks away.
                 if let Some(f) = field.actors.cut_frames(id) {
                     let split = (f as f32 / firered_native_prototype::actors::CUT_TREE_ANIMATION as f32).min(1.);
@@ -3586,39 +3590,30 @@ mod attack_clip_tests {
     }
 }
 
-/// TEMPORARY diagnostic (0.17.1 shoes): FR3D_SHOE_DUMP prints every shoes mesh drawn in a battle with its person's chain.
-pub(super) fn shoe_dump(
-    battle: Res<battle_screen::Screen>,
-    time: Res<Time>,
-    names: Query<(Entity, &Name, &InheritedVisibility, &ViewVisibility, &Visibility, &GlobalTransform, Option<&ChildOf>)>,
-    chars: Query<(&Character, &Visibility)>,
-    mut last: Local<f32>,
-) {
-    if std::env::var_os("FR3D_SHOE_DUMP").is_none() || !battle.active || time.elapsed_secs() - *last < 1. {
-        return;
-    }
-    *last = time.elapsed_secs();
-    for (e, n, inh, view, vis, gt, parent) in &names {
-        if !n.as_str().to_lowercase().contains("shoe") || !view.get() {
-            continue;
+/// A person of the foe's own model standing within three cells of the player in a battle on the world is the foe who walked up to him.
+fn foe_is_here(foe: Option<&str>, key: &str, at: Vec3, player: Vec3) -> bool {
+    foe == Some(key) && Vec2::new(at.x - player.x, at.z - player.z).length() <= 3.
+}
+
+#[cfg(test)]
+mod foe_hiding_tests {
+    use super::*;
+
+    /// C9, a census: of the people standing round the player in a battle on the world, exactly the foe's own model within three cells is
+    /// not drawn (his shoes at the camera); a person of another model, or of his model far away, stays.
+    #[test]
+    fn the_foe_who_walked_up_is_not_drawn_beside_the_stage_person() {
+        let player = Vec3::new(10., 0., 6.);
+        let crowd = [
+            ("tr0083_00_bugcatcher", Vec3::new(10., 0., 7.), true),
+            ("tr0083_00_bugcatcher", Vec3::new(12., 0., 8.), true),
+            ("tr0083_00_bugcatcher", Vec3::new(21., 0., -14.), false),
+            ("tr0071_00_clerkm", Vec3::new(10., 0., 7.), false),
+        ];
+        for (key, at, hidden) in crowd {
+            assert_eq!(foe_is_here(Some("tr0083_00_bugcatcher"), key, at, player), hidden, "{key} at {at:?}");
+            assert!(!foe_is_here(None, key, at, player), "no foe, nobody is hidden");
         }
-        let mut chain = String::new();
-        let mut at = parent.map(|p| p.parent());
-        let mut owner = String::from("NO CHARACTER ROOT");
-        while let Some(p) = at {
-            if let Ok((ch, v)) = chars.get(p) {
-                let role = match ch.role { Role::Player => "Player".into(), Role::Npc(i) => format!("Npc({i})"), Role::Trainer(i) => format!("Trainer({i})"), Role::Warm => "Warm".into(), Role::Shown => "Shown".into(), _ => "other".into() };
-                owner = format!("{role} key={} vis={v:?} ready={}", ch.key, ch.ready);
-                break;
-            }
-            if let Ok((_, n2, _, _, v2, _, p2)) = names.get(p) {
-                chain.push_str(&format!(" < {}[{v2:?}]", n2.as_str()));
-                at = p2.map(|x| x.parent());
-            } else {
-                chain.push_str(" < (unnamed)");
-                at = None;
-            }
-        }
-        eprintln!("[shoe-dump] {} entity={e:?} inherited={} view={} vis={vis:?} at={:?} scale={:?} owner={owner} chain={chain}", n.as_str(), inh.get(), view.get(), gt.translation(), gt.scale());
     }
 }
+
