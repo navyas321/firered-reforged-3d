@@ -326,6 +326,11 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
             map.in_bounds(n) && !solid.contains(&n)
         };
         let (north, south, west, east) = (open(Cell(0, -1)), open(Cell(0, 1)), open(Cell(-1, 0)), open(Cell(1, 0)));
+        // S2': a cell of the ship's wall mass with no room beside it keeps its whole top (the cabins' block was a ring of partitions round nothing).
+        if map.source.starts_with("SSAnne_") && !(north || south || west || east) {
+            out.push(b.clone());
+            continue;
+        }
         let hung = plan.pieces.iter().any(|p| p.class == Class::Wall && p.cells.contains(&c));
         if north && south && !west && !east || west && east && !north && !south {
             if hung {
@@ -589,15 +594,10 @@ pub fn plan(map: &Map) -> Plan {
     // north side) is cut low.
     // A wall with any of the room north of it in its column is in front (the near wall, and the wall outside the
     // map below it): cut low. Back and side walls have no room north of them.
-    // S2 (D-576): a thick mass of wall between two rooms of the ship (the cabins' wall behind the corridor) keeps its full height, as
-    // the back and side walls do: cut low, the people (and the follower) walking behind it would stand on it in the picture.
-    let ship = map.source.starts_with("SSAnne_");
-    let thick = |c: Cell| {
-        let run = |dz: i32| (1..).map(|n| Cell(c.0, c.1 + dz * n)).take_while(|&q| map.in_bounds(q) && band(q)).count();
-        ship && run(-1) + 1 + run(1) >= 2
-    };
+    // S2' (SSANNE-whole-fix, D-587): the near wall stays cut low whatever its thickness (the camera stands south of the player: a full-height mass
+    // would hide him); a mass of wall is solid, not a pen: `drawn_walls` draws the top of a cell with no room beside it.
     let height = |c: Cell| {
-        if !thick(c) && (0..c.1.min(h)).any(|z| map.in_bounds(Cell(c.0, z)) && !band(Cell(c.0, z))) { WALL_LOW } else { WALL_HIGH }
+        if (0..c.1.min(h)).any(|z| map.in_bounds(Cell(c.0, z)) && !band(Cell(c.0, z))) { WALL_LOW } else { WALL_HIGH }
     };
     for &c in &cells {
         if !band(c) {
@@ -1432,10 +1432,12 @@ mod tests {
             after += area(&drawn);
             let whole_left = drawn.iter().filter(|b| b.height != LEDGE && b.rect.size().iter().all(|s| *s > PARTITION + 0.001)).count();
             let held = p.pieces.iter().filter(|q| q.class != Class::Wall && !q.stand).count() + p.pieces.iter().filter(|q| q.class == Class::Wall).map(|q| q.cells.len()).sum::<usize>();
-            assert!(whole_left <= held, "{}: {whole_left} whole wall cells left, only {held} held by pieces", m.source);
             // wall cells that draw nothing: no room beside them
             let solid: std::collections::HashSet<Cell> = p.walls.iter().map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
             let nothing = solid.iter().filter(|c| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| !m.in_bounds(c.offset(*d)) || solid.contains(&c.offset(*d)))).count();
+            // S2': the ship's wall mass is solid (a cell with no room beside it keeps its top), so those cells are whole too.
+            let solid_ship = if m.source.starts_with("SSAnne_") { nothing } else { 0 };
+            assert!(whole_left <= held + solid_ship, "{}: {whole_left} whole wall cells left, only {held} held by pieces and {solid_ship} solid mass", m.source);
             if nothing > 0 {
                 faceless.push(format!("{} {nothing}", m.source));
             }
@@ -1448,7 +1450,14 @@ mod tests {
         // the ship's corridor: the cabin masses are gone
         let corridor = w.maps.iter().find(|m| m.source == "SSAnne_1F_Corridor").unwrap();
         let planned = plan(corridor);
-        assert!(area(&drawn_walls(corridor, &planned)) < area(&planned.walls) / 2.);
+        // S2': the cabin block is solid: every cell of the mass with no room beside it is drawn whole, never a ring of partitions round nothing.
+        let drawn = drawn_walls(corridor, &planned);
+        let solid: std::collections::HashSet<Cell> = planned.walls.iter().filter(|b| b.height != LEDGE).map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
+        let inner: Vec<Cell> = solid.iter().copied().filter(|c| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| !corridor.in_bounds(c.offset(*d)) || solid.contains(&c.offset(*d)))).collect();
+        assert!(!inner.is_empty(), "the 1F corridor has a mass of wall with no room beside it");
+        for c in inner {
+            assert!(drawn.iter().any(|b| b.rect.covers(c) > 0.9), "{c:?}: the block's cell has no top");
+        }
     }
 
     /// A wall one cell thick with room on both opposite sides draws ONE partition centred on its cell (no slot between two); where
@@ -2154,25 +2163,6 @@ mod tests {
         assert_eq!(w.maps.iter().filter(|m| m.warps.iter().any(|x| is_broken_wall_warp(&w, m, x.at))).count(), 1, "one map has the hole");
     }
 
-    /// S2: on the ship a wall two cells thick or more is full height wherever it stands; elsewhere the near wall is low as it was.
-    #[test]
-    fn a_thick_wall_mass_of_the_ship_keeps_its_full_height() {
-        let w = world();
-        for m in built_maps(&w).into_iter().filter(|m| m.source.starts_with("SSAnne_")) {
-            let p = plan(m);
-            for b in &p.walls {
-                if b.height == WALL_LOW {
-                    let c = Cell(b.rect.lo[0] as i32, b.rect.lo[1] as i32);
-                    let above = |dz: i32| p.walls.iter().any(|o| o.rect.covers(Cell(c.0, c.1 + dz)) > 0.99);
-                    assert!(!(above(-1) || above(1)), "{} {:?}: a thick wall cut low", m.source, c);
-                }
-            }
-        }
-        let h = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_1F").unwrap();
-        let p = plan(h);
-        assert!(p.walls.iter().any(|b| b.height == WALL_LOW), "the near wall of a house is still low");
-    }
-
     /// The owner's find (12-07, the S.S. ANNE's 2F corridor: "blue walks out of the wall and doesn't come down the stairs"): a person who stands
     /// on a warp cell (a scripted walk starts there: the rival out of the Captain's door, a guard out of the stairs) stands where the room draws
     /// a way through: a stairs piece's cell or a door's cell. Every FireRed object and every own person of every built room is checked; the
@@ -2201,9 +2191,8 @@ mod tests {
             let p = plan(m);
             let drawn = stair_steps(m, &p).iter().any(|(c, _)| *c == at)
                 || p.pieces.iter().any(|q| (q.kind.contains("stairs") || q.kind.contains("door")) && q.cells.contains(&at))
-                || p.doors.iter().any(|d| d.row.contains(&at))
-                || p.door_cells.contains(&at)
-                || p.openings.contains(&at);
+                || p.doors.iter().any(|d| d.row.contains(&at));
+            // (an opening in the wall or a doormat alone is a hole: the person walks out of the wall, the owner's find)
             if !drawn {
                 faults.push(format!("{id} {at:?}: {who} starts on a warp where no stairs or door is drawn"));
             }
