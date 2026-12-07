@@ -174,7 +174,7 @@ fn day_care_scene(follow: &mut Follow, scene: &mut DayCareScene, field: &mut fie
     follow.key = Some(key.clone());
     follow.hidden = (!models_on || !catalog.is_some_and(|c| c.has(&key))).then_some(firered_native_prototype::follower::Hidden::NoModel);
     follow.drawn = match (shown, follow.hidden) {
-        (Some(sh), None) => Some(Drawn { at: sh.at, face: sh.face, lift: 0., gone: 1., moving: sh.moving }),
+        (Some(sh), None) => Some(Drawn { at: sh.at, face: sh.face, lift: 0., gone: 1., moving: sh.moving, pop: 1., ball: None, item: 0 }),
         _ => None,
     };
 }
