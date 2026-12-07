@@ -492,7 +492,7 @@ mod tests {
             }
         }
         assert!(total >= 536, "{total}");
-        for quiet in ["MOVE_TACKLE", "MOVE_SCRATCH", "MOVE_QUICK_ATTACK", "MOVE_THUNDERBOLT", "MOVE_SURF", "MOVE_EARTHQUAKE", "MOVE_ICE_BEAM", "MOVE_PSYCHIC", "MOVE_SLASH", "MOVE_HYPER_BEAM_NOT"] {
+        for quiet in ["MOVE_TACKLE", "MOVE_SCRATCH", "MOVE_QUICK_ATTACK", "MOVE_THUNDERBOLT", "MOVE_SURF", "MOVE_EARTHQUAKE", "MOVE_ICE_BEAM", "MOVE_PSYCHIC", "MOVE_SLASH"] {
             assert!(!leaving.contains(&quiet), "{quiet} leaves a mark");
         }
         for burns in ["MOVE_BLAST_BURN", "MOVE_ERUPTION", "MOVE_EXPLOSION", "MOVE_FIRE_BLAST", "MOVE_OVERHEAT", "MOVE_SACRED_FIRE"] {
