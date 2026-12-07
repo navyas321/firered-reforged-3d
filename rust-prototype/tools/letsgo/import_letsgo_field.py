@@ -542,9 +542,33 @@ def _level_once(fm, grid, res, cap, log, free=()):
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 LEDGE_STEP = 0.5   # FireRed's ledge: one step of half a tile (terrain.firered_ground), the drop the game's lip sits on
 LEDGE_MIN = 0.45   # a drop under this is no ledge (world_gaps_report's check)
+LEDGE_SEEN = 0.40  # R24 (LOOK-route24-ledges): the model steps at a ledge when its ground at the ledge cell's middle is this much above the cell jumped onto
 
 
-def ledge_ground(fm, grid, res, log=print):
+def ledge_stepped(res, grid, x, z, d):
+    """R24: a ledge is judged in its own jump direction across its whole jump: the ground at the ledge cell's middle against the
+    ground at the middle of the cell it is jumped onto (`LEDGE_DROPS`'s way), LEDGE_SEEN or more higher."""
+    return terrain.sample(res, grid, x, z) - terrain.sample(res, grid, x + d[0], z + d[1]) >= LEDGE_SEEN
+
+
+def ledge_cells(fm):
+    """R24: [(x, z, d)] for every ledge cell of FireRed's that has a jump behaviour."""
+    w = len(fm['tiles'][0])
+    return [(x, z, LEDGE_DROPS[fm['behaviors'][z * w + x]]) for x, z in sorted(area_rules.cells_of(fm, 'L')) if fm['behaviors'][z * w + x] in LEDGE_DROPS]
+
+
+def in_ledge_jump(cells, px, pz):
+    """R24 (F3): whether a point lies between a ledge cell's middle and the middle of the cell it is jumped onto (along the jump 0 to 1,
+    across it within half a cell)."""
+    for x, z, d in cells:
+        along = (px - x) * d[0] + (pz - z) * d[1]
+        across = abs((px - x) * d[1]) + abs((pz - z) * d[0])
+        if 0.0 <= along <= 1.0 and across <= 0.5:
+            return True
+    return False
+
+
+def ledge_ground(fm, grid, res, log=print, north=False):
     """S-2: the ground source is chosen per ledge, not per map. Every FireRed ledge cell whose jump edge the ground
     does not step across by LEDGE_MIN gets FireRed's drop there: the high side's height (the one the cell before it,
     on the high side, has) up to the cell's jump edge and LEDGE_STEP lower beyond, on the cell and one cell round it (full inside
@@ -554,7 +578,12 @@ def ledge_ground(fm, grid, res, log=print):
     for z, row in enumerate(fm['tiles']):
         for x, ch in enumerate(row):
             d = LEDGE_DROPS.get(fm['behaviors'][z * w + x]) if ch == 'L' else None
-            if d and terrain.sample(res, grid, x + 0.3 * d[0], z + 0.3 * d[1]) - terrain.sample(res, grid, x + 0.7 * d[0], z + 0.7 * d[1]) < LEDGE_MIN:
+            if not d:
+                continue
+            if north:
+                if not ledge_stepped(res, grid, x, z, d):      # R24 (F2): the one rule, whole jump
+                    todo.append((x, z, d))
+            elif terrain.sample(res, grid, x + 0.3 * d[0], z + 0.3 * d[1]) - terrain.sample(res, grid, x + 0.7 * d[0], z + 0.7 * d[1]) < LEDGE_MIN:
                 todo.append((x, z, d))
     if not todo:
         return 0
@@ -880,9 +909,12 @@ def join_heights(models, res, w, h, rows=3):
     return grid
 
 
-def ledges_unstepped(fm, res, grid):
+def ledges_unstepped(fm, res, grid, north=False):
     """How many of FireRed's ledge cells the model's ground does not step down across (a quarter cell or more from
     the cell's north part to its south part), and how many ledge cells there are."""
+    if north:      # R24 (F1): each ledge in its own jump direction, across its whole jump; an L cell with no jump behaviour is no ledge
+        cells = ledge_cells(fm)
+        return sum(1 for x, z, d in cells if not ledge_stepped(res, grid, x, z, d)), len(cells)
     cells = sorted(area_rules.cells_of(fm, 'L'))
     flat = sum(1 for x, z in cells if terrain.sample(res, grid, x, z - 0.4) - terrain.sample(res, grid, x, z + 0.4) < 0.25)
     return flat, len(cells)
@@ -1316,7 +1348,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     cave_warps = [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if cave and (wp['map'] in cave_maps or maps[wp['map']].get('map_type') == 'MAP_TYPE_UNDERGROUND') and wp['map'] != mid]
     res = md_list[0]['res']
     own_grid = join_heights(md_list, res, w, h)
-    flat, n_ledges = ledges_unstepped(fm, res, own_grid)
+    flat, n_ledges = ledges_unstepped(fm, res, own_grid, north)
     firered = n_ledges > 0 and flat * 2 > n_ledges and not cave and not MAPS.get(mid, {}).get('own_ground')      # MC-2: a cave's floor is always the model's own
     log(f'{mid}: {len(md_list)} model(s); ledge cells {n_ledges}, of them {flat} the model does not step at -> '
         f'{"FireRed" if firered else "the model"}\'s ground')
@@ -1326,7 +1358,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     map_offset = 0.0
     bridge_o = 0.0      # CE-3: how far the bridge's geometry moves (tiles): the map's offset only, never the ground's per-sample change
     if firered:
-        res, new = terrain.firered_ground(fm['tiles'], 0.0, 8)  # 8 per tile: steep terrace faces
+        res, new = terrain.firered_ground(fm['tiles'], 0.0, 8, south=({z for x, z, d in ledge_cells(fm) if d == (0, 1)} if north else None))  # 8 per tile: steep terrace faces
         dshift = 0.0
         decks = {}
         for md in md_list:
@@ -1344,7 +1376,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         soften_edges(fm, new, res, maps, made, log=log)
         level_walkable(fm, new, res, log=log)
         grid = new
-        ledge_ground(fm, grid, res, log)
+        ledge_ground(fm, grid, res, log, north)
         level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
         if not cave:
             stairs_slope(fm, grid, res, log)
@@ -1374,7 +1406,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             log(f"{mid}: the biggest drop between two neighbouring cells one walks on, off the stairs and the one-way walls: {drops[-1] if drops else 0:.2f}")
         else:
             level_walkable(fm, grid, res, log=log)
-            ledge_ground(fm, grid, res, log)
+            ledge_ground(fm, grid, res, log, north)
             level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
         if not cave:
             stairs_slope(fm, grid, res, log)
@@ -1575,6 +1607,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 if scenery_kinds.is_encounter_grass(name):
                     grass_have.add(area_rules.cell_of(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
     kit_grass = area_rules.kit_grass(g_cells, grass_have, cave)
+    jump_cells = ledge_cells(fm) if north else []   # R24 (F3): the ledges whose faces keep their picture
     faces_before = set()   # S-16: the cells one walks on that wore a cliff's face picture before it was taken off
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
     for md in md_list:
@@ -1719,6 +1752,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             if tn > 0.65:
                 return bent and cave        # MC-12: a terraced cave's up-facing cliff top takes the floor's picture (no cream lip)
             cell = area_rules.cell_of(c[0] * s + tx, c[1] * s + tz)
+            if north and in_ledge_jump(jump_cells, c[0] * s + tx, c[1] * s + tz):
+                return False                # R24 (F3): Let's Go's own face of a ledge keeps its picture, wherever it stands along the jump
             if area_rules.walkable(fm, *cell) and fm['tiles'][cell[1]][cell[0]] != 'L':
                 faces_before.add(cell)
                 return True
