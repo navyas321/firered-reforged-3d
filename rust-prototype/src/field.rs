@@ -2768,9 +2768,9 @@ mod tests {
         assert_eq!(cannot, Vec::<String>::new(), "every one can be picked up");
         assert!(tms > 0, "a TM ball says its move");
         // The counts of the maps the game has: FireRed's map.json files hold 178 balls (168 with an `_EventScript_Item` script, 10 of the story),
-        // all of them here; the three more story balls (two, and MELTAN's in the Power Plant) are the game's own scenes' (own-scenes.json). Hidden: 164 to find, 6 underfoot, 12 coin spots.
+        // all of them here; the three more story balls (two, and MELTAN's in the Power Plant) are the game's own scenes' (own-scenes.json). Hidden: 165 to find (one in the Dunsparce Tunnel or a Center's upper floor, maps batch 3), 6 underfoot, 12 coin spots.
         assert_eq!((balls, story_balls), (168, 13), "the 181 balls");
-        assert_eq!((hidden, underfoot, coins), (164, 6, 12), "the 182 hidden items");
+        assert_eq!((hidden, underfoot, coins), (165, 6, 12), "the 183 hidden items");
     }
 
     /// The Game Corner's coin spots (the 12 hidden items whose item is ITEM_NONE), each through FireRed's own script
