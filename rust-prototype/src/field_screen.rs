@@ -2487,12 +2487,10 @@ pub(super) fn begin_wild_battle_as(
     battle: &mut super::battle_screen::Screen,
 ) -> Result<(), String> {
     battle.follow_rules(session.state.rules().split);
-    if !battle
-        .data
-        .species
-        .iter()
-        .any(|s| s.name.eq_ignore_ascii_case(&species_name))
-    {
+    // A kind the script made itself (`made`: the legendaries, a static Pokemon) is looked up by its id when the battle is built; one asked
+    // for by name is found by its letters alone (the text's "HO-OH" is the battle data's "Ho_Oh", "MR. MIME" its "Mr_Mime").
+    let letters = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_uppercase();
+    if made.is_none() && !battle.data.species.iter().any(|s| letters(&s.name) == letters(species_name)) {
         return Err(format!("Battle species {species_name} is not ported"));
     }
     let mut player = firered_native_prototype::battle::Mon::from_pokemon(
@@ -11179,5 +11177,113 @@ mod badge_row_tests {
         assert_eq!(badge_bits(&state), 1, "FireRed original: BOULDERBADGE counts");
         state.rules = Some(firered_native_prototype::core::Rules { badge_boost: Some(true), ..firered_native_prototype::core::Rules::modern() });
         assert_eq!(badge_bits(&state), 1, "the row ON in Modern gives it");
+    }
+}
+
+/// Every Pokemon that stands in the world and is fought by talking to it (the legendary birds, MEWTWO, LUGIA, HO-OH, DEOXYS, the two SNORLAX,
+/// the Power Plant's ELECTRODE, the Berry Forest's HYPNO), through the real path of the player: A on the object, its script, the field's host
+/// answers, the battle. Each begins with FireRed's kind and level; the legendary ones (`special StartLegendaryBattle`) are BATTLE_TYPE_LEGENDARY
+/// with MUS_VS_MEWTWO for MEWTWO and MUS_VS_LEGEND for the rest, the others (`dowildbattle`) are plain wild battles.
+#[cfg(test)]
+mod standing_pokemon_tests {
+    use super::*;
+    use firered_native_prototype::Cell;
+
+    const FLAG_GOT_POKE_FLUTE: u16 = 0x23D;
+    /// (the map's decomp name, the object's script, the kind, FireRed's level, StartLegendaryBattle, flags the story has set before it).
+    const STANDING: [(&str, &str, &str, u16, bool); 12] = [
+        ("PowerPlant", "PowerPlant_EventScript_Zapdos", "ZAPDOS", 50, true),
+        ("PowerPlant", "PowerPlant_EventScript_Electrode1", "ELECTRODE", 34, false),
+        ("PowerPlant", "PowerPlant_EventScript_Electrode2", "ELECTRODE", 34, false),
+        ("CeruleanCave_B1F", "CeruleanCave_B1F_EventScript_Mewtwo", "MEWTWO", 70, true),
+        ("MtEmber_Summit", "MtEmber_Summit_EventScript_Moltres", "MOLTRES", 50, true),
+        ("SeafoamIslands_B4F", "SeafoamIslands_B4F_EventScript_Articuno", "ARTICUNO", 50, true),
+        ("NavelRock_Base", "NavelRock_Base_EventScript_Lugia", "LUGIA", 70, true),
+        ("NavelRock_Summit", "NavelRock_Summit_EventScript_HoOh", "HO_OH", 70, true),
+        ("BirthIsland_Exterior", "BirthIsland_Exterior_EventScript_Deoxys", "DEOXYS", 30, true),
+        ("Route12", "Route12_EventScript_Snorlax", "SNORLAX", 30, false),
+        ("Route16", "Route16_EventScript_Snorlax", "SNORLAX", 30, false),
+        ("ThreeIsland_BerryForest", "ThreeIsland_BerryForest_EventScript_Lostelle", "HYPNO", 30, false),
+    ];
+
+    fn frame(app: &mut App, press: bool) {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset_all();
+        if press {
+            keys.press(KeyCode::Space);
+        }
+        drop(keys);
+        // The sound player has no device here; its clock goes on so a fanfare the script waits for ends.
+        app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
+        app.update();
+    }
+
+    #[test]
+    fn every_standing_pokemon_starts_its_battle_with_firereds_kind_and_level() {
+        let actors = firered_native_prototype::actors::Data::source();
+        let mut failures = Vec::new();
+        for (source, script, kind, level, legendary) in STANDING {
+            let mut app = super::chooser_tests::app_in(source, &[("CHARMANDER", 60)], &[FLAG_GOT_POKE_FLUTE], &[]);
+            // The map's people (and the legendary standing on it) are there only with MAP SCENES on, as the player has them.
+            app.world_mut().resource_mut::<Preferences>().actor_scenes = true;
+            for _ in 0..30 {
+                frame(&mut app, false);
+            }
+            // HO-OH and DEOXYS are not talked to: their scripts are the map's own trigger (a coordinate event, the triangle's last touch).
+            let triggered = ["NavelRock_Summit_EventScript_HoOh", "BirthIsland_Exterior_EventScript_Deoxys"].contains(&script);
+            if triggered {
+                app.world_mut().resource_mut::<Simulation>().game.pending_script = Some((script.to_string(), String::new()));
+            } else {
+                let (map, object) = {
+                    let sim = app.world().resource::<Simulation>();
+                    let map = sim.game.map.clone();
+                    let object = actors.maps[&map].objects.iter().find(|o| o.script == script).unwrap_or_else(|| panic!("{script} stands on {map}")).clone();
+                    (map, object)
+                };
+                // The player stands on a cell beside it, facing it, and presses A.
+                let mut sim = app.world_mut().resource_mut::<Simulation>();
+                let world = sim.world.clone();
+                let beside = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].into_iter().find(|d| world.map(&map).terrain_walkable(object.at.offset(*d))).unwrap_or_else(|| panic!("{script}: no cell beside it"));
+                sim.game.position = object.at.offset(beside);
+                sim.game.facing = Cell(-beside.0, -beside.1);
+                sim.game.interact(&world);
+                if sim.game.pending_script.as_ref().map(|s| s.0.as_str()) != Some(script) {
+                    failures.push(format!("{script}: A on it starts {:?}, not its script", sim.game.pending_script));
+                    continue;
+                }
+            }
+            let mut began = false;
+            for n in 0..6000 {
+                // "Want to use the POKe FLUTE?" is answered YES.
+                if app.world().resource::<Field>().wants_choice() {
+                    app.world_mut().resource_mut::<Field>().answer_choice(1, true);
+                }
+                frame(&mut app, n % 4 == 0);
+                if app.world().resource::<super::super::battle_screen::Screen>().active {
+                    began = true;
+                    break;
+                }
+            }
+            if !began {
+                let sim = app.world().resource::<Simulation>();
+                failures.push(format!("{script}: no battle began; the script waits on {} ({:?}), dialogue {:?}, pending {:?}, active {}", app.world().resource::<Field>().waiting_on(), app.world().resource::<Session>().error, sim.game.dialogue, sim.game.pending_script, app.world().resource::<Field>().active()));
+                continue;
+            }
+            let screen = app.world().resource::<super::super::battle_screen::Screen>();
+            let foe = &screen.battle.mons[1];
+            let same = |a: &str, b: &str| a.chars().filter(|c| c.is_alphanumeric()).collect::<String>().eq_ignore_ascii_case(&b.chars().filter(|c| c.is_alphanumeric()).collect::<String>());
+            if !same(&foe.species, kind) || foe.level != level {
+                failures.push(format!("{script}: the foe is {} level {}, FireRed's is {kind} level {level}", foe.species, foe.level));
+            }
+            if screen.battle.legendary != legendary {
+                failures.push(format!("{script}: legendary battle is {}, FireRed's is {legendary}", screen.battle.legendary));
+            }
+            let song = if kind == "MEWTWO" { 340 } else { 0 };
+            if legendary && screen.battle.legendary_song != song {
+                failures.push(format!("{script}: the song is {}, FireRed's is {}", screen.battle.legendary_song, if song == 340 { "MUS_VS_MEWTWO" } else { "MUS_VS_LEGEND" }));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 }

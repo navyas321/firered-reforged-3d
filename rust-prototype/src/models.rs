@@ -656,6 +656,9 @@ pub(super) struct Scenery {
     /// Each map's scene files (asset paths). Having a key is what "this map has Let's Go scenery" means; the loaded
     /// handles are held by `SceneResidency`, only for the maps near the player.
     pub scenes: HashMap<String, Vec<String>>,
+    /// Maps the manifest lists that the install cannot draw (a scene file is not there, or a map whose ground the game draws has no height file): they
+    /// are left out of `scenes`, so the game draws FireRed's blocks there. It says which, for the line that tells the player Setup needs to run.
+    pub left_out: Vec<String>,
     /// Maps whose FireRed layout differs: kit pieces dress FireRed features on Let's Go terrain.
     pub overlay: std::collections::HashSet<String>,
     pub heights: HashMap<String, Heights>,
@@ -1508,6 +1511,16 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
     let root = path.parent().and_then(|p| p.parent()).map(|p| p.to_path_buf()).unwrap_or_default();
     let mut out = Scenery::default();
     for (map, entry) in manifest.as_object().into_iter().flatten() {
+        // The cause of a flat world: a map listed here whose files the install does not have (assets of an older recipe, a Setup that did not finish) was
+        // still "a map with Let's Go scenery", so its blocks were never drawn and nothing took their place. A map is dressed in Let's Go's scenery only
+        // if every scene file is there, and (when the game draws its ground from the height map) the height file too; any other map is FireRed's blocks.
+        let scene_files = entry["scenes"].as_array().into_iter().flatten().filter_map(|e| e["path"].as_str());
+        let files_missing = scene_files.into_iter().any(|p| !root.join(p).is_file());
+        let ground_missing = entry["ground"].as_str() == Some("firered") && !entry["heights"].as_str().is_some_and(|p| root.join(p).is_file());
+        if files_missing || ground_missing {
+            out.left_out.push(map.clone());
+            continue;
+        }
         let scenes = entry["scenes"].as_array().into_iter().flatten()
             .filter_map(|e| e["path"].as_str().map(|p| (e, p)))
             .enumerate()
@@ -3561,6 +3574,35 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// The flat world's cause (playtest-bugs-0.18.0 flat-world-fresh-install, stale-assets-flat-world): a map the manifest lists whose scene file is not in the
+    /// install, or whose own ground has no height file, is not "a map with Let's Go scenery": it is left out (and named), so FireRed's blocks are drawn
+    /// there. A map whose files are all there keeps its scenery. The same loader the game reads at start.
+    #[test]
+    fn a_map_whose_files_are_not_installed_is_left_to_the_blocks_not_to_an_empty_sky() {
+        use super::scenery_from;
+        let dir = std::env::temp_dir().join(format!("fr3d-flat-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        std::fs::write(dir.join("letsgo/good_0.glb"), b"glb").unwrap();
+        std::fs::write(dir.join("letsgo/own_0.glb"), b"glb").unwrap();
+        std::fs::write(dir.join("letsgo/half_0.glb"), b"glb").unwrap();
+        let manifest = serde_json::json!({
+            "good": {"scenes": [{"path": "letsgo/good_0.glb"}]},
+            "gone": {"scenes": [{"path": "letsgo/gone_0.glb"}]},
+            "half": {"scenes": [{"path": "letsgo/half_0.glb"}, {"path": "letsgo/half_1.glb"}]},
+            "own": {"scenes": [{"path": "letsgo/own_0.glb"}], "ground": "firered", "heights": "letsgo/own_height.json"}
+        });
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        assert!(sc.scenes.contains_key("good"), "a map with its files keeps its scenery");
+        for m in ["gone", "half", "own"] {
+            assert!(!sc.scenes.contains_key(m) && !sc.own_ground.contains(m), "{m} is drawn as FireRed's blocks");
+        }
+        let mut left = sc.left_out.clone();
+        left.sort();
+        assert_eq!(left, ["gone", "half", "own"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// D-260: a cell listed in <map>_walls.json (an invisible wall: a side of a blocked cell nothing drawn shows) has no cover
     /// when the game loads the map, so its own filler stands there; a map without the file, and the other cells, keep theirs.
     #[test]
@@ -3594,6 +3636,9 @@ mod tests {
             "ssanne_exterior": {"scenes": [{"path": "letsgo/p.glb"}, {"path": "letsgo/ship.glb", "gone_with": gone}]},
             "town": {"scenes": [{"path": "letsgo/t_0.glb"}]}
         });
+        for f in ["p", "ship", "t_0"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         let sc = scenery_from(&dir.join("letsgo/scenery.json"));
         assert!(sc.berths_ship("ssanne_exterior") && !sc.berths_ship("town"));
@@ -3623,6 +3668,9 @@ mod tests {
             "town": {"scenes": [{"path": "letsgo/t_0.glb"}]},
             "empty": {"scenes": [], "sea_edges": []}
         });
+        for f in ["h_0", "h_ship", "t_0"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         let sc = scenery_from(&dir.join("letsgo/scenery.json"));
         assert_eq!(sc.sea_edges.get("harbour"), Some(&vec!["down".to_string(), "left".to_string()]));
@@ -3672,6 +3720,9 @@ mod tests {
             "cave": {"scenes": [{"path": "letsgo/c_0.glb"}], "cave": true},
             "empty": {"scenes": []}
         });
+        for f in ["d_pier", "c_0"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         let sc = super::scenery_from(&dir.join("letsgo/scenery.json"));
         assert!(sc.draws_outdoors("dock") && !sc.draws_outdoors("cave") && !sc.draws_outdoors("empty") && !sc.draws_outdoors("none"));
