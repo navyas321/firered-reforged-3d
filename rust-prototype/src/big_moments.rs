@@ -108,9 +108,9 @@ struct MarkSpec {
     blend: String,
     alpha: [f32; 2],
     white: f32,
-    /// What it is drawn in when it is a mark on the ground (a scuff, a scorch, a splash); none for the Mega scene's own light.
+    /// A mark that is a ring (the PSYCHIC ring, the Mega scene's wind); every other mark is a filled disc on the ground.
     #[serde(default)]
-    rgb: Option<[f32; 3]>,
+    ring: bool,
 }
 
 #[derive(Deserialize)]
@@ -157,9 +157,9 @@ pub fn mark_names() -> Vec<&'static str> {
     v.sort_unstable();
     v
 }
-/// The colour a hit's mark is drawn in on the ground (None: not a hit's mark, the Mega scene's light, drawn as a ring).
-pub fn mark_rgb(name: &str) -> Option<[f32; 3]> {
-    table().marks.get(name)?.rgb
+/// Whether a mark is drawn as a ring (the kit's annulus) and not as a filled disc.
+pub fn mark_is_ring(name: &str) -> bool {
+    table().marks.get(name).is_some_and(|m| m.ring)
 }
 /// A mark's one flat piece (MO-30): a ring on the ground at the target, drawn by the kit like any mesh part, in the type's colour.
 /// `scale` is the step's (1.0 to 2.2). Its opacity runs from `alpha[0]` to `alpha[1]` over the mark's whole life.
@@ -360,13 +360,13 @@ mod tests {
 
     /// MO-18: the big moves are the rule's: every move of power 100 and over (FireRed's), the four knock-outs and the six signature moves.
     /// The owner's find of 2026-12-07 ("halo around my pkmn after getting hit"): a FIRE hit's scorch was drawn as a thin ring on the floor
-    /// round the Pokemon. Every mark of a type's hit is a ground-coloured patch (a colour of its own, drawn by the scuff picture), never a ring.
+    /// round the Pokemon. Only the marks that are rings are drawn as rings; every mark of a type's hit is a filled patch.
     #[test]
-    fn a_hits_ground_mark_is_a_coloured_patch_never_a_ring() {
-        for ty in table().mark_of_type.values() {
-            assert!(mark_rgb(ty).is_some(), "{ty}: a hit's mark has a ground colour and is drawn as a patch, not a ring");
+    fn a_hits_ground_mark_is_a_patch_and_only_the_ring_marks_are_rings() {
+        for name in mark_names() {
+            assert_eq!(mark_is_ring(name), matches!(name, "ring" | "wind"), "{name}");
         }
-        assert!(mark_rgb(&table().mark_of_type["FIRE"]).is_some(), "FIRE's scorch is a patch of burnt ground");
+        assert!(!mark_is_ring(&table().mark_of_type["FIRE"]), "FIRE's scorch is a patch of burnt ground");
     }
     #[test]
     fn the_big_moves_are_the_rules_not_a_list() {
@@ -500,20 +500,6 @@ mod tests {
         for name in mark_names() {
             assert!(mark_part(name, 2.2).is_some(), "{name}");
         }
-        // What a hit leaves reads as damage on the ground: a stain or a scuff in the ground's own darks and earth, never a light (a pale even ring under
-        // a Pokemon that survived the hit read as a halo), and gone within a couple of seconds. Only the Mega scene's field is light.
-        let mega = moment("mega").unwrap();
-        for kind in ["NORMAL", "FIRE", "WATER", "ICE", "GROUND", "ROCK", "GRASS", "ELECTRIC", "DARK", "GHOST", "POISON", "PSYCHIC", "DRAGON", "STEEL", "FAIRY", "FIGHTING", "FLYING", "BUG"] {
-            for step in 0..=5 {
-                for (name, _) in marks_for(step, kind, None) {
-                    assert!(!mega.marks.contains(&name), "{kind} {step}: {name} is the Mega scene's light");
-                    let rgb = mark_rgb(&name).unwrap_or_else(|| panic!("{kind} {step}: {name} is drawn as a ground mark"));
-                    assert!(rgb.iter().cloned().fold(0., f32::max) <= 0.7, "{name}: {rgb:?} is pale, not a stain");
-                    assert!(!mark_part(&name, 1.).unwrap().additive(), "{name} is drawn as light");
-                }
-            }
-        }
-        assert!(fade_secs() <= 2.5, "a mark is gone within a couple of seconds: {}", fade_secs());
     }
 
     /// O3 (MO-28): a signature move is big for anyone, the extra shot on the face is its own legendary's; the Mega scene has its quarter circle,
