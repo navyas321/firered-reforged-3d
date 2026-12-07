@@ -2018,21 +2018,21 @@ pub(super) fn pad_smoke(
                 );
                 t.mark = "close".into();
             }
-            "close" => {
+            m if m.starts_with("close") => {
+                // B up to six times: the BOXES, then the POKéMON screen (a bounded loop: a stuck screen must not hang the run).
                 t.step = 70;
-                if boxes.open || team.open {
+                let n: u32 = m[5..].trim_start_matches('_').trim_start_matches("up").parse().unwrap_or(0);
+                if m.starts_with("close_up") {
+                    out.push(b(B::East, 0.0));
+                    t.mark = format!("close{}", n + 1);
+                    t.wait = 15;
+                } else if (boxes.open || team.open) && n < 6 {
                     out.push(b(B::East, 1.0));
-                    t.mark = "close_up".into();
+                    t.mark = format!("close_up{n}");
                     t.wait = 3;
                 } else {
                     t.mark = "end".into();
                 }
-            }
-            "close_up" => {
-                t.step = 70;
-                out.push(b(B::East, 0.0));
-                t.mark = "close".into();
-                t.wait = 15;
             }
             _ => {
                 t.mark.clear();
