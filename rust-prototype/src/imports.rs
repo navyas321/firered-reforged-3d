@@ -297,7 +297,7 @@ mod tests {
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":33}]"#).unwrap();
         assert_eq!(still_missing(&dir).as_deref(), Some("This version can add the Underground Path's huts and the Saffron gatehouses as buildings of their own from your own game files: open FireRed Reforged 3D Setup from the Start menu."));
-        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":34}]"#).unwrap();
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":37}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         // A newer version's import: no line for it.
