@@ -42,7 +42,7 @@ pub fn fill(line: &str, button: &dyn Fn(&str) -> Option<String>) -> Result<Strin
 /// work), so the one shared line serves. tools/test_script_coverage.py checks that every name of its
 /// NOT_YET list (but the pieces other open work builds now) is on this list.
 pub const CLOSED_FOR_NOW_LINE: &str = "Sorry, this is closed for now.";
-pub const CLOSED_FOR_NOW: [&str; 32] = [
+pub const CLOSED_FOR_NOW: [&str; 25] = [
     "DoCableClubWarp",
     "LoadPlayerBag",
     "SavePlayerParty",
@@ -69,13 +69,6 @@ pub const CLOSED_FOR_NOW: [&str; 32] = [
     "getbraillestringwidth",
     "BrailleCursorToggle",
     // The e-Reader trainer house of Seven Island (SevenIsland_House_Room1): its trainers come from e-Reader cards, which need the e-Reader link.
-    "ValidateEReaderTrainer",
-    "SetEReaderTrainerGfxId",
-    "BufferEReaderTrainerName",
-    "BufferEReaderTrainerGreeting",
-    "StartSpecialBattle",
-    "ChooseHalfPartyForBattle",
-    "ReducePlayerPartyToThree",
 ];
 
 /// The closed line for the error a script ended with ("Unported original command X", "Unported original special: X"), when X
