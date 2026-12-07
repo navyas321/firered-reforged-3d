@@ -174,6 +174,47 @@ def test_a_planned_map_is_waited_for_by_nothing():
     assert field_parts.dependencies(parts, near, planned={'a', 'b', 'c'}) == {0: set(), 1: set(), 2: set(), 3: set()}
 
 
+def test_a_part_of_one_map_is_counted_smaller_than_a_part_of_four():
+    gib = 1 << 30
+    assert field_parts.part_memory(['a']) == 3 * gib // 2
+    assert field_parts.part_memory(['a', 'b']) == 2 * gib
+    assert field_parts.part_memory(['a', 'b', 'c', 'd']) == field_parts.PART_MEMORY == 4 * gib
+    assert field_parts.part_memory(['a'] * 9) == field_parts.PART_MEMORY, 'never over the largest part'
+    assert field_parts.part_memory([]) == field_parts.PART_FLOOR
+
+
+def test_the_memory_budget_holds_parts_back_by_their_own_size():
+    """Parts of one map (1.5 GiB each) run four at once in 6 GiB; parts of four maps (4 GiB each) one at a time: the budget, not a flat
+    4 GiB a part, decides (and one part always runs)."""
+    gib = 1 << 30
+    for part_maps, budget, most in ((1, 6 * gib, 4), (4, 6 * gib, 1), (4, 8 * gib, 2), (1, 1 * gib, 1)):
+        parts = [['p%d_%d' % (i, j) for j in range(part_maps)] for i in range(6)]
+        with tempfile.TemporaryDirectory() as root:
+            out, work = os.path.join(root, 'out'), os.path.join(root, 'work')
+            os.makedirs(out)
+            live, peak = [0], [0]
+
+            def launch(index, part, part_out, part_work, base):
+                code = 'import time; time.sleep(0.4)'
+                live[0] += 1
+                peak[0] = max(peak[0], live[0])
+                return subprocess.Popen([sys.executable, '-I', '-c', code], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            real_poll = subprocess.Popen.poll
+
+            def counting_poll(self):
+                code = real_poll(self)
+                if code is not None and getattr(self, '_counted', False) is False:
+                    self._counted = True
+                    live[0] -= 1
+                return code
+            subprocess.Popen.poll = counting_poll
+            try:
+                field_parts.run_parts(parts, {}, out, work, launch, say=lambda line: None, workers=6, budget=budget)
+            finally:
+                subprocess.Popen.poll = real_poll
+        assert peak[0] == most, (part_maps, budget, peak[0])
+
+
 def test_a_part_that_fails_stops_the_run():
     with tempfile.TemporaryDirectory() as root:
         out, work = os.path.join(root, 'out'), os.path.join(root, 'work')

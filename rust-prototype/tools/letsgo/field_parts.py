@@ -21,7 +21,15 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import par  # noqa: E402
 
-PART_MEMORY = 4 << 30    # what a process making a part may hold (measured peak: 3.6 GB for a part of four maps), for the number run at once
+PART_MEMORY = 4 << 30    # what a process making the largest part may hold (measured peak: 3.6 GB for a part of four maps)
+MAP_MEMORY = 1 << 30     # what one map of a part adds to a process's peak (3.6 GB over four maps is under a GiB each) ...
+PART_FLOOR = 3 << 29     # ... and what any part needs before its first map (a part of one map, as the plan pass's, measures 1.5 GiB)
+
+
+def part_memory(part):
+    """What a process making `part` may hold, in bytes: a part of one map needs far less than a part of four (0.18.0, Setup's speed: the
+    4 GiB every part was counted at kept a PC with 8 GiB free to one process at a time). At most PART_MEMORY."""
+    return min(PART_MEMORY, max(PART_FLOOR, MAP_MEMORY * len(part)))
 FIELD_LINE = re.compile(r'^field: (\S+) \((\d+) of (\d+)\)\s*$')
 
 
@@ -49,7 +57,7 @@ def read_json(path):
         return json.load(f)
 
 
-def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), plan=None):
+def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), plan=None, budget=None):
     """Makes every part and puts the result into `out` (which holds what the released importer made: the maps `released`, which a part may
     be beside). `launch(index, part, part_out, part_work, base)` starts the process of a part and returns a subprocess.Popen whose output
     (stdout and stderr in one) is read here; the lines "field: <map> (n of N)" it prints are numbered here by the maps begun so far, in
@@ -70,7 +78,11 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     where = {m: i for i, part in enumerate(parts) for m in part}
     total = sum(len(p) for p in parts)
     bases = [sum(len(p) for p in parts[:j]) for j in range(len(parts))]
-    capacity = par.workers(len(parts), PART_MEMORY) if workers is None else max(1, min(workers, len(parts)))
+    # Several parts run at once: as many as there are cores, and (when the PC's free memory is known, `budget`) as many as their own memory
+    # estimates (`part_memory`) fit in it, at least one. An explicit `workers` is the number and nothing else.
+    capacity = par.workers(len(parts)) if workers is None else max(1, min(workers, len(parts)))
+    if budget is None and workers is None:
+        budget = par.memory_budget() or None
     manifest_path = os.path.join(out, 'scenery.json')
     base_entries = read_json(manifest_path) if os.path.exists(manifest_path) else {}
     entries = {}                    # map -> its manifest entry, from the parts done
@@ -129,6 +141,8 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             for j in list(pending):
                 if len(running) >= capacity:
                     break
+                if budget is not None and running and sum(part_memory(parts[k]) for k in running) + part_memory(parts[j]) > budget:
+                    continue
                 if deps[j] <= done:
                     pending.remove(j)
                     start(j)

@@ -33,6 +33,15 @@ def workers(units=None, memory_each=0):
     return n
 
 
+def memory_budget():
+    """What the processes of one stage may hold together, in bytes: the physical memory free now, at most FR3D_IMPORT_MEMORY when that is
+    set; 0 when it cannot be read (then nothing is capped by it)."""
+    free = free_memory()
+    if os.environ.get('FR3D_IMPORT_MEMORY', '').isdigit():
+        free = min(free, int(os.environ['FR3D_IMPORT_MEMORY'])) if free else int(os.environ['FR3D_IMPORT_MEMORY'])
+    return free
+
+
 def free_memory():
     """The physical memory not in use, in bytes; 0 when it cannot be read (then nothing is capped by it)."""
     try:

@@ -2083,7 +2083,7 @@ def main(romfs, out, work, only=None, log=print):
         # `out`; one made later is not yet there either way), so the files are the same ones.
         # S45: the maps after V-1's in parts of four (a part's memory grows with each map it makes).
         parts = field_parts.partition(order, V1_MAPS)
-        count = par.workers(len(parts), field_parts.PART_MEMORY)
+        count = par.workers(len(parts), min(field_parts.part_memory(p) for p in parts))
         if count <= 1:
             done = 0
             for part in parts:
@@ -2135,7 +2135,7 @@ def main(romfs, out, work, only=None, log=print):
         # without their files before it can be on; until then the first part is one process, as before.
         two_pass = len(planned) > 1 and os.environ.get('FR3D_FIELD_TWO_PASS') == '1'
         field_parts.run_parts(parts, {m: {c['map'] for c in maps_[m]['connections']} for m in order}, out, work, launch,
-                              say=lambda line: print(line, flush=True), workers=None if two_pass else count,
+                              say=lambda line: print(line, flush=True), workers=None if two_pass else count, budget=par.memory_budget() or None,
                               released=[m for m, v in MAPS.items() if v.get('released')], plan=(planned, plan_out, run_plan) if two_pass else None)
         shutil.rmtree(os.path.join(work, 'plan'), ignore_errors=True)
         return
