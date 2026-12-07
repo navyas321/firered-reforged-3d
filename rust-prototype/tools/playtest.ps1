@@ -1553,11 +1553,11 @@ function Invoke-TourCommand {
     $ctx = @{ leg = 'tour'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = '' }
     $hold = Enter-PcLock -Slot heavy -Job 'playtest map tour'
     try {
-        $from = 0; $n = 0
+        $from = 0; $n = 0; $script:tourOk = 0
         while ($from -lt $reachable.Count) {
             $name = 'tour-{0:D3}' -f $n
             $env:FR3D_RIDE_SMOKE = 'tourall'; $env:FR3D_TOUR_FROM = "$from"; $env:FR3D_TOUR_COUNT = "$TourBatch"
-            try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name $name -Commit $stamp -TimeoutSeconds 1200 | Out-Null }
+            try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name $name -Commit $stamp -TimeoutSeconds 1200 | Out-Null; $script:tourOk++ }
             catch { Say "tour batch ${n}: $(Get-Oneline "$($_.Exception.Message)" 200)" }
             finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_TOUR_FROM, Env:FR3D_TOUR_COUNT -ErrorAction SilentlyContinue }
             # Sheets from whatever pictures the batch left (a game that died mid-batch still gives the maps it did).
@@ -1569,6 +1569,8 @@ function Invoke-TourCommand {
             $from += $TourBatch; $n++
         }
     } finally { Exit-PcLock $hold }
+    # A tour whose every batch was refused (a dirty build, a stale stamp) says nothing about the maps: no record is filed.
+    if ($script:tourOk -eq 0 -and -not (Get-ChildItem -LiteralPath $tourDir -Filter '*.jpg' -File -ErrorAction SilentlyContinue)) { Say 'tour: NOT A RESULT, no batch ran (see the lines above); no no-sheet record is filed'; return }
     $have = @(Get-ChildItem -LiteralPath $tourDir -Filter '*.jpg' -File | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) })
     $missing = @($reachable | Where-Object { $have -notcontains $_ })
     Say "tour coverage: $($reachable.Count - $missing.Count) / $($reachable.Count) reachable maps have a sheet"
@@ -1578,7 +1580,7 @@ function Invoke-TourCommand {
             log_tail = @(); picture = ''; state_at = $null }
         $c = @{} + $ctx; $c.source = 'tour'
         [void](Add-Fault $f $c)
-        Say "  no sheet: $m"
+        if ($missing.IndexOf($m) -lt 25) { Say "  no sheet: $m" }
     }
 }
 # The census of the world (tools/world_gaps_report.py, once after the import): one world-look record per (map, class, group of touching
