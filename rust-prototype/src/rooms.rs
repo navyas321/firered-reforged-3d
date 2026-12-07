@@ -2726,7 +2726,9 @@ mod tests {
     }
 
     /// People that start on a warp cell where the room draws no stairs or door, named with why (none yet: the first run lists them).
-    const KNOWN_WARP_STARTS: [&str; 0] = [];
+    // Two Island's Game Corner: the biker stands on the cell of the exit warp, a floor cell the room marks with a doormat (D-563), not a door
+    // in a wall: he does not walk out of a wall, so nothing is missing (the owner's find was a person coming out of a wall or stairs).
+    const KNOWN_WARP_STARTS: [&str; 1] = ["two_island_game_corner Cell(5, 8): FireRed object 2 (OBJ_EVENT_GFX_BIKER)"];
 
     /// D-576 / S1-S2, the first step: what the plan of the S.S. ANNE's 1F corridor holds (run by hand: `cargo test --lib dump_ssanne -- --ignored --nocapture`).
     #[test]
