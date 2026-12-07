@@ -167,7 +167,7 @@ pub fn parse(text: &str) -> Result<Table, String> {
                 None => format!("kit_{kit}"),
             })
         } else {
-            row.pokemon.as_ref().map(|s| crate::battle::kind_key_of(s.trim_start_matches("SPECIES_")))
+            row.pokemon.as_ref().map(|s| crate::fr_forms::world_key(s))
         };
         if let Some(v) = &row.variable {
             variable_id(v).ok_or_else(|| format!("{name}: unknown variable {v}"))?;
