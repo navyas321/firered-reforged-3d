@@ -187,12 +187,13 @@ pub enum CellKind {
 /// The fixture rule of the facts (research/furniture-facts.md): a cell counts when its behaviour is not
 /// MB_NORMAL or its collision bits are set.
 pub fn is_fixture(map: &Map, c: Cell) -> bool {
-    map.in_bounds(c) && (map.behavior(c) != 0 || (map.cell(c) >> 10) & 3 != 0)
+    // Read as shipped: a gate a script opens (setmetatile) is still the room's fixture, so the room keeps its Let's Go look.
+    map.in_bounds(c) && (map.behavior(c) != 0 || (map.shipped_cell(c) >> 10) & 3 != 0)
 }
 
 /// The metatile of a cell and its tileset's folder.
 pub fn metatile(map: &Map, c: Cell) -> (String, u16) {
-    let mid = map.cell(c) & 0x3ff;
+    let mid = map.shipped_cell(c) & 0x3ff;
     let ts = map.tilesets.get(usize::from(mid >= PRIMARY_COUNT)).cloned().unwrap_or_default();
     (ts, mid)
 }
@@ -573,7 +574,7 @@ pub fn plan(map: &Map) -> Plan {
             _ => {}
         }
     }
-    let blocked = |c: Cell| !map.terrain_walkable(c);
+    let blocked = |c: Cell| !map.shipped_walkable(c);
     // The wall mass before tops: outside the map, void and wall cells, things hung on the wall, a blocked doorway.
     let base_band = |c: Cell| {
         !map.in_bounds(c)
@@ -1108,7 +1109,7 @@ pub fn open_cover(map: &Map, outline: Rect) -> Vec<(Cell, f32)> {
         for x in (outline.lo[0] + 0.5).floor() as i32..=(outline.hi[0] + 0.5).floor() as i32 {
             let c = Cell(x, z);
             let share = outline.covers(c);
-            if map.in_bounds(c) && map.terrain_walkable(c) && share > 0.02 {
+            if map.in_bounds(c) && map.shipped_walkable(c) && share > 0.02 {
                 out.push((c, share));
             }
         }
@@ -1163,7 +1164,7 @@ pub fn complete_stair_warps(map: &mut Map) {
                 || map.signs.iter().any(|s| s.at == c)
                 || map.npcs.iter().any(|n| n.at == c)
                 || plan.pieces.iter().any(|q| !q.stand && q.cells.contains(&c));
-            if !taken && map.in_bounds(c) && map.terrain_walkable(c) {
+            if !taken && map.in_bounds(c) && map.shipped_walkable(c) {
                 add.push((c, to, dest.clone()));
             }
         }
@@ -1214,6 +1215,101 @@ pub fn scene_covers(covered: u64, total: u64) -> bool {
 mod tests {
     use super::*;
     use crate::World;
+
+    /// The owner's find of 2026-12-07 (0.17.3, "pressing just the first switch in LT. SURGE's gym removes all Let's Go assets"): a script's
+    /// `setmetatile` (SURGE's beams going from shut to half to gone) changed the cells the room is matched on, a fixture then had a metatile
+    /// with no row in the kind table, the plan was incomplete and the gym fell back to plain blocks. The room is matched on the map as it
+    /// shipped: through the real scripts (the beams on, the first switch, the second switch) the room's plan stays complete and the same.
+    #[test]
+    fn a_script_s_setmetatile_never_changes_the_room_the_map_is_matched_on() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        let mut w = world();
+        let m = w.maps.iter_mut().find(|m| m.source == "VermilionCity_Gym").unwrap();
+        let before = format!("{:?}", plan(m).pieces);
+        assert!(plan(m).complete() && room(m).is_some(), "the gym is a room the plan completes as shipped");
+        let mut changed = 0;
+        use crate::gym_beams::{Beams, Glow};
+        for (label, glow) in [("VermilionCity_Gym_EventScript_SetBeamsOn", Glow::Full), ("VermilionCity_Gym_EventScript_SetOneBeamOff", Glow::Half), ("VermilionCity_Gym_EventScript_SetBeamsOff", Glow::Off)] {
+            let mut vm = Vm::start(&field, label).unwrap();
+            for _ in 0..4096 {
+                match vm.run(&field, &core, &mut state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => break,
+                    Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => {
+                        m.set_metatile(Cell(i32::from(x), i32::from(y)), metatile, impassable);
+                        changed += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(plan(m).complete(), "{label}: the room is still complete (missing {:?}, unclear {:?})", plan(m).missing, plan(m).unclear);
+            assert_eq!(format!("{:?}", plan(m).pieces), before, "{label}: the room's pieces are the shipped ones");
+            // The gate's look follows the CURRENT cells (the room's own made barrier piece is not drawn there, presentation.rs): the beams
+            // drawn are those of the cells' metatiles now, a lit bar stands only on a cell the player cannot walk, and none stand once off.
+            let beams = Beams::of(m).unwrap();
+            assert_eq!(beams.state(), Some(glow), "{label}: every bar cell shows the state the script made");
+            let blocked: Vec<Cell> = beams.bars.iter().map(|b| b.0).filter(|c| !m.walkable(*c)).collect();
+            match glow {
+                Glow::Full => assert_eq!(beams.marked(), blocked, "{label}: a bar on every blocked cell"),
+                Glow::Half => assert!(!beams.marked().is_empty(), "{label}: the bars flicker"),
+                Glow::Off => assert!(beams.marked().is_empty() && blocked.is_empty(), "{label}: no bar, the way through open"),
+            }
+        }
+        assert!(changed >= 10, "the scripts changed the gates' cells ({changed})");
+    }
+
+    /// Every script of a room map's own that asks for a `setmetatile` (the gyms' gates and quiz doors, the Hideout's and Silph Co.'s doors,
+    /// Seafoam, Victory Road, the Mansion's switches): run from its first command, in a fresh state and in one with the story's flags set
+    /// (so the branches behind a flag run too), with the metatiles it asks for applied to the map; after each the room's plan stays complete
+    /// (the match is on the map as shipped), and at least the gyms and a door or two were really checked.
+    #[test]
+    fn every_script_s_setmetatile_on_a_room_map_leaves_its_plan_complete() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let world = world();
+        let rooms_here: Vec<&Map> = world.maps.iter().filter(|m| m.indoor && room(m).is_some() && plan(m).complete()).collect();
+        assert!(!rooms_here.is_empty());
+        let (mut ran, mut changed_maps) = (0, std::collections::BTreeSet::new());
+        let mut labels: Vec<&String> = field.labels.keys().collect();
+        labels.sort();
+        for label in labels {
+            let Some(m) = rooms_here.iter().find(|m| label.starts_with(&format!("{}_", m.source))) else { continue };
+            for flags in [false, true] {
+                let mut state = crate::core::State::new(&core, 1, 2);
+                if flags {
+                    for f in 0x21..0x300u16 {
+                        state.events.flag_set(f);
+                    }
+                }
+                let mut map = (*m).clone();
+                let mut vm = match Vm::start(&field, label) {
+                    Ok(vm) => vm,
+                    Err(_) => continue,
+                };
+                let mut changed = false;
+                for _ in 0..4096 {
+                    match vm.run(&field, &core, &mut state, 64) {
+                        Ok(Step::End) | Err(_) => break,
+                        Ok(Step::Host(Host::SetMetatile { x, y, metatile, impassable })) => {
+                            map.set_metatile(Cell(i32::from(x), i32::from(y)), metatile, impassable);
+                            changed = true;
+                        }
+                        Ok(_) => {}
+                    }
+                }
+                ran += 1;
+                if changed {
+                    changed_maps.insert(map.source.clone());
+                    let p = plan(&map);
+                    assert!(p.complete(), "{label} (flags set: {flags}): the room is incomplete after the script (missing {:?}, unclear {:?})", p.missing, p.unclear);
+                }
+            }
+        }
+        assert!(ran > 100, "scripts of room maps were run ({ran})");
+        assert!(changed_maps.contains("VermilionCity_Gym"), "the Vermilion Gym's scripts were checked: {changed_maps:?}");
+        eprintln!("setmetatile on room maps checked: {changed_maps:?}");
+    }
 
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()

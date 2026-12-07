@@ -42,6 +42,8 @@ const F_EYE: u32 = 131072;
 const F_PAINTED_DARKS: u32 = 262144;
 /// The encounter grass's own pieces (their tufts are cleared off a battle's strip, BS-2).
 const F_GRASS: u32 = 524288;
+/// A building's own pieces (the importer's `building` extra): the camera's fade thins them by the building's rule (cutaway.rs, C41).
+const F_BUILDING: u32 = 1048576;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -595,6 +597,7 @@ pub(super) fn swap(
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
+        if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
         if kind == KIND_TREE && !uses_ramp(lg["tex1"].as_str()) {
             // S-6: the importer says what a tree's second picture is: a ramp the light is looked up in, or another
             // colour picture, which is no ramp (read as one it drew the conifers grey-white). A file that does not say

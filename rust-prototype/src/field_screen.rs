@@ -100,7 +100,7 @@ fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
 #[derive(Resource)]
 pub(super) struct Field {
     pub(super) data: Data,
-    vm: Option<Vm>,
+    pub(super) vm: Option<Vm>,
     before: Option<State>,
     name: String,
     /// The speaker follows the script (`SPEAKER_FROM_SCRIPT`): each person it moves or turns becomes the one named.
@@ -164,6 +164,10 @@ pub(super) struct Field {
     pub(super) field_lent: Option<u16>,
     /// The field move's scene while it plays.
     pub(super) fx: Option<FieldMoveFx>,
+    /// D-585: a technique's use whose line is up or whose scene plays (field_move_use.rs).
+    pub(super) hm_use: Option<super::field_move_use::HmUse>,
+    /// The screen shake of the field move's scene this frame, in tiles (field_fx.rs).
+    pub(super) fx_shake: f32,
     /// The scenes of Navel Rock and Birth Island under way (legend.rs): the screen's shaking, the wing beats, the rock's bursting and the
     /// triangle's journey.
     pub(super) legend: firered_native_prototype::legend::Stage,
@@ -300,9 +304,9 @@ impl Field {
     /// How far the lift's ride has moved the picture, in tiles (16 GBA pixels to a tile; lift::shake_pixels): 0 while it is not riding.
     pub(super) fn lift_shake(&self) -> f32 {
         if self.elevator_frames == 0 {
-            return 0.;
+            return self.fx_shake;
         }
-        firered_native_prototype::lift::shake_pixels(self.elevator_elapsed) as f32 / 16.
+        firered_native_prototype::lift::shake_pixels(self.elevator_elapsed) as f32 / 16. + self.fx_shake
     }
 
     /// How far the scenes of legend.rs pan the camera (ShakeScreen's, the rock burst's), in tiles: across to the camera's right and down.
@@ -423,6 +427,8 @@ impl Field {
             hall_of_fame: 0,
             hof_pc: false,
             flash_use: false,
+            hm_use: None,
+            fx_shake: 0.,
             surf_use: None,
             waterfall_use: false,
             flash_open: None,
@@ -1591,7 +1597,7 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 return;
             }
             if let Some(trainer) = trainer {
-                lines.push((format!("Player defeated\n{}!", field.trainer_label), Some("STRINGID_PLAYERDEFEATEDTRAINER1")));
+                lines.push((firered_native_prototype::engine::trainer_end_line(true, player, &field.trainer_label), Some("STRINGID_PLAYERDEFEATEDTRAINER1")));
                 lines.extend(script_text(field, field.vm.as_ref().map_or(0, |vm| vm.battle_defeat_text)));
                 let base = session.data.trainer(trainer).map_or(0, |t| t.prize());
                 let prize = if battle.battle.prize_doubled { base * 2 } else { base };
@@ -1616,7 +1622,7 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                     lines.push((format!("{player} is out of\nusable POKéMON!"), Some("STRINGID_PLAYERWHITEOUT")));
                 }
                 if trainer.is_some() {
-                    lines.push((format!("Player lost against\n{}!", field.trainer_label), Some("STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER")));
+                    lines.push((firered_native_prototype::engine::trainer_end_line(false, player, &field.trainer_label), Some("STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER")));
                 }
             }
         }
@@ -3028,13 +3034,35 @@ pub(super) fn update(
         && field_takes_keys(&field, &simulation.game)
         && firered_native_prototype::flash::due(simulation.world.map(&simulation.game.map), &session.data, &session.state)
     {
+        // D-585: its line first ("A wild STARYU came to help!" / "{MON} used FLASH!"), then the scene (field_move_use.rs).
         if let Some(who) = firered_native_prototype::field_move::doer(&session.data, &session.state, firered_native_prototype::field_move::FLASH, None) {
-            if let Some(species) = who.species(&session.state.party) {
-                let target = simulation.game.position.offset(simulation.game.facing);
-                let move_id = firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::FLASH);
-                field.fx = Some(FieldMoveFx::new(who.slot(), species, move_id, target));
-                field.flash_use = true;
-                simulation.game.script_locked = true;
+            super::field_move_use::begin(&mut field, &mut simulation, &session, firered_native_prototype::field_move::FLASH, who, super::field_move_use::Then::Flash);
+        }
+    }
+    // D-583 / D-585 (Modern): A at a tree, a breakable rock or a boulder: the technique is used at once, no question, and its line is said first
+    // (field_move_use.rs). FireRed original runs the tree's own script from its top, as before.
+    if field.hm_use.is_none() && field.fx.is_none() && field.vm.is_none() {
+        use firered_native_prototype::field_move as fm;
+        let ahead = simulation.game.position.offset(simulation.game.facing);
+        let label = simulation.game.pending_script.as_ref().map(|(l, _)| l.clone());
+        let visit = match label.as_deref() {
+            Some("EventScript_CutTree") => fm::tree_visit(&session.data, &session.state).map(|(e, w)| (fm::CUT, e, w)),
+            Some("EventScript_RockSmash") => fm::rock_visit(&session.data, &session.state).map(|(e, w)| (fm::ROCK_SMASH, e, w)),
+            _ => None,
+        };
+        if let (Some((k, effect, who)), Some(label)) = (visit, label.as_ref()) {
+            if let Some(object) = field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.script == *label).map(|a| a.object.local_id) {
+                if super::field_move_use::begin(&mut field, &mut simulation, &session, k, who, super::field_move_use::Then::Script { effect, object }) {
+                    simulation.game.pending_script = None;
+                }
+            }
+        } else if label.as_deref() == Some("EventScript_StrengthBoulder") && fm::is_on(&session.data, &session.state, fm::STRENGTH) && simulation.game.surf.is_none() {
+            if let Some(who) = fm::doer(&session.data, &session.state, fm::STRENGTH, None) {
+                // FH-6: the flag FireRed's boulder script and its push read stays set for good.
+                session.state.events.flag_set(fm::FLAG_SYS_USE_STRENGTH);
+                if super::field_move_use::begin(&mut field, &mut simulation, &session, fm::STRENGTH, who, super::field_move_use::Then::Strength) {
+                    simulation.game.pending_script = None;
+                }
             }
         }
     }
@@ -3046,30 +3074,7 @@ pub(super) fn update(
         if script == "EventScript_StrengthBoulder" && firered_native_prototype::field_move::is_on(&session.data, &session.state, firered_native_prototype::field_move::STRENGTH) {
             session.state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
         }
-        // FH-5 (Modern): A at a small tree with CUT on cuts it at once, no question: FireRed's own effect script, as the card's CUT runs it.
-        // The same for a breakable rock and ROCK SMASH (FH-5: EventScript_FldEffRockSmash, as the card's ROCK SMASH runs it).
-        let visit = match script.as_str() {
-            "EventScript_CutTree" => firered_native_prototype::field_move::tree_visit(&session.data, &session.state),
-            "EventScript_RockSmash" => firered_native_prototype::field_move::rock_visit(&session.data, &session.state),
-            _ => None,
-        };
-        let script = match visit {
-            Some((effect, who)) => {
-                let ahead = simulation.game.position.offset(simulation.game.facing);
-                match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.script == script) {
-                    Some(thing) => {
-                        field.field_move = Some((thing.object.local_id, who.slot()));
-                        field.field_lent = match who {
-                            firered_native_prototype::field_move::Doer::Lent(species) => Some(species),
-                            firered_native_prototype::field_move::Doer::Team(_) => None,
-                        };
-                        effect.to_string()
-                    }
-                    None => script.clone(),
-                }
-            }
-            None => script.clone(),
-        };
+        let script = script.clone();
         // The object a script is about: the one chosen (a field move in the party card), else the one of this script standing in
         // front of the player (two trees share a script), else the first.
         let ahead = simulation.game.position.offset(simulation.game.facing);
@@ -3195,6 +3200,7 @@ pub(super) fn update(
             field.pc.tick();
             field.teleporter.tick();
             let flash_scene = field.flash_use;
+            field.fx_shake = field.fx.as_ref().and_then(|fx| firered_native_prototype::field_move::index_of(&session.data, fx.move_id).map(|k| firered_native_prototype::field_fx::shake(k, fx.frames))).unwrap_or(0.);
             if let Some(fx) = field.fx.as_mut().filter(|fx| fx.flying) {
                 // FLY: out and standing; the escape scene ends it (escape_scene.rs).
                 fx.frames = (fx.frames + 1).min(firered_native_prototype::field_move::BACK_AT - 1);
@@ -3204,9 +3210,12 @@ pub(super) fn update(
                     // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on. (FLASH's own sound is below.)
                     fx.released = true;
                     if !flash_scene {
-                        // FieldMoveCallback_CutTree: SE_M_CUT; the rock's (FieldCallback_UseRockSmash's effect, 134): SE_M_ROCK_THROW.
-                        let rock = fx.move_id == firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::ROCK_SMASH);
-                        sound.sounds.effect(if rock { "SE_M_ROCK_THROW" } else { "SE_M_CUT" });
+                        // The scene's sound by the technique's table (field_move.rs `sound`): CUT's cut, the rock's throw, STRENGTH's; SURF, WATERFALL
+                        // and FLY have none of their own here (they no longer play CUT's).
+                        let cue = firered_native_prototype::field_move::index_of(&session.data, fx.move_id).and_then(firered_native_prototype::field_move::technique).and_then(|t| t.sound);
+                        if let Some(cue) = cue {
+                            sound.sounds.effect(cue);
+                        }
                     }
                 }
                 if firered_native_prototype::field_move::over(fx.frames) {
@@ -6340,6 +6349,29 @@ mod startup_check_tests {
 mod text_tests {
     /// Script text reaches the screen as the decompilation has it: POKéMON keeps its accent, and the
     /// ellipsis and the male and female signs stay as they are (the font has them all).
+    /// The owner's 0.17.4 find ("it says player ... in a lot of places"): every text of the field's scripts, signs, mail, the PC and the
+    /// rest that holds {PLAYER} says the save's own name (ASH) when it is shown, never "PLAYER", "Player" or the placeholder.
+    #[test]
+    fn every_field_text_with_the_player_in_it_says_the_saves_name() {
+        let field = firered_native_prototype::field::Data::source();
+        let names = ["ASH".to_string(), "GARY".to_string()];
+        let (mut held, mut shown) = (0, 0);
+        for (address, raw) in &field.texts {
+            if !raw.contains("{PLAYER}") {
+                continue;
+            }
+            held += 1;
+            // A text with a control code the field does not port is not shown at all (decode_pages says so); the rest say the name.
+            if let Ok(pages) = super::decode_pages(raw, &[], &names) {
+                shown += 1;
+                let said = pages.join(" ");
+                assert!(said.contains("ASH"), "text {address}: {said}");
+                assert!(!said.contains("PLAYER") && !said.contains("Player") && !said.contains("{PLAYER}"), "text {address}: {said}");
+            }
+        }
+        assert!(held >= 10 && shown * 2 >= held, "the census saw {held} texts, {shown} shown");
+    }
+
     #[test]
     fn script_text_keeps_the_accent_the_ellipsis_and_the_gender_signs() {
         let field = firered_native_prototype::field::Data::source();
@@ -7232,6 +7264,8 @@ mod trainer_battle_tests {
             let mut session = Session::open(Default::default(), false, &mut game, &world);
             let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
             session.state.party.push(mon);
+            // A save whose player chose a name of his own: every line says it, never "RED" or "Player".
+            session.state.player_name = Some("ASH".to_string());
             let mut field = Field::new(0);
             let mut screen = super::super::battle_screen::Screen::new(false);
             start_trainer_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
@@ -7246,8 +7280,8 @@ mod trainer_battle_tests {
         say_battle_end(&mut field, &mut screen, &session);
         say_battle_end(&mut field, &mut screen, &session);
         let prize = session.data.trainer(102).unwrap().prize();
-        assert!(said(&screen, "Player defeated\nBUG CATCHER RICK!"), "{:?}", screen.battle.log);
-        let got = format!("RED got {}\nfor winning!", firered_native_prototype::money(prize));
+        assert!(said(&screen, "ASH defeated\nBUG CATCHER RICK!"), "{:?}", screen.battle.log);
+        let got = format!("ASH got {}\nfor winning!", firered_native_prototype::money(prize));
         assert_eq!(screen.battle.log.iter().filter(|l| **l == got).count(), 1, "{:?}", screen.battle.log);
         assert!(!said(&screen, "OAK: Hm! Excellent!"));
         // The first battle (the Oak-lab rival) won: OAK's lesson after the prize.
@@ -7255,18 +7289,18 @@ mod trainer_battle_tests {
         screen.battle.winner = Some(0);
         say_battle_end(&mut field, &mut screen, &session);
         let at = |screen: &super::super::battle_screen::Screen, p: &str| screen.battle.log.iter().position(|l| l.starts_with(p));
-        assert!(at(&screen, "RED got ").is_some() && at(&screen, "RED got ") < at(&screen, "OAK: Hm! Excellent!"), "{:?}", screen.battle.log);
+        assert!(at(&screen, "ASH got ").is_some() && at(&screen, "ASH got ") < at(&screen, "OAK: Hm! Excellent!"), "{:?}", screen.battle.log);
         // Lost against RICK: out of usable POKéMON, then whom to.
         let (mut field, mut screen, session) = start(102, 0);
         screen.battle.winner = Some(1);
         say_battle_end(&mut field, &mut screen, &session);
-        assert!(said(&screen, "RED is out of\nusable POKéMON!") && said(&screen, "Player lost against\nBUG CATCHER RICK!"), "{:?}", screen.battle.log);
+        assert!(said(&screen, "ASH is out of\nusable POKéMON!") && said(&screen, "ASH lost against\nBUG CATCHER RICK!"), "{:?}", screen.battle.log);
         // The first battle lost: OAK pays (his last page), no whiteout line.
         let (mut field, mut screen, session) = start(326, 9);
         screen.battle.winner = Some(1);
         say_battle_end(&mut field, &mut screen, &session);
         assert!(said(&screen, "However, since you had no warning\nthis time, I'll pay for you."), "{:?}", screen.battle.log);
-        assert!(!said(&screen, "RED is out of\nusable POKéMON!"));
+        assert!(!said(&screen, "ASH is out of\nusable POKéMON!"));
     }
 
     /// The victory scene from the player's win (#408's rest): the won trainer battle's own end lines (say_battle_end), turned into

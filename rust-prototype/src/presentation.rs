@@ -3410,8 +3410,19 @@ fn spawn_scenery(
             }
         } else {
             timed!(sp.terrain, match built {
-                Some((look, plan)) => spawn_room(c, a, meshes, map, look, &plan),
-                None => spawn_map_blocks(c, a, meshes, map, preferences, kit, ground, own),
+                Some((look, plan)) => {
+                    let missing = rooms.missing(map);
+                    if !missing.is_empty() {
+                        info!("[look] {}: built without {}", map.source, missing.join(", "));
+                    }
+                    spawn_room(c, a, meshes, map, look, &plan)
+                }
+                None => {
+                    if map.indoor {
+                        info!("[look] {}: blocks (no room row, or its plan is not complete)", map.source);
+                    }
+                    spawn_map_blocks(c, a, meshes, map, preferences, kit, ground, own)
+                }
             });
         }
         if !panelled {
