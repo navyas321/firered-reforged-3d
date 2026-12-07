@@ -182,12 +182,12 @@ def door_pairs(placed, entry_list, limit):
     return out
 
 
-def _match(things, targets, limit):
-    """Pairs each thing (x, z) with a target (x, z), nearest first, one to one, within `limit` tiles."""
+def _match(things, targets, limit, ok=None):
+    """Pairs each thing (x, z) with a target (x, z), nearest first, one to one, within `limit` tiles (`ok(i, j)`: may thing i take target j)."""
     pairs = sorted(((math.hypot(a[0] - b[0], a[1] - b[1]), i, j) for i, a in enumerate(things) for j, b in enumerate(targets)))
     used_i, used_j, out = set(), set(), {}
     for d, i, j in pairs:
-        if d <= limit and i not in used_i and j not in used_j:
+        if d <= limit and i not in used_i and j not in used_j and (ok is None or ok(i, j)):
             out[i] = j
             used_i.add(i)
             used_j.add(j)
@@ -223,12 +223,16 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
     The report also names the parts (group, lowest vertex) that are not drawn (SF-4: a building, door or sign where
     FireRed has none: "gone_parts") and those placed on an entry ("placed_parts")."""
     found = doors(all_parts)
-    tiles = [e['at'] for e in (entries(fm, maps) if entry_list is None else entry_list)]
+    entry_rows = entries(fm, maps) if entry_list is None else entry_list
+    tiles = [e['at'] for e in entry_rows]
+    kinds = [e.get('kind') for e in entry_rows]
     fixed = DOOR_CORRECTIONS.get(map_id, {})
     for t, (x, z, opening) in fixed.items():
         found = [d for d in found if math.hypot(d['centre'][0] - x, d['centre'][1] - z) > 0.5]
         found.append(dict(centre=(x, z), bbox=(x - 0.5, x + 0.5, z - 0.5, z + 0.5), opening=opening, found=False, tile=t))
-    pairs = _match([d['centre'] for d in found], tiles, limit)
+    # #11 (G25): the Underground Path's hut is no gatehouse: a drawn gate's door is never paired with a hut's entry (Route 5's gate was drawn on the
+    # hut and again, as a stand-in, on the Saffron gate: one building twice).
+    pairs = _match([d['centre'] for d in found], tiles, limit, ok=lambda i, j: not (kinds[j] == 'hut' and found[i].get('kind') == 'gate'))
     moves = []  # (door index, dx, dz)
     report = dict(doors=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], signs=[], unmatched_signs=[],
                   gone_parts=[], placed_parts=[], unmatched_door_list=[], paired=[])

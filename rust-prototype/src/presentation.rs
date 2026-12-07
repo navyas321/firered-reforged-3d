@@ -352,6 +352,7 @@ pub(super) fn setup(
     server: Res<AssetServer>,
     simulation: Res<Simulation>,
 ) {
+    let from = std::time::Instant::now();
     let mut palette = [
         (111, 190, 93),
         (230, 209, 146),
@@ -666,6 +667,7 @@ pub(super) fn setup(
                 }
             });
     });
+    super::title_gate::span("presentation", from);
 }
 fn tree(c: &mut Commands, a: &Art, x: f32, z: f32) {
     block(
@@ -3401,8 +3403,19 @@ fn spawn_scenery(
             c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
         } else {
             timed!(sp.terrain, match built {
-                Some((look, plan)) => spawn_room(c, a, meshes, map, look, &plan),
-                None => spawn_map_blocks(c, a, meshes, map, preferences, kit, ground, own),
+                Some((look, plan)) => {
+                    let missing = rooms.missing(map);
+                    if !missing.is_empty() {
+                        info!("[look] {}: built without {}", map.source, missing.join(", "));
+                    }
+                    spawn_room(c, a, meshes, map, look, &plan)
+                }
+                None => {
+                    if map.indoor {
+                        info!("[look] {}: blocks (no room row, or its plan is not complete)", map.source);
+                    }
+                    spawn_map_blocks(c, a, meshes, map, preferences, kit, ground, own)
+                }
             });
         }
         if !panelled {
@@ -4397,7 +4410,7 @@ pub(super) fn animate(
                 Visibility::Hidden
             };
         }
-        if let Some((at, facing)) = field.actors.displayed(part.id) {
+        if let Some((at, facing)) = field.actors.displayed_apart(part.id) {
             let mut rotation = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
             // The VS SEEKER's marks face the camera (TS-3), and the "X" bars lean over (their tilt).
             if part.emote && part.kind != firered_native_prototype::actors::EMOTE_EXCLAMATION {
