@@ -119,23 +119,23 @@ mod tests {
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":3}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add music that repeats without a gap, FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands, the music of Victory Road, the Pokémon League and the credits and the music of the fight with MEWTWO from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add music that repeats without a gap, FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands, the music of Victory Road, the Pokémon League and the credits, the music of the fight with MEWTWO and sound effects that repeat (the low-HP beep) from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands, the music of Victory Road, the Pokémon League and the credits and the music of the fight with MEWTWO from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands, the music of Victory Road, the Pokémon League and the credits, the music of the fight with MEWTWO and sound effects that repeat (the low-HP beep) from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":4}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands, the music of Victory Road, the Pokémon League and the credits and the music of the fight with MEWTWO from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands, the music of Victory Road, the Pokémon League and the credits, the music of the fight with MEWTWO and sound effects that repeat (the low-HP beep) from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Recipe 7 (BL-3250): the music of NEW GAME's opening.
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands, the music of Victory Road, the Pokémon League and the credits and the music of the fight with MEWTWO from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the music of the opening and the songs trainers play when they spot you, the music of the scenes, the music of riding, the music of Silph Co., Cinnabar Island and the fight with a legendary Pokémon, the music of the Sevii Islands, the music of Victory Road, the Pokémon League and the credits, the music of the fight with MEWTWO and sound effects that repeat (the low-HP beep) from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Older Pokemon too: joined with "and".
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":9},{"group":"letsgo_pokemon","recipe":1}]"#).unwrap();
