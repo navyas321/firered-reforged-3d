@@ -548,6 +548,20 @@ impl Field {
     pub fn active(&self) -> bool {
         self.vm.is_some()
     }
+    /// The field is still taking a map in: its entry scripts are not all looked at, or a screen fade of a script is running or held. The map
+    /// is not what the player sees until this is over (scenery_loaded.rs waits for it).
+    pub(super) fn in_transition(&self) -> bool {
+        self.entering || !self.entry.is_empty() || self.fade.active() || self.fade.is_held()
+    }
+    /// A test's way to have the field mid-entry.
+    #[cfg(test)]
+    pub(super) fn begin_entering(&mut self) {
+        self.entering = true;
+    }
+    #[cfg(test)]
+    pub(super) fn entering_over(&mut self) {
+        self.entering = false;
+    }
     /// The model key of the thing shown in a close look (exhibit.rs), while the script that opened it is still running.
     pub(super) fn exhibit(&self) -> Option<&str> {
         self.exhibit.as_deref().filter(|_| self.vm.is_some())
