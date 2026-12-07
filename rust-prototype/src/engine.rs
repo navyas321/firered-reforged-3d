@@ -612,6 +612,9 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (54, "TRUANT: battle_script_commands.c 5003, battle_util.c 1868 (every other turn the holder loafs); data/abilities.ts truant"),
     (59, "FORECAST: battle_util.c 1739-1742, 2290 (CASTFORM's form follows the weather); data/abilities.ts forecast"),
     (77, "AIR LOCK: weather_has_effect (battle_util.c: no weather effect while it is on the field); data/abilities.ts airlock"),
+    (86, "SIMPLE: its stat changes doubled (change_stat_buffs; data/abilities.ts simple onChangeBoost); FireRed has no SIMPLE"),
+    (89, "IRON FIST: a punching move's power 4915/4096 (calculate_base_damage; data/abilities.ts ironfist); FireRed has no IRON FIST"),
+    (76, "CACOPHONY: no battle read in FireRed's code (decomp: its name and description only), so no effect, built as that; ability_forms Same"),
     (185, "PARENTAL BOND: a damaging single-target move hits twice, the second at a quarter of the damage (data/abilities.ts 3171-3188; sim/battle-actions.ts 1796-1800 modifyDamage: the bond modifier 0.25 after the +2), on the scripts that end in BattleScript_EffectHit and its entries (BattleScript_ModernParentalBond)"),
 ];
 
@@ -3196,6 +3199,10 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
         }
         if ability == 178 && flag("FLAG_PULSE") {
             power = battle::modern_modify(u32::from(power), 3, 2) as u16;
+        }
+        // IRON FIST (data/abilities.ts ironfist, onBasePower 4915/4096): a punching move.
+        if ability == 89 && flag("FLAG_PUNCH") {
+            power = battle::modern_modify(u32::from(power), 4915, 4096) as u16;
         }
     } else if (r.mv.move_type == 13 && b.mons.iter().any(|m| m.status3 & STATUS3_MUDSPORT != 0))
         || (r.mv.move_type == 10 && b.mons.iter().any(|m| m.status3 & STATUS3_WATERSPORT != 0))
@@ -15568,7 +15575,7 @@ mod tests {
         got.sort_unstable();
         assert_eq!(got, want);
         // What waits only shrinks: the abilities not built, with a difference.
-        assert!(count(Forms::Waiting) <= 11, "abilities that wait unbuilt with a difference (none since 0.17.2; the count only shrinks)");
+        assert!(count(Forms::Waiting) == 0, "abilities that wait unbuilt with a difference (none since 0.17.2)");
         assert_eq!(count(Forms::Same) + count(Forms::Both) + count(Forms::Waiting), 77);
         // The abilities of the kinds in the game (the first 151 among them) are each `Same` or `Both` or built: none waits.
         let (d, _) = data();
@@ -16700,6 +16707,40 @@ and found its ORAN BERRY!"), "{:?}", go(true));
             assert!(coat * 10 <= plain * 6, "FUR COAT on a physical hit (modern {modern}): {plain} {coat}");
             let (plain, coat) = (hit(0, "MOVE_EMBER", 0), hit(0, "MOVE_EMBER", 169));
             assert_eq!(plain, coat, "FUR COAT leaves a special hit (modern {modern})");
+        }
+    }
+
+    /// IRON FIST (an added ability, the simulator's data/abilities.ts ironfist: a punching move's power 4915/4096) through the
+    /// battle: FIRE PUNCH hits about a fifth harder, a move that is no punch (EMBER) is as it was, and under FireRed's rules the
+    /// ability does nothing. The three abilities of this piece stand on the whole-built list.
+    #[test]
+    fn iron_fist_acts_on_a_punch_under_modern_abilities_only() {
+        let (d, all) = data();
+        for modern in [false, true] {
+            let rules = if modern { all.with_modern_numbers().unwrap() } else { all.clone() };
+            let hit = |ability: u8, mv: &str| {
+                let mut b = Battle::new(&d, 9);
+                under_rules(&mut b, modern);
+                b.mons[0] = mon(&d, "Pidgey", 40, &[mv], &all);
+                b.mons[0].ability = ability;
+                b.mons[1] = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
+                b.mons[1].types = [0, 0];
+                b.mons[1].ability = 0;
+                b.mons[1].stats[0] = 999;
+                b.mons[1].hp = 999;
+                told_move(&mut b, &rules, 0, false, serde_json::json!({})).unwrap();
+                999 - b.mons[1].hp
+            };
+            let (plain, fist) = (hit(0, "MOVE_FIRE_PUNCH"), hit(89, "MOVE_FIRE_PUNCH"));
+            if modern {
+                assert!(plain > 0 && fist * 100 >= plain * 115 && fist * 100 <= plain * 125, "IRON FIST on FIRE PUNCH: {plain} {fist}");
+            } else {
+                assert_eq!(plain, fist, "FireRed's abilities have no IRON FIST");
+            }
+            assert_eq!(hit(0, "MOVE_EMBER"), hit(89, "MOVE_EMBER"), "no punch, no change (modern {modern})");
+        }
+        for ability in [86, 89, 76] {
+            assert!(ability_whole(ability), "ability {ability} is on the whole-built list");
         }
     }
 

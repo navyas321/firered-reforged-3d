@@ -253,6 +253,9 @@ def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
     # The pulse flag, for MEGA LAUNCHER (an added ability) under Modern.
     if flags.get('pulse'):
         fire.append('FLAG_PULSE')
+    # The punch flag, for IRON FIST (an added ability) under Modern.
+    if flags.get('punch'):
+        fire.append('FLAG_PUNCH')
     # KING'S ROCK: as most of FireRed's own damaging moves with the same effect (MM-9: FireRed's items).
     if m.get('category') != 'Status' and effect in kings_rock:
         fire.append('FLAG_KINGS_ROCK_AFFECTED')
