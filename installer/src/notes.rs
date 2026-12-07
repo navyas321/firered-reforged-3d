@@ -479,7 +479,13 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
             // The gains of the rows the import lacks; a group whose rows name no gain at all lists what they add.
             State::CanBeImproved(rows) if r.rows.iter().any(|row| row.gains.is_some()) => Some(rows.iter().filter_map(|row| row.gains.clone()).collect::<Vec<_>>()),
             State::CanBeImproved(_) => Some(s.adds()),
-            State::Damaged => Some(vec!["the scenery files this install is missing".to_string()]),
+            State::Damaged => Some(vec![format!("the {} files this install is missing", match r.group.as_str() {
+                "letsgo_scenery" => "scenery",
+                "letsgo_rooms" => "room",
+                "letsgo_pokemon" => "Pokémon",
+                "letsgo_people" => "people",
+                _ => "game",
+            })]),
             _ => None,
         })
         .flatten()
