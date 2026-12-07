@@ -11,8 +11,46 @@
 //! a row. Until then a plain veil covers the window. It never waits for ever: after `LONGEST` seconds it opens.
 
 use bevy::prelude::*;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Instant;
 
-use super::{ui_icons::Icons, ui_tokens::Fonts, Simulation};
+use super::{models, ui_icons::Icons, ui_tokens::Fonts, Simulation};
+
+// ---- The start's own times (design/LAUNCHER-STARTUP-whole-fix.md, ST-11) ------------------------------------------------------
+
+/// The lines of this start, each "[start] ...", written to standard error as they come and to `startup-log.txt` at the lift.
+static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Time spent in named parts of the start before the first frame (name, milliseconds), summed.
+static SPANS: Mutex<Vec<(&'static str, u128)>> = Mutex::new(Vec::new());
+/// When each file was first asked for (path, milliseconds since the start): the slowest file is read from it.
+static ASKED: Mutex<Option<HashMap<String, u128>>> = Mutex::new(None);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// One line of the start's log (the text after "[start] ").
+pub fn note(text: impl AsRef<str>) {
+    let line = format!("[start] {}", text.as_ref());
+    eprintln!("{line}");
+    lock(&LINES).push(line);
+}
+
+/// Adds the time since `from` to the part called `name` (a Startup system's own time).
+pub fn span(name: &'static str, from: Instant) {
+    let ms = from.elapsed().as_millis();
+    let mut spans = lock(&SPANS);
+    match spans.iter_mut().find(|(n, _)| *n == name) {
+        Some((_, total)) => *total += ms,
+        None => spans.push((name, ms)),
+    }
+}
+
+/// A file was asked for (`models::load_glb`): the first ask of each path is kept.
+pub fn asked(path: &str) {
+    lock(&ASKED).get_or_insert_with(HashMap::new).entry(path.to_string()).or_insert_with(super::gpu_watch::since_start);
+}
 
 /// Frames in a row with everything ready before the title is shown (the first full frame is then already drawn behind the veil).
 pub const CALM_FRAMES: u32 = 3;
@@ -75,6 +113,7 @@ impl Plugin for TitleGatePlugin {
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
             render.add_systems(ExtractSchedule, report_pipelines);
         }
+        app.init_resource::<StartLog>().add_systems(PreStartup, || note(format!("app built at {} ms", super::gpu_watch::since_start()))).add_systems(Update, trace.after(super::presentation::rebuild));
         if self.0 {
             app.add_systems(Startup, cover).add_systems(Update, update.after(super::presentation::rebuild));
         }
@@ -126,6 +165,134 @@ fn update(
         }
     }
 }
+
+/// What the view's files and people stand at: how many there are and how many are over (loaded, or failed: nothing waits for a file
+/// that is not coming).
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(super) struct Snap {
+    pub scenes: usize,
+    pub scenes_over: usize,
+    pub people: usize,
+    pub people_over: usize,
+    pub roots: usize,
+    pub roots_over: usize,
+}
+
+impl Snap {
+    /// Files and people not over yet.
+    pub fn pending(&self) -> usize {
+        (self.scenes - self.scenes_over) + (self.people - self.people_over) + (self.roots - self.roots_over)
+    }
+    /// Everything that is over, counted: only ever grows while the same things are held.
+    pub fn over(&self) -> usize {
+        self.scenes_over + self.people_over + self.roots_over
+    }
+}
+
+/// The files and people of the view, counted: the scene files of the drawn maps, the people and Pokemon (not the warm-up's or the look
+/// report's), and every scene root in the world.
+pub(super) fn snapshot(server: &AssetServer, residency: &models::SceneResidency, roots: &Query<&SceneRoot>, people: &Query<&models::Character>) -> Snap {
+    let mut snap = Snap::default();
+    for h in residency.now.iter().filter_map(|id| residency.handles.get(id)).flatten() {
+        snap.scenes += 1;
+        snap.scenes_over += usize::from(models::load_over(server, h));
+    }
+    for r in roots {
+        snap.roots += 1;
+        snap.roots_over += usize::from(models::load_over(server, &r.0));
+    }
+    for c in people.iter().filter(|c| c.counts_for_title()) {
+        snap.people += 1;
+        snap.people_over += usize::from(c.load_over());
+    }
+    snap
+}
+
+/// The marks of this start, kept until the log is written.
+#[derive(Resource, Default)]
+pub struct StartLog {
+    frames: u32,
+    world_at: Option<u128>,
+    files_at: Option<u128>,
+    pipelines_at: Option<u128>,
+    /// When each scene file was seen over (milliseconds since the start), for the slowest.
+    over_at: HashMap<String, u128>,
+    /// The lift: its frame, and what stood then.
+    lift: Option<(u32, Snap, usize)>,
+    /// Frames since the lift in which a pipeline waited.
+    pipelines_after: u32,
+    written: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn trace(
+    mut log: ResMut<StartLog>,
+    gate: Res<TitleGate>,
+    idle: Res<PipelinesIdle>,
+    s: Res<Simulation>,
+    server: Res<AssetServer>,
+    residency: Res<models::SceneResidency>,
+    roots: Query<&SceneRoot>,
+    people: Query<&models::Character>,
+    visible: Query<&ViewVisibility>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+) {
+    if log.written {
+        return;
+    }
+    let now = super::gpu_watch::since_start();
+    log.frames += 1;
+    if log.frames == 1 {
+        let startup: Vec<String> = lock(&SPANS).iter().map(|(n, ms)| format!("{n} {ms}")).collect();
+        note(format!("first frame at {now} ms (startup systems: {})", startup.join(", ")));
+        let focused = windows.single().is_ok_and(|w| w.focused);
+        note(format!("window visible at {now} ms (focused {})", if focused { "yes" } else { "no" }));
+    }
+    let snap = snapshot(&server, &residency, &roots, &people);
+    if log.world_at.is_none() && !s.dirty {
+        log.world_at = Some(now);
+        note(format!("world built at {now} ms ({} maps drawn)", residency.now.len()));
+    }
+    for h in residency.now.iter().filter_map(|id| residency.handles.get(id)).flatten() {
+        if let Some(path) = h.path().map(|p| p.path().to_string_lossy().to_string()) {
+            if !log.over_at.contains_key(&path) && models::load_over(&server, h) {
+                log.over_at.insert(path, now);
+            }
+        }
+    }
+    if log.files_at.is_none() && log.world_at.is_some() && snap.pending() == 0 && snap.scenes + snap.people > 0 {
+        log.files_at = Some(now);
+        let asked = lock(&ASKED).clone().unwrap_or_default();
+        let slowest = log.over_at.iter().filter_map(|(p, over)| asked.get(p).map(|a| (p.clone(), over.saturating_sub(*a)))).max_by_key(|(_, ms)| *ms);
+        let slowest = slowest.map_or(String::new(), |(p, ms)| format!("; slowest {p} {ms} ms"));
+        note(format!("files over at {now} ms (scenes {} of {}, people {} of {}, scene roots {} of {}{slowest})", snap.scenes_over, snap.scenes, snap.people_over, snap.people, snap.roots_over, snap.roots));
+    }
+    if log.pipelines_at.is_none() && idle.0 && log.world_at.is_some() {
+        log.pipelines_at = Some(now);
+        note(format!("pipelines idle at {now} ms"));
+    }
+    let drawn = visible.iter().filter(|v| v.get()).count();
+    if log.lift.is_none() && gate.open() {
+        let frames = log.frames;
+        log.lift = Some((frames, snap, drawn));
+        note(format!("title shown at {now} ms ({frames} frames; {} files and people not over, {} things drawn)", snap.pending(), drawn));
+    }
+    if let Some((at, then, drawn_then)) = log.lift {
+        if !idle.0 {
+            log.pipelines_after += 1;
+        }
+        if log.frames >= at + AFTER_FRAMES {
+            let files = snap.over().saturating_sub(then.over());
+            note(format!("after the lift: {files} files, {} frames with a pipeline waiting, drawn {drawn_then} then {drawn}", log.pipelines_after));
+            let lines = lock(&LINES).clone();
+            firered_native_prototype::crash_log::record_start(&lines);
+            log.written = true;
+        }
+    }
+}
+
+/// Frames after the lift that the "after the lift" line looks at (the pop-in number).
+pub const AFTER_FRAMES: u32 = 120;
 
 #[cfg(test)]
 mod tests {

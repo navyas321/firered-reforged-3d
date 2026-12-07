@@ -202,12 +202,17 @@ pub(super) fn drive(
     ),
     (texts, nodes, children, report, welcome): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
     (figures, music, catalog): (Query<&ComputedNode, With<super::welcome_screen::StageFigure>>, Res<super::music::Music>, Res<super::models::Catalog>),
-    (residency, server): (Res<super::models::SceneResidency>, Res<AssetServer>),
+    (residency, server, gate): (Res<super::models::SceneResidency>, Res<AssetServer>, Option<Res<super::title_gate::TitleGate>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     sm.frames += 1;
     sm.t += 1;
+    // Started as a player starts (ST-12): nothing is pressed or pictured while the title's gate is held; the first step's clock starts at the lift.
+    if !super::title_gate::allows(gate.as_deref()) {
+        sm.t = 0;
+        return;
+    }
     // The first screen is pictured once its place is drawn: the step's clock stays ten frames short of the picture
     // until the map's Let's Go scenery has loaded (a picture in the run's first second showed the buildings' shadows
     // only), ten seconds at most.
