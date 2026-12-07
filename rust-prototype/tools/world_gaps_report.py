@@ -414,6 +414,7 @@ _bush = {}
 
 
 BUSH_REACH = 0.56  # world_fill.rs
+BUSH_MIN_SIZE = 0.85  # world_fill.rs
 SPILL = 0.22  # world_fill.rs
 BUSH_SCALE = 0.48  # world_fill.rs
 CAVE_BUSH_SCALE = 0.6  # world_fill.rs: a cave keeps its released look
@@ -777,6 +778,9 @@ def main(argv=None):
         wfile = os.path.join(a.assets, 'letsgo', wall_faces.walls_name(i))
         walls = {tuple(c) for c in json.load(open(wfile, encoding='utf-8'))['cells']} if i in lg and os.path.exists(wfile) else set()
         for x, z, kind in fillers(m, lambda x, z: 0.0 if (x, z) in walls else share.get((x, z), 0.0), kit_pass, trees, centred):
+            cave = m.get('map_type') == 'MAP_TYPE_UNDERGROUND'
+            if kind == 'bush' and bush_spot((x, z), bxs, cave)[2] < BUSH_MIN_SIZE and not is_tree(m, m['cells'][z * len(m['tiles'][0]) + x] & 0x3ff):
+                kind = 'block'   # world_fill.rs bush_is_block (D-703): a wall or rock cell whose bush a building shoves aside draws FireRed's block
             if kind == 'bush':
                 cave = m.get('map_type') == 'MAP_TYPE_UNDERGROUND'
                 bx, bz, size = bush_spot((x, z), bxs, cave)

@@ -193,6 +193,16 @@ pub fn bare_signposts(m: &Map, model_signs: &[Cell], from_cells: bool, filled: &
 /// rise). Let's Go's small tree at BUSH_SCALE with its size jitter up to 1.08.
 pub const BUSH_REACH: f32 = 0.56;
 
+/// D-703: the undergrowth of a blocked cell that is no tree tile, shoved by a building beside it (`bush_spot`) below this size,
+/// shows under half of its cell: FireRed's tile there is a wall or a rock, so the cell draws FireRed's own block (the kit's
+/// stone). A tree tile's cell always draws its undergrowth, whatever the size.
+pub const BUSH_MIN_SIZE: f32 = 0.85;
+
+/// Whether the bush of `cell`, of `size` (`bush_spot`), gives way to FireRed's own block (D-703, BUSH_MIN_SIZE).
+pub fn bush_is_block(m: &Map, cell: Cell, size: f32) -> bool {
+    size < BUSH_MIN_SIZE && !is_tree(m, metatile(m, cell.0, cell.1))
+}
+
 /// The most a filler's crown reaches past the edge of its cell (tiles).
 pub const SPILL: f32 = 0.22;
 
@@ -1048,6 +1058,17 @@ mod tests {
             assert!(!bare_face(&m, x, 1, &spots) || f.iter().any(|c| c.0 == Cell(x, 1)), "cell {x} of the lawn's edge shows nothing");
         }
         assert!(f.iter().all(|c| tile(&m, c.0 .0, c.0 .1) == b'X'), "no filler on an open cell");
+    }
+
+    /// D-703: a tree tile always draws its undergrowth; a wall or rock cell whose bush a building shoves aside draws the block.
+    #[test]
+    fn a_shoved_bush_is_a_block_only_off_a_tree_tile() {
+        let tree = 0x0e | 1 << 10;
+        let mut m = map(&["XX"], vec![tree, 1]);
+        m.tree_metatiles = Some(vec![0x0e]);
+        assert!(!bush_is_block(&m, Cell(0, 0), 0.3), "a tree tile keeps its undergrowth");
+        assert!(bush_is_block(&m, Cell(1, 0), 0.3), "a wall cell shoved aside draws the block");
+        assert!(!bush_is_block(&m, Cell(1, 0), 1.0), "a bush of full size is undergrowth");
     }
 
     #[test]
