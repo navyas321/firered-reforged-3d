@@ -1868,6 +1868,41 @@ mod tests {
         assert!([Cell(10, 2), Cell(10, 3)].iter().all(|c| bedroom.warps.iter().any(|x| x.at == *c)), "both cells beside the stairwell warp down");
     }
 
+    /// Every pair of stairs (the stairs of one floor whose warp leads to the stairs of another, which lead back) is one going up and one going
+    /// down, never both up and never both down (owner 12-07). Found from the world's warps and the drawn plan of both floors.
+    #[test]
+    fn a_pair_of_stairs_is_one_up_and_one_down() {
+        let w = world();
+        let drawn = |m: &Map, to: &str| -> Vec<bool> {
+            let p = plan(m);
+            p.pieces
+                .iter()
+                .filter(|q| q.stairs.is_some())
+                .filter(|q| m.warps.iter().any(|x| x.map == to && q.cells.iter().any(|c| (c.0 - x.at.0).abs() + (c.1 - x.at.1).abs() <= 1)))
+                .map(|q| q.stairs.unwrap().0)
+                .collect()
+        };
+        let (mut pairs, mut bad): (usize, Vec<String>) = (0, Vec::new());
+        for a in w.maps.iter().filter(|m| m.indoor) {
+            for b_id in a.warps.iter().map(|x| x.map.clone()).collect::<std::collections::BTreeSet<_>>() {
+                let b = w.map(&b_id);
+                if !b.indoor || a.id >= b.id {
+                    continue;
+                }
+                let (up_a, up_b) = (drawn(a, &b.id), drawn(b, &a.id));
+                // A pair: each side draws one set of stairs to the other (a floor with two stairs to the same floor is its own case).
+                if up_a.len() == 1 && up_b.len() == 1 {
+                    pairs += 1;
+                    if up_a[0] == up_b[0] {
+                        bad.push(format!("{} and {}: both drawn {}", a.id, b.id, if up_a[0] { "up" } else { "down" }));
+                    }
+                }
+            }
+        }
+        assert!(pairs > 10, "the pairs were found ({pairs})");
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     /// Stairs point the way they go: a stairs' warp to a floor above is drawn going up, one to a floor below going down.
     #[test]
     fn stairs_point_the_way_they_go() {
