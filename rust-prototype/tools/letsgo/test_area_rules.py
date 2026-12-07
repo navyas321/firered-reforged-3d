@@ -138,3 +138,32 @@ def test_a_patch_of_grass_is_cells_side_by_side():
     # S-7: a diagonal touch is not a patch.
     got = sorted(sorted(p) for p in area_rules.patches({(0, 0), (1, 0), (1, 1), (5, 5), (6, 6)}))
     assert got == [[(0, 0), (1, 0), (1, 1)], [(5, 5)], [(6, 6)]]
+
+
+def test_a_buildings_sill_is_never_below_its_ground():
+    # R-15 census: over slopes, a building placed on its door stands with every foundation vertex at or above the ground under it (up to the lift cap);
+    # the old rule (the ground at the door alone) sank the uphill side into the hill (Route 2).
+    foundation = [('x', ((0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 0.0, 2.0))), ('x', ((0.0, 0.0, 0.0), (2.0, 0.0, 2.0), (0.0, 0.0, 2.0))),
+                  ('x', ((0.0, 0.0, 0.0), (2.0, 3.0, 0.0), (0.0, 3.0, 2.0)))]
+    parts = [dict(kind='building', key=(0, 1), centre=(1, 1), bbox=(0, 2, 0, 2), tris=foundation, low=0.0, path='')]
+    src, dst = (1.0, 0.0), (5.0, 5.0)
+    for slope in (0.0, 0.05, 0.2, 0.4, 2.0):
+        for k in (1.0, 0.8):
+            ground = lambda x, z, s=slope: s * (z - 5.0)
+            dy = area_rules.sill_dy(parts, src, dst, k, ground, 0.0)
+            at_door = ground(*dst)
+            assert dy >= at_door - 1e-9, (slope, k)
+            assert dy <= at_door + area_rules.SILL_LIFT_MAX + 1e-9, (slope, k)
+            for _, tri in foundation[:2]:
+                for v in tri:
+                    g = ground(dst[0] + k * (v[0] - src[0]), dst[1] + k * (v[2] - src[1]))
+                    assert dy + k * v[1] >= min(g, at_door + area_rules.SILL_LIFT_MAX) - 1e-9, (slope, k, v)
+
+
+def test_nothing_of_the_ground_or_border_is_above_the_horizon_band():
+    # R-15b census: ground, paving and border parts above the highest ground by more than the reach are sky; the rest of the kinds are left alone.
+    top = 10.0
+    for kind in ('ground', 'paving', 'border'):
+        assert not area_rules.in_the_sky(kind, top + area_rules.SKY_REACH, top)
+        assert area_rules.in_the_sky(kind, top + area_rules.SKY_REACH + 0.01, top)
+    assert not area_rules.in_the_sky('building', top + 100, top) and not area_rules.in_the_sky('tree', top + 100, top)

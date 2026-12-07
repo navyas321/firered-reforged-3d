@@ -1544,12 +1544,15 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 if target is None or t[1](xt, zt) < 0.999 or y * s > target + 0.03:
                     return False
             return True
+        sky_ground_max = (max(max(row) for row in old) if old else 0.0) + md['offset'] + map_offset
         def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes):
             x, z = c[0] * s + tx, c[1] * s + tz
             if area_rules.seam_cuts(scenery_kinds.kind(name), area_rules.beyond(seam, x, z)):
                 return True
             kind = scenery_kinds.kind(name)
             cell = area_rules.cell_of(x, z)
+            if area_rules.in_the_sky(kind, c[2] * s + md['offset'] + map_offset, sky_ground_max):
+                return True                                                  # R-15b: a ground or border triangle above the horizon band
             if scenery_kinds.is_encounter_grass(name) and (cell not in g_cells or cell in kit_grass):
                 return True                                                  # SF-8, S-7
             if kind == 'water' and (cell in bridge_cells or any(b[0] <= x <= b[1] and b[2] <= z <= b[3] for b in fountain_boxes)):
