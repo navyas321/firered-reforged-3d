@@ -38,24 +38,12 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 
 ## A look at the game
 
-| | |
-|---|---|
-| ![Viridian City](docs/screenshots/reforged-viridian-city.jpg) | ![Pewter City](docs/screenshots/reforged-pewter-city.jpg) |
-| *Viridian City in Let's Go's scenery.* | *Pewter City, on the way to Brock's Gym.* |
-| ![The Pewter Museum](docs/screenshots/reforged-pewter-museum.jpg) | ![The Pewter Museum from above](docs/screenshots/reforged-pewter-museum-top.jpg) |
-| *The Museum's ground floor: Let's Go's reception counter, bookcases and glass cases.* | *The Museum's ground floor plan, seen from above.* |
-| ![Route 2](docs/screenshots/reforged-route2.jpg) | ![Viridian Forest](docs/screenshots/reforged-viridian-forest.jpg) |
-| *Route 2, between Viridian City and the forest.* | *Viridian Forest, with its trees and grass.* |
-| ![A following ARCANINE](docs/screenshots/reforged-follower-walking.jpg) | ![A following PIDGEOT](docs/screenshots/reforged-follower-flying.jpg) |
-| *A Pokémon that follows you: ARCANINE walks beside you.* | *A flier such as PIDGEOT flies above you.* |
-| ![A move's look](docs/screenshots/reforged-move-look.jpg) | ![Fishing](docs/screenshots/reforged-fishing.jpg) |
-| *Every move has its own look and sound.* | *Fishing in Viridian City's pond.* |
-| ![A first catch](docs/screenshots/reforged-first-catch.jpg) | ![A trainer's battle begins](docs/screenshots/reforged-battle-start.jpg) |
-| *A first catch opens its POKéDEX page.* | *A trainer's battle opens face to face, as in Let's Go.* |
-| ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) | ![Viridian City's Mart](docs/screenshots/reforged-mart-room.jpg) |
-| *Healing at a Pokémon Center: your team's balls on the machine.* | *Viridian City's Mart, built from Let's Go's furniture.* |
-| ![The start menu](docs/screenshots/screen-start-menu.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
-| *The start menu, with your team.* | *OPTION's RULES: Modern, FireRed original, or your own mix.* |
+<table>
+<tr><td width="50%"><img src="docs/screenshots/reforged-viridian-city.jpg" width="100%" alt="Viridian City in Let's Go's scenery"><br><sub>Viridian City in Let's Go's scenery</sub></td><td width="50%"><img src="docs/screenshots/reforged-wild.jpg" width="100%" alt="Route 1, with wild Pidgey in the grass"><br><sub>Route 1, with wild Pidgey in the grass</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/reforged-viridian-forest.jpg" width="100%" alt="Viridian Forest, with its trees and grass"><br><sub>Viridian Forest, with its trees and grass</sub></td><td width="50%"><img src="docs/screenshots/reforged-move-look.jpg" width="100%" alt="Every move has its own look and sound"><br><sub>Every move has its own look and sound</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/reforged-follower-flying.jpg" width="100%" alt="A flier such as PIDGEOT flies above you"><br><sub>A flier such as PIDGEOT flies above you</sub></td><td width="50%"><img src="docs/screenshots/reforged-follower-walking.jpg" width="100%" alt="ARCANINE walks beside you"><br><sub>ARCANINE walks beside you</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/reforged-center.jpg" width="100%" alt="Healing at a Pokémon Center"><br><sub>Healing at a Pokémon Center</sub></td><td width="50%"><img src="docs/screenshots/reforged-mart-room.jpg" width="100%" alt="Viridian City's Mart, from Let's Go's furniture"><br><sub>Viridian City's Mart, from Let's Go's furniture</sub></td></tr>
+</table>
 
 **[More pictures](docs/PICTURES.md):** the opening, more routes and rooms, battles and every screen.
 

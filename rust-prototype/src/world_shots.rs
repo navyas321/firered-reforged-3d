@@ -278,6 +278,25 @@ mod tests {
         assert!(files >= 3, "the three 0.19.0 look designs ship their shots files");
     }
 
+    /// The README's eight slots (`tools/readme-slots.json`): eight of them, and each slot taken by shots has at least two candidates in `shots/readme.json`
+    /// (the best-looking is chosen; the hero photo three), unless it reuses a picture we already have.
+    #[test]
+    fn the_readme_slots_have_candidates() {
+        let slots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("tools/readme-slots.json").unwrap()).unwrap();
+        let shots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("shots/readme.json").unwrap()).unwrap();
+        let slots = slots.as_array().unwrap();
+        assert_eq!(slots.len(), 9, "the README holds the hero photo and a grid of eight");
+        for slot in slots {
+            let n = slot["slot"].as_u64().unwrap();
+            let have = shots.as_array().unwrap().iter().filter(|s| s["slot"].as_u64() == Some(n)).count();
+            if slot["how"] == "shots" && slot["reused_from"].is_null() {
+                let need = if n == 0 { 3 } else { 2 };
+                assert!(have >= need, "slot {n} has {have} candidate(s), it needs at least {need}");
+            }
+        }
+        assert!(shots.as_array().unwrap().iter().all(|s| s["window"].as_bool() == Some(true)), "every README picture keeps the HUD (the whole window, not the bare scene)");
+    }
+
     #[test]
     fn shots_parse_and_the_compass_turns_the_camera() {
         let shots = parse(r#"[{"name": "a", "map": "pallet", "x": 12.5, "z": 0.5, "look": 90, "pitch": 1.5, "boom": 9},

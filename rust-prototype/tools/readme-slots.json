@@ -1,0 +1,84 @@
+[
+ {
+  "slot": 0,
+  "title": "hero",
+  "caption": "The main photo",
+  "how": "shots",
+  "stand_in": "docs/screenshots/reforged-hero.jpg",
+  "image": "docs/screenshots/readme-hero.jpg",
+  "reused_from": null,
+  "retake": true
+ },
+ {
+  "slot": 1,
+  "title": "A town",
+  "caption": "Cerulean City in Let's Go's scenery",
+  "how": "shots",
+  "stand_in": "docs/screenshots/reforged-viridian-city.jpg",
+  "image": "docs/screenshots/readme-1.jpg",
+  "reused_from": null
+ },
+ {
+  "slot": 2,
+  "title": "A route with tall grass",
+  "caption": "Route 1: wild Pokemon in the tall grass",
+  "how": "shots",
+  "stand_in": "docs/screenshots/reforged-wild.jpg",
+  "image": "docs/screenshots/readme-2.jpg",
+  "reused_from": null
+ },
+ {
+  "slot": 3,
+  "title": "Viridian Forest",
+  "caption": "Inside Viridian Forest",
+  "how": "shots",
+  "stand_in": "docs/screenshots/reforged-viridian-forest.jpg",
+  "image": "docs/screenshots/readme-3.jpg",
+  "reused_from": null
+ },
+ {
+  "slot": 4,
+  "title": "A battle mid-move",
+  "caption": "A move's own look and sound",
+  "how": "battle-looks-smoke",
+  "stand_in": "docs/screenshots/reforged-move-look.jpg",
+  "image": "docs/screenshots/readme-4.jpg",
+  "reused_from": null
+ },
+ {
+  "slot": 5,
+  "title": "Riding a Pokemon",
+  "caption": "Riding a Pokemon across the world",
+  "how": "ride-smoke",
+  "stand_in": "docs/screenshots/reforged-follower-flying.jpg",
+  "image": "docs/screenshots/readme-5.jpg",
+  "reused_from": null
+ },
+ {
+  "slot": 6,
+  "title": "A follower",
+  "caption": "A Pokemon that follows you",
+  "how": "story",
+  "stand_in": "docs/screenshots/reforged-follower-walking.jpg",
+  "image": "docs/screenshots/readme-6.jpg",
+  "reused_from": null
+ },
+ {
+  "slot": 7,
+  "title": "A room",
+  "caption": "A Pokemon Center, built from Let's Go's furniture",
+  "how": "shots",
+  "stand_in": "docs/screenshots/reforged-center.jpg",
+  "image": "docs/screenshots/readme-7.jpg",
+  "reused_from": null
+ },
+ {
+  "slot": 8,
+  "title": "The S.S. ANNE",
+  "caption": "The S.S. ANNE at Vermilion's dock",
+  "how": "shots",
+  "stand_in": "docs/screenshots/reforged-mart-room.jpg",
+  "image": "docs/screenshots/readme-8.jpg",
+  "reused_from": null
+ }
+]
