@@ -109,16 +109,34 @@ def main(argv):
             print('  %s first: %s' % (k, v[:6]))
 
 
-def ship_rooms(proto):
-    """S12: the S.S. ANNE's rooms, one line each, from the room plans the game draws (room-plans.json): the ways through drawn as a made door, the
-    portholes kept (S4 takes none from a wall that holds a door), and the stairs. A count that gets worse is a fault."""
-    plans = json.load(open(os.path.join(proto, 'room-plans.json'), encoding='utf-8'))['rooms']
+def ship_rooms_in(plans, say=lambda line: None):
+    """The count over some room plans (the file's `rooms` table): cabin doors, portholes kept and stairs of every S.S. ANNE room."""
     total = {'cabin door': 0, 'porthole': 0, 'stairs': 0}
     for name in sorted(n for n in plans if n.startswith('SSAnne_')):
         count = {k: sum(1 for p in plans[name] if p['kind'] == k) for k in total}
         for k, v in count.items():
             total[k] += v
-        print('  %-24s doors %2d  portholes %2d  stairs %d' % (name, count['cabin door'], count['porthole'], count['stairs']), flush=True)
+        say('  %-24s doors %2d  portholes %2d  stairs %d' % (name, count['cabin door'], count['porthole'], count['stairs']))
+    return total
+
+
+def ship_faults(got, held):
+    """What the census holds against a count: the faults as lines, none for a count as good as the held one (W10: this is the census's rule)."""
+    faults = []
+    if got['cabin door'] < held['doors_at_least']:
+        faults.append('cabin doors %d, at least %d held' % (got['cabin door'], held['doors_at_least']))
+    if got['stairs'] < held['stairs_at_least']:
+        faults.append('stairs %d, at least %d held' % (got['stairs'], held['stairs_at_least']))
+    if got['porthole'] > held['portholes_at_most']:
+        faults.append('portholes %d, at most %d held' % (got['porthole'], held['portholes_at_most']))
+    return faults
+
+
+def ship_rooms(proto):
+    """S12: the S.S. ANNE's rooms, one line each, from the room plans the game draws (room-plans.json): the ways through drawn as a made door, the
+    portholes kept (S4 takes none from a wall that holds a door), and the stairs. A count that gets worse is a fault."""
+    plans = json.load(open(os.path.join(proto, 'room-plans.json'), encoding='utf-8'))['rooms']
+    total = ship_rooms_in(plans, lambda line: print(line, flush=True))
     print('ship rooms: doors %d, portholes kept %d, stairs %d' % (total['cabin door'], total['porthole'], total['stairs']), flush=True)
     return total
 

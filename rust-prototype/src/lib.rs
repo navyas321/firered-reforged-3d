@@ -1879,14 +1879,11 @@ mod tests {
 "));
     }
 
-    /// 0.18.1: every connection of every map (both directions) can be crossed. Along the shared border some pair of cells is one FireRed's own
-    /// collision lets you cross (both cells open as the maps shipped), and the game's collision lets you cross that same pair, there and back.
-    /// Borders FireRed itself has no crossing on are printed, not failed.
-    #[test]
-    fn every_connection_can_be_crossed_where_firered_can() {
-        let w = world();
+    /// The connections census as a function of the world (W10): the borders it looked at, the ones the game cannot cross though FireRed can, and the
+    /// ones FireRed has no crossing on. `only` limits it to one map's own borders.
+    fn connection_census(w: &World, only: Option<&str>) -> (usize, Vec<String>, Vec<String>) {
         let (mut borders, mut problems, mut shut) = (0, Vec::new(), Vec::new());
-        for m in &w.maps {
+        for m in w.maps.iter().filter(|m| only.map_or(true, |o| m.id == o)) {
             for c in &m.connections {
                 let (d, cells): (Cell, Vec<Cell>) = match c.direction.as_str() {
                     "up" => (NORTH, (0..m.width() as i32).map(|x| Cell(x, 0)).collect()),
@@ -1919,6 +1916,31 @@ mod tests {
                 }
             }
         }
+        (borders, problems, shut)
+    }
+
+    /// W10: the connections census says nothing of Route 1 as shipped and something of Route 1 with one connection dropped: the way Viridian
+    /// City leads down to Route 1 taken out of Viridian, so the pair FireRed lets you cross is crossable one way only.
+    #[test]
+    fn the_connections_census_says_zero_for_a_good_route_and_more_for_a_bad_one() {
+        let good = world();
+        let (borders, problems, _) = connection_census(&good, Some("route1"));
+        assert_eq!((borders, problems.len()), (2, 0), "Route 1 as shipped: {problems:?}");
+        let mut bad = good.clone();
+        let viridian = bad.maps.iter_mut().find(|m| m.id == "viridian").unwrap();
+        viridian.connections.retain(|c| !(c.direction == "down" && c.map == "route1"));
+        let (_, problems, _) = connection_census(&bad, Some("route1"));
+        assert_eq!(problems.len(), 1, "Route 1 with Viridian's way down dropped: {problems:?}");
+        assert!(problems[0].starts_with("route1 up -> viridian"), "{problems:?}");
+    }
+
+    /// 0.18.1: every connection of every map (both directions) can be crossed. Along the shared border some pair of cells is one FireRed's own
+    /// collision lets you cross (both cells open as the maps shipped), and the game's collision lets you cross that same pair, there and back.
+    /// Borders FireRed itself has no crossing on are printed, not failed.
+    #[test]
+    fn every_connection_can_be_crossed_where_firered_can() {
+        let w = world();
+        let (borders, problems, shut) = connection_census(&w, None);
         eprintln!("connections: {borders} borders; none open in FireRed itself: {shut:?}");
         assert!(borders > 100, "{borders} borders");
         assert!(problems.is_empty(), "{} borders the game cannot cross:
