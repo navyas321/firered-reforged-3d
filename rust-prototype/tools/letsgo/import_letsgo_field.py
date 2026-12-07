@@ -1375,7 +1375,7 @@ def area_things(models, row):
     from the game's file and the table alone, so it is the same whichever maps a run makes. Read once per process and model."""
     key = (row['area'], row['model'], (row['root'][0], row['root'][1]))
     if key not in _AREA_THINGS:
-        ckey = (row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
+        ckey = (row['area'], row['model'], (row['root'][0], row['root'][1], SCALE), None)   # the cache key's last place is the lane (none here)
         fresh = ckey not in models.cache
         parts = models.aparts(models.get(*ckey))
         boards = area_rules.notice_boards(parts)
