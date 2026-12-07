@@ -12,56 +12,62 @@
  {
   "slot": 1,
   "title": "A town",
-  "caption": "Cerulean City in Let's Go's scenery",
+  "caption": "Pallet Town in Let's Go's scenery",
   "how": "shots",
   "stand_in": "docs/screenshots/reforged-viridian-city.jpg",
   "image": "docs/screenshots/readme-1.jpg",
-  "reused_from": null
+  "reused_from": null,
+  "retake": true
  },
  {
   "slot": 2,
   "title": "A route with tall grass",
-  "caption": "Route 1: wild Pokemon in the tall grass",
+  "caption": "Route 1: a wild PIDGEY and RATTATA in the tall grass",
   "how": "shots",
   "stand_in": "docs/screenshots/reforged-wild.jpg",
   "image": "docs/screenshots/readme-2.jpg",
-  "reused_from": null
+  "reused_from": "docs/screenshots/readme-2.jpg",
+  "reused_origin": "wild-pics/catch/field.png"
  },
  {
   "slot": 3,
   "title": "Viridian Forest",
-  "caption": "Inside Viridian Forest",
+  "caption": "Viridian Forest: tall grass between the trees, the gatehouse behind",
   "how": "shots",
   "stand_in": "docs/screenshots/reforged-viridian-forest.jpg",
   "image": "docs/screenshots/readme-3.jpg",
-  "reused_from": null
+  "reused_from": "docs/screenshots/readme-3.jpg",
+  "reused_origin": "ground-pics/after-forest/field.png"
  },
  {
   "slot": 4,
   "title": "A battle mid-move",
-  "caption": "A move's own look and sound",
+  "caption": "A battle in the field: CHARIZARD against ONIX, with the move's own look",
   "how": "battle-looks-smoke",
   "stand_in": "docs/screenshots/reforged-move-look.jpg",
   "image": "docs/screenshots/readme-4.jpg",
-  "reused_from": null
+  "reused_from": "docs/screenshots/readme-4.jpg",
+  "reused_origin": "proof-0260/o3/bodies/CHARIZARD-tail-01.png"
  },
  {
   "slot": 5,
   "title": "Riding a Pokemon",
-  "caption": "Riding a Pokemon across the world",
+  "caption": "A LAPRAS at Pallet Town's pond, ready to carry you across the water",
   "how": "ride-smoke",
   "stand_in": "docs/screenshots/reforged-follower-flying.jpg",
   "image": "docs/screenshots/readme-5.jpg",
-  "reused_from": null
+  "reused_from": "docs/screenshots/readme-5.jpg",
+  "reused_origin": "proof-0170/416/ride-surf-02-pokemon-out.png"
  },
  {
   "slot": 6,
   "title": "A follower",
-  "caption": "A Pokemon that follows you",
+  "caption": "A flying Pokemon follows you through Route 1's grass",
   "how": "story",
   "stand_in": "docs/screenshots/reforged-follower-walking.jpg",
   "image": "docs/screenshots/readme-6.jpg",
-  "reused_from": null
+  "reused_from": "docs/screenshots/readme-6.jpg",
+  "reused_origin": "playtest/runs/21133b32ca22/check-C01/ride-follower-02-border.png"
  },
  {
   "slot": 7,
@@ -70,7 +76,8 @@
   "how": "shots",
   "stand_in": "docs/screenshots/reforged-center.jpg",
   "image": "docs/screenshots/readme-7.jpg",
-  "reused_from": null
+  "reused_from": null,
+  "retake": true
  },
  {
   "slot": 8,
@@ -79,6 +86,7 @@
   "how": "shots",
   "stand_in": "docs/screenshots/reforged-mart-room.jpg",
   "image": "docs/screenshots/readme-8.jpg",
-  "reused_from": null
+  "reused_from": null,
+  "retake": true
  }
 ]

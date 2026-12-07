@@ -15,6 +15,8 @@
 //!   not part of the scene's own picture) instead of the scene's picture;
 //! - `ship`: optional, true puts the S.S. ANNE at her berth (FLAG_HIDE_SS_ANNE cleared) before the shot.
 //! - `flags`: optional, a list of flag numbers set before the shot (a story state a picture needs: the National POKeDEX, a switch pressed).
+//! - `follower`: optional, a kind's name (PIKACHU): it is the party's lead and the Pokemon that follows, and stands beside the player on the
+//!   side the camera's right is, as the game's own follower does after a walk (the party is that one Pokemon);
 //! - `lit`: optional, true or false sets FLASH's light (FLAG_SYS_FLASH_ACTIVE) before the shot: a dark map is lit or dark.
 //!
 //! - `must`: optional, in words what the picture must show (the design's "must show" column). The game ignores it; whoever reads the
@@ -55,6 +57,8 @@ pub(super) struct Shot {
     /// The S.S. ANNE is at her berth (FLAG_HIDE_SS_ANNE cleared before the shot, as with the ticket in hand).
     pub ship: bool,
     pub flags: Vec<u16>,
+    /// The kind that follows the player in this picture (`SPECIES_` name without the prefix).
+    pub follower: Option<String>,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -104,6 +108,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 window: s["window"].as_bool().unwrap_or(false),
                 lit: s["lit"].as_bool(),
                 ship: s["ship"].as_bool().unwrap_or(false),
+                follower: s["follower"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
                 flags: s["flags"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u16).collect()).unwrap_or_default(),
             })
         })
@@ -146,6 +151,37 @@ fn resolve(world: &firered_native_prototype::World, map: &str, x: f32, z: f32) -
     }
 }
 
+/// A shot's `follower`: `kind` is the party's one Pokemon and the one that follows (the choice the FOLLOW button makes, follower.rs `choose`), and
+/// the trail has it standing its gap from the player on the side of the camera's right (the way a walk from there leaves it). Called again while
+/// the picture waits; it changes nothing once the Pokemon is where it should be.
+pub(super) fn with_follower(
+    session: &mut super::persistence::Session,
+    kind: &str,
+    trail: &mut firered_native_prototype::follower::Trail,
+    map: &str,
+    head: [f32; 2],
+    look: f32,
+) -> Result<(), String> {
+    use firered_native_prototype::core::{OtId, Pokemon};
+    let super::persistence::Session { data, state, .. } = session;
+    let species = *data.ids.get(&format!("SPECIES_{kind}")).ok_or(format!("no kind {kind}"))?;
+    if !state.party.iter().any(|m| m.species == species && m.follows) || state.party.len() != 1 {
+        let mon = Pokemon::create(data, &mut state.rng, species, 20, 31, None, OtId::Player, state.trainer_id)?;
+        state.party.clear();
+        state.party.push(mon);
+        firered_native_prototype::follower::choose(&mut state.party, 0);
+    }
+    let a = look.to_radians();
+    let right = [a.cos(), a.sin()];
+    let gap = trail.gap();
+    let want = [head[0] + right[0] * gap, head[1] + right[1] * gap];
+    let at = trail.at();
+    if trail.map() != map || (at[0] - want[0]).hypot(at[1] - want[1]) > 0.2 {
+        trail.seed(map, [head[0] + right[0] * (gap + 1.), head[1] + right[1] * (gap + 1.)], head);
+    }
+    Ok(())
+}
+
 /// Places the player and the camera for each shot in turn and takes the pictures (PreUpdate).
 pub(super) fn drive(
     mut c: Commands,
@@ -154,6 +190,7 @@ pub(super) fn drive(
     mut p: ResMut<Preferences>,
     mut session: ResMut<super::persistence::Session>,
     mut view: ResMut<ViewOverride>,
+    mut follow: ResMut<super::follow_field::Follow>,
     target: Res<display::SceneTarget>,
     time: Res<Time<Real>>,
     mut exit: MessageWriter<AppExit>,
@@ -203,6 +240,11 @@ pub(super) fn drive(
         // The player faces the way the camera looks, as when walking away from it.
         s.free.yaw = p.angle + std::f32::consts::PI;
         view.boom = shot.boom;
+        if let Some(kind) = &shot.follower {
+            if let Err(e) = with_follower(&mut session, kind, &mut follow.trail, &s.game.map, [x, z], shot.look) {
+                println!("world shots: {}: {e}", shot.name);
+            }
+        }
         match shot.lit {
             Some(true) => firered_native_prototype::flash::light(&mut session.state),
             Some(false) => firered_native_prototype::flash::reset(&mut session.state),
@@ -218,6 +260,11 @@ pub(super) fn drive(
     // Keep the camera where the shot put it (nothing else turns it in a test run, but a crossing can re-base).
     p.angle = camera_angle(shot.look);
     p.pitch = shot.pitch;
+    if let Some(kind) = &shot.follower {
+        // The game's own look at the player (follow_field::observe) goes on every frame; this only puts the trail back where the picture wants it
+        // when a place's first frames had it start again at the player.
+        let _ = with_follower(&mut session, kind, &mut follow.trail, &s.game.map, s.free.position, shot.look);
+    }
     // A shot entered through a warp is taken at the first frame after its fade has lifted (and not before the fade began).
     let ready = if shot.through { fade.count > w.fades && fade.alpha() == 0. && fade.lifted() } else { w.since >= w.wait };
     if !w.taken && ready {
@@ -294,7 +341,40 @@ mod tests {
                 assert!(have >= need, "slot {n} has {have} candidate(s), it needs at least {need}");
             }
         }
+        let hero: Vec<&str> = shots.as_array().unwrap().iter().filter(|s| s["slot"].as_u64() == Some(0)).filter_map(|s| s["follower"].as_str()).collect();
+        assert_eq!(hero, ["PIKACHU", "BULBASAUR", "CHARMANDER", "EEVEE"], "the hero photo's candidates are the owner's four followers");
         assert!(shots.as_array().unwrap().iter().all(|s| s["window"].as_bool() == Some(true)), "every README picture keeps the HUD (the whole window, not the bare scene)");
+    }
+
+    /// A shot with `follower` set has the game's own follower rules draw the Pokemon beside the player: the party's one Pokemon follows (the
+    /// rule's `who`), nothing hides it (the one `hidden` table), and the trail has it its gap away on the camera's right, not on him; the
+    /// game's own look at the player (`Trail::observe`) next frame leaves it there.
+    #[test]
+    fn a_shot_with_a_follower_has_it_standing_beside_the_player() {
+        use firered_native_prototype::follower::{self, Scene, Trail};
+        let shots = parse(r#"[{"name": "f", "map": "cerulean", "x": 22, "z": 20, "look": 0, "pitch": 0.42, "follower": "pikachu"}]"#).unwrap();
+        assert_eq!(shots[0].follower.as_deref(), Some("PIKACHU"));
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "cerulean");
+        let path = std::env::temp_dir().join(format!("fr3d-shot-follower-{}.json", std::process::id()));
+        let mut session = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
+        let mut trail = Trail::default();
+        let head = [22., 20.];
+        with_follower(&mut session, "PIKACHU", &mut trail, "cerulean", head, 0.).unwrap();
+        let party = &session.state.party;
+        let who = follower::who(party).expect("the Pokemon of the shot follows");
+        assert_eq!(session.data.species_id_name(party[who].species), "PIKACHU");
+        let scene = Scene { rule: session.state.rules().following_pokemon(), mon: Some(&party[who]), model: true, height: 0.4, inside: false, mount: None, scripted: false, battle: false };
+        assert_eq!(follower::hidden(&scene), None, "nothing keeps it from being drawn");
+        // Look 0 is the camera facing north: its right is east, so the Pokemon stands east of the player by its gap.
+        let at = trail.at();
+        assert!((at[0] - (head[0] + trail.gap())).abs() < 0.01 && (at[1] - head[1]).abs() < 0.01, "it stands {at:?}, beside {head:?}");
+        // The game's next look at the player keeps it there; asking again changes nothing.
+        trail.observe("cerulean", head, false, None);
+        assert!((trail.at()[0] - at[0]).abs() < 0.01);
+        with_follower(&mut session, "PIKACHU", &mut trail, "cerulean", head, 0.).unwrap();
+        assert_eq!(session.state.party.len(), 1);
+        assert!(!trail.moving(), "it stands, it does not walk on the spot");
     }
 
     #[test]

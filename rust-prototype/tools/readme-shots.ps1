@@ -36,7 +36,7 @@ foreach ($s in $slots) {
         $pic = Join-Path $pics "$($c.name).png"
         if ($reused -notcontains $n) { $cands += [pscustomobject]@{ name = "$($c.name)"; picture = $pic; must = "$($c.must)" } }
     }
-    if ($s.reused_from -and -not $s.retake) { $cands += [pscustomobject]@{ name = 'reused'; picture = "$($s.reused_from)"; must = 'a picture we already have' } }
+    if ($s.reused_from -and -not $s.retake) { $cands += [pscustomobject]@{ name = 'reused'; picture = (Join-Path (Split-Path $root -Parent) "$($s.reused_from)"); must = 'a picture we already have' } }
     $tw = 640; $th = 360
     $cols = [Math]::Max(1, [Math]::Min(2, $cands.Count)); $rows = [Math]::Max(1, [Math]::Ceiling([Math]::Max(1, $cands.Count) / 2))
     $bmp = New-Object System.Drawing.Bitmap ($cols * $tw), ($rows * $th)
