@@ -280,6 +280,17 @@ pub fn keeps_up(stride: [f32; 3], ticks: u8) -> bool {
     c.clip == 2 && !c.listed
 }
 
+/// How long the Pokemon stays put away after a script last moved the player (seconds): a scene's steps with pauses between them are one scene.
+pub const SCENE_HOLD: f32 = 0.6;
+
+/// FP-8: whether a script is moving the player now, and how much of the scene's hold is left. The scene is the script's own steps after
+/// it took control: the step the player's own walk finishes on the frame the script locks him (a picked-up item ball, a sign, a person)
+/// is not one of them, so the Pokemon beside him stays where it is and is not blinked away (C22: the BUTTERFREE of an item pickup).
+pub fn scene_hold(locked: bool, was_locked: bool, moved: bool, hold: f32, dt: f32) -> (bool, f32) {
+    let hold = if locked && was_locked && moved { SCENE_HOLD } else { (hold - dt).max(0.) };
+    (locked && hold > 0., hold)
+}
+
 pub fn hidden(s: &Scene) -> Option<Hidden> {
     if !s.rule {
         Some(Hidden::RuleOff)
@@ -385,6 +396,28 @@ mod tests {
             pp_bonuses: 0, friendship: 70, ability_num: 0, held_item: 0, status: 0, poke_ball: 4, nickname: None, ot_name: None, owed_moves: Vec::new(),
             forgotten: Vec::new(), form: 0, met_place: None, follows: false, size: crate::size::average(), pokerus: 0, conditions: [0; 5], is_egg: false,
         }
+    }
+
+    #[test]
+    fn an_item_pickup_never_blinks_the_follower_away_but_a_scene_still_does() {
+        // The pickup: the script locks the player on the frame his own step lands (he "moved" that frame), then he stands.
+        let (mut hold, mut was) = (0., false);
+        let mut hidden = false;
+        for (locked, moved) in [(false, true), (true, true), (true, false), (true, false), (true, false), (false, false)] {
+            let (scripted, h) = scene_hold(locked, was, moved, hold, 0.016);
+            hold = h;
+            was = locked;
+            hidden |= scripted;
+        }
+        assert!(!hidden, "no frame of an item pickup hides it");
+        // A scene: the script walks him after it took control.
+        let (mut hold, mut was, mut hid) = (0., false, false);
+        for (locked, moved) in [(true, false), (true, true), (true, true)] {
+            let (scripted, h) = scene_hold(locked, was, moved, hold, 0.016);
+            (hold, was) = (h, locked);
+            hid |= scripted;
+        }
+        assert!(hid, "a script that moves him still puts it away");
     }
 
     fn walk(trail: &mut Trail, from: [f32; 2], to: [f32; 2], jump: bool) {

@@ -19,9 +19,6 @@ pub(super) struct Drawn {
     pub item: u16,
 }
 
-/// How long the Pokemon stays put away after a script last moved the player (seconds): a scene's steps with pauses between them are one scene.
-const SCENE_HOLD: f32 = 0.6;
-
 #[derive(Resource, Default)]
 pub(super) struct Follow {
     pub trail: Trail,
@@ -39,6 +36,7 @@ pub(super) struct Follow {
     turned: bool,
     head: Option<[f32; 2]>,
     scene: f32,
+    was_locked: bool,
     /// Smooth following: the heading it is drawn with (eased toward the trail's), and how long since it last moved.
     shown_face: Option<[f32; 2]>,
     still_for: f32,
@@ -73,8 +71,9 @@ pub(super) fn observe(
     // A script moving the player (FP-8): it steps aside until he has control again.
     let moved = follow.head.is_some_and(|h| (h[0] - head[0]).hypot(h[1] - head[1]) > 1e-4);
     follow.head = Some(head);
-    follow.scene = if s.game.script_locked && moved { SCENE_HOLD } else { (follow.scene - time.delta_secs()).max(0.) };
-    let scripted = s.game.script_locked && follow.scene > 0.;
+    let (scripted, hold) = follower::scene_hold(s.game.script_locked, follow.was_locked, moved, follow.scene, time.delta_secs());
+    follow.scene = hold;
+    follow.was_locked = s.game.script_locked;
     // The pace of the player's step, the way the player's own clip is chosen (models.rs).
     let grid = s.game.motion.as_ref().filter(|m| m.from != m.to && m.target_map == s.game.map).map(|m| {
         firered_native_prototype::gait::step_pace(((m.to.0 - m.from.0) as f32).hypot((m.to.1 - m.from.1) as f32), u16::from(m.duration))
