@@ -45,9 +45,13 @@ fn distinct_colours(data: &[u8], width: usize, height: usize) -> usize {
 /// The most real seconds a place may take: past it the place fails with "scenery never loaded at <place>".
 const SCENERY_CAP_SECS: f32 = 60.;
 
+/// A next place's ground and textures land later than NEW_MAP's 5 s (the 5 s pictures had streaked or missing ground; the shots files that draw whole ask `wait: 10`):
+/// the places capture holds a place this long.
+const SETTLE_NEXT_SECS: f32 = 12.;
+
 /// Whether a place has been held long enough for the picture: `waited` real seconds since it was made, `first` for the run's first place.
 fn held_enough(waited: f32, first: bool) -> bool {
-    waited >= if first { super::world_shots::FIRST } else { super::world_shots::NEW_MAP }
+    waited >= if first { super::world_shots::FIRST } else { SETTLE_NEXT_SECS }
 }
 
 /// The map's Let's Go kit is ready and its scene files have all loaded (the signal the fade's lift waits on, fade.rs); true for a room or with the scenery off.
