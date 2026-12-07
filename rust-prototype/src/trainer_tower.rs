@@ -807,6 +807,70 @@ mod tests {
         }
     }
 
+    /// trainer_tower.c 400-433 (sSingleBattleChallengeMonIdxs, sDoubleBattleChallengeMonIdxs, sKnockoutChallengeMonIdxs), written out from the
+    /// decomp, not read from the data the game uses, so the data is checked against FireRed's own table.
+    const DECOMP_SINGLE: [[usize; 2]; 8] = [[0, 2], [1, 3], [2, 4], [3, 5], [4, 1], [5, 2], [0, 3], [1, 4]];
+    const DECOMP_DOUBLE: [[usize; 2]; 8] = [[0, 1], [1, 3], [2, 0], [3, 4], [4, 2], [5, 2], [0, 3], [1, 5]];
+    const DECOMP_KNOCKOUT: [[usize; 3]; 8] = [[0, 2, 4], [1, 3, 5], [2, 3, 1], [3, 4, 0], [4, 1, 2], [5, 0, 3], [0, 5, 2], [1, 4, 5]];
+
+    /// BuildEnemyParty (trainer_tower.c 988-1024) for every mode, every floor, every trainer a floor asks for, and three parties
+    /// (highest level 5, 42 and 100) through the specials the floors call: a SINGLE floor's trainer has two Pokemon (its pool's picks
+    /// for the floors cleared so far), a DOUBLE floor one from each of its first two trainers, a KNOCKOUT floor's three rounds one
+    /// each (MIXED reads each floor's own kind); every foe is at the party's highest level, at full HP, and is the pool's own Pokemon
+    /// the decomp's table picks; the battle gives no EXP and no money.
+    #[test]
+    fn every_floor_of_every_mode_starts_with_its_count_picks_and_the_party_s_level() {
+        let w = World::new();
+        for top in [5u8, 42, 100] {
+            for mode in 0..4u16 {
+                let mut state = w.state(&[3, top, 2]);
+                w.call(&mut state, func::START_CHALLENGE, mode, 0);
+                for floor in 1..=8u16 {
+                    let kind = w.call(&mut state, func::GET_CHALLENGE_TYPE, 0, floor).result.unwrap();
+                    let floor_data = w.sets.floor(mode as u8, floor as u8 - 1).unwrap();
+                    assert_eq!(kind, u16::from(floor_data.challenge_type), "mode {mode} floor {floor}");
+                    if mode < 3 {
+                        assert_eq!(kind, mode, "a pure mode's floors are all its kind");
+                    }
+                    w.call(&mut state, func::INIT_FLOOR, 0, floor);
+                    let fc = usize::from(floor) - 1;
+                    assert_eq!(usize::from(state.tower.record().floors_cleared), fc, "the floors cleared so far are the floor's number less one");
+                    let rounds = if kind == 2 { 3 } else { 1 };
+                    for t in 0..rounds {
+                        let name = format!("top {top} mode {mode} floor {floor} trainer {t}");
+                        let b = call(&w.env(), &mut state, Call { func: func::DO_BATTLE, layout_offset: floor, temp1: t, ..Call::default() }).unwrap().battle.unwrap_or_else(|| panic!("{name}: no battle"));
+                        assert!(b.no_exp && b.no_money, "{name}");
+                        assert_eq!(b.double, kind == 1, "{name}");
+                        let want: Vec<(usize, usize)> = match kind {
+                            1 => vec![(0, DECOMP_DOUBLE[fc][0]), (1, DECOMP_DOUBLE[fc][1])],
+                            2 => vec![(usize::from(t), DECOMP_KNOCKOUT[fc][usize::from(t)])],
+                            _ => vec![(usize::from(t), DECOMP_SINGLE[fc][0]), (usize::from(t), DECOMP_SINGLE[fc][1])],
+                        };
+                        assert_eq!(b.foes.len(), want.len(), "{name}: the foes' count");
+                        assert_eq!(b.speeches.len(), if kind == 1 { 2 } else { 1 }, "{name}: one speaker for each trainer the foes come from");
+                        for (foe, (trainer, pick)) in b.foes.iter().zip(want) {
+                            let row = &floor_data.trainers[trainer].as_ref().unwrap().mons[pick];
+                            assert_eq!(foe.species, w.data.id(&row.species).unwrap(), "{name}: the pool's Pokemon {pick} of trainer {trainer}");
+                            assert_eq!((foe.level, foe.hp), (top, foe.stats[0]), "{name}: the party's highest level, full HP");
+                        }
+                    }
+                    w.call(&mut state, func::CLEARED_FLOOR, 0, floor);
+                }
+                assert_eq!(state.tower.record().floors_cleared, 8, "mode {mode}: eight floors cleared");
+            }
+        }
+    }
+
+    /// A party with no Pokemon has no highest level (GetPartyMaxLevel is 0): the floor's battle is refused with a reason, never started
+    /// against level-0 foes.
+    #[test]
+    fn a_floor_battle_with_no_pokemon_on_the_team_is_refused_not_started() {
+        let w = World::new();
+        let mut state = w.state(&[]);
+        w.call(&mut state, func::START_CHALLENGE, 0, 0);
+        assert!(call(&w.env(), &mut state, Call { func: func::DO_BATTLE, layout_offset: 1, temp1: 0, ..Call::default() }).is_err(), "no Pokemon, no level: the Tower says so");
+    }
+
     /// TT-7: the Pokemon keep their stored personality (nature), EVs, IVs, ability number and moves; the level is the party's.
     #[test]
     fn a_tower_pokemon_keeps_its_stored_fields() {
