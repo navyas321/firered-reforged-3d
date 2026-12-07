@@ -544,8 +544,29 @@ pub fn turn_secs(move_id: &str, turn: usize) -> f32 {
 /// fade out. FireRed's HP bar drains only after the whole animation (the script ends with its blends undone, then healthbarupdate), so the
 /// bar waits for this (a frame past the last blended one: the last blended frame's own fade-out is read between it and the next).
 pub fn blends_over_secs(move_id: &str, turn: usize) -> f32 {
-    table().get(move_id).and_then(|t| t.get(turn)).map_or(0., |t| if t.tail > 0. { (t.tail + 1.) / FRAMES_PER_SEC } else { 0. })
+    static CACHE: OnceLock<std::sync::Mutex<HashMap<(String, usize), f32>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(v) = cache.lock().ok().and_then(|c| c.get(&(move_id.to_string(), turn)).copied()) {
+        return v;
+    }
+    let turns = table().get(move_id);
+    let secs = turns.and_then(|ts| ts.get(turn).map(|t| (ts, t))).map_or(0., |(ts, t)| {
+        // Read the way the look is drawn: the last frame at which anything of the screen, a model or the backdrop is still blended, and two
+        // frames past it (so the fade of that last frame, read up to the next, is over too).
+        let ctx = Ctx { attacker: 0, target: 1, heights: [1.; SIDES], toward: [[0., 0., -1.], [0., 0., 1.], [0., 0., -1.], [0., 0., 1.]], ground_px: 0.03, view_px: 0.02 };
+        let end = t.length.max(t.tail).ceil() as usize + 60;
+        let shown = |f: usize| {
+            let o = evaluate_turn(t, &ctx, f as f32, false, ts.len() == 1 || turn >= 1, f32::INFINITY);
+            o.tint[3] > 0.002 || o.battler_tint.iter().any(|b| b[3] > 0.002) || o.backdrop.is_some()
+        };
+        (0..=end).rev().find(|f| shown(*f)).map_or(0., |last| (last + 2) as f32 / FRAMES_PER_SEC)
+    });
+    if let Ok(mut c) = cache.lock() {
+        c.insert((move_id.to_string(), turn), secs);
+    }
+    secs
 }
+
 
 /// How many turn entries a move's tasks have (1 for most; a two-turn move's 2).
 pub fn turn_count(move_id: &str) -> usize {
