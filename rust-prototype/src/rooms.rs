@@ -1027,7 +1027,8 @@ mod tests {
         let before = format!("{:?}", plan(m).pieces);
         assert!(plan(m).complete() && room(m).is_some(), "the gym is a room the plan completes as shipped");
         let mut changed = 0;
-        for label in ["VermilionCity_Gym_EventScript_SetBeamsOn", "VermilionCity_Gym_EventScript_SetOneBeamOff", "VermilionCity_Gym_EventScript_SetBeamsOff"] {
+        use crate::gym_beams::{Beams, Glow};
+        for (label, glow) in [("VermilionCity_Gym_EventScript_SetBeamsOn", Glow::Full), ("VermilionCity_Gym_EventScript_SetOneBeamOff", Glow::Half), ("VermilionCity_Gym_EventScript_SetBeamsOff", Glow::Off)] {
             let mut vm = Vm::start(&field, label).unwrap();
             for _ in 0..4096 {
                 match vm.run(&field, &core, &mut state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
@@ -1041,6 +1042,16 @@ mod tests {
             }
             assert!(plan(m).complete(), "{label}: the room is still complete (missing {:?}, unclear {:?})", plan(m).missing, plan(m).unclear);
             assert_eq!(format!("{:?}", plan(m).pieces), before, "{label}: the room's pieces are the shipped ones");
+            // The gate's look follows the CURRENT cells (the room's own made barrier piece is not drawn there, presentation.rs): the beams
+            // drawn are those of the cells' metatiles now, a lit bar stands only on a cell the player cannot walk, and none stand once off.
+            let beams = Beams::of(m).unwrap();
+            assert_eq!(beams.state(), Some(glow), "{label}: every bar cell shows the state the script made");
+            let blocked: Vec<Cell> = beams.bars.iter().map(|b| b.0).filter(|c| !m.walkable(*c)).collect();
+            match glow {
+                Glow::Full => assert_eq!(beams.marked(), blocked, "{label}: a bar on every blocked cell"),
+                Glow::Half => assert!(!beams.marked().is_empty(), "{label}: the bars flicker"),
+                Glow::Off => assert!(beams.marked().is_empty() && blocked.is_empty(), "{label}: no bar, the way through open"),
+            }
         }
         assert!(changed >= 10, "the scripts changed the gates' cells ({changed})");
     }
