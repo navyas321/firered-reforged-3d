@@ -22,7 +22,8 @@ $playtest = Join-Path $tools 'playtest.ps1'
   { "id": "K01", "start": "NEW GAME", "after": "", "end": "B2", "proofs": ["FLAG_ONE"], "makes": { "flags": ["FLAG_ONE"] } },
   { "id": "K02", "start": "K01", "after": "B2", "end": "C2", "proofs": ["FLAG_TWO"], "makes": { "flags": ["FLAG_TWO"] } },
   { "id": "K03", "start": "K02", "after": "C2", "end": "D1", "proofs": [], "makes": { "flags": [] } },
-  { "id": "K04", "start": "NEW GAME", "after": "", "end": "E1", "proofs": [], "written": false, "makes": { "flags": [] } }
+  { "id": "K04", "start": "K03", "after": "D1", "end": "E1", "proofs": [], "written": false, "makes": { "flags": [] } },
+  { "id": "K05", "start": "K04", "after": "E1", "end": "F1", "proofs": [], "makes": { "flags": [] } }
 ], "checks": [ { "id": "C01", "end": "x" } ] }
 '@ | Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\playtest-route.json')
 $stub = Join-Path $top 'stand-in.ps1'
@@ -95,7 +96,7 @@ try {
     $t = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k1 = @($t.rows) | Where-Object { $_.id -eq 'K01' }
     Check ($k1.state -eq 'reached') "round 1: K01 is reached (row says $($k1.state))"
-    Check (@($t.rows).Count -eq 5) 'the table holds the 4 legs and the 1 check of the route'
+    Check (@($t.rows).Count -eq 6) 'the table holds the 5 legs and the 1 check of the route'
     $died = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'game-died' })
     Check ($died.Count -eq 1 -and [int]$died[0].count -eq 1) "round 1: one game-died record, count 1 ($($died.Count) found)"
     Check ($died.Count -eq 1 -and $died[0].signature -eq 'game-died|clock|K01' -and $died[0].beat -eq 'Beat one') "a death the clock stopped has no beat in its signature ($($died[0].signature))"
@@ -175,8 +176,21 @@ try {
     $h3 = Run-Playtest @('-Release', '-Leg', 'K03')
     $tH2 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     Check ((@($tH2.rows) | Where-Object { $_.id -eq 'K03' }).state -eq 'not-run') '-Release -Leg frees a held row'
+
+    # A leg whose start leg has no beats yet (K18 starts from S03) starts from the nearest written leg's end state and beat (K05 from K03's).
+    $r3 = Run-Playtest @('-Round', '-Only', 'K03')
+    $tR = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k3r = @($tR.rows) | Where-Object { $_.id -eq 'K03' }
+    $k5r = @($tR.rows) | Where-Object { $_.id -eq 'K05' }
+    Check ($k3r.state -eq 'reached' -and $k5r.start_state -eq $k3r.end_state -and $k5r.start_after -eq 'D1' -and $k5r.state -eq 'not-run') "K05 starts from K03's end state after D1, past the leg with no beats ($($k5r.start_after))"
+    # A reached leg's real end state is never overwritten by a made one.
+    $before = $k3r.end_state
+    $sk = Run-Playtest @('-Skip', '-Leg', 'K03')
+    $tS = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k3s = @($tS.rows) | Where-Object { $_.id -eq 'K03' }
+    Check ($sk -match 'not overwritten' -and $k3s.end_state -eq $before -and $k3s.end_made -ne $true) '-Skip of a leg reached from a real state leaves its end state alone'
     $notes = Run-Playtest @('-Notes')
-    Check ($notes -match '4 legs and 1 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
+    Check ($notes -match '5 legs and 1 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
 } finally {
     $env:FR3D_PLAYTEST_STANDIN = $null
     $env:FR3D_TEST_K02 = $null
