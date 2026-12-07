@@ -1233,6 +1233,38 @@ mod spawn_tests {
         }
     }
 
+    /// Every move of the looks file (FireRed's 354 and the 182 added ones, SEED BOMB among them) DRAWS something in a battle: through the real
+    /// systems (`body`, `draw`) a look of that move makes its pieces and shows at least one of them at some moment of its length, and the
+    /// pieces it makes are the row's own (the drawing side of "added moves play their look in battle").
+    #[test]
+    fn every_move_of_the_looks_file_draws_something_through_the_real_systems() {
+        let mut world = rig();
+        let mut schedule = Schedule::default();
+        schedule.add_systems((body, draw).chain());
+        let look = |serial: u32, id: &str, t: f32| battle_director::Look { serial, side: 0, target: 1, move_id: id.into(), at_self: false, charging: false, t, length: 1., turn: 0, row_length: 1., hit_secs: 0., delay: 0. };
+        let table = firered_native_prototype::battle::modern_table();
+        assert!(table["added_moves"].as_object().unwrap().contains_key("MOVE_SEED_BOMB"));
+        let mut blank = Vec::new();
+        let mut serial = 0;
+        for id in move_looks::looks().moves.keys() {
+            serial += 1;
+            let made = entities_of(&move_looks::looks().row(id).unwrap().parts, false);
+            let mut shown = false;
+            for t in [0.1_f32, 0.3, 0.5, 0.7, 0.9] {
+                world.resource_mut::<battle_director::Director>().player.look = Some(look(serial, id, t));
+                schedule.run(&mut world);
+                schedule.run(&mut world);
+                let seen = world.query::<(&LookPart, &Visibility)>().iter(&world).filter(|(_, v)| **v != Visibility::Hidden).count();
+                shown |= seen > 0;
+            }
+            let pieces = world.query::<&LookPart>().iter(&world).count();
+            if made == 0 || pieces != made || !shown {
+                blank.push(format!("{id}: {made} pieces expected, {pieces} made, shown {shown}"));
+            }
+        }
+        assert!(blank.is_empty(), "moves that draw nothing: {blank:?}");
+    }
+
     /// After a battle's start made the warm-up's set, no move's look (its own turn or its charge turn) makes a material at any
     /// moment of any piece's life: every row, drawn by the game's own two piece drawers at moments that fall between the steps.
     #[test]
