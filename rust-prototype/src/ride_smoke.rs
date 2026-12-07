@@ -39,6 +39,10 @@ fn distinct_colours(data: &[u8], width: usize, height: usize) -> usize {
 }
 
 /// The pictures a run took that are flat, named: a blank still must never let a capture or a tour report PASS.
+/// Frames a place is held after it is entered before the tour or the capture takes its picture: the scenery's models are fitted by then, but the Let's Go kit,
+/// the ground and the shading load a moment later (a picture taken at 60 frames was sky, and the same place drawn whole 10 s later: --capture waits 10 s).
+const SETTLE_FRAMES: u32 = 600;
+
 fn flat_pictures() -> Vec<String> {
     SHOT_COLOURS.lock().map(|v| v.iter().filter(|(_, n)| *n < FLAT_BELOW).map(|(name, n)| format!("{name} ({n} colours)")).collect()).unwrap_or_default()
 }
@@ -1204,7 +1208,7 @@ pub(super) fn drive(
             } else if sm.t > 1 && sm.sub == 0 {
                 let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
                 let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
-                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
+                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= SETTLE_FRAMES) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
                 if ready {
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
@@ -1278,7 +1282,7 @@ pub(super) fn drive(
             let ready = |s: &Simulation, sm: &RideSmoke| {
                 let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
                 let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
-                (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240)
+                (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= SETTLE_FRAMES) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240)
             };
             const VIEWS: [(&str, f32, f32); 5] = [("n", 0., 0.42), ("e", std::f32::consts::FRAC_PI_2, 0.42), ("s", std::f32::consts::PI, 0.42), ("w", 4.712_389, 0.42), ("top", 0., 1.5)];
             if sm.t == 1 {
@@ -1517,7 +1521,7 @@ pub(super) fn drive(
             let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
             // The rebuild shows a map's scenes (they are made hidden): none shown yet is a place not yet drawn.
             let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
-            let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
+            let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= SETTLE_FRAMES) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
             if ready {
                 sm.next();
             } else if sm.t > 1800 {
