@@ -29,7 +29,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat { name: "The Ruby Path's RUBY", reached: |w| has_item(w.session, "ITEM_RUBY"), acts: &[Act::Go("mt_ember_ruby_path_b5f", None), Act::Take("Ruby")] },
     Beat { name: "The RAINBOW PASS from CELIO", reached: |w| has_item(w.session, "ITEM_RAINBOW_PASS"), acts: &[Act::Go("one_island_center", None), Act::Talk("one_island_center", "Celio")] },
     // ---- P03: Four Island's Icefall Cave: the Rockets of its back room beaten, LORELEI's HM07.
-    Beat { name: "The Icefall Cave's back room, its Rockets beaten", reached: |w| fights(w, "icefall_cave_back") > 0, acts: &[Act::Go("icefall_cave_back", None), Act::Spar("icefall_cave_back")] },
+    Beat { name: "The Icefall Cave's back room, its Rockets beaten", reached: |w| fights(w, "icefall_cave_back") > 0, acts: &[Act::Go("icefall_cave_back", None)] },
     Beat { name: "LORELEI's HM07 (WATERFALL)", reached: |w| has_item(w.session, "ITEM_HM07"), acts: &[Act::Talk("icefall_cave_back", "Lorelei")] },
     // ---- P04: Six Island: Ruin Valley's braille opened with CUT, the Dotted Hole's ladders to the Sapphire Room, the SAPPHIRE found and snatched.
     Beat { name: "The Dotted Hole's Sapphire Room (the SAPPHIRE snatched)", reached: |w| said(w, "i knew that there was a sapphire"), acts: &[Act::Go("ruin_valley", None), Act::Go("dotted_hole_sapphire_room", None), Act::Take("Sapphire")] },
