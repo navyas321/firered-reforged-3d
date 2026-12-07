@@ -37,7 +37,11 @@ impl Game {
         let Some(boulder) = m.npcs.iter().find(|n| n.at == at && n.leaving.is_none() && !n.invisible && n.pushable()) else { return false };
         // The boulder never leaves its map and never goes onto a door of a cave; its own collision (height, terrain, objects) decides the rest.
         let to = at.offset(d);
-        if world.destination(&id, to) != Some((id.clone(), to)) || m.behavior(to) == MB_CAVE_DOOR || collision(world, &id, at, boulder.elevation, d) != Collision::None {
+        if world.destination(&id, to) != Some((id.clone(), to)) || m.behavior(to) == MB_CAVE_DOOR {
+            return false;
+        }
+        let truck = crate::mew_truck::push_overrides_collision(&boulder.script, &id, d, to);
+        if !truck && collision(world, &id, at, boulder.elevation, d) != Collision::None {
             return false;
         }
         self.facing = d;

@@ -999,6 +999,10 @@ pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Co
     if d == NORTH && [0x69, 0x6f].contains(&m.behavior(q)) && m.warps.iter().any(|w| w.at == q) {
         return Collision::None;
     }
+    // The Mew truck stands on FireRed's own truck cells, which the map blocks: pushing it is the way the player meets it (mew_truck.rs).
+    if m.npcs.iter().any(|n| n.claims(q) && n.script == crate::mew_truck::TRUCK_SCRIPT) {
+        return Collision::Npc;
+    }
     if !m.terrain_walkable(q)
         || directional_block(current.behavior(p), d)
         || directional_block(m.behavior(q), Cell(-d.0, -d.1))

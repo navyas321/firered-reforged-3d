@@ -225,6 +225,10 @@ def make(names, root):
     # RC-28: Let's Go's Vermilion Gym has no beam (its barrier is an effect): the importer makes the piece by rule, a beam on each
     # row of FireRed's cells. A blocked cell is covered by it (FA-1); opened by the switches, the cells are floor again.
     kinds["electric barrier"]["made"] = "beam"
+    # S1 (the S.S. ANNE, the owner 2026-12-07): Let's Go has no cabin door and no round porthole of the ship's own (its "window" part is the
+    # Champion's room's tall one): both are made by rule, a door hung on each cabin door's wall cell and a small round window.
+    kinds["porthole"] = {"class": "wall", "letsgo": [], "made": "porthole"}
+    kinds["cabin door"] = {"class": "wall", "letsgo": [], "made": "door"}
     # FireRed's spin and stop tiles are Let's Go's own panels where the room has them (a material of this name).
     kinds["spin arrow"]["panel"] = "panel_green01_02"
     kinds["stop pad"]["panel"] = "panel_yellow01_01"
@@ -255,6 +259,18 @@ def make(names, root):
             rows.append({"tileset": r["tileset"], "ids": ["285"], "kind": "floor",
                          "note": "0.18.0: walkable edge of the floor under the wall (listed as a wall; its cells are open)"})
             break
+    # S1: the cabin doors' metatiles. 395 is the corridor's walkable warp cell (it was listed with the stairs, so no door was made); 2ad (the
+    # corridor wall beside it) and 3bf (the frame above a cabin's or the gangway's 281) are the wall cells a door is set in.
+    for r in rows:
+        if r["tileset"] == "secondary/ss_anne":
+            for i in ("395", "2ad", "3bf"):
+                if i in r["ids"]:
+                    r["ids"].remove(i)
+    rows[:] = [r for r in rows if r["ids"]]
+    rows.append({"tileset": "secondary/ss_anne", "ids": ["395"], "kind": "floor",
+                 "note": "S1: the cabin door's own cell in the corridor (a warp, walkable): floor; the door is hung on the wall beside it (was kind stairs: no door was made)"})
+    rows.append({"tileset": "secondary/ss_anne", "ids": ["2ad", "3bf"], "kind": "cabin door",
+                 "note": "S1: the wall cell a cabin door is set in (the corridor's wall beside the 395 warp cell; the cabin's and the ship's own door frame above the 281 warp cell): a door is hung on it"})
     missing = sorted({r["kind"] for r in rows} - set(kinds))
     return {
         "_comment": "FA-5: what each FireRed room metatile is (kind; a piece is the touching cells of one kind on a map; its front is toward the cell it is used from, the room builder's rule). Made by tools/make_room_kinds.py from the planning "

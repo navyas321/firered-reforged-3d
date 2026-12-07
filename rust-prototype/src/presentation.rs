@@ -3414,6 +3414,15 @@ fn spawn_scenery(
         let whole = rooms.scene(map).filter(|_| preferences.letsgo_scenery && map.indoor);
         if let Some((scene, at, turn)) = whole {
             c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
+            // D-587: the deck's own handrail along the inner edge, where the player's cells meet scene floor FireRed blocks.
+            if let Some(rail) = rooms.rails.get(&map.source) {
+                for place in firered_native_prototype::rooms::rail_places(&rail.edges, rail.cap.is_some()) {
+                    let handle = if place.cap { rail.cap.as_ref() } else { Some(&rail.bar) };
+                    if let Some(handle) = handle {
+                        c.spawn((geo(), SceneRoot(handle.clone()), Transform::from_translation(Vec3::new(place.x, 0., place.z) + origin()).with_rotation(Quat::from_rotation_y(place.turn))));
+                    }
+                }
+            }
         } else {
             timed!(sp.terrain, match built {
                 Some((look, plan)) => {
@@ -3666,7 +3675,8 @@ pub(super) struct LetsGoScene(pub String, pub usize);
 fn scene_gone(scenery: &models::Scenery, field: &field_screen::Field, session: &super::persistence::Session, p: &Preferences, id: &str, i: usize) -> bool {
     let Some((map, graphics)) = scenery.gone_with.get(&(id.to_string(), i)) else { return false };
     // The harbour's own ship is taken away when the ship sails: ss_anne_screen draws the sailing one (never two ships).
-    if id == map && field.departure.begun() {
+    // (an install whose scenery holds the ship that sails, S9, keeps hers: she sails, and goes with her object's hide flag below)
+    if id == map && field.departure.begun() && !scenery.sails(map) {
         return true;
     }
     if !(p.actor_scenes && p.field_scripts) {
@@ -3731,7 +3741,13 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         // filler) pulls the camera in as it always did.
         let faded = letsgo && !m.indoor && t < 4.6 * 0.9
             && (tree || scenery.heights.get(m.id.as_str()).is_some_and(|g| scenery.scenes.contains_key(m.id.as_str()) && g.covered(cell.0, cell.1) >= 0.5));
-        if (building || solid) && !faded {
+        // S11: the ship lying at her berth is solid at her real height (the camera on the gangway's last cells stands south of the player,
+        // where the hull is): the boom ends before it and the view lifts over the player.
+        let hull = letsgo && !scenery.hull_gone.load(std::sync::atomic::Ordering::Relaxed) && scenery.berths.get(&m.id).is_some_and(|b| {
+            let f = b.footprint();
+            px >= f[0] && px <= f[2] && pz >= f[1] && pz <= f[3] && point.y < b.top
+        });
+        if hull || ((building || solid) && !faded) {
             distance = (t - 0.25).max(0.25);
             break;
         }
@@ -4263,7 +4279,7 @@ pub(super) fn rebuild(
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
     // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground: map_light).
-    clear.0 = super::letsgo_material::outside_at(m.indoor, false, look.sky());
+    clear.0 = super::letsgo_material::outside_at(m.indoor && !rooms.scenes.contains_key(&m.source), false, look.sky());
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
@@ -4464,6 +4480,13 @@ pub(super) fn animate(
     // again the frame after (nothing is kept).
     if let Some(look) = exhibit.closeup.or(exhibit.framed) {
         *camera.0 = Transform::from_translation(look.eye).looking_at(look.target, Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
+        return;
+    }
+    // S10: while the S.S. ANNE leaves, the eye stands on the gangway north of the player and looks south over him at the hull.
+    if let Some(ship) = super::ss_anne_screen::camera_ship(&scenery, &field, &s.game.map) {
+        let (eye, target) = firered_native_prototype::ss_anne_scene::departure_framing((s.displayed.x, s.displayed.z), ship);
+        *camera.0 = Transform::from_xyz(eye.0, eye.1, eye.2).looking_at(Vec3::new(target.0, target.1, target.2), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
         return;
     }
