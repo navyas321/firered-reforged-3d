@@ -57,7 +57,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "fuchsia_gym",
         acts: &[Act::Go("fuchsia", None), Act::Heal("fuchsia_center"), Act::Train("route15", Goal::Leader(KOGA), "fuchsia_center"), Act::Heal("fuchsia_center"), Act::Go("fuchsia_gym", None)],
     },
-    Beat { name: "The Fuchsia Gym's six trainers beaten", reached: |w| all_beaten(w, "fuchsia_gym"), acts: &[Act::Spar] },
+    Beat { name: "The Fuchsia Gym's six trainers beaten", reached: |w| all_beaten(w, "fuchsia_gym"), acts: &[Act::Spar("fuchsia_gym")] },
     Beat {
         name: "KOGA's SOULBADGE and TM06",
         reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + 4) && has_item(w.session, "ITEM_TM06"),

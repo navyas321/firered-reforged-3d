@@ -48,8 +48,9 @@ pub(super) enum Act {
     Take(&'static str),
     /// The answer to every YES / NO question from now on (YES until an act says NO).
     Answer(bool),
-    /// Walk up to every trainer on the map the player is on that has not been fought, nearest first, and fight them.
-    Spar,
+    /// Walk up to every trainer of this map that has not been fought, nearest first, and fight them. The act carries its map: a
+    /// heal detour (the weak rule) leaves the map, and the sparring walks back there and goes on (0.18.0).
+    Spar(&'static str),
     /// Heal the team at this Pokémon Center: talk to the nurse (across her counter) until every Pokémon is whole.
     Heal(&'static str),
     /// Walk to and fro in the map's tall grass, fighting what comes, until the lead is the level the goal's rule gives
@@ -597,6 +598,24 @@ fn needs_heal(session: &persistence::Session) -> bool {
             .sum()
     };
     session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 10) || session.state.party.iter().any(|m| m.hp == 0)
+}
+
+/// What a sparring act does next (0.18.0): off its map (a heal detour took the player to a Center) it walks back, on it it fights the
+/// trainers not yet beaten, and when none is left it is done. Judged by the act's own map, never the map the player stands on.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Spar {
+    Walk,
+    Fight,
+    Done,
+}
+pub(super) fn spar_step(want: &str, here: &str, unbeaten: usize) -> Spar {
+    if unbeaten == 0 {
+        Spar::Done
+    } else if want != here {
+        Spar::Walk
+    } else {
+        Spar::Fight
+    }
 }
 
 /// Slot `i` is a move DISABLE has shut off (the game says it cannot be used and asks again: a player picks another).
@@ -1423,16 +1442,25 @@ pub(super) fn drive(
             sm.note(format!("every YES / NO is answered {} from here", if yes { "YES" } else { "NO" }));
             next(sm);
         }
-        Act::Spar => {
-            // The nearest trainer on this map not yet beaten: walk up to it and talk (the leader's own script does not
+        Act::Spar(want) => {
+            // The nearest trainer of the act's map not yet beaten: walk up to it and talk (the leader's own script does not
             // begin with its battle, so it is never one of them).
-            let map = s.game.map.clone();
+            let map = want.to_string();
             let mine = field.stands_on(&map, &session.state);
             let mut open: Vec<_> = mine.iter().filter(|st| !beaten(&session, st.trainer)).collect();
             open.sort_by_key(|st| (st.at.0 - at.cell.0).abs() + (st.at.1 - at.cell.1).abs());
-            match open.first() {
-                None => next(sm),
-                Some(st) => {
+            match spar_step(want, &s.game.map, open.len()) {
+                Spar::Done => next(sm),
+                Spar::Walk => match route(&s.world, &at, want, None) {
+                    Some(path) if !path.is_empty() => keys.press(arrow(path[0], &p)),
+                    _ => {
+                        if sm.act_t % 600 == 1 {
+                            sm.note(format!("sparring on {want}: no way back there from {}", s.game.map));
+                        }
+                    }
+                },
+                Spar::Fight => {
+                    let st = open[0];
                     let script = st.script.clone();
                     if sm.act_t % 600 == 1 {
                         sm.note(format!("sparring with {script}"));
@@ -1842,5 +1870,31 @@ mod tests {
         assert!(!note.contains("Crissy"), "{note}");
         let (level, _) = goal_level(Goal::Leader("TRAINER_LEADER_MISTY"), &world, &field, &session, &at).unwrap();
         assert_eq!(level, 21);
+    }
+
+    /// A heal detour in the middle of a sparring act (the weak rule walks the player to a Center after a battle that left the lead under
+    /// half): the act is judged by its own map, so it walks back and spars on; at the Center it is not done (the Dojo stalled at
+    /// saffron_center, 0.18.0). Every sparring act names a real map with trainers on it.
+    #[test]
+    fn a_heal_detour_in_the_middle_of_a_spar_goes_back_and_spars_on() {
+        assert_eq!(spar_step("saffron_dojo", "saffron_dojo", 3), Spar::Fight);
+        assert_eq!(spar_step("saffron_dojo", "saffron_center", 3), Spar::Walk, "off the map with trainers left: walk back");
+        assert_eq!(spar_step("saffron_dojo", "saffron_center", 0), Spar::Done);
+        assert_eq!(spar_step("saffron_dojo", "saffron_dojo", 0), Spar::Done);
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pewter");
+        let session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let field = field_screen::Field::new(0);
+        let mut sparring = 0;
+        for beat in chain() {
+            for act in beat.acts {
+                if let Act::Spar(map) = act {
+                    sparring += 1;
+                    assert!(world.maps.iter().any(|m| m.id == *map), "{}: {map} is no map", beat.name);
+                    assert!(!field.stands_on(map, &session.state).is_empty(), "{}: no trainer stands on {map}", beat.name);
+                }
+            }
+        }
+        assert!(sparring >= 9, "the chain's sparring beats were found: {sparring}");
     }
 }
