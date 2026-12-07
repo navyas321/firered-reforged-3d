@@ -37,7 +37,7 @@ fn icon_for(data: &Data, id: u16, pocket: usize) -> Icon {
     match pocket {
         1 => Icon::KeyItem,
         2 => Icon::Ball,
-        3 => Icon::Tm,
+        3 => super::ui_icons::machine_icon(data, id),
         _ => match data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) {
             Some("FieldUseFunc_Medicine") => Icon::Potion,
             _ => Icon::Item,
@@ -124,8 +124,8 @@ pub(super) fn draw(
     let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
     let current = list.get(cursor).copied();
     let actions = bag_screen::actions_for(bag.pocket, bag.registered_here);
-    // A TM as the TM CASE writes it ("No.39 ROCK TOMB"); every other item by its name.
-    let name_of = |id: u16| if bag.pocket == tm_case::TM_POCKET { tm_case::line(data, &shops.shops, id) } else { bag_screen::item_name(data, id) };
+    // A TM as the TM CASE writes it ("No.39 ROCK TOMB"; an HM "HM No.01 CUT"); every other item by its name.
+    let name_of = |id: u16| if bag.pocket == tm_case::TM_POCKET { let l = tm_case::line(data, &shops.shops, id); if tm_case::is_hm_item(data, id) { format!("HM {l}") } else { l } } else { bag_screen::item_name(data, id) };
     let dialog = match &bag.mode {
         Mode::TossCount(_) => current.map(|(id, _)| format!("Toss out how many {}(s)?", name_of(id))),
         Mode::TossConfirm(n, _) => Some(format!("Throw away {n} of this item?")),
@@ -194,7 +194,7 @@ pub(super) fn draw(
                         col.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
                     }
                     for (i, (id, q)) in list.iter().enumerate().skip(top).take(rows_at_once) {
-                        let count = if bag.pocket == 1 { String::new() } else { format!("×{q}") };
+                        let count = if bag.pocket == 1 || (bag.pocket == tm_case::TM_POCKET && tm_case::is_hm_item(data, *id)) { String::new() } else { format!("×{q}") };
                         parts::list_row(col, &kit, icon_for(data, *id, bag.pocket), &name_of(*id), &count, i == cursor, accent, t::CARD_W);
                     }
                     if let Some(h) = below {
@@ -220,7 +220,7 @@ pub(super) fn draw(
                             parts::big_disc_sized(top, &kit, Some(Portrait::Item(kit.icons.get(icon_for(data, id, bag.pocket)))), panel_at.disc);
                             top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|n| {
                                 n.spawn(kit.text(t::DETAIL_NAME, name_of(id), t::INK));
-                                if bag.pocket != 1 {
+                                if bag.pocket != 1 && !(bag.pocket == tm_case::TM_POCKET && tm_case::is_hm_item(data, id)) {
                                     n.spawn(kit.text(t::DETAIL_NUMBER, format!("×{q}"), t::INK_SOFT));
                                 }
                             });

@@ -2184,7 +2184,7 @@ pub(super) fn update(
                 transform.translation = Vec3::new(d.at[0], 0.025 + hop + d.lift + scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]), d.at[1]);
                 let goal = Quat::from_rotation_y(d.face[0].atan2(d.face[1]));
                 transform.rotation = if root.previous.is_none() { goal } else { transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp()) };
-                transform.scale = Vec3::splat(catalog.0.get(&root.key).map_or(1., |m| m.scale));
+                transform.scale = Vec3::splat(catalog.0.get(&root.key).map_or(1., |m| m.scale) * d.pop);
                 true
             }
             Role::Battle(i) => {
@@ -2608,6 +2608,136 @@ pub(super) fn follower_model(
         }
     }
 }
+/// The ball the follower goes into and comes out of (follower.rs `Pop`): the battle's own send-out ball (its model and its Absorb and Open
+/// clips, battle_stage.rs) at the follower's feet, with a white flash as the ball takes it in and as it opens, the same look as the battle's.
+#[derive(Component)]
+pub(super) struct FieldBall {
+    key: &'static str,
+    gltf: Handle<bevy::gltf::Gltf>,
+    /// Its clips are in the animation player (they load after the scene).
+    nodes: Option<[AnimationNodeIndex; 9]>,
+    current: Option<usize>,
+    /// Every part as it came in (the bind pose): each clip starts from it, as the battle's ball does.
+    bind: Vec<(Entity, Transform)>,
+}
+#[derive(Component)]
+pub(super) struct FieldBallFlash(Handle<StandardMaterial>);
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn follower_ball(
+    mut c: Commands,
+    follow: Res<super::follow_field::Follow>,
+    catalog: Res<Catalog>,
+    s: Res<super::Simulation>,
+    p: Res<super::Preferences>,
+    scenery: Res<Scenery>,
+    gltfs: Res<Assets<bevy::gltf::Gltf>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut balls: Query<(Entity, &mut FieldBall, &mut Transform, &mut Visibility), Without<FieldBallFlash>>,
+    mut flashes: Query<(Entity, &FieldBallFlash, &mut Transform, &mut Visibility), Without<FieldBall>>,
+    children: Query<&Children>,
+    mut players: Query<&mut AnimationPlayer>,
+    mut bones: Query<&mut Transform, (Without<FieldBall>, Without<FieldBallFlash>)>,
+) {
+    use super::battle_stage::{ball_key, BALL_CLIP_NAMES, BALL_RADIUS, BALL_SCALE};
+    use firered_native_prototype::follower::{BALL_IN_SECS, BALL_OUT_SECS};
+    let drawn = follow.drawn.filter(|_| p.pokemon_models);
+    let key = drawn.map(|d| ball_key(d.item)).filter(|k| catalog.has(k));
+    // The ball of the Pokemon's own kind is brought in hidden while it follows, so its clips are in when the first one plays.
+    for (e, ball, _, _) in &balls {
+        if Some(ball.key) != key {
+            c.entity(e).despawn();
+        }
+    }
+    if let (Some(key), None) = (key, balls.iter().find(|(_, b, _, _)| Some(b.key) == key)) {
+        c.spawn((
+            FieldBall { key, gltf: catalog.gltf(key), nodes: None, current: None, bind: Vec::new() },
+            SceneRoot(catalog.scene(key)),
+            Transform::default().with_scale(Vec3::splat(BALL_SCALE)),
+            Visibility::Hidden,
+        ));
+    }
+    if flashes.is_empty() {
+        let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Add, double_sided: true, cull_mode: None, ..default() });
+        c.spawn((FieldBallFlash(material.clone()), Mesh3d(meshes.add(Sphere::new(1.).mesh().build())), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+    }
+    let playing = drawn.and_then(|d| d.ball.map(|b| (d, b)));
+    for (entity, mut ball, mut t, mut v) in &mut balls {
+        // The clips: the glTF's named animations, once the file and its scene are both there.
+        if ball.nodes.is_none() {
+            let Some(gltf) = gltfs.get(&ball.gltf) else { continue };
+            let names: Vec<Handle<AnimationClip>> = BALL_CLIP_NAMES.iter().filter_map(|n| gltf.named_animations.get(*n).cloned()).collect();
+            if names.len() != BALL_CLIP_NAMES.len() {
+                continue;
+            }
+            let (graph, indices) = AnimationGraph::from_clips(names);
+            let handle = graphs.add(graph);
+            let mut found = false;
+            for e in children.iter_descendants(entity) {
+                if players.get(e).is_ok() {
+                    c.entity(e).insert(AnimationGraphHandle(handle.clone()));
+                    found = true;
+                }
+            }
+            if found {
+                ball.bind = children.iter_descendants(entity).filter_map(|e| bones.get(e).ok().map(|t| (e, *t))).collect();
+                ball.nodes = Some(std::array::from_fn(|i| indices[i]));
+            }
+            continue;
+        }
+        let Some((d, (out, secs))) = playing else {
+            *v = Visibility::Hidden;
+            continue;
+        };
+        // At the follower's feet, in front of it as the battle's ball lies in front of its Pokemon; the model hangs two radii under its middle.
+        let at = [d.at[0] + d.face[0] * 0.3, d.at[1] + d.face[1] * 0.3];
+        let ground = scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+        t.translation = Vec3::new(at[0], 0.025 + ground - BALL_RADIUS, at[1]);
+        *v = Visibility::Inherited;
+        let Some(nodes) = ball.nodes else { continue };
+        let want = if out { 1 } else { 0 };
+        let changed = ball.current != Some(want);
+        if changed {
+            for (e, bind) in &ball.bind {
+                if let Ok(mut b) = bones.get_mut(*e) {
+                    *b = *bind;
+                }
+            }
+            ball.current = Some(want);
+        }
+        for e in children.iter_descendants(entity) {
+            if let Ok(mut player) = players.get_mut(e) {
+                if changed {
+                    player.stop_all();
+                    player.play(nodes[want]);
+                }
+                if let Some(active) = player.animation_mut(nodes[want]) {
+                    active.seek_to(secs);
+                    active.pause();
+                }
+            }
+        }
+    }
+    // The white flash: as the ball opens (coming out) or takes the Pokemon in (going in), a bright sphere that swells and fades.
+    for (_, flash, mut t, mut v) in &mut flashes {
+        let Some((d, (out, secs))) = playing else {
+            *v = Visibility::Hidden;
+            continue;
+        };
+        let k = (secs / if out { BALL_OUT_SECS } else { BALL_IN_SECS }).clamp(0., 1.);
+        let glow = (k * std::f32::consts::PI).sin();
+        let ground = scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]);
+        t.translation = Vec3::new(d.at[0], 0.25 + ground, d.at[1]);
+        t.scale = Vec3::splat(0.15 + 0.35 * if out { k } else { 1. - k });
+        *v = if glow > 0.02 { Visibility::Inherited } else { Visibility::Hidden };
+        if let Some(m) = materials.get_mut(&flash.0) {
+            m.base_color = Color::srgba(1., 1., 1., glow * 0.8);
+        }
+    }
+}
+
 impl Character {
     fn new(key: &str, role: Role) -> Self {
         Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None }
