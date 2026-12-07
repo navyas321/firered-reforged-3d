@@ -27,6 +27,8 @@ pub(super) struct Follow {
     pub trail: Trail,
     /// The model key of the Pokemon chosen (None: nobody follows under these rules, or nobody is chosen).
     pub key: Option<String>,
+    /// Its party slot (D-589: a field move it does is done by this model itself, not by a second one).
+    pub slot: Option<usize>,
     /// Why it is not drawn (None: it is).
     pub hidden: Option<Hidden>,
     /// Where and how it is drawn now; None while put away.
@@ -90,6 +92,7 @@ pub(super) fn observe(
     let party = &session.state.party;
     let rule = session.state.rules().following_pokemon();
     let who = firered_native_prototype::follower::who(party).map(|i| &party[i]);
+    follow.slot = firered_native_prototype::follower::who(party).filter(|_| rule);
     follow.key = who.filter(|_| rule).map(|m| models::species_form_key(&session.data, m.species, m.form));
     let (model, height, stride) = match (&catalog, &follow.key) {
         (Some(c), Some(key)) if p.pokemon_models => (c.has(key), c.height(key), c.stride(key)),
