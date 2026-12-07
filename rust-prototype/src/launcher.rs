@@ -60,7 +60,7 @@ impl Entry {
             Entry::FreePlay => "Start a game without the story: choose a team and go anywhere. Your saves are kept.",
             Entry::Option => "Settings for the whole game.",
             Entry::Quit => "Close the game.",
-            Entry::ReportProblem => "The game closed unexpectedly last time. Puts what it kept on the clipboard and opens the report page. Nothing is sent by itself.",
+            Entry::ReportProblem => "The game closed unexpectedly last time. Copies what it kept to the clipboard and opens the report page, where you send it.",
         }
     }
 }
