@@ -875,7 +875,7 @@ impl Actors {
     /// StartStrengthAnim): it is on the new cell and still on the old one from the first frame, as every step is. False (nothing changes)
     /// where no boulder stands still.
     pub fn push_boulder(&mut self, at: Cell, d: Cell) -> bool {
-        let Some(a) = self.actors.iter_mut().find(|a| a.present && a.at == at && a.task.is_none() && a.walk.step.is_none() && a.object.script == "EventScript_StrengthBoulder") else {
+        let Some(a) = self.actors.iter_mut().find(|a| a.present && a.at == at && a.task.is_none() && a.walk.step.is_none() && crate::mew_truck::is_pushable_script(&a.object.script)) else {
             return false;
         };
         let frames = u16::from(crate::strength::PUSH_FRAMES);
@@ -883,6 +883,18 @@ impl Actors {
         a.at = to;
         a.walk.step = Some(Stride { from: at, to, remaining: frames, duration: frames });
         true
+    }
+    /// A thing of this script that was pushed and has come to rest off the cell of its template is taken off the map (the game's own people of
+    /// that script stand again on their own cells when the flag they are tied to says so: mew_truck.rs). True when one was.
+    pub fn take_pushed(&mut self, script: &str) -> bool {
+        let mut any = false;
+        for a in &mut self.actors {
+            if a.present && a.object.script == script && a.task.is_none() && a.walk.step.is_none() && a.at != a.object.at {
+                a.present = false;
+                any = true;
+            }
+        }
+        any
     }
     /// HandleBoulderFallThroughHole (field_control_avatar.c 1066-1074): a boulder that has come to rest on a hole (MB_FALL_WARP) falls
     /// through: the object is removed from the room (RemoveObjectEventByLocalIdAndMap: its own hiding flag is not touched, so it is

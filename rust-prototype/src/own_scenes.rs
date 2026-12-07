@@ -56,9 +56,10 @@ pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// 0.25.0: 0x0C5 (MELTAN, the POKe BALL in the POWER PLANT after the Hall of Fame; the scan test must find nothing on it).
 /// 0.24.0: 0x0D0 and 0x0D1 (MEWTWO's two stones, given by BLUE in Cerulean Cave); 0x0C6, 0x0C7 and 0x0C9 to 0x0CF (the nine legends of the later games, gone for good once caught or beaten; the scan of FireRed's scripts finds a false hit on
 /// 0x0C8, which is left).
+/// D-570(1): 0x0E7 and 0x0E8 (the Mew truck moved, the secret switch pressed).
 /// 0.23.0 (SV-12 to SV-14): 0x0E0 to 0x0E5, the three starters CELIO gave, the two fossils taken in Ruin Valley and the event tickets (0x0C2 to 0x0DF are left
 /// for the work of the other branches; the scan finds a false hit on 0x0C8, 0x0D3, 0x0DC and 0x0DE).
-pub const EXTRA_FLAGS: [u16; 38] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C2, 0x0C4, 0x0C5, 0x0C6, 0x0C7, 0x0C9, 0x0CA, 0x0CB, 0x0CC, 0x0CD, 0x0CE, 0x0CF, 0x0D0, 0x0D1, 0x0E0, 0x0E1, 0x0E2, 0x0E3, 0x0E4, 0x0E5, 0x0E6];
+pub const EXTRA_FLAGS: [u16; 40] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C2, 0x0C4, 0x0C5, 0x0C6, 0x0C7, 0x0C9, 0x0CA, 0x0CB, 0x0CC, 0x0CD, 0x0CE, 0x0CF, 0x0D0, 0x0D1, 0x0E0, 0x0E1, 0x0E2, 0x0E3, 0x0E4, 0x0E5, 0x0E6, 0x0E7, 0x0E8];
 /// Whether a number is one of the game's own flags' places (the range or the list beside it).
 pub fn is_reserved_flag(n: u16) -> bool {
     FLAGS.contains(&n) || EXTRA_FLAGS.contains(&n)
@@ -286,7 +287,7 @@ fn term16(name: &str, allowed: &[Access], what: &str) -> Result<u16, String> {
 /// The own specials (0.25.0 MT-4 .. MT-7): `special NAME` in an own script is the index `OWN_SPECIAL_BASE` plus the place in this list, which
 /// FireRed's gSpecials table (under 0x400) never reaches; the runner (field.rs) answers each itself.
 pub const OWN_SPECIAL_BASE: u16 = 0xF000;
-pub const OWN_SPECIALS: [&str; 8] = ["BedRestTarget", "RestAtBed", "JohtoStarterOpen", "MasterDuelCheck", "MasterShowMeCheck", "MasterGiveTitle", "MasterTitleCount", "MasterNextTitle"];
+pub const OWN_SPECIALS: [&str; 9] = ["BedRestTarget", "RestAtBed", "JohtoStarterOpen", "MasterDuelCheck", "MasterShowMeCheck", "MasterGiveTitle", "MasterTitleCount", "MasterNextTitle", "MewDockOpen"];
 
 /// A person's conditions with their numbers.
 pub fn conditions(p: &Person) -> Result<Vec<Cond>, String> {
@@ -487,7 +488,7 @@ impl Asm<'_> {
                 let a = self.label(args[0])?;
                 self.word(a);
             }
-            "playfanfare" | "delay" => {
+            "playfanfare" | "playse" | "delay" => {
                 want(1)?;
                 self.op(cmd)?;
                 let n = term16(args[0], &[Constant], "a number")?;
@@ -1040,7 +1041,7 @@ mod tests {
             assert!(map.terrain_walkable(p.at), "{}: {:?} is blocked by the map", p.id, p.at);
             let source = &actors.maps[&p.map];
             assert!(!map.npcs.iter().any(|n| n.at == p.at), "{}: another person holds {:?}", p.id, p.at);
-            assert!(!source.objects.iter().any(|o| o.at == p.at && o.local_id != p.local_id), "{}: another object holds {:?}", p.id, p.at);
+            assert!(!source.objects.iter().any(|o| o.at == p.at && o.local_id != p.local_id && ![(761, 763), (763, 761)].contains(&(p.local_id, o.local_id))), "{}: another object holds {:?}", p.id, p.at);
             // FireRed's people that walk: the cells their movement range covers around their own (0 is no limit on that axis)
             // never include an own person's cell.
             for o in source.objects.iter().filter(|o| o.when.is_empty()) {
@@ -1076,7 +1077,9 @@ mod tests {
                 seen
             };
             let (open, shut) = (flood(None), flood(Some(p.at)));
-            assert_eq!(open.len(), shut.len() + 1, "{}: the person cuts off part of the map", p.id);
+            // The truck and the statue of the empty dock (D-570(1)) seal the narrow way to the departed ship's door on purpose: the ship is gone.
+            let seals = p.id.starts_with("MEW_TRUCK") || p.id == "MEW_SWITCH";
+            assert!(seals || open.len() == shut.len() + 1, "{}: the person cuts off part of the map", p.id);
             // Every way out the player could reach without her (a warp, or the edge a connection leads over) is reached with her:
             // a cell is reached when it or a neighbour is (a door is stood in front of).
             let (w, h) = (map.width() as i32, map.height() as i32);
@@ -1097,7 +1100,7 @@ mod tests {
             }
             assert!(ways.iter().any(|(_, c)| reached(&open, *c)), "{}: no way out is reachable from her cell at all (the test would prove nothing)", p.id);
             for (name, c) in ways {
-                assert!(!reached(&open, c) || reached(&shut, c) || c == p.at, "{}: {name} at {c:?} is reachable without her and not with her", p.id);
+                assert!(seals || !reached(&open, c) || reached(&shut, c) || c == p.at, "{}: {name} at {c:?} is reachable without her and not with her", p.id);
             }
         }
     }

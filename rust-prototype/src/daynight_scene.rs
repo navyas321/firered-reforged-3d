@@ -183,6 +183,27 @@ pub(super) fn shine(
     }
 }
 
+/// D-562: the light in a room's way out takes the colour of the hour outside (warm by day, dim blue at night), whatever the room's own light.
+pub(super) fn exit_light(
+    session: Res<persistence::Session>,
+    pin: Res<HourPin>,
+    lights: Query<&MeshMaterial3d<StandardMaterial>, With<presentation::ExitLight>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let Some(first) = lights.iter().next() else { return };
+    let mode = session.state.rules().day_night();
+    let pc = if mode == daynight::DayNight::PcClock { persistence::pc_clock_secs() } else { 0 };
+    let hour = pin.0.filter(|_| mode != daynight::DayNight::AlwaysDay).unwrap_or_else(|| daynight::hour(mode, session.state.day_time, pc));
+    let c = daynight::exit_light(hour);
+    let want = Color::srgb(c[0], c[1], c[2]);
+    // All the pieces share one material.
+    if let Some(m) = materials.get_mut(&first.0) {
+        if m.base_color != want {
+            m.base_color = want;
+        }
+    }
+}
+
 /// The distance haze takes the sky's colour at every hour (TD-7). `presentation::effects` adds and removes the fog; this only colours it.
 pub(super) fn haze(look: Res<DayLook>, mut fogs: Query<&mut DistanceFog, With<super::SceneCamera>>) {
     let want = look.haze();

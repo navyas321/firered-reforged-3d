@@ -39,6 +39,9 @@ pub(super) struct Follow {
     pub entrance: Option<follower::Entrance>,
     /// What was last logged as the reason it is put away.
     logged: Option<Option<Hidden>>,
+    /// Smooth following: the heading it is drawn with (eased toward the trail's), and how long since it last moved.
+    shown_face: Option<[f32; 2]>,
+    still_for: f32,
 }
 
 /// One look at the player, drawn at `head`: the trail takes it. Across a map's edge (a connection between the two maps) the trail is carried
@@ -133,7 +136,12 @@ pub(super) fn observe(
                 face = [d[0] / len, d[1] / len];
             }
         }
-        Drawn { at: trail.at(), face, lift: trail.lift(), gone: trail.gone(), moving: trail.moving(), scale: 1. }
+        // Smooth following: the heading swings (never flips) and the walking clip holds across the half-beat between two steps. A warp (the
+        // trail starting again) shows the new heading at once.
+        let (face, still_for, moving) = follower::smooth(follow.shown_face, follow.still_for, face, trail.moving(), trail.gone(), time.delta_secs());
+        follow.shown_face = Some(face);
+        follow.still_for = still_for;
+        Drawn { at: trail.at(), face, lift: trail.lift(), gone: trail.gone(), moving, scale: 1. }
     });
     if follow.drawn.is_some() {
         follow.last = follow.drawn;

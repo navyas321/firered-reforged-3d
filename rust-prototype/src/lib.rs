@@ -7,6 +7,7 @@ pub mod escape;
 pub mod photo;
 pub mod town_map;
 pub mod legend;
+pub mod mew_truck;
 pub mod lift;
 pub mod seagallop;
 pub mod easy_chat;
@@ -72,6 +73,7 @@ pub mod pokerus;
 pub mod ma0;
 pub mod answers;
 pub mod letsgo_dress;
+pub mod battle_camera;
 pub mod big_moments;
 pub mod surface_guard;
 pub mod move_looks;
@@ -163,7 +165,7 @@ impl Npc {
     }
     /// A boulder that STRENGTH pushes (OBJ_EVENT_GFX_PUSHABLE_BOULDER: every one of FireRed's carries EventScript_StrengthBoulder).
     pub fn pushable(&self) -> bool {
-        self.script == "EventScript_StrengthBoulder"
+        crate::mew_truck::is_pushable_script(&self.script)
     }
     /// An object FireRed shows whatever the story's flags (no hiding flag).
     pub fn always_there(&self) -> bool {

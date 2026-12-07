@@ -132,7 +132,8 @@ pub(super) fn update(
     mut director: ResMut<battle_director::Director>,
     catalog: Res<models::Catalog>,
     roots: Query<&models::Character>,
-    camera: Query<(&GlobalTransform, &Projection), With<SceneCamera>>,
+    camera: Query<(&Transform, &Projection), (With<SceneCamera>, Without<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
+    stage: Res<battle_stage::StageState>,
     mut tint: Query<(Entity, &mut Transform, &MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
     mut ground: Query<&mut Transform, (With<battle_stage::StagePart>, Without<Backdrop>, Without<TintQuad>)>,
     backdrop: Query<(Entity, &Backdrop, &MeshMaterial3d<StandardMaterial>), Without<battle_stage::StagePart>>,
@@ -151,13 +152,16 @@ pub(super) fn update(
     let cam = camera.iter().next();
     if let Some((g, Projection::Perspective(p))) = cam {
         let mid = (layout.battler(0) + layout.battler(1)) * 0.5;
-        let depth = (mid - g.translation()).dot(g.forward().as_vec3()).max(0.5);
+        // BC-21: FireRed's poses in pixels are measured from the reference pose of the look, not the moving camera.
+        let (ref_eye, ref_look) = stage.reference();
+        let depth = (if ref_eye != ref_look && ref_eye.is_finite() && ref_look.is_finite() { (mid - ref_eye).dot((ref_look - ref_eye).normalize()) } else { (mid - g.translation).dot(g.forward().as_vec3()) }).max(0.5);
         measure.view_px = 2. * depth * (p.fov * 0.5).tan() * p.aspect_ratio / 240.;
     }
     let out = drive(&mut director.player, screen.active, [height(0), height(1), height(2), height(3)], measure, &mut last);
     // The tint of the whole view.
     let want = if out.tint[3] > 0.002 { Some(out.tint) } else { None };
-    let cam_pose = cam.map(|(g, _)| (g.translation(), g.compute_transform().rotation));
+    // BC-23: this frame's pose (the Transform the camera wrote), not last frame's propagated one.
+    let cam_pose = cam.map(|(g, _)| (g.translation, g.rotation));
     if tint.is_empty() && want.is_some() {
         let quad = meshes.add(Rectangle::new(1., 1.));
         let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() });
