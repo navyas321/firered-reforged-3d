@@ -774,9 +774,10 @@ pub(super) fn drive(
                 let made = mats.made - sm.made_seen;
                 sm.made_seen = mats.made;
                 if ms > SLOW_FRAME_MS && !sm.pictures {
-                    // Built something in this frame (a shared material, or the look's pieces on its first frame): it fails. Nothing
-                    // built: the stall is outside the kit, reported and not failed.
-                    let built = made > 0 || sm.look_frame == 1;
+                    // Built something in this frame (a shared material, or pieces the look made in it): it fails. Nothing built (a
+                    // look's first frame that made no piece included: 75367773's 29 stalls had 0 parts and 0 drawn, the kit's own
+                    // part 0.03 ms, a busy PC): the stall is outside the kit, reported and not failed.
+                    let built = made > 0 || draw.spawned;
                     let line = format!(
                         "{id} frame {} of its look: {ms:.0} ms (the kit's own part of it {:.2} ms; {made} shared materials made, {} parts, {} drawn; pieces made this frame: {}; recipe {} {}, first time seen: {})",
                         sm.look_frame, draw.ms, parts.iter().count(), draw.drawn, draw.spawned, draw.recipe, if draw.charging { "(charge turn)" } else { "" }, !draw.seen_recipe
