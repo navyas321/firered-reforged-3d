@@ -3454,3 +3454,40 @@ mod attack_clip_tests {
         assert_eq!(super::attack_clip("MOVE_NOT_A_MOVE", 6), 6);
     }
 }
+
+/// TEMPORARY diagnostic (0.17.1 shoes): FR3D_SHOE_DUMP prints every shoes mesh drawn in a battle with its person's chain.
+pub(super) fn shoe_dump(
+    battle: Res<battle_screen::Screen>,
+    time: Res<Time>,
+    names: Query<(Entity, &Name, &InheritedVisibility, &ViewVisibility, &Visibility, &GlobalTransform, Option<&ChildOf>)>,
+    chars: Query<(&Character, &Visibility)>,
+    mut last: Local<f32>,
+) {
+    if std::env::var_os("FR3D_SHOE_DUMP").is_none() || !battle.active || time.elapsed_secs() - *last < 1. {
+        return;
+    }
+    *last = time.elapsed_secs();
+    for (e, n, inh, view, vis, gt, parent) in &names {
+        if !n.as_str().to_lowercase().contains("shoe") || !view.get() {
+            continue;
+        }
+        let mut chain = String::new();
+        let mut at = parent.map(|p| p.parent());
+        let mut owner = String::from("NO CHARACTER ROOT");
+        while let Some(p) = at {
+            if let Ok((ch, v)) = chars.get(p) {
+                let role = match ch.role { Role::Player => "Player".into(), Role::Npc(i) => format!("Npc({i})"), Role::Trainer(i) => format!("Trainer({i})"), Role::Warm => "Warm".into(), Role::Shown => "Shown".into(), _ => "other".into() };
+                owner = format!("{role} key={} vis={v:?} ready={}", ch.key, ch.ready);
+                break;
+            }
+            if let Ok((_, n2, _, _, v2, _, p2)) = names.get(p) {
+                chain.push_str(&format!(" < {}[{v2:?}]", n2.as_str()));
+                at = p2.map(|x| x.parent());
+            } else {
+                chain.push_str(" < (unnamed)");
+                at = None;
+            }
+        }
+        eprintln!("[shoe-dump] {} entity={e:?} inherited={} view={} vis={vis:?} at={:?} scale={:?} owner={owner} chain={chain}", n.as_str(), inh.get(), view.get(), gt.translation(), gt.scale());
+    }
+}
