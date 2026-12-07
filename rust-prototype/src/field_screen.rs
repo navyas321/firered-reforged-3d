@@ -10285,6 +10285,9 @@ mod day_care_tests;
 mod safari_tests;
 
 #[cfg(test)]
+mod lift_tests;
+
+#[cfg(test)]
 mod vermilion_gym_tests {
     use super::*;
     use firered_native_prototype::{

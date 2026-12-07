@@ -679,6 +679,13 @@ fn side(name: &str) -> Option<Cell> {
     }
 }
 
+/// The one rule for every list the smoke is told a row of (Act::Floor, Act::Ferry): the key that takes the cursor a step toward the row
+/// named (case aside), A on it; None when no row has that name (the list is some other question, answered by the default below).
+fn key_to_row(rows: &[&str], cursor: usize, want: &str) -> Option<KeyCode> {
+    let row = rows.iter().position(|r| r.trim().eq_ignore_ascii_case(want.trim()))?;
+    Some(if cursor < row { KeyCode::ArrowDown } else if cursor > row { KeyCode::ArrowUp } else { KeyCode::Space })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, keys: &mut ButtonInput<KeyCode>, p: &super::Preferences) -> bool {
     let script = who.label();
@@ -1104,9 +1111,9 @@ pub(super) fn drive(
         if sm.frames % 20 == 0 {
             // A list the beat names a row of (the lift's floors): the cursor goes to that row, and A.
             if let (Some(want), Some(list)) = (sm.pick, field.choice()) {
-                if let Some(row) = list.rows.iter().position(|r| r.left.eq_ignore_ascii_case(want)) {
-                    let cur = list.cursor();
-                    keys.press(if cur < row { KeyCode::ArrowDown } else if cur > row { KeyCode::ArrowUp } else { KeyCode::Space });
+                let rows: Vec<&str> = list.rows.iter().map(|r| r.left.as_str()).collect();
+                if let Some(k) = key_to_row(&rows, list.cursor(), want) {
+                    keys.press(k);
                     return;
                 }
             }
@@ -1821,6 +1828,30 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
 
 #[cfg(test)]
 mod tests {
+    /// The rule that answers a named row of a list: from every cursor row of the Rocket Hideout's list (B1F, B2F, B4F, Exit) the keys reach
+    /// each row in at most three steps and then A; a name no row has is left to the default.
+    #[test]
+    fn a_named_row_is_walked_to_and_answered() {
+        let rows = ["B1F", "B2F", "B4F", "Exit"];
+        for want in rows {
+            for start in 0..rows.len() {
+                let (mut cursor, mut steps) = (start, 0);
+                loop {
+                    match key_to_row(&rows, cursor, &want.to_lowercase()).unwrap() {
+                        KeyCode::ArrowDown => cursor += 1,
+                        KeyCode::ArrowUp => cursor -= 1,
+                        KeyCode::Space => break,
+                        k => panic!("{k:?}"),
+                    }
+                    steps += 1;
+                    assert!(steps <= 3, "{want} from {start}");
+                }
+                assert_eq!(rows[cursor], want);
+            }
+        }
+        assert_eq!(key_to_row(&rows, 0, "B3F"), None);
+    }
+
     use super::*;
 
     /// G-2 through the real path: the rule reads the game's own trainer data and its own map data, with no number per beat. FireRed's
