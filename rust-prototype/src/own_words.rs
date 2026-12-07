@@ -42,9 +42,7 @@ pub fn fill(line: &str, button: &dyn Fn(&str) -> Option<String>) -> Result<Strin
 /// work), so the one shared line serves. tools/test_script_coverage.py checks that every name of its
 /// NOT_YET list (but the pieces other open work builds now) is on this list.
 pub const CLOSED_FOR_NOW_LINE: &str = "Sorry, this is closed for now.";
-pub const CLOSED_FOR_NOW: [&str; 27] = [
-    "messageautoscroll",
-    "setwarp",
+pub const CLOSED_FOR_NOW: [&str; 25] = [
     "DoCableClubWarp",
     "LoadPlayerBag",
     "SavePlayerParty",

@@ -1121,7 +1121,9 @@ impl Vm {
             "lock" | "lockall" => return Ok(Some(Host::Lock(name == "lockall"))),
             "release" | "releaseall" => return Ok(Some(Host::Release(name == "releaseall"))),
             "faceplayer" => return Ok(Some(Host::FacePlayer)),
-            "message" => {
+            // messageautoscroll (scrcmd.c 1291): the same message, shown with FireRed's auto-scroll (the link rooms' lines); its text is the
+            // word's, or the script's own (0) as `message` has it.
+            "message" | "messageautoscroll" => {
                 let address = self.word(data)?;
                 let address = if address == 0 { self.locals[0] } else { address };
                 // JE-6: under Modern the nurse, before she takes the team, says that a member may be infected with POKeRUS.
@@ -2285,6 +2287,28 @@ mod tests {
     /// S-2: the commands the runner lacked, each reached in a FireRed script of the first part (with its arguments
     /// read as FireRed reads them, so the script goes on): the money box, the shop, setmetatile, the grid choice, the
     /// sign frame and the cry.
+    #[test]
+    fn messageautoscroll_shows_its_message_and_setwarp_sets_the_way_back() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        // The wireless room's line comes up as a message, with the script's own text address.
+        let mut vm = Vm::start(&field, "CableClub_EventScript_EnterWirelessLinkRoom").unwrap();
+        let first = match vm.run(&field, &core, &mut state, 64).unwrap() {
+            Step::Host(Host::Message(a)) => a,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(field.label("CableClub_Text_DirectYouToYourRoom").unwrap(), first);
+        // The Safari Zone's out-of-balls script sets the way back to the gate (4, 1) and ends; the warp itself comes after it.
+        let mut vm = Vm::start(&field, "SafariZone_EventScript_OutOfBallsMidBattle").unwrap();
+        for _ in 0..50 {
+            if matches!(vm.run(&field, &core, &mut state, 64).unwrap(), Step::End) {
+                break;
+            }
+        }
+        assert!(vm.set_warp.is_some_and(|(_, x, y)| (x, y) == (4, 1)), "{:?}", vm.set_warp);
+    }
+
     #[test]
     fn the_first_part_s_missing_commands_run() {
         let field = Data::source();

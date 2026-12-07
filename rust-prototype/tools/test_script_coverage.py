@@ -82,7 +82,6 @@ NOT_YET_GROUPS = {
     'move tutors': {
     },
     'Cable Club': {
-        'messageautoscroll': "the Centers' Cable Club rooms (link play): VermilionCity_PokemonCenter_2F and the other Centers' 2F",
         'DoCableClubWarp': "the Centers' Cable Club rooms (link play)",
         'LoadPlayerBag': "the Centers' Cable Club rooms (link play)",
         'SavePlayerParty': "the Centers' Cable Club rooms (link play)",
