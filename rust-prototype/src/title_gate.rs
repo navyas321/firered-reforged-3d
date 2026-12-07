@@ -450,9 +450,13 @@ mod tests {
     #[test]
     fn the_gate_opens_after_calm_frames_in_a_row() {
         let mut g = TitleGate::holding();
-        assert!(!g.step(true) && !g.step(true));
+        for _ in 0..CALM_FRAMES - 1 {
+            assert!(!g.step(true));
+        }
         assert!(!g.step(false), "a busy frame starts the count again");
-        assert!(!g.step(true) && !g.step(true));
+        for _ in 0..CALM_FRAMES - 1 {
+            assert!(!g.step(true), "the count began again");
+        }
         assert!(g.step(true) && g.open());
     }
 
