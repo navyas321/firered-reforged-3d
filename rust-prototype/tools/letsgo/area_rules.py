@@ -522,7 +522,7 @@ def cells_of(fm, letters):
 
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
-    a building's bare cells take a tree."""
+    a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
     w = len(fm['tiles'][0])
     metatile = fm['cells'][z * w + x] & 0x3ff
     if metatile in set(fm.get('tree_metatiles') or []):
@@ -537,7 +537,15 @@ def fill_kind(fm, x, z):
             # A building's own cells its Let's Go building leaves bare take undergrowth (the kit's rule, WR-3): a
             # second building on them would be a building FireRed does not have.
             return 'tree'
+    if any(0 <= x + dx < w and 0 <= z + dz < len(fm['tiles']) and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+        return 'fence'
     return 'rock'
+
+
+def cell_fit(t):
+    """R6: the scale that makes a thing at most FILL_WIDEST cells across (1.0 when it already is): the widest side of its parts' boxes."""
+    side = max(max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) for p in t['parts'])
+    return 1.0 if side <= FILL_WIDEST else round(FILL_WIDEST / side, 2)
 
 
 def sources(things_by_model, kind):
@@ -551,6 +559,7 @@ def sources(things_by_model, kind):
     return out
 
 
+FILL_WIDEST = 1.5            # R6 (0.18.0): a fill is never wider than a cell and a half: a wider one is scaled to fit its cell
 FILL_SCALES = (1.0,)          # SF-6a: a fill keeps its size: the nearest thing of its kind whose low geometry clears
 FILL_SHRINK = (0.75,)         # the cells one walks on; only if none can, the nearest at 0.75 (its count reported)
 
@@ -666,11 +675,11 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0):
             for n, _ in pool:
                 order.setdefault(n, len(order))
             ranked = sorted(pool, key=lambda s: (order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
-            chosen = next(((n, t, k) for n, t in ranked for k in FILL_SCALES if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
+            chosen = next(((n, t, k) for n, t in ranked for k in [cell_fit(t) * f for f in FILL_SCALES] if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
             shrunk = chosen is None
             intrudes = 0
             if shrunk:
-                chosen = next(((n, t, k) for n, t in ranked for k in FILL_SHRINK if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
+                chosen = next(((n, t, k) for n, t in ranked for k in [cell_fit(t) * f for f in FILL_SHRINK] if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
                 if chosen is None:
                     out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
                     continue
