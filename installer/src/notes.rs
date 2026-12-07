@@ -776,9 +776,9 @@ mod tests {
         let both = [Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }, Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() }];
         let sources = r#"[{"name":"game.nsp","size":7,"fingerprint":"abc"},{"name":"update.nsp","size":3,"fingerprint":"def"}]"#;
         // Every Let's Go group's note as the last version before the rows wrote it: its last number, its files, no rows.
-        let old_notes = |dir: &Path| {
+        let old_notes = |dir: &Path, groups: &dyn Fn(&Recipe) -> bool| {
             let mut by_folder: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-            for r in recipes().iter().filter(|r| r.from == "Let's Go") {
+            for r in recipes().iter().filter(|r| r.from == "Let's Go" && groups(r)) {
                 by_folder.entry(r.folder.clone()).or_default().push(format!(r#"{{"group":"{}","recipe":{},"version":"0.18.1","date":"2026-12-07","counts":"","sources":{sources}}}"#, r.group, r.recipe));
             }
             for (folder, notes) in by_folder {
@@ -786,8 +786,22 @@ mod tests {
                 std::fs::write(dir.join(&folder).join("import.json"), format!("[{}]", notes.join(","))).unwrap();
             }
         };
-        old_notes(&dir);
         let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
+        // An install at 0.18.1, every note at its last number: the groups that gained a row since (a row with no number) are made, with
+        // the groups that read them; the scenery's first such row is `setup-couplings`, and the people follow it.
+        old_notes(&dir, &|_| true);
+        let since: Vec<String> = recipes().into_iter().filter(|r| r.from == "Let's Go" && r.rows.iter().any(|row| row.was.is_none())).map(|r| r.group).collect();
+        let made = names(to_make(&dir, "Let's Go", &both, false));
+        assert!(since.iter().all(|g| made.contains(g)), "{made:?} must hold {since:?}");
+        assert!(made.contains(&"letsgo_scenery".to_string()) && made.contains(&"letsgo_people".to_string()), "{made:?}");
+        // From here: every group current. Where the number alone says so, the old note; where rows were added since, this version's.
+        for f in ["assets/models", "assets/letsgo", "assets/letsgo/rooms", "assets/letsgo_effects"] {
+            let _ = std::fs::remove_file(dir.join(f).join("import.json"));
+        }
+        old_notes(&dir, &|r| r.rows.iter().all(|row| row.was.is_some()));
+        let newer: Vec<Note> = recipes().iter().filter(|r| r.from == "Let's Go" && r.rows.iter().any(|row| row.was.is_none())).map(|r| note(&r.group, both.to_vec(), "")).collect();
+        write(&dir, &newer).unwrap();
+        assert!(recipes().iter().find(|r| r.group == "letsgo_rooms").unwrap().rows.iter().all(|row| row.was.is_some()), "this test adds the rooms' first row without a number");
         let state = |table: Vec<Recipe>, g: &str| status_of(table, &dir).into_iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s).unwrap();
         // The table those notes were made by: every number became a row the note holds, so nothing is made.
         assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
@@ -856,6 +870,11 @@ mod tests {
     #[test]
     fn row_ids_are_unique_and_the_numbers_are_frozen_whole() {
         let table: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();
+        // The numbers as they stood when rows replaced them (0.18.1): a number raised or lowered here changes what every
+        // note on a player's disk holds. A change to an import is a new row, never a number.
+        let frozen: Vec<(String, u64)> = table["recipes"].as_array().unwrap().iter().map(|r| (r["group"].as_str().unwrap().to_string(), r["recipe"].as_u64().unwrap())).collect();
+        let expected = [("firered_battle", 7), ("firered_music", 14), ("letsgo_scenery", 46), ("letsgo_people", 9), ("letsgo_rooms", 21), ("letsgo_pokemon", 16), ("letsgo_effects", 2), ("bdsp_pokemon", 1)];
+        assert_eq!(frozen, expected.map(|(g, n)| (g.to_string(), n)), "the recipe numbers are frozen");
         let mut seen = std::collections::BTreeSet::new();
         for r in table["recipes"].as_array().unwrap() {
             let (group, recipe) = (r["group"].as_str().unwrap(), r["recipe"].as_u64().unwrap());

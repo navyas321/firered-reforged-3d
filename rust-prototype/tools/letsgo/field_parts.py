@@ -1,12 +1,12 @@
 """The scenery import's parts, made by several processes at once (Setup's import speed, 0.17.2).
 
 import_letsgo_field.py makes the new maps in parts (a part is a run of maps one process makes one after another: the memory of a
-run grows with each map, and a map is levelled to the maps made before it and filled from the models they kept). The parts, and
-the maps in each, are fixed (`partition`), so what a part makes does not depend on how the parts are scheduled. What a part reads
-of the others is the height file of each map beside one of its own maps that an EARLIER part made (`dependencies`); nothing of a
-LATER part (a map not yet made is levelled to its neighbour's mean, as it always was). A part therefore starts once the parts holding
-its neighbours are done, and several parts that do not wait for each other run at once, each in a folder of its own (its output
-and its work folder), with only those neighbours' height files in its output folder. The finished part's files are moved into the
+run grows with each map). What a map reads of another map is that map's own files and nothing a process holds (R1, design
+SETUP-BY-AREA section 5): the height file of each neighbour BEFORE it in the table, to be levelled to it, and the kept file
+(`<map>_kept.json`) of each map before it in the table that its fills take from. So what a part makes does not depend on which
+maps are in it nor on how the parts are scheduled. A part waits for the EARLIER parts holding such a map (`dependencies`); nothing of a
+LATER part is read. Several parts that do not wait for each other run at once, each in a folder of its own (its output
+and its work folder), with only those maps' height and kept files in its output folder. The finished part's files are moved into the
 output folder and its entries put into scenery.json in the parts' own order, so the files are the files of one process.
 """
 import json
@@ -34,13 +34,13 @@ def partition(order, v1_maps, size=4):
     return [p for p in [order[:cut], v1] + [later[i:i + size] for i in range(0, len(later), size)] if p]
 
 
-def dependencies(parts, neighbours, planned=()):
-    """{part index: the indexes of the earlier parts it waits for}: those holding a map beside one of its maps (`neighbours` {map: the maps beside it}),
-    except the `planned` maps, whose heights a plan pass already made."""
+def dependencies(parts, neighbours):
+    """{part index: the indexes of the earlier parts it waits for}: those holding a map one of its maps reads (`neighbours` {map: the maps it is
+    beside or takes fills from})."""
     where = {m: i for i, part in enumerate(parts) for m in part}
     out = {}
     for j, part in enumerate(parts):
-        out[j] = {where[n] for m in part for n in neighbours.get(m, ()) if n in where and where[n] < j and n not in planned}
+        out[j] = {where[n] for m in part for n in neighbours.get(m, ()) if n in where and where[n] < j}
     return out
 
 
@@ -49,24 +49,13 @@ def read_json(path):
         return json.load(f)
 
 
-def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), plan=None):
+def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=()):
     """Makes every part and puts the result into `out` (which holds what the released importer made: the maps `released`, which a part may
     be beside). `launch(index, part, part_out, part_work, base)` starts the process of a part and returns a subprocess.Popen whose output
     (stdout and stderr in one) is read here; the lines "field: <map> (n of N)" it prints are numbered here by the maps begun so far, in
     whichever part. A process that fails stops the run: the others are ended and the error raised. Returns nothing; scenery.json in `out`
     then holds the released maps' entries and each part's, in the parts' order."""
-    # plan = (the maps of the first part, the folder of the plan pass, the function that makes it): the plan pass makes every decision of those
-    # maps in their order and leaves their heights and what each keeps standing (import_letsgo_field.py, FR3D_FIELD_PLAN). Each of them is then
-    # a part of its own, waiting for nothing, and a part beside one of them takes that map's height from the plan.
-    planned, plan_out, plan_entries = (), None, {}
-    if plan:
-        planned, plan_out, run_plan = plan
-        run_plan()
-        planned = set(planned)
-        plan_manifest = os.path.join(plan_out, 'scenery.json')
-        plan_entries = read_json(plan_manifest) if os.path.exists(plan_manifest) else {}
-        parts = [[m] for m in parts[0]] + list(parts[1:])
-    deps = dependencies(parts, neighbours, planned)
+    deps = dependencies(parts, neighbours)
     where = {m: i for i, part in enumerate(parts) for m in part}
     total = sum(len(p) for p in parts)
     bases = [sum(len(p) for p in parts[:j]) for j in range(len(parts))]
@@ -87,11 +76,14 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         seeded = {}
         beside = {n for m in part for n in neighbours.get(m, ()) if n not in part}
         for n in sorted(beside):
-            if n in entries or n in base_entries or n in planned:
-                height = os.path.join(plan_out if n in planned else out, n + '_height.json')
+            if n in entries or n in base_entries:
+                height = os.path.join(out, n + '_height.json')
                 if os.path.exists(height):
                     shutil.copy2(height, os.path.join(part_out, n + '_height.json'))
-                    seeded[n] = (plan_entries.get(n) if n in planned else None) or entries.get(n) or base_entries[n]
+                    seeded[n] = entries.get(n) or base_entries[n]
+                kept = os.path.join(out, n + '_kept.json')
+                if os.path.exists(kept):
+                    shutil.copy2(kept, os.path.join(part_out, n + '_kept.json'))      # R1: what the map kept standing, for the fills of the maps after it
         if seeded:
             with open(os.path.join(part_out, 'scenery.json'), 'w', encoding='utf-8') as f:
                 json.dump(seeded, f, indent=1)
