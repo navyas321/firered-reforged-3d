@@ -1026,10 +1026,10 @@
    "area": "area05",
    "model": "road018_1_00",
    "root": [
-    8.0,
-    -161.75
+    8.5,
+    -180.5
    ],
-   "how": "chain from route17, settled",
+   "how": "registration",
    "band": [
     0,
     30,
@@ -1043,10 +1043,6 @@
     -180.5
    ],
    "sharpness": 0.048,
-   "chain_start": [
-    5.75,
-    -158.75
-   ],
    "strip_scores": [
     0.042,
     0.0,
