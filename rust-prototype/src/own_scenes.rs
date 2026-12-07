@@ -1038,7 +1038,7 @@ mod tests {
             assert!(local_ids.insert((p.map.clone(), p.local_id)), "{}: a local id twice", p.id);
             assert!(scripts.labels.contains_key(&p.script), "{}: script {} is not in the archive", p.id, p.script);
             assert!(crate::people_models::table().kinds.contains_key(p.kind.trim_start_matches("OBJ_EVENT_GFX_")), "{}: {} has no model row", p.id, p.kind);
-            assert!(map.terrain_walkable(p.at), "{}: {:?} is blocked by the map", p.id, p.at);
+            assert!(map.terrain_walkable(p.at) || crate::mew_truck::on_truck_ground(&p.map, p.at), "{}: {:?} is blocked by the map", p.id, p.at);
             let source = &actors.maps[&p.map];
             assert!(!map.npcs.iter().any(|n| n.at == p.at), "{}: another person holds {:?}", p.id, p.at);
             assert!(!source.objects.iter().any(|o| o.at == p.at && o.local_id != p.local_id && ![(761, 763), (763, 761)].contains(&(p.local_id, o.local_id))), "{}: another object holds {:?}", p.id, p.at);

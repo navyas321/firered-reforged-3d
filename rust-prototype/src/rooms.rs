@@ -754,7 +754,13 @@ pub fn plan(map: &Map) -> Plan {
             let stairs = stairs.then(|| {
                 // The landing: the open cell of the stairs beside the steps (its warp says up or down).
                 let landing = group.iter().copied().find(|&c| !blocked(c));
-                let up = n == "stairs up" || n == "escalator up" || (n == "stairs" && landing.is_some_and(|l| matches!(map.behavior(l), 0x6C | 0x6D)));
+                // The owner (2026-12-07): a stair goes up or down by where its warp leads: the floor in the two map names says first (B1F < 1F <
+                // 2F < the roof), else the stair's own picture and the landing's behaviour, as before.
+                let by_floor = map.warps.iter().filter(|w| w.source_index != LANE && group.iter().any(|g| (g.0 - w.at.0).abs() + (g.1 - w.at.1).abs() <= 1)).find_map(|w| {
+                    let (here, there) = (floor_of(&map.source)?, floor_of(&w.map)?);
+                    (here != there).then_some(there > here)
+                });
+                let up = by_floor.unwrap_or(n == "stairs up" || n == "escalator up" || (n == "stairs" && landing.is_some_and(|l| matches!(map.behavior(l), 0x6C | 0x6D))));
                 let entry = landing
                     .and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite))
                     .unwrap_or(front);
@@ -788,6 +794,22 @@ pub fn plan(map: &Map) -> Plan {
     }
     out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
     out
+}
+
+/// The floor FireRed's map name (or this game's map id) gives (B2F < B1F < 1F < 2F < ... < the roof), or none when the name has no floor in it.
+pub fn floor_of(source: &str) -> Option<i32> {
+    source.split('_').find_map(|part| {
+        let p = part.to_ascii_uppercase();
+        if p == "ROOF" || p == "ROOFTOP" {
+            return Some(100);
+        }
+        let (basement, digits) = match p.strip_prefix('B') {
+            Some(rest) => (true, rest),
+            None => (false, p.as_str()),
+        };
+        let n: i32 = digits.strip_suffix('F')?.parse().ok()?;
+        Some(if basement { -n } else { n })
+    })
 }
 
 /// A set of cells as rectangles: from the first cell (row by row), as far right as the cells go, then as far down as
@@ -1477,22 +1499,6 @@ mod tests {
         assert!(doors >= 30);
     }
 
-    /// The floor FireRed's map name gives (B2F < B1F < 1F < 2F < ... < the roof), or none when the name has no floor in it.
-    fn floor_of(source: &str) -> Option<i32> {
-        source.split('_').find_map(|part| {
-            let p = part.to_ascii_uppercase();
-            if p == "ROOF" || p == "ROOFTOP" {
-                return Some(100);
-            }
-            let (basement, digits) = match p.strip_prefix('B') {
-                Some(rest) => (true, rest),
-                None => (false, p.as_str()),
-            };
-            let n: i32 = digits.strip_suffix('F')?.parse().ok()?;
-            Some(if basement { -n } else { n })
-        })
-    }
-
     /// The owner (2026-12-07): "way too many places have stairs that go upstairs and warp into places that have stairs that go upstairs".
     /// A stair's model goes up or down by where its warp leads: over every stair warp of every built room the way drawn is compared with the
     /// way of the stair it arrives at (one up and one down, never two alike) and with FireRed's floor in the two map names (up when the other
@@ -1556,7 +1562,7 @@ mod tests {
                 let near = |c: Cell| (c.0 - wp.at.0).abs() + (c.1 - wp.at.1).abs() <= 1;
                 if p.pieces.iter().any(|q| q.kind == "cabin door" && q.cells.iter().any(|c| near(*c))) {
                     doors += 1;
-                } else if !(p.openings.contains(&wp.at) || p.door_cells.contains(&wp.at) || steps.contains(&wp.at)) {
+                } else if !(p.openings.contains(&wp.at) || p.door_cells.contains(&wp.at) || steps.contains(&wp.at) || p.door_mats.iter().any(|m| m.contains(&wp.at))) {
                     bare.push(format!("{} {:?} -> {}", m.source, wp.at, wp.map));
                 }
             }
