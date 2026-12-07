@@ -187,6 +187,8 @@ pub(super) struct Field {
     pub(super) flash_use: bool,
     /// SWEET SCENT chosen in the party card: the frames of the scent since the Pokemon's scene was released (64 of them, then the encounter).
     pub(super) sweet_use: Option<firered_native_prototype::field_move::Scent>,
+    /// TELEPORT chosen in the party card (fldeff_teleport.c): where the last heal spot is, the way he faces, and whether the spin out has begun.
+    pub(super) teleport_use: Option<(firered_native_prototype::escape::Destination, firered_native_prototype::Cell, bool)>,
     /// SURF began (A at the water, or the party card's SURF): the Pokemon's scene is playing; once it is released he jumps onto the
     /// water on it (surf_field.rs).
     pub(super) surf_use: Option<firered_native_prototype::surf::Surfer>,
@@ -477,6 +479,7 @@ impl Field {
             hof_pc: false,
             flash_use: false,
             sweet_use: None,
+            teleport_use: None,
             hm_use: None,
             fx_shake: 0.,
             surf_use: None,
@@ -3009,6 +3012,39 @@ pub(super) fn may_save(field: &Field, game: &firered_native_prototype::Game, in_
     !returning && field_takes_keys(field, game) && super::persistence::quiet(in_battle, game)
 }
 
+/// TELEPORT after the Pokemon's scene (fldeff_teleport.c FldEff_UseTeleport, field_effect.c Task_DoTeleportFieldEffect): once the Pokemon is
+/// released he spins (a quarter turn every 8 frames, faster as he rises) up out of sight (warp_fx.rs `Effect::out`, the same as the script's
+/// `warpteleport`); then the warp to the last heal spot (SetWarpDestinationToLastHealLocation), where he spins down (`Effect::into`,
+/// FieldCallback_TeleportIn) facing as he did.
+fn teleport_drive(field: &mut Field, simulation: &mut Simulation, session: &mut Session, battle: &super::battle_screen::Screen) {
+    let Some((dest, facing, started)) = field.teleport_use.clone() else { return };
+    if battle.active {
+        field.teleport_use = None;
+        simulation.game.script_locked = false;
+        return;
+    }
+    if !started {
+        if field.fx.as_ref().is_some_and(|f| !f.released) {
+            return;
+        }
+        field.warp_fx = Some(firered_native_prototype::warp_fx::Effect::out(facing));
+        field.teleport_use = Some((dest, facing, true));
+        return;
+    }
+    if field.warp_fx.is_some() {
+        simulation.game.script_locked = true;
+        return;
+    }
+    field.teleport_use = None;
+    if let Err(e) = warp_to(field, session, simulation, &dest.map, dest.cell) {
+        session.error = format!("Teleport unavailable: {e}");
+        eprintln!("{}", session.error);
+        return;
+    }
+    simulation.game.facing = facing;
+    field.begin_warp_fx(firered_native_prototype::warp_fx::Effect::into(facing));
+}
+
 /// SWEET SCENT after the Pokemon's scene (fldeff_sweetscent.c StartSweetScentFieldEffect, TrySweetScentEncounter): the scent's sound, the
 /// screen fading toward red (`field_move::Scent::y`, drawn by `sweet_tint`), 64 frames of the scent, then SweetScentWildEncounter
 /// (`field_move::sweet_scent`): the roamer on this map first (TryStartRoamerEncounter, a one in four draw, then its battle), else where he
@@ -3140,6 +3176,7 @@ pub(super) fn update(
         return;
     }
     sweet_scent_drive(&mut field, &mut simulation, &mut session, &mut battle, &mut sound);
+    teleport_drive(&mut field, &mut simulation, &mut session, &battle);
     // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
     if std::mem::take(&mut field.fade_in_after_choice) && field.fade.is_held() && field.waiting.is_none() {
         field.fade.start(super::script_music::FADE_FROM_BLACK, 0);

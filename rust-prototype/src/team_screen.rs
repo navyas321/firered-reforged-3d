@@ -1205,12 +1205,12 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         }
     } else if k == fm::TELEPORT {
         // SetUpFieldMove_Teleport (fldeff_teleport.c): on a route, in a town or a city; the card closes, the Pokemon's scene plays and he is
-        // taken to the healing spot last used (escape_scene.rs, as DIG's). Indoors and in a cave: FireRed's "Can't use that here."
+        // taken to the healing spot last used (field_screen.rs `teleport_drive`: he spins up out and spins down, field_effect.c's own teleport). Indoors and in a cave: FireRed's "Can't use that here."
         match (firered_native_prototype::escape::teleport(&s.world, &s.game, &session.state), session.state.party.get(team.cursor)) {
             (Ok(dest), Some(m)) => {
                 let target = s.game.position.offset(s.game.facing);
                 field.fx = Some(field_screen::FieldMoveFx::new(team.cursor, m.species, fm::move_id(&session.data, k), target));
-                field.dig = Some(dest);
+                field.teleport_use = Some((dest, s.game.facing, false));
                 s.game.script_locked = true;
                 team.close();
                 None
