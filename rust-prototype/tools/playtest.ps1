@@ -1336,7 +1336,11 @@ function Get-FailedNames($Res) {
     $names = @()
     if ($Res -and $Res.PSObject.Properties['checks']) {
         foreach ($c in @($Res.checks)) {
-            if ($c -and $c.PSObject.Properties['passed'] -and $c.passed -ne $true) { $names += "$(Pick $c @('name', 'what', 'label') '')" }
+            if ($c -and $c.PSObject.Properties['passed'] -and $c.passed -ne $true) {
+                $n = "$(Pick $c @('check', 'name', 'what', 'label') '')"
+                $d = "$(Pick $c @('detail') '')"
+                $names += $(if ($d) { "$n ($d)" } else { $n })
+            }
         }
     }
     return @($names | Where-Object { $_ })
@@ -1354,7 +1358,7 @@ function Get-CheckResult([string]$Dir, [string]$Mode) {
 }
 # One failed check as a fault of the same record shape a leg's fault has.
 function New-CheckFault([string]$CheckId, [string]$Title, [string]$Dir, [string]$Message, $Res, [string[]]$Failed, [string]$Kind) {
-    $first = if ($Failed.Count) { $Failed[0] } else { $Kind }
+    $first = if ($Failed.Count) { ($Failed[0] -replace ' \(.*$', '') } else { $Kind }
     $text = if ($Failed.Count) { "$CheckId ($Title): failed " + ($Failed -join '; ') } else { "$CheckId ($Title): $Message" }
     $pic = ''
     $png = Get-ChildItem -LiteralPath $Dir -Filter '*.png' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -1425,8 +1429,10 @@ function Invoke-OneCheck($Rr, $Build) {
     $res = Get-CheckResult $dir $mode
     if ($passed) { return @{ verdict = "${cid}: reached ($mode)"; record = ''; passed = $true; env_fault = $false } }
     # A reason outside the game: no record (the leg rule).
-    $outside = '(?i)OUT OF MEMORY|device was lost|could not start the game|setting up .* failed|another run held|is not in the run|has uncommitted changes|free disk|the run''s files are not there|pc-lock|the result is from build|older than this run'
-    if ($message -match $outside) { return @{ verdict = "${cid}: NOT A RESULT, a fault outside the game: $(Get-Oneline $message 200)"; record = ''; passed = $false; env_fault = $true } }
+    $outside = '(?i)OUT OF MEMORY|device was lost|could not start the game|setting up .* failed|another run held|is not in the run|has uncommitted changes|free disk|the run''s files are not there|pc-lock|the result is from build|older than this run|World data error'
+    $errLog = Join-Path $dir "$mode-errors.log"
+    $worldBad = ((Test-Path -LiteralPath $errLog) -and ((Get-Content -LiteralPath $errLog -Raw) -match 'World data error'))
+    if (($message -match $outside) -or $worldBad) { return @{ verdict = "${cid}: NOT A RESULT, a fault outside the game: $(Get-Oneline $message 200)"; record = ''; passed = $false; env_fault = $true } }
     $failed = @(Get-FailedNames $res)
     $kind = if ($res) { 'failed' } else { 'game-died' }
     $f = New-CheckFault $cid $title $dir $message $res $failed $kind

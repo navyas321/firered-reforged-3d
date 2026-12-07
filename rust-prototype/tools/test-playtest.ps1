@@ -186,7 +186,7 @@ $d = Join-Path $RunDir $Name
 New-Item -ItemType Directory -Force $d | Out-Null
 Set-Content -Encoding ascii (Join-Path $d 'env-seen.txt') ("mode=$Mode;args=$($Arguments -join ' ');flight=$($env:FR3D_RIDE_SMOKE)")
 if ($env:FR3D_TEST_CHECK -eq 'fail') {
-    Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":false,"checks":[{"name":"on the CHARIZARD","passed":true},{"name":"the pond stops a low flyer","passed":false}]}'
+    Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":false,"checks":[{"check":"on the CHARIZARD","detail":"fine","passed":true},{"check":"the pond stops a low flyer","detail":"at Cell(8, 16)","passed":false}]}'
     throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
 }
 Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"checks":[{"name":"on the CHARIZARD","passed":true}]}'
