@@ -2873,7 +2873,7 @@ mod tests {
     /// D-577 (owner 0.18.0, a small S.S. ANNE cabin: the stage in a corner, a wall and a bed in view, the foe off screen): the one rule of every room, over
     /// every room map and every (cell, way) RED can stand in, a single and a double battle. A battle either fits where RED stands, is recentred in the
     /// room's largest free rectangle, or takes the indoor far set; whichever it is, the row's whole footprint is free ground (no wall or furniture in
-    /// it, so none between the camera and the stage), and no row is squeezed or forced.
+    /// it, so none between the camera and the stage), and no row is squeezed below 0.7 or forced.
     #[test]
     fn every_room_battle_fits_is_recentred_or_takes_the_far_set_and_never_stands_in_a_wall() {
         use firered_native_prototype::{Cell, World};
@@ -2898,7 +2898,7 @@ mod tests {
                                 let place = battle_strip::room_place(red, Layout::red_local(double), way, double, g, size);
                                 match place {
                                     battle_strip::RoomPlace::Fits(f) | battle_strip::RoomPlace::Recentred(f) => {
-                                        assert_eq!(f.scale, 1., "{}: a room's row is never squeezed", map.id);
+                                        assert!(f.scale >= 0.7 - 1e-6, "{}: a room's row is never squeezed below 0.7", map.id);
                                         // The footprint (people, Pokemon, the camera at home) is free ground: nothing stands between the camera and the stage.
                                         assert!(battle_strip::PASSES[..2].iter().any(|pass| battle_strip::fits_pass(f, double, g, pass)), "{}: the row stands in a wall", map.id);
                                         if let battle_strip::RoomPlace::Fits(_) = place {
@@ -2917,7 +2917,7 @@ mod tests {
             fit += classes[0];
             recentred += classes[1];
             far += classes[2];
-            if map.id.contains("SSANNE") {
+            if map.id.starts_with("ssanne") {
                 (cabin_fit, cabin_recentred, cabin_far) = (cabin_fit + classes[0], cabin_recentred + classes[1], cabin_far + classes[2]);
             }
             if classes[2] > 0 && classes[0] + classes[1] == 0 {

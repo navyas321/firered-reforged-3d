@@ -425,6 +425,9 @@ pub(super) enum RoomPlace {
 }
 /// The widest passes (the plain and the sloped one): a room's footprint never takes a thinner or a shorter row.
 const ROOM_PASSES: usize = 2;
+/// How close together a room may draw the people and Pokemon (Let's Go's indoor battles stand close): the stage's own spacing, then a little closer;
+/// never closer, so the camera at home keeps its place on free ground. A room that cannot hold even that takes the far set.
+pub(super) const ROOM_SQUEEZES: [f32; 3] = [1., 0.85, 0.7];
 
 /// The largest rectangle of free cells of a `w` by `h` room, as (x0, z0, x1, z1) inclusive; the first largest (row by row) among equals.
 pub(super) fn largest_free_rect(w: i32, h: i32, free: &dyn Fn(i32, i32) -> bool) -> Option<(i32, i32, i32, i32)> {
@@ -456,10 +459,12 @@ pub(super) fn room_place(red: Vec3, red_local: Vec3, way: Vec2, double: bool, gr
     let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
     let passes = &PASSES[..ROOM_PASSES];
     // Where RED stands, only the row turns about him.
-    let here = passes.iter().find_map(|pass| {
-        turn_options().iter().find_map(|&(_, k, _)| {
-            let frame = Frame::at_red(red, red_local, wanted + (k as f32 * TURN_STEP).to_radians());
-            fits_pass(frame, double, ground, pass).then_some(frame)
+    let here = ROOM_SQUEEZES.iter().find_map(|&scale| {
+        passes.iter().find_map(|pass| {
+            turn_options().iter().find_map(|&(_, k, _)| {
+                let frame = Frame::at_red_scaled(red, red_local, wanted + (k as f32 * TURN_STEP).to_radians(), scale);
+                fits_pass(frame, double, ground, pass).then_some(frame)
+            })
         })
     });
     if let Some(frame) = here {
@@ -491,15 +496,17 @@ fn recentred(wanted: f32, double: bool, ground: &Ground, size: (i32, i32)) -> Op
     let mut yaws: Vec<f32> = (0..4).map(|q| q as f32 * std::f32::consts::FRAC_PI_2).collect();
     let apart = |y: f32| (y - wanted + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     yaws.sort_by(|a, b| apart(*a).abs().total_cmp(&apart(*b).abs()));
-    for pass in &PASSES[..ROOM_PASSES] {
-        for &(x, z) in &spots {
-            let y = (ground.height)(x, z) + 0.025;
-            for &yaw in &yaws {
-                // The row's middle (z 0.5 of the frame, between the people) on the spot.
-                let turn = Quat::from_rotation_y(yaw) * Vec3::new(0., 0., (REACH_BACK + REACH_FRONT) / 2.);
-                let frame = Frame { origin: Vec3::new(x - turn.x, y, z - turn.z), yaw, scale: 1. };
-                if fits_pass(frame, double, ground, pass) {
-                    return Some(frame);
+    for &scale in &ROOM_SQUEEZES {
+        for pass in &PASSES[..ROOM_PASSES] {
+            for &(x, z) in &spots {
+                let y = (ground.height)(x, z) + 0.025;
+                for &yaw in &yaws {
+                    // The row's middle (z 0.5 of the frame, between the people) on the spot.
+                    let turn = Quat::from_rotation_y(yaw) * Vec3::new(0., 0., (REACH_BACK + REACH_FRONT) / 2. * scale);
+                    let frame = Frame { origin: Vec3::new(x - turn.x, y, z - turn.z), yaw, scale };
+                    if fits_pass(frame, double, ground, pass) {
+                        return Some(frame);
+                    }
                 }
             }
         }
