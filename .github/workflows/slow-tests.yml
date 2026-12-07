@@ -3,7 +3,7 @@ name: Slow tests
 # The tests whose reason says "slow:" (#[ignore = "slow: ..."] in rust-prototype/src, listed in rust-prototype/slow-tests.txt) are too long
 # for a pull request's check. They run here: every night, and by hand (Actions, "Slow tests", Run workflow; pick the branch to test).
 # - It is a run of its own: it is never a pull request's check and never blocks one; a failing test turns THIS run red.
-# - A scheduled run tests two things as two legs: the default branch (what is released) and the newest next/* branch (the working line, where
+# - A scheduled run tests two things as two legs: the default branch (what is released) and the next/* branch with the newest commit (the working line, where
 #   breakage lands, so a red line shows the next morning). A run by hand, or by a change to this file, tests the branch it runs on.
 # - No pull_request trigger and no push but a change to this file: a data-only commit or any other push never starts it, and the main build's time is unchanged.
 # - tests/ignored_tests.rs (run by the main build) keeps the list and the ignored tests the same set.
@@ -36,8 +36,10 @@ jobs:
         run: |
           refs=$(jq -cn --arg r "$GITHUB_REF_NAME" '[$r]')
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            # The highest version among the next/* branches, by version order (next/0.18.0 after next/0.9.0).
-            newest=$(git ls-remote --heads origin 'next/*' | sed 's|.*refs/heads/||' | sort -V | tail -n 1)
+            # The working line is the next/* branch with the newest commit, whatever its name (a stale branch of a higher version is not it).
+            git fetch --quiet --depth=1 origin '+refs/heads/next/*:refs/remotes/origin/next/*' || true
+            git for-each-ref --sort=-committerdate --format='%(committerdate:iso8601) %(refname:short)' refs/remotes/origin/next/ | head -n 5
+            newest=$(git for-each-ref --sort=-committerdate --format='%(refname:short)' refs/remotes/origin/next/ | head -n 1 | sed 's|^origin/||')
             if [ -n "$newest" ]; then
               refs=$(jq -cn --arg a "$GITHUB_REF_NAME" --arg b "$newest" '[$a, $b] | unique')
             else
