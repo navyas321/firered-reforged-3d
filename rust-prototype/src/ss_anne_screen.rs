@@ -169,5 +169,5 @@ pub(super) fn update(
 pub(super) fn camera_ship(scenery: &models::Scenery, field: &Field, map: &str) -> Option<(f32, f32)> {
     let d = &field.departure;
     let b = scenery.berths.get(HARBOUR)?;
-    (map == HARBOUR && d.active()).then(|| (b.at[0] + d.boat_offset() as f32 / TILE as f32 * (b.length / LENGTH), b.at[1] + b.depth / 2.))
+    (map == HARBOUR && d.active()).then(|| (firered_native_prototype::ss_anne_scene::hull_middle_x(b.at[0], b.length / LENGTH, d.boat_offset()), b.at[1] + b.depth / 2.))
 }
