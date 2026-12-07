@@ -856,6 +856,29 @@ pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String]
     beats
 }
 
+/// What the rules did before the director began (`Battle::begin` runs the abilities that act as a battle starts: INTIMIDATE, TRACE, the weather
+/// abilities, FRISK, MOLD BREAKER's line, and whatever stops them: a stat stopped, a weather already up) as beats, in the order the events were
+/// made: the same events a turn's or a switch-in's abilities leave, so each plays its own animation, sound and line (`beats_of`), and ONE rule for
+/// every ability. The send-out and the sides' marks are the opening's own, so they are left out; the buttons are the opening's.
+pub(super) fn start_event_beats(early: &[ShowEvent], foe: &str) -> Vec<Beat> {
+    let own: Vec<ShowEvent> = early.iter().filter(|e| !matches!(e, ShowEvent::SwitchInAnim { .. } | ShowEvent::AwayChanged { .. })).cloned().collect();
+    let mut beats = beats_of(&own, false, foe, None);
+    if beats.last() == Some(&Beat::Choose) {
+        beats.pop();
+    }
+    beats
+}
+
+/// The opening's beats with `start_event_beats` played after the send-outs, before the buttons (FireRed: TryDoEventsBeforeFirstTurn runs after
+/// the Pokemon are out, then the first turn's choice).
+pub(super) fn with_start_events(mut opening: Vec<Beat>, early: &[ShowEvent], foe: &str) -> Vec<Beat> {
+    let extra = start_event_beats(early, foe);
+    if let Some(at) = opening.iter().rposition(|b| *b == Beat::Choose) {
+        opening.splice(at..at, extra);
+    }
+    opening
+}
+
 /// A wild battle's opening (start_beats_from with its one line), for the tests.
 #[cfg(test)]
 pub(super) fn start_beats(foe: &str, own: &str) -> Vec<Beat> {
@@ -1784,7 +1807,8 @@ impl Player {
                         let m = big_moments::moment("crit").expect("move-big.json has the critical hit");
                         self.clock.arm(m.hold, 0.);
                         self.moment = Some(MomentRun { kind, t: 0., secs: m.added.max(0.2), side });
-                        if !self.faints_after_this_hit(side) {
+                        // D-581: a critical hit leaves no glow on the ground either (only a burnt patch is ever left).
+                        if !self.faints_after_this_hit(side) && big_moments::is_burn_mark(&m.mark) {
                             self.leave_marks(vec![(m.mark.clone(), 1.0)], side, String::new());
                         }
                     }
@@ -1967,7 +1991,7 @@ impl Player {
             b.armed = true;
             let (hold, mark, marks_side, step, kind, own) = (b.mv.as_ref().map_or(0, |m| m.hold), b.mv.as_ref().map(|m| m.mark.clone()), b.target, b.step, b.kind.clone(), b.mv.is_some());
             self.clock.arm(hold, 0.);
-            let marks = firered_native_prototype::big_moments::marks_for(step, &kind, mark.as_deref().filter(|_| own));
+            let marks = firered_native_prototype::big_moments::hit_marks(step, &kind, mark.as_deref().filter(|_| own));
             if !self.faints_after_this_hit(marks_side) {
                 self.leave_marks(marks, marks_side, kind);
             }
@@ -2617,6 +2641,8 @@ pub(super) fn run(
     let world = screen.active && screen.integrated;
     if world && !d.directing {
         d.directing = true;
+        // What the rules said as the battle began (the abilities' acts) is played after the opening, not dropped.
+        let early = screen.battle.show_events();
         d.seen = screen.battle.show_len();
         d.starts_seen = screen.battle.log_starts;
         let foe = screen.battle.mons[1].name.clone();
@@ -2637,7 +2663,7 @@ pub(super) fn run(
         let lesson = screen.demo.as_ref();
         let man = lesson.and_then(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson.map(|_| man));
-        d.player.begin(if let Some(l) = lesson { super::scripted_battle::beats(l.row, &foe) } else { start_beats_staged(&opening, &own, &after, on[0] && on[1]) });
+        d.player.begin(if let Some(l) = lesson { super::scripted_battle::beats(l.row, &foe) } else { with_start_events(start_beats_staged(&opening, &own, &after, on[0] && on[1]), &early, &foe) });
         d.player.double = screen.battle.double;
         d.player.second_person = screen.second_person() && on[2];
         d.player.release = release_times(&catalog, &screen, on, man);
@@ -3002,6 +3028,193 @@ fainted!".into(), id: None },
         let mon = firered_native_prototype::battle::Mon::create_at_level(&d, index, 5, [31; 6], [0; 6], 0).unwrap();
         b.send_in_saying(&d, side, mon, line.into(), "STRINGID_SWITCHINMON").unwrap();
         turn_beats(&b.show_events(), false, "RATTATA", true)
+    }
+
+    /// Every ability that acts as a Pokemon comes in (at the battle's start, where the rules run it before the director, and on a switch-in
+    /// mid-battle) has its events turned into beats by the ONE rule: the animation and sound first where it moves a stat, then its line. The
+    /// table is the engine's own list of such abilities (announce_abilities, on_switch_in) with what stops INTIMIDATE (CLEAR BODY, HYPER
+    /// CUTTER, WHITE SMOKE: a line, no arrows). PRESSURE has no switch-in line in FireRed's Generation 3 (battle_util.c); FOREWARN, DOWNLOAD
+    /// and ANTICIPATION are not in this game's data.
+    #[test]
+    fn every_switch_in_ability_plays_its_events_at_the_start_and_on_coming_in() {
+        use firered_native_prototype::battle::{Battle, Data, Mon};
+        let d = Data::source();
+        let ability = |name: &str| firered_native_prototype::engine::active().expect("battle data").abilities.iter().position(|a| a.trim_start_matches("ABILITY_").replace('_', " ") == name).unwrap_or_else(|| panic!("{name} is not in the data")) as u8;
+        let mon = |name: &str, level| Mon::create_at_level(&d, d.species.iter().position(|s| s.name == name).unwrap(), level, [31; 6], [0; 6], 0).unwrap();
+        let lines = |beats: &[Beat]| beats.iter().filter_map(|b| match b { Beat::Line(l) | Beat::Page(l) | Beat::Message(l, _) => Some(l.replace('\n', " ")), _ => None }).collect::<Vec<_>>();
+        // (holder, the foe's ability, the arrows play, a word of the line)
+        let table = [
+            ("INTIMIDATE", "", true, "INTIMIDATE cuts"),
+            ("INTIMIDATE", "CLEAR BODY", false, "CLEAR BODY"),
+            ("INTIMIDATE", "HYPER CUTTER", false, "HYPER CUTTER"),
+            ("INTIMIDATE", "WHITE SMOKE", false, "WHITE SMOKE"),
+            ("DRIZZLE", "", false, "rain"),
+            ("DROUGHT", "", false, "sun"),
+            ("SAND STREAM", "", false, "sandstorm"),
+            ("TRACE", "INTIMIDATE", true, "TRACED"),
+        ];
+        for (holder, foe_ability, arrows, word) in table {
+            for coming_in in [false, true] {
+                let mut b = Battle::new(&d, 1);
+                b.mons[0] = mon(if coming_in { "Rattata" } else { "Ekans" }, 12);
+                b.mons[1] = mon("Pidgey", 12);
+                if !foe_ability.is_empty() {
+                    b.mons[1].ability = ability(foe_ability);
+                }
+                b.log.clear();
+                b.events.clear();
+                b.events_synced = 0;
+                let mut holder_mon = mon("Ekans", 12);
+                holder_mon.ability = ability(holder);
+                let beats = if coming_in {
+                    b.send_in(&d, 0, holder_mon).unwrap();
+                    turn_beats(&b.show_events(), false, "PIDGEY", true)
+                } else {
+                    b.mons[0] = holder_mon;
+                    b.begin().unwrap();
+                    start_event_beats(&b.show_events(), "PIDGEY")
+                };
+                let what = format!("{holder} vs {foe_ability:?}, {}: {beats:?}", if coming_in { "coming in" } else { "at the start" });
+                let said = lines(&beats);
+                let at = said.iter().position(|l| l.contains(word)).unwrap_or_else(|| panic!("its line, {word}, is played: {what}"));
+                let look = beats.iter().position(|b| matches!(b, Beat::MoveLook { .. }));
+                // A TRACEd INTIMIDATE acts at the battle's start (INTIMIDATE1 then TRACE, then it is marked and acts after the next action); one that
+                // traces it coming in only copies it (battle_util.c 1791-1797: the copied ability acts at HandleFaintedMonActions).
+                let arrows = arrows && !(coming_in && holder == "TRACE");
+                assert_eq!(look.is_some(), arrows, "{what}");
+                if let Some(look) = look {
+                    // The arrows and their sound come before the line that names the cut.
+                    let line = beats.iter().position(|b| matches!(b, Beat::Line(l) | Beat::Message(l, _) if l.replace('\n', " ").contains(word))).unwrap();
+                    assert!(look < line, "{what}");
+                    assert!(beats[..look].iter().any(|b| matches!(b, Beat::Sound(..))), "the stat-down sound plays: {what}");
+                }
+                let _ = at;
+                if !coming_in {
+                    assert_ne!(beats.last(), Some(&Beat::Choose), "the opening keeps its own buttons: {what}");
+                }
+            }
+        }
+        // The start's beats sit in the opening before its buttons, after the send-out.
+        let mut b = Battle::new(&d, 1);
+        b.mons[0] = mon("Ekans", 12);
+        b.mons[0].ability = ability("INTIMIDATE");
+        b.mons[1] = mon("Pidgey", 12);
+        b.log.clear();
+        b.events.clear();
+        b.events_synced = 0;
+        b.begin().unwrap();
+        let opening = with_start_events(start_beats("PIDGEY", "EKANS"), &b.show_events(), "PIDGEY");
+        let go = opening.iter().position(|x| matches!(x, Beat::LineOut(l, 0) if l.starts_with("Go!"))).unwrap();
+        let cut = opening.iter().position(|x| matches!(x, Beat::MoveLook { .. })).unwrap();
+        assert!(go < cut && cut < opening.len() - 1 && opening.last() == Some(&Beat::Choose), "{opening:?}");
+    }
+
+    /// The status badge on a Pokemon's box changes at the beat that gives the status (its line and animation), whatever gave it: a contact
+    /// ability, a move's side effect on the foe or on us, and the wake-up that clears one; never only at the turn's end, before the damage
+    /// it causes. Each source's turn is played by the rules (a seed that gives the status), its events turned into beats, and the box
+    /// watched: the badge stands at the line that says it, before the next line (the next move, the damage).
+    #[test]
+    fn a_status_badge_changes_at_its_own_beat_whatever_gave_it() {
+        use firered_native_prototype::battle::{Battle, Data, Mon};
+        let d = Data::source();
+        let make = |seed: u32, ours: &str, theirs: &str, our_ability: u8, their_ability: u8| {
+            let mut b = Battle::new(&d, seed);
+            let mon = |name: &str, mv: &str| {
+                let mut m = Mon::create_at_level(&d, d.species.iter().position(|s| s.name == name).unwrap(), 20, [31; 6], [0; 6], 0).unwrap();
+                m.moves = vec![mv.to_string()];
+                m.pp = vec![20];
+                m
+            };
+            b.mons[0] = mon("Rattata", ours);
+            b.mons[1] = mon("Pidgey", theirs);
+            (b.mons[0].ability, b.mons[1].ability) = (our_ability, their_ability);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.mons[0].stats[0] = 999;
+            b.mons[0].hp = 999;
+            b
+        };
+        // (source, ours, theirs, our ability, their ability, the side whose badge moves, the status after (0: cleared), asleep at the start)
+        let table: [(&str, &str, &str, u8, u8, usize, u32, bool); 9] = [
+            ("STATIC", "MOVE_TACKLE", "MOVE_SAND_ATTACK", 0, 9, 0, 1 << 6, false),
+            ("POISON POINT", "MOVE_TACKLE", "MOVE_SAND_ATTACK", 0, 38, 0, 1 << 3, false),
+            ("FLAME BODY", "MOVE_TACKLE", "MOVE_SAND_ATTACK", 0, 49, 0, 1 << 4, false),
+            ("EFFECT SPORE", "MOVE_TACKLE", "MOVE_SAND_ATTACK", 0, 27, 0, 0, false),
+            ("our move's side effect on the foe", "MOVE_POISON_POWDER", "MOVE_SAND_ATTACK", 0, 0, 1, 1 << 3, false),
+            ("their move's side effect on us", "MOVE_SAND_ATTACK", "MOVE_POISON_POWDER", 0, 0, 0, 1 << 3, false),
+            ("SYNCHRONIZE passing it back", "MOVE_SAND_ATTACK", "MOVE_POISON_POWDER", 28, 0, 1, 1 << 3, false),
+            ("a wake-up", "MOVE_SAND_ATTACK", "MOVE_SAND_ATTACK", 0, 0, 1, 0, true),
+            ("a freeze or burn from a move", "MOVE_EMBER", "MOVE_SAND_ATTACK", 0, 0, 1, 1 << 4, false),
+        ];
+        let mut played = Vec::new();
+        for (source, ours, theirs, ability0, ability1, side, status, asleep) in table {
+            // The first seed whose turn changes that badge as the source says.
+            let mut found = None;
+            for seed in 1..2000u32 {
+                let mut b = make(seed, ours, theirs, ability0, ability1);
+                if asleep {
+                    b.mons[1].status = 1;
+                }
+                let before = b.mons[side].status;
+                b.log.clear();
+                b.events.clear();
+                b.events_synced = 0;
+                if b.play(&d, 0).is_err() {
+                    break;
+                }
+                let after = b.mons[side].status;
+                let hit = if source.starts_with("EFFECT") { after != 0 && after != before } else if status == 0 { before != 0 && after == 0 } else { after & status != 0 && before & status == 0 };
+                if hit {
+                    found = Some((before, b));
+                    break;
+                }
+            }
+            let Some((before, b)) = found else {
+                println!("{source}: no turn of this source gave the change in 2000 seeds: not played");
+                continue;
+            };
+            played.push(source);
+            let events = b.show_events();
+            let after = b.mons[side].status;
+            let beats = turn_beats(&events, false, "PIDGEY", true);
+            let what = format!("{source}: {beats:?}");
+            // The icon event names the Pokemon whose status it is, with the status it now has.
+            let icon = events.iter().rev().find_map(|e| match e {
+                ShowEvent::UpdateStatusIcon { icons } => icons.iter().find(|(s, st, _)| usize::from(*s) == side && *st == after).copied(),
+                _ => None,
+            });
+            assert!(icon.is_some(), "the badge update is for the Pokemon whose status changed (side {side}, status {after}): {what}");
+            // The beat sets it before the next move's line and before the turn's damage line.
+            let at = beats.iter().position(|b| matches!(b, Beat::Icons(icons) if icons.iter().any(|(s, st, _)| usize::from(*s) == side && *st == after))).unwrap_or_else(|| panic!("an Icons beat: {what}"));
+            let text = |b: &Beat| match b {
+                Beat::Line(l) | Beat::Page(l) | Beat::Message(l, _) => Some(l.to_lowercase()),
+                _ => None,
+            };
+            let said = beats.iter().position(|b| text(b).is_some_and(|l| ["poison", "paraly", "burn", "woke", "froze", "asleep", "sleep"].iter().any(|w| l.contains(w)) && !l.contains("used ")));
+            let said = said.unwrap_or_else(|| panic!("the status line: {what}"));
+            let later = beats.iter().skip(said + 1).position(|b| text(b).is_some_and(|l| l.contains("used ") || l.contains("hurt by"))).map(|i| i + said + 1);
+            assert!(at >= said && later.is_none_or(|l| l > at), "the badge is set with its line, before the next move or the damage: {what}");
+            // Played by the rules: the box shows the badge once that beat has been played, and not before the status was given.
+            let mut p = Player::default();
+            let mut start = b.clone();
+            start.mons[side].status = before;
+            p.snap_with(&start, true);
+            assert_eq!(p.box_of(side).map(|x| x.status), Some(before), "{source}: the box starts as it was");
+            p.chosen(beats.clone());
+            let mut set_at = None;
+            for step in 0..6000 {
+                p.step(1. / 60., true, false);
+                if set_at.is_none() && p.box_of(side).map(|x| x.status) == Some(after) {
+                    set_at = Some(step);
+                }
+                if p.choosing() {
+                    break;
+                }
+            }
+            assert!(set_at.is_some(), "{source}: the badge shows in the end");
+        }
+        println!("badge sources played: {played:?}");
+        assert!(played.len() >= 6, "the table's sources were found: {played:?}");
     }
 
     /// WS-12, WS-13, WS-14: a replacement (after a faint or a switch) and a trainer's next Pokemon: the line first, then the

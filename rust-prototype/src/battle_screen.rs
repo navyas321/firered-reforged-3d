@@ -1295,6 +1295,13 @@ pub(super) fn card_geometry(stage: bool, double: bool) -> CardGeometry {
         (true, true) => CardGeometry { half_width: px(360), gap: 6., pad: 10., image: DOUBLE_IMAGE },
     }
 }
+/// Where a card's lines stand in the card: on the flat panel the picture beside them is as tall as the card and the lines are centred on
+/// it; over the stage (no picture) the lines start at the card's top. The two single-battle cards are one height (each fills its half), and
+/// the foe's has fewer lines than the player's, so centred its name stood lower than the player's (the owner's find, 0.17.3: "this enemy pkmn
+/// name and my pkmn name aren't level horizontally"); from the top both names are on one line.
+pub(super) fn card_align(stage: bool) -> AlignItems {
+    if stage { AlignItems::FlexStart } else { AlignItems::Center }
+}
 /// The height of the two stacked cards of a half over the stage (R-2 D-8's own numbers: a card's lines, its padding, the gap): the
 /// player's (a name line, an HP line, the bars) and the foe's. The stage's camera keeps a Pokemon under a column of cards below it.
 pub(super) fn stage_stack_heights() -> [f32; 2] {
@@ -3178,6 +3185,36 @@ mod tests {
         let smallest_panel = 2. * FORGET_PAD + 14. + 30. + FORGET_NUMBERS_SIZE * 1.2;
         let top_cards = 20. + stage_stack_heights()[1];
         assert!(720. - fixed - top_cards >= smallest_panel, "{fixed} + {top_cards} + {smallest_panel} must fit 720");
+    }
+
+    /// The owner's find (0.17.3 on, SAILOR's MACHOP): the foe's name stood lower than the player's. Both single-battle cards fill their half
+    /// (one height, one top), so the lines inside them must start from the same place whatever the card holds: over the stage, from the
+    /// top; and a card's first line is the name for both sides. The ball rows hang below their card (absolute, `top: 100%`) and take no
+    /// room in it, with or without them (party_balls::tray_node).
+    #[test]
+    fn both_names_stand_on_one_line_with_or_without_the_ball_rows() {
+        use super::*;
+        assert_eq!(super::card_align(true), AlignItems::FlexStart, "over the stage the lines start at the card's top");
+        assert_eq!(super::card_align(false), AlignItems::Center, "the flat panel keeps its picture-height centring");
+        for side in 0..2 {
+            let tray = super::super::party_balls::tray_node(side);
+            assert_eq!(tray.position_type, PositionType::Absolute, "side {side}: a ball row takes no room in the card");
+            assert_eq!(tray.top, percent(100.), "side {side}: it hangs below the card");
+        }
+        // Both cards, as `setup` builds them (a single battle's two), stretch to one height and carry no top margin.
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>();
+        app.add_systems(Startup, super::setup);
+        app.insert_resource(Screen::new(true));
+        app.update();
+        let world = app.world_mut();
+        let mut cards = world.query::<(&super::CardPart, &Node)>();
+        let both: Vec<(usize, Node)> = cards.iter(world).filter_map(|(p, n)| if let super::CardPart::Card(b) = p { Some((*b, n.clone())) } else { None }).collect();
+        let of = |b: usize| both.iter().find(|(c, _)| *c == b).map(|(_, n)| n.clone()).unwrap();
+        let (own, foe) = (of(0), of(1));
+        assert_eq!((own.flex_grow, foe.flex_grow, own.margin, foe.margin), (1., 1., UiRect::ZERO, UiRect::ZERO), "one height, one top");
+        assert_eq!(own.align_items, foe.align_items, "both cards align their lines the same way");
     }
 
     #[test]

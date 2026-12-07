@@ -119,6 +119,27 @@ pub(super) fn reading(line: &str, pad_ui: bool, pad: &Pad, choice: Option<&Choic
     (line.trim_end().to_string(), items)
 }
 
+/// The speaker's chip and the body of one shown page. FireRed's lines carry their speaker as a prefix ("{RIVAL}: ..." resolves to "GARY: ...",
+/// "MOM: ..."): a page that starts with "<NAME>: " takes NAME as its chip and drops the prefix from the body, so the speaker is shown once.
+/// A chip that is FireRed's default rival or player name (the map's person is named BLUE or RED) shows the save's own name instead; a page
+/// with no prefix keeps the script's speaker.
+pub(super) fn speaker_split(chip: &str, line: &str, player: &str, rival: &str) -> (String, String) {
+    use firered_native_prototype::core::{DEFAULT_PLAYER_NAME, DEFAULT_RIVAL_NAME};
+    let own = |name: &str| -> String {
+        if name == DEFAULT_RIVAL_NAME { rival.to_string() } else if name == DEFAULT_PLAYER_NAME { player.to_string() } else { name.to_string() }
+    };
+    if let Some((prefix, rest)) = line.split_once(": ") {
+        let name_like = !prefix.is_empty()
+            && prefix.chars().count() <= 12
+            && !prefix.contains('\n')
+            && (prefix == player || prefix == rival || prefix.chars().all(|c| c.is_uppercase() || c.is_ascii_digit() || matches!(c, ' ' | '-' | '.' | '\'')));
+        if name_like {
+            return (own(prefix), rest.to_string());
+        }
+    }
+    (own(chip), line.to_string())
+}
+
 /// TD-14: the mark for the hour the game is kept by now (the game's clock or the PC's); none under ALWAYS DAY. The hidden `--hour` switch
 /// writes the game's clock, so a picture run shows the mark of the hour it holds.
 fn day_mark(session: &super::persistence::Session) -> Option<Icon> {
@@ -299,6 +320,44 @@ pub(super) fn draw(
 
 #[cfg(test)]
 mod tests {
+    use super::speaker_split;
+
+    /// The owner's photo (S.S. ANNE 2F): the chip said BLUE and the text "GARY: Bonjour!" for a rival named GARY. A prefixed page gives its
+    /// name as the chip with the body free of it; a page without keeps the script's speaker; the default names show the save's.
+    #[test]
+    fn the_speaker_is_shown_once_and_by_the_saves_names() {
+        let table: [(&str, &str, &str, &str); 7] = [
+            ("BLUE", "GARY: Bonjour!\nASH!", "GARY", "Bonjour!\nASH!"),
+            ("BLUE", "Bonjour!\nASH!", "GARY", "Bonjour!\nASH!"),
+            ("MOM", "MOM: Right.\nAll boys leave home.", "MOM", "Right.\nAll boys leave home."),
+            ("RED", "Hello there!", "ASH", "Hello there!"),
+            ("OAK", "Ah, so you are ASH?", "OAK", "Ah, so you are ASH?"),
+            ("BLUE", "ASH: Smell you later!", "ASH", "Smell you later!"),
+            ("SAILOR", "It is a ship: big.", "SAILOR", "It is a ship: big."),
+        ];
+        for (chip, line, want_chip, want_body) in table {
+            assert_eq!(speaker_split(chip, line, "ASH", "GARY"), (want_chip.to_string(), want_body.to_string()), "{line}");
+        }
+    }
+
+    /// A census over every script string: none shows a body that starts with its own chip name, whoever the rival and the player are.
+    #[test]
+    fn no_shown_body_starts_with_its_own_chip_name() {
+        let field = firered_native_prototype::field::Data::source();
+        let mut checked = 0;
+        for (_, text) in field.texts.iter() {
+            let text = text.replace("{PLAYER}", "ASH").replace("{RIVAL}", "GARY");
+            for page in text.split("\\p") {
+                let page = page.replace("\\n", "\n");
+                let (chip, body) = speaker_split("X", &page, "ASH", "GARY");
+                assert!(!chip.is_empty());
+                assert!(!body.starts_with(&format!("{chip}: ")), "{chip}: {body}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 1000, "{checked} pages");
+    }
+
     use super::*;
 
     #[test]
