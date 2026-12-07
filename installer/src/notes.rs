@@ -759,9 +759,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The shipped table with one more row at the end of `group`'s rows, as a pull request adds one.
-    fn table_with_a_row(group: &str, id: &str, gain: &str) -> Vec<Recipe> {
+    /// The shipped table as the notes of the last version before the rows saw it: the rows that were numbers only. A row a pull request
+    /// has added since (an id, no number) is the one thing such a note lacks, so these tests do not read the shipped table whole.
+    fn numbered_json() -> serde_json::Value {
         let mut v: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();
+        for g in v["recipes"].as_array_mut().unwrap() {
+            g["rows"].as_array_mut().unwrap().retain(|r| r.get("was").is_some());
+        }
+        v
+    }
+
+    fn numbered() -> Vec<Recipe> {
+        recipes_of(&numbered_json().to_string())
+    }
+
+    /// The numbered table with one more row at the end of `group`'s rows, as a pull request adds one.
+    fn table_with_a_row(group: &str, id: &str, gain: &str) -> Vec<Recipe> {
+        let mut v = numbered_json();
         let g = v["recipes"].as_array_mut().unwrap().iter_mut().find(|r| r["group"] == group).unwrap();
         g["rows"].as_array_mut().unwrap().push(serde_json::json!({"id": id, "areas": ["route24"], "changes": gain, "gains": gain}));
         recipes_of(&v.to_string())
@@ -804,8 +818,8 @@ mod tests {
         assert!(!recipes().iter().find(|r| r.group == "letsgo_rooms").unwrap().rows.iter().any(|row| row.id == "look-route-24-ledges"), "this test adds a rooms row the table does not have yet");
         let state = |table: Vec<Recipe>, g: &str| status_of(table, &dir).into_iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s).unwrap();
         // The table those notes were made by: every number became a row the note holds, so nothing is made.
-        assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
-        assert!(status(&dir).iter().filter(|(r, _, _)| r.from == "Let's Go").all(|(_, s, _)| *s == State::UpToDate));
+        assert!(to_make_of(numbered(), &dir, "Let's Go", &both, false).is_empty());
+        assert!(status_of(numbered(), &dir).iter().filter(|(r, _, _)| r.from == "Let's Go").all(|(_, s, _)| *s == State::UpToDate));
         // One new row for the rooms (its id a board piece's, no number): the rooms are made, and nothing else.
         let table = table_with_a_row("letsgo_rooms", "look-route-24-ledges", "Route 24's ledges");
         assert_eq!(names(to_make_of(table.clone(), &dir, "Let's Go", &both, false)), ["letsgo_rooms"]);
@@ -822,9 +836,9 @@ mod tests {
         assert!(to_make_of(table.clone(), &dir, "Let's Go", &both, false).is_empty());
         assert_eq!(state(table.clone(), "letsgo_rooms"), State::UpToDate);
         // That note holds a row the shipped table lacks: made by a newer version, and left alone.
-        assert_eq!(of_after(&dir, "letsgo_rooms"), State::MadeByNewer);
-        assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
-        assert_eq!(stale_line(&status(&dir), "Let's Go"), None);
+        assert_eq!(state(numbered(), "letsgo_rooms"), State::MadeByNewer);
+        assert!(to_make_of(numbered(), &dir, "Let's Go", &both, false).is_empty());
+        assert_eq!(stale_line(&status_of(numbered(), &dir), "Let's Go"), None);
         // The note this version writes says the frozen number (older versions read it) and every row by its id.
         let text = std::fs::read_to_string(dir.join("assets/letsgo/rooms/import.json")).unwrap();
         let rooms = recipes().into_iter().find(|r| r.group == "letsgo_rooms").unwrap();
