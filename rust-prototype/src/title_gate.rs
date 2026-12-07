@@ -78,16 +78,18 @@ pub struct TitleGate {
     last_rise: f64,
     /// Seconds since the lift while the cover fades out (ST-9).
     lifting: Option<f32>,
+    /// "Reduced motion" (ST-7): the lift is a cut, the cover goes at once.
+    reduced: bool,
 }
 
 impl TitleGate {
     /// A player's start: the title waits until it is ready.
     pub fn holding() -> Self {
-        Self { held: true, calm: 0, frames: 0, best: 0, shown: 0., last_rise: 0., lifting: None }
+        Self { held: true, calm: 0, frames: 0, best: 0, shown: 0., last_rise: 0., lifting: None, reduced: reduced_motion() }
     }
     /// A run with no wait (test runs and captures: nothing is shown to a player).
     pub fn released() -> Self {
-        Self { held: false, calm: 0, frames: 0, best: 0, shown: 0., last_rise: 0., lifting: None }
+        Self { held: false, calm: 0, frames: 0, best: 0, shown: 0., last_rise: 0., lifting: None, reduced: reduced_motion() }
     }
     /// The title may be drawn and its music played.
     pub fn open(&self) -> bool {
@@ -106,10 +108,16 @@ impl TitleGate {
         }
         !self.held
     }
-    /// Opens at once (the longest wait ran out).
-    fn force(&mut self) {
-        self.held = false;
-    }
+}
+
+/// Reduced motion: switched on by `FR3D_REDUCED_MOTION=1` (there is no OPTION row for it yet).
+fn reduced_motion() -> bool {
+    std::env::var("FR3D_REDUCED_MOTION").is_ok_and(|v| v == "1")
+}
+
+/// The cover's opacity `t` seconds after the lift: it fades in `fade::LIFT` seconds, or is gone at once with reduced motion.
+fn cover_alpha(t: f32, reduced: bool) -> f32 {
+    if reduced { 0. } else { (1. - t / super::fade::LIFT).clamp(0., 1.) }
 }
 
 /// Whether the title and its music may start: true where there is no gate (a test rig without one).
@@ -269,14 +277,14 @@ fn cover_motion(
     let Some(t0) = gate.lifting else { return };
     let t1 = t0 + time.delta_secs();
     gate.lifting = Some(t1);
-    let alpha = (1. - t1 / super::fade::LIFT).clamp(0., 1.);
+    let alpha = cover_alpha(t1, gate.reduced);
     for mut b in &mut colours {
         b.0.set_alpha(alpha);
     }
     for mut tc in &mut texts {
         tc.0.set_alpha(alpha);
     }
-    if t1 >= super::fade::LIFT {
+    if gate.reduced || t1 >= super::fade::LIFT {
         for e in &covers {
             c.entity(e).despawn();
         }
@@ -433,6 +441,12 @@ mod tests {
     use super::*;
 
     /// The gate opens only after CALM_FRAMES frames in a row with everything ready; a frame that is not ready starts again.
+    #[test]
+    fn with_reduced_motion_the_lift_is_a_cut() {
+        assert!(cover_alpha(0.01, true) == 0., "gone on the first frame");
+        assert!(cover_alpha(0.01, false) > 0.9 && cover_alpha(super::super::fade::LIFT, false) == 0., "else it fades out");
+    }
+
     #[test]
     fn the_gate_opens_after_calm_frames_in_a_row() {
         let mut g = TitleGate::holding();

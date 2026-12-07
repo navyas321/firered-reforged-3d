@@ -72,6 +72,8 @@ pub(super) struct LauncherSmoke {
     /// Started as a player starts (ST-12): the title drawn under the cover, the launcher's selection when a key was pressed under it, and
     /// whether the numbers of the lift have been checked.
     under_cover: Option<(bool, String)>,
+    /// The sounds asked for when the key went down under the cover (a press there must make none).
+    sounds_then: usize,
     lift_checked: bool,
 }
 
@@ -206,7 +208,7 @@ pub(super) fn drive(
     ),
     (texts, nodes, children, report, welcome): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
     (figures, music, catalog): (Query<&ComputedNode, With<super::welcome_screen::StageFigure>>, Res<super::music::Music>, Res<super::models::Catalog>),
-    (residency, server, gate, start): (Res<super::models::SceneResidency>, Res<AssetServer>, Option<Res<super::title_gate::TitleGate>>, Res<super::title_gate::StartLog>),
+    (residency, server, gate, start, sound): (Res<super::models::SceneResidency>, Res<AssetServer>, Option<Res<super::title_gate::TitleGate>>, Res<super::title_gate::StartLog>, Res<super::sound_device::SoundPlayer>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -232,6 +234,7 @@ pub(super) fn drive(
     if !super::title_gate::allows(gate.as_deref()) {
         if title.root().is_some() && sm.under_cover.is_none() {
             sm.under_cover = Some((true, title.selection()));
+            sm.sounds_then = sound.sounds.requests().len();
             keys.press(KeyCode::Enter);
             keys.press(KeyCode::ArrowDown);
         }
@@ -247,6 +250,8 @@ pub(super) fn drive(
         let (drawn, before) = sm.under_cover.clone().unwrap_or((false, String::new()));
         sm.check("the title is drawn under the cover, before the lift", drawn, "the launcher had a root while the gate was held".into());
         sm.check("a key pressed under the cover does nothing", title.open && title.pending.is_none() && title.selection() == before, format!("{} (was {before}), pending {:?}", title.selection(), title.pending.is_some()));
+        let heard = sound.sounds.requests().len().saturating_sub(sm.sounds_then);
+        sm.check("a key pressed under the cover makes no sound", heard == 0, format!("{heard} sound(s) asked for before the lift"));
         sm.check("at the lift no file or person is still loading", o.pending_at_lift == 0, format!("{} not over", o.pending_at_lift));
         sm.check("nothing arrives after the lift: 0 files, 0 pipelines, the same drawn count", o.files == 0 && o.pipeline_frames == 0 && o.drawn_then == o.drawn_now, format!("{o:?}"));
     }
