@@ -126,7 +126,7 @@ pub(super) fn drive(
     let shot = |sm: &mut BillSmoke, c: &mut Commands, n: usize| {
         if !sm.taken[n] {
             sm.taken[n] = true;
-            crate::flat_check::shoot(c, path.with_file_name(format!("{}.png", SHOTS[n])));
+            crate::flat_check::shoot_screen(c, path.with_file_name(format!("{}.png", SHOTS[n])));
             sm.shots.push(format!("{}.png", SHOTS[n]));
         }
     };

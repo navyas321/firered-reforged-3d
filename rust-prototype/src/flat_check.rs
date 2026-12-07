@@ -19,8 +19,20 @@ use std::sync::Mutex;
 /// drawn worlds over 300.
 pub const FLAT_BELOW: usize = 40;
 
-/// Every picture saved so far: its file and its distinct colours.
-static PICTURES: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+/// What a picture is judged as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// A picture of the world (with or without the HUD): the world band must hold `FLAT_BELOW` colours.
+    World,
+    /// A menu or a screen (a shop, the PC, the team, the launcher): mostly cream or white by design, so only a blank one fails: the whole frame holds
+    /// fewer than `SCREEN_FLAT_BELOW` colours (one colour, or black).
+    Screen,
+}
+/// A whole frame with fewer colours than this is blank (a screen has text, borders and fills: tens of colours).
+pub const SCREEN_FLAT_BELOW: usize = 3;
+
+/// Every picture saved so far: its file (with its folder), its distinct colours and the least that makes it not flat.
+static PICTURES: Mutex<Vec<(PathBuf, usize, usize)>> = Mutex::new(Vec::new());
 /// The last result file written, so a picture that lands after it can still fail it.
 static REPORT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -38,19 +50,47 @@ pub fn distinct_colours(data: &[u8], width: usize, height: usize) -> usize {
     seen.len()
 }
 
-/// Notes a picture (its file name and pixels). Returns whether it is flat.
-pub fn record(file: &str, data: Option<&[u8]>, width: usize, height: usize) -> bool {
-    // A picture with no pixels to read is as bad as a flat one: nothing proves the world was drawn.
-    let n = data.map_or(0, |d| distinct_colours(d, width, height));
-    if let Ok(mut v) = PICTURES.lock() {
-        v.push((file.to_string(), n));
+/// How many distinct colours the whole frame holds (every 5th pixel, 6 bits a channel).
+pub fn screen_colours(data: &[u8], width: usize, height: usize) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    for y in (0..height).step_by(5) {
+        for x in (0..width).step_by(5) {
+            let at = (y * width + x) * 4;
+            if let Some(px) = data.get(at..at + 3) {
+                seen.insert([px[0] >> 2, px[1] >> 2, px[2] >> 2]);
+            }
+        }
     }
-    n < FLAT_BELOW
+    seen.len()
 }
 
-/// The flat pictures so far, named with their colours.
+/// Notes a picture (its file and pixels). Returns whether it is flat.
+pub fn record(file: &std::path::Path, data: Option<&[u8]>, width: usize, height: usize, kind: Kind) -> bool {
+    // A picture with no pixels to read is as bad as a flat one: nothing proves anything was drawn.
+    let (n, below) = match kind {
+        Kind::World => (data.map_or(0, |d| distinct_colours(d, width, height)), FLAT_BELOW),
+        Kind::Screen => (data.map_or(0, |d| screen_colours(d, width, height)), SCREEN_FLAT_BELOW),
+    };
+    if let Ok(mut v) = PICTURES.lock() {
+        v.push((file.to_path_buf(), n, below));
+    }
+    n < below
+}
+
+fn named((f, n, _): &(PathBuf, usize, usize)) -> String {
+    format!("{} ({n} colours)", f.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string()))
+}
+
+/// The flat pictures so far (all folders), named with their colours.
 pub fn flat_pictures() -> Vec<String> {
-    PICTURES.lock().map(|v| v.iter().filter(|(_, n)| *n < FLAT_BELOW).map(|(f, n)| format!("{f} ({n} colours)")).collect()).unwrap_or_default()
+    PICTURES.lock().map(|v| v.iter().filter(|p| p.1 < p.2).map(named).collect()).unwrap_or_default()
+}
+
+/// The flat pictures saved in the folder of a result file (or below it): the pictures of the run that wrote it. Another run's pictures, in
+/// another folder, never judge it.
+pub fn flat_pictures_of(report: &std::path::Path) -> Vec<String> {
+    let Some(dir) = report.parent() else { return Vec::new() };
+    PICTURES.lock().map(|v| v.iter().filter(|p| p.1 < p.2 && p.0.starts_with(dir)).map(named).collect()).unwrap_or_default()
 }
 
 /// The exit of a capture run: success, or code 4 when a picture was flat (the runner fails any non-zero exit).
@@ -65,8 +105,8 @@ pub fn exit_code() -> AppExit {
 }
 
 /// A smoke's result (a JSON object) as it is judged: with a flat picture among the saved ones, `passed` is false and `flat_pictures` names them.
-pub fn judge(m: &mut serde_json::Map<String, serde_json::Value>) {
-    let flat = flat_pictures();
+pub fn judge(m: &mut serde_json::Map<String, serde_json::Value>, report: &std::path::Path) {
+    let flat = flat_pictures_of(report);
     if flat.is_empty() {
         return;
     }
@@ -85,15 +125,18 @@ pub fn wrote(path: &std::path::Path) {
 fn late() {
     let Some(path) = REPORT.lock().ok().and_then(|r| r.clone()) else { return };
     let Ok(Ok(serde_json::Value::Object(mut m))) = std::fs::read(&path).map(|b| serde_json::from_slice(&b)) else { return };
-    judge(&mut m);
+    judge(&mut m, &path);
     let _ = std::fs::write(path, serde_json::to_vec_pretty(&m).unwrap_or_default());
 }
 
 pub fn on_captured(file: impl Into<PathBuf>) -> impl FnMut(On<ScreenshotCaptured>) {
+    on_captured_as(file, Kind::World)
+}
+
+pub fn on_captured_as(file: impl Into<PathBuf>, kind: Kind) -> impl FnMut(On<ScreenshotCaptured>) {
     let file = file.into();
     move |cap: On<ScreenshotCaptured>| {
-        let name = file.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string());
-        if record(&name, cap.image.data.as_deref(), cap.image.width() as usize, cap.image.height() as usize) {
+        if record(&file, cap.image.data.as_deref(), cap.image.width() as usize, cap.image.height() as usize, kind) {
             late();
         }
     }
@@ -103,6 +146,12 @@ pub fn on_captured(file: impl Into<PathBuf>) -> impl FnMut(On<ScreenshotCaptured
 pub fn shoot(c: &mut Commands, file: impl Into<PathBuf>) {
     let file = file.into();
     c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured(file));
+}
+
+/// Saves the window's picture of a menu or screen (a shop, the PC, the team, the launcher) to `file`: judged on the whole frame for blank only.
+pub fn shoot_screen(c: &mut Commands, file: impl Into<PathBuf>) {
+    let file = file.into();
+    c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured_as(file, Kind::Screen));
 }
 
 /// Saves a render target's picture to `file` and counts its colours.
@@ -144,7 +193,7 @@ mod tests {
 
         // Case 1: the real still. Many colours in the world band: not flat, the smoke stays a PASS and the capture exits clean.
         PICTURES.lock().unwrap().clear();
-        assert!(!record("still-route1.png", Some(&a_drawn_world(w, h)), w, h), "a drawn world is not flat");
+        assert!(!record(&dir.join("still-route1.png"), Some(&a_drawn_world(w, h)), w, h, Kind::World), "a drawn world is not flat");
         crate::smoke_report::write(&file, says_passed()).unwrap();
         assert_eq!(read()["passed"], true, "a real still leaves the verdict alone");
         assert!(read().get("flat_pictures").is_none());
@@ -153,7 +202,7 @@ mod tests {
         // Case 2: flat pictures. Flat black and flat blue (the capture-blank and flat-world rows): the same smoke now fails and names them.
         for (name, px) in [("flat-black.png", [0u8, 0, 0, 0xFF]), ("flat-blue.png", [0x20, 0x40, 0xC0, 0xFF])] {
             let flat: Vec<u8> = (0..w * h).flat_map(|_| px).collect();
-            assert!(record(name, Some(&flat), w, h), "{name} is flat");
+            assert!(record(&dir.join(name), Some(&flat), w, h, Kind::World), "{name} is flat");
         }
         crate::smoke_report::write(&file, says_passed()).unwrap();
         let out = read();
@@ -162,18 +211,32 @@ mod tests {
         assert!(named.contains("flat-black.png") && named.contains("flat-blue.png") && !named.contains("still-route1.png"), "{named}");
         assert_ne!(exit_code(), AppExit::Success, "a capture run with a flat picture exits with a failure");
 
+        // A menu screen (the shop: cream and white with a few lines and borders) is judged on the whole frame for blank only: it passes as a
+        // screen though it is under 40 colours as a world picture; a blank (black) screen fails.
+        let menu: Vec<u8> = (0..w * h).flat_map(|i| match (i % w / 40, i / w / 45) { (0, _) => [250u8, 245, 225, 255], (_, 0) => [255, 255, 255, 255], (1, _) => [200, 60, 40, 255], _ => [30, 30, 40, 255] }).collect();
+        assert!(distinct_colours(&menu, w, h) < FLAT_BELOW, "the fixture menu is plain");
+        assert!(!record(&dir.join("menu.png"), Some(&menu), w, h, Kind::Screen), "a plain menu is not a blank screen");
+        assert!(record(&dir.join("blank-screen.png"), Some(&vec![0u8; w * h * 4]), w, h, Kind::Screen), "a black screen is blank");
+        // Another folder's result is never judged by these pictures (the store is by folder, so tests and runs do not meet).
+        let other = std::env::temp_dir().join("fr3d-flat-check-test-other");
+        std::fs::create_dir_all(&other).unwrap();
+        crate::smoke_report::write(other.join("smoke-result.json"), says_passed()).unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(other.join("smoke-result.json")).unwrap()).unwrap()["passed"], true);
+        crate::smoke_report::write(&file, says_passed()).unwrap();
+        assert!(read()["flat_pictures"].to_string().contains("blank-screen.png") && !read()["flat_pictures"].to_string().contains("menu.png"));
+
         // A picture that lands after the result was written still fails it.
         PICTURES.lock().unwrap().clear();
         crate::smoke_report::write(&file, says_passed()).unwrap();
         assert_eq!(read()["passed"], true);
-        assert!(record("late.png", Some(&vec![9u8; w * h * 4]), w, h));
+        assert!(record(&dir.join("late.png"), Some(&vec![9u8; w * h * 4]), w, h, Kind::World));
         wrote(&file);
         late();
         assert_eq!(read()["passed"], false);
         assert!(read()["flat_pictures"].to_string().contains("late.png"));
 
         // A picture that gave no pixels at all proves nothing and is flat.
-        assert!(record("empty.png", None, w, h));
+        assert!(record(&dir.join("empty.png"), None, w, h, Kind::World));
         PICTURES.lock().unwrap().clear();
     }
 }

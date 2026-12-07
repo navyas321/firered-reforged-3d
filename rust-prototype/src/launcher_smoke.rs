@@ -178,7 +178,7 @@ fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput
         if should > 0 {
             sm.check(&format!("{name}: the page's {should} figure(s) are on screen"), drawn >= should, format!("{drawn} drawn"));
         }
-        crate::flat_check::shoot(c, path.with_file_name(format!("{name}.png")));
+        crate::flat_check::shoot_screen(c, path.with_file_name(format!("{name}.png")));
         sm.shots.push(format!("{name}.png"));
         sm.hold = 10;
         return;
@@ -256,7 +256,7 @@ pub(super) fn drive(
         sm.check("nothing arrives after the lift: 0 files, 0 pipelines, the same drawn count", o.files == 0 && o.pipeline_frames == 0 && o.drawn_then == o.drawn_now, format!("{o:?}"));
     }
     let shot = |sm: &mut LauncherSmoke, c: &mut Commands, name: &str| {
-        crate::flat_check::shoot(c, path.with_file_name(format!("{name}.png")));
+        crate::flat_check::shoot_screen(c, path.with_file_name(format!("{name}.png")));
         sm.shots.push(format!("{name}.png"));
     };
     let saves = sm.saves.clone();

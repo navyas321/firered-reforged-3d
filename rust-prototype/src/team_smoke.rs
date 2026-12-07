@@ -301,7 +301,7 @@ pub(super) fn drive(
     }
     let shot = |sm: &mut TeamSmoke, c: &mut Commands, name: &str| {
         let name = format!("{name}{}.png", sm.suffix);
-        crate::flat_check::shoot(c, path.with_file_name(&name));
+        crate::flat_check::shoot_screen(c, path.with_file_name(&name));
         sm.shots.push(name);
     };
     let fits = |sm: &mut TeamSmoke, what: &str, text: &str, layout: &TextLayoutInfo| {

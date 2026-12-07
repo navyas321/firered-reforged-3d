@@ -1292,7 +1292,7 @@ pub(super) fn pad_smoke(
             out.push(b(B::Start, 0.0));
             // BL-2977: Menu opens the start menu; the settings are its OPTION entry (POKéMON, BAG, SAVE, OPTION).
             t.check("Menu button opens the start menu", menu.open, format!("start menu open = {}", menu.open));
-            crate::flat_check::shoot(&mut commands, t.report.with_file_name("pad-smoke-start-menu.png"));
+            crate::flat_check::shoot_screen(&mut commands, t.report.with_file_name("pad-smoke-start-menu.png"));
             t.mark = "down-released".into();
             t.wait = 3;
             // BL-3244: first the POKeMON screen's row of choices (steps 170 to 180), then back to the walk down to SAVE.
@@ -1342,7 +1342,7 @@ pub(super) fn pad_smoke(
             t.check(what, team.open && team.mode == want, format!("open {}, mode {:?}", team.open, team.mode));
             if step == 176 {
                 // The row with ITEM highlighted after one RIGHT.
-                crate::flat_check::shoot(&mut commands, t.report.with_file_name("pad-smoke-team-row.png"));
+                crate::flat_check::shoot_screen(&mut commands, t.report.with_file_name("pad-smoke-team-row.png"));
             }
             out.push(b(button, 1.0));
             t.wait = 4;
@@ -1543,7 +1543,7 @@ pub(super) fn pad_smoke(
             let named = sh.prompts.iter().any(|(g, a)| g == "A" && a == "CHANGE") && !sh.prompts.iter().any(|(g, _)| g.contains("Tab"));
             let first = sh.rows.first().is_some_and(|r| r.0 == "CAMERA WITH THE MOUSE OR STICK" && r.2);
             t.check("OPTION shows the highlighted row, its help line and controller buttons", first && named && !sh.help.is_empty() && !hud.contains("SETTINGS"), format!("{sh:?}"));
-            crate::flat_check::shoot(&mut commands, t.report.with_file_name("pad-smoke-settings.png"));
+            crate::flat_check::shoot_screen(&mut commands, t.report.with_file_name("pad-smoke-settings.png"));
             t.mark = p.third_person.to_string();
             out.push(b(B::South, 1.0));
             t.wait = 3;
