@@ -868,8 +868,8 @@
       "title": "OAK's National POKeDEX",
       "start": "K20",
       "after": "Home in Pallet Town after the credits",
-      "end": "OAK's National POKeDEX",
-      "written": false,
+      "end": "OAK's lab after the credits: the POKeDEX upgraded",
+      "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_SYS_NATIONAL_DEX", "number": "0x840"}
       ],
@@ -886,9 +886,9 @@
       "id": "P02",
       "title": "The RAINBOW PASS (the Rockets on Mt. Ember, the Ruby Path, the RUBY to CELIO)",
       "start": "P01",
-      "after": "OAK's National POKeDEX",
-      "end": "The RAINBOW PASS (the Rockets on Mt. Ember, the Ruby Path, the RUBY to CELIO)",
-      "written": false,
+      "after": "OAK's lab after the credits: the POKeDEX upgraded",
+      "end": "The RAINBOW PASS from CELIO",
+      "written": true,
       "proofs": [
         {
           "kind": "var",
@@ -918,9 +918,9 @@
       "id": "P03",
       "title": "LORELEI and the Rockets in the Icefall Cave (Four Island, HM07)",
       "start": "P02",
-      "after": "The RAINBOW PASS (the Rockets on Mt. Ember, the Ruby Path, the RUBY to CELIO)",
-      "end": "LORELEI and the Rockets in the Icefall Cave (Four Island, HM07)",
-      "written": false,
+      "after": "The RAINBOW PASS from CELIO",
+      "end": "LORELEI's HM07 (WATERFALL)",
+      "written": true,
       "proofs": [
         {"kind": "var", "name": "VAR_MAP_SCENE_ICEFALL_CAVE_BACK", "number": "0x4080", "value": 1}
       ],
@@ -939,9 +939,9 @@
       "id": "P04",
       "title": "The SAPPHIRE snatched in the Dotted Hole (Six Island, Ruin Valley's CUT)",
       "start": "P03",
-      "after": "LORELEI and the Rockets in the Icefall Cave (Four Island, HM07)",
-      "end": "The SAPPHIRE snatched in the Dotted Hole (Six Island, Ruin Valley's CUT)",
-      "written": false,
+      "after": "LORELEI's HM07 (WATERFALL)",
+      "end": "The Dotted Hole's Sapphire Room (the SAPPHIRE snatched)",
+      "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE", "number": "0x2E3"}
       ],
@@ -958,9 +958,9 @@
       "id": "P05",
       "title": "The SAPPHIRE recovered (Five Island, the Rocket Warehouse)",
       "start": "P04",
-      "after": "The SAPPHIRE snatched in the Dotted Hole (Six Island, Ruin Valley's CUT)",
-      "end": "The SAPPHIRE recovered (Five Island, the Rocket Warehouse)",
-      "written": false,
+      "after": "The Dotted Hole's Sapphire Room (the SAPPHIRE snatched)",
+      "end": "The Warehouse's Rockets beaten and the SAPPHIRE recovered",
+      "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_UNLOCKED_ROCKET_WAREHOUSE", "number": "0x2D6"},
         {"kind": "flag", "name": "FLAG_DEFEATED_ROCKETS_IN_WAREHOUSE", "number": "0x2D5"},
@@ -983,9 +983,9 @@
       "id": "P06",
       "title": "The egg from the Water Labyrinth's man (the Lost Cave's girl and Resort Gorgeous before it)",
       "start": "P05",
-      "after": "The SAPPHIRE recovered (Five Island, the Rocket Warehouse)",
-      "end": "The egg from the Water Labyrinth's man (the Lost Cave's girl and Resort Gorgeous before it)",
-      "written": false,
+      "after": "The Warehouse's Rockets beaten and the SAPPHIRE recovered",
+      "end": "The Water Labyrinth's EGG",
+      "written": true,
       "proofs": [
         {"kind": "var", "name": "VAR_MAP_SCENE_FIVE_ISLAND_LOST_CAVE_ROOM10", "number": "0x4083", "value": 1},
         {"kind": "flag", "name": "FLAG_GOT_TOGEPI_EGG", "number": "0x2DA"}
@@ -1005,9 +1005,9 @@
       "id": "P07",
       "title": "The Tanoby Ruins woken (Seven Island, Sevault Canyon, the Tanoby Key)",
       "start": "P06",
-      "after": "The egg from the Water Labyrinth's man (the Lost Cave's girl and Resort Gorgeous before it)",
-      "end": "The Tanoby Ruins woken (Seven Island, Sevault Canyon, the Tanoby Key)",
-      "written": false,
+      "after": "The Water Labyrinth's EGG",
+      "end": "The Tanoby Ruins",
+      "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_SYS_UNLOCKED_TANOBY_RUINS", "number": "0x849"}
       ],
@@ -1024,9 +1024,9 @@
       "id": "P08",
       "title": "The SAPPHIRE handed to CELIO",
       "start": "P07",
-      "after": "The Tanoby Ruins woken (Seven Island, Sevault Canyon, the Tanoby Key)",
+      "after": "The Tanoby Ruins",
       "end": "The SAPPHIRE handed to CELIO",
-      "written": false,
+      "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_SYS_CAN_LINK_WITH_RS", "number": "0x844"},
         {"kind": "flag", "name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"}

@@ -358,8 +358,8 @@ mod tests {
         let spans = route.spans(&names).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(spans.len(), route.legs.iter().filter(|l| l.written).count());
         assert!(spans.iter().all(|s| route.legs[s.leg].written), "only written legs have beats");
-        assert_eq!(route.legs.iter().filter(|l| l.written).count(), 20, "the twenty Kanto legs are played by beats that exist");
-        assert_eq!(spans.last().map(|s| s.last), Some(names.len() - 1), "K20 ends at the chain's last beat, home in Pallet Town after the credits");
+        assert_eq!(route.legs.iter().filter(|l| l.written).count(), 28, "the twenty Kanto legs and the islands after the League (P01 to P08) are played by beats that exist");
+        assert_eq!(spans.last().map(|s| s.last), Some(names.len() - 1), "P08 ends at the chain's last beat, the SAPPHIRE handed to CELIO");
 
         // FireRed's own names and numbers.
         let (flags, vars, items, opponents, species) = (decomp("flags.h"), decomp("vars.h"), decomp("items.h"), decomp("opponents.h"), decomp("species.h"));
