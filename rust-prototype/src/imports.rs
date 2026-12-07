@@ -3,7 +3,8 @@
 //! older version is still waiting after the update (Setup adds again by itself what it can).
 use std::path::Path;
 
-/// The recipe table Setup writes its notes against (installer/recipes.json).
+/// The table Setup writes its notes against (installer/recipes.json): each group's rows, and the frozen recipe
+/// number the notes of older versions say (design SETUP-BY-AREA 2.1, R4).
 const RECIPES: &str = include_str!("../../installer/recipes.json");
 
 /// What each import group is at on this PC ("firered=3, letsgo=7": the recipe number in each folder's import.json), for a crash-log entry;
@@ -25,23 +26,34 @@ pub(super) fn recipes_on_disk(assets: &Path) -> String {
 
 /// The line, or None when every import Setup's notes describe is current (or nothing was ever added).
 pub(super) fn still_missing(assets: &Path) -> Option<String> {
-    let table: serde_json::Value = serde_json::from_str(RECIPES).ok()?;
+    still_missing_of(RECIPES, assets)
+}
+
+/// The same against any table's text. An import lacks a row when its note neither lists the row's id nor says a
+/// recipe number at or past the number the row was (`was`); the line names the gains of the rows it lacks.
+fn still_missing_of(recipes: &str, assets: &Path) -> Option<String> {
+    let table: serde_json::Value = serde_json::from_str(recipes).ok()?;
     let mut gains: Vec<String> = Vec::new();
     for r in table["recipes"].as_array()? {
-        let (Some(group), Some(folder), Some(current)) = (r["group"].as_str(), r["folder"].as_str(), r["recipe"].as_u64()) else { continue };
+        let (Some(group), Some(folder), Some(rows)) = (r["group"].as_str(), r["folder"].as_str(), r["rows"].as_array()) else { continue };
         let folder = folder.strip_prefix("assets/").unwrap_or(folder);
         let Ok(text) = std::fs::read_to_string(assets.join(folder).join("import.json")) else { continue };
         let notes: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-        let Some(have) = notes.as_array().into_iter().flatten().find(|n| n["group"] == group).and_then(|n| n["recipe"].as_u64()) else { continue };
-        if have >= current {
+        let Some(note) = notes.as_array().into_iter().flatten().find(|n| n["group"] == group) else { continue };
+        let have = note["recipe"].as_u64().unwrap_or(0);
+        let held: Vec<&str> = note["rows"].as_array().into_iter().flatten().filter_map(|id| id.as_str()).collect();
+        // A newer version's import (a number past the last one, or a row this table does not list): no line for it.
+        let last = rows.iter().filter_map(|row| row["was"].as_u64()).max().unwrap_or(0);
+        if have > last || held.iter().any(|id| !rows.iter().any(|row| row["id"] == *id)) {
             continue;
         }
-        // In recipe-number order ("10" comes before "2" as text).
-        let mut numbered: Vec<(u64, &str)> = r["gains"].as_object().into_iter().flatten().filter_map(|(n, g)| Some((n.parse::<u64>().ok()?, g.as_str()?))).collect();
-        numbered.sort_by_key(|(n, _)| *n);
-        for (n, g) in numbered {
-            if n > have && !gains.iter().any(|x| x == g) {
-                gains.push(g.to_string());
+        // In the table's order, which is the order the rows were added in.
+        for row in rows {
+            let holds = row["was"].as_u64().is_some_and(|n| n <= have) || row["id"].as_str().is_some_and(|id| held.contains(&id));
+            if let (false, Some(g)) = (holds, row["gains"].as_str()) {
+                if !gains.iter().any(|x| x == g) {
+                    gains.push(g.to_string());
+                }
             }
         }
     }
@@ -57,13 +69,13 @@ pub(super) fn still_missing(assets: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// The notes Setup writes, as `assets` holds them: every group at the recipe `have(group)` says.
-    fn write_notes(dir: &std::path::Path, table: &serde_json::Value, have: &dyn Fn(&str, u64) -> u64) {
+    /// The notes Setup writes, as `assets` holds them: every group as `note(group, its frozen number)` says it (the note's fields after the group).
+    fn write_notes(dir: &std::path::Path, table: &serde_json::Value, note: &dyn Fn(&str, u64) -> String) {
         let mut by_folder: std::collections::BTreeMap<String, Vec<String>> = Default::default();
         for r in table["recipes"].as_array().unwrap() {
             let (group, folder, current) = (r["group"].as_str().unwrap(), r["folder"].as_str().unwrap(), r["recipe"].as_u64().unwrap());
             let folder = folder.strip_prefix("assets/").unwrap_or(folder).to_string();
-            by_folder.entry(folder).or_default().push(format!(r#"{{"group":"{group}","recipe":{}}}"#, have(group, current)));
+            by_folder.entry(folder).or_default().push(format!(r#"{{"group":"{group}",{}}}"#, note(group, current)));
         }
         for (folder, notes) in by_folder {
             std::fs::create_dir_all(dir.join(&folder)).unwrap();
@@ -71,13 +83,16 @@ mod tests {
         }
     }
 
-    /// The line an import at `have` of one group is still missing, from the recipe table itself (its gains after `have`, in recipe order, the
-    /// last one after "and"), so a merged recipe cannot break this test: the expected text is built from the same table, not written out.
+    /// A note as the versions before the rows wrote it: the recipe number alone.
+    fn numbered(n: u64) -> String {
+        format!(r#""recipe":{n}"#)
+    }
+
+    /// The line an import at the number `have` of one group is still missing, from the table itself (the gains of its rows after that number, in
+    /// the table's order, the last one after "and"), so a merged row cannot break this test: the expected text is built from the same table, not written out.
     fn expected(table: &serde_json::Value, group: &str, have: u64) -> Option<String> {
         let r = table["recipes"].as_array().unwrap().iter().find(|r| r["group"] == group).unwrap();
-        let mut gains: Vec<(u64, String)> = r["gains"].as_object().into_iter().flatten().filter_map(|(n, g)| Some((n.parse().ok()?, g.as_str()?.to_string()))).filter(|(n, _)| *n > have).collect();
-        gains.sort();
-        let gains: Vec<String> = gains.into_iter().map(|(_, g)| g).collect();
+        let gains: Vec<String> = r["rows"].as_array().unwrap().iter().filter(|row| row["was"].as_u64().is_none_or(|n| n > have)).filter_map(|row| row["gains"].as_str().map(String::from)).collect();
         let joined = match gains.as_slice() {
             [] => return None,
             [one] => one.clone(),
@@ -95,27 +110,54 @@ mod tests {
         // Nothing added at all: no line.
         assert_eq!(still_missing(&dir), None);
         // Current imports: no line.
-        write_notes(&dir, &table, &|_, current| current);
+        write_notes(&dir, &table, &|_, current| numbered(current));
         assert_eq!(still_missing(&dir), None);
-        // Each group alone, behind by one recipe, by half and from its first: the line is the table's gains after that recipe.
+        // Each group alone, behind by one recipe, by half and from its first: the line is the gains of the table's rows after that number.
         for r in table["recipes"].as_array().unwrap() {
             let (group, current) = (r["group"].as_str().unwrap(), r["recipe"].as_u64().unwrap());
             for have in [current - 1, (1 + current) / 2, 1] {
-                write_notes(&dir, &table, &|g, c| if g == group { have } else { c });
+                write_notes(&dir, &table, &|g, c| numbered(if g == group { have } else { c }));
                 assert_eq!(still_missing(&dir), expected(&table, group, have), "{group} from recipe {have}");
             }
         }
         // A newer version's import: no line for it.
-        write_notes(&dir, &table, &|_, current| current + 1);
+        write_notes(&dir, &table, &|_, current| numbered(current + 1));
         assert_eq!(still_missing(&dir), None);
         // Two groups behind: the lines join, the line says what it adds once.
-        write_notes(&dir, &table, &|g, c| if g == "letsgo_scenery" || g == "firered_music" { c - 1 } else { c });
+        write_notes(&dir, &table, &|g, c| numbered(if g == "letsgo_scenery" || g == "firered_music" { c - 1 } else { c }));
         let both = still_missing(&dir).expect("two groups are behind");
         for g in ["letsgo_scenery", "firered_music"] {
             let line = expected(&table, g, table["recipes"].as_array().unwrap().iter().find(|r| r["group"] == g).unwrap()["recipe"].as_u64().unwrap() - 1).unwrap();
             let gain = line.trim_start_matches("This version can add ").split(" from your own game files").next().unwrap().to_string();
             assert!(both.contains(&gain), "{g}'s gain is in {both}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Rows instead of numbers (SETUP-BY-AREA 2.1, R4): a row added to the table has no number, so the frozen number in a note cannot say
+    /// whether the import has it. The note's own list of row ids does.
+    #[test]
+    fn a_row_without_a_number_is_missing_until_the_note_lists_it() {
+        let shipped: serde_json::Value = serde_json::from_str(RECIPES).unwrap();
+        let mut table = shipped.clone();
+        let rooms = table["recipes"].as_array_mut().unwrap().iter_mut().find(|r| r["group"] == "letsgo_rooms").unwrap();
+        rooms["rows"].as_array_mut().unwrap().push(serde_json::json!({"id": "look-route-24-ledges", "areas": ["route24"], "gains": "Route 24's ledges"}));
+        let text = table.to_string();
+        let dir = std::env::temp_dir().join(format!("fr3d-import-rows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Every import at its last number, as 0.18.1 wrote them: current for the shipped table, one row behind for the table with the new row.
+        write_notes(&dir, &shipped, &|_, current| numbered(current));
+        assert_eq!(still_missing(&dir), None);
+        assert_eq!(still_missing_of(&text, &dir).as_deref(), Some("This version can add Route 24's ledges from your own game files: open FireRed Reforged 3D Setup from the Start menu."));
+        // Made again by the Setup that has the row: its note lists the row, and nothing is missing.
+        write_notes(&dir, &shipped, &|g, current| if g == "letsgo_rooms" { format!(r#""recipe":{current},"rows":["letsgo_rooms-{current}","look-route-24-ledges"]"#) } else { numbered(current) });
+        assert_eq!(still_missing_of(&text, &dir), None);
+        // The same note read by a game whose table lacks that row: a newer version's import, no line.
+        assert_eq!(still_missing(&dir), None);
+        // A note with no number at all (only the rows it lists) lacks every other row of its group.
+        write_notes(&dir, &shipped, &|g, current| if g == "letsgo_effects" { r#""rows":["letsgo_effects-1"]"#.to_string() } else { numbered(current) });
+        assert_eq!(still_missing(&dir), expected(&shipped, "letsgo_effects", 1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
