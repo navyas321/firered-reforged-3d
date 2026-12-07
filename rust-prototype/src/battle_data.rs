@@ -62,6 +62,10 @@ pub struct Move {
     /// D-374, family 5: a test before the move ("target_attacking": SUCKER PUNCH).
     #[serde(default)]
     pub test: Option<String>,
+    /// D-374 (added-moves-swaps-splits): what the move does, by name (EFFECT_MODERN_OWN's `modernown` command reads it: "power_swap",
+    /// "guard_swap", "power_split", "guard_split", "worry_seed", "soak", "reflect_type").
+    #[serde(default)]
+    pub own: Option<String>,
     /// D-374: its own line (ADDED_LINES) in place of its FireRed effect's main one (CELEBRATE's for SPLASH's "But
     /// nothing happened!", STEALTH ROCK's for SPIKES' "SPIKES were scattered").
     #[serde(default)]
@@ -151,6 +155,41 @@ pub const FIRERED_TRAPPING: [&str; 6] = ["MOVE_BIND", "MOVE_WRAP", "MOVE_FIRE_SP
 /// K-8 (design 0.7.0-battle-comforts-and-wording.md): the lines the game adds for things FireRed does not have, in one
 /// list with the reason for each. FireRed's style: its placeholders, capitals for moves, a break where its box breaks.
 pub const ADDED_LINES: &[(&str, &str, &str)] = &[
+    (
+        "STRINGID_MODERN_POWER_SWAP",
+        "{B_ATK_NAME_WITH_PREFIX} swapped its\\nATTACK/SP. ATK changes!",
+        "POWER SWAP (Modern's added moves, added-moves-swaps-splits): FireRed has no move that swaps stat changes",
+    ),
+    (
+        "STRINGID_MODERN_GUARD_SWAP",
+        "{B_ATK_NAME_WITH_PREFIX} swapped its\\nDEFENSE/SP. DEF changes!",
+        "GUARD SWAP (Modern's added moves, added-moves-swaps-splits)",
+    ),
+    (
+        "STRINGID_MODERN_POWER_SPLIT",
+        "{B_ATK_NAME_WITH_PREFIX} shared its\\npower with the target!",
+        "POWER SPLIT (Modern's added moves, added-moves-swaps-splits)",
+    ),
+    (
+        "STRINGID_MODERN_GUARD_SPLIT",
+        "{B_ATK_NAME_WITH_PREFIX} shared its\\nguard with the target!",
+        "GUARD SPLIT (Modern's added moves, added-moves-swaps-splits)",
+    ),
+    (
+        "STRINGID_MODERN_WORRY_SEED",
+        "{B_DEF_NAME_WITH_PREFIX} acquired\\nINSOMNIA!",
+        "WORRY SEED (Modern's added moves, added-moves-swaps-splits): the ability it gives",
+    ),
+    (
+        "STRINGID_MODERN_SOAK",
+        "{B_DEF_NAME_WITH_PREFIX} transformed\\ninto the WATER type!",
+        "SOAK (Modern's added moves, added-moves-swaps-splits)",
+    ),
+    (
+        "STRINGID_MODERN_REFLECT_TYPE",
+        "{B_ATK_NAME_WITH_PREFIX} became the same\\ntype as {B_DEF_NAME_WITH_PREFIX}!",
+        "REFLECT TYPE (Modern's added moves, added-moves-swaps-splits)",
+    ),
     (
         "STRINGID_MODERN_TRAP_INFESTATION",
         "{B_DEF_NAME_WITH_PREFIX} was infested\\nby {B_ATK_NAME_WITH_PREFIX}!",
@@ -275,6 +314,21 @@ impl BattleData {
             ("switchineffects", &["BS_ATTACKER"]),
         ]);
         script(&mut out, "BattleScript_ModernSwitchEnd", &[("end", &[])]);
+        // added-moves-swaps-splits: a status move with a part of its own (Move::own), done by `modernown` at the point FireRed's status moves
+        // test their target (after the accuracy check, before the "used" line) and said with the row's own line in place of SPLASH's.
+        script(&mut out, "BattleScript_ModernOwn", &[
+            ("attackcanceler", &[]),
+            ("accuracycheck", &["BattleScript_PrintMoveMissed", "ACC_CURR_MOVE"]),
+            ("modernown", &["BattleScript_ButItFailedAtkStringPpReduce"]),
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("attackanimation", &[]),
+            ("waitanimation", &[]),
+            ("printstring", &["STRINGID_BUTNOTHINGHAPPENED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_OWN".to_string(), script: "BattleScript_ModernOwn".to_string() });
         // PARENTAL BOND (data/abilities.ts 3171-3188): BattleScript_EffectHit's own opening, then the multi-hit loop with two hits
         // (setmultihitcounter 2, as EFFECT_MULTI_HIT's 290-296 sets up); the second hit's quarter damage is the engine's (`Run::parental`).
         script(&mut out, "BattleScript_ModernParentalHit", &[

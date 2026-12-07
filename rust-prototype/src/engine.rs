@@ -6362,6 +6362,77 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                 }
             }
+            // added-moves-swaps-splits (Modern's added moves with a part of their own, Move::own): done on the target after the accuracy check; a
+            // move that cannot work, or whose target stands behind a SUBSTITUTE it does not bypass, jumps to the failure.
+            "modernown" => {
+                let row = data.moves.get(&r.move_id).ok_or_else(|| format!("{} is not a move of the data", r.move_id))?;
+                let own = row.own.clone().ok_or_else(|| format!("{}: EFFECT_MODERN_OWN with no part of its own", r.move_id))?;
+                let (user, target) = (r.actor, r.foe);
+                let blocked = target != user && b.mons[target].status2 & (1 << 24) != 0 && !row.bypass_substitute;
+                let works = !blocked
+                    && match own.as_str() {
+                        // Showdown's powerswap/guardswap: the two battlers' boosts of those stats, swapped (FireRed's stages: ATTACK 0, DEFENSE 1, SPEED 2,
+                        // SP. ATK 3, SP. DEF 4).
+                        "power_swap" | "guard_swap" => {
+                            let pair = if own == "power_swap" { [0, 3] } else { [1, 4] };
+                            for i in pair {
+                                let (a, t) = (b.mons[user].stages[i], b.mons[target].stages[i]);
+                                (b.mons[user].stages[i], b.mons[target].stages[i]) = (t, a);
+                            }
+                            true
+                        }
+                        // powersplit/guardsplit: both get the mean of the two (stats: ATTACK 1, DEFENSE 2, SP. ATK 4, SP. DEF 5).
+                        "power_split" | "guard_split" => {
+                            let pair = if own == "power_split" { [1, 4] } else { [2, 5] };
+                            for i in pair {
+                                let mean = (b.mons[user].stats[i] + b.mons[target].stats[i]) / 2;
+                                (b.mons[user].stats[i], b.mons[target].stats[i]) = (mean, mean);
+                            }
+                            true
+                        }
+                        // worryseed: not on a TRUANT or INSOMNIA holder; the ability becomes INSOMNIA and a sleeper wakes.
+                        "worry_seed" => {
+                            let ability = b.mons[target].ability;
+                            if ability == 54 || ability == 15 {
+                                false
+                            } else {
+                                b.mons[target].ability = 15;
+                                if b.mons[target].status & 7 != 0 {
+                                    b.mons[target].status &= !7;
+                                }
+                                true
+                            }
+                        }
+                        // soak: the target becomes pure WATER, unless it is that already.
+                        "soak" => {
+                            if b.mons[target].types == [11, 11] {
+                                false
+                            } else {
+                                b.mons[target].types = [11, 11];
+                                true
+                            }
+                        }
+                        // reflecttype: the user takes the target's types, "???" left out.
+                        "reflect_type" => {
+                            let kept: Vec<u8> = b.mons[target].types.iter().copied().filter(|&t| t != 9).collect();
+                            match kept.as_slice() {
+                                [] => false,
+                                [one] => {
+                                    b.mons[user].types = [*one, *one];
+                                    true
+                                }
+                                [a, c, ..] => {
+                                    b.mons[user].types = [*a, *c];
+                                    true
+                                }
+                            }
+                        }
+                        other => return Err(format!("{}: the part {other} is not built", r.move_id)),
+                    };
+                if !works {
+                    jump(&mut r, arg(0))?;
+                }
+            }
             // Cmd_trysetgrudge (9061-9072): GRUDGE on its user, or it jumps (fails) when one is up already.
             "trysetgrudge" => {
                 if b.mons[actor].status3 & STATUS3_GRUDGE != 0 {
@@ -6378,7 +6449,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
 
 /// Every command the engine has built (a command built only in part also needs `args_built`).
 const BUILT: &[&str] = &[
-    "goto", "call", "return", "end", "end2", "end3", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
+    "goto", "call", "return", "end", "end2", "end3", "modernown", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
     "attackcanceler", "accuracycheck", "attackstring", "ppreduce", "critcalc", "damagecalc", "typecalc", "adjustnormaldamage",
     "attackanimation", "waitanimation", "effectivenesssound", "hitanimation", "waitstate", "healthbarupdate", "waitmessage", "pause",
     "playanimation", "datahpupdate", "critmessage", "resultmessage", "seteffectwithchance", "tryfaintmon",
@@ -9099,15 +9170,128 @@ mod tests {
         "MOVE_AUTOTOMIZE", "MOVE_AVALANCHE", "MOVE_BELCH", "MOVE_BRINE", "MOVE_BUG_BITE", "MOVE_BURN_UP", "MOVE_COPYCAT", "MOVE_COTTON_GUARD",
         "MOVE_DEFOG", "MOVE_ECHOED_VOICE", "MOVE_EERIE_IMPULSE", "MOVE_ELECTRIC_TERRAIN", "MOVE_ELECTRO_BALL", "MOVE_ENTRAINMENT",
         "MOVE_FELL_STINGER", "MOVE_FINAL_GAMBIT", "MOVE_FLING", "MOVE_FLOWER_SHIELD", "MOVE_FREEZE_DRY", "MOVE_GASTRO_ACID", "MOVE_GRASSY_TERRAIN",
-        "MOVE_GRASS_KNOT", "MOVE_GRAVITY", "MOVE_GUARD_SPLIT", "MOVE_GUARD_SWAP", "MOVE_GYRO_BALL", "MOVE_HEALING_WISH", "MOVE_HEAL_PULSE",
+        "MOVE_GRASS_KNOT", "MOVE_GRAVITY", "MOVE_GYRO_BALL", "MOVE_HEALING_WISH", "MOVE_HEAL_PULSE",
         "MOVE_HEAVY_SLAM", "MOVE_HEX", "MOVE_HURRICANE", "MOVE_INCINERATE", "MOVE_LASER_FOCUS", "MOVE_LAST_RESORT", "MOVE_LIFE_DEW",
         "MOVE_MAGIC_ROOM", "MOVE_MAGNETIC_FLUX", "MOVE_MAGNET_RISE", "MOVE_METAL_BURST", "MOVE_MISTY_TERRAIN", "MOVE_PAYBACK", "MOVE_PHANTOM_FORCE",
-        "MOVE_PLUCK", "MOVE_POWER_SPLIT", "MOVE_POWER_SWAP", "MOVE_POWER_TRICK", "MOVE_PSYCHO_SHIFT", "MOVE_QUASH", "MOVE_QUICK_GUARD",
-        "MOVE_RAGE_POWDER", "MOVE_REFLECT_TYPE", "MOVE_ROUND", "MOVE_SIMPLE_BEAM", "MOVE_SMACK_DOWN", "MOVE_SOAK", "MOVE_SPIKY_SHIELD",
+        "MOVE_PLUCK", "MOVE_POWER_TRICK", "MOVE_PSYCHO_SHIFT", "MOVE_QUASH", "MOVE_QUICK_GUARD",
+        "MOVE_RAGE_POWDER", "MOVE_ROUND", "MOVE_SIMPLE_BEAM", "MOVE_SMACK_DOWN", "MOVE_SPIKY_SHIELD",
         "MOVE_STICKY_WEB", "MOVE_STOMPING_TANTRUM", "MOVE_STORED_POWER", "MOVE_STRENGTH_SAP", "MOVE_SWITCHEROO", "MOVE_TAILWIND", "MOVE_THROAT_CHOP",
         "MOVE_TOXIC_SPIKES", "MOVE_TOXIC_THREAD", "MOVE_TRICK_ROOM", "MOVE_VENOM_DRENCH", "MOVE_VENOSHOCK", "MOVE_WIDE_GUARD", "MOVE_WONDER_ROOM",
-        "MOVE_WORRY_SEED",
+        
     ];
+
+
+    /// added-moves-swaps-splits: a one-on-one battle under Modern's rules for a status move with a part of its own.
+    fn own_battle(user_moves: &[&str], foe: &str) -> (Battle, BattleData) {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        let mut b = Battle::new(&d, 21);
+        (b.flags, b.split, b.modern_details, b.modern_types) = (3, true, true, true);
+        b.mons[0] = mon(&d, "Bulbasaur", 30, user_moves, &all);
+        b.mons[1] = mon(&d, foe, 30, &["MOVE_SPLASH"], &all);
+        (b.mons[0].hp, b.mons[1].hp) = (999, 999);
+        (b, all)
+    }
+
+    #[test]
+    fn power_swap_and_guard_swap_swap_their_stat_changes() {
+        for (mv, pair, line) in [("MOVE_POWER_SWAP", [0usize, 3], "swapped its ATTACK/SP. ATK changes!"), ("MOVE_GUARD_SWAP", [1, 4], "swapped its DEFENSE/SP. DEF changes!")] {
+            let (mut b, all) = own_battle(&[mv], "Pidgey");
+            assert!(runs_today(&all, mv), "{mv}: {:?}", missing(&all, mv, BUILT));
+            b.mons[0].stages[pair[0]] = 8;
+            b.mons[1].stages[pair[1]] = 3;
+            b.mons[1].stages[2] = 9; // SPEED: not a stat the move swaps
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!((b.mons[0].stages[pair[0]], b.mons[0].stages[pair[1]]), (6, 3), "{mv}: {:?}", b.log);
+            assert_eq!((b.mons[1].stages[pair[0]], b.mons[1].stages[pair[1]]), (8, 6), "{mv}: {:?}", b.log);
+            assert_eq!(b.mons[1].stages[2], 9, "{mv} leaves SPEED");
+            assert!(b.log.iter().any(|l| l.contains(line)), "{mv}: {:?}", b.log);
+        }
+    }
+
+    #[test]
+    fn power_split_and_guard_split_average_the_stats() {
+        for (mv, pair) in [("MOVE_POWER_SPLIT", [1usize, 4]), ("MOVE_GUARD_SPLIT", [2, 5])] {
+            let (mut b, all) = own_battle(&[mv], "Pidgey");
+            assert!(runs_today(&all, mv), "{mv}: {:?}", missing(&all, mv, BUILT));
+            let (u, t) = (b.mons[0].stats, b.mons[1].stats);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            for i in pair {
+                let mean = (u[i] + t[i]) / 2;
+                assert_eq!((b.mons[0].stats[i], b.mons[1].stats[i]), (mean, mean), "{mv} stat {i}: {:?}", b.log);
+            }
+            let other = [1usize, 2, 3, 4, 5].into_iter().find(|i| !pair.contains(i)).unwrap();
+            assert_eq!((b.mons[0].stats[other], b.mons[1].stats[other]), (u[other], t[other]), "{mv} leaves the others");
+        }
+    }
+
+    #[test]
+    fn worry_seed_gives_insomnia_and_wakes_the_target() {
+        let (mut b, all) = own_battle(&["MOVE_WORRY_SEED"], "Pidgey");
+        assert!(runs_today(&all, "MOVE_WORRY_SEED"), "{:?}", missing(&all, "MOVE_WORRY_SEED", BUILT));
+        b.mons[1].status = 3; // asleep
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].ability, 15, "{:?}", b.log);
+        assert_eq!(b.mons[1].status & 7, 0, "asleep no more: {:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("acquired INSOMNIA!")), "{:?}", b.log);
+        // INSOMNIA and TRUANT already: it fails.
+        for held in [15u8, 54] {
+            let (mut b, all) = own_battle(&["MOVE_WORRY_SEED"], "Pidgey");
+            b.mons[1].ability = held;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!(b.mons[1].ability, held);
+            assert!(b.log.iter().any(|l| l == "But it failed!"), "{held}: {:?}", b.log);
+        }
+        // Behind a SUBSTITUTE it fails too (no bypass).
+        let (mut b, all) = own_battle(&["MOVE_WORRY_SEED"], "Pidgey");
+        b.mons[1].status2 |= 1 << 24;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[1].ability != 15 && b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+    }
+
+    #[test]
+    fn soak_makes_the_target_water_and_fails_on_a_pure_water_one() {
+        let (mut b, all) = own_battle(&["MOVE_SOAK"], "Pidgey");
+        assert!(runs_today(&all, "MOVE_SOAK"), "{:?}", missing(&all, "MOVE_SOAK", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].types, [11, 11], "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("into the WATER type!")), "{:?}", b.log);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "a pure WATER target: {:?}", b.log);
+    }
+
+    #[test]
+    fn reflect_type_copies_the_targets_types() {
+        let (mut b, all) = own_battle(&["MOVE_REFLECT_TYPE"], "Pidgey");
+        assert!(runs_today(&all, "MOVE_REFLECT_TYPE"), "{:?}", missing(&all, "MOVE_REFLECT_TYPE", BUILT));
+        let want = b.mons[1].types;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[0].types, want, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("became the same type as")), "{:?}", b.log);
+        // The target's SUBSTITUTE does not stop it (the simulator's bypasssub).
+        let (mut b, all) = own_battle(&["MOVE_REFLECT_TYPE"], "Pidgey");
+        b.mons[1].status2 |= 1 << 24;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[0].types, b.mons[1].types, "{:?}", b.log);
+    }
+
+    /// The same moves in a double battle, at the foe in the right place: the move's target is the one it was aimed at.
+    #[test]
+    fn the_swap_and_split_moves_reach_the_aimed_foe_in_a_double_battle() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        let mut d = d.with_modern_numbers().unwrap();
+        d.moves.insert("MOVE_POWER_SWAP".into(), move_of(&all, "MOVE_POWER_SWAP").unwrap());
+        let party = |a: &str, b: &str| vec![mon(&d, a, 30, &["MOVE_POWER_SWAP"], &all), mon(&d, b, 30, &["MOVE_POWER_SWAP"], &all)];
+        let mut b = Battle::from_double(&d, party("Bulbasaur", "Pikachu"), party("Pidgey", "Rattata"), 4).unwrap();
+        (b.split, b.modern_details, b.modern_types) = (true, true, true);
+        b.mons[0].stages[0] = 9;
+        b.mons[3].stages[0] = 4;
+        run_move_at(&mut b, &all, 0, 0, false, Some(3)).unwrap();
+        assert_eq!((b.mons[0].stages[0], b.mons[3].stages[0]), (4, 9), "{:?}", b.log);
+        assert_eq!(b.mons[1].stages[0], 6, "the other foe is not touched");
+    }
 
     /// The owner's find of 2026-12-07 (IVYSAUR's SEED BOMB "looks like it's missing animation" in a trainer battle): every move added past
     /// FireRed's 354 that the engine plays is shown to the director by an AttackAnimation of its own id, used by the foe and by the player.
