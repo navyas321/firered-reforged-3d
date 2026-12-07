@@ -18,7 +18,7 @@ pub const COMMIT: &str = env!("FR3D_COMMIT");
 pub static BUILD_STAMP_BLOCK: &str = concat!("FR3D-BUILD-STAMP[", env!("FR3D_COMMIT"), "]");
 
 /// Each smoke's flag and its result file, next to the exe.
-pub const RESULTS: [(&str, &str); 25] = [
+pub const RESULTS: [(&str, &str); 26] = [
     ("--smoke", "smoke-result.json"),
     ("--diagonal-smoke", "smoke-result.json"),
     ("--free-smoke", "smoke-result.json"),
@@ -33,6 +33,7 @@ pub const RESULTS: [(&str, &str); 25] = [
     ("--service-smoke", "service-smoke-result.json"),
     ("--shop-smoke", "shop-smoke-result.json"),
     ("--launcher-smoke", "launcher-smoke-result.json"),
+    ("--report-smoke", "report-smoke-result.json"),
     ("--story-smoke", "story-smoke-result.json"),
     ("--choice-smoke", "choice-smoke-result.json"),
     ("--battle-looks-smoke", "battle-looks-smoke-result.json"),
