@@ -248,15 +248,41 @@ fn turn_options() -> Vec<(f32, i32, i32)> {
 pub(super) fn find(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: &Ground, accept: &dyn Fn(Frame) -> bool) -> Option<Frame> {
     let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
     let options = turn_options();
-    PASSES.iter().find_map(|pass| options.iter().find_map(|&(_, k, slide)| {
+    // A row whose camera foreground is clear (no ledge step or solid block in the lower corners of the picture) is the first choice at every
+    // pass; only when none is, the row the passes accept as before.
+    let tries = |foreground: bool| PASSES.iter().find_map(|pass| options.iter().find_map(|&(_, k, slide)| {
         let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
         // RED's place slides along the row (towards the foe when positive): the frame is laid so he stands where he is, then its origin
         // moves by the slide, so the row (and its camera) lies elsewhere and he is moved to his own place on it.
         let base = Frame::at_red(red, red_local, yaw);
         let along = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
         let frame = Frame { origin: base.origin + along * slide as f32, yaw, scale: 1. };
-        (fits_pass(frame, double, ground, pass) && accept(frame)).then_some(frame)
-    }))
+        (fits_pass(frame, double, ground, pass) && (!foreground || foreground_clear(frame, ground)) && accept(frame)).then_some(frame)
+    }));
+    tries(true).or_else(|| tries(false))
+}
+
+/// The most the ground may step from the row's own level in the camera's foreground, in metres (a ledge's step is about a metre).
+pub(super) const FOREGROUND_STEP: f32 = 0.6;
+
+/// Whether the camera's foreground of the row laid by `frame` is clear (0.18.0, "Battles in the world": a ledge or a log in the lower right of
+/// the picture): to each side of the row, from the foe's side of the camera back past it, the ground is within `FOREGROUND_STEP` of the row's
+/// level and no solid scenery stands on the cells nearest the camera.
+pub(super) fn foreground_clear(frame: Frame, ground: &Ground) -> bool {
+    let mut z = 1.5;
+    while z <= REACH_BACK + 1.5 + 1e-3 {
+        let mut x = -4.0;
+        while x <= 4.0 + 1e-3 {
+            let p = frame.world(Vec3::new(x, 0., z));
+            let near = x.abs() <= 2.5 && z >= 3.;
+            if ((ground.height)(p.x, p.z) - frame.origin.y).abs() > FOREGROUND_STEP || (near && (ground.solid)(p.x, p.z)) {
+                return false;
+            }
+            x += 0.5;
+        }
+        z += 0.5;
+    }
+    true
 }
 
 /// What a battle needs of the world when no whole row fits (C38, "battles possible pretty much anywhere"): only the places something stands
@@ -565,6 +591,23 @@ mod tests {
         let banked = open(&|_, _| true, &|_, _| false, &bank);
         let far = arc_room_of(&eye_at, aim, 36., &banked);
         assert!(far < 36., "{far}");
+    }
+
+    /// 0.18.0, "Battles in the world": a ledge (a step of a metre) in the camera's lower corner is no place for the row's camera. With the ledge
+    /// along the whole east side of the way RED faces, the row turns (never moves RED) to the way that leaves the foreground clear.
+    #[test]
+    fn the_row_is_laid_where_the_cameras_foreground_has_no_ledge() {
+        let red = Vec3::new(16., 0., 9.);
+        let local = Vec3::new(-0.3, 0., 3.9);
+        let ledge = |_x: f32, z: f32| if z > 11. { 1.0 } else { 0. };
+        let ground = open(&|_, _| true, &|_, _| false, &ledge);
+        let f = find(red, local, Vec2::new(1., 0.), false, &ground, &|_| true).expect("a row stands");
+        assert!(foreground_clear(f, &ground), "the camera's foreground is clear of the ledge: {f:?}");
+        assert!((f.world(local) - red).length() < 1e-4, "RED stays where he stands");
+        // The same ledge is no hindrance when it is far from the camera (the row's own turn is unchanged on open ground).
+        let flat = open(&|_, _| true, &|_, _| false, &|_, _| 0.);
+        let g = find(red, local, Vec2::new(1., 0.), false, &flat, &|_| true).unwrap();
+        assert!(foreground_clear(g, &flat));
     }
 
     #[test]
