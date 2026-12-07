@@ -2841,4 +2841,53 @@ mod rail_tests {
         assert!((one[0].x - 3.5).abs() < 1e-6 && (one[0].turn + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
         assert_eq!(rail_places(&[(3, 3, 1)], false).len(), 1);
     }
+
+    /// S.S. ANNE 2F (RELEASE-LIST: the rival walks out of the wall instead of coming down the drawn stairs): the rival's scripted walks
+    /// (FireRed's RivalApproach and RivalExit movements, read from the imported script bytes) start on the cell he stands on and every cell he
+    /// steps on is a cell one walks on or a stairs cell, so he comes out of the way the room draws and never through a wall.
+    #[test]
+    fn the_rival_on_the_s_s_anne_2f_corridor_walks_only_on_floor_or_stairs() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.id == "ssanne_2f_corridor").unwrap();
+        let field = crate::field::Data::source();
+        let actors = crate::actors::Data::source();
+        let start = actors.maps.get("ssanne_2f_corridor").and_then(|a| a.objects.iter().find(|o| o.graphics.contains("BLUE"))).map(|o| o.at).expect("the rival stands on the corridor");
+        let moves = |label: &str| -> Vec<u8> {
+            let mut i = field.labels[&format!("SSAnne_2F_Corridor_Movement_{label}")] as usize;
+            let mut out = vec![];
+            while field.bytes[i] != 0xFE {
+                out.push(field.bytes[i]);
+                i += 1;
+            }
+            out
+        };
+        let step = |c: Cell, a: u8| match a {
+            0x10 => Cell(c.0, c.1 + 1),
+            0x11 => Cell(c.0, c.1 - 1),
+            0x12 => Cell(c.0 - 1, c.1),
+            0x13 => Cell(c.0 + 1, c.1),
+            _ => c,
+        };
+        let p = plan(m);
+        let stairs: Vec<Cell> = p.pieces.iter().filter(|q| q.kind.contains("stairs")).flat_map(|q| q.cells.clone()).collect();
+        let mut bad = vec![];
+        for side in ["Left", "Mid", "Right"] {
+            let mut c = start;
+            let mut path = vec![c];
+            for a in moves(&format!("RivalApproach{side}")) {
+                c = step(c, a);
+                path.push(c);
+            }
+            for a in moves(&format!("RivalExit{side}")) {
+                c = step(c, a);
+                path.push(c);
+            }
+            for c in &path {
+                if !(m.walkable(*c) || stairs.contains(c)) {
+                    bad.push(format!("{side}: {c:?}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "the rival steps where nothing is walkable or a stairs: {bad:?} (start {start:?}, stairs {stairs:?})");
+    }
 }
