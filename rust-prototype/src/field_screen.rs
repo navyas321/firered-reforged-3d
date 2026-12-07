@@ -106,6 +106,9 @@ pub(super) struct Field {
     /// The speaker follows the script (`SPEAKER_FROM_SCRIPT`): each person it moves or turns becomes the one named.
     name_auto: bool,
     pub(super) waiting: Option<Host>,
+    /// D-570(2): the closing card (closing_card.rs) is shown after the credits' last page when armed; `card` is the seconds it has been on screen.
+    card_armed: bool,
+    card: Option<f32>,
     /// The scripted battle `special StartOldManTutorialBattle` plays (the old man's lesson unless a test names another row).
     pub(super) lesson_row: Option<&'static super::scripted_battle::Row>,
     /// The list a script asked for (choice_list.rs, LP-12), open or suspended; drawn by choice_screen.rs.
@@ -360,6 +363,8 @@ impl Field {
             name: String::new(),
             name_auto: false,
             waiting: None,
+            card_armed: false,
+            card: None,
             lesson_row: None,
             choice: None,
             choice_answer: None,
@@ -471,6 +476,10 @@ impl Field {
         let bench: Vec<(usize, u16, u32)> = self.trainer_bench_index.iter().zip(self.trainer_bench.iter()).map(|(i, m)| (*i, m.hp, m.status)).collect();
         let fainted: Vec<usize> = self.trainer_fainted.iter().map(|(i, _)| *i).collect();
         super::party_balls::foe_balls(self.trainer_party_len, (self.trainer_active_index, hp, status), &bench, &fainted)
+    }
+    /// D-570(2): seconds the credits' closing card has been on screen, None when it is not.
+    pub(super) fn card(&self) -> Option<f32> {
+        self.card
     }
     pub fn active(&self) -> bool {
         self.vm.is_some()
@@ -3640,6 +3649,15 @@ pub(super) fn update(
         !started && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
     let result = (|| -> Result<(), String> {
         tick_result?;
+        // D-570(2): the card of the end credits holds the script until its time is up and the player presses on.
+        if let Some(t) = field.card {
+            let t = t + delta as f32;
+            if !crate::closing_card::done(t, advance) {
+                field.card = Some(t);
+                return Ok(());
+            }
+            field.card = None;
+        }
         if let Some(wait) = field.waiting.clone() {
             match wait {
                 Host::WaitMovement { id, map } => {
@@ -3660,6 +3678,10 @@ pub(super) fn update(
                         field.last_page = pages[*index].clone();
                     }
                     simulation.game.dialogue = None;
+                    if std::mem::take(&mut field.card_armed) {
+                        field.card = Some(0.);
+                        return Ok(());
+                    }
                     if wait == Host::WaitMessage {
                         field.message_ack = true;
                     }
@@ -5279,6 +5301,7 @@ pub(super) fn update(
                             ];
                             simulation.game.dialogue = Some((field.name.clone(), pages, 0));
                             field.message_ack = false;
+                            field.card_armed = true;
                             field.waiting = Some(Host::WaitButton);
                             if let Field { vm: Some(vm), data, .. } = &mut *field {
                                 vm.call_label(data, "OwnScene_Credits_End")?;
