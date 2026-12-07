@@ -1508,7 +1508,10 @@ mod tests {
                 let Some(&(_, up)) = steps[m.id.as_str()].iter().find(|(c, _)| *c == wp.at) else { continue };
                 let dest = w.maps.iter().find(|d| d.id == wp.map);
                 // The way the stair it arrives at is drawn (the step nearest the arrival cell), when that room is built too.
-                let there = steps.get(wp.map.as_str()).and_then(|v| v.iter().min_by_key(|(c, _)| (c.0 - wp.to.0).abs() + (c.1 - wp.to.1).abs()).filter(|(c, _)| (c.0 - wp.to.0).abs() + (c.1 - wp.to.1).abs() <= 1)));
+                let there = steps.get(wp.map.as_str()).and_then(|v| {
+                    let gap = |c: &Cell| (c.0 - wp.to.0).abs() + (c.1 - wp.to.1).abs();
+                    v.iter().min_by_key(|(c, _)| gap(c)).filter(|(c, _)| gap(c) <= 1)
+                });
                 pairs += 1;
                 if let Some(&(_, up2)) = there {
                     if up == up2 {
@@ -1536,6 +1539,31 @@ mod tests {
         }
         assert!(pairs >= 20, "{pairs} stair warps");
         assert!(faults.is_empty(), "{} stair warps are drawn the wrong way: {faults:#?}", faults.len());
+    }
+
+    /// S1 (the owner, 2026-12-07: "a bunch of warp points here with no door drawn for them", in the 1F and the B1F corridors and the cabins):
+    /// every way through of every S.S. ANNE room has what draws it: a cabin door hung on the wall cell beside it, an opening or door of the
+    /// plan, or a stair's step. The warps with none are printed and must be none.
+    #[test]
+    fn every_warp_of_the_ship_has_its_door_drawn() {
+        let w = world();
+        let (mut warps, mut doors, mut bare) = (0, 0, Vec::new());
+        for m in built_maps(&w).into_iter().filter(|m| m.source.starts_with("SSAnne_")) {
+            let p = plan(m);
+            let steps: Vec<Cell> = stair_steps(m, &p).iter().map(|(c, _)| *c).collect();
+            for wp in m.warps.iter().filter(|x| x.source_index != LANE) {
+                warps += 1;
+                let near = |c: Cell| (c.0 - wp.at.0).abs() + (c.1 - wp.at.1).abs() <= 1;
+                if p.pieces.iter().any(|q| q.kind == "cabin door" && q.cells.iter().any(|c| near(*c))) {
+                    doors += 1;
+                } else if !(p.openings.contains(&wp.at) || p.door_cells.contains(&wp.at) || steps.contains(&wp.at)) {
+                    bare.push(format!("{} {:?} -> {}", m.source, wp.at, wp.map));
+                }
+            }
+        }
+        println!("rooms: ship warps {warps}, with a cabin door {doors}, bare {}: {bare:?}", bare.len());
+        assert!(doors >= 20, "{doors} cabin doors drawn");
+        assert!(bare.is_empty(), "warps of the ship with no door or step drawn: {bare:#?}");
     }
 
     /// Test 7: the kind table names only metatiles that exist; every fixture metatile of a built room has a row

@@ -43,7 +43,7 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 19
+RECIPE = 20
 # FR3D_ONLY_ROOMS=Room_A,Room_B: the import makes only these rooms (to try a correction row; the manifest then holds only them).
 ONLY = {n for n in os.environ.get("FR3D_ONLY_ROOMS", "").split(",") if n}
 UNIT = 100.0          # Let's Go units to a cell
@@ -1538,6 +1538,92 @@ def beam_piece(out, w, d):
     return [round(2 * half, 3), round(max(ys) - min(ys), 3), round(max(p[2] for p in pos) - min(p[2] for p in pos), 3)], [round(min(ys), 3), round(max(ys), 3)]
 
 
+def _made_parts(out, parts):
+    """The pieces of the rooms that Let's Go has no part for: one glb of flat-coloured solids. `parts` is a list of
+    (material key, rgba, [(lo, hi) boxes] or [("disc", cx, cy, cz, radius, depth, sides)]) made facing south (+z front), centred on
+    x and z, one cell to a metre. Returns the size and the y range, as `beam_piece` does."""
+    g = gf2glb.GLB()
+    prims = []
+    allpos = []
+    for key, rgba, solids in parts:
+        pos, nr, idx = [], [], []
+        for solid in solids:
+            if solid[0] == "disc":
+                _, cx, cy, cz, rad, depth, sides = solid
+                z0, z1 = cz - depth / 2, cz + depth / 2
+                ring = [(cx + rad * math.cos(2 * math.pi * i / sides), cy + rad * math.sin(2 * math.pi * i / sides)) for i in range(sides)]
+                for z, nz in ((z1, 1.0), (z0, -1.0)):
+                    base = len(pos)
+                    pos.append((cx, cy, z))
+                    nr.append((0.0, 0.0, nz))
+                    for x, y in ring:
+                        pos.append((x, y, z))
+                        nr.append((0.0, 0.0, nz))
+                    for i in range(sides):
+                        a, b = base + 1 + i, base + 1 + (i + 1) % sides
+                        idx += [base, a, b] if nz > 0 else [base, b, a]
+                for i in range(sides):
+                    (xa, ya), (xb, yb) = ring[i], ring[(i + 1) % sides]
+                    base = len(pos)
+                    mx, my = (xa + xb) / 2 - cx, (ya + yb) / 2 - cy
+                    ln = math.hypot(mx, my) or 1.0
+                    nn = (mx / ln, my / ln, 0.0)
+                    pos += [(xa, ya, z0), (xb, yb, z0), (xb, yb, z1), (xa, ya, z1)]
+                    nr += [nn] * 4
+                    idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+                continue
+            lo, hi = solid
+            for axis, sign in ((0, -1), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)):
+                n = [0.0, 0.0, 0.0]
+                n[axis] = float(sign)
+                a, b = [i for i in range(3) if i != axis]
+                face = lo[axis] if sign < 0 else hi[axis]
+                corners = []
+                for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    q = [0.0, 0.0, 0.0]
+                    q[axis], q[a], q[b] = face, (lo[a], hi[a])[u], (lo[b], hi[b])[v]
+                    corners.append(tuple(q))
+                base = len(pos)
+                pos += corners
+                nr += [tuple(n)] * 4
+                order = (0, 1, 2, 0, 2, 3) if sign > 0 else (0, 2, 1, 0, 3, 2)
+                idx += [base + i for i in order]
+        mid = g.material(key, None, False, True, rgba)
+        g.j["meshes"].append(dict(name=os.path.basename(out)[:-4] + "_" + key, primitives=[dict(
+            attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True), NORMAL=g.acc(nr, "VEC3")),
+            indices=g.acc(idx, "SCALAR", comp=5125, target=34963), material=mid)]))
+        g.j["nodes"].append(dict(name=os.path.basename(out)[:-4] + "_" + key, mesh=len(g.j["meshes"]) - 1))
+        allpos += pos
+    g.j["scenes"][0]["nodes"] = list(range(len(g.j["nodes"])))
+    for k in ("textures", "images"):
+        if not g.j[k]:
+            del g.j[k]
+    g.save(out)
+    ys = [q[1] for q in allpos]
+    return ([round(max(q[0] for q in allpos) - min(q[0] for q in allpos), 3), round(max(ys) - min(ys), 3),
+             round(max(q[2] for q in allpos) - min(q[2] for q in allpos), 3)], [round(min(ys), 3), round(max(ys), 3)])
+
+
+def door_piece(out, w, d):
+    """S1 (the owner, 2026-12-07: a cabin's way out has a warp but no door): a ship's cabin door hung on the wall at the warp: a dark
+    frame, a wooden leaf with two raised panels, a brass handle; one cell wide, about two high (a person's height and a little more)."""
+    t = 0.06
+    frame = [((-0.46, 0.0, -t), (-0.40, 2.02, t)), ((0.40, 0.0, -t), (0.46, 2.02, t)), ((-0.46, 1.96, -t), (0.46, 2.02, t))]
+    leaf = [((-0.40, 0.0, -t * 0.6), (0.40, 1.96, t * 0.6))]
+    panels = [((-0.30, 0.18, t * 0.6), (0.30, 0.90, t * 0.6 + 0.02)), ((-0.30, 1.04, t * 0.6), (0.30, 1.78, t * 0.6 + 0.02))]
+    handle = [("disc", 0.28, 1.0, t * 0.6 + 0.03, 0.045, 0.06, 10)]
+    return _made_parts(out, [("frame", (0.26, 0.17, 0.10, 1.0), frame), ("leaf", (0.52, 0.34, 0.18, 1.0), leaf),
+                             ("panel", (0.44, 0.28, 0.15, 1.0), panels), ("brass", (0.85, 0.68, 0.25, 1.0), handle)])
+
+
+def porthole_piece(out, w, d):
+    """S1: a ship's porthole is a small round window (0.55 of a cell across) in a brass ring, at the height of the corridor's eye line, not
+    the Champion's room's tall window the kind took before: a ring, a dark blue glass and a cross of brass bars."""
+    cy, ring, glass, depth = 1.55, 0.30, 0.22, 0.10
+    return _made_parts(out, [("brass", (0.80, 0.62, 0.22, 1.0), [("disc", 0.0, cy, 0.0, ring, depth, 20)]),
+                             ("glass", (0.20, 0.34, 0.48, 1.0), [("disc", 0.0, cy, 0.0, glass, depth + 0.012, 20)])])
+
+
 def glb_box(path):
     """The (min, max) corners of every position a glb holds, in its own units."""
     import struct
@@ -1735,7 +1821,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             info = table["kinds"][kind]
             if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
                 continue
-            if info.get("made") == "beam":
+            if info.get("made") in ("beam", "door", "porthole"):
                 made_here[kind] = want
                 continue
             stairs = info["class"] == "structure"
@@ -2008,11 +2094,13 @@ def make_rooms(run, rooms, log=print, announce=None):
         for kind, want in sorted(made_here.items()):
             bw, bd = want_of.get(kind, want[:2])
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
-            size, ys = beam_piece(os.path.join(dest, file), bw, bd)
-            entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:beam", "found": "made by rule (RC-28): Let's Go's Gym has no beam part",
+            how = table["kinds"][kind]["made"]
+            size, ys = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece}[how](os.path.join(dest, file), bw, bd)
+            entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
+                                     "found": "made by rule (RC-28): Let's Go's Gym has no beam part" if how == "beam" else "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own",
                                      "size": size, "y": ys, "side": sides.get(kind, "south"),
                                      "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
-            log(f"rooms: {name}: {kind} <- made:beam ({bw} x {bd} cells)")
+            log(f"rooms: {name}: {kind} <- made:{how} ({bw} x {bd} cells)")
         # RC-13: the kinds drawn as one piece with another.
         joins = {k: ch["joins"] for k, ch in chosen.items() if ch["joins"] and ch["joins"] in chosen}
         # RC-13a: a base is never drawn twice: two parts on one base whose pieces are not one go with the larger part;
