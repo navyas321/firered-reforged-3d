@@ -1012,6 +1012,11 @@ pub(super) fn portraits_for_team(
     }
     let Some(catalog) = catalog else { return };
     let team = keys.len() - extra.len();
+    // Only the order changed (a swap, a move): the pictures follow the kinds, so nothing is drawn again.
+    if menu.portraits_drawn && !portraits.redraw && portraits.done && portraits::only_reordered(&menu.portrait_keys, &keys, team) {
+        menu.portrait_keys = keys;
+        return;
+    }
     portraits.draw_with(&mut c, &mut images, &server, &catalog, &keys[..team], &extra, &parts_q);
     menu.portrait_keys = keys;
     menu.portraits_drawn = true;
