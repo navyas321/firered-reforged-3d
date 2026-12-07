@@ -1775,6 +1775,9 @@ def rail_points(glb_path, meshes, scale):
     return out
 
 
+RAIL_ON = 0.6    # cells: an edge whose middle is this near a part of the model's rail has the model's rail on it (D-699: where the outline is concave)
+
+
 def rail_outline(points):
     """D-699: the outline of the model's own rail on the deck plane: the convex hull (counter-clockwise) of its parts' footprint `points`."""
     pts = sorted(set(points))
@@ -1802,7 +1805,7 @@ def inside_outline(outline, p):
 def rail_edges(walk, pieces, floor_cells, own_rail):
     """The edges [x, z, side] the deck's rail is hung on: a walkable cell's side (0 north, 1 east, 2 south, 3 west) toward a cell that is
     neither walkable nor a piece of the plan's and that has the deck's floor under it, unless the edge lies inboard of the model's own
-    rail: its middle falls inside the outline of `own_rail` (the footprint of the model's rail parts, in map cells), where a rail along the
+    rail (its middle falls inside the outline of `own_rail`, the footprint of the model's rail parts in map cells, or on a part of it), where a rail along the
     staircase edge of FireRed's blocked cells would cross the open deck as a zigzag (D-699). With no rail of its own, every edge is hung."""
     outline = rail_outline(own_rail)
     edges = []
@@ -1811,7 +1814,8 @@ def rail_edges(walk, pieces, floor_cells, own_rail):
             nb = (x + dx, z + dz)
             if nb in walk or nb in pieces or nb not in floor_cells:
                 continue
-            if inside_outline(outline, (x + dx / 2, z + dz / 2)):
+            mid = (x + dx / 2, z + dz / 2)
+            if inside_outline(outline, mid) or any(math.hypot(px - mid[0], pz - mid[1]) < RAIL_ON for px, pz in own_rail):
                 continue
             edges.append([x, z, side])
     return edges
