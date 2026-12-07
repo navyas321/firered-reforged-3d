@@ -919,6 +919,7 @@ mod tests {
             std: data.std.clone(),
             texts: data.texts.iter().filter(|(a, _)| (**a as usize) < n).map(|(a, t)| (*a, t.clone())).collect(),
             rating: Default::default(),
+            map_sections: data.map_sections.clone(),
             own: HashMap::new(),
             firered_len: n,
             system: Default::default(),

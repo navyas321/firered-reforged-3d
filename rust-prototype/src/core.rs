@@ -2385,6 +2385,10 @@ impl State {
         *s = Slot { item, quantity: count };
         true
     }
+    /// CheckPCHasItem (item.c 453): some slot of the PC holds the item with at least `count` of it.
+    pub fn pc_has(&self, item: u16, count: u16) -> bool {
+        self.pc_items.iter().any(|s| s.item == item && s.quantity >= count)
+    }
     /// RemovePCItem (item.c 416).
     pub fn pc_remove(&mut self, item: u16, count: u16) {
         if item == 0 {
