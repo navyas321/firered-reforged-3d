@@ -1284,7 +1284,7 @@ impl Game {
         }
         if input.interact {
             // FL-11: nothing on the ground happens to a high flyer: no one is talked to from the air.
-            if self.sky.is_none() {
+            if self.sky.is_none() || self.dialogue.is_some() {
                 self.interact(world);
             }
             return;
