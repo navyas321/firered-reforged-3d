@@ -110,7 +110,7 @@ pub(super) fn observe(
         (Some(c), Some(key)) if p.pokemon_models => (c.has(key), c.height(key), c.stride(key)),
         _ => (false, 0., [0.; 3]),
     };
-    let scene = Scene {
+    let view = Scene {
         rule,
         mon: who,
         model,
@@ -120,9 +120,9 @@ pub(super) fn observe(
         scripted,
         battle: battle.active,
     };
-    follow.hidden = follower::hidden(&scene);
+    follow.hidden = follower::hidden(&view);
     // Into the ball for a battle and out of it again: what the rules say stands beside the player is asked as if no battle were on.
-    let asked = follower::hidden(&Scene { battle: false, ..scene });
+    let asked = follower::hidden(&Scene { battle: false, ..view });
     let want = asked.is_none().then(|| follow.key.clone()).flatten();
     let pop = follow.pop.step(want.as_deref(), battle.active, time.delta_secs());
     let item = who.map_or(4, |m| m.poke_ball);
