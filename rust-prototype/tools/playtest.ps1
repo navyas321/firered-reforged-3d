@@ -1551,7 +1551,7 @@ function Invoke-TourCommand {
     $reachable = @(Get-ReachableMaps)
     Say "tour: $($reachable.Count) maps reachable from the map data, in batches of $TourBatch"
     $ctx = @{ leg = 'tour'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = '' }
-    $hold = Enter-PcLock -Slot heavy -Job 'playtest map tour'
+    # No lock held across the tour: each batch's run-smoke takes the heavy slot itself and gives it back, so other jobs run between batches.
     try {
         $from = 0; $n = 0; $script:tourOk = 0
         while ($from -lt $reachable.Count) {
@@ -1568,7 +1568,7 @@ function Invoke-TourCommand {
             }
             $from += $TourBatch; $n++
         }
-    } finally { Exit-PcLock $hold }
+    } finally { }
     # A tour whose every batch was refused (a dirty build, a stale stamp) says nothing about the maps: no record is filed.
     if ($script:tourOk -eq 0 -and -not (Get-ChildItem -LiteralPath $tourDir -Filter '*.jpg' -File -ErrorAction SilentlyContinue)) { Say 'tour: NOT A RESULT, no batch ran (see the lines above); no no-sheet record is filed'; return }
     $have = @(Get-ChildItem -LiteralPath $tourDir -Filter '*.jpg' -File | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) })
