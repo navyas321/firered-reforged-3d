@@ -113,7 +113,8 @@ enum Case {
     Contact,
 }
 /// Cases that only a run naming them plays (they are not part of the full set).
-const NAMED_ONLY: [Case; 6] = [Case::Film, Case::Oak, Case::Twins, Case::Dstage, Case::Intimidate, Case::Contact];
+// Contact before Intimidate: the party the first case leaves is the next case's (Intimidate's EKANS is a POISON type, which POISON POINT cannot poison).
+const NAMED_ONLY: [Case; 6] = [Case::Film, Case::Oak, Case::Twins, Case::Dstage, Case::Contact, Case::Intimidate];
 
 /// One of the D-9 picture runs (`--battle-flow-dstage`): the route whose stage it is on, where the player stands there, the double
 /// trainer and the pictures of the two people the field would draw (the map's own: GFX names), and the player's pair (species numbers).
