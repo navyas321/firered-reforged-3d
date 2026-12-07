@@ -221,10 +221,37 @@ function Repair-Table($T) {
         }
     }
 }
+# The row a leg's start state comes from: its start leg when that leg is written, else the nearest written leg up the start chain
+# (K18 starts from S03, which has no beats yet: its start is K17's end state, after K17's end beat, a beat of the real chain).
+$script:RouteMemo = $null
+function Get-StartSource($T, $Row) {
+    if (-not $script:RouteMemo) { $script:RouteMemo = Get-Route }
+    $route = $script:RouteMemo
+    $cur = "$($Row.start_leg)"
+    for ($guard = 0; $cur -and $guard -lt 60; $guard++) {
+        $rr = $route | Where-Object { $_.id -eq $cur } | Select-Object -First 1
+        if (-not $rr) { return $null }
+        if ($rr.written) { return (Get-Row $T $cur) }
+        $cur = "$($rr.start)"
+    }
+    return $null
+}
+# The beat a leg's start state was left after: the end of the nearest written leg up its start chain ('' when it starts a new game).
+function Get-ChainAfter($Route, [string]$LegId) {
+    $me = $Route | Where-Object { $_.id -eq $LegId } | Select-Object -First 1
+    $cur = if ($me) { "$($me.start)" } else { '' }
+    for ($guard = 0; $cur -and $guard -lt 60; $guard++) {
+        $rr = $Route | Where-Object { $_.id -eq $cur } | Select-Object -First 1
+        if (-not $rr) { return '' }
+        if ($rr.written) { return "$($rr.end)" }
+        $cur = "$($rr.start)"
+    }
+    return ''
+}
 function Update-Starts($T) {
     foreach ($r in @($T.rows)) {
         if ($r.kind -ne 'leg' -or $r.state -ne 'not-run' -or $r.start_state -or -not $r.start_leg) { continue }
-        $src = Get-Row $T $r.start_leg
+        $src = Get-StartSource $T $r
         if ($src -and $src.end_state -and (Test-Path -LiteralPath $src.end_state)) {
             Set-Prop $r 'start_state' $src.end_state
             Set-Prop $r 'start_after' $src.end
@@ -430,6 +457,7 @@ if ($RunOne) {
     $s = Read-Json $Spec
     if ($null -eq $s) { exit 2 }
     New-Item -ItemType Directory -Force -Path $s.dir | Out-Null
+    Set-Content -LiteralPath (Join-Path $s.dir 'playtest-run.pid') -Value "$PID" -Encoding ascii
     # What an earlier run of this folder left is never read as this run's.
     Get-ChildItem -LiteralPath $s.dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(story-.*|playtest-run\.json|make-state.*)$' } | Remove-Item -Force -ErrorAction SilentlyContinue
     # An empty value means "not set": the variable is taken away, never left empty.
@@ -678,6 +706,10 @@ function Select-Jobs($T, $Route, [int]$Places) {
             if (-not $rr.written) { Say "$($rec.id): its leg $($rec.leg) is not written yet (written false in the route); not played"; continue }
             $start = if ($wf.resume_state) { "$($wf.resume_state)" } elseif ($rec.state_before) { "$($rec.state_before)" } else { '' }
             $after = if ($wf.resume_state) { "$($wf.resume_after)" } else { "$($rec.after)" }
+            if (-not $start -and $rr.start) {
+                if ($row -and $row.start_state -and (Test-Path -LiteralPath "$($row.start_state)")) { $start = "$($row.start_state)"; $after = "$($row.start_after)" }
+                else { Say "$($rec.id): its leg $($rec.leg) starts from $($rr.start) and the record holds no state; not played (it would start a new game)"; continue }
+            }
             $timeout = if ($rec.PSObject.Properties['replay_timeout_seconds'] -and $rec.replay_timeout_seconds) { [int]$rec.replay_timeout_seconds } else { 0 }
             $jobs += (New-Job @{ kind = 'prove'; leg = $rec.leg; record = $rec.id; name = "prove-$($rec.id)"; run_id = "prove-$($rec.id)"; start_state = $start; after = $after
                 end = $rr.end; start_made = [bool]$rec.start_made; next_beat = "$($rec.next_beat)"; probe_seconds = $timeout; wait_file = $w.FullName
@@ -784,6 +816,7 @@ function Invoke-SkipLeg([string]$LegId, [string]$BugId, $Route, $Build) {
     $row = Get-Row $T $LegId
     $rr = $Route | Where-Object { $_.id -eq $LegId } | Select-Object -First 1
     if (-not $row -or -not $rr) { Say "skip $LegId : no such leg"; return }
+    if ($row.state -eq 'reached' -and -not $row.end_made) { Say "skip $LegId : the leg is reached from a real state; its end state is not overwritten by a made one"; return }
     if (-not $row.start_state -or -not (Test-Path -LiteralPath $row.start_state)) { Say "skip $LegId : it has no start state to make from (a new game); the legs after it wait for a real one"; return }
     if (-not $rr.makes) { Say "skip $LegId : the route file has no makes row for it"; return }
     $outState = Join-Path $StatesDir "$LegId.made.json"
@@ -803,7 +836,9 @@ function Invoke-SkipLeg([string]$LegId, [string]$BugId, $Route, $Build) {
 # The end state of a leg is the start of the legs that start from it.
 function Spread-End($T, $Row) {
     foreach ($s in @($T.rows)) {
-        if ($s.kind -ne 'leg' -or $s.start_leg -ne $Row.id) { continue }
+        if ($s.kind -ne 'leg') { continue }
+        $srcRow = Get-StartSource $T $s
+        if (-not $srcRow -or $srcRow.id -ne $Row.id) { continue }
         if ($s.state -eq 'not-run' -or $s.state -eq 'skipped-over') {
             Set-Prop $s 'start_state' $Row.end_state; Set-Prop $s 'start_after' $Row.end; Set-Prop $s 'start_made' ([bool]$Row.end_made)
         } elseif ($s.state -eq 'bug' -and $s.start_made -and -not $Row.end_made) {
@@ -862,7 +897,7 @@ function Save-RunMedia($Oc, [string]$RecId) {
         if (-not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath $f.FullName -Destination $to }
         $rows += [ordered]@{ leg = "$($job.leg)"; beat = $beat; map = $map; run = "$($job.run_id)"; record = $RecId; path = $to; at = (Get-NowIso) }
     }
-    $m = New-Object System.Threading.Mutex($false, 'Localr3d-playtest-media')
+    $m = New-Object System.Threading.Mutex($false, 'Local\fr3d-playtest-media')
     $got = $false
     try {
         try { $got = $m.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
@@ -927,8 +962,8 @@ function Apply-Run($Oc) {
         $seenBeats = @($job.reached_before) + @($Oc.reached)
         $past = if ($job.next_beat) { $seenBeats -contains $job.next_beat } else { $Oc.reached_end }
         $rec = Find-Record $job.record
-        if ($Oc.ending -and $Oc.ending.kind -ne 'spike' -and $endId -eq $job.record) {
-            $verdict = "PROVE $($job.record): NOT FIXED, the same signature came back ($($Oc.ending.kind) at $($Oc.ending.beat)); a seen row was added"
+        if (@($filed | Where-Object { "$($_.id)" -eq "$($job.record)" }).Count -gt 0) {
+            $verdict = "PROVE $($job.record): NOT FIXED, the same signature came back ($(if ($Oc.ending) { "$($Oc.ending.kind) at $($Oc.ending.beat)" } else { 'filed again by the run' })); a seen row was added"
             if ($job.wait_file -and (Test-Path -LiteralPath $job.wait_file)) { Move-Item -LiteralPath $job.wait_file -Destination ($job.wait_file + '.notfixed') -Force }
         } elseif ($past) {
             $fix = [ordered]@{ pr = $job.pr; commit = $Oc.commit; run_dir = $job.dir; at = (Get-NowIso); run = $job.run_id }
@@ -1076,7 +1111,10 @@ function Invoke-Round {
             $limit = ($RunTimeout + 600)
             $null = Wait-Job -Job @($started | ForEach-Object { $_.job }) -Timeout $limit
             foreach ($s in $started) {
-                if ($s.job.State -eq 'Running') { Say "$($s.spec.run_id): its job did not end in $limit s; stopping that job (its own id $($s.job.Id))"; Stop-Job -Job $s.job }
+                if ($s.job.State -eq 'Running') { Say "$($s.spec.run_id): its job did not end in $limit s; stopping that job (its own id $($s.job.Id)) and the game it started"
+                    $pidFile = Join-Path "$($s.spec.dir)" 'playtest-run.pid'
+                    if (Test-Path -LiteralPath $pidFile) { $jp = (Get-Content -LiteralPath $pidFile -TotalCount 1).Trim(); if ($jp -match '^\d+$') { & taskkill.exe /PID $jp /T /F | Out-Null } }
+                    Stop-Job -Job $s.job }
                 $null = Receive-Job -Job $s.job -ErrorAction SilentlyContinue
                 Remove-Job -Job $s.job -Force
             }
@@ -1222,7 +1260,7 @@ function Invoke-ProveCheck($Found, $Rr) {
     if ($again) { Say "PROVE $($rec.id): NOT FIXED, the same signature came back; a seen row was added"; return }
     $fix = [ordered]@{ pr = $Pr; commit = $build.commit; run_dir = (Join-Path (Join-Path $RunsDir $build.commit.Substring(0, [Math]::Min(12, $build.commit.Length))) "check-$($Rr.id)"); at = (Get-NowIso); run = "check-$($Rr.id)" }
     Set-Prop $rec 'fix' ([pscustomobject]$fix); Save-Json $Found.Path $rec; [void](Move-Record $Found 'fixed')
-    Use-Table { param($t); $r = Get-Row $t "$($Rr.id)"; if ($r -and $r.state -eq 'bug' -and $r.bug -eq "$($rec.id)") { Set-Prop $r 'state' $(if ($o.passed) { 'reached' } else { 'bug' }); if ($o.passed) { Set-Prop $r 'bug' $null } else { Set-Prop $r 'bug' "$($o.record)" } } }
+    Use-Table { param($t); $r = Get-Row $t "$($Rr.id)"; if ($r -and $r.state -eq 'bug' -and $r.bug -eq "$($rec.id)") { Set-Prop $r 'state' $(if ($o.passed) { $(if ("$(Pick $Rr.raw @('owed') '')") { 'owes' } else { 'reached' }) } else { 'bug' }); if ($o.passed) { Set-Prop $r 'bug' $null } else { Set-Prop $r 'bug' "$($o.record)" } } }
     Say "PROVE $($rec.id): FIXED, $($o.verdict)"
 }
 function Invoke-Prove {
@@ -1250,6 +1288,7 @@ function Get-StateText($Row) {
         'partial' { return 'playing (cut by the clock, plays on)' }
         'skipped-over' { return 'skipped over' }
         'not-written' { return 'not written: the check has no smoke yet' }
+        'owes' { return "ran, still owes part of its item ($($Row.note))" }
         'held' { return 'HELD (a fault outside the game, twice)' }
         default { return 'not run' }
     }
@@ -1283,9 +1322,9 @@ function Invoke-Notes {
     foreach ($r in @($t.rows)) { [void]$L.Add("| $($r.id) | $(($r.end) -replace '\|', '/') | $(Get-StateText $r) |") }
     $reached = @($t.rows | Where-Object { $_.state -eq 'reached' }).Count
     $bugs = @($t.rows | Where-Object { $_.state -eq 'bug' }).Count
-    $unrun = @($t.rows | Where-Object { $_.state -in 'not-run', 'running', 'partial' }).Count
+    $unrun = @($t.rows | Where-Object { $_.state -in 'not-run', 'running', 'partial', 'owes', 'not-written' }).Count
     [void]$L.Add('')
-    [void]$L.Add("$reached reached, $bugs ending in a bug, $unrun not yet run or playing, of $(@($t.rows).Count).")
+    [void]$L.Add("$reached reached, $bugs ending in a bug, $unrun not yet run, playing, or a check that ran but still owes part of its item, of $(@($t.rows).Count).")
     $text = $L -join "`r`n"
     if ($Out) { [IO.File]::WriteAllText($Out, $text + "`r`n", (Get-Utf8)); Say "notes written: $Out" } else { Write-Output $text }
 }
@@ -1310,7 +1349,8 @@ function Invoke-Seed {
     $side = @("$State.made.json", ([IO.Path]::ChangeExtension($State, $null).TrimEnd('.') + '.made.json')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if ($side) { Copy-Item -LiteralPath $side -Destination "$dest.made.json" -Force }
     $isMade = [bool]($Made -or $side)
-    $afterBeat = if ($After) { $After } else { $rr.after }
+    $afterBeat = if ($After) { $After } else { Get-ChainAfter $route $Leg }
+    if (-not $afterBeat) { $afterBeat = "$($rr.after)" }
     Use-Table {
         param($t)
         $r = Get-Row $t $Leg
@@ -1368,6 +1408,11 @@ function New-CheckFault([string]$CheckId, [string]$Title, [string]$Dir, [string]
         picture = $pic; state_at = $null; file = $null; line = $null; path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = ''
         log_tail = @(Get-Plain $Message)
     }
+}
+# The pictures and videos of a check's run folder, kept in playtest-media like a leg's (the owner, 2026-12-05: none is ever deleted).
+function Save-CheckMedia([string]$CheckId, [string]$Dir, [string]$RecId) {
+    $oc = [pscustomobject]@{ job = [pscustomobject]@{ dir = $Dir; leg = $CheckId; run_id = "check-$CheckId" }; beats = @(); ending = $null; progress = $null }
+    try { Save-RunMedia $oc $RecId } catch { Say "media of check-$CheckId not kept: $($_.Exception.Message)" }
 }
 # Plays ONE check. Returns @{ verdict; record; passed; env_fault }.
 function Invoke-OneCheck($Rr, $Build) {
@@ -1427,7 +1472,7 @@ function Invoke-OneCheck($Rr, $Build) {
         foreach ($k in $saved.Keys) { if ($null -eq $saved[$k]) { Remove-Item -Path ("Env:" + $k) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $k) -Value $saved[$k] } }
     }
     $res = Get-CheckResult $dir $mode
-    if ($passed) { return @{ verdict = "${cid}: reached ($mode)"; record = ''; passed = $true; env_fault = $false } }
+    if ($passed) { Save-CheckMedia $cid $dir ''; return @{ verdict = "${cid}: reached ($mode)"; record = ''; passed = $true; env_fault = $false } }
     # A reason outside the game: no record (the leg rule).
     $outside = '(?i)OUT OF MEMORY|device was lost|could not start the game|setting up .* failed|another run held|is not in the run|has uncommitted changes|free disk|the run''s files are not there|pc-lock|the result is from build|older than this run|World data error'
     $errLog = Join-Path $dir "$mode-errors.log"
@@ -1437,6 +1482,7 @@ function Invoke-OneCheck($Rr, $Build) {
     $kind = if ($res) { 'failed' } else { 'game-died' }
     $f = New-CheckFault $cid $title $dir $message $res $failed $kind
     $r = Add-Fault $f $ctx
+    Save-CheckMedia $cid $dir "$($r.id)"
     return @{ verdict = "${cid}: BUG $($r.id) ($($f.signature))$(if (-not $r.is_new) { ', seen again' })"; record = $r.id; passed = $false; env_fault = $false }
 }
 function Invoke-Check {
@@ -1471,7 +1517,7 @@ function Invoke-Check {
             if ($o.env_fault) { Set-Prop $r 'state' 'not-run'; Set-Prop $r 'last_error' "$($o.verdict)"; return }
             Set-Prop $r 'runs' ([int]$r.runs + 1)
             $owed = "$(Pick $rr.raw @('owed') '')"
-            if ($o.passed) { Set-Prop $r 'state' 'reached'; Set-Prop $r 'bug' $null; Set-Prop $r 'note' $(if ($owed) { "ran what exists; still owes: $owed" } else { '' }) }
+            if ($o.passed) { Set-Prop $r 'state' $(if ($owed) { 'owes' } else { 'reached' }); Set-Prop $r 'bug' $null; Set-Prop $r 'note' $(if ($owed) { "ran what exists; still owes: $owed" } else { '' }) }
             else { Set-Prop $r 'state' 'bug'; Set-Prop $r 'bug' "$($o.record)" }
         }
         Say $o.verdict
