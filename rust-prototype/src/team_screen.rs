@@ -902,11 +902,27 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         fm::Doer::Lent(species) => Some(species),
         fm::Doer::Team(_) => None,
     });
+    let modern = session.state.rules().no_hms();
+    use super::field_move_use::{begin, Then};
     team.note = if fm::badge_missing(&session.state, k) {
         line(fm::CANT_USE_UNTIL_NEW_BADGE)
+    } else if modern && fm::technique(k).is_some_and(|t| t.wired) && who.is_none() {
+        // D-583: under Modern a technique is used only when it is on: the badge AND its HM in the bag.
+        line(fm::CANT_USE_HERE)
     } else if k == fm::CUT {
         let ahead = s.game.position.offset(s.game.facing);
         match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_CUT_TREE") {
+            Some(tree) if modern => {
+                let object = tree.object.local_id;
+                match who {
+                    // D-585: its line first, then FireRed's effect script (field_move_use.rs).
+                    Some(who) if begin(field, s, session, k, who, Then::Script { effect: "EventScript_FldEffCut", object }) => {
+                        team.close();
+                        None
+                    }
+                    _ => line(fm::CANT_USE_HERE),
+                }
+            }
             Some(tree) => {
                 field.field_move = Some((tree.object.local_id, slot));
                 field.field_lent = lent;
@@ -922,6 +938,16 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         // field-effect entry (EventScript_FldEffRockSmash) with this Pokemon's slot, on either preset. Else FireRed's "Can't use that here."
         let ahead = s.game.position.offset(s.game.facing);
         match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_ROCK_SMASH_ROCK") {
+            Some(rock) if modern => {
+                let object = rock.object.local_id;
+                match who {
+                    Some(who) if begin(field, s, session, k, who, Then::Script { effect: "EventScript_FldEffRockSmash", object }) => {
+                        team.close();
+                        None
+                    }
+                    _ => line(fm::CANT_USE_HERE),
+                }
+            }
             Some(rock) => {
                 field.field_move = Some((rock.object.local_id, slot));
                 field.field_lent = lent;
@@ -963,6 +989,13 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         // SetUpFieldMove_Flash (fldeff_flash.c): only in a cave, and not while it is lit. Else FireRed's line (DisplayCantUseFlashMessage).
         // Otherwise the card closes and the Pokemon's scene plays; its release lights the cave (field_screen.rs, FldEff_UseFlash).
         match (firered_native_prototype::flash::set_up(s.world.map(&s.game.map), &session.state), species) {
+            (Ok(()), Some(_)) if modern => match who {
+                Some(who) if begin(field, s, session, k, who, Then::Flash) => {
+                    team.close();
+                    None
+                }
+                _ => line(fm::CANT_USE_HERE),
+            },
             (Ok(()), Some(species)) => {
                 let target = s.game.position.offset(s.game.facing);
                 field.fx = Some(field_screen::FieldMoveFx::new(slot, species, fm::move_id(&session.data, k), target));
@@ -980,7 +1013,11 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         // the card's own Pokemon (it knows SURF, or the card would not list it).
         let who = if session.state.rules().no_hms() { who } else { Some(fm::Doer::Team(team.cursor)) };
         match (firered_native_prototype::surf::card(&s.world, &s.game), who) {
-            (Ok(()), Some(who)) if super::surf_field::begin(field, s, &session.data, &session.state.party, who) => {
+            (Ok(()), Some(who)) if modern && begin(field, s, session, k, who, Then::Surf) => {
+                team.close();
+                None
+            }
+            (Ok(()), Some(who)) if !modern && super::surf_field::begin(field, s, &session.data, &session.state.party, who) => {
                 team.close();
                 None
             }
@@ -992,7 +1029,11 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         // its release is the climb (surf_field.rs). Else FireRed's "Can't use that here." FireRed original: the card's own Pokemon does it.
         let who = if session.state.rules().no_hms() { who } else { Some(fm::Doer::Team(team.cursor)) };
         match who {
-            Some(who) if firered_native_prototype::waterfall::card(&s.world, &s.game) && super::surf_field::begin_waterfall(field, s, &session.data, &session.state.party, who) => {
+            Some(who) if modern && firered_native_prototype::waterfall::card(&s.world, &s.game) && begin(field, s, session, k, who, Then::Waterfall) => {
+                team.close();
+                None
+            }
+            Some(who) if !modern && firered_native_prototype::waterfall::card(&s.world, &s.game) && super::surf_field::begin_waterfall(field, s, &session.data, &session.state.party, who) => {
                 team.close();
                 None
             }
@@ -1018,7 +1059,14 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         // words for that. Else "Can't use that here."
         let ahead = s.game.position.offset(s.game.facing);
         let boulder = field.actors.actors.iter().any(|a| a.present && a.at == ahead && a.object.script == "EventScript_StrengthBoulder");
-        if s.game.surf.is_none() && boulder { line(fm::STRENGTH_IN_USE) } else { line(fm::CANT_USE_HERE) }
+        match who {
+            // D-585: the line and the scene (field_move_use.rs); the push stays always on.
+            Some(who) if s.game.surf.is_none() && boulder && begin(field, s, session, k, who, Then::Strength) => {
+                team.close();
+                None
+            }
+            _ => line(fm::CANT_USE_HERE),
+        }
     } else {
         line(fm::NOT_BUILT)
     };

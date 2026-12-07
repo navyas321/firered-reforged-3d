@@ -87,6 +87,8 @@ pub struct Technique {
     /// in the team knows the move (D-583).
     pub default: &'static str,
     pub wired: bool,
+    /// The sound the scene plays when the effect is released (D-585 / HM-whole-fix 2.4); None where the scene's own code plays it.
+    pub sound: Option<&'static str>,
     /// Whether the POKeMON card lists the technique for every Pokemon (FLY has no object in the world to press A at).
     pub on_card: bool,
 }
@@ -101,13 +103,13 @@ pub const WATERFALL: usize = 6;
 
 /// The seven, in FIELD_MOVES order (so `TECHNIQUES[k]` is the technique of field move `k`).
 pub const TECHNIQUES: [Technique; 7] = [
-    Technique { k: FLASH, hm: "ITEM_HM05", default: "SPECIES_STARYU", wired: true, on_card: false },
-    Technique { k: CUT, hm: "ITEM_HM01", default: "SPECIES_FARFETCHD", wired: true, on_card: false },
-    Technique { k: FLY, hm: "ITEM_HM02", default: "SPECIES_PIDGEOT", wired: true, on_card: true },
-    Technique { k: STRENGTH, hm: "ITEM_HM04", default: "SPECIES_MACHOP", wired: true, on_card: false },
-    Technique { k: SURF, hm: "ITEM_HM03", default: "SPECIES_LAPRAS", wired: true, on_card: false },
-    Technique { k: ROCK_SMASH, hm: "ITEM_HM06", default: "SPECIES_RHYHORN", wired: true, on_card: false },
-    Technique { k: WATERFALL, hm: "ITEM_HM07", default: "SPECIES_GYARADOS", wired: true, on_card: false },
+    Technique { k: FLASH, hm: "ITEM_HM05", default: "SPECIES_STARYU", wired: true, sound: None, on_card: false },
+    Technique { k: CUT, hm: "ITEM_HM01", default: "SPECIES_FARFETCHD", wired: true, sound: Some("SE_M_CUT"), on_card: false },
+    Technique { k: FLY, hm: "ITEM_HM02", default: "SPECIES_PIDGEOT", wired: true, sound: None, on_card: true },
+    Technique { k: STRENGTH, hm: "ITEM_HM04", default: "SPECIES_MACHOP", wired: true, sound: Some("SE_M_STRENGTH"), on_card: false },
+    Technique { k: SURF, hm: "ITEM_HM03", default: "SPECIES_LAPRAS", wired: true, sound: None, on_card: false },
+    Technique { k: ROCK_SMASH, hm: "ITEM_HM06", default: "SPECIES_RHYHORN", wired: true, sound: Some("SE_M_ROCK_THROW"), on_card: false },
+    Technique { k: WATERFALL, hm: "ITEM_HM07", default: "SPECIES_GYARADOS", wired: true, sound: None, on_card: false },
 ];
 
 /// The party slot the script and the scene give to a lent default Pokemon (FireRed's PARTY_SIZE, 6, means none; no party has a seventh).
@@ -157,7 +159,7 @@ pub fn on_list(data: &Data, state: &State) -> Vec<usize> {
 
 /// Whether a Pokemon does the technique in the world (D-583, owner 12-07, replacing the learner list of A-150/FH-17): it KNOWS the move and has
 /// not fainted. A kind that could learn the HM but was never taught it does not: the technique's default is lent instead.
-pub fn can_do(data: &Data, mon: &Pokemon, k: usize) -> bool {
+pub fn knows(data: &Data, mon: &Pokemon, k: usize) -> bool {
     mon.hp > 0 && listed_knows(data, mon, k)
 }
 
@@ -206,7 +208,7 @@ pub fn doer(data: &Data, state: &State, k: usize, preferred: Option<usize>) -> O
 /// preferred Pokemon, else the first team Pokemon on the list that has not fainted and that `fit` accepts (a rider whose model can carry
 /// him), else the technique's default. The one function every caller of FH-17 goes through.
 pub fn pick(data: &Data, state: &State, k: usize, preferred: Option<usize>, fit: &dyn Fn(&Pokemon) -> bool) -> Option<Doer> {
-    let on_list = |slot: usize| state.party.get(slot).is_some_and(|m| can_do(data, m, k) && fit(m));
+    let on_list = |slot: usize| state.party.get(slot).is_some_and(|m| knows(data, m, k) && fit(m));
     if let Some(slot) = preferred.filter(|s| on_list(*s)) {
         return Some(Doer::Team(slot));
     }
@@ -221,13 +223,35 @@ pub fn on_card(data: &Data, state: &State) -> Vec<usize> {
     on_list(data, state).into_iter().filter(|k| technique(*k).is_some_and(|t| t.on_card)).collect()
 }
 
-/// Who does `k` when it is chosen on the card of the Pokemon in `card` (FireRed: that Pokemon, when it knows the move and has not fainted), else FH-17's.
+/// Who does `k` when it is chosen on the card of the Pokemon in `card`. Modern (D-583): the card's Pokemon if it knows the move, else the first
+/// that does, else the default, and only when the technique is on (the badge AND the HM). FireRed original: that Pokemon when it knows the move
+/// and has not fainted (FireRed only reads the card's moves), else the same.
 pub fn doer_from_card(data: &Data, state: &State, k: usize, card: usize) -> Option<Doer> {
-    // FireRed only reads the card's moves; the technique rules of Modern (FH-17) pass a fainted one over.
-    if state.party.get(card).is_some_and(|m| (m.hp > 0 || !state.rules().no_hms()) && listed_knows(data, m, k)) {
+    if state.rules().no_hms() {
+        return doer(data, state, k, Some(card));
+    }
+    if state.party.get(card).is_some_and(|m| listed_knows(data, m, k)) {
         return Some(Doer::Team(card));
     }
     doer(data, state, k, None)
+}
+
+/// D-585 (owner 12-07): FireRed's own "{mon} used {MOVE}!" when a team Pokemon does it (Text_MonUsedMove; WATERFALL ends with FireRed's full
+/// stop); for a lent default one more line first, in the one box: "A wild {SPECIES} came to help!". The same for all seven.
+pub fn use_line(data: &Data, state: &State, k: usize, who: Doer) -> String {
+    let word = FIELD_MOVES[k].1;
+    let stop = if k == WATERFALL { "." } else { "!" };
+    match who {
+        Doer::Team(slot) => {
+            let name = state.party.get(slot).map(|m| m.nickname.clone().unwrap_or_else(|| data.species_label(m.species))).unwrap_or_default();
+            format!("{name} used {word}{stop}")
+        }
+        Doer::Lent(species) => {
+            let name = data.species_label(species);
+            format!("A wild {name} came to help!
+{name} used {word}{stop}")
+        }
+    }
 }
 
 /// Frames of the scene. The Pokemon comes out over `OUT`, stands, attacks from `ATTACK_AT`; at `RELEASE` the effect is over (the
@@ -428,5 +452,42 @@ mod tests {
             state.party[0].moves[0] = move_id(&d, t.k);
             assert_eq!(pick(&d, &state, t.k, None, &|_| true), Some(Doer::Team(0)), "{}: the team Pokemon that knows it", t.default);
         }
+    }
+
+    /// D-585 for all seven: a team Pokemon's line is FireRed's ("{NICK} used CUT!", WATERFALL's ends with a full stop); a lent default's is the
+    /// two-line form with the default's name; and the sounds of the table are the scene's own (CUT, ROCK SMASH, STRENGTH have one).
+    #[test]
+    fn the_use_line_is_firereds_for_a_team_pokemon_and_two_lines_for_a_lent_default() {
+        let d = Data::source();
+        let mut state = State::new(&d, 1, 2);
+        for t in TECHNIQUES.iter() {
+            party_of(&d, &mut state, &["SPECIES_BULBASAUR"]);
+            let word = FIELD_MOVES[t.k].1;
+            let stop = if t.k == WATERFALL { "." } else { "!" };
+            assert_eq!(use_line(&d, &state, t.k, Doer::Team(0)), format!("{} used {word}{stop}", d.species_label(d.ids["SPECIES_BULBASAUR"])));
+            state.party[0].nickname = Some("LEAFY".into());
+            assert_eq!(use_line(&d, &state, t.k, Doer::Team(0)), format!("LEAFY used {word}{stop}"));
+            let name = d.species_label(d.ids[t.default]);
+            assert_eq!(use_line(&d, &state, t.k, Doer::Lent(d.ids[t.default])), format!("A wild {name} came to help!
+{name} used {word}{stop}"));
+        }
+        assert_eq!(TECHNIQUES.iter().filter(|t| t.sound.is_some()).count(), 3);
+    }
+
+    /// The card under Modern asks the same rule as the world: the technique must be on (the badge AND the HM), then the card's Pokemon if it
+    /// knows the move, else a knower, else the default.
+    #[test]
+    fn the_card_asks_the_same_rule_and_needs_the_badge_and_the_hm() {
+        let d = Data::source();
+        let mut state = State::new(&d, 1, 2);
+        party_of(&d, &mut state, &["SPECIES_BULBASAUR", "SPECIES_FARFETCHD"]);
+        state.party[1].moves[0] = move_id(&d, CUT);
+        state.events.flag_set(FLAG_BADGE01_GET + CUT as u16);
+        assert!(state.rules().no_hms());
+        assert_eq!(doer_from_card(&d, &state, CUT, 0), None, "the badge alone is not enough under Modern: the HM must be in the bag");
+        state.bag.add(&d, &mut state.events, d.ids["ITEM_HM01"], 1);
+        assert_eq!(doer_from_card(&d, &state, CUT, 0), Some(Doer::Team(1)), "the card's Pokemon does not know it: the knower does");
+        state.party[0].moves[0] = move_id(&d, CUT);
+        assert_eq!(doer_from_card(&d, &state, CUT, 0), Some(Doer::Team(0)), "the card's own Pokemon when it knows it");
     }
 }

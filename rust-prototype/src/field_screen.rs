@@ -164,6 +164,8 @@ pub(super) struct Field {
     pub(super) field_lent: Option<u16>,
     /// The field move's scene while it plays.
     pub(super) fx: Option<FieldMoveFx>,
+    /// D-585: a technique's use whose line is up or whose scene plays (field_move_use.rs).
+    pub(super) hm_use: Option<super::field_move_use::HmUse>,
     /// The scenes of Navel Rock and Birth Island under way (legend.rs): the screen's shaking, the wing beats, the rock's bursting and the
     /// triangle's journey.
     pub(super) legend: firered_native_prototype::legend::Stage,
@@ -423,6 +425,7 @@ impl Field {
             hall_of_fame: 0,
             hof_pc: false,
             flash_use: false,
+            hm_use: None,
             surf_use: None,
             waterfall_use: false,
             flash_open: None,
@@ -3026,13 +3029,35 @@ pub(super) fn update(
         && field_takes_keys(&field, &simulation.game)
         && firered_native_prototype::flash::due(simulation.world.map(&simulation.game.map), &session.data, &session.state)
     {
+        // D-585: its line first ("A wild STARYU came to help!" / "{MON} used FLASH!"), then the scene (field_move_use.rs).
         if let Some(who) = firered_native_prototype::field_move::doer(&session.data, &session.state, firered_native_prototype::field_move::FLASH, None) {
-            if let Some(species) = who.species(&session.state.party) {
-                let target = simulation.game.position.offset(simulation.game.facing);
-                let move_id = firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::FLASH);
-                field.fx = Some(FieldMoveFx::new(who.slot(), species, move_id, target));
-                field.flash_use = true;
-                simulation.game.script_locked = true;
+            super::field_move_use::begin(&mut field, &mut simulation, &session, firered_native_prototype::field_move::FLASH, who, super::field_move_use::Then::Flash);
+        }
+    }
+    // D-583 / D-585 (Modern): A at a tree, a breakable rock or a boulder: the technique is used at once, no question, and its line is said first
+    // (field_move_use.rs). FireRed original runs the tree's own script from its top, as before.
+    if field.hm_use.is_none() && field.fx.is_none() && field.vm.is_none() {
+        use firered_native_prototype::field_move as fm;
+        let ahead = simulation.game.position.offset(simulation.game.facing);
+        let label = simulation.game.pending_script.as_ref().map(|(l, _)| l.clone());
+        let visit = match label.as_deref() {
+            Some("EventScript_CutTree") => fm::tree_visit(&session.data, &session.state).map(|(e, w)| (fm::CUT, e, w)),
+            Some("EventScript_RockSmash") => fm::rock_visit(&session.data, &session.state).map(|(e, w)| (fm::ROCK_SMASH, e, w)),
+            _ => None,
+        };
+        if let (Some((k, effect, who)), Some(label)) = (visit, label.as_ref()) {
+            if let Some(object) = field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.script == *label).map(|a| a.object.local_id) {
+                if super::field_move_use::begin(&mut field, &mut simulation, &session, k, who, super::field_move_use::Then::Script { effect, object }) {
+                    simulation.game.pending_script = None;
+                }
+            }
+        } else if label.as_deref() == Some("EventScript_StrengthBoulder") && fm::is_on(&session.data, &session.state, fm::STRENGTH) && simulation.game.surf.is_none() {
+            if let Some(who) = fm::doer(&session.data, &session.state, fm::STRENGTH, None) {
+                // FH-6: the flag FireRed's boulder script and its push read stays set for good.
+                session.state.events.flag_set(fm::FLAG_SYS_USE_STRENGTH);
+                if super::field_move_use::begin(&mut field, &mut simulation, &session, fm::STRENGTH, who, super::field_move_use::Then::Strength) {
+                    simulation.game.pending_script = None;
+                }
             }
         }
     }
@@ -3044,30 +3069,7 @@ pub(super) fn update(
         if script == "EventScript_StrengthBoulder" && firered_native_prototype::field_move::is_on(&session.data, &session.state, firered_native_prototype::field_move::STRENGTH) {
             session.state.events.flag_set(firered_native_prototype::field_move::FLAG_SYS_USE_STRENGTH);
         }
-        // FH-5 (Modern): A at a small tree with CUT on cuts it at once, no question: FireRed's own effect script, as the card's CUT runs it.
-        // The same for a breakable rock and ROCK SMASH (FH-5: EventScript_FldEffRockSmash, as the card's ROCK SMASH runs it).
-        let visit = match script.as_str() {
-            "EventScript_CutTree" => firered_native_prototype::field_move::tree_visit(&session.data, &session.state),
-            "EventScript_RockSmash" => firered_native_prototype::field_move::rock_visit(&session.data, &session.state),
-            _ => None,
-        };
-        let script = match visit {
-            Some((effect, who)) => {
-                let ahead = simulation.game.position.offset(simulation.game.facing);
-                match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.script == script) {
-                    Some(thing) => {
-                        field.field_move = Some((thing.object.local_id, who.slot()));
-                        field.field_lent = match who {
-                            firered_native_prototype::field_move::Doer::Lent(species) => Some(species),
-                            firered_native_prototype::field_move::Doer::Team(_) => None,
-                        };
-                        effect.to_string()
-                    }
-                    None => script.clone(),
-                }
-            }
-            None => script.clone(),
-        };
+        let script = script.clone();
         // The object a script is about: the one chosen (a field move in the party card), else the one of this script standing in
         // front of the player (two trees share a script), else the first.
         let ahead = simulation.game.position.offset(simulation.game.facing);
@@ -3203,9 +3205,12 @@ pub(super) fn update(
                     // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on. (FLASH's own sound is below.)
                     fx.released = true;
                     if !flash_scene {
-                        // FieldMoveCallback_CutTree: SE_M_CUT; the rock's (FieldCallback_UseRockSmash's effect, 134): SE_M_ROCK_THROW.
-                        let rock = fx.move_id == firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::ROCK_SMASH);
-                        sound.sounds.effect(if rock { "SE_M_ROCK_THROW" } else { "SE_M_CUT" });
+                        // The scene's sound by the technique's table (field_move.rs `sound`): CUT's cut, the rock's throw, STRENGTH's; SURF, WATERFALL
+                        // and FLY have none of their own here (they no longer play CUT's).
+                        let cue = firered_native_prototype::field_move::index_of(&session.data, fx.move_id).and_then(firered_native_prototype::field_move::technique).and_then(|t| t.sound);
+                        if let Some(cue) = cue {
+                            sound.sounds.effect(cue);
+                        }
                     }
                 }
                 if firered_native_prototype::field_move::over(fx.frames) {
