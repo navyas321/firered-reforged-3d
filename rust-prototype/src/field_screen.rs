@@ -185,6 +185,8 @@ pub(super) struct Field {
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
+    /// SWEET SCENT chosen in the party card: the frames of the scent since the Pokemon's scene was released (64 of them, then the encounter).
+    pub(super) sweet_use: Option<firered_native_prototype::field_move::Scent>,
     /// SURF began (A at the water, or the party card's SURF): the Pokemon's scene is playing; once it is released he jumps onto the
     /// water on it (surf_field.rs).
     pub(super) surf_use: Option<firered_native_prototype::surf::Surfer>,
@@ -474,6 +476,7 @@ impl Field {
             hall_of_fame: 0,
             hof_pc: false,
             flash_use: false,
+            sweet_use: None,
             hm_use: None,
             fx_shake: 0.,
             surf_use: None,
@@ -3006,6 +3009,96 @@ pub(super) fn may_save(field: &Field, game: &firered_native_prototype::Game, in_
     !returning && field_takes_keys(field, game) && super::persistence::quiet(in_battle, game)
 }
 
+/// SWEET SCENT after the Pokemon's scene (fldeff_sweetscent.c StartSweetScentFieldEffect, TrySweetScentEncounter): the scent's sound, the
+/// screen fading toward red (`field_move::Scent::y`, drawn by `sweet_tint`), 64 frames of the scent, then SweetScentWildEncounter
+/// (`field_move::sweet_scent`): the roamer on this map first (TryStartRoamerEncounter, a one in four draw, then its battle), else where he
+/// stands on land or water and the map has that table, a wild battle begins at once (no rate test, no Repel). Where nothing answers the red
+/// fades back and EventScript_FailSweetScent ("Looks like there's nothing here...") runs.
+fn sweet_scent_drive(field: &mut Field, simulation: &mut Simulation, session: &mut Session, battle: &mut super::battle_screen::Screen, sound: &mut super::sound_device::SoundPlayer) {
+    use firered_native_prototype::field_move::{self as fm, SweetScent};
+    let Some(mut scent) = field.sweet_use else { return };
+    if battle.active || field.fx.as_ref().is_some_and(|f| !f.released) {
+        return;
+    }
+    if scent.t == 0 && scent.failing.is_none() {
+        sound.sounds.effect("SE_M_SWEET_SCENT");
+    }
+    if let Some(f) = scent.failing {
+        // FailSweetScentEncounter: the red fades back (8 to 0), then the script.
+        if f < fm::SCENT_FADE {
+            scent.failing = Some(f + 1);
+            field.sweet_use = Some(scent);
+            return;
+        }
+        field.sweet_use = None;
+        simulation.game.pending_script = Some(("EventScript_FailSweetScent".into(), String::new()));
+        simulation.game.script_locked = true;
+        return;
+    }
+    if scent.t < fm::SCENT_TRY_AT {
+        scent.t += 1;
+        field.sweet_use = Some(scent);
+        return;
+    }
+    let party_slot = session.state.party.iter().position(|p| p.hp > 0);
+    let outcome = {
+        let Field { encounter_data, encounters, .. } = &mut *field;
+        fm::sweet_scent(&simulation.world, &simulation.game, &mut session.state, encounter_data, encounters)
+    };
+    match (outcome, party_slot) {
+        (SweetScent::Roamer, Some(slot)) => {
+            field.sweet_use = None;
+            simulation.game.script_locked = false;
+            if let Err(e) = begin_roamer_battle(slot, field, simulation, session, battle) {
+                session.error = format!("Sweet scent roamer unavailable: {e}");
+                eprintln!("{}", session.error);
+            }
+        }
+        (SweetScent::Wild { species, level, water }, Some(slot)) => {
+            field.sweet_use = None;
+            simulation.game.script_locked = false;
+            field.wild_on_water = water;
+            if let Err(e) = begin_wild_battle_as(&species, level, slot, Ghost::None, None, field, simulation, session, battle) {
+                session.error = format!("Sweet scent encounter unavailable: {e}");
+                eprintln!("{}", session.error);
+            }
+        }
+        _ => {
+            scent.failing = Some(0);
+            field.sweet_use = Some(scent);
+        }
+    }
+}
+
+/// The red of SWEET SCENT over the field (BeginNormalPaletteFade toward RGB(31, 0, 0), y of 16): one translucent layer over the scene,
+/// under the menus, removed with the scent. FireRed keeps the player's own sprite out of the fade (its palette is masked); a layer cannot,
+/// so the player is tinted with the rest.
+pub(super) fn sweet_tint(mut c: Commands, field: Res<Field>, mut layer: Local<Option<Entity>>, mut fills: Query<&mut BackgroundColor>) {
+    let red = field.sweet_use.map_or(0., |s| s.red());
+    match (*layer, field.sweet_use.is_some()) {
+        (None, true) => {
+            *layer = Some(
+                c.spawn((
+                    Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
+                    BackgroundColor(Color::srgba(1., 0., 0., red)),
+                    GlobalZIndex(super::ui_tokens::MENU_Z - 1),
+                ))
+                .id(),
+            );
+        }
+        (Some(e), false) => {
+            c.entity(e).despawn();
+            *layer = None;
+        }
+        (Some(e), true) => {
+            if let Ok(mut fill) = fills.get_mut(e) {
+                fill.0 = Color::srgba(1., 0., 0., red);
+            }
+        }
+        (None, false) => {}
+    }
+}
+
 pub(super) fn update(
     mut field: ResMut<Field>,
     mut simulation: ResMut<Simulation>,
@@ -3046,6 +3139,7 @@ pub(super) fn update(
     if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
+    sweet_scent_drive(&mut field, &mut simulation, &mut session, &mut battle, &mut sound);
     // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
     if std::mem::take(&mut field.fade_in_after_choice) && field.fade.is_held() && field.waiting.is_none() {
         field.fade.start(super::script_music::FADE_FROM_BLACK, 0);

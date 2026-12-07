@@ -64,6 +64,18 @@ pub fn dig(world: &World, game: &Game, _state: &State) -> Result<Destination, Re
     destination(world, game.escape_warp.as_ref()).ok_or(Refusal::NotHere)
 }
 
+/// TELEPORT (the field move, fldeff_teleport.c SetUpFieldMove_Teleport 12-21): where the map's type is a route, a town, a city or an
+/// ocean route (Overworld_MapTypeAllowsTeleportAndFly: not a house, a cave, a gym), the destination is the healing spot last used
+/// (`State::respawn`, a Pokemon Center's or home), the cell the whiteout wakes at. Nothing is used up. Where it is not allowed,
+/// FireRed's "Can't use that here." (the card's line).
+pub fn teleport(world: &World, game: &Game, state: &State) -> Result<Destination, Refusal> {
+    if !crate::town_map::allows_fly(world, &game.map) {
+        return Err(Refusal::NotHere);
+    }
+    let (map, cell) = world.respawn(state.respawn);
+    Ok(Destination { map, cell })
+}
+
 /// ItemUseOutOfBattle_EscapeRope: allowed here and somewhere to go, the rope used up (RemoveUsedItem), the destination. Refused
 /// (nothing used) where the map does not allow it or there is no escape warp to go to.
 pub fn use_rope(data: &Data, world: &World, game: &Game, state: &mut State) -> Result<Destination, Refusal> {
@@ -100,6 +112,29 @@ mod tests {
             }
         }
         game
+    }
+
+    /// TELEPORT takes him to the healing spot last used from a route, a town or a city; a house, a cave and a gym refuse it.
+    #[test]
+    fn teleport_returns_to_the_last_heal_spot_outdoors_and_refuses_indoors_and_in_caves() {
+        let world = world();
+        let data = Data::source();
+        let mut state = State::new(&data, 7, 3);
+        // Home is the first healing place; a Viridian Center's is another.
+        let center = world.respawns.iter().position(|r| r.map.as_deref() == Some("viridian_center")).expect("a heal place") as u16 + 1;
+        let route = Game::new(&world, "route1");
+        let (home_map, home_cell) = world.respawn(state.respawn);
+        assert_eq!(teleport(&world, &route, &state), Ok(Destination { map: home_map, cell: home_cell }), "the place a whiteout wakes at");
+        state.respawn = center;
+        let (map, cell) = world.respawn(center);
+        assert_eq!(map, "viridian_center");
+        assert_eq!(teleport(&world, &route, &state), Ok(Destination { map, cell }), "the heal spot used last");
+        // A town and a city too.
+        assert!(teleport(&world, &Game::new(&world, "pallet"), &state).is_ok());
+        assert!(teleport(&world, &Game::new(&world, "viridian"), &state).is_ok());
+        // Indoors and in a cave: FireRed's refusal.
+        assert_eq!(teleport(&world, &Game::new(&world, "route4_center"), &state), Err(Refusal::NotHere));
+        assert_eq!(teleport(&world, &Game::new(&world, "mt_moon_1f"), &state), Err(Refusal::NotHere));
     }
 
     /// The path a player takes: walk into Mt. Moon from Route 4 (the escape warp is saved where FireRed saves it), use the
