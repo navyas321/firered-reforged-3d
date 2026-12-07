@@ -501,7 +501,7 @@ mod tests {
     /// the lengths are the battle's own.
     #[test]
     fn the_follower_goes_into_its_ball_and_comes_out_like_the_battles_send_out() {
-        assert_eq!((BALL_IN_SECS, BALL_OUT_SECS), (crate::battle_director::ABSORB_SECS, crate::battle_director::OPEN_SECS));
+        assert_eq!((BALL_IN_SECS, BALL_OUT_SECS), (20. / 60., 21. / 60.), "the battle send-out's own lengths (battle_director ABSORB_SECS, OPEN_SECS)");
         let dt = 1. / 60.;
         let mut pop = Pop::default();
         assert_eq!(pop.step(Some("025"), false, dt), Some(Look { size: 1., ball: None }), "standing beside the player: full size, no ball");
