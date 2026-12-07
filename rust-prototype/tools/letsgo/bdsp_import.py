@@ -1,6 +1,7 @@
 """Brilliant Diamond importer, the part 0.18.0 builds: models and the nine clips of kinds 152 to 386, one .glb each.
 
 usage: python -I tools/letsgo/bdsp_import.py <Brilliant Diamond RomFS root> <output folder> [--kinds 152-386 | 152,163,248] [--dry-run] [--plain]
+       or: python -I tools/letsgo/bdsp_import.py <output folder> --nsp=<game.nsp> [--update-nsp=<update.nsp>] --keys=<prod.keys> --work=<scratch folder> [--hactool=<hactool.exe>]
 
 The RomFS root is the folder holding Data/StreamingAssets/AssetAssistant, unpacked from your own copy of Pokemon Brilliant
 Diamond (with its update 1.3.0, v393216). Needs Python 3.10+, UnityPy 1.24.2 and Pillow (bdsp_unity.py); nothing is downloaded.
@@ -49,13 +50,16 @@ def finish(romfs, out, kinds, catalog, bu):
     models/<key>/ and the manifest slice-models.json beside it, with the game's per-kind numbers and hit frames where the tables read."""
     import bdsp_clips as bc
     variants = st.choose_variants(catalog, set(kinds))
+    print('bdsp: PokemonInfo row fields: %s' % ', '.join(sorted(catalog[0])))     # the real names, for the log (BD-19)
     notes = {}
     try:
         numbers = st.kind_numbers(catalog)
     except st.TableError as e:
         numbers, notes['kind_numbers'] = {}, str(e)
     try:
-        hits = st.hit_frames(bu.read_table(romfs, 'MotionTimingData'))
+        timing = bu.read_table(romfs, 'MotionTimingData')
+        print('bdsp: MotionTimingData: %d rows, fields: %s' % (len(timing), ', '.join(sorted(timing[0]))))
+        hits = st.hit_frames(timing)
     except (st.TableError, SystemExit) as e:
         hits, notes['hit_frames'] = {}, str(e)
     models = os.path.join(out, 'models')
@@ -103,6 +107,19 @@ def main(argv):
     args = [a for a in argv if not a.startswith('--')]
     flags = [a for a in argv if a.startswith('--')]
     kinds_text = next((f.split('=', 1)[1] for f in flags if f.startswith('--kinds=')), '%d-%d' % (br.FIRST_KIND, br.LAST_KIND))
+    opt = lambda name: next((f.split('=', 1)[1] for f in flags if f.startswith(name + '=')), None)
+    if opt('--nsp'):
+        # your own game files: hactool opens them into <work>/romfs first (bdsp_romfs.py); then the stages run on that folder
+        import bdsp_romfs as rf
+        if len(args) != 2:
+            print(__doc__)
+            return 2
+        try:
+            romfs = rf.unpack(opt('--nsp'), opt('--keys'), opt('--work') or args[1], opt('--update-nsp'), opt('--hactool') or 'hactool')
+        except rf.RomfsError as e:
+            print('bdsp: ' + str(e))
+            return 1
+        args = [romfs, args[0]]
     if len(args) != 2:
         print(__doc__)
         return 2
