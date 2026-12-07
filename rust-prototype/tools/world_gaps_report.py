@@ -554,14 +554,17 @@ def area_cover(tris, heights, overhead=False):
     (world_fit.WALK_THROUGH); with `overhead`, not the parts wholly above world_fit.OVERHEAD either (for open cells)."""
     samples = set()
     for path, tri in tris:
-        if world_fit.walk_through(path):
-            continue
+        if world_fit.walk_through(path) or 'fence' in path.lower():
+            continue        # a fence is fitted onto FireRed's run by the game: line_pieces counts it where it stands
         top = max(v[1] for v in tri)
         cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
         ground = heights.at(cx, cz) if heights else 0.0
         if top - ground > HIGH and not (overhead and min(v[1] for v in tri) - ground > world_fit.OVERHEAD):
             samples |= tri_samples(tri)
     return samples
+
+
+DOOR_BEHAVIOURS = (96, 98, 99, 101)     # a door or warp cell a building's face covers is not a fault
 
 
 def blocked_lists(m, samples, open_samples=None):
@@ -575,7 +578,7 @@ def blocked_lists(m, samples, open_samples=None):
             if ch == 'X' and s < 0.5:
                 blocked.append(dict(tile=[x, z], covered=s, metatile=m['cells'][z * w + x] & 0x3ff,
                                     behaviour=m['behaviors'][z * w + x], collision=(m['cells'][z * w + x] >> 10) & 3))
-            elif ch in '.pg' and round(open_share.get((x, z), 0.0), 2) > 0.5:
+            elif ch in '.pg' and round(open_share.get((x, z), 0.0), 2) > 0.5 and m['behaviors'][z * w + x] not in DOOR_BEHAVIOURS:
                 looks.append(dict(tile=[x, z], covered=round(open_share.get((x, z), 0.0), 2), behaviour=m['behaviors'][z * w + x]))
     return blocked, looks
 
