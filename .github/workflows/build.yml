@@ -378,7 +378,7 @@ jobs:
           $line
           "$line`n" >> $env:GITHUB_STEP_SUMMARY
 
-      - name: Make the game's data from the decomp (no ROM): the one step a builder's PC runs too (tools/make_data.ps1)
+      - name: Make the game's data from the decomp, no ROM (the one step a builder's PC runs too, tools/make_data.ps1)
         run: ./tools/make_data.ps1 -InPlace
 
       - name: The importers' own tests, and the checks over the data just made
