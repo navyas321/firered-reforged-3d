@@ -194,6 +194,18 @@ impl Doer {
     }
 }
 
+/// The party slot of the Pokemon walking behind him, under the rules that have a follower (D-589).
+pub fn follower_slot(state: &State) -> Option<usize> {
+    state.rules().following_pokemon().then(|| crate::follower::who(&state.party)).flatten()
+}
+
+/// D-589: whether the scene of `who` draws a model of its own. The follower stepping up is its own model already walking beside him: no
+/// second one is made and it goes back to following after the scene. A team Pokemon that is not the follower, or a lent default, comes
+/// out of its ball as a new model.
+pub fn scene_spawns_model(state: &State, who: Doer) -> bool {
+    !matches!(who, Doer::Team(slot) if follower_slot(state) == Some(slot))
+}
+
 /// FH-17: who does technique `k`: `preferred` (the Pokemon already doing something for the player: a follower, a mount) if it is on
 /// the list (it knows the move), else the first team Pokemon in team order that knows it and has not fainted (D-583), else the technique's default.
 /// None when the technique is not on (FH-15), or when the data names no default.
@@ -210,6 +222,10 @@ pub fn doer(data: &Data, state: &State, k: usize, preferred: Option<usize>) -> O
 pub fn pick(data: &Data, state: &State, k: usize, preferred: Option<usize>, fit: &dyn Fn(&Pokemon) -> bool) -> Option<Doer> {
     let on_list = |slot: usize| state.party.get(slot).is_some_and(|m| knows(data, m, k) && fit(m));
     if let Some(slot) = preferred.filter(|s| on_list(*s)) {
+        return Some(Doer::Team(slot));
+    }
+    // D-589 (owner 12-07): the Pokemon that is following him steps up before another knower does.
+    if let Some(slot) = follower_slot(state).filter(|s| on_list(*s)) {
         return Some(Doer::Team(slot));
     }
     if let Some(slot) = (0..state.party.len().min(6)).find(|s| on_list(*s)) {
@@ -431,6 +447,44 @@ mod tests {
         assert_eq!(doer_from_card(&d, &state, CUT, 0), Some(Doer::Team(0)));
         state.party[0].moves[0] = 0;
         assert_eq!(doer_from_card(&d, &state, CUT, 0), Some(lent_one));
+    }
+
+    /// D-589: when several know the move, the one chosen on the card does it, else the follower, else the first healthy knower in team order, else
+    /// the lent default; the follower stepping up draws no second model, anyone else comes out as a new one.
+    #[test]
+    fn the_follower_steps_up_and_several_knowers_are_ordered() {
+        let d = Data::source();
+        let mut state = State::new(&d, 1, 2);
+        state.events.flag_set(FLAG_BADGE01_GET + CUT as u16);
+        state.bag.add(&d, &mut state.events, d.ids["ITEM_HM01"], 1);
+        party_of(&d, &mut state, &["SPECIES_BULBASAUR", "SPECIES_FARFETCHD", "SPECIES_PIDGEOT"]);
+        let cut = move_id(&d, CUT);
+        let lent = Doer::Lent(d.ids["SPECIES_FARFETCHD"]);
+        let set = |state: &mut State, knows: [bool; 3], follows: Option<usize>| {
+            for (i, m) in state.party.iter_mut().enumerate() {
+                m.moves[0] = if knows[i] { cut } else { 0 };
+                m.hp = m.stats[0].max(1);
+                m.follows = follows == Some(i);
+            }
+        };
+        // (who knows, who follows, who fainted, the card's pick) -> the doer, and whether the scene makes a model.
+        let table: [([bool; 3], Option<usize>, Option<usize>, Option<usize>, Doer, bool); 7] = [
+            ([true, false, false], Some(0), None, None, Doer::Team(0), false),
+            ([false, true, false], Some(0), None, None, Doer::Team(1), true),
+            ([true, true, false], Some(1), None, None, Doer::Team(1), false),
+            ([true, true, false], Some(1), None, Some(0), Doer::Team(0), true),
+            ([false, true, true], Some(0), None, None, Doer::Team(1), true),
+            ([true, true, false], Some(1), Some(1), None, Doer::Team(0), true),
+            ([false, false, false], Some(0), None, None, lent, true),
+        ];
+        for (n, (knows, follows, fainted, card, want, spawns)) in table.into_iter().enumerate() {
+            set(&mut state, knows, follows);
+            if let Some(i) = fainted {
+                state.party[i].hp = 0;
+            }
+            let got = doer(&d, &state, CUT, card).unwrap();
+            assert_eq!((got, scene_spawns_model(&state, got)), (want, spawns), "row {n}");
+        }
     }
 
     /// D-583 for all seven through the one `pick`: a team whose Pokemon can learn the HM but was not taught it gets the technique's default,

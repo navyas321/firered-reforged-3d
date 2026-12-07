@@ -100,7 +100,7 @@ fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
 #[derive(Resource)]
 pub(super) struct Field {
     pub(super) data: Data,
-    vm: Option<Vm>,
+    pub(super) vm: Option<Vm>,
     before: Option<State>,
     name: String,
     /// The speaker follows the script (`SPEAKER_FROM_SCRIPT`): each person it moves or turns becomes the one named.
@@ -166,6 +166,8 @@ pub(super) struct Field {
     pub(super) fx: Option<FieldMoveFx>,
     /// D-585: a technique's use whose line is up or whose scene plays (field_move_use.rs).
     pub(super) hm_use: Option<super::field_move_use::HmUse>,
+    /// The screen shake of the field move's scene this frame, in tiles (field_fx.rs).
+    pub(super) fx_shake: f32,
     /// The scenes of Navel Rock and Birth Island under way (legend.rs): the screen's shaking, the wing beats, the rock's bursting and the
     /// triangle's journey.
     pub(super) legend: firered_native_prototype::legend::Stage,
@@ -426,6 +428,7 @@ impl Field {
             hof_pc: false,
             flash_use: false,
             hm_use: None,
+            fx_shake: 0.,
             surf_use: None,
             waterfall_use: false,
             flash_open: None,
