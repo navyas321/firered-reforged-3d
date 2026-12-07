@@ -3037,9 +3037,11 @@ fainted!".into(), id: None },
         assert!(whole.iter().all(|l| l.lines().count() == 2 && l.lines().all(|x| !x.is_empty())), "{whole:?}");
         // The table: no message breaks into more lines than the box has.
         let strings = &firered_native_prototype::engine::active().expect("battle data").strings;
-        let mut broken: Vec<(&String, usize)> = strings.iter().map(|(id, t)| (id, t.trim_end().lines().count())).filter(|(_, n)| *n > 2).collect();
+        // The table keeps FireRed's own breaks ("\\n" a line, "\\p" a page; a scrolled line "\\l" shows two at a time and is not counted) as written, and may hold real newlines.
+        let lines_of = |t: &str| t.split("\\p").map(|page| 1 + page.matches("\\n").count() + page.trim_end().matches('\n').count()).max().unwrap_or(1);
+        let mut broken: Vec<(&String, usize)> = strings.iter().map(|(id, t)| (id, lines_of(t))).filter(|(_, n)| *n > 2).collect();
         broken.sort();
-        let breaks = strings.values().filter(|t| t.contains('\n')).count();
+        let breaks = strings.values().filter(|t| lines_of(t) > 1).count();
         println!("{breaks} strings break a line; over two lines: {broken:?}");
         assert!(breaks > 50, "the census saw the table");
         assert!(broken.is_empty(), "strings of more than two lines lose their first: {broken:?}");
