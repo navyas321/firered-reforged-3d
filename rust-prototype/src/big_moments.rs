@@ -108,6 +108,9 @@ struct MarkSpec {
     blend: String,
     alpha: [f32; 2],
     white: f32,
+    /// A mark that is a ring (the PSYCHIC ring, the Mega scene's wind); every other mark is a filled disc on the ground.
+    #[serde(default)]
+    ring: bool,
 }
 
 #[derive(Deserialize)]
@@ -153,6 +156,10 @@ pub fn mark_names() -> Vec<&'static str> {
     let mut v: Vec<&'static str> = table().marks.keys().map(String::as_str).collect();
     v.sort_unstable();
     v
+}
+/// Whether a mark is drawn as a ring (the kit's annulus) and not as a filled disc.
+pub fn mark_is_ring(name: &str) -> bool {
+    table().marks.get(name).is_some_and(|m| m.ring)
 }
 /// A mark's one flat piece (MO-30): a ring on the ground at the target, drawn by the kit like any mesh part, in the type's colour.
 /// `scale` is the step's (1.0 to 2.2). Its opacity runs from `alpha[0]` to `alpha[1]` over the mark's whole life.
@@ -352,6 +359,15 @@ mod tests {
     use super::*;
 
     /// MO-18: the big moves are the rule's: every move of power 100 and over (FireRed's), the four knock-outs and the six signature moves.
+    /// The owner's find of 2026-12-07 ("halo around my pkmn after getting hit"): a FIRE hit's scorch was drawn as a thin ring on the floor
+    /// round the Pokemon. Only the marks that are rings are drawn as rings; every mark of a type's hit is a filled patch.
+    #[test]
+    fn a_hits_ground_mark_is_a_patch_and_only_the_ring_marks_are_rings() {
+        for name in mark_names() {
+            assert_eq!(mark_is_ring(name), matches!(name, "ring" | "wind"), "{name}");
+        }
+        assert!(!mark_is_ring(&table().mark_of_type["FIRE"]), "FIRE's scorch is a patch of burnt ground");
+    }
     #[test]
     fn the_big_moves_are_the_rules_not_a_list() {
         let modern = crate::battle::modern_table();

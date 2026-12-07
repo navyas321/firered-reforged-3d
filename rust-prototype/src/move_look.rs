@@ -994,7 +994,7 @@ pub(super) fn marks(
             let Some(part) = big_moments::mark_part(name, *scale) else { continue };
             c.spawn((
                 LookMark { part, born: now, at, tint, side: ev.side },
-                Mesh3d(kit.ring.clone()),
+                Mesh3d(if big_moments::mark_is_ring(name) { kit.ring.clone() } else { kit.disc.clone() }),
                 MeshMaterial3d(mats.clear.clone()),
                 Transform::default(),
                 GlobalTransform::default(),
