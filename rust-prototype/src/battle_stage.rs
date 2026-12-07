@@ -2961,7 +2961,7 @@ mod tests {
     #[test]
     fn the_battle_place_census_says_zero_for_a_good_map_and_more_for_a_bad_one() {
         use firered_native_prototype::World;
-        let world = World::load(&crate::game_data("world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let trainers = trainers_of(&firered_native_prototype::actors::Data::source());
         let one = |map: &firered_native_prototype::Map| World { maps: vec![map.clone()], ..world.clone() };
         let good = world.maps.iter().find(|m| m.id == "route24").unwrap();
