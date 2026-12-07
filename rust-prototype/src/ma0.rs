@@ -810,6 +810,11 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         let mut faults = Vec::new();
         let mut count = (0, 0);
         let dir = std::env::var("SHOW_CASES").unwrap_or_else(|_| "../../showdown-src/harness/cases".into());
+        // The cases are the harness's (showdown-src, outside this repository): where there are none there is nothing to replay.
+        if !std::path::Path::new(&dir).is_dir() {
+            eprintln!("show proof (Modern): no cases at {dir}; nothing to replay");
+            return;
+        }
         replay(std::path::Path::new(&dir), true, &mut faults, &mut count);
         eprintln!("show proof: {} cases replayed under Modern's rules, {} the engine does not play", count.0, count.1);
         assert!(count.0 > 0 && faults.is_empty(), "show commands dropped or misplaced:

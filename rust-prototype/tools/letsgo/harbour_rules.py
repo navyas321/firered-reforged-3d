@@ -38,6 +38,49 @@ def near_water_cells(fm, near=NEAR):
             and any((x + dx, z + dz) in walk for dx in range(-near, near + 1) for dz in range(-near, near + 1))}
 
 
+def place_from_warps(fm, like):
+    """E2 (LOOK-ssanne-exterior.md): where the dock stands in its town, from FireRed's own warps: for each warp of `fm` to the map `like`, its
+    cell minus the cell it leads to; they must all agree. The result is the shift of the dock's root from the town's root, in cells."""
+    shifts = {(wp['at'][0] - wp['to'][0], wp['at'][1] - wp['to'][1]) for wp in fm.get('warps', []) if wp['map'] == like}
+    if not shifts:
+        raise SystemExit('%s: no warp to %s, so the dock has no place in it' % (fm['id'], like))
+    if len(shifts) > 1:
+        raise SystemExit('%s: its warps to %s disagree on where the dock stands: %s' % (fm['id'], like, sorted(shifts)))
+    return shifts.pop()
+
+
+def town_side(fm, like):
+    """E1: the edge ('up', 'down', 'left', 'right') the dock's warps to `like` are nearest to: the side its town lies on."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    at = [wp['at'] for wp in fm.get('warps', []) if wp['map'] == like]
+    x, z = sum(a[0] for a in at) / len(at), sum(a[1] for a in at) / len(at)
+    return min((z, 'up'), (h - 1 - z, 'down'), (x, 'left'), (w - 1 - x, 'right'))[1]
+
+
+def town_backdrop(fm, side, rows=2, clear=2):
+    """E1: a test on a cell (x, z): True for a cell of the town's backdrop, the `rows` rows of the dock's own map next to `side` and all
+    that lies beyond that edge, but not within `clear` cells of a walkable cell (the walk stays clear)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    walk = {(x, z) for z in range(h) for x in range(w) if area_rules.walkable(fm, x, z)}
+
+    def keep(x, z):
+        on = {'up': z <= rows, 'down': z >= h - 1 - rows, 'left': x <= rows, 'right': x >= w - 1 - rows}[side]
+        return on and not any((x + dx, z + dz) in walk for dx in range(-clear, clear + 1) for dz in range(-clear, clear + 1))
+    return keep
+
+
+def walk_cells(fm):
+    """E3: the cells one walks on."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    return {(x, z) for z in range(h) for x in range(w) if area_rules.walkable(fm, x, z)}
+
+
+def stands_on_walk(name, cell, walk):
+    """E3: True for a part of the town that stands or lies as a thing (a fence, a lamp, a tree, a rock, a sign) whose middle cell is a walkable
+    one; ground, paving, bridges and anything the table does not know stay."""
+    return cell in walk and scenery_kinds.kind(name) in scenery_kinds.STANDING + ('rock',)
+
+
 def drop_far_land(fm, bridge_cells=()):
     """R3: a `drop(name, c)`-style test on a cell: True for a walk-surface triangle whose middle is on such a water cell. Cells under a bridge's
     own footprint (`bridge_cells`: the cells FireRed's bridge is walked on) stay."""
