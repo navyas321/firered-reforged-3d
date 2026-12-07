@@ -587,8 +587,15 @@ pub fn plan(map: &Map) -> Plan {
     // north side) is cut low.
     // A wall with any of the room north of it in its column is in front (the near wall, and the wall outside the
     // map below it): cut low. Back and side walls have no room north of them.
+    // S2 (D-576): a thick mass of wall between two rooms of the ship (the cabins' wall behind the corridor) keeps its full height, as
+    // the back and side walls do: cut low, the people (and the follower) walking behind it would stand on it in the picture.
+    let ship = map.source.starts_with("SSAnne_");
+    let thick = |c: Cell| {
+        let run = |dz: i32| (1..).map(|n| Cell(c.0, c.1 + dz * n)).take_while(|&q| map.in_bounds(q) && band(q)).count();
+        ship && run(-1) + 1 + run(1) >= 2
+    };
     let height = |c: Cell| {
-        if (0..c.1.min(h)).any(|z| map.in_bounds(Cell(c.0, z)) && !band(Cell(c.0, z))) { WALL_LOW } else { WALL_HIGH }
+        if !thick(c) && (0..c.1.min(h)).any(|z| map.in_bounds(Cell(c.0, z)) && !band(Cell(c.0, z))) { WALL_LOW } else { WALL_HIGH }
     };
     for &c in &cells {
         if !band(c) {
@@ -2093,6 +2100,25 @@ mod tests {
         let city = w.maps.iter().find(|m| m.id == "cerulean").unwrap();
         assert!(is_broken_wall_warp(&w, city, Cell(10, 8)) && !is_broken_wall_warp(&w, city, Cell(10, 11)));
         assert_eq!(w.maps.iter().filter(|m| m.warps.iter().any(|x| is_broken_wall_warp(&w, m, x.at))).count(), 1, "one map has the hole");
+    }
+
+    /// S2: on the ship a wall two cells thick or more is full height wherever it stands; elsewhere the near wall is low as it was.
+    #[test]
+    fn a_thick_wall_mass_of_the_ship_keeps_its_full_height() {
+        let w = world();
+        for m in built_maps(&w).into_iter().filter(|m| m.source.starts_with("SSAnne_")) {
+            let p = plan(m);
+            for b in &p.walls {
+                if b.height == WALL_LOW {
+                    let c = Cell(b.rect.lo[0] as i32, b.rect.lo[1] as i32);
+                    let above = |dz: i32| p.walls.iter().any(|o| o.height != LEDGE && o.rect.covers(Cell(c.0, c.1 + dz)) > 0.99);
+                    assert!(!(above(-1) || above(1)), "{} {:?}: a thick wall cut low", m.source, c);
+                }
+            }
+        }
+        let h = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_1F").unwrap();
+        let p = plan(h);
+        assert!(p.walls.iter().any(|b| b.height == WALL_LOW), "the near wall of a house is still low");
     }
 
     /// D-576 / S1-S2, the first step: what the plan of the S.S. ANNE's 1F corridor holds (run by hand: `cargo test --lib dump_ssanne -- --ignored --nocapture`).
