@@ -1839,6 +1839,10 @@ fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u
     r.buff1 = STAT_NAMES[usize::from(stat)].into();
     let i = usize::from(stat) - 1;
     let ability = b.mons[active].ability;
+    // SIMPLE (an added ability, Showdown's number 86; data/abilities.ts simple onChangeBoost): every stat change of its holder is
+    // doubled, whoever made it (a move's, its own, an item's). The animation reads the doubled change too.
+    let change = if b.modern_abilities && ability == 86 { change.saturating_mul(2) } else { change };
+    r.stat.1 = change;
     let stopped_by = |r: &mut Run, script: &'static str, once: bool| -> (bool, Then) {
         if rest != ALLOW_PTR {
             return (false, Then::Next);
@@ -1875,7 +1879,7 @@ fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u
         if ability == 19 && rest == 0 {
             return (false, Then::Next); // SHIELD DUST
         }
-        r.buff2 = format!("{}fell!", if change == -2 { "harshly " } else { "" });
+        r.buff2 = format!("{}fell!", if change <= -2 { "harshly " } else { "" });
         r.chooser = if b.mons[active].stages[i] == 0 { 2 } else { usize::from(r.foe == active) };
     } else {
         r.buff2 = rose_words(i32::from(change));
@@ -9273,6 +9277,34 @@ mod tests {
             assert_eq!(b.mons[1].ability, if works { mine } else { theirs }, "{mine} {theirs}: {:?}", b.log);
             assert_eq!(b.log.iter().any(|l| l == "But it failed!"), !works, "{mine} {theirs}: {:?}", b.log);
         }
+    }
+
+    /// SIMPLE (ability 86) doubles its holder's stat changes under Modern's abilities, and its name is the line's: ENTRAINMENT passing it on says
+    /// so; FireRed's abilities leave a stat change as it is.
+    #[test]
+    fn simple_doubles_stat_changes_and_has_a_name() {
+        let go = |modern: bool, mv: &str, holder: usize| {
+            let (mut b, all) = own_battle(&[mv, "MOVE_GROWL"], "Pidgey");
+            b.modern_abilities = modern;
+            b.mons[holder].ability = 86;
+            run_move(&mut b, &all, 0, if mv == "MOVE_SWORDS_DANCE" { 0 } else { 1 }).unwrap();
+            b
+        };
+        // GROWL at a SIMPLE foe: -1 becomes -2 ("harshly fell!"); SWORDS DANCE by a SIMPLE user: +2 becomes +4.
+        let b = go(true, "MOVE_SWORDS_DANCE", 0);
+        assert_eq!(b.mons[0].stages[0], 10, "{:?}", b.log);
+        let b = go(true, "MOVE_TACKLE", 1);
+        assert_eq!(b.mons[1].stages[0], 4, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("harshly fell!")), "{:?}", b.log);
+        let b = go(false, "MOVE_TACKLE", 1);
+        assert_eq!(b.mons[1].stages[0], 5, "FireRed's abilities have no SIMPLE: {:?}", b.log);
+        // ENTRAINMENT with the new ability: the line names it.
+        let (mut b, all) = own_battle(&["MOVE_ENTRAINMENT"], "Pidgey");
+        b.mons[0].ability = 86;
+        b.mons[1].ability = 51;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].ability, 86, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("acquired SIMPLE!")), "{:?}", b.log);
     }
 
     #[test]
