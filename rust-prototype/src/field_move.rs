@@ -79,7 +79,7 @@ pub struct Technique {
     /// The HM that is given (data.ids).
     pub hm: &'static str,
     /// The technique's own default Pokemon (A-150), all seven different: it is lent for the moment of the use only when nobody
-    /// in the team is on the learner list.
+    /// in the team knows the move (D-583).
     pub default: &'static str,
     pub wired: bool,
     /// Whether the POKeMON card lists the technique for every Pokemon (FLY has no object in the world to press A at).
@@ -150,11 +150,10 @@ pub fn on_list(data: &Data, state: &State) -> Vec<usize> {
     TECHNIQUES.iter().map(|t| t.k).filter(|k| is_on(data, state, *k)).collect()
 }
 
-/// Whether a Pokemon is on FireRed's list of those that can do the technique (FH-17): it knows the move, or its kind can learn the
-/// technique's HM (sTMHMLearnsets, the game's own data), and it has not fainted.
+/// Whether a Pokemon does the technique in the world (D-583, owner 12-07, replacing the learner list of A-150/FH-17): it KNOWS the move and has
+/// not fainted. A kind that could learn the HM but was never taught it does not: the technique's default is lent instead.
 pub fn can_do(data: &Data, mon: &Pokemon, k: usize) -> bool {
-    let Some(t) = technique(k) else { return false };
-    mon.hp > 0 && (listed_knows(data, mon, k) || machine(data, t).is_some_and(|tm| data.can_learn_tmhm(mon.species, tm)))
+    mon.hp > 0 && listed_knows(data, mon, k)
 }
 
 fn listed_knows(data: &Data, mon: &Pokemon, k: usize) -> bool {
@@ -189,7 +188,7 @@ impl Doer {
 }
 
 /// FH-17: who does technique `k`: `preferred` (the Pokemon already doing something for the player: a follower, a mount) if it is on
-/// the list, else the first team Pokemon in team order that is on the list and has not fainted, else the technique's default.
+/// the list (it knows the move), else the first team Pokemon in team order that knows it and has not fainted (D-583), else the technique's default.
 /// None when the technique is not on (FH-15), or when the data names no default.
 pub fn doer(data: &Data, state: &State, k: usize, preferred: Option<usize>) -> Option<Doer> {
     if !is_on(data, state, k) {
@@ -367,38 +366,62 @@ mod tests {
         assert_eq!(rock_visit(&d, &state).map(|(script, who)| (script, who.species(&state.party))), Some(("EventScript_FldEffRockSmash", Some(d.ids["SPECIES_RHYHORN"]))));
     }
 
-    /// FH-17's order over made-up teams: the preferred Pokemon when it is on the list; else the first on the list in team order; a
-    /// fainted one passed over; nobody: the technique's own default, lent (never in the team).
+    /// D-583's order over made-up teams: the preferred Pokemon when it knows the move; else the first that knows it in team order; a fainted
+    /// one passed over; a kind that could learn the HM but does not know it is NOT the doer; nobody: the technique's own default, lent.
     #[test]
-    fn who_does_it_follows_the_learner_list_in_order_and_ends_at_the_default() {
+    fn who_does_it_is_a_pokemon_that_knows_the_move_in_order_and_ends_at_the_default() {
         let d = Data::source();
         let mut state = State::new(&d, 1, 2);
         state.events.flag_set(FLAG_BADGE01_GET + CUT as u16);
         assert_eq!(doer(&d, &state, CUT, None), None, "off: nobody");
         state.bag.add(&d, &mut state.events, d.ids["ITEM_HM01"], 1);
-        // A kind that cannot learn CUT, found in the data itself.
         let cut_tm = machine(&d, &TECHNIQUES[CUT]).unwrap();
         let mut cannot: Vec<(&u16, &str)> = d.tmhm_learnsets.keys().filter(|s| !d.can_learn_tmhm(**s, cut_tm)).map(|s| (s, "")).collect();
         cannot.sort();
         let cannot_name = d.ids.iter().find(|(k, v)| k.starts_with("SPECIES_") && **v == *cannot[0].0).map(|(k, _)| k.clone()).unwrap();
         let can = ["SPECIES_BULBASAUR", "SPECIES_FARFETCHD"];
         assert!(d.can_learn_tmhm(d.ids[can[0]], cut_tm));
+        let lent = Some(Doer::Lent(d.ids["SPECIES_FARFETCHD"]));
         party_of(&d, &mut state, &[&cannot_name, can[0], can[1]]);
-        assert_eq!(doer(&d, &state, CUT, None), Some(Doer::Team(1)), "the first on the list, in team order");
-        assert_eq!(doer(&d, &state, CUT, Some(2)), Some(Doer::Team(2)), "the preferred one, when on the list");
-        assert_eq!(doer(&d, &state, CUT, Some(0)), Some(Doer::Team(1)), "a preferred one not on the list is passed over");
+        assert_eq!(doer(&d, &state, CUT, None), lent, "a team that could learn CUT but does not know it: the default is lent");
+        state.party[1].moves[0] = move_id(&d, CUT);
+        state.party[2].moves[0] = move_id(&d, CUT);
+        assert_eq!(doer(&d, &state, CUT, None), Some(Doer::Team(1)), "the first that knows it, in team order");
+        assert_eq!(doer(&d, &state, CUT, Some(2)), Some(Doer::Team(2)), "the preferred one, when it knows it");
+        assert_eq!(doer(&d, &state, CUT, Some(0)), Some(Doer::Team(1)), "a preferred one that does not know it is passed over");
         state.party[1].hp = 0;
         assert_eq!(doer(&d, &state, CUT, None), Some(Doer::Team(2)), "a fainted one is passed over");
         state.party[2].hp = 0;
-        assert_eq!(doer(&d, &state, CUT, None), Some(Doer::Lent(d.ids["SPECIES_FARFETCHD"])), "nobody on the list: the default");
+        assert_eq!(doer(&d, &state, CUT, None), lent, "nobody who knows it and stands: the default");
         party_of(&d, &mut state, &[&cannot_name]);
-        let lent = doer(&d, &state, CUT, None).unwrap();
-        assert_eq!((lent.slot(), lent.species(&state.party)), (LENT_SLOT, Some(d.ids["SPECIES_FARFETCHD"])));
+        let lent_one = doer(&d, &state, CUT, None).unwrap();
+        assert_eq!((lent_one.slot(), lent_one.species(&state.party)), (LENT_SLOT, Some(d.ids["SPECIES_FARFETCHD"])));
         assert_eq!(state.party.len(), 1, "a lent Pokemon never enters the team");
         // From a card: the Pokemon that knows the move does it itself, else FH-17's.
         state.party[0].moves[0] = move_id(&d, CUT);
         assert_eq!(doer_from_card(&d, &state, CUT, 0), Some(Doer::Team(0)));
         state.party[0].moves[0] = 0;
-        assert_eq!(doer_from_card(&d, &state, CUT, 0), Some(lent));
+        assert_eq!(doer_from_card(&d, &state, CUT, 0), Some(lent_one));
+    }
+
+    /// D-583 for all seven through the one `pick`: a team whose Pokemon can learn the HM but was not taught it gets the technique's default,
+    /// lent; a team with a Pokemon that knows the move gets that Pokemon.
+    #[test]
+    fn all_seven_techniques_lend_the_default_unless_a_team_pokemon_knows_the_move() {
+        let d = Data::source();
+        for t in TECHNIQUES.iter() {
+            let mut state = State::new(&d, 1, 2);
+            state.events.flag_set(FLAG_BADGE01_GET + t.k as u16);
+            state.bag.add(&d, &mut state.events, d.ids[t.hm], 1);
+            let tm = machine(&d, t).unwrap();
+            // A kind that can learn it and is not the default: found in the data itself.
+            let mut learners: Vec<u16> = d.tmhm_learnsets.keys().copied().filter(|s| *s != d.ids[t.default] && d.can_learn_tmhm(*s, tm)).collect();
+            learners.sort();
+            let name = d.ids.iter().filter(|(k, v)| k.starts_with("SPECIES_") && learners.contains(*v)).map(|(k, _)| k.clone()).min().unwrap();
+            party_of(&d, &mut state, &[&name]);
+            assert_eq!(pick(&d, &state, t.k, None, &|_| true), Some(Doer::Lent(d.ids[t.default])), "{}: can learn it, does not know it: the default", t.default);
+            state.party[0].moves[0] = move_id(&d, t.k);
+            assert_eq!(pick(&d, &state, t.k, None, &|_| true), Some(Doer::Team(0)), "{}: the team Pokemon that knows it", t.default);
+        }
     }
 }
