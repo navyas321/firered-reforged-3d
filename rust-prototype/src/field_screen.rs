@@ -141,6 +141,9 @@ pub(super) struct Field {
     /// A map was just entered: the player is held, as FireRed holds him, until the map's entry scripts and its OnFrame
     /// table have been looked at; a scene they start then starts where the player came in.
     entering: bool,
+    /// The map whose people and layout the field has taken in (set where the field loads them, in `update`): until it is the map the player is on,
+    /// the field will still rebuild the place (its people, the layout reset), so the place is not as it will be drawn (scenery_loaded.rs).
+    pub(super) taken_in: String,
     /// The game's count of warps taken when the field last loaded a map: a warp since is a map load, whatever map it
     /// lands on (BL-3205).
     warps_seen: u32,
@@ -436,6 +439,7 @@ impl Field {
             entry: Default::default(),
             transition: false,
             entering: false,
+            taken_in: String::new(),
             warps_seen: 0,
             stood: None,
             player_walked: false,
@@ -554,6 +558,10 @@ impl Field {
         self.entering || !self.entry.is_empty() || self.fade.active() || self.fade.is_held()
     }
     /// A test's way to have the field mid-entry.
+    #[cfg(test)]
+    pub(super) fn take_in(&mut self, map: &str) {
+        self.taken_in = map.to_string();
+    }
     #[cfg(test)]
     pub(super) fn begin_entering(&mut self) {
         self.entering = true;
@@ -720,6 +728,7 @@ impl Field {
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
                 simulation.dirty = true;
             }
+            self.taken_in = map;
             return Ok(());
         }
         if self.fixture.is_none() {
@@ -777,6 +786,7 @@ impl Field {
             // where the player came in and ends on FireRed's cell.
             self.entering = true;
         }
+        self.taken_in = map.clone();
         if simulation.game.motion.is_some() || simulation.game.dialogue.is_some() {
             // A line that is up when the map loads (the whiteout's, after a lost battle) is answered first: the entry
             // scripts wait behind it, and the hold does not lock the player while it is up, or A could never close it.
