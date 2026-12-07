@@ -1,95 +1,132 @@
-"""FireRed's own item pictures from the decompilation (0.19.0, D-592 step 3: Let's Go art first, FireRed's icon as the backup).
+"""FireRed's own item pictures from the player's own FireRed file (0.19.0, D-592 step 3: Let's Go art first, FireRed's icon as the backup).
 
-usage: python tools/import_item_icons.py [assets dir]      (default: assets)
+usage: python tools/import_item_icons.py          (Setup runs it with the file it copied to rom/firered_usa.gba)
 
-FireRed draws an item with a 24 x 24 picture of 16 colours and a palette of its own (src/data/item_icon_table.h: sItemIconTable[item] =
-{picture, palette}; the files are graphics/items/icons/<name>.png and graphics/items/icon_palettes/<name>.pal, the .pal a JASC palette). Each
-item's picture is written, recoloured with ITS palette (a TM's disc takes its move type's), colour 0 clear, made larger four times without
-smoothing (a pixel picture stays crisp), to <assets>/items/icons/<key>.png, <key> the item's English name with letters and digits lowercased
-and the rest left out (the game's src/item_picture.rs key). An item whose name is the placeholder ("?") has no picture here. The items that
-share a name (none in FireRed's list) would go to the first.
+FireRed draws an item with a 24 x 24 picture of 16 colours and a palette of its own: sItemIconTable[item] = {picture, palette} (item_icon_table.h),
+the picture an LZ77 block of nine 4-bit tiles in a 3 x 3 row (item_icon.c CopyItemIconPicTo4x4Buffer), the palette an LZ77 block of 16 colours (a TM's
+disc takes its move type's). The table, the symbol map Setup ships (data/symbols) and the file are all that is read. Each item's picture is written,
+colour 0 clear, made four times larger without smoothing (a pixel picture stays crisp), to assets/items/icons/<key>.png, <key> the item's English name
+with letters and digits lowercased and the rest left out (the game's src/item_picture.rs key), and listed in assets/items/icons/icons.json. An item named
+only by the placeholder ("?") has no picture here; items sharing a name go to the first.
 """
+import hashlib
 import json
-import os
 import re
+import struct
 import sys
+import zlib
 from pathlib import Path
 
-from PIL import Image
-
-ROOT = Path(os.environ.get('FR3D_ROOT', Path(__file__).resolve().parents[1]))
-REF = ROOT / 'reference' / 'pokefirered'
+ROOT = Path(__import__('os').environ.get('FR3D_ROOT', Path(__file__).resolve().parents[1]))
 SCALE = 4
+SIDE = 24
+REVISIONS = {'41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc': 'firered.tsv', 'dd5945db9b930750cb39d00c84da8571feebf417': 'firered_rev1.tsv'}
 
 
 def key(name):
     """An item's name as the game keys it (src/item_picture.rs key)."""
-    return re.sub(r'[^a-z0-9]+', '', name.replace('\u00e9', 'e').replace('\u00c9', 'e').replace('\ufffd', 'e').lower())
+    return re.sub(r'[^a-z0-9]+', '', name.replace('é', 'e').replace('É', 'e').replace('�', 'e').lower())
 
 
-def symbols(ref=REF):
-    """({picture symbol: file stem}, {palette symbol: file stem}) from src/data/graphics/items.h."""
-    text = (ref / 'src/data/graphics/items.h').read_text(encoding='utf-8')
-    pics = dict(re.findall(r'const u32 (gItemIcon_\w+)\[\]\s*= INCBIN_U32\("graphics/items/icons/(\w+)\.4bpp\.lz"\);', text))
-    pals = dict(re.findall(r'const u32 (gItemIconPalette_\w+)\[\]\s*= INCBIN_U32\("graphics/items/icon_palettes/(\w+)\.gbapal\.lz"\);', text))
-    return pics, pals
+def lz(rom, offset):
+    """One LZ77 block (type 0x10) of the file at `offset`."""
+    assert rom[offset] == 0x10, hex(offset)
+    size = int.from_bytes(rom[offset + 1:offset + 4], 'little')
+    offset += 4
+    data = bytearray()
+    while len(data) < size:
+        flags = rom[offset]
+        offset += 1
+        for bit in range(7, -1, -1):
+            if len(data) >= size:
+                break
+            if flags & (1 << bit):
+                a, b = rom[offset:offset + 2]
+                offset += 2
+                length, back = (a >> 4) + 3, ((a & 15) << 8) + b + 1
+                for _ in range(length):
+                    data.append(data[-back])
+            else:
+                data.append(rom[offset])
+                offset += 1
+    return bytes(data[:size])
 
 
-def table(ref=REF):
-    """{ITEM_ constant: (picture file stem, palette file stem)} from sItemIconTable."""
-    pics, pals = symbols(ref)
-    text = (ref / 'src/data/item_icon_table.h').read_text(encoding='utf-8')
-    out = {}
-    for const, pic, pal in re.findall(r'\[(ITEM_\w+)\]\s*=\s*\{(gItemIcon_\w+),\s*(gItemIconPalette_\w+)\}', text):
-        out[const] = (pics[pic], pals[pal])
+def decode(tiles, colours):
+    """The 24 x 24 picture of nine 4-bit tiles (a 3 x 3 row of 8 x 8, the left pixel in the low nibble) in `colours` (16 RGB triples) as RGBA rows."""
+    rows = []
+    for y in range(SIDE):
+        row = []
+        for x in range(SIDE):
+            tile = (y // 8) * 3 + x // 8
+            byte = tiles[tile * 32 + (y % 8) * 4 + (x % 8) // 2]
+            i = byte >> 4 if x % 2 else byte & 15
+            row.append((0, 0, 0, 0) if i == 0 else colours[i] + (255,))
+        rows.append(row)
+    return rows
+
+
+def colours_of(raw):
+    """16 GBA colours (15-bit BGR, two bytes each) as RGB triples."""
+    out = []
+    for c in struct.unpack('<16H', raw[:32]):
+        out.append(tuple(((c >> s) & 31) * 255 // 31 for s in (0, 5, 10)))
     return out
 
 
-def palette(path):
-    """The 16 colours of a JASC-PAL file."""
-    lines = Path(path).read_text(encoding='ascii').split()
-    assert lines[0] == 'JASC-PAL' and lines[2] == '16', path
-    nums = list(map(int, lines[3:3 + 48]))
-    return [tuple(nums[i:i + 3]) for i in range(0, 48, 3)]
+def png(rows):
+    """RGBA rows as a PNG, every pixel made SCALE times larger."""
+    big = []
+    for row in rows:
+        line = b''.join(bytes(p) * SCALE for p in row)
+        big += [b'\0' + line] * SCALE
+    w = len(rows[0]) * SCALE
+
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, len(big), 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(b''.join(big), 9)) + chunk(b'IEND', b'')
 
 
-def picture(ref, pic, pal):
-    """The icon `pic` drawn in the colours of `pal`: RGBA, colour 0 clear, SCALE times larger."""
-    src = Image.open(ref / 'graphics/items/icons' / (pic + '.png'))
-    assert src.mode == 'P' and src.size == (24, 24), (pic, src.mode, src.size)
-    colours = palette(ref / 'graphics/items/icon_palettes' / (pal + '.pal'))
-    im = Image.new('RGBA', src.size)
-    px = im.load()
-    for y in range(24):
-        for x in range(24):
-            i = src.getpixel((x, y))
-            px[x, y] = (0, 0, 0, 0) if i == 0 else colours[i] + (255,)
-    return im.resize((24 * SCALE, 24 * SCALE), Image.NEAREST)
-
-
-def plan(items, ref=REF):
-    """{key: (ITEM_ constant, picture stem, palette stem)} for every item that has a name and a table row."""
-    rows = table(ref)
+def plan(items):
+    """{key: item number} for every item with a name (not the placeholder), the first of a shared name."""
     out = {}
-    for it in items.values():
+    for n, it in sorted(items.items(), key=lambda kv: int(kv[0])):
         k = key(it['english'])
-        if not k or it['itemId'] not in rows:
-            continue
-        out.setdefault(k, (it['itemId'],) + rows[it['itemId']])
+        if k:
+            out.setdefault(k, int(n))
     return out
 
 
-def run(assets, ref=REF, items=None):
-    items = items or json.loads((ROOT / 'data/core.json').read_text(encoding='utf-8'))['items']
-    folder = Path(assets) / 'items' / 'icons'
-    folder.mkdir(parents=True, exist_ok=True)
-    chosen = plan(items, ref)
-    for k, (const, pic, pal) in sorted(chosen.items()):
-        picture(ref, pic, pal).save(folder / (k + '.png'))
-    (folder / 'icons.json').write_text(json.dumps({'items': {k: v[0] for k, v in sorted(chosen.items())}, 'size': 24 * SCALE}, indent=1, sort_keys=True), encoding='utf-8')
-    print('item icons: %d pictures written to %s' % (len(chosen), folder))
-    return chosen
+def run(rom, symbols, items, out):
+    """The pictures of every named item written to `out`; {key: dict(item, picture, palette)}."""
+    table = symbols['sItemIconTable']
+    out.mkdir(parents=True, exist_ok=True)
+    made = {}
+    for k, n in sorted(plan(items).items()):
+        pic, pal = struct.unpack_from('<II', rom, table + 8 * n)
+        pic, pal = pic - 0x08000000, pal - 0x08000000
+        tiles, colours = lz(rom, pic), colours_of(lz(rom, pal))
+        assert len(tiles) == 9 * 32, (k, len(tiles))
+        data = png(decode(tiles, colours))
+        (out / (k + '.png')).write_bytes(data)
+        made[k] = dict(item=items[str(n)]['itemId'], picture=hex(pic + 0x08000000), palette=hex(pal + 0x08000000), output_sha256=hashlib.sha256(data).hexdigest())
+    (out / 'icons.json').write_text(json.dumps(dict(items=made, size=SIDE * SCALE), indent=1, sort_keys=True), encoding='utf-8')
+    print('item icons: %d pictures written to %s' % (len(made), out))
+    return made
+
+
+def main():
+    rom = (ROOT / 'rom/firered_usa.gba').read_bytes()  # the player's own file, copied here by Setup
+    sha = hashlib.sha1(rom).hexdigest()
+    assert sha in REVISIONS, sha
+    symbols = {}
+    for line in (ROOT / 'data/symbols' / REVISIONS[sha]).read_text().splitlines():
+        f = line.split('\t')
+        if len(f) >= 3 and not line.startswith('#'):
+            symbols.setdefault(f[-1], int(f[0], 16) - 0x08000000)
+    items = json.loads((ROOT / 'data/core.json').read_text(encoding='utf-8'))['items']
+    run(rom, symbols, items, ROOT / 'assets/items/icons')
 
 
 if __name__ == '__main__':
-    run(sys.argv[1] if len(sys.argv) > 1 else ROOT / 'assets')
+    main()

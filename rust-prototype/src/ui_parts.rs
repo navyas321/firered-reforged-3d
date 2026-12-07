@@ -179,6 +179,8 @@ pub struct CardInfo {
     pub tag: Option<&'static str>,
     /// The held item's icon at the picture's lower right (party_menu.c UpdatePartyMonHeldItemSprite).
     pub held: firered_native_prototype::held_items::Mark,
+    /// The held item's own picture (D-592) when it has one; the drawn icon otherwise.
+    pub held_picture: Option<Handle<Image>>,
 }
 
 /// An egg's card (BR-9): FireRed's party menu shows only "EGG": no level, no HP, no status, no sex, no item, and not the kind's picture.
@@ -435,7 +437,7 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
                     BackgroundColor(t::PAPER),
                     round(t::HELD_ICON / 2.),
                 ))
-                .with_child((ImageNode::new(kit.icons.get(icon)), Node { width: px(t::HELD_ICON * 0.75), height: px(t::HELD_ICON * 0.75), ..default() }));
+                .with_child((ImageNode::new(info.held_picture.clone().unwrap_or_else(|| kit.icons.get(icon))), Node { width: px(t::HELD_ICON * 0.75), height: px(t::HELD_ICON * 0.75), ..default() }));
             }
         });
         c.spawn(Node { flex_grow: 1., flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|b| {
@@ -1260,7 +1262,7 @@ mod tests {
     fn the_picked_up_card_carries_the_move_halo() {
         let (fonts, icons) = (Fonts { bold: Handle::default(), medium: Handle::default() }, crate::ui_icons::Icons::default());
         let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
-        let info = CardInfo { name: "SKY".into(), level: 5, hp: 10, max_hp: 20, gender: None, status: None, portrait: Some(Portrait::Letter('S')), tag: None, held: firered_native_prototype::held_items::Mark::None };
+        let info = CardInfo { name: "SKY".into(), level: 5, hp: 10, max_hp: 20, gender: None, status: None, portrait: Some(Portrait::Letter('S')), tag: None, held: firered_native_prototype::held_items::Mark::None, held_picture: None };
         for (state, halos) in [(CardState::PickedUp, 2), (CardState::Selected, 0), (CardState::Normal, 0)] {
             let mut world = World::new();
             world.commands().spawn(Node::default()).with_children(|b| card(b, &kit, &info, state, Accent::Flame));

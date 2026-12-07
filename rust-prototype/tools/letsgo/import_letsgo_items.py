@@ -8,9 +8,9 @@ bin/message/English/common/itemname.dat. Let's Go has no 3D model of an item as 
 the balls (ob02xx, drawn by import_letsgo_balls.py), the berries and a few things; so an item is shown by its Let's Go picture, and the
 balls and berries by their models where the game has them.
 
-Each picture is written, made larger with a smooth filter so the disc does not show its 32 pixels, to <assets>/letsgo/items/<name>.png,
-<name> the item's English name with every letter and digit lowercased and the rest left out ("Pok\u00e9 Ball" -> "pokball", "X Sp. Atk" ->
-"xspatk"), and listed in <assets>/letsgo/items/items.json: {"items": {name: {"file", "lg_id", "lg_name"}}, "size": N}. The game looks an
+Each picture is written, made larger with a smooth filter so the disc does not show its 32 pixels, to <assets>/letsgo_items/<name>.png,
+<name> the item's English name with every letter and digit lowercased and the rest left out ("Pok\u00e9 Ball" -> "pokeball", "X Sp. Atk" ->
+"xspatk"), and listed in <assets>/letsgo_items/items.json: {"items": {name: {"file", "lg_id", "lg_name"}}, "size": N}. The game looks an
 item up by the same name of FireRed's English item name, and falls back, item by item, to FireRed's own icon from the ROM, and only with
 neither to the drawn family picture (bag_draw::icon_for). A Let's Go item with no FireRed twin is written too (nothing looks it up).
 
@@ -77,13 +77,13 @@ def run(romfs, assets):
     blob = next(v for k, v in files.items() if k.endswith('.bntx'))
     textures = {t['name']: t for t in bntx.textures(blob)}
     chosen = plan(names, list(textures))
-    out = os.path.join(assets, 'letsgo', 'items')
+    out = os.path.join(assets, 'letsgo_items')
     os.makedirs(out, exist_ok=True)
     listing = {}
     for key, (n, lg_name, tex) in sorted(chosen.items()):
         im = bntx.to_image(textures[tex]).convert('RGBA').resize((SIZE, SIZE), Image.LANCZOS)
         im.save(os.path.join(out, key + '.png'))
-        listing[key] = dict(file='letsgo/items/%s.png' % key, lg_id=n, lg_name=lg_name)
+        listing[key] = dict(file='letsgo_items/%s.png' % key, lg_id=n, lg_name=lg_name)
     with open(os.path.join(out, 'items.json'), 'w', encoding='utf-8') as f:
         json.dump(dict(items=listing, size=SIZE), f, indent=1, sort_keys=True)
     print('items: %d pictures of %d textures written to %s' % (len(listing), len(textures), out))

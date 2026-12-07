@@ -53,14 +53,14 @@ class Render(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, 'models', 'ball_poke'))
             glb(os.path.join(d, 'models', 'ball_poke', 'ball_poke.glb'), CUBE, CUBE_IDX, [0.2, 0.4, 1.0, 1.0])
-            os.makedirs(os.path.join(d, 'letsgo', 'items'))
-            json.dump({'items': {'potion': {'file': 'letsgo/items/potion.png'}}, 'size': 128}, open(os.path.join(d, 'letsgo', 'items', 'items.json'), 'w'))
+            os.makedirs(os.path.join(d, 'letsgo_items'))
+            json.dump({'items': {'potion': {'file': 'letsgo_items/potion.png'}}, 'size': 128}, open(os.path.join(d, 'letsgo_items', 'items.json'), 'w'))
             listing = r.run(d)
-            doc = json.load(open(os.path.join(d, 'letsgo', 'items', 'items.json')))
-            self.assertEqual(list(listing), ['pokball'])
-            self.assertEqual(doc['render'], {'pokball': 'letsgo/items/render/pokball.png'})
+            doc = json.load(open(os.path.join(d, 'letsgo_items', 'items.json')))
+            self.assertEqual(list(listing), ['pokeball'])
+            self.assertEqual(doc['render'], {'pokeball': 'letsgo_items/render/pokeball.png'})
             self.assertIn('potion', doc['items'])
-            self.assertTrue(os.path.exists(os.path.join(d, doc['render']['pokball'])))
+            self.assertTrue(os.path.exists(os.path.join(d, doc['render']['pokeball'])))
 
 
 if __name__ == '__main__':

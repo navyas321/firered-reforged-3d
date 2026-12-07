@@ -8,8 +8,8 @@ step needs no Let's Go file of its own and runs after the importers that wrote t
 
 A model is drawn with a small software rasteriser (numpy, Pillow; no window, no GPU, no Blender): a fixed three-quarter view from above,
 the model fitted to the picture with a margin, a z-buffer, its base colour (the material's factor, or its picture sampled at the
-triangle's UVs), and a headlight plus ambient shade. The picture is written to <assets>/letsgo/items/render/<name>.png (128 px, clear
-background), <name> the item's name the way import_letsgo_items.norm keys it, and listed under "render" in <assets>/letsgo/items/items.json
+triangle's UVs), and a headlight plus ambient shade. The picture is written to <assets>/letsgo_items/render/<name>.png (128 px, clear
+background), <name> the item's name the way import_letsgo_items.norm keys it, and listed under "render" in <assets>/letsgo_items/items.json
 (created when the 2D step has not run). The game takes a picture from there first (src/item_picture.rs).
 """
 import json
@@ -25,7 +25,7 @@ SS = 3   # supersampling: drawn at SS times the side, then reduced
 
 # item name (as the game keys it) -> the glb under <assets>/models
 BALLS = {
-    'pokball': 'ball_poke/ball_poke.glb',
+    'pokeball': 'ball_poke/ball_poke.glb',
     'masterball': 'ball_master/ball_master.glb',
     'ultraball': 'ball_ultra/ball_ultra.glb',
     'greatball': 'ball_great/ball_great.glb',
@@ -177,7 +177,7 @@ def render(path, size=SIZE, yaw=35.0, pitch=28.0):
 
 def run(assets):
     models = os.path.join(assets, 'models')
-    folder = os.path.join(assets, 'letsgo', 'items')
+    folder = os.path.join(assets, 'letsgo_items')
     os.makedirs(os.path.join(folder, 'render'), exist_ok=True)
     listing = {}
     for name, rel in sorted({**BALLS, **EXTRA}.items()):
@@ -190,7 +190,7 @@ def run(assets):
             print('render: %s has no triangles' % name)
             continue
         im.save(os.path.join(folder, 'render', name + '.png'))
-        listing[name] = 'letsgo/items/render/%s.png' % name
+        listing[name] = 'letsgo_items/render/%s.png' % name
     jp = os.path.join(folder, 'items.json')
     doc = json.load(open(jp, encoding='utf-8')) if os.path.exists(jp) else {'items': {}, 'size': SIZE}
     doc['render'] = listing

@@ -463,7 +463,7 @@ mod tests {
         let update = Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() };
         let both = vec![game.clone(), update.clone()];
         let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
-        let all = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects"];
+        let all = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects", "letsgo_items"];
         // Nothing added yet: everything from that source, and nothing from the other.
         assert_eq!(names(to_make(&dir, "Let's Go", &both, false)), all);
         assert_eq!(names(to_make(&dir, "FireRed", &[game.clone()], false)), ["firered_battle", "firered_music"]);
@@ -498,13 +498,13 @@ mod tests {
         let file = dir.join("firered.gba");
         std::fs::write(&file, vec![7u8; 4096]).unwrap();
         let rom = vec![fingerprint(&file).unwrap()];
-        assert_eq!(to_make(&dir, "FireRed", &rom, false).len(), 2);
-        write(&dir, &[note("firered_battle", rom.clone(), ""), note("firered_music", rom.clone(), "")]).unwrap();
+        assert_eq!(to_make(&dir, "FireRed", &rom, false).len(), 3);
+        write(&dir, &[note("firered_battle", rom.clone(), ""), note("firered_music", rom.clone(), ""), note("firered_items", rom.clone(), "")]).unwrap();
         assert!(to_make(&dir, "FireRed", &[fingerprint(&file).unwrap()], false).is_empty());
         // The music made by an older recipe: its two scripts, and not the battle pictures'.
         let mut music = note("firered_music", rom.clone(), "");
         music.recipe -= 1;
-        write(&dir, &[music]).unwrap();
+        write(&dir, &[music, note("firered_battle", rom.clone(), ""), note("firered_items", rom.clone(), "")]).unwrap();
         assert_eq!(stages_of(&to_make(&dir, "FireRed", &rom, false), &crate::install::FIRERED_STAGES), ["import_music.py", "import_sound.py"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
