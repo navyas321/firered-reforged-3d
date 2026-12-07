@@ -2112,6 +2112,39 @@ mod tests {
         assert!(bad.is_empty(), "{bad:#?}");
     }
 
+    /// The stairs census (owner 12-07, "way too many places have stairs that go upstairs and warp into places that have..."): over every
+    /// built room, each drawn stairs whose own warp leads to a floor the map ids put above or below it is drawn going that way. The ones whose
+    /// target is on the same floor or no floor (a stairs into a cave or another building's ground floor) are counted apart: the pairs test
+    /// above is what holds them. The count is printed (`--nocapture`).
+    #[test]
+    fn a_stairs_goes_the_way_its_warp_leads() {
+        let w = world();
+        let (mut decided, mut undecided, mut bad) = (0usize, 0usize, Vec::<String>::new());
+        for m in w.maps.iter().filter(|m| m.indoor) {
+            let p = plan(m);
+            for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
+                let up = q.stairs.unwrap().0;
+                let leads = |c: &Cell| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().find_map(|d| m.warps.iter().find(|x| x.at == c.offset(*d)));
+                let Some(warp) = q.cells.iter().find_map(leads) else {
+                    undecided += 1;
+                    continue;
+                };
+                match level_of(&warp.map).zip(level_of(&m.id)).filter(|(a, b)| a != b) {
+                    Some((to, here)) => {
+                        decided += 1;
+                        if (to > here) != up {
+                            bad.push(format!("{} draws its {} stairs {} but the warp leads to {}", m.id, q.kind, if up { "up" } else { "down" }, warp.map));
+                        }
+                    }
+                    None => undecided += 1,
+                }
+            }
+        }
+        eprintln!("stairs census: {decided} drawn stairs lead to a floor above or below, {undecided} to the same floor or none, {} disagree", bad.len());
+        assert!(decided > 20, "the stairs were found ({decided})");
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     /// The robbed house's back wall is broken open: no framed door at the warp, the wall there low rubble, its cell floor.
     #[test]
     fn the_robbed_house_has_a_hole_in_its_back_wall() {
