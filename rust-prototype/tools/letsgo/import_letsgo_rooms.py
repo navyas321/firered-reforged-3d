@@ -1632,12 +1632,51 @@ def glb_box(path):
     data = open(path, "rb").read()
     j = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
     lo, hi = [1e30] * 3, [-1e30] * 3
-    for mesh in j["meshes"]:
+    used = {nd["mesh"] for nd in j.get("nodes", []) if "mesh" in nd}
+    for mi, mesh in enumerate(j["meshes"]):
+        if used and mi not in used:
+            continue        # S8.3: a mesh no node draws (a left-out part) is not in the box
         for prim in mesh["primitives"]:
             a = j["accessors"][prim["attributes"]["POSITION"]]
             lo = [min(x, y) for x, y in zip(lo, a["min"])]
             hi = [max(x, y) for x, y in zip(hi, a["max"])]
     return lo, hi
+
+
+LOOSE_DECK = re.compile(r"table|shipchair|cafejuice|dish|glass", re.I)   # S8.3: the deck scene's loose furniture: the plan's pieces draw these on FireRed's cells
+
+
+def leave_out_nodes(path, pattern=LOOSE_DECK):
+    """S8.3: the nodes of a glb whose name matches `pattern` (and the nodes under them) no longer draw a mesh: the scene's loose furniture is left out
+    (the room plan's own pieces are made and drawn on FireRed's cells). The glb is rewritten in place (its JSON chunk only); returns the names left out."""
+    data = bytearray(open(path, "rb").read())
+    jlen = struct.unpack_from("<I", data, 12)[0]
+    j = json.loads(bytes(data[20:20 + jlen]))
+    nodes = j["nodes"]
+    gone, out = set(), []
+
+    def mark(i):
+        if i in gone:
+            return
+        gone.add(i)
+        for c in nodes[i].get("children", []):
+            mark(c)
+    for i, nd in enumerate(nodes):
+        if pattern.search(nd.get("name", "")):
+            mark(i)
+    for i in sorted(gone):
+        if "mesh" in nodes[i]:
+            del nodes[i]["mesh"]
+            out.append(nodes[i].get("name", ""))
+    if not out:
+        return []
+    body = json.dumps(j, separators=(",", ":")).encode()
+    body += b" " * (-len(body) % 4)
+    rest = bytes(data[20 + jlen:])
+    new = bytearray(data[:12]) + struct.pack("<I", len(body)) + bytes(data[16:20]) + body + rest
+    struct.pack_into("<I", new, 8, len(new))
+    open(path, "wb").write(bytes(new))
+    return out
 
 
 def scene_room(romfs, room, fr, dest, work, log=print, plan=None):
@@ -1650,6 +1689,8 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None):
     texdir = textures_for(romfs, folder, work)
     dst = os.path.join(dest, room["map"] + "_scene.glb")
     gf2glb.convert(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), texdir, dst, root=(0.0, 0.0, 1.0 / UNIT))
+    left = leave_out_nodes(dst)
+    log(f"rooms: {room['map']}: the scene's loose furniture left out (S8.3): {len(left)} part(s) {sorted(set(left))[:12]}")
     lo, hi = glb_box(dst)
     w = len(fr["tiles"][0])
     h = len(fr["cells"]) // w
