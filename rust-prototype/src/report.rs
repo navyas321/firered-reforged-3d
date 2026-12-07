@@ -395,20 +395,67 @@ fn open_folder(screen: &mut ReportScreen) {
     }
 }
 
+/// A smoke's folder: where SEND IT and the launcher's REPORT A PROBLEM write the address they would open and the text they would copy, instead of
+/// opening the browser and the clipboard (report_smoke.rs). Unset in every real run and every other test.
+static SEND_SEAM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Sets the seam (the report smoke's start).
+pub(super) fn set_send_seam(dir: PathBuf) {
+    let _ = SEND_SEAM.set(dir);
+}
+
+/// With a seam set: the address and the text go to `report-smoke-<who>-address.txt` and `-text.txt` in its folder, and nothing is opened or copied.
+/// True when it took them.
+fn deliver_to_seam(who: &str, address: &str, text: &str) -> bool {
+    let Some(dir) = SEND_SEAM.get() else { return false };
+    let _ = std::fs::write(dir.join(format!("report-smoke-{who}-address.txt")), address);
+    let _ = std::fs::write(dir.join(format!("report-smoke-{who}-text.txt")), text);
+    true
+}
+
 /// SEND IT (RP-11): puts report.txt's text on the clipboard and opens the project's form in the browser, with
 /// the title and four facts in the address. The game itself makes no network call (RP-12): the player sends
 /// the report from the browser, or does not. A test run only records the address.
 fn send(screen: &mut ReportScreen) {
     let address = send_address(screen.kind, env!("CARGO_PKG_VERSION"), option_env!("FIRERED_BUILD").unwrap_or("local"), &screen.map);
     screen.sending = true;
+    let text = std::fs::read_to_string(screen.dir.join(FILES[1])).ok();
+    if deliver_to_seam("ingame", &address, text.as_deref().unwrap_or_default()) {
+        screen.sent.push(address);
+        return;
+    }
     if test_run(&std::env::args().collect::<Vec<_>>()) {
         screen.sent.push(address);
         return;
     }
-    if let Ok(text) = std::fs::read_to_string(screen.dir.join(FILES[1])) {
+    if let Some(text) = text {
         copy_text(&text);
     }
     let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &address]).spawn();
+}
+
+/// REPORT A PROBLEM on the launcher after a run that did not end by itself: the crash log's newest entries (nothing personal, RP-6) go on the
+/// clipboard and the project's form opens, with the title and facts in the address. The game makes no network call (RP-12); a test run only
+/// returns the address. Returns the address.
+pub(super) fn send_crash(game_folder: &Path) -> Option<String> {
+    let address = send_address(None, env!("CARGO_PKG_VERSION"), option_env!("FIRERED_BUILD").unwrap_or("local"), "the game closed unexpectedly");
+    let user_folder = std::env::var("USERPROFILE").ok();
+    let text = scrub(
+        &firered_native_prototype::crash_log::latest_entries(game_folder, 2),
+        game_folder,
+        user_folder.as_deref(),
+        std::env::var("USERNAME").ok().as_deref(),
+        std::env::var("COMPUTERNAME").ok().as_deref(),
+    );
+    if deliver_to_seam("launcher", &address, &text) {
+        return Some(address);
+    }
+    if test_run(&std::env::args().collect::<Vec<_>>()) {
+        return Some(address);
+    }
+    copy_text(&text);
+    let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &address]).spawn();
+    Some(address)
 }
 
 /// Text onto the Windows clipboard (CF_UNICODETEXT). Says whether it got there.
@@ -780,6 +827,27 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
         let longest = send_address(Some(1), "10.20.30", &"f".repeat(40), &"W".repeat(120));
         assert!(longest.len() < 2000, "{}", longest.len());
         assert_eq!(send_address(None, "1", "b", "X"), send_address(Some(5), "1", "b", "X"), "no kind chosen reads as SOMETHING ELSE");
+    }
+
+    /// The address SEND IT and REPORT A PROBLEM open names the issue form by its file and fills fields of it: every query name is `template` (the
+    /// form's file, which exists), `title` (the form has a title) or the id of one of its inputs, so a form whose field is renamed fails here, not
+    /// on a player's first report.
+    #[test]
+    fn every_field_of_the_address_is_one_of_the_issue_forms() {
+        let form_path = std::path::Path::new("../.github/ISSUE_TEMPLATE/problem.yml");
+        let form = std::fs::read_to_string(form_path).expect("the issue form .github/ISSUE_TEMPLATE/problem.yml");
+        let ids: Vec<&str> = form.lines().filter_map(|l| l.trim().strip_prefix("id: ")).collect();
+        let a = send_address(Some(0), "1.2.3", "abc", "ROUTE 1");
+        let query = a.split('?').nth(1).unwrap();
+        for part in query.split('&') {
+            let (name, value) = part.split_once('=').unwrap();
+            match name {
+                "template" => assert!(form_path.with_file_name(value).exists(), "the form {value} is not in .github/ISSUE_TEMPLATE"),
+                "title" => assert!(form.lines().any(|l| l.starts_with("title:")), "the form has no title"),
+                _ => assert!(ids.contains(&name), "the address fills {name}, which no input of the form has (inputs: {ids:?})"),
+            }
+        }
+        assert!(a.starts_with(SEND_PAGE));
     }
 
     /// RP-4: the rules in plain words, as OPTION names them.

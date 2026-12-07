@@ -7,6 +7,23 @@ use std::path::Path;
 /// number the notes of older versions say (design SETUP-BY-AREA 2.1, R4).
 const RECIPES: &str = include_str!("../../installer/recipes.json");
 
+/// What each import group is at on this PC ("firered=3, letsgo=7": the recipe number in each folder's import.json), for a crash-log entry;
+/// "none" when no import has been made.
+pub(super) fn recipes_on_disk(assets: &Path) -> String {
+    let Some(table) = serde_json::from_str::<serde_json::Value>(RECIPES).ok() else { return "unknown".into() };
+    let mut have: Vec<String> = Vec::new();
+    for r in table["recipes"].as_array().into_iter().flatten() {
+        let (Some(group), Some(folder)) = (r["group"].as_str(), r["folder"].as_str()) else { continue };
+        let folder = folder.strip_prefix("assets/").unwrap_or(folder);
+        let Ok(text) = std::fs::read_to_string(assets.join(folder).join("import.json")) else { continue };
+        let notes: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        if let Some(n) = notes.as_array().into_iter().flatten().find(|n| n["group"] == group).and_then(|n| n["recipe"].as_u64()) {
+            have.push(format!("{group}={n}"));
+        }
+    }
+    if have.is_empty() { "none".into() } else { have.join(", ") }
+}
+
 /// The line when the install lacks files its scenery manifest lists (assets of an older recipe, a Setup that did not finish): those places show
 /// FireRed's blocks (models.rs `scenery_from`), and the player is told why. Shown at every start while it is true; None for a whole install or none.
 pub(super) fn stale_scenery(assets: &Path) -> Option<String> {
