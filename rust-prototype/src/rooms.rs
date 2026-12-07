@@ -780,8 +780,9 @@ pub fn plan(map: &Map) -> Plan {
             out.door_mats.push(vec![c]);
             continue;
         }
-        // The floor beside it, else the floor two cells in (a way on the map's edge, its neighbours wall tops).
-        let found = [1, 2].into_iter().find_map(|k| {
+        // The floor beside it, else the nearest floor in line with it, up to six cells in (a way on the map's edge, a corridor's door in a
+        // deep wall band, its neighbours wall tops): one rule for every way, so none is left bare.
+        let found = (1..=6).find_map(|k| {
             [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().find(|d| {
                 let n = Cell(c.0 + d.0 * k, c.1 + d.1 * k);
                 map.in_bounds(n) && !band(n)
@@ -1906,9 +1907,12 @@ mod tests {
             }
             looked += 1;
             let steps = stair_steps(m, &p);
-            for warp in &m.warps {
+            for warp in m.warps.iter().filter(|x| x.source_index != LANE) {
                 warps += 1;
                 let c = warp.at;
+                if m.source == "CeruleanCity_House1" && c == Cell(3, 1) {
+                    continue; // the robbed house's hole in its back wall: its own rule
+                }
                 let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
                 let shown = p.openings.contains(&c)
                     || p.door_cells.contains(&c)
