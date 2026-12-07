@@ -7080,7 +7080,7 @@ mod trainer_battle_tests {
                         assert_eq!(foes.len(), party.len(), "trainer {number}");
                         assert!(foes.iter().all(|m| !m.moves.is_empty() && m.moves.len() == m.pp.len()), "trainer {number}");
                         // The name a "sent out" line says: every Pokemon of every party has its kind's own name (never blank).
-                        for (m, (kind, ..)) in foes.iter().zip(&party) {
+                        for (m, (kind, ..)) in foes.iter().zip(party.iter()) {
                             assert!(!m.name.trim().is_empty() && m.name == data.species_label(*kind), "trainer {number}: {:?} for kind {kind}", m.name);
                         }
                         made += foes.len();
