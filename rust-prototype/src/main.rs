@@ -603,11 +603,7 @@ fn main() {
     }
     // A smoke's old result file goes before anything can fail, so it cannot pass for this run's.
     smoke_report::clear(&base, &args);
-    let path = if base.join("data/world.json").exists() {
-        base.join("data/world.json")
-    } else {
-        PathBuf::from("data/world.json")
-    };
+    let path = firered_native_prototype::data_file(&base, "world.json");
     let data_from = std::time::Instant::now();
     let world = match World::load(&path) {
         Ok(w) => w,

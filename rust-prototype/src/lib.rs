@@ -6,6 +6,20 @@ use serde::{Deserialize, Serialize};
 pub fn game_data(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("FR3D_DATA_DIR")).join(name)
 }
+/// The data file the RUNNING game reads (world.json, art.json, battle_all.json): from the one data set (`FR3D_GAME_DATA`, the folder
+/// tools/make_data.ps1 made) whenever it is set, so a smoke or a dev run reads what the build compiled in and no copy in the tree can go
+/// stale; a player's game has none set and reads the `data` folder Setup made beside its exe (`base`), else the working folder's.
+pub fn data_file(base: &std::path::Path, name: &str) -> std::path::PathBuf {
+    data_file_from(std::env::var_os("FR3D_GAME_DATA").as_deref(), base, name)
+}
+/// `data_file` with the setting given (so a test need not set the process's).
+pub fn data_file_from(setting: Option<&std::ffi::OsStr>, base: &std::path::Path, name: &str) -> std::path::PathBuf {
+    if let Some(dir) = setting.filter(|d| !d.is_empty()) {
+        return std::path::Path::new(dir).join(name);
+    }
+    let beside = base.join("data").join(name);
+    if beside.is_file() { beside } else { std::path::Path::new("data").join(name) }
+}
 use std::collections::{HashMap, HashSet};
 pub mod actors;
 pub mod swim;
@@ -3561,5 +3575,26 @@ mod tests {
             assert!(e.land.is_some() && e.rock_smash.is_some(), "{id}: land and rock smash");
             assert_eq!((e.water.is_some(), e.fishing.is_some()), (water, water), "{id}: water and fishing where FireRed gives them");
         }
+    }
+}
+
+#[cfg(test)]
+mod data_file_tests {
+    use super::data_file_from;
+    use std::path::Path;
+
+    /// One data source: with FR3D_GAME_DATA set the game reads that folder and never the tree's or the exe's own copy, even when one is
+    /// there; unset (a player's game) it reads the copy beside its exe, else the working folder's.
+    #[test]
+    fn the_running_game_reads_the_one_data_set_when_it_is_named() {
+        let dir = std::env::temp_dir().join(format!("fr3d-data-file-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::write(dir.join("data").join("world.json"), "{}").unwrap();
+        let made = Path::new("made-folder");
+        assert_eq!(data_file_from(Some(made.as_os_str()), &dir, "world.json"), made.join("world.json"), "the named set wins over the copy beside the exe");
+        assert_eq!(data_file_from(None, &dir, "world.json"), dir.join("data").join("world.json"), "a player's game: the copy beside the exe");
+        assert_eq!(data_file_from(Some(std::ffi::OsStr::new("")), &dir, "world.json"), dir.join("data").join("world.json"), "an empty setting is no setting");
+        assert_eq!(data_file_from(None, &dir, "art.json"), Path::new("data").join("art.json"), "else the working folder's");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

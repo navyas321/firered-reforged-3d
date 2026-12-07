@@ -33,7 +33,7 @@ fn loaded() -> Option<&'static BattleData> {
     #[cfg(test)]
     let path = crate::game_data("battle_all.json");
     #[cfg(not(test))]
-    let path = std::path::PathBuf::from("data/battle_all.json");
+    let path = crate::data_file(&std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf)).unwrap_or_default(), "battle_all.json");
     DATA.get_or_init(|| BattleData::load(&path).ok()).as_ref()
 }
 /// The same data with Modern's numbers (BattleData::with_modern_numbers), made the first time a battle under the
