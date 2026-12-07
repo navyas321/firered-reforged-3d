@@ -27,6 +27,9 @@ SIGN = 0xE000
 MALE = 0xE001
 FEMALE = 0xE002
 VIEW = 0xE003
+CREATE = 0xE004
+KEY_N = 0xE005
+LAST = KEY_N
 WEIGHTS = [("Medium", 500, "Poppins-Medium.ttf", "fr3d-signs-medium.ttf"), ("Bold", 700, "Poppins-Bold.ttf", "fr3d-signs-bold.ttf")]
 
 
@@ -269,6 +272,38 @@ def design_view(m):
     return frame(pad, 0) + frame(pad + shift, shift), int(round(pad + shift + side + pad))
 
 
+def design_create(m):
+    """The PlayStation Create button as an icon (U+E004): three bars one over another, the height of the capitals."""
+    cap = m["cap_height"] or m["outer"][3]
+    bar = 0.2 * cap
+    width = 0.8 * cap
+    pad = 0.05 * cap
+    gap = (cap - 3 * bar) / 2
+    out = []
+    for i in range(3):
+        y0 = i * (bar + gap)
+        out.append(ink([(pad, y0 + bar, True), (pad + width, y0 + bar, True), (pad + width, y0, True), (pad, y0, True)]))
+    return out, int(round(width + 2 * pad))
+
+
+def design_key_n(m):
+    """The keyboard key N as a key cap (U+E005): a square frame holding the letter N, the height of the capitals."""
+    cap = m["cap_height"] or m["outer"][3]
+    stroke = 0.82 * m["stem"]
+    side = cap
+    pad = 0.05 * cap
+    x0 = pad
+    outer = [(x0, side, True), (x0 + side, side, True), (x0 + side, 0, True), (x0, 0, True)]
+    inner = [(x0 + stroke, stroke, True), (x0 + side - stroke, stroke, True), (x0 + side - stroke, side - stroke, True), (x0 + stroke, side - stroke, True)]
+    lo, hi = 0.28 * side, 0.72 * side
+    top, bottom = 0.72 * side, 0.28 * side
+    w = 0.9 * stroke
+    left = [(x0 + lo, top, True), (x0 + lo + w, top, True), (x0 + lo + w, bottom, True), (x0 + lo, bottom, True)]
+    right = [(x0 + hi - w, top, True), (x0 + hi, top, True), (x0 + hi, bottom, True), (x0 + hi - w, bottom, True)]
+    diagonal = [(x0 + lo, top, True), (x0 + lo + w * 1.3, top, True), (x0 + hi, bottom, True), (x0 + hi - w * 1.3, bottom, True)]
+    return [ink(outer), ink(inner)[::-1], ink(left), ink(right), ink(diagonal)], int(round(side + 2 * pad))
+
+
 def ink(c):
     """The contour wound clockwise, as TrueType ink is."""
     area = sum(c[i][0] * c[(i + 1) % len(c)][1] - c[(i + 1) % len(c)][0] * c[i][1] for i in range(len(c)))
@@ -343,8 +378,10 @@ def build(weight_name, weight_class, m):
     male, male_advance = design_male(m)
     female, female_advance = design_female(m)
     view, view_advance = design_view(m)
-    # glyph 0 is empty (.notdef); 1 the Poke Dollar sign, 2 the male sign, 3 the female sign, 4 the View button
-    glyphs = [(rounded(design(m)), m["advance"]), (rounded(male), male_advance), (rounded(female), female_advance), (rounded(view), view_advance)]
+    create, create_advance = design_create(m)
+    key_n, key_n_advance = design_key_n(m)
+    # glyph 0 is empty (.notdef); 1 the Poke Dollar sign, 2 the male sign, 3 the female sign, 4 the View button, 5 the Create button, 6 the N key
+    glyphs = [(rounded(design(m)), m["advance"]), (rounded(male), male_advance), (rounded(female), female_advance), (rounded(view), view_advance), (rounded(create), create_advance), (rounded(key_n), key_n_advance)]
     glyf, loca, hmtx, boxes = b"", struct.pack(">I", 0), struct.pack(">Hh", 0, 0), []
     loca += struct.pack(">I", 0)
     for contours, advance in glyphs:
@@ -360,16 +397,16 @@ def build(weight_name, weight_class, m):
     head = struct.pack(">IIIIHHqqhhhhHHhhh", 0x00010000, 0x00010000, 0, 0x5F0F3CF5, 0x000B, upm, 0, 0, x_min, y_min, x_max, y_max,
                        1 if weight_name == "Bold" else 0, 8, 2, 1, 0)
     hhea = struct.pack(">IhhhHhhhhhhhhhhhH", 0x00010000, m["ascent"], m["descent"], m["line_gap"], advance, x_min, 0,
-                       x_max, 1, 0, 0, 0, 0, 0, 0, 0, 5)
-    maxp = struct.pack(">IHHHHHHHHHHHHHH", 0x00010000, 5, points, max(len(cs) for cs, _ in glyphs), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+                       x_max, 1, 0, 0, 0, 0, 0, 0, 0, 7)
+    maxp = struct.pack(">IHHHHHHHHHHHHHH", 0x00010000, 7, points, max(len(cs) for cs, _ in glyphs), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
     sel = 0x20 if weight_name == "Bold" else 0x40
     os2 = struct.pack(">HhHHH", 4, advance, weight_class, 5, 0) + struct.pack(">8h", *([0] * 8)) + struct.pack(">hhh", 0, 0, 0)
-    os2 += bytes(10) + struct.pack(">IIII", 0, 1 << 28, 0, 0) + b"FR3D" + struct.pack(">HHH", sel, SIGN, VIEW)
+    os2 += bytes(10) + struct.pack(">IIII", 0, 1 << 28, 0, 0) + b"FR3D" + struct.pack(">HHH", sel, SIGN, LAST)
     os2 += struct.pack(">hhh", *m["typo"]) + struct.pack(">HH", *m["win"]) + struct.pack(">II", 0, 0)
     os2 += struct.pack(">hhHHH", m["x_height"], m["cap_height"], 0, 0x20, 0)
     assert len(os2) == 96, len(os2)
-    # cmap: one format 4 subtable for the Windows Unicode BMP: U+E000 to U+E003 -> glyphs 1 to 4.
-    sub = struct.pack(">HHHHHHH", 4, 32, 0, 4, 4, 1, 0) + struct.pack(">HH", VIEW, 0xFFFF) + struct.pack(">H", 0)
+    # cmap: one format 4 subtable for the Windows Unicode BMP: U+E000 to U+E005 -> glyphs 1 to 6.
+    sub = struct.pack(">HHHHHHH", 4, 32, 0, 4, 4, 1, 0) + struct.pack(">HH", LAST, 0xFFFF) + struct.pack(">H", 0)
     sub += struct.pack(">HH", SIGN, 0xFFFF) + struct.pack(">HH", (1 - SIGN) & 0xFFFF, 1) + struct.pack(">HH", 0, 0)
     assert len(sub) == 32
     cmap = struct.pack(">HH", 0, 1) + struct.pack(">HHI", 3, 1, 12) + sub

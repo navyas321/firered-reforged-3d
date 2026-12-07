@@ -70,7 +70,7 @@ pub(super) fn button(role: Role, d: Device) -> String {
 pub(super) fn words(intro: &Intro, w: Words) -> String {
     match w {
         Words::FireRed(label) => intro.pages(label, "", "").map(|p| p.join(" ").replace('\n', " ")).unwrap_or_default(),
-        Words::Own(s) => s.to_string(),
+        Words::Own(s) => firered_native_prototype::select_text(s),
     }
 }
 

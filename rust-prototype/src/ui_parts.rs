@@ -631,7 +631,12 @@ pub fn glyph(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
 fn glyph_look(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, accent: Option<Accent>) {
     // The View button is its own sign (SELECT of the game), not the word.
     let sign = firered_native_prototype::VIEW_SIGN.to_string();
-    let label = if label == "View" { sign.as_str() } else { label };
+    let create = firered_native_prototype::CREATE_SIGN.to_string();
+    let label = match label {
+        "View" => sign.as_str(),
+        "Create" => create.as_str(),
+        other => other,
+    };
     let round_glyph = label.chars().count() == 1;
     let mut g = p.spawn((
         Node {

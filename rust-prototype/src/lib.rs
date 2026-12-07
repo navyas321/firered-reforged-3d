@@ -182,6 +182,48 @@ pub const FEMALE_SIGN: char = '\u{E002}';
 /// The View button's sign (SELECT of the game on a controller), drawn by the signs fonts: two overlapping frames, as the button is
 /// marked. A text that names SELECT carries it (money_sign.rs lays it out), as a text names A by the A glyph.
 pub const VIEW_SIGN: char = '\u{E003}';
+/// The PlayStation Create button's sign, and the keyboard's N key as a key cap: what a text that names SELECT shows on those devices.
+pub const CREATE_SIGN: char = '\u{E004}';
+pub const KEY_N_SIGN: char = '\u{E005}';
+
+/// The device a player is using, which decides how SELECT is drawn (the prompts switch the same way).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SelectDevice {
+    Keyboard,
+    Xbox,
+    PlayStation,
+}
+
+/// The sign a text shows for SELECT on `device`: the N key cap, View, or Create. A keyboard player never gets a controller's sign.
+pub fn select_sign(device: SelectDevice) -> char {
+    match device {
+        SelectDevice::Keyboard => KEY_N_SIGN,
+        SelectDevice::Xbox => VIEW_SIGN,
+        SelectDevice::PlayStation => CREATE_SIGN,
+    }
+}
+
+/// A text written with `VIEW_SIGN` for SELECT, as `device` shows it.
+pub fn for_device(text: &str, device: SelectDevice) -> String {
+    text.replace(VIEW_SIGN, &select_sign(device).to_string())
+}
+
+static IN_USE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Records the device in use (the controller pad's update does, every frame).
+pub fn use_device(device: SelectDevice) {
+    IN_USE.store(device as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The text as the device in use shows it (`for_device`).
+pub fn select_text(text: &str) -> String {
+    let device = match IN_USE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => SelectDevice::Xbox,
+        2 => SelectDevice::PlayStation,
+        _ => SelectDevice::Keyboard,
+    };
+    for_device(text, device)
+}
 
 /// FireRed's own money character, as the importers write it in the data's texts.
 const FIRERED_MONEY: char = '\u{a5}';

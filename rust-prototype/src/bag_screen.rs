@@ -629,7 +629,7 @@ pub(super) fn controls(
         if let (Effect::Register, Some((id, _))) = (effect.clone(), current) {
             // The item is on SELECT or off it (D-565: up to four); with four on it already, the BAG says so and nothing changes.
             if !session.state.toggle_registered(id) {
-                bag.mode = Mode::Message(SELECT_FULL.to_string());
+                bag.mode = Mode::Message(firered_native_prototype::select_text(SELECT_FULL));
             }
         }
         if let (Effect::Toss(n), Some((id, _))) = (effect.clone(), current) {

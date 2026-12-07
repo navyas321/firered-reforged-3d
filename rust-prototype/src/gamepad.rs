@@ -858,6 +858,14 @@ pub(super) fn translate(
         pad.style = style;
     }
     pad.active = pad.gate.pad_prompts;
+    // The texts that name SELECT follow the device in use.
+    firered_native_prototype::use_device(if !pad.shows_pad() {
+        firered_native_prototype::SelectDevice::Keyboard
+    } else if pad.style_in_use() == Style::PlayStation {
+        firered_native_prototype::SelectDevice::PlayStation
+    } else {
+        firered_native_prototype::SelectDevice::Xbox
+    });
 }
 
 /// The input trail file next to the config file: `config.ini` -> `input-trail.txt` (a test run's

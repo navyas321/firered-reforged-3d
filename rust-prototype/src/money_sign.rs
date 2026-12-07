@@ -81,15 +81,23 @@ mod tests {
         }
     }
 
-    /// The View button's sign (U+E003, where a text names SELECT) lays out from the signs font of the text's weight too, with a width.
+    /// SELECT is drawn by the device in use: the N key cap on the keyboard, View on an Xbox pad, Create on a PlayStation pad; each lays
+    /// out from the signs font of the text's weight with a width, and a keyboard text never holds a pad's sign.
     #[test]
-    fn the_view_sign_lays_out_from_the_signs_font() {
-        let text = format!("use {} now", firered_native_prototype::VIEW_SIGN);
-        for (poppins, weight) in [(crate::ui_tokens::POPPINS_MEDIUM, 500), (crate::ui_tokens::POPPINS_BOLD, 700)] {
-            let glyphs = lay_out(poppins, &text, 20.);
-            let (family, w, width) = &glyphs[4];
-            assert!(family.starts_with("FR3D Signs") && *w == weight && *width > 8., "{glyphs:?}");
+    fn select_is_drawn_by_the_device_in_use() {
+        use firered_native_prototype::{for_device, SelectDevice as D, CREATE_SIGN, KEY_N_SIGN, VIEW_SIGN};
+        let written = format!("use {VIEW_SIGN} now");
+        for (device, sign) in [(D::Keyboard, KEY_N_SIGN), (D::Xbox, VIEW_SIGN), (D::PlayStation, CREATE_SIGN)] {
+            let text = for_device(&written, device);
+            assert_eq!(text, format!("use {sign} now"));
+            for (poppins, weight) in [(crate::ui_tokens::POPPINS_MEDIUM, 500), (crate::ui_tokens::POPPINS_BOLD, 700)] {
+                let glyphs = lay_out(poppins, &text, 20.);
+                let (family, w, width) = &glyphs[4];
+                assert!(family.starts_with("FR3D Signs") && *w == weight && *width > 8., "{device:?}: {glyphs:?}");
+            }
         }
+        let keyboard = for_device(&written, D::Keyboard);
+        assert!(!keyboard.contains(VIEW_SIGN) && !keyboard.contains(CREATE_SIGN), "a keyboard player sees no pad glyph");
     }
 
     /// The two fonts checked in are what tools/make_signs_font.py makes (the script's own --check): a font drawn by hand

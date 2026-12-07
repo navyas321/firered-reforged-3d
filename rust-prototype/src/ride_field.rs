@@ -176,7 +176,7 @@ fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fish
     let list = session.state.registered();
     match list.as_slice() {
         [] => {
-            sim.game.dialogue = Some((String::new(), vec![NOTHING_REGISTERED.to_string()], 0));
+            sim.game.dialogue = Some((String::new(), vec![firered_native_prototype::select_text(NOTHING_REGISTERED)], 0));
             None
         }
         // One item: FireRed's own SELECT, at once.
