@@ -942,7 +942,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 88;
+const EXPECTED_CHECKS: usize = 90;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -1980,7 +1980,65 @@ pub(super) fn pad_smoke(
             t.check("B closes the start menu again", !menu.open, format!("start menu open = {}", menu.open));
             t.wait = 5;
         }
-        70 => {
+        // The owner's way (receipts 2026-12-06: Y does not open the BOXES on his controller): the POKeMON screen opened from the field by X
+        // (West, the "X TEAM" hint, not from the start menu), then Y as a real tap of about 8 frames, through the same raw gamepad events.
+        70 => match t.mark.as_str() {
+            "" => {
+                t.step = 70;
+                out.push(b(B::West, 1.0));
+                t.mark = "w".into();
+                t.wait = 3;
+            }
+            "w" => {
+                t.step = 70;
+                out.push(b(B::West, 0.0));
+                t.mark = "open".into();
+                t.wait = 40;
+            }
+            "open" => {
+                t.step = 70;
+                t.check("X on the field opens the POKéMON screen", team.open && !menu.open, format!("team {}, start menu {}, mode {:?}", team.open, menu.open, team.mode));
+                out.push(b(B::North, 1.0));
+                t.mark = "y".into();
+                t.wait = 8;
+            }
+            "y" => {
+                t.step = 70;
+                out.push(b(B::North, 0.0));
+                t.mark = "after".into();
+                t.wait = 12;
+            }
+            "after" => {
+                t.step = 70;
+                let bar: Vec<String> = team_shown.shown.prompts.iter().map(|(g, a)| format!("{g} {a}")).collect();
+                t.check(
+                    "Y on the POKéMON screen opened from the field opens the BOXES",
+                    boxes.open,
+                    format!("boxes open {}; team open {}, mode {:?}, picked {:?}, order {}; pad.held {:?}; bar {bar:?}", boxes.open, team.open, team.mode, team.picked, team.order, pad.held),
+                );
+                t.mark = "close".into();
+            }
+            "close" => {
+                t.step = 70;
+                if boxes.open || team.open {
+                    out.push(b(B::East, 1.0));
+                    t.mark = "close_up".into();
+                    t.wait = 3;
+                } else {
+                    t.mark = "end".into();
+                }
+            }
+            "close_up" => {
+                t.step = 70;
+                out.push(b(B::East, 0.0));
+                t.mark = "close".into();
+                t.wait = 15;
+            }
+            _ => {
+                t.mark.clear();
+            }
+        },
+        71 => {
             out.push(RawGamepadEvent::Connection(GamepadConnectionEvent::new(e, GamepadConnection::Disconnected)));
             t.wait = 10;
         }
