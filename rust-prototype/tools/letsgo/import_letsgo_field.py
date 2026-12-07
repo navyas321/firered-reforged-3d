@@ -1792,7 +1792,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
              else [])        # (a model-ground map keeps its model's water; CE-5: the cells it leaves dry are ponds)
     # R1b (0.18.0): where the area has a water file the one sea shows over those cells and no pond is written (a second water at another level
     # was the "two types of water"): the cells' ground goes down to a bed under the sea's level, the same half unit under it a pond's bed is.
-    has_sea = (not firered) and any(water_files(models.field, md['area']) for md in md_list)
+    has_sea = (not firered) and mid in HARBOUR_MAPS and any(water_files(models.field, md['area']) for md in md_list)      # D-629: the harbour maps' rule only
     pond_count = len(ponds)
     ponds, beds = harbour_rules.one_water(has_sea, ponds, sea_levels)
     if has_sea and pond_count:
@@ -2151,6 +2151,8 @@ def _sea_level(path, mid):
     # dock is made without sea quads (None), never a crash that stops the whole field import.
     with open(path, 'rb') as fh:
         data = fh.read()
+    if len(data) < 20:
+        return None      # a plan pass (FR3D_FIELD_TWO_PASS) leaves an empty file for each scene: no sea level to read
     doc = json.loads(data[20:20 + int.from_bytes(data[12:16], 'little')])
     flat = [a['min'][1] for a in doc['accessors'] if a.get('type') == 'VEC3' and a.get('min') and a['min'][1] == a['max'][1]]
     if not flat:

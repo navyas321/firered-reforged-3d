@@ -745,6 +745,14 @@ def cells_of(fm, letters):
     return {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch in letters}
 
 
+HARBOUR_IDS = ('vermilion', 'ssanne_exterior')      # D-629: the harbour's own rules (R6, R1b) are the harbour maps'; every other map imports as it did
+
+
+def harbour(fm):
+    """True for a harbour map (the dock and Vermilion): the rules that are the harbour's (a shore fence, a fill scaled to its cell) are not the other maps'."""
+    return fm.get('id') in HARBOUR_IDS
+
+
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
     a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
@@ -762,7 +770,7 @@ def fill_kind(fm, x, z):
             # A building's own cells its Let's Go building leaves bare take undergrowth (the kit's rule, WR-3): a
             # second building on them would be a building FireRed does not have.
             return 'tree'
-    if any(0 <= x + dx < w and 0 <= z + dz < len(fm['tiles']) and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+    if harbour(fm) and any(0 <= x + dx < w and 0 <= z + dz < len(fm['tiles']) and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
         return 'fence'
     return 'rock'
 
@@ -928,11 +936,11 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0)
             for n, _ in pool:
                 order.setdefault(n, len(order))
             ranked = sorted(pool, key=lambda s: (order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
-            chosen = next(((n, t, k) for n, t in ranked for k in [cell_fit(t) * f for f in FILL_SCALES] if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
+            chosen = next(((n, t, k) for n, t in ranked for k in [(cell_fit(t) if harbour(fm) else 1.0) * f for f in FILL_SCALES] if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
             shrunk = chosen is None
             intrudes = 0
             if shrunk:
-                chosen = next(((n, t, k) for n, t in ranked for k in [cell_fit(t) * f for f in FILL_SHRINK] if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
+                chosen = next(((n, t, k) for n, t in ranked for k in [(cell_fit(t) if harbour(fm) else 1.0) * f for f in FILL_SHRINK] if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
                 if chosen is None:
                     out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
                     continue

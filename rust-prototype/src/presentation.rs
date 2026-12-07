@@ -3743,7 +3743,7 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
             && (tree || scenery.heights.get(m.id.as_str()).is_some_and(|g| scenery.scenes.contains_key(m.id.as_str()) && g.covered(cell.0, cell.1) >= 0.5));
         // S11: the ship lying at her berth is solid at her real height (the camera on the gangway's last cells stands south of the player,
         // where the hull is): the boom ends before it and the view lifts over the player.
-        let hull = scenery.berths.get(&m.id).is_some_and(|b| {
+        let hull = letsgo && !scenery.hull_gone.load(std::sync::atomic::Ordering::Relaxed) && scenery.berths.get(&m.id).is_some_and(|b| {
             let f = b.footprint();
             px >= f[0] && px <= f[2] && pz >= f[1] && pz <= f[3] && point.y < b.top
         });

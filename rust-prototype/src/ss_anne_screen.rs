@@ -57,12 +57,18 @@ pub(super) fn update(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut placed: Query<(&mut Transform, &mut Visibility), With<ShipPart>>,
-    mut berthed: Query<(&super::presentation::LetsGoScene, &mut Transform), Without<ShipPart>>,
-    mut applied: Local<f32>,
+    mut berthed: Query<(Entity, &super::presentation::LetsGoScene, &mut Transform), Without<ShipPart>>,
+    mut applied: Local<std::collections::HashMap<Entity, (f32, f32)>>,
 ) {
     // The ship is there while its object is: on the harbour's map, with its hide flag clear.
+    // The berth's ship is there while her scene is (rebuild takes it away with her hide flag, or with the scenery off): the camera's boom
+    // is cut short by her hull only then.
+    let berth_scene = scenery.berths.get(HARBOUR).map(|b| b.scene);
+    let present = berthed.iter().any(|(_, scene, _)| scene.0 == HARBOUR && Some(scene.1) == berth_scene);
+    scenery.hull_gone.store(!present, std::sync::atomic::Ordering::Relaxed);
     let boat = (s.game.map == HARBOUR).then(|| field.actors.actors.iter().find(|a| a.present && a.object.graphics == PICTURE)).flatten();
     let Some(boat) = boat else {
+        applied.clear();
         if let Some(old) = draw.parts.take() {
             for e in [old.ship, old.wake].into_iter().chain(old.puffs) {
                 c.entity(e).despawn();
@@ -115,14 +121,18 @@ pub(super) fn update(
     };
     if let Some(b) = berth {
         let want = if d.begun() { along(d.boat_offset()) } else { 0. };
-        let mut found = false;
-        for (scene, mut t) in &mut berthed {
+        // What was moved is remembered per scene with the x it left: a rebuild (presentation::rebuild, after a Continue, a New Game or
+        // a border) puts the scene back to its absolute place, so an x that is not the one left means nothing of the move is applied.
+        let mut seen = Vec::new();
+        for (e, scene, mut t) in &mut berthed {
             if scene.0 == HARBOUR && (scene.1 == b.scene || scenery.rides_ship.get(HARBOUR).is_some_and(|r| r.contains(&scene.1))) {
-                t.translation.x += want - *applied;
-                found = true;
+                let done = applied.get(&e).filter(|(_, x)| (t.translation.x - x).abs() < 1e-4).map_or(0., |(a, _)| *a);
+                t.translation.x += want - done;
+                applied.insert(e, (want, t.translation.x));
+                seen.push(e);
             }
         }
-        *applied = if found { want } else { 0. };
+        applied.retain(|e, _| seen.contains(e));
     }
     let mut place = |e: Entity, at: Vec3, scale: Option<Vec3>, shown: bool| {
         if let Ok((mut t, mut v)) = placed.get_mut(e) {
