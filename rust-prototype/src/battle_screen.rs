@@ -1001,6 +1001,14 @@ impl Screen {
             Action::Slot(slot) if self.team.as_ref().is_some_and(|t| t.item.is_some()) => self.pick_for_item(slot, session),
             Action::Slot(slot) => self.pick(slot, session),
             Action::Forget(choice) if self.item_move.is_some() => {
+                // An HM's move stays: the line, and the choice is still open.
+                if let Some((m, mon)) = self.item_move.as_ref().zip(session.state.party.get(self.item_move.as_ref().map_or(0, |m| m.slot))) {
+                    if choice < 4 && firered_native_prototype::learn::forget_refusal(&session.data, mon, choice).is_some() {
+                        self.error = firered_native_prototype::learn::HM_MOVE_CANT_BE_FORGOTTEN.to_string();
+                        let _ = m;
+                        return;
+                    }
+                }
                 let Some(m) = self.item_move.take() else { return };
                 // The fifth button is CANCEL: back to the BAG, nothing used.
                 if choice < 4 {
@@ -1009,6 +1017,12 @@ impl Screen {
             }
             // One press of a move's button picks it and asks to confirm (FireRed's forgetting cannot be undone); "Do not learn" answers at once.
             Action::Forget(choice) if choice < 4 && !self.learn.is_empty() => {
+                // An HM's move stays: the line, and the choice is still open.
+                let held = self.learn.front().and_then(|a| session.state.party.get(a.slot));
+                if held.is_some_and(|mon| firered_native_prototype::learn::forget_refusal(&session.data, mon, choice).is_some()) {
+                    self.error = firered_native_prototype::learn::HM_MOVE_CANT_BE_FORGOTTEN.to_string();
+                    return;
+                }
                 if let Some(ask) = self.learn.front_mut() {
                     ask.cursor = choice;
                     ask.confirm = Some((choice, true));

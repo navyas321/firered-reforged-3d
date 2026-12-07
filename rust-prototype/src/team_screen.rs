@@ -1228,6 +1228,11 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
         // The NEW card (the fifth) is "do not learn".
         (Mode::RememberForget(_, 4), Press::Confirm) => team.mode = Mode::Remember(0),
         (Mode::RememberForget(..), Press::Back) => team.mode = Mode::Remember(0),
+        (Mode::RememberForget(_, c), Press::Confirm) if firered_native_prototype::learn::forget_refusal(data, m, c).is_some() => {
+            // An HM's move stays: the line, and the choice is still open.
+            super::sound_device::ask("menu.refuse");
+            team.note = Some(firered_native_prototype::learn::HM_MOVE_CANT_BE_FORGOTTEN.to_string());
+        }
         (Mode::RememberForget(mv, c), Press::Confirm) => {
             if let Ok(Some(old)) = firered_native_prototype::learn::remember(data, m, mv, Some(c)) {
                 team.note = Some(format!("{name} forgot {}. {name} learned {}!", label(old), label(mv)));
@@ -1673,6 +1678,14 @@ mod tests {
             // Forgetting one to learn it closes the MOVE MEMORY: back on the MOVES page with the line, the move learned.
             let want = firered_native_prototype::learn::rememberable(&session.data, &session.state.party[0])[0];
             press(&mut team, &mut session, a, "A on the move again", &mut said);
+            // An HM's move in the picked slot: FireRed's line, and the five cards are still open.
+            let kept = session.state.party[0].moves[0];
+            session.state.party[0].moves[0] = d.ids["MOVE_CUT"];
+            press(&mut team, &mut session, a, "A on an HM's move", &mut said);
+            assert!(matches!(team.mode, Mode::RememberForget(..)), "{:?}", team.mode);
+            assert_eq!(team.note.as_deref(), Some(firered_native_prototype::learn::HM_MOVE_CANT_BE_FORGOTTEN));
+            press(&mut team, &mut session, a, "A on the line", &mut said);
+            session.state.party[0].moves[0] = kept;
             press(&mut team, &mut session, a, "A on the first of the five", &mut said);
             assert_eq!(team.mode, Mode::Summary(2), "a learned move closes the list: {said:?}");
             assert!(team.note.as_deref().is_some_and(|n| n.contains("learned")), "{:?}", team.note);
