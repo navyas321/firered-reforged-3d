@@ -469,7 +469,8 @@ fn look19_script() -> Vec<Step> {
         ("route24", 20, 9, "ride-look19-r24-3-east"),
         ("route24", 11, 17, "ride-look19-r24-4-bridge"),
     ];
-    let mut v = vec![Step::Wait(40)];
+    // The first place only loads the map and its scenery (its stills drew the sky): a first stand at the first place, unpictured, lets the ground draw.
+    let mut v = vec![Step::Wait(40), Step::Place(PLACES[0].0, PLACES[0].1, PLACES[0].2, Cell(0, -1)), Step::Scenery, Step::Wait(240)];
     for (map, x, y, name) in PLACES {
         v.push(Step::Place(map, x, y, Cell(0, -1)));
         v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
