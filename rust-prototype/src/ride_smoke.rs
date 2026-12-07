@@ -117,6 +117,9 @@ enum Step {
     /// data, none listed by hand), each entered at its spawn cell and pictured from four sides and above (tour-<map>-n|e|s|w|top.png); the
     /// runner makes one contact sheet per map from them. `FR3D_TOUR_FROM` and `FR3D_TOUR_COUNT` cut the list into batches.
     TourAll,
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=capture`): one picture at each place a list names (the census's world-look records): the file `FR3D_CAPTURE_LIST`,
+    /// a line per picture `name|map|x|y`, each placed and pictured as `<name>.png`.
+    Capture,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=follower`): a Story game with a PIDGEY that follows him, on Route 1.
     SetupFollower,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=clock`): hold the game's hour (the hidden `--hour` switch, set by the script) and let the light settle.
@@ -189,6 +192,9 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tour") {
             return Self { result: enabled.then_some(result), script: tour_script(), min_checks: 19 + 19 + 7, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("capture") {
+            return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Capture], min_checks: 1, max_frames: 2_000_000, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tourall") {
             return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::TourAll], min_checks: 1, max_frames: 4_000_000, ..default() };
@@ -985,6 +991,60 @@ pub(super) fn drive(
             };
             sm.check(name, ok, detail);
             sm.next();
+        }
+        Step::Capture => {
+            if sm.tour.is_empty() && sm.tour_i == 0 && sm.tour_reachable == 0 {
+                let list = std::env::var("FR3D_CAPTURE_LIST").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+                sm.tour = list.lines().map(str::trim).filter(|l| l.split('|').count() == 4).map(str::to_string).collect();
+                sm.tour_reachable = sm.tour.len().max(1);
+                p.third_person = true;
+                p.wild_encounters = false;
+                p.roaming = false;
+                sm.t = 0;
+                return;
+            }
+            let Some(line) = sm.tour.get(sm.tour_i).cloned() else {
+                let ok = sm.tour_failed.is_empty();
+                sm.check("capture: every place was pictured", ok, format!("{} pictured, failed {:?}", sm.tour_reached.len(), sm.tour_failed));
+                sm.next();
+                return;
+            };
+            let parts: Vec<&str> = line.split('|').collect();
+            let (name, map) = (parts[0].to_string(), parts[1].to_string());
+            let cell = Cell(parts[2].parse().unwrap_or(0), parts[3].parse().unwrap_or(0));
+            if !s.world.maps.iter().any(|m| m.id == map) {
+                sm.tour_failed.push((name, format!("no map {map}")));
+                sm.tour_i += 1;
+                sm.t = 0;
+                return;
+            }
+            if sm.t == 1 {
+                s.place(&map, cell, Some(Cell(0, 1)));
+                p.angle = 0.;
+                p.pitch = 0.42;
+                sm.sub = 0;
+            } else if sm.t > 1 && sm.sub == 0 {
+                let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
+                let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
+                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
+                if ready {
+                    sm.sub = 1;
+                    sm.walked = Some(u64::from(sm.t));
+                } else if sm.t > 1800 {
+                    sm.tour_failed.push((name, "its scenery was not loaded after 1800 frames".to_string()));
+                    sm.tour_i += 1;
+                    sm.t = 0;
+                }
+            } else if sm.sub == 1 {
+                let local = sm.t - sm.walked.unwrap_or(0) as u32;
+                if local == 12 {
+                    shot(sm, &mut c, &name);
+                } else if local >= 20 {
+                    sm.tour_reached.push(name);
+                    sm.tour_i += 1;
+                    sm.t = 0;
+                }
+            }
         }
         Step::TourAll => {
             let env_n = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok());
