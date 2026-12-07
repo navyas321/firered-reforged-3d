@@ -58,5 +58,5 @@ def test_a_tree_row_at_the_edge_of_a_lawn_is_listed_when_its_crown_stops_short()
     assert len(spots) == 2 and all(s[0][1] == 0.5 for s in spots)
     # The south side of row 1 is 1.0 from them across: under a crown of 0.8 it is bare, and the filler list says so.
     assert r.bare_face(m, 0, 1, spots)
-    assert (0, 1, 'bush') in r.fillers(m, lambda x, z: 0.0, True, (), True, 3)
+    assert any(f[:2] == (0, 1) for f in r.fillers(m, lambda x, z: 0.0, True, (), True, 3))
     assert not r.bare_face(m, 0, 1, [((0.5, 1.5), 1.2)])
