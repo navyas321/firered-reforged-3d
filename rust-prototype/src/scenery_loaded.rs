@@ -185,7 +185,7 @@ mod tests {
             ("room", kinds("MAP_TYPE_INDOOR", true)),
         ];
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin))
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin, bevy::transform::TransformPlugin))
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .init_asset::<Image>()
@@ -194,7 +194,11 @@ mod tests {
             .register_type::<Mesh3d>()
             .register_type::<Transform>()
             .register_type::<GlobalTransform>()
+            .register_type::<bevy::transform::components::TransformTreeChanged>()
             .register_type::<Visibility>()
+            .register_type::<bevy::camera::visibility::InheritedVisibility>()
+            .register_type::<bevy::camera::visibility::ViewVisibility>()
+            .register_type::<bevy::camera::visibility::VisibilityClass>()
             .insert_resource(Simulation {
                 went_through: false,
                 free: firered_native_prototype::free::Controller::new(&game),
@@ -251,7 +255,8 @@ mod tests {
             let lg = want > 0;
             let tag = presentation::map_tag(&map);
             let mut turned_true_at = None;
-            let mut first = true;
+            // Before the place is built at all (the frame the player arrives, before any system has run) the signal is not true for it.
+            assert!(!app.world().resource::<SceneryLoaded>().is(&map), "{what} {map}: true before the place is built");
             for frame in 0..4000 {
                 std::thread::sleep(std::time::Duration::from_millis(5));
                 app.update();
@@ -263,10 +268,6 @@ mod tests {
                 let unmade = w.query::<(&SceneRoot, Has<SceneInstance>, &presentation::MapPiece)>().iter(w).filter(|(_, instanced, p)| !*instanced && p.0 != 0).count()
                     + w.query::<(&SceneRoot, Has<SceneInstance>, &presentation::LetsGoScene)>().iter(w).filter(|(_, instanced, _)| !*instanced).count();
                 let drawn = made.len() == want && made.iter().all(|m| *m) && (pieces > 0 || lg) && unmade == 0;
-                if first {
-                    assert!(!signal, "{what} {map}: the signal is not true in the frame the player arrives");
-                    first = false;
-                }
                 // True ONLY once the scenery is there: never ahead of it.
                 assert!(!signal || drawn, "{what} {map}: the signal is true at frame {frame} with {} of {want} scene(s) made and shown, {pieces} piece(s), {unmade} scene(s) not instanced", made.len());
                 if signal {
@@ -276,7 +277,8 @@ mod tests {
                 assert!(w.resource::<SceneryLoaded>().failed.is_empty(), "{what} {map}: a fixture file failed: {:?}", w.resource::<SceneryLoaded>().failed);
             }
             let at = turned_true_at.unwrap_or_else(|| panic!("{what} {map}: the signal never turned true; it waits for {:?}", app.world().resource::<SceneryLoaded>().waiting));
-            assert!(at > 0, "{what} {map}: true only after frames, not at once");
+            // Scenery made by the rebuild itself (blocks, no scene files) is drawn in that frame; one with scene files takes frames to load.
+            assert!(!lg || at > 0, "{what} {map}: scene files take frames to load, the signal cannot be true at once");
         }
     }
 }
