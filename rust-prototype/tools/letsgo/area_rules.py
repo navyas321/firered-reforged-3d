@@ -677,11 +677,29 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0):
             name, t, k = chosen
             add_taken(fm, t, x, z, k, ground, taken, ways)
             p = t['parts'][0]
+            low = min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri)
+            if kind == 'fence':
+                low = fence_base(name, t, pool)
             out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, source=dict(
                 model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
-                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3))))
+                low=round(low, 3))))
     return out
+
+FENCE_BASE_REACH = 1.5   # tiles: the parts of one fence section lie within this of each other
+
+
+def fence_base(model, thing, pool):
+    """A fence is a thing per part (a post, a rail), and a part stands on the ground by its own lowest point: a rail
+    (whose lowest point is its rail height) stood on the ground lay there, a green tube beside upright posts. The base of a
+    fence part is that of its section: the lowest point of the fence parts of the same model within FENCE_BASE_REACH of it
+    (its posts), so every part keeps its own height above the posts' feet."""
+    cx, cz = thing['centre']
+    lows = [min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri) for n, t in pool
+            if n == model and math.hypot(t['centre'][0] - cx, t['centre'][1] - cz) <= FENCE_BASE_REACH]
+    own = min(v[1] for q in thing['parts'] for _, tri in q['tris'] for v in tri)
+    return min(lows + [own])
+
 
 def is_cliff_face(p):
     """S-28: a piece made of a Let's Go cliff material (cliff01_com_..., a terrain wall) is no rock: stood on a blocked cell as a

@@ -103,6 +103,19 @@ def test_a_fill_stays_off_the_cells_one_walks_on():
     assert out[0]['source'] is None and out[0]['dropped'], out
 
 
+def test_a_fence_rail_keeps_its_height_above_the_posts_it_stands_on():
+    # A fence is a thing per part and stood on the ground by its own lowest point: a rail (low 0.8) lay on the ground beside upright posts
+    # (low 0.47) as a tube. Every part of a fence stands by its section's base (the lowest part within reach: the posts' feet).
+    fm = made_map(['X'], tree_metatiles=[])
+    fm['cells'] = [world_fit.FENCES[0]]
+    rail = dict(kind='fence', parts=[part('fence', (5.0, 5.0), size=0.2, low=0.8)], centre=(5.0, 5.0))
+    post = dict(kind='fence', parts=[part('fence', (5.5, 5.0), size=0.05, low=0.47)], centre=(5.5, 5.0))
+    far_post = dict(kind='fence', parts=[part('fence', (40.0, 5.0), size=0.05, low=0.0)], centre=(40.0, 5.0))
+    out = area_rules.fill(fm, [[0.0]], [('own', [rail, post, far_post])], [])
+    assert out[0]['kind'] == 'fence' and out[0]['source']['at'] == [5.0, 5.0], out
+    assert out[0]['source']['low'] == 0.47, "the rail stands at the posts' feet, so it keeps its height: %s" % out[0]['source']
+
+
 def test_nothing_covers_a_way_in():
     # S-3: a crown above head height is fine over an ordinary path cell, not over the two cells before a door.
     fm = made_map(['X..'], tree_metatiles=[5])
