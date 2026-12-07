@@ -94,6 +94,13 @@ mod tests {
         format!(r#""recipe":{n}"#)
     }
 
+    /// A note as this version's Setup writes it: the frozen number and every row of the group by its id.
+    fn whole(table: &serde_json::Value, group: &str) -> String {
+        let r = table["recipes"].as_array().unwrap().iter().find(|r| r["group"] == group).unwrap();
+        let ids: Vec<&str> = r["rows"].as_array().unwrap().iter().filter_map(|row| row["id"].as_str()).collect();
+        format!(r#""recipe":{},"rows":{}"#, r["recipe"], serde_json::json!(ids))
+    }
+
     /// The line an import at the number `have` of one group is still missing, from the table itself (the gains of its rows after that number, in
     /// the table's order, the last one after "and"), so a merged row cannot break this test: the expected text is built from the same table, not written out.
     fn expected(table: &serde_json::Value, group: &str, have: u64) -> Option<String> {
@@ -116,13 +123,13 @@ mod tests {
         // Nothing added at all: no line.
         assert_eq!(still_missing(&dir), None);
         // Current imports: no line.
-        write_notes(&dir, &table, &|_, current| numbered(current));
+        write_notes(&dir, &table, &|g, _| whole(&table, g));
         assert_eq!(still_missing(&dir), None);
         // Each group alone, behind by one recipe, by half and from its first: the line is the gains of the table's rows after that number.
         for r in table["recipes"].as_array().unwrap() {
             let (group, current) = (r["group"].as_str().unwrap(), r["recipe"].as_u64().unwrap());
             for have in [current - 1, (1 + current) / 2, 1] {
-                write_notes(&dir, &table, &|g, c| numbered(if g == group { have } else { c }));
+                write_notes(&dir, &table, &|g, _| if g == group { numbered(have) } else { whole(&table, g) });
                 assert_eq!(still_missing(&dir), expected(&table, group, have), "{group} from recipe {have}");
             }
         }
@@ -130,7 +137,7 @@ mod tests {
         write_notes(&dir, &table, &|_, current| numbered(current + 1));
         assert_eq!(still_missing(&dir), None);
         // Two groups behind: the lines join, the line says what it adds once.
-        write_notes(&dir, &table, &|g, c| numbered(if g == "letsgo_scenery" || g == "firered_music" { c - 1 } else { c }));
+        write_notes(&dir, &table, &|g, c| if g == "letsgo_scenery" || g == "firered_music" { numbered(c - 1) } else { whole(&table, g) });
         let both = still_missing(&dir).expect("two groups are behind");
         for g in ["letsgo_scenery", "firered_music"] {
             let line = expected(&table, g, table["recipes"].as_array().unwrap().iter().find(|r| r["group"] == g).unwrap()["recipe"].as_u64().unwrap() - 1).unwrap();
@@ -152,18 +159,31 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fr3d-import-rows-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        // Every import at its last number, as 0.18.1 wrote them: current for the shipped table, one row behind for the table with the new row.
-        write_notes(&dir, &shipped, &|_, current| numbered(current));
+        // The premise: the row this test adds is new to the rooms (the shipped rooms may already have rows without a number, D-704).
+        let shipped_rooms: Vec<String> = shipped["recipes"].as_array().unwrap().iter().find(|r| r["group"] == "letsgo_rooms").unwrap()["rows"].as_array().unwrap().iter().filter_map(|row| row["id"].as_str().map(String::from)).collect();
+        assert!(!shipped_rooms.iter().any(|id| id == "look-route-24-ledges"), "this test adds a rooms row the shipped table does not have");
+        // Every import as this version writes it: current for the shipped table, one row behind for the table with the new row.
+        write_notes(&dir, &shipped, &|g, _| whole(&shipped, g));
         assert_eq!(still_missing(&dir), None);
         assert_eq!(still_missing_of(&text, &dir).as_deref(), Some("This version can add Route 24's ledges from your own game files: open FireRed Reforged 3D Setup from the Start menu."));
         // Made again by the Setup that has the row: its note lists the row, and nothing is missing.
-        write_notes(&dir, &shipped, &|g, current| if g == "letsgo_rooms" { format!(r#""recipe":{current},"rows":["letsgo_rooms-{current}","look-route-24-ledges"]"#) } else { numbered(current) });
+        let mut with_row = shipped_rooms.clone();
+        with_row.push("look-route-24-ledges".to_string());
+        write_notes(&dir, &shipped, &|g, current| if g == "letsgo_rooms" { format!(r#""recipe":{current},"rows":{}"#, serde_json::json!(with_row)) } else { whole(&shipped, g) });
         assert_eq!(still_missing_of(&text, &dir), None);
         // The same note read by a game whose table lacks that row: a newer version's import, no line.
         assert_eq!(still_missing(&dir), None);
         // A note with no number at all (only the rows it lists) lacks every other row of its group.
-        write_notes(&dir, &shipped, &|g, current| if g == "letsgo_effects" { r#""rows":["letsgo_effects-1"]"#.to_string() } else { numbered(current) });
+        write_notes(&dir, &shipped, &|g, current| if g == "letsgo_effects" { r#""rows":["letsgo_effects-1"]"#.to_string() } else { whole(&shipped, g) });
         assert_eq!(still_missing(&dir), expected(&shipped, "letsgo_effects", 1));
+        // An install whose every import is at its last number (0.18.1): the line names what the rows added since would add.
+        write_notes(&dir, &shipped, &|_, current| numbered(current));
+        let since: Vec<&str> = shipped["recipes"].as_array().unwrap().iter().flat_map(|r| r["rows"].as_array().unwrap()).filter(|row| !row["was"].is_u64()).filter_map(|row| row["gains"].as_str()).collect();
+        let line = still_missing(&dir);
+        assert_eq!(line.is_some(), !since.is_empty());
+        for gain in since {
+            assert!(line.as_deref().unwrap().contains(gain), "{gain}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
