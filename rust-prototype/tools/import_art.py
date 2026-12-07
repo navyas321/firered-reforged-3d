@@ -153,8 +153,13 @@ for m in world['maps']:
     original=json.loads(read(pathlib.Path('data/maps')/m['source']/'map.json'))
     layout=layouts[original['layout']];primary=layout['primary_tileset'];secondary=layout['secondary_tileset']
     decoded={mid:decode(primary,secondary,mid) for mid in set(v&1023 for v in m['cells'])}
-    plain=collections.Counter(v&1023 for i,v in enumerate(m['cells']) if not (v>>10)&3 and m['behaviors'][i]==0)
-    if not plain: plain=collections.Counter(v&1023 for i,v in enumerate(m['cells']))
+    # The ground is the metatile the player mostly walks on that has a picture: a metatile with nothing drawn (the Pokemon Tower's void,
+    # the S.S. Anne corridor's floor layer) saves as black, and the Tower's floor cells carry a behaviour, so the plain-cell test found none.
+    drawn={mid:decode(primary,secondary,mid).getbbox() is not None for mid in decoded}
+    plain=collections.Counter(v&1023 for i,v in enumerate(m['cells']) if not (v>>10)&3 and m['behaviors'][i]==0 and drawn[v&1023])
+    if not plain: plain=collections.Counter(v&1023 for v in m['cells'] if not (v>>10)&3 and drawn[v&1023])
+    if not plain: plain=collections.Counter(v&1023 for v in m['cells'] if drawn[v&1023])
+    if not plain: plain=collections.Counter(v&1023 for v in m['cells'])
     base=decoded[plain.most_common(1)[0][0]]
     w=len(m['tiles'][0]);h=len(m['tiles']);ground=Image.new('RGBA',(w*16,h*16),(189,255,139,255))
     preview=ground.copy()
