@@ -2024,6 +2024,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
     write_kept(out, mid, kept_models)
     near = {}
     for src in fill_sources(mid, maps):
+        if not os.path.exists(kept_path(out, src)):
+            # A released map never has one (its importer is the release's own); any other is a map this folder does not hold yet.
+            log(f"{mid}: no kept file of {src} here ({'a released map' if MAPS.get(src, {}).get('released') else 'not made in this folder'}): its fills take nothing from it")
         for name, row, ts, rs in read_kept(out, src, models):
             if name not in mine:
                 near[name] = (row, ts, rs)      # a model two sources name: the later source's, at the first one's place in the order
