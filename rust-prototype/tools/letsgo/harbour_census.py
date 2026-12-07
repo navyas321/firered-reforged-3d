@@ -6,7 +6,8 @@ Each cell is sampled 8 x 8. The classes (a cell counts once per class):
   A  walkable, and a water surface is the top surface of most of its samples
   B  walkable, and a standing thing (building, tree, fence, prop) is the top surface of most of its samples
   D  FireRed water, drawn as land (ground, paving, bridge, walk kinds are the top surface of most of its samples)
-  E  FireRed water, with two or more water surfaces over it (two different heights, or two files)
+  E  FireRed water, with the harbour's own sea (`<map>_sea.glb`) drawn over Let's Go's sea (water of another file under it): two seas. (Let's Go's own
+     wave layer over its sea, and the water round its sea rocks, are one design and not counted: the first reading counted them, 456 cells.)
   F  walkable, and the sample is a hole of the height map (the game draws its fall-back ground there)
 and D_near: the D cells within two cells of a walkable cell (what an invisible wall is).
 A count that is not zero is what the fix rules (R1 to R6) are measured by; the same classes belong in world_gaps_report.py.
@@ -36,7 +37,7 @@ def census(assets, mid, fm):
         path = os.path.join(assets, os.path.basename(e['path']))
         if not os.path.exists(path) or os.path.getsize(path) == 0:
             continue
-        for name, tri in world_fit.glb_triangles(path, materials=True):
+        for _nodes, name, tri in world_fit.glb_triangles(path, materials=True):
             k = scenery_kinds.kind(name)
             if scenery_kinds.is_water(name):
                 cls = 'water'
@@ -76,7 +77,8 @@ def census(assets, mid, fm):
                 out['B'].append((x, z))
             if water and top['land'] + top['standing'] > half:
                 out['D'].append((x, z))
-            if water and len({y for y, _ in surfaces}) + len({f for _, f in surfaces}) > 2 and len(surfaces) >= 2:
+            files = {f for _, f in surfaces}
+            if water and any(f.endswith('_sea.glb') for f in files) and any(not f.endswith('_sea.glb') for f in files):
                 out['E'].append((x, z))
             if walk and hole_rows:
                 n = 0
