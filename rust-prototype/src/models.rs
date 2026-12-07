@@ -1359,10 +1359,12 @@ const PRELOAD_RING_WAIT_SECS: f64 = 60.;
 /// Whether a scene's load is over, one way or the other: it has loaded with everything it needs, or it (or something it
 /// needs) failed. Nothing waits for a file that is not coming.
 pub(super) fn load_over(server: &AssetServer, h: &Handle<Scene>) -> bool {
+    server.is_loaded_with_dependencies(h) || load_failed(server, h)
+}
+/// Whether a scene (or something it needs) failed to load: a file that is not coming.
+pub(super) fn load_failed(server: &AssetServer, h: &Handle<Scene>) -> bool {
     use bevy::asset::{LoadState, RecursiveDependencyLoadState};
-    server.is_loaded_with_dependencies(h)
-        || matches!(server.load_state(h), LoadState::Failed(_))
-        || matches!(server.recursive_dependency_load_state(h), RecursiveDependencyLoadState::Failed(_))
+    matches!(server.load_state(h), LoadState::Failed(_)) || matches!(server.recursive_dependency_load_state(h), RecursiveDependencyLoadState::Failed(_))
 }
 /// The Let's Go scenes held loaded now, by map (BL-3287): the maps in view and the ring beyond them, so a map is
 /// loaded before its edge is reached and a map left behind is dropped, with its meshes and textures. Before this every
