@@ -426,7 +426,7 @@ pub(super) fn setup(
             }),
         );
     }
-    let colors = palette
+    let mut colors: Vec<Handle<StandardMaterial>> = palette
         .iter()
         .map(|&(r, g, b)| {
             materials.add(StandardMaterial {
@@ -437,6 +437,7 @@ pub(super) fn setup(
             })
         })
         .collect();
+    colors[WATER] = water_material(&mut materials, &server);
     // Kit ground textures repeat (the ground drawn from FireRed's layout lays them in world space).
     let repeat = |s: &mut bevy::image::ImageLoaderSettings| {
         s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
@@ -1563,20 +1564,100 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
 /// On a map whose ground the game draws from FireRed's cells (`own`), the floor follows that ground a third of a tile
 /// under it, tile by tile (it has no pond), so it also closes the cracks where the border fill's tile-sized quads meet
 /// this ground's finer steps at a ledge: there the line of sight went out under the fill at a shallow angle.
+/// D-564 (water-look): water is Let's Go's own look, not a flat blue block. Its sea normal map (sea01_com_n, from the player's Let's Go
+/// file at Setup, `letsgo/kit/`) gives the ripples, its water colour (col_water) the shallow tint; the surface is see-through at the shore
+/// and deeper out (`shore_tint`) and the ripples slide (`animate_water`). Without the kit files the plain colour water stays, still
+/// see-through and glossy.
+const WATER_TILE: f32 = 0.4;
+fn water_material(materials: &mut Assets<StandardMaterial>, server: &AssetServer) -> Handle<StandardMaterial> {
+    let kit_has = |name: &str| {
+        let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+        base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit").join(name).exists()
+    };
+    let repeat = |s: &mut bevy::image::ImageLoaderSettings| {
+        s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+            address_mode_u: bevy::image::ImageAddressMode::Repeat,
+            address_mode_v: bevy::image::ImageAddressMode::Repeat,
+            ..bevy::image::ImageSamplerDescriptor::linear()
+        })
+    };
+    materials.add(StandardMaterial {
+        base_color: Color::srgba_u8(28, 128, 196, 230),
+        normal_map_texture: kit_has("sea01_com_n.png").then(|| server.load_with_settings("letsgo/kit/sea01_com_n.png".to_owned(), repeat)),
+        perceptual_roughness: 0.05,
+        reflectance: 0.9,
+        alpha_mode: AlphaMode::Blend,
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(WATER_TILE)),
+        ..default()
+    })
+}
+
+/// The ripples slide along the surface (the water material's own uv, shared by every pond, sea and pool).
+pub(super) fn animate_water(art: Option<Res<Art>>, mut materials: ResMut<Assets<StandardMaterial>>, time: Res<Time>) {
+    let Some(art) = art else { return };
+    if let Some(m) = materials.get_mut(&art.colors[WATER]) {
+        let t = time.elapsed_secs();
+        m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::splat(WATER_TILE), 0., Vec2::new(t * 0.03, t * 0.018));
+    }
+}
+
+/// A water vertex's colour: bright and see-through where it touches land (the shore band), deeper and darker out in the water.
+/// `wet` says whether a cell (as a vertex's three neighbours) is water of this body.
+/// How far (in tiles) the point `(px, pz)` of the water cell `(x, z)` is from the nearest land cell around it (a cell is a unit square on its
+/// centre); a point beside a lake's bank is 0, one in the middle of a small pond is still a tile or more from any bank.
+fn shore_distance(wet: impl Fn(i32, i32) -> bool, x: i32, z: i32, px: f32, pz: f32) -> f32 {
+    let mut best = f32::MAX;
+    for ox in -1..=1 {
+        for oz in -1..=1 {
+            if wet(x + ox, z + oz) {
+                continue;
+            }
+            let (cx, cz) = ((x + ox) as f32, (z + oz) as f32);
+            let (ddx, ddz) = (((px - cx).abs() - 0.5).max(0.), ((pz - cz).abs() - 0.5).max(0.));
+            best = best.min((ddx * ddx + ddz * ddz).sqrt());
+        }
+    }
+    best
+}
+/// A water vertex's colour from its distance to the bank: the body of the water, saturated blue-green, and a thin bright line of shallows
+/// where it meets the land (the first 0.3 of a tile, fading out).
+fn shore_tint(distance: f32) -> [f32; 4] {
+    let t = (1. - distance / SHORE_WIDTH).clamp(0., 1.);
+    let t = t * t * (3. - 2. * t);
+    [1.0 + 1.1 * t, 1.0 + 1.0 * t, 1.0 + 0.8 * t, 0.9 - 0.25 * t]
+}
+/// The shore line's width in tiles, and how finely each water cell is cut so the line can be that thin.
+const SHORE_WIDTH: f32 = 0.3;
+const WATER_CUT: usize = 4;
 /// S-17: FireRed's water cells on a fitted map, one surface per pond at the pond's own level (the import measures it: one
 /// rim below the lowest ground beside the pond), drawn with the water colour the field's blocks use; the banks are the
 /// ground's faces (spawn_ground).
 fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models::Heights) {
     for (level, cells) in &g.ponds {
         let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+        let mut col = Vec::<[f32; 4]>::new();
+        let wet: std::collections::HashSet<(i32, i32)> = cells.iter().copied().collect();
         for &(x, z) in cells {
             let first = pos.len() as u32;
-            for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
-                pos.push([x as f32 + dx, *level, z as f32 + dz]);
-                nrm.push([0., 1., 0.]);
-                uv.push([x as f32 + dx, z as f32 + dz]);
+            let n = WATER_CUT + 1;
+            for i in 0..n {
+                for j in 0..n {
+                    let (px, pz) = (x as f32 - 0.5 + i as f32 / WATER_CUT as f32, z as f32 - 0.5 + j as f32 / WATER_CUT as f32);
+                    pos.push([px, *level, pz]);
+                    nrm.push([0., 1., 0.]);
+                    uv.push([px, pz]);
+                    col.push(shore_tint(shore_distance(|a, b| wet.contains(&(a, b)), x, z, px, pz)));
+                }
             }
-            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            for i in 0..WATER_CUT as u32 {
+                for j in 0..WATER_CUT as u32 {
+                    let a = first + i * n as u32 + j;
+                    let b = a + 1;
+                    let c = a + n as u32 + 1;
+                    let d = a + n as u32;
+                    idx.extend([a, b, c, a, c, d]);
+                }
+            }
         }
         if idx.is_empty() {
             continue;
@@ -1585,6 +1666,7 @@ fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models:
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
             .with_inserted_indices(Indices::U32(idx));
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
     }
@@ -1889,6 +1971,14 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
         let at = |side: f32, up: f32, off: f32| Vec3::new(fx, y, fz) + along * side + Vec3::Y * up + out * off;
         // As wide as the doorway: a gate two or three tiles wide is one opening (WR-17).
         let wide = WIDE + (d.span.len() as f32 - 1.);
+        // A warp FireRed's story broke through a wall (the robbed house's back, Cerulean) is a hole, not a door: three cells of ragged stone, as the
+        // room inside draws them, and the way through open between them and the ground (rooms::BROKEN_WALL_HEIGHTS).
+        if firered_native_prototype::rooms::is_broken_wall_warp(world, m, d.cell) {
+            for (k, h) in firered_native_prototype::rooms::BROKEN_WALL_HEIGHTS.into_iter().enumerate() {
+                block(c, a, at(k as f32 - 1., h / 2., 0.15), size(1., h, 0.3), STONE);
+            }
+            continue;
+        }
         let fill = if d.door { WOOD } else { DARK };
         block(c, a, at(0., HIGH / 2., 0.02), size(wide, HIGH, 0.04), DARK);
         if d.door {
@@ -5068,4 +5158,20 @@ mod tests {
         }
         assert_eq!(crossings, 2, "the walk crosses the border and comes back");
     }
+    /// D-564: a water vertex on the shore is brighter and more see-through than one out in the pond.
+    #[test]
+    fn water_is_clearer_at_the_shore_than_out_in_the_pond() {
+        let pond: std::collections::HashSet<(i32, i32)> = (0..5).flat_map(|x| (0..5).map(move |z| (x, z))).collect();
+        let wet = |a: i32, b: i32| pond.contains(&(a, b));
+        let at_bank = shore_tint(shore_distance(wet, 0, 0, -0.5, -0.5));
+        let out = shore_tint(shore_distance(wet, 2, 2, 2.0, 2.0));
+        assert!(at_bank[3] < out[3] && at_bank[0] > out[0], "{at_bank:?} {out:?}");
+        // a small pond is mostly body, not all shore: a vertex 0.5 tile in from its bank is already the deep colour
+        let small: std::collections::HashSet<(i32, i32)> = (0..4).flat_map(|x| (0..4).map(move |z| (x, z))).collect();
+        let wet = |a: i32, b: i32| small.contains(&(a, b));
+        assert_eq!(shore_tint(shore_distance(wet, 1, 1, 1.0, 1.0)), shore_tint(1.0));
+        assert_eq!(shore_tint(1.0), [1.0, 1.0, 1.0, 0.9]);
+        assert!(shore_distance(wet, 0, 0, 0.0, 0.0) > SHORE_WIDTH);
+    }
+
 }

@@ -36,6 +36,7 @@ mod sound_proof;
 mod battle_screen;
 mod hand_back;
 mod item_flow;
+mod gpu_surface;
 mod gpu_watch;
 mod battle_stage;
 mod move_look;
@@ -79,6 +80,7 @@ mod story_smoke_marsh;
 mod story_smoke_thunder;
 mod story_smoke_league;
 mod story_smoke_volcano;
+mod story_smoke_rainbow;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -545,6 +547,16 @@ fn main() {
             loop {
                 std::thread::park();
             }
+        }
+        // The guard of the swap chain texture runs Bevy's acquire and names its panic itself (`gpu_surface`).
+        if gpu_surface::guarding() {
+            return;
+        }
+        // A panic of presenting the texture, or of a surface torn down under a frame (wgpu's `Surface::present`): written down, and the game ends
+        // with the exit code of a lost device, never an abort.
+        let text = gpu_surface::panic_text(info.payload());
+        if firered_native_prototype::surface_guard::is_surface_panic(&text) {
+            gpu_surface::end(&format!("the surface failed: {text}"));
         }
         // An entry in crash-log.txt first (a windowed game's standard error is seen by nobody), then the default report.
         firered_native_prototype::crash_log::record_panic(info);
@@ -1295,6 +1307,7 @@ fn main() {
         .register_type::<bevy::gltf::GltfSceneExtras>()
         .add_systems(Startup, gpu_watch::watch)
         .add_plugins(gpu_watch::PipelineLog)
+        .add_plugins(gpu_surface::SurfaceGuard)
         // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
         .add_plugins(title_gate::TitleGatePlugin(!qa && !launcher_smoke && !args.iter().any(|a| a == "--launcher")))
         .insert_resource(gpu_watch::Forced(
@@ -1306,6 +1319,7 @@ fn main() {
             move || on
         }))
         .add_systems(Startup, presentation::setup)
+        .add_systems(Update, presentation::animate_water)
         .add_systems(Startup, models::setup)
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)
@@ -1445,7 +1459,7 @@ fn main() {
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,
-            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, letsgo_material::tint_skies)
+            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, letsgo_material::tint_skies, letsgo_material::dim_models)
                 .chain()
                 .after(field_screen::update)
                 .after(exhibit::drive)
