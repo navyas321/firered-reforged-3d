@@ -182,6 +182,8 @@ struct PathState {
     hit: f32,
     fast: bool,
     move_k: f32,
+    /// The last pose the path asked for (eye, look at full weight): kept when the look ends so the camera eases out of it, never jumps.
+    last: Option<(Vec3, Vec3)>,
 }
 
 impl StageState {
@@ -1661,7 +1663,7 @@ pub(super) fn camera(
         let playing = director.player.look.as_ref().filter(|_| !holds && director.player.shot.is_none() && director.player.battle_scenes == firered_native_prototype::big_moments::Scenes::Full);
         if let Some(l) = playing {
             if state.path.serial != Some(l.serial) {
-                state.path = PathState { serial: Some(l.serial), move_k: state.path.move_k, ..PathState::default() };
+                state.path = PathState { serial: Some(l.serial), move_k: state.path.move_k, last: state.path.last, ..PathState::default() };
                 let row = firered_native_prototype::move_looks::looks().row_for(&l.move_id, l.charging);
                 if let Some(row) = row.filter(|_| l.side < layout.count() && l.target < layout.count()) {
                     state.path.class = battle_camera::class_of(&row.recipe, &row.body, &row.view, l.at_self || l.target == l.side);
@@ -1696,14 +1698,18 @@ pub(super) fn camera(
                     Some(w) => w,
                     None => super::move_look::lunge_k((l.t / l.length.max(0.05)).clamp(0., 1.), state.path.hit, state.path.fast),
                 };
-                let m = state.path.move_k;
-                let k = m * m * m * (m * (m * 6. - 15.) + 10.);
                 let (k0, k1) = (state.path.keys[0], state.path.keys[1]);
                 let (pe, pl) = (k0.0.lerp(k1.0, w), k0.1.lerp(k1.1, w));
                 if pe.is_finite() && pl.is_finite() {
-                    (eye, look) = battle_camera::swung(eye, look, pe, pl, k, layout.aim());
+                    state.path.last = Some((pe, pl));
                 }
             }
+        }
+        // The look may be over (or cut) while the camera is still on the path: it eases out of the last pose it was given.
+        if let (true, Some((pe, pl))) = (state.path.move_k > 0.001, state.path.last) {
+            let m = state.path.move_k;
+            let k = m * m * m * (m * (m * 6. - 15.) + 10.);
+            (eye, look) = battle_camera::swung(eye, look, pe, pl, k, layout.aim());
         }
     }
     // MO-20, MO-28 (step O2): a big move's three shots (close and low on the user, wide, the target) or a moment's one, blended by the

@@ -48,7 +48,8 @@ def check(path, arc_run=False):
         if not all(math.isfinite(v) for v in f['eye'] + f['look']):
             bad.append(f"line {f['n']}: a number is not finite")
         wide = f['side'] < 0.01 and f['move'] < 0.01 and f['big'] < 0.01 and f['view'] in ('Some(Main)', 'None')
-        for i, b in enumerate(f['boxes']):
+        cut = f['big'] >= 0.01  # a big move's own shots are cut views (BC-19, BC-29): they show one Pokemon on purpose
+        for i, b in enumerate(f['boxes'] if not cut else []):
             if b is None:
                 bad.append(f"line {f['n']}: battler {i} is behind the camera")
             elif not (0 < (b[0] + b[1]) / 2 < 1 and 0 < (b[2] + b[3]) / 2 < 1):
@@ -64,7 +65,7 @@ def check(path, arc_run=False):
         waiting = a['side'] < 0.01 and a['move'] < 0.01 and a['big'] < 0.01 and b['side'] < 0.01 and b['move'] < 0.01 and b['big'] < 0.01
         if arc_run and waiting and speed > 0.45:
             bad.append(f"line {b['n']}: the eye moved {speed:.2f} m a second while the game waited")
-        if not waiting and turn > 140:
+        if not waiting and turn > 140 and not (a['big'] >= 0.01 or b['big'] >= 0.01):
             bad.append(f"line {b['n']}: the view turned {turn:.0f} degrees a second")
     return fs, bad
 
