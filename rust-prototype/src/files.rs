@@ -392,7 +392,7 @@ mod tests {
                         let allowed = (name == "pokemon_screen.rs" && s == "PUT BACK")
                             || (name == "bag_draw.rs" && s == "PUT BACK")
                             || (name == "controller_routes.rs" && s == "back; put back")
-                            || (name == "files.rs" && (line.contains("upper.contains") || line.contains("_screen.rs") || line.contains("controller_routes.rs")));
+                            || (name == "files.rs" && (line.contains("upper.contains") || line.contains("_screen.rs") || line.contains("bag_draw.rs") || line.contains("controller_routes.rs")));
                         if bin && !allowed {
                             hits.push(format!("{name}:{}: {s}", n + 1));
                         }

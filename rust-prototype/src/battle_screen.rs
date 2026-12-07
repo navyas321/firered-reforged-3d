@@ -4572,8 +4572,6 @@ mod tests {
         // The real path: balls among a REPEL, a TM and a POTION; the first ball row throws and catches.
         carry(&mut s, &[("ITEM_POKE_BALL", 5), ("ITEM_GREAT_BALL", 2)]);
         let mut screen = wild_screen(&s, true);
-        screen.act(Action::Bag, &mut s);
-        screen.act(Action::BagItem(0), &mut s);
         screen.bag_memory.pocket = 2;
         screen.act(Action::Bag, &mut s);
         let row = super::battle_items(&s, 2).iter().position(|(i, _)| *i == s.data.ids["ITEM_POKE_BALL"]).expect("POKe BALL listed");
