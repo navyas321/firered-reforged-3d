@@ -411,6 +411,27 @@ fn send(screen: &mut ReportScreen) {
     let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &address]).spawn();
 }
 
+/// REPORT A PROBLEM on the launcher after a run that did not end by itself: the crash log's newest entries (nothing personal, RP-6) go on the
+/// clipboard and the project's form opens, with the title and facts in the address. The game makes no network call (RP-12); a test run only
+/// returns the address. Returns the address.
+pub(super) fn send_crash(game_folder: &Path) -> Option<String> {
+    let address = send_address(None, env!("CARGO_PKG_VERSION"), option_env!("FIRERED_BUILD").unwrap_or("local"), "the game closed unexpectedly");
+    if test_run(&std::env::args().collect::<Vec<_>>()) {
+        return Some(address);
+    }
+    let user_folder = std::env::var("USERPROFILE").ok();
+    let text = scrub(
+        &firered_native_prototype::crash_log::latest_entries(game_folder, 2),
+        game_folder,
+        user_folder.as_deref(),
+        std::env::var("USERNAME").ok().as_deref(),
+        std::env::var("COMPUTERNAME").ok().as_deref(),
+    );
+    copy_text(&text);
+    let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &address]).spawn();
+    Some(address)
+}
+
 /// Text onto the Windows clipboard (CF_UNICODETEXT). Says whether it got there.
 #[cfg(windows)]
 fn copy_text(text: &str) -> bool {

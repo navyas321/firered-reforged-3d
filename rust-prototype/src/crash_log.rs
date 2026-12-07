@@ -13,11 +13,19 @@ pub const KEEP: usize = 10;
 pub const TRAIL_LINES: usize = 20;
 const SEPARATOR: &str = "==== crash-log entry ====";
 
+/// How many of the game's last log lines an entry carries.
+pub const LOG_LINES: usize = 50;
+
 struct Context {
     map: String,
     dir: Option<PathBuf>,
+    /// The commit the game was built from (build.rs's stamp) and the import recipes on disk, for every entry.
+    commit: String,
+    recipes: String,
+    /// Where the game's last log lines come from (set by the game once its log exists).
+    log_tail: Option<fn(usize) -> Vec<String>>,
 }
-static CONTEXT: Mutex<Context> = Mutex::new(Context { map: String::new(), dir: None });
+static CONTEXT: Mutex<Context> = Mutex::new(Context { map: String::new(), dir: None, commit: String::new(), recipes: String::new(), log_tail: None });
 
 fn context() -> std::sync::MutexGuard<'static, Context> {
     CONTEXT.lock().unwrap_or_else(|e| e.into_inner())
@@ -26,6 +34,18 @@ fn context() -> std::sync::MutexGuard<'static, Context> {
 /// The folder the log is written to (the game's own, beside the saves and `config.ini`).
 pub fn set_dir(dir: &Path) {
     context().dir = Some(dir.to_path_buf());
+}
+
+/// What every entry says about the build: its commit and the recipe each import group is at on this PC ("none" without imports).
+pub fn set_build(commit: &str, recipes: &str) {
+    let mut c = context();
+    c.commit = commit.to_string();
+    c.recipes = recipes.to_string();
+}
+
+/// The source of the game's last log lines (the game's own log, report.rs), read when an entry is written.
+pub fn set_log_source(source: fn(usize) -> Vec<String>) {
+    context().log_tail = Some(source);
 }
 
 /// The map the player is on now, for the next entry (set by a system each time it changes).
@@ -61,10 +81,17 @@ pub fn utc_now() -> String {
 
 /// One entry's text.
 #[allow(clippy::too_many_arguments)]
-pub fn entry(time: &str, version: &str, kind: &str, thread: &str, message: &str, location: &str, backtrace: &str, map: &str, trail: &[String]) -> String {
-    let mut out = format!("{SEPARATOR}\ntime (UTC): {time}\nversion: {version}\nkind: {kind}\nthread: {thread}\nmessage: {message}\nlocation: {location}\nmap: {map}\n");
+pub fn entry(time: &str, version: &str, build: (&str, &str), kind: &str, thread: &str, message: &str, location: &str, backtrace: &str, map: &str, trail: &[String], log: &[String]) -> String {
+    let (commit, recipes) = build;
+    let mut out = format!("{SEPARATOR}\ntime (UTC): {time}\nversion: {version}\ncommit: {commit}\nrecipes on disk: {recipes}\nkind: {kind}\nthread: {thread}\nmessage: {message}\nlocation: {location}\nmap: {map}\n");
     out.push_str(&format!("input trail (last {} lines):\n", trail.len()));
     for l in trail {
+        out.push_str("  ");
+        out.push_str(l);
+        out.push('\n');
+    }
+    out.push_str(&format!("the game's last log lines ({}):\n", log.len()));
+    for l in log {
         out.push_str("  ");
         out.push_str(l);
         out.push('\n');
@@ -121,12 +148,43 @@ pub fn tail_lines(path: &Path, n: usize) -> Vec<String> {
 /// Writes one entry into `dir`'s `crash-log.txt` (the last `KEEP` entries stay). Errors are dropped.
 pub fn record_in(dir: &Path, kind: &str, thread: &str, message: &str, location: &str) {
     let backtrace = std::backtrace::Backtrace::force_capture().to_string();
-    let map = context().map.clone();
+    let (map, commit, recipes, log_tail) = {
+        let c = context();
+        (c.map.clone(), c.commit.clone(), c.recipes.clone(), c.log_tail)
+    };
     let trail = tail_lines(&dir.join("input-trail.txt"), TRAIL_LINES);
-    let text = entry(&utc_now(), env!("CARGO_PKG_VERSION"), kind, thread, message, location, &backtrace, &map, &trail);
+    // The log's own lock is not held by this thread when a panic is written from another (a poisoned lock still reads), and a failure here is dropped.
+    let log = log_tail.map(|f| std::panic::catch_unwind(|| f(LOG_LINES)).unwrap_or_default()).unwrap_or_default();
+    let commit = if commit.is_empty() { "unknown" } else { &commit };
+    let recipes = if recipes.is_empty() { "unknown" } else { &recipes };
+    let text = entry(&utc_now(), env!("CARGO_PKG_VERSION"), (commit, recipes), kind, thread, message, location, &backtrace, &map, &trail, &log);
     let path = dir.join(FILE);
     let old = std::fs::read_to_string(&path).unwrap_or_default();
     let _ = std::fs::write(&path, keep_last(&old, &text, KEEP));
+}
+
+/// The marker a running game keeps in its folder: written at the start, removed when the game ends by itself. A stack overflow, an abort,
+/// a kill or a power loss cannot run any hook; the marker still there at the next start is how the game notices (BL piece panic-to-crash-log).
+pub const RUNNING: &str = ".fr3d-running";
+
+/// At the start: the marker the last run left (its time and version), if it did not end cleanly; then this run's own marker is written.
+pub fn mark_running(dir: &Path, now: &str) -> Option<String> {
+    let path = dir.join(RUNNING);
+    let before = std::fs::read_to_string(&path).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    let _ = std::fs::write(&path, format!("{now} version {}", env!("CARGO_PKG_VERSION")));
+    before
+}
+
+/// The game ends by itself: the marker goes.
+pub fn clear_running(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(RUNNING));
+}
+
+/// The last `n` entries of the crash log in `dir`, as one text (what REPORT A PROBLEM puts on the clipboard); empty without a log.
+pub fn latest_entries(dir: &Path, n: usize) -> String {
+    let text = std::fs::read_to_string(dir.join(FILE)).unwrap_or_default();
+    let entries: Vec<&str> = text.split(SEPARATOR).filter(|e| !e.trim().is_empty()).collect();
+    entries[entries.len().saturating_sub(n)..].iter().map(|e| format!("{SEPARATOR}{e}")).collect()
 }
 
 /// An entry in the game's own folder (a lost device).
@@ -188,6 +246,44 @@ mod tests {
         let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
         assert_eq!(text.matches(SEPARATOR).count(), KEEP);
         assert!(text.contains("entry 11") && !text.contains("entry 1\n") && !text.contains("forced-by-the-crash-log-test"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The running marker: a first start finds none; a start after one that never cleared it finds the last run's; a clean end clears it.
+    #[test]
+    fn a_marker_that_was_not_cleared_is_noticed_at_the_next_start() {
+        let dir = std::env::temp_dir().join(format!("fr3d-running-marker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(mark_running(&dir, "2026-12-07 10:00:00"), None, "a first start finds no marker");
+        clear_running(&dir);
+        assert!(!dir.join(RUNNING).exists(), "a clean end removes it");
+        assert_eq!(mark_running(&dir, "2026-12-07 11:00:00"), None, "after a clean end the next start is clean");
+        // This run never ended by itself (a stack overflow, an abort, a kill): the next start finds its marker.
+        let found = mark_running(&dir, "2026-12-07 12:00:00").expect("the marker of the run that did not end");
+        assert!(found.starts_with("2026-12-07 11:00:00") && found.contains("version"));
+        clear_running(&dir);
+        assert_eq!(mark_running(&dir, "2026-12-07 13:00:00"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An entry names the version, the commit, the recipes on disk and the game's last log lines (here a fixed source).
+    #[test]
+    fn an_entry_carries_the_build_and_the_last_log_lines() {
+        fn lines(n: usize) -> Vec<String> {
+            (0..80).map(|i| format!("log line {i}")).skip(80 - n).collect()
+        }
+        let dir = std::env::temp_dir().join(format!("fr3d-crash-build-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        set_build("0123abcd-commit", "firered=3, letsgo=7");
+        set_log_source(lines);
+        record_in(&dir, "closed unexpectedly", "main", "the last start did not end", "");
+        let text = latest_entries(&dir, 1);
+        for want in ["version: ", "commit: 0123abcd-commit", "recipes on disk: firered=3, letsgo=7", "(50):", "log line 79", "log line 30"] {
+            assert!(text.contains(want), "{want:?} not in {text}");
+        }
+        assert!(!text.contains("log line 29\n"), "only the last {LOG_LINES} lines");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -559,12 +559,9 @@ fn cell_position(p: Cell) -> Vec3 {
     Vec3::new(p.0 as f32, 0., p.1 as f32)
 }
 fn main() {
-    // The asset threads get their stack before anything can start a pool (task_stack: the stack overflow of the battle pictures).
-    task_stack::init();
     let args: Vec<String> = std::env::args().collect();
-    // BL-3081: the start's moment and kind, for a device lost in a test's first seconds; and no panic text from
-    // other threads while that ends the game.
-    gpu_watch::mark_start(test_run(&args));
+    // The panic hook comes first, before the asset threads or any pool exist: a panic on any thread of the game (the IO and compute pools too)
+    // writes its entry into crash-log.txt.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if gpu_watch::ending() {
@@ -586,6 +583,11 @@ fn main() {
         firered_native_prototype::crash_log::record_panic(info);
         default_hook(info);
     }));
+    // The asset threads get their stack before anything can start a pool (task_stack: the stack overflow of the battle pictures).
+    task_stack::init();
+    // BL-3081: the start's moment and kind, for a device lost in a test's first seconds; and no panic text from
+    // other threads while that ends the game.
+    gpu_watch::mark_start(test_run(&args));
     let base = std::env::current_exe()
         .unwrap()
         .parent()
@@ -894,10 +896,25 @@ fn main() {
         let _ = std::fs::write(out, serde_json::to_string_pretty(&report).unwrap_or_default());
         return;
     }
+    // The build and the import recipes on disk go into every crash-log entry, with the game's last 50 log lines.
+    firered_native_prototype::crash_log::set_build(smoke_report::COMMIT, &imports::recipes_on_disk(&asset_root));
+    firered_native_prototype::crash_log::set_log_source(|n| {
+        let all = report::game_log().lines();
+        all[all.len().saturating_sub(n)..].to_vec()
+    });
+    // A marker the last run left means it did not end by itself (a stack overflow or an abort no hook can catch, a kill, a power loss): an entry
+    // now, and the launcher says so with REPORT A PROBLEM. A test run keeps no marker (smokes start many games from one folder).
+    let closed_unexpectedly = if qa { None } else { firered_native_prototype::crash_log::mark_running(&base, &firered_native_prototype::crash_log::utc_now()) };
+    if let Some(last) = &closed_unexpectedly {
+        firered_native_prototype::crash_log::record("closed unexpectedly", &format!("the last start ({last}) did not end by itself: a stack overflow, an abort, a kill or a power loss"));
+    }
     // Players start on the launcher; test runs never see it (H-15), except with --launcher (its captures).
     let mut title_screen = launcher::Launcher::default();
     if !qa || launcher_smoke || args.iter().any(|a| a == "--launcher") {
         title_screen.open_on(saves.clone(), &world);
+    }
+    if closed_unexpectedly.is_some() && !qa {
+        title_screen.closed_unexpectedly(base.clone());
     }
     // BL-2928 A3: once per version, one line when an older import is still waiting after the update.
     if !qa && persistence.notice.is_none() && prefs.import_line != env!("CARGO_PKG_VERSION") {
@@ -1698,6 +1715,8 @@ fn main() {
                 .chain(),
         )
         .run();
+    // The game ended by itself: no marker is left for the next start to find.
+    firered_native_prototype::crash_log::clear_running(&base);
 }
 fn input(
     keys: Res<ButtonInput<KeyCode>>,

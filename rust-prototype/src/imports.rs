@@ -6,6 +6,23 @@ use std::path::Path;
 /// The recipe table Setup writes its notes against (installer/recipes.json).
 const RECIPES: &str = include_str!("../../installer/recipes.json");
 
+/// What each import group is at on this PC ("firered=3, letsgo=7": the recipe number in each folder's import.json), for a crash-log entry;
+/// "none" when no import has been made.
+pub(super) fn recipes_on_disk(assets: &Path) -> String {
+    let Some(table) = serde_json::from_str::<serde_json::Value>(RECIPES).ok() else { return "unknown".into() };
+    let mut have: Vec<String> = Vec::new();
+    for r in table["recipes"].as_array().into_iter().flatten() {
+        let (Some(group), Some(folder)) = (r["group"].as_str(), r["folder"].as_str()) else { continue };
+        let folder = folder.strip_prefix("assets/").unwrap_or(folder);
+        let Ok(text) = std::fs::read_to_string(assets.join(folder).join("import.json")) else { continue };
+        let notes: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        if let Some(n) = notes.as_array().into_iter().flatten().find(|n| n["group"] == group).and_then(|n| n["recipe"].as_u64()) {
+            have.push(format!("{group}={n}"));
+        }
+    }
+    if have.is_empty() { "none".into() } else { have.join(", ") }
+}
+
 /// The line, or None when every import Setup's notes describe is current (or nothing was ever added).
 pub(super) fn still_missing(assets: &Path) -> Option<String> {
     let table: serde_json::Value = serde_json::from_str(RECIPES).ok()?;
