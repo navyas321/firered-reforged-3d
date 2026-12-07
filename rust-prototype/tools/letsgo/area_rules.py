@@ -482,6 +482,105 @@ def sill_dy(parts, src_face, dst_face, k, ground, low):
     return min(top, at_door + SILL_LIFT_MAX)
 
 
+
+GROUND_EASE = 2.0     # R2: the ground eases back to its own height over this many cells beyond a building's foundation and its door's apron
+SUNK_TOL = 0.05       # R3: a vertex of a building more than this (cells) below the final ground under it is a sunk part
+
+
+def _world(v, src_face, dst_face, k, dy, kx=1.0, kz=1.0):
+    return (dst_face[0] + k * kx * (v[0] - src_face[0]), k * v[1] + dy, dst_face[1] + k * kz * (v[2] - src_face[1]))
+
+
+def building_floor(parts, k, dy, low=None):
+    """R2: the height of a placed building's floor: its lowest foundation vertex after scaling and lifting."""
+    if low is None:
+        low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
+    return k * low + dy
+
+
+def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=1.0, kz=1.0, low=None):
+    """R2: the samples (i, j) of a height grid (`res` per cell, sample (i, j) at x = (i + 0.5) / res - 0.5) under the foundation of a placed building:
+    inside the plan of a triangle of it that stands within SILL_BAND of its lowest point (a light-table sheet lies on the ground: not a wall)."""
+    if low is None:
+        low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
+    out = set()
+    for p in parts:
+        for n, tri in p['tris']:
+            if scenery_kinds.kind(n) == 'walk' or min(v[1] for v in tri) - low > SILL_BAND:
+                continue
+            t = [_world(v, src_face, dst_face, k, dy, kx, kz) for v in tri]
+            xs, zs = [v[0] for v in t], [v[2] for v in t]
+            i0, i1 = int(math.floor((min(xs) + 0.5) * res)), int(math.floor((max(xs) + 0.5) * res))
+            j0, j1 = int(math.floor((min(zs) + 0.5) * res)), int(math.floor((max(zs) + 0.5) * res))
+            (ax, _, az), (bx, _, bz), (cx, _, cz) = t
+            den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+            if abs(den) < 1e-9:
+                continue
+            for j in range(max(0, j0), min(height * res - 1, j1) + 1):
+                z = (j + 0.5) / res - 0.5
+                for i in range(max(0, i0), min(width * res - 1, i1) + 1):
+                    x = (i + 0.5) / res - 0.5
+                    u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / den
+                    v_ = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / den
+                    if u >= 0 and v_ >= 0 and u + v_ <= 1:
+                        out.add((i, j))
+    return out
+
+
+def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apron_cells, kx=1.0, kz=1.0, ease=GROUND_EASE):
+    """R2 (receipts 12-06 #7, Route 4's Center with the grass through its front wall): the ground meets a placed building, never covers it. Under its
+    foundation and on the cells of its door's apron (`apron_cells`: the entry's own and the one in front) the ground is set down to the building's
+    floor wherever it stands above it; beyond that it eases back to its own height over `ease` cells (a straight line, lowering only). Mutates `grid`
+    (rows of samples) and returns the set of samples it changed."""
+    floor = building_floor(parts, k, dy)
+    base = foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx, kz)
+    # (its edge too: a wall's foot stands on the line between the foundation's last sample and the next, which the ease must not lift)
+    base |= {(i + di, j + dj) for i, j in base for di in (-1, 0, 1) for dj in (-1, 0, 1) if 0 <= i + di < width * res and 0 <= j + dj < height * res}
+    for cx, cz in apron_cells:
+        for j in range(max(0, cz * res), min(height * res, (cz + 1) * res)):
+            for i in range(max(0, cx * res), min(width * res, (cx + 1) * res)):
+                base.add((i, j))
+    changed, seen, frontier = set(), set(base), set(base)
+    for i, j in base:
+        if grid[j][i] > floor + 1e-6:
+            grid[j][i] = floor
+            changed.add((i, j))
+    steps = int(round(ease * res))
+    for n in range(1, steps + 1):
+        nxt = set()
+        for i, j in frontier:
+            for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                q = (i + di, j + dj)
+                if q in seen or not (0 <= q[0] < width * res and 0 <= q[1] < height * res):
+                    continue
+                seen.add(q)
+                nxt.add(q)
+                old = grid[q[1]][q[0]]
+                if old > floor + 1e-6:
+                    new = floor + (old - floor) * n / (steps + 1)
+                    if new < old - 1e-6:
+                        grid[q[1]][q[0]] = new
+                        changed.add(q)
+        frontier = nxt
+    return changed
+
+
+def sunk_parts(parts, src_face, dst_face, k, dy, ground, kx=1.0, kz=1.0, tol=SUNK_TOL):
+    """R3: [(node name, depth)] for the parts of a placed building that have a vertex more than `tol` below the final ground under it (depth: the
+    deepest, cells), the worst first. A light-table sheet (a doormat, a step) lies on the ground and is not counted."""
+    worst = {}
+    for p in parts:
+        for n, tri in p['tris']:
+            if scenery_kinds.kind(n) == 'walk':
+                continue
+            for v in tri:
+                x, y, z = _world(v, src_face, dst_face, k, dy, kx, kz)
+                d = ground(x, z) - y
+                if d > tol and d > worst.get(n, 0.0):
+                    worst[n] = d
+    return sorted(worst.items(), key=lambda kv: -kv[1])
+
+
 def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0):
     """SF-4a: the cells one walks on (other than `free`, the entry's own) that a building covers half or more of with
     its standing triangles, placed so its door's face `src_face` lands on `dst_face` and scaled by k on all axes
