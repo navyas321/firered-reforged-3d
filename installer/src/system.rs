@@ -178,12 +178,16 @@ pub fn installed_made(dir: &Path) -> Option<u64> {
 }
 
 /// True when `candidate` (this setup) is a newer release than `installed` ("0.3.0" vs "0.2.0";
-/// "-dev..." suffixes are ignored). Never offers an older setup as an "update".
+/// "-dev..." suffixes are ignored). A beta ("1.0.1-beta.2", after 1.0.0) comes before its stable ("1.0.1") and after the beta before it.
+/// Never offers an older setup as an "update".
 pub fn version_newer(candidate: &str, installed: &str) -> bool {
-    let parse = |v: &str| -> Option<(u32, u32, u32)> {
-        let core = v.trim().split(['-', '+']).next()?;
+    let parse = |v: &str| -> Option<(u32, u32, u32, u32)> {
+        let v = v.trim();
+        let core = v.split(['-', '+']).next()?;
+        // A beta is below the stable of its number, by its N; anything else (none, "-dev...") counts as the stable.
+        let beta = v.split_once("-beta.").and_then(|(_, n)| n.split(['-', '+']).next()?.parse::<u32>().ok()).unwrap_or(u32::MAX);
         let mut parts = core.split('.').map(|p| p.parse::<u32>().ok());
-        Some((parts.next()??, parts.next()??, parts.next().flatten().unwrap_or(0)))
+        Some((parts.next()??, parts.next()??, parts.next().flatten().unwrap_or(0), beta))
     };
     matches!((parse(candidate), parse(installed)), (Some(c), Some(i)) if c > i)
 }

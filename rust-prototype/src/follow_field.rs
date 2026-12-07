@@ -22,11 +22,27 @@ pub(super) struct Drawn {
 /// How long the Pokemon stays put away after a script last moved the player (seconds): a scene's steps with pauses between them are one scene.
 const SCENE_HOLD: f32 = 0.6;
 
+/// D-582: the Pokemon of the Route 5 Day Care's hand-over, while the man walks it to the door or back (day_care_walk.rs `Escort`). It is
+/// drawn through the follower's own model and clips (no new kind of object): `observe` puts it in `Follow` in place of the player's follower.
+#[derive(Resource, Default)]
+pub(super) struct DayCareScene(Option<Active>);
+
+struct Active {
+    escort: firered_native_prototype::day_care_walk::Escort,
+    species: u16,
+    /// The scene's own script has run (the player was held by it).
+    started: bool,
+    /// Seconds since the scene was asked for while its script has not held the player yet.
+    idle: f32,
+}
+
 #[derive(Resource, Default)]
 pub(super) struct Follow {
     pub trail: Trail,
     /// The model key of the Pokemon chosen (None: nobody follows under these rules, or nobody is chosen).
     pub key: Option<String>,
+    /// Its party slot (D-589: a field move it does is done by this model itself, not by a second one).
+    pub slot: Option<usize>,
     /// Why it is not drawn (None: it is).
     pub hidden: Option<Hidden>,
     /// Where and how it is drawn now; None while put away.
@@ -61,9 +77,10 @@ pub(super) fn observe(
     p: Res<Preferences>,
     time: Res<Time>,
     session: Res<persistence::Session>,
-    field: Res<field_screen::Field>,
+    mut field: ResMut<field_screen::Field>,
     battle: Res<battle_screen::Screen>,
     catalog: Option<Res<models::Catalog>>,
+    mut scene: ResMut<DayCareScene>,
 ) {
     let follow = &mut *follow;
     let head = [s.displayed.x, s.displayed.z];
@@ -90,12 +107,25 @@ pub(super) fn observe(
     let party = &session.state.party;
     let rule = session.state.rules().following_pokemon();
     let who = firered_native_prototype::follower::who(party).map(|i| &party[i]);
+    follow.slot = firered_native_prototype::follower::who(party).filter(|_| rule);
     follow.key = who.filter(|_| rule).map(|m| models::species_form_key(&session.data, m.species, m.form));
     let (model, height, stride) = match (&catalog, &follow.key) {
         (Some(c), Some(key)) if p.pokemon_models => (c.has(key), c.height(key), c.stride(key)),
         _ => (false, 0., [0.; 3]),
     };
-    let scene = Scene {
+    // How far behind it walks: its own size, so no kind overlaps RED (follower::gap_for).
+    let gap = match (&catalog, &follow.key) {
+        (Some(c), Some(key)) if model => {
+            // `size` is written for scenery things only (a Pokemon entry has none), so the drawn envelope (scaled, in the world's
+            // units) is the footprint; a kind without one is judged by half its drawn height.
+            let s = c.size(key);
+            let env = c.turn_envelope(key).map(|e| e.0).or_else(|| (s.x == 0. && s.z == 0.).then(|| c.height(key) / 2.));
+            follower::gap_for([s.x, s.y, s.z], env)
+        }
+        _ => follower::GAP,
+    };
+    follow.trail.set_gap(gap);
+    let view = Scene {
         rule,
         mon: who,
         model,
@@ -105,9 +135,9 @@ pub(super) fn observe(
         scripted,
         battle: battle.active,
     };
-    follow.hidden = follower::hidden(&scene);
+    follow.hidden = follower::hidden(&view);
     // Into the ball for a battle and out of it again: what the rules say stands beside the player is asked as if no battle were on.
-    let asked = follower::hidden(&Scene { battle: false, ..scene });
+    let asked = follower::hidden(&Scene { battle: false, ..view });
     let want = asked.is_none().then(|| follow.key.clone()).flatten();
     let pop = follow.pop.step(want.as_deref(), battle.active, time.delta_secs());
     let item = who.map_or(4, |m| m.poke_ball);
@@ -132,6 +162,36 @@ pub(super) fn observe(
         follow.still_for = still_for;
         Drawn { at: trail.at(), face, lift: trail.lift(), gone: trail.gone(), moving, pop: look.size, ball: look.ball, item }
     });
+    day_care_scene(follow, &mut scene, &mut field, &s, &session, &time, catalog.as_deref(), p.pokemon_models);
+}
+
+/// D-582: the Day Care's scene, one frame: it starts when the field asked for it (`Field::day_care_walk`), draws the Pokemon where the man's
+/// escort has it and ends when the scene's script has let the player go.
+#[allow(clippy::too_many_arguments)]
+fn day_care_scene(follow: &mut Follow, scene: &mut DayCareScene, field: &mut field_screen::Field, s: &Simulation, session: &persistence::Session, time: &Time, catalog: Option<&models::Catalog>, models_on: bool) {
+    if let Some((species, leaving, man, seed, door)) = field.day_care_walk.take() {
+        let at = |c: firered_native_prototype::Cell| [c.0 as f32, c.1 as f32];
+        scene.0 = Some(Active { escort: firered_native_prototype::day_care_walk::Escort::new(&s.game.map, at(man), at(seed), door, leaving), species, started: false, idle: 0. });
+    }
+    let Some(active) = scene.0.as_mut() else { return };
+    if s.game.script_locked {
+        active.started = true;
+        active.idle = 0.;
+    } else if s.game.pending_script.is_none() {
+        active.idle += time.delta_secs();
+        if active.started || active.idle > 0.75 {
+            scene.0 = None;
+            return;
+        }
+    }
+    let shown = field.actors.displayed(1).and_then(|(man, _)| active.escort.look(man, time.delta_secs()));
+    let key = models::species_form_key(&session.data, active.species, 0);
+    follow.key = Some(key.clone());
+    follow.hidden = (!models_on || !catalog.is_some_and(|c| c.has(&key))).then_some(firered_native_prototype::follower::Hidden::NoModel);
+    follow.drawn = match (shown, follow.hidden) {
+        (Some(sh), None) => Some(Drawn { at: sh.at, face: sh.face, lift: 0., gone: 1., moving: sh.moving, pop: 1., ball: None, item: 0 }),
+        _ => None,
+    };
 }
 
 /// A, facing the Pokemon (FP-9): it turns to the player, its cry sounds and one line says how close they are. Nothing else is asked: the

@@ -1025,7 +1025,8 @@ def candidates(models, row_models, entry, own=None, fm=None, owned=()):
     """SF-4 / SF-4a: the buildings that may stand on a FireRed entry, in order: the door paired with it (`own`), then
     the doors of the entry's kind in the map's own models (unpaired ones first), then in the same area's models, then
     in any model of the table; nearest first within each. [(model record, door)]."""
-    kind = entry['kind']
+    # (#11: the Underground Path's hut is a small house of its own: a house's door, never a gate's.)
+    kind = 'house' if entry['kind'] == 'hut' else entry['kind']
     near = lambda c: sorted(c, key=lambda rd: math.hypot(rd[1]['centre'][0] - entry['at'][0], rd[1]['centre'][1] - entry['at'][1]))
     out = [(own[0], own[1], 'own')] if own else []
     out += near([(md['rec'], d) for md in row_models for d in md['fit']['unmatched_door_list'] if d['kind'] == kind])
@@ -1398,7 +1399,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         skip = {(p['group'], p['first']) for p in rec['wparts']} - pl['keep']
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=groot, skip_parts=skip,
-                              lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk)
+                              lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk, building=True)
         mine = own is not None and rec is own[0] and d is own[1]
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), building=True, **info))
