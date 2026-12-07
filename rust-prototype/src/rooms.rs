@@ -2281,37 +2281,73 @@ mod tests {
     #[test]
     fn every_warp_of_a_room_shows_its_marker() {
         let w = world();
+        // Whether the warp at `c` of room `m` shows a FireRed marker in its plan (the rule of the census, one place).
+        let shown = |m: &Map, p: &Plan, steps: &[(Cell, bool)], c: Cell| -> bool {
+            let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
+            p.openings.contains(&c)
+                || p.door_cells.contains(&c)
+                || p.door_mats.iter().any(|mat| mat.contains(&c))
+                || p.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
+                || p.marked.contains(&c)
+                || rooms().rooms.iter().any(|r| r.map == m.source && r.bare.contains(&c))
+                || steps.iter().any(|(s, _)| *s == c)
+                || near(&p.openings)
+                || p.pieces.iter().any(|q| STAIRS.contains(&q.kind.as_str()) && near(&q.cells))
+        };
         let mut bad: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        // D-624, report only: the same census over the rooms whose plan is not complete (not built yet, a stand-in) and the indoor side of every
+        // outdoor door (the arrival cell of each warp from outside into a room). Printed by name; the hard assert follows rooms batch 3.
+        let mut unbuilt: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
         let (mut looked, mut warps, mut skipped) = (0, 0, 0);
         for m in w.maps.iter().filter(|m| m.indoor && !m.warps.is_empty()) {
             let p = plan(m);
-            if !p.complete() {
+            let complete = p.complete();
+            if !complete {
                 skipped += 1;
-                continue;
+            } else {
+                looked += 1;
             }
-            looked += 1;
             let steps = stair_steps(m, &p);
             for warp in m.warps.iter().filter(|x| x.source_index != LANE) {
-                warps += 1;
                 let c = warp.at;
                 if m.source == "CeruleanCity_House1" && c == Cell(3, 1) {
                     continue; // the robbed house's hole in its back wall: its own rule
                 }
-                let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
-                let shown = p.openings.contains(&c)
-                    || p.door_cells.contains(&c)
-                    || p.door_mats.iter().any(|mat| mat.contains(&c))
-                    || p.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
-                    || p.marked.contains(&c)
-                    || rooms().rooms.iter().any(|r| r.map == m.source && r.bare.contains(&c))
-                    || steps.iter().any(|(s, _)| *s == c)
-                    || near(&p.openings)
-                    || p.pieces.iter().any(|q| STAIRS.contains(&q.kind.as_str()) && near(&q.cells));
-                if !shown {
-                    bad.entry(m.id.clone()).or_default().push(format!("({}, {}) to {}", c.0, c.1, warp.map));
+                if complete {
+                    warps += 1;
+                    if !shown(m, &p, &steps, c) {
+                        bad.entry(m.id.clone()).or_default().push(format!("({}, {}) to {}", c.0, c.1, warp.map));
+                    }
+                } else if !shown(m, &p, &steps, c) {
+                    unbuilt.entry(m.id.clone()).or_default().push(format!("({}, {}) to {}", c.0, c.1, warp.map));
                 }
             }
         }
+        // The indoor side of every outdoor door: the room a warp from outside leads into must show a marker at (or beside) the arrival cell.
+        let mut arrivals = (0usize, 0usize);
+        let mut indoor_side: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        for m in w.maps.iter().filter(|m| !m.indoor) {
+            for warp in m.warps.iter().filter(|x| x.source_index != LANE) {
+                let room = w.map(&warp.map);
+                if !room.indoor {
+                    continue;
+                }
+                arrivals.0 += 1;
+                let p = plan(room);
+                let steps = stair_steps(room, &p);
+                let c = warp.to;
+                let any = |d: i32| room.warps.iter().any(|x| x.source_index != LANE && (x.at.0 - c.0).abs() + (x.at.1 - c.1).abs() <= d && shown(room, &p, &steps, x.at));
+                if any(1) {
+                    arrivals.1 += 1;
+                } else {
+                    indoor_side.entry(room.id.clone()).or_default().push(format!("from {} ({}, {}) arrives at ({}, {})", m.id, warp.at.0, warp.at.1, c.0, c.1));
+                }
+            }
+        }
+        let n_unbuilt: usize = unbuilt.values().map(Vec::len).sum();
+        let n_side: usize = indoor_side.values().map(Vec::len).sum();
+        eprintln!("warp census (report only, D-624): {n_unbuilt} warps with nothing drawn on them in {} rooms whose plan is not complete: {unbuilt:#?}", unbuilt.len());
+        eprintln!("warp census (report only, D-624): {} outdoor doors lead into a room; {} show a marker beside their arrival cell, {n_side} do not: {indoor_side:#?}", arrivals.0, arrivals.1);
         let missed: usize = bad.values().map(Vec::len).sum();
         eprintln!("warp census: {warps} warps in {looked} rooms ({skipped} rooms not built yet, left out), {missed} with nothing drawn on them, in {} rooms", bad.len());
         assert!(looked > 0, "no room was looked at");
