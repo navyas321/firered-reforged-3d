@@ -69,6 +69,8 @@ mod gamepad;
 mod input_gate;
 mod menu_sounds;
 mod music;
+#[cfg(test)]
+mod map_census;
 mod script_music;
 mod sound_device;
 mod billboard;
