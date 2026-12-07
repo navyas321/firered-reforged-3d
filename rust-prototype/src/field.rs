@@ -1134,9 +1134,7 @@ impl Vm {
             "lock" | "lockall" => return Ok(Some(Host::Lock(name == "lockall"))),
             "release" | "releaseall" => return Ok(Some(Host::Release(name == "releaseall"))),
             "faceplayer" => return Ok(Some(Host::FacePlayer)),
-            // messageautoscroll (scrcmd.c 1291): the same message, shown with FireRed's auto-scroll (the link rooms' lines); its text is the
-            // word's, or the script's own (0) as `message` has it.
-            "message" | "messageautoscroll" => {
+            "message" => {
                 let address = self.word(data)?;
                 let address = if address == 0 { self.locals[0] } else { address };
                 // JE-6: under Modern the nurse, before she takes the team, says that a member may be infected with POKeRUS.
@@ -2379,7 +2377,7 @@ mod tests {
     /// read as FireRed reads them, so the script goes on): the money box, the shop, setmetatile, the grid choice, the
     /// sign frame and the cry.
     #[test]
-    fn messageautoscroll_shows_its_message_and_setwarp_sets_the_way_back() {
+    fn the_link_room_message_runs_and_setwarp_sets_the_way_back() {
         let field = Data::source();
         let core = crate::core::Data::source();
         let mut state = State::new(&core, 42, 1234);
