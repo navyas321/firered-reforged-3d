@@ -1,0 +1,28 @@
+{
+ "_comment": "Maps batch 4 (design MAPS-VERMILION-ONWARD-whole-fix.md section 3.1): a map with no Let's Go model of its own (or whose own model does not fit: D-594) is drawn from FireRed's cells in a DONOR Let's Go model's materials and pieces. Keyed by FireRed data only (the map's secondary tileset and map type), first match wins; never by map name. `donors` are area/model of the Let's Go field RomFS, the first is the main one. `by_map` is the one place a map is named: a hole in a map that has its own row (Route 11's two east columns).",
+ "rules": [
+  {"tileset": "secondary/sevii_islands_123", "types": ["MAP_TYPE_TOWN", "MAP_TYPE_ROUTE"], "donors": ["area02/town009_00", "area02/road019_00", "area02/road021_00"]},
+  {"tileset": "secondary/sevii_islands_45", "types": ["MAP_TYPE_TOWN", "MAP_TYPE_ROUTE"], "donors": ["area02/town009_00", "area02/road019_00", "area02/road021_00"]},
+  {"tileset": "secondary/sevii_islands_67", "types": ["MAP_TYPE_TOWN", "MAP_TYPE_ROUTE"], "donors": ["area02/town009_00", "area02/road019_00", "area02/road021_00"]},
+  {"tileset": "secondary/sevii_islands_123", "types": ["MAP_TYPE_UNDERGROUND"], "donors": ["r004d01/r004d0101_00"], "cave": true},
+  {"tileset": "secondary/cinnabar_island", "types": ["MAP_TYPE_TOWN"], "donors": ["area02/town009_00", "area02/road019_00"]},
+  {"tileset": "secondary/cinnabar_island", "types": ["MAP_TYPE_ROUTE"], "donors": ["area02/road021_00", "area02/road019_00"]},
+  {"tileset": "secondary/pallet_town", "types": ["MAP_TYPE_ROUTE"], "donors": ["area02/road021_00", "area02/road019_00"]},
+  {"tileset": "secondary/saffron_city", "types": ["MAP_TYPE_TOWN"], "donors": ["area07/town011_00"]},
+  {"tileset": "secondary/fuchsia_city", "types": ["MAP_TYPE_ROUTE"], "donors": ["area02/town008_00"]},
+  {"tileset": "secondary/berry_forest", "types": ["*"], "donors": ["forest/forest001_00"]},
+  {"tileset": "secondary/viridian_forest", "types": ["*"], "donors": ["forest/forest001_00"]},
+  {"tileset": "secondary/mt_ember", "types": ["*"], "donors": ["r004d01/r004d0101_00"], "cave": true},
+  {"tileset": "secondary/cave", "types": ["*"], "donors": ["r010d01/r010d0101_00"], "cave": true},
+  {"tileset": "secondary/rock_tunnel", "types": ["*"], "donors": ["r010d01/r010d0101_00"], "cave": true},
+  {"tileset": "secondary/digletts_cave", "types": ["*"], "donors": ["r011d01/r011d0101_00"], "cave": true},
+  {"tileset": "secondary/navel_rock", "types": ["*"], "donors": ["r023d01/r023d0101_00"], "cave": true},
+  {"tileset": "secondary/tanoby_ruins", "types": ["*"], "donors": ["r023d01/r023d0101_00"], "cave": true},
+  {"tileset": "secondary/seafoam_islands", "types": ["MAP_TYPE_UNDERGROUND"], "donors": ["r020d01/r020d0101_00"], "cave": true},
+  {"tileset": "secondary/cerulean_cave", "types": ["MAP_TYPE_UNDERGROUND"], "donors": ["t004d01/t004d0101_00"], "cave": true},
+  {"tileset": "secondary/island_harbor", "types": ["*"], "donors": ["area09/town006_00"], "harbour": true}
+ ],
+ "by_map": {
+  "route11": {"columns": [70, 72], "donors": ["area09/road011_1_00"], "why": "D-594: Let's Go's east half (area08/road011_2_00) is too weak to register (sharpness 0.024), so the two bare columns are filled from the west model's materials"}
+ }
+}
