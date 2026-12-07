@@ -168,6 +168,9 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look45") {
             return Self { result: enabled.then_some(result), script: look45_script(), min_checks: 8, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tour") {
+            return Self { result: enabled.then_some(result), script: tour_script(), min_checks: 19 + 19 + 7, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look8") {
             return Self { result: enabled.then_some(result), script: look8_script(), min_checks: 19, ..default() };
         }
@@ -358,6 +361,29 @@ fn look45_script() -> Vec<Step> {
         if map.starts_with("rock_tunnel") {
             v.push(Step::FlashOn);
         }
+        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+    }
+    v
+}
+
+/// 0.18.0 (play test C12, `FR3D_RIDE_SMOKE=tour`): one tour run that pictures every place the imports changed: the 0.17.1 tour (Pokemon Tower,
+/// Route 17, the cycling road, the hideout), stretch 8's tour, and the Vermilion harbour, its pier, Route 24 and Route 25 (the S.S. ANNE's outside;
+/// the owner's 2026-12-07 finds). Each place is entered as the game enters it and pictured (ride-tour-*.png), so the look sheet of the check
+/// shows them all. The cells are open ('.') cells of each map's collision grid.
+fn tour_script() -> Vec<Step> {
+    let mut v = look45_script();
+    v.extend(look8_script());
+    const PLACES: [(&str, i32, i32, &str); 7] = [
+        ("vermilion", 24, 18, "ride-tour-01-vermilion-city"),
+        ("vermilion", 23, 30, "ride-tour-02-vermilion-harbour"),
+        ("vermilion", 23, 33, "ride-tour-03-the-pier"),
+        ("vermilion", 37, 26, "ride-tour-04-vermilion-east"),
+        ("route24", 8, 8, "ride-tour-05-route-24"),
+        ("route24", 15, 20, "ride-tour-06-route-24-bridge-end"),
+        ("route25", 12, 8, "ride-tour-07-route-25"),
+    ];
+    for (map, x, y, name) in PLACES {
+        v.push(Step::Place(map, x, y, Cell(0, -1)));
         v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
     }
     v
