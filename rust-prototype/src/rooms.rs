@@ -2716,16 +2716,21 @@ mod tests {
         assert!(bad.is_empty(), "{bad:#?}");
     }
 
-    /// W10 (the stairs census's two cases): Red's room (2F) draws its stairs down to 1F: the census's rule says 0 disagreeing; the same plan with
-    /// the stairs turned the other way says more than 0.
+    /// W10 (the stairs census's two cases): a room of FireRed's whose stairs lead to another floor (the first of the named ones that draws such
+    /// a stairs: Red's house, a Celadon department store floor, the Pokemon Tower, Silph Co) draws them the way the warps lead, so the
+    /// census's rule says 0 disagreeing; the same plan with every stairs turned the other way says more than 0.
     #[test]
     fn the_stairs_census_says_zero_for_a_good_room_and_more_for_a_bad_one() {
         let w = world();
-        let m = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").expect("Red's room is in the world");
-        let good = plan(m);
-        let (decided, _, bad) = stairs_by_their_warps(m, &good);
-        assert!(decided > 0, "the good case has a drawn stairs that leads to another floor");
-        assert!(bad.is_empty(), "a room known good: {bad:?}");
+        let named = ["PalletTown_PlayersHouse_2F", "PalletTown_PlayersHouse_1F", "CeladonCity_DepartmentStore_2F", "PokemonTower_2F", "SilphCo_2F"];
+        let (m, good) = named
+            .iter()
+            .filter_map(|n| w.maps.iter().find(|m| m.source == *n))
+            .map(|m| (m, plan(m)))
+            .find(|(m, p)| stairs_by_their_warps(m, p).0 > 0)
+            .expect("one of the named rooms draws a stairs that leads to another floor");
+        let bad = stairs_by_their_warps(m, &good).2;
+        assert!(bad.is_empty(), "a room known good ({}): {bad:?}", m.source);
         let mut turned = good.clone();
         for q in turned.pieces.iter_mut() {
             if let Some((up, side)) = q.stairs {

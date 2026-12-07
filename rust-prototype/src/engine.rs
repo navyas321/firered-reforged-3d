@@ -8870,9 +8870,14 @@ mod tests {
     const KNOWN_ERRORS: &[&str] = &[];
 
     /// Every move of FireRed's 354 and the 182 added ones, played once in a single and once in a double battle: the moves that answer an error.
-    fn census_of_errors(only: Option<&str>) -> Vec<String> {
-        let (d, all) = data();
-        let _ = DATA.set(Some(all.clone()));
+    fn census_of_errors(only: Option<&str>, own: Option<BattleData>) -> Vec<String> {
+        let (d, mut all) = data();
+        match own {
+            Some(own) => all = own, // a test's own data (a script broken on purpose); never the process's shared copy
+            None => {
+                let _ = DATA.set(Some(all.clone()));
+            }
+        }
         let run = |d: &battle::Data, all: &BattleData, m: &str, double: bool| -> Option<String> {
             let mut d = d.clone();
             d.moves.insert(m.to_string(), move_of(all, m).ok()?);
@@ -8929,7 +8934,7 @@ mod tests {
 
     #[test]
     fn the_moves_that_answer_an_error_are_the_known_ones() {
-        let found = census_of_errors(None);
+        let found = census_of_errors(None, None);
         let names: std::collections::BTreeSet<String> = found.iter().map(|l| l.split(' ').next().unwrap().to_string()).collect();
         let new: Vec<&String> = names.iter().filter(|n| !KNOWN_ERRORS.contains(&n.as_str())).collect();
         eprintln!("moves with an error: {}
@@ -8942,15 +8947,13 @@ mod tests {
     /// first command swapped for a jump to a label that is not there finds POUND (it says more than 0).
     #[test]
     fn the_error_census_says_zero_for_a_good_move_and_more_for_a_bad_one() {
-        let good = census_of_errors(Some("MOVE_POUND"));
+        let good = census_of_errors(Some("MOVE_POUND"), None);
         assert!(good.is_empty(), "POUND as FireRed has it plays in both battles: {good:?}");
         let (_, all) = data();
         let mut broken = all.clone();
         let pc = broken.labels[broken.script_of("MOVE_POUND").unwrap()];
         broken.instructions[pc] = ("goto".to_string(), vec!["BattleScript_NoSuchLabel".to_string()]);
-        TEST_DATA.with(|t| t.set(Some(Box::leak(Box::new(broken)))));
-        let bad = census_of_errors(Some("MOVE_POUND"));
-        TEST_DATA.with(|t| t.set(None));
+        let bad = census_of_errors(Some("MOVE_POUND"), Some(broken));
         assert!(bad.iter().any(|l| l.starts_with("MOVE_POUND ")), "the census must find the broken POUND: {bad:?}");
     }
 
