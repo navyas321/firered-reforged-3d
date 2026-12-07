@@ -547,7 +547,14 @@ pub(super) fn draw(
                             max_hp: m.stats[0],
                             gender: super::start_menu::gender(data, m),
                             status: firered_native_prototype::pokerus::ailment(m.hp, m.status, m.pokerus),
-                            portrait: Some(portraits.picture(i)),
+                            portrait: Some({
+                                let key = if m.is_egg { "egg".to_string() } else { super::models::pokemon_key(data, m) };
+                                // The picture follows the Pokemon: the team's, else the boxes' kept one of its kind, else the 2D one.
+                                match portraits.picture_of(&server, i, &key) {
+                                    p @ super::ui_parts::Portrait::Model(_) => p,
+                                    p => kept.model(&key).unwrap_or(p),
+                                }
+                            }),
                             tag: None,
                             held: firered_native_prototype::held_items::mark(data, m.held_item),
                         };

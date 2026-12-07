@@ -2386,4 +2386,20 @@ mod tests {
         assert_eq!(ps.name(B::South), "Cross");
         assert_eq!(MOVE_BUTTONS.map(|b| button_name(Style::Xbox, b)), ["A", "B", "X", "Y"]);
     }
+
+    /// The owner's find (0.17.3): LT showed the SELECT line. SELECT is View's tap and nothing else; no screen maps LT or RT to its key (N).
+    #[test]
+    fn no_screen_maps_a_trigger_to_the_select_key() {
+        use GamepadButton as B;
+        let contexts = [
+            Ctx::Menu, Ctx::Battle { over: false }, Ctx::Battle { over: true }, Ctx::BattlePage, Ctx::BattleTeam, Ctx::BattleSend, Ctx::BattleLearn, Ctx::BattleAsk,
+            Ctx::SaveQuestion, Ctx::StartMenu, Ctx::Launcher, Ctx::Welcome, Ctx::List { back: true, direct: true }, Ctx::List { back: false, direct: false }, Ctx::Boxes,
+            Ctx::Dialogue, Ctx::Starter, Ctx::Field,
+        ];
+        for ctx in contexts {
+            for button in [B::LeftTrigger, B::LeftTrigger2, B::RightTrigger, B::RightTrigger2] {
+                assert!(!keys_for(ctx, Source::Button(button), true, &mut 0).contains(&KeyCode::KeyN), "{ctx:?} {button:?} must not press SELECT's key");
+            }
+        }
+    }
 }

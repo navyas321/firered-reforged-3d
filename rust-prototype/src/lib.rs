@@ -40,6 +40,7 @@ pub mod hatch;
 pub mod core;
 pub mod evolution_rules;
 pub mod day_care;
+pub mod day_care_walk;
 pub mod daynight;
 pub mod encounter;
 pub mod field;
