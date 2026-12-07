@@ -1,6 +1,6 @@
 """Brilliant Diamond importer, the part 0.18.0 builds: models and the nine clips of kinds 152 to 386, one .glb each.
 
-usage: python -I tools/letsgo/bdsp_import.py <Brilliant Diamond RomFS root> <output folder> [--kinds 152-386 | 152,163,248] [--dry-run]
+usage: python -I tools/letsgo/bdsp_import.py <Brilliant Diamond RomFS root> <output folder> [--kinds 152-386 | 152,163,248] [--dry-run] [--plain]
 
 The RomFS root is the folder holding Data/StreamingAssets/AssetAssistant, unpacked from your own copy of Pokemon Brilliant
 Diamond (with its update 1.3.0, v393216). Needs Python 3.10+, UnityPy 1.24.2 and Pillow (bdsp_unity.py); nothing is downloaded.
@@ -9,6 +9,10 @@ It is OFF by default everywhere: Setup does not run it (the recipe `bdsp_pokemon
 else calls it. Writes <output>/pmNNNN.glb per kind and <output>/bdsp-report.json (per kind: the nine clips found, the roles
 missing, the materials written and left out, the decoded counts). It writes no manifest row, no portrait and no measure
 (size, floor, turn envelope): those are 0.20.0, with the eyes and the shading.
+
+By default the finished stages run (bdsp_stages.py): per kind and form the normal, shiny and female looks under
+<output>/models/<key>/ and the manifest <output>/models/slice-models.json merged beside any Let's Go entries; --plain keeps the 0.18.0 flat
+pmNNNN.glb output.
 
 A kind that fails to read is listed in the report and skipped: one bad model never stops the rest (BD-10).
 """
@@ -22,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bdsp_clips as bc
 import bdsp_reader as br
+import bdsp_stages as st
 
 
 def parse_kinds(text):
@@ -37,6 +42,61 @@ def parse_kinds(text):
             raise ValueError('kinds must be inside 1-493: %r' % part)
         out.update(range(a, b + 1))
     return sorted(out)
+
+
+def finish(romfs, out, kinds, catalog, bu):
+    """The finished importer (0.20.0 stages, bdsp_stages.py): per kind and form the normal, shiny and female looks, the model's folder
+    models/<key>/ and the manifest slice-models.json beside it, with the game's per-kind numbers and hit frames where the tables read."""
+    import bdsp_clips as bc
+    variants = st.choose_variants(catalog, set(kinds))
+    notes = {}
+    try:
+        numbers = st.kind_numbers(catalog)
+    except st.TableError as e:
+        numbers, notes['kind_numbers'] = {}, str(e)
+    try:
+        hits = st.hit_frames(bu.read_table(romfs, 'MotionTimingData'))
+    except (st.TableError, SystemExit) as e:
+        hits, notes['hit_frames'] = {}, str(e)
+    models = os.path.join(out, 'models')
+    path = os.path.join(models, 'slice-models.json')
+    manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
+    entries, failed, t0 = [], {}, time.time()
+    origin_hash = bc.crc_path(br.SKELETON_ROOT)
+    for v in variants:
+        try:
+            made, clips, speed, missing = {}, None, {}, []
+            for look, row, _ in st.files_of(v):
+                sk, meshes, materials, chosen, rep = bu.read_kind(romfs, row)
+                lacking = [r for r in bc.REQUIRED if r not in chosen]
+                if lacking or not meshes:
+                    raise ValueError('%s: %s' % (look, ('no clip for ' + ', '.join(lacking)) if lacking else 'no mesh could be read'))
+                data, report = br.write_model(sk, meshes, materials, chosen)
+                br.parse_glb(data)
+                made[look] = data
+                if look == 'normal':
+                    clips, missing = report, rep['missing_roles']
+                    speed = {r: bc.travel_speed(chosen[r][1], origin_hash) for r in ('Idle', 'Walk', 'Run') if r in chosen}
+            kept = st.keep_looks(made)
+            folder = os.path.join(models, v['key'])
+            os.makedirs(folder, exist_ok=True)
+            for look, (data, _) in kept.items():
+                with open(os.path.join(folder, v['key'] + dict(st.LOOKS)[look] + '.glb'), 'wb') as f:
+                    f.write(data)
+            e = st.manifest_entry(v, kept, clips, numbers.get((v['kind'], v['form'])), hits.get((v['kind'], v['form'])), speed)
+            e['missing_roles'] = missing
+            entries.append(e)
+        except Exception as ex:      # BD-10: one bad kind is listed, never fatal
+            failed[v['key']] = '%s: %s' % (type(ex).__name__, ex)
+            traceback.print_exc(limit=2)
+    os.makedirs(models, exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(st.dumps(st.merge_manifest(manifest, entries)))
+    summary = dict(asked=len(variants), written=len(entries), failed=failed, notes=notes, seconds=round(time.time() - t0, 1))
+    with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
+        json.dump(summary, f, indent=1)
+    print('bdsp: %d of %d models written, %d failed, %.0f s' % (len(entries), len(variants), len(failed), summary['seconds']))
+    return 1 if failed else 0
 
 
 def main(argv):
@@ -57,6 +117,8 @@ def main(argv):
         for k in sorted(rows):
             print('  %d -> %s' % (k, json.dumps(br.bundle_names(rows[k]['AssetBundleName']))))
         return 0
+    if '--plain' not in flags:
+        return finish(romfs, out, kinds, catalog, bu)
     os.makedirs(out, exist_ok=True)
     reports, failed, t0 = {}, {}, time.time()
     for k in sorted(rows):

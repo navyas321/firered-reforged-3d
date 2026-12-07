@@ -75,6 +75,22 @@ def read_catalog(romfs):
     raise SystemExit('Dpr/masterdatas has no PokemonInfo table: not a Brilliant Diamond RomFS, or an update this reader was not made for')
 
 
+def read_table(romfs, name):
+    """The rows of one of Dpr/masterdatas' tables by the MonoBehaviour's name (MotionTimingData...): the first list in its typetree, as dicts.
+    Raises SystemExit naming the table's own fields when it holds no list, so a real run says what to look at (BD-19)."""
+    UnityPy, _ = _unitypy()
+    env = UnityPy.load(os.path.join(romfs, *MASTERDATAS))
+    for o in env.objects:
+        if o.type.name == 'MonoBehaviour':
+            tt = o.read_typetree()
+            if tt.get('m_Name') == name:
+                lists = [v for v in tt.values() if isinstance(v, list) and v and isinstance(v[0], dict)]
+                if not lists:
+                    raise SystemExit('%s holds no list of rows (fields: %s)' % (name, ', '.join(sorted(tt))))
+                return lists[0]
+    raise SystemExit('Dpr/masterdatas has no %s table' % name)
+
+
 def transforms(B, prefab_cab):
     """{path id: dict(name, parent, t, q, s, children)} of the Transforms of one prefab, in Unity's own values."""
     trs = {}
