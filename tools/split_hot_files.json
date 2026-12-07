@@ -1,0 +1,3916 @@
+{
+"field_screen.rs": [
+[
+"use",
+"use super::",
+0,
+""
+],
+[
+"use",
+"use bevy::prelude::*",
+0,
+""
+],
+[
+"use",
+"use firered_native_prototype::",
+0,
+""
+],
+[
+"fn",
+"fn white_out",
+0,
+"part1"
+],
+[
+"enum",
+"enum TextWait",
+0,
+"part1"
+],
+[
+"fn",
+"fn button_wait",
+0,
+"part1"
+],
+[
+"const",
+"const SPEAKER_FROM_SCRIPT",
+0,
+"part1"
+],
+[
+"impl",
+"impl Field",
+0,
+"part1"
+],
+[
+"fn",
+"fn trade_sent_in",
+0,
+"part1"
+],
+[
+"fn",
+"fn trade_sent",
+0,
+"part1"
+],
+[
+"fn",
+"fn host_speaker",
+0,
+"part1"
+],
+[
+"fn",
+"fn person_name",
+0,
+"part1"
+],
+[
+"struct",
+"struct Field",
+0,
+"part1"
+],
+[
+"impl",
+"impl Field",
+1,
+"part1"
+],
+[
+"fn",
+"fn split_text_song",
+0,
+"part1"
+],
+[
+"fn",
+"fn note_text_song",
+0,
+"part1"
+],
+[
+"fn",
+"fn note_device",
+0,
+"part1"
+],
+[
+"fn",
+"fn strip_look_controls",
+0,
+"part1"
+],
+[
+"fn",
+"fn is_look_control",
+0,
+"part1"
+],
+[
+"fn",
+"fn decode_pages",
+0,
+"part1"
+],
+[
+"fn",
+"fn trainer_foes",
+0,
+"part1"
+],
+[
+"fn",
+"fn trainer_foes_with",
+0,
+"part1"
+],
+[
+"fn",
+"fn first_usable",
+0,
+"part1"
+],
+[
+"fn",
+"fn practice_rival",
+0,
+"part1"
+],
+[
+"const",
+"const PRACTICE_NO_TEAM",
+0,
+"part1"
+],
+[
+"fn",
+"fn rule_ground",
+0,
+"part1"
+],
+[
+"const",
+"const TOWER_MODE",
+0,
+"part1"
+],
+[
+"const",
+"const TOWER_TRAINER",
+0,
+"part1"
+],
+[
+"fn",
+"fn start_tower_battle",
+0,
+"part1"
+],
+[
+"fn",
+"fn start_trainer_battle",
+0,
+"part2"
+],
+[
+"fn",
+"fn start_double_battle",
+0,
+"part2"
+],
+[
+"fn",
+"fn double_in_battle",
+0,
+"part2"
+],
+[
+"fn",
+"fn fill_double_place",
+0,
+"part2"
+],
+[
+"fn",
+"fn give_double_exp",
+0,
+"part2"
+],
+[
+"fn",
+"fn send_in",
+0,
+"part2"
+],
+[
+"fn",
+"fn say_battle_end",
+0,
+"part2"
+],
+[
+"fn",
+"fn begin_trainer_battle_for_smoke",
+0,
+"part2"
+],
+[
+"fn",
+"fn begin_trainer_battle_from_person_for_smoke",
+0,
+"part2"
+],
+[
+"fn",
+"fn begin_double_battle_for_smoke",
+0,
+"part2"
+],
+[
+"fn",
+"fn begin_script_for_smoke",
+0,
+"part2"
+],
+[
+"fn",
+"fn next_foe",
+0,
+"part2"
+],
+[
+"fn",
+"fn foe_pick",
+0,
+"part2"
+],
+[
+"fn",
+"fn bring_next_foe",
+0,
+"part2"
+],
+[
+"fn",
+"fn keep_parties",
+0,
+"part2"
+],
+[
+"fn",
+"fn forced_switch_back",
+0,
+"part2"
+],
+[
+"const",
+"const FLAG_SYS_SPECIAL_WILD_BATTLE",
+0,
+"part2"
+],
+[
+"fn",
+"fn warp_by_script",
+0,
+"part2"
+],
+[
+"fn",
+"fn battle_outcome",
+0,
+"part2"
+],
+[
+"fn",
+"fn party_heal_back",
+0,
+"part2"
+],
+[
+"fn",
+"fn team_in_battle",
+0,
+"part2"
+],
+[
+"const",
+"const TEAM_SHARE_LINE",
+0,
+"part3"
+],
+[
+"const",
+"const TEAM_SHARE_ID",
+0,
+"part3"
+],
+[
+"fn",
+"fn learn_in_battle",
+0,
+"part3"
+],
+[
+"fn",
+"fn ask_first",
+0,
+"part3"
+],
+[
+"fn",
+"fn send_now",
+0,
+"part3"
+],
+[
+"const",
+"const FREE_BALLS",
+0,
+"part3"
+],
+[
+"fn",
+"fn badge_bits",
+0,
+"part3"
+],
+[
+"fn",
+"fn real_badge_bits",
+0,
+"part3"
+],
+[
+"fn",
+"fn set_mega",
+0,
+"part3"
+],
+[
+"fn",
+"fn top_up_balls",
+0,
+"part3"
+],
+[
+"const",
+"const WATER_TERRAIN",
+0,
+"part3"
+],
+[
+"fn",
+"fn wild_catch_context",
+0,
+"part3"
+],
+[
+"fn",
+"fn set_catch_rules",
+0,
+"part3"
+],
+[
+"fn",
+"fn begin_wild_battle",
+0,
+"part3"
+],
+[
+"fn",
+"fn begin_roamer_battle",
+0,
+"part3"
+],
+[
+"fn",
+"fn marowak_with_scope",
+0,
+"part3"
+],
+[
+"fn",
+"fn has_silph_scope",
+0,
+"part3"
+],
+[
+"fn",
+"fn begin_wild_battle_as",
+0,
+"part3"
+],
+[
+"struct",
+"struct Stand",
+0,
+"part3"
+],
+[
+"struct",
+"struct Sighting",
+0,
+"part3"
+],
+[
+"impl",
+"impl Sighting",
+0,
+"part3"
+],
+[
+"fn",
+"fn first_seeing",
+0,
+"part3"
+],
+[
+"const",
+"const STORY_END_LINE",
+0,
+"part3"
+],
+[
+"struct",
+"struct StoryEnd",
+0,
+"part3"
+],
+[
+"const",
+"const STORY_ENDS",
+0,
+"part3"
+],
+[
+"const",
+"const SAFFRON_BUILT",
+0,
+"part3"
+],
+[
+"const",
+"const SAFFRON_GATES",
+0,
+"part3"
+],
+[
+"fn",
+"fn saffron_gate_in",
+0,
+"part3"
+],
+[
+"fn",
+"fn story_end_in",
+0,
+"part3"
+],
+[
+"fn",
+"fn story_ends_here",
+0,
+"part3"
+],
+[
+"const",
+"const ENDS_EARLY",
+0,
+"part3"
+],
+[
+"fn",
+"fn free_after_script",
+0,
+"part3"
+],
+[
+"fn",
+"fn end_early",
+0,
+"part3"
+],
+[
+"fn",
+"fn friendship_band",
+0,
+"part3"
+],
+[
+"fn",
+"fn massage",
+0,
+"part3"
+],
+[
+"fn",
+"fn mon_name",
+0,
+"part3"
+],
+[
+"fn",
+"fn mirror",
+0,
+"part3"
+],
+[
+"const",
+"const FLDEFF_USE_CUT_ON_TREE",
+0,
+"part3"
+],
+[
+"const",
+"const FLDEFF_USE_SURF",
+0,
+"part3"
+],
+[
+"const",
+"const FLDEFF_USE_STRENGTH",
+0,
+"part3"
+],
+[
+"const",
+"const FLDEFF_USE_ROCK_SMASH",
+0,
+"part3"
+],
+[
+"const",
+"const FLDEFF_USE_WATERFALL",
+0,
+"part3"
+],
+[
+"fn",
+"fn begin_field_move_scene",
+0,
+"part3"
+],
+[
+"struct",
+"struct FieldMoveFx",
+0,
+"part3"
+],
+[
+"fn",
+"fn item_pc_show",
+0,
+"part3"
+],
+[
+"fn",
+"fn item_pc_step",
+0,
+"part3"
+],
+[
+"impl",
+"impl FieldMoveFx",
+0,
+"part3"
+],
+[
+"fn",
+"fn stand_in",
+0,
+"part3"
+],
+[
+"const",
+"const FLDEFF_POKECENTER_HEAL",
+0,
+"part3"
+],
+[
+"const",
+"const FLDEFF_HALL_OF_FAME_RECORD",
+0,
+"part3"
+],
+[
+"const",
+"const FLDEFF_PHOTO_FLASH",
+0,
+"part3"
+],
+[
+"const",
+"const FLDEFF_DESTROY_DEOXYS_ROCK",
+0,
+"part3"
+],
+[
+"fn",
+"fn field_takes_keys",
+0,
+"part3"
+],
+[
+"fn",
+"fn may_save",
+0,
+"part3"
+],
+[
+"fn",
+"fn update",
+0,
+"part3"
+],
+[
+"fn",
+"fn check_first_battle",
+0,
+"part6"
+],
+[
+"fn",
+"fn check_whiteout",
+0,
+"part6"
+],
+[
+"fn",
+"fn check_walking",
+0,
+"part6"
+],
+[
+"struct",
+"struct Replay",
+0,
+"part6"
+],
+[
+"impl",
+"impl Replay",
+0,
+"part6"
+],
+[
+"fn",
+"fn replay",
+0,
+"part6"
+],
+[
+"fn",
+"fn mon_pic_cry",
+0,
+"part6"
+],
+[
+"mod",
+"mod mon_pic_cry_tests",
+0,
+null
+],
+[
+"mod",
+"mod startup_check_tests",
+0,
+null
+],
+[
+"mod",
+"mod text_tests",
+0,
+null
+],
+[
+"fn",
+"fn warp_to",
+0,
+"part6"
+],
+[
+"fn",
+"fn begin_map_load",
+0,
+"part6"
+],
+[
+"mod",
+"mod map_load_tests",
+0,
+null
+],
+[
+"mod",
+"mod sighting_turn_tests",
+0,
+null
+],
+[
+"mod",
+"mod trainer_battle_tests",
+0,
+null
+],
+[
+"mod",
+"mod button_wait_tests",
+0,
+null
+],
+[
+"mod",
+"mod chooser_tests",
+0,
+null
+],
+[
+"mod",
+"mod scripted_walk_tests",
+0,
+null
+],
+[
+"mod",
+"mod ss_anne_tests",
+0,
+null
+],
+[
+"mod",
+"mod trainer_music_tests",
+0,
+null
+],
+[
+"mod",
+"mod no_save_tests",
+0,
+null
+],
+[
+"mod",
+"mod exhibit_tests",
+0,
+null
+],
+[
+"mod",
+"mod script_music_tests",
+0,
+null
+],
+[
+"mod",
+"mod songs_reach_the_music_tests",
+0,
+null
+],
+[
+"mod",
+"mod pc_back_out_tests",
+0,
+null
+],
+[
+"mod",
+"mod gym_leader_text_tests",
+0,
+null
+],
+[
+"modfile",
+"mod tower_tests",
+0,
+""
+],
+[
+"modfile",
+"mod flute_tests",
+0,
+""
+],
+[
+"modfile",
+"mod fame_tests",
+0,
+""
+],
+[
+"modfile",
+"mod end_row_tests",
+0,
+""
+],
+[
+"modfile",
+"mod day_care_tests",
+0,
+""
+],
+[
+"modfile",
+"mod safari_tests",
+0,
+""
+],
+[
+"mod",
+"mod vermilion_gym_tests",
+0,
+null
+],
+[
+"mod",
+"mod twins_battle_tests",
+0,
+null
+],
+[
+"mod",
+"mod seeker_tests",
+0,
+null
+],
+[
+"mod",
+"mod badge_row_tests",
+0,
+null
+]
+],
+"lib.rs": [
+[
+"use",
+"use serde::",
+0,
+""
+],
+[
+"use",
+"use std::collections::",
+0,
+""
+],
+[
+"modfile",
+"mod actors",
+0,
+""
+],
+[
+"modfile",
+"mod escape",
+0,
+""
+],
+[
+"modfile",
+"mod photo",
+0,
+""
+],
+[
+"modfile",
+"mod town_map",
+0,
+""
+],
+[
+"modfile",
+"mod legend",
+0,
+""
+],
+[
+"modfile",
+"mod lift",
+0,
+""
+],
+[
+"modfile",
+"mod seagallop",
+0,
+""
+],
+[
+"modfile",
+"mod easy_chat",
+0,
+""
+],
+[
+"modfile",
+"mod tower_sets",
+0,
+""
+],
+[
+"modfile",
+"mod trainer_tower",
+0,
+""
+],
+[
+"modfile",
+"mod spin_marks",
+0,
+""
+],
+[
+"modfile",
+"mod fishing",
+0,
+""
+],
+[
+"modfile",
+"mod added_items",
+0,
+""
+],
+[
+"modfile",
+"mod added_species",
+0,
+""
+],
+[
+"modfile",
+"mod master_trainers",
+0,
+""
+],
+[
+"modfile",
+"mod added_moves",
+0,
+""
+],
+[
+"modfile",
+"mod mega",
+0,
+""
+],
+[
+"modfile",
+"mod mega_teams",
+0,
+""
+],
+[
+"modfile",
+"mod shiny",
+0,
+""
+],
+[
+"modfile",
+"mod crash_log",
+0,
+""
+],
+[
+"modfile",
+"mod size",
+0,
+""
+],
+[
+"modfile",
+"mod league",
+0,
+""
+],
+[
+"modfile",
+"mod battle",
+0,
+""
+],
+[
+"modfile",
+"mod battle_data",
+0,
+""
+],
+[
+"modfile",
+"mod choice_list",
+0,
+""
+],
+[
+"modfile",
+"mod doors",
+0,
+""
+],
+[
+"modfile",
+"mod engine",
+0,
+""
+],
+[
+"modfile",
+"mod engine_items",
+0,
+""
+],
+[
+"modfile",
+"mod engine_sweep",
+0,
+""
+],
+[
+"modfile",
+"mod controls_guide",
+0,
+""
+],
+[
+"modfile",
+"mod breeding",
+0,
+""
+],
+[
+"modfile",
+"mod sevii_story",
+0,
+""
+],
+[
+"modfile",
+"mod hatch",
+0,
+""
+],
+[
+"modfile",
+"mod core",
+0,
+""
+],
+[
+"modfile",
+"mod evolution_rules",
+0,
+""
+],
+[
+"modfile",
+"mod day_care",
+0,
+""
+],
+[
+"modfile",
+"mod daynight",
+0,
+""
+],
+[
+"modfile",
+"mod encounter",
+0,
+""
+],
+[
+"modfile",
+"mod field",
+0,
+""
+],
+[
+"modfile",
+"mod field_move",
+0,
+""
+],
+[
+"modfile",
+"mod flash",
+0,
+""
+],
+[
+"modfile",
+"mod flight",
+0,
+""
+],
+[
+"modfile",
+"mod strength",
+0,
+""
+],
+[
+"modfile",
+"mod surf",
+0,
+""
+],
+[
+"modfile",
+"mod waterfall",
+0,
+""
+],
+[
+"modfile",
+"mod forms",
+0,
+""
+],
+[
+"modfile",
+"mod fr_forms",
+0,
+""
+],
+[
+"modfile",
+"mod free",
+0,
+""
+],
+[
+"modfile",
+"mod gait",
+0,
+""
+],
+[
+"modfile",
+"mod fame_checker",
+0,
+""
+],
+[
+"modfile",
+"mod fan_club",
+0,
+""
+],
+[
+"modfile",
+"mod game_flags",
+0,
+""
+],
+[
+"modfile",
+"mod gym_beams",
+0,
+""
+],
+[
+"modfile",
+"mod held_items",
+0,
+""
+],
+[
+"modfile",
+"mod intro",
+0,
+""
+],
+[
+"modfile",
+"mod item_use",
+0,
+""
+],
+[
+"modfile",
+"mod itemfinder",
+0,
+""
+],
+[
+"modfile",
+"mod judge",
+0,
+""
+],
+[
+"modfile",
+"mod learn",
+0,
+""
+],
+[
+"modfile",
+"mod list_move",
+0,
+""
+],
+[
+"modfile",
+"mod own_scenes",
+0,
+""
+],
+[
+"modfile",
+"mod own_words",
+0,
+""
+],
+[
+"modfile",
+"mod people_models",
+0,
+""
+],
+[
+"modfile",
+"mod pokerus",
+0,
+""
+],
+[
+"modfile",
+"mod ma0",
+0,
+""
+],
+[
+"modfile",
+"mod answers",
+0,
+""
+],
+[
+"modfile",
+"mod letsgo_dress",
+0,
+""
+],
+[
+"modfile",
+"mod big_moments",
+0,
+""
+],
+[
+"modfile",
+"mod move_looks",
+0,
+""
+],
+[
+"modfile",
+"mod status_looks",
+0,
+""
+],
+[
+"modfile",
+"mod move_sounds",
+0,
+""
+],
+[
+"modfile",
+"mod move_tasks",
+0,
+""
+],
+[
+"modfile",
+"mod roam",
+0,
+""
+],
+[
+"modfile",
+"mod follower",
+0,
+""
+],
+[
+"modfile",
+"mod roamer",
+0,
+""
+],
+[
+"modfile",
+"mod shops",
+0,
+""
+],
+[
+"modfile",
+"mod size_record",
+0,
+""
+],
+[
+"modfile",
+"mod slot_art",
+0,
+""
+],
+[
+"modfile",
+"mod slots",
+0,
+""
+],
+[
+"modfile",
+"mod talk",
+0,
+""
+],
+[
+"modfile",
+"mod tm_case",
+0,
+""
+],
+[
+"modfile",
+"mod visitors",
+0,
+""
+],
+[
+"modfile",
+"mod vs_seeker",
+0,
+""
+],
+[
+"modfile",
+"mod riding",
+0,
+""
+],
+[
+"modfile",
+"mod route",
+0,
+""
+],
+[
+"modfile",
+"mod show",
+0,
+""
+],
+[
+"modfile",
+"mod sound",
+0,
+""
+],
+[
+"modfile",
+"mod sound_hooks",
+0,
+""
+],
+[
+"modfile",
+"mod sound_names",
+0,
+""
+],
+[
+"modfile",
+"mod heal_scene",
+0,
+""
+],
+[
+"modfile",
+"mod item_pc",
+0,
+""
+],
+[
+"modfile",
+"mod pc_menu",
+0,
+""
+],
+[
+"modfile",
+"mod teleporter_scene",
+0,
+""
+],
+[
+"modfile",
+"mod ss_anne_scene",
+0,
+""
+],
+[
+"modfile",
+"mod rooms",
+0,
+""
+],
+[
+"modfile",
+"mod reach",
+0,
+""
+],
+[
+"modfile",
+"mod diploma",
+0,
+""
+],
+[
+"modfile",
+"mod card_stars",
+0,
+""
+],
+[
+"modfile",
+"mod safari",
+0,
+""
+],
+[
+"modfile",
+"mod water_rule",
+0,
+""
+],
+[
+"modfile",
+"mod starter",
+0,
+""
+],
+[
+"const",
+"const TICK_HZ",
+0,
+"part1"
+],
+[
+"struct",
+"struct Cell",
+0,
+"part1"
+],
+[
+"impl",
+"impl Cell",
+0,
+"part1"
+],
+[
+"const",
+"const SOUTH",
+0,
+"part1"
+],
+[
+"const",
+"const NORTH",
+0,
+"part1"
+],
+[
+"const",
+"const WEST",
+0,
+"part1"
+],
+[
+"const",
+"const EAST",
+0,
+"part1"
+],
+[
+"struct",
+"struct Prop",
+0,
+"part1"
+],
+[
+"struct",
+"struct Npc",
+0,
+"part1"
+],
+[
+"impl",
+"impl Npc",
+0,
+"part1"
+],
+[
+"const",
+"const POKE_DOLLAR",
+0,
+"part1"
+],
+[
+"const",
+"const MALE_SIGN",
+0,
+"part1"
+],
+[
+"const",
+"const FEMALE_SIGN",
+0,
+"part1"
+],
+[
+"const",
+"const FIRERED_MONEY",
+0,
+"part1"
+],
+[
+"fn",
+"fn made",
+0,
+"part1"
+],
+[
+"fn",
+"fn thousands",
+0,
+"part1"
+],
+[
+"fn",
+"fn money",
+0,
+"part1"
+],
+[
+"const",
+"const MB_COUNTER",
+0,
+"part1"
+],
+[
+"const",
+"const MB_CYCLING_ROAD_PULL_DOWN",
+0,
+"part1"
+],
+[
+"const",
+"const MB_CYCLING_ROAD_PULL_DOWN_GRASS",
+0,
+"part1"
+],
+[
+"const",
+"const SLOPE_TICKS",
+0,
+"part1"
+],
+[
+"fn",
+"fn is_pull_down",
+0,
+"part1"
+],
+[
+"const",
+"const MB_PC",
+0,
+"part1"
+],
+[
+"const",
+"const MB_SIGNPOST",
+0,
+"part1"
+],
+[
+"const",
+"const MB_SPIN_RIGHT",
+0,
+"part1"
+],
+[
+"const",
+"const MB_STOP_SPINNING",
+0,
+"part1"
+],
+[
+"fn",
+"fn spin_direction",
+0,
+"part1"
+],
+[
+"const",
+"const SPIN_POSES",
+0,
+"part1"
+],
+[
+"enum",
+"enum Marker",
+0,
+"part1"
+],
+[
+"fn",
+"fn markers",
+0,
+"part1"
+],
+[
+"struct",
+"struct Mat",
+0,
+"part1"
+],
+[
+"fn",
+"fn mats",
+0,
+"part1"
+],
+[
+"enum",
+"enum Service",
+0,
+"part1"
+],
+[
+"impl",
+"impl Map",
+0,
+"part1"
+],
+[
+"const",
+"const BED_SCRIPT",
+0,
+"part1"
+],
+[
+"fn",
+"fn bed_cells",
+0,
+"part1"
+],
+[
+"struct",
+"struct Sign",
+0,
+"part1"
+],
+[
+"const",
+"const LANE",
+0,
+"part1"
+],
+[
+"struct",
+"struct Warp",
+0,
+"part1"
+],
+[
+"struct",
+"struct Connection",
+0,
+"part1"
+],
+[
+"mod",
+"mod ground",
+0,
+""
+],
+[
+"struct",
+"struct HiddenItem",
+0,
+"part1"
+],
+[
+"struct",
+"struct AltLayout",
+0,
+"part1"
+],
+[
+"struct",
+"struct Map",
+0,
+"part1"
+],
+[
+"struct",
+"struct World",
+0,
+"part1"
+],
+[
+"struct",
+"struct Respawn",
+0,
+"part1"
+],
+[
+"impl",
+"impl World",
+0,
+"part1"
+],
+[
+"fn",
+"fn surfable_behavior",
+0,
+"part1"
+],
+[
+"const",
+"const MB_FALL_WARP",
+0,
+"part1"
+],
+[
+"const",
+"const MB_STRENGTH_BUTTON",
+0,
+"part1"
+],
+[
+"const",
+"const MB_WATERFALL",
+0,
+"part1"
+],
+[
+"impl",
+"impl Map",
+1,
+"part1"
+],
+[
+"impl",
+"impl Map",
+2,
+null
+],
+[
+"enum",
+"enum Collision",
+0,
+"part2"
+],
+[
+"fn",
+"fn directional_block",
+0,
+"part2"
+],
+[
+"fn",
+"fn ledge_jump",
+0,
+"part2"
+],
+[
+"fn",
+"fn ledge",
+0,
+"part2"
+],
+[
+"fn",
+"fn diagonal_collision",
+0,
+"part2"
+],
+[
+"fn",
+"fn camera_direction",
+0,
+"part2"
+],
+[
+"fn",
+"fn collision",
+0,
+"part2"
+],
+[
+"struct",
+"struct Input",
+0,
+"part2"
+],
+[
+"struct",
+"struct Motion",
+0,
+"part2"
+],
+[
+"fn",
+"fn jump_rise",
+0,
+"part2"
+],
+[
+"impl",
+"impl Motion",
+0,
+"part2"
+],
+[
+"struct",
+"struct Game",
+0,
+"part2"
+],
+[
+"fn",
+"fn arrival_cell",
+0,
+"part2"
+],
+[
+"impl",
+"impl Game",
+0,
+"part2"
+],
+[
+"mod",
+"mod tests",
+0,
+null
+]
+],
+"main.rs": [
+[
+"attr",
+"inner #![windows_subsystem = \"windows\"]",
+0,
+""
+],
+[
+"macro_rules",
+"macro_rules! eprintln",
+0,
+""
+],
+[
+"modfile",
+"mod bag_draw",
+0,
+""
+],
+[
+"modfile",
+"mod boxes_screen",
+0,
+""
+],
+[
+"modfile",
+"mod ride_field",
+0,
+""
+],
+[
+"modfile",
+"mod follow_field",
+0,
+""
+],
+[
+"modfile",
+"mod surf_field",
+0,
+""
+],
+[
+"modfile",
+"mod flight_field",
+0,
+""
+],
+[
+"modfile",
+"mod bag_screen",
+0,
+""
+],
+[
+"modfile",
+"mod escape_scene",
+0,
+""
+],
+[
+"modfile",
+"mod itemfinder_scene",
+0,
+""
+],
+[
+"modfile",
+"mod vs_seeker_scene",
+0,
+""
+],
+[
+"modfile",
+"mod fishing_scene",
+0,
+""
+],
+[
+"modfile",
+"mod choice_screen",
+0,
+""
+],
+[
+"modfile",
+"mod slot_screen",
+0,
+""
+],
+[
+"modfile",
+"mod slot_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod choice_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod bill_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod pc_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod teleporter_screen",
+0,
+""
+],
+[
+"modfile",
+"mod ferry_screen",
+0,
+""
+],
+[
+"modfile",
+"mod ss_anne_screen",
+0,
+""
+],
+[
+"modfile",
+"mod battle_director",
+0,
+""
+],
+[
+"modfile",
+"mod battle_flow_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod battle_strip",
+0,
+""
+],
+[
+"modfile",
+"mod sound_proof",
+0,
+""
+],
+[
+"modfile",
+"mod battle_screen",
+0,
+""
+],
+[
+"modfile",
+"mod hand_back",
+0,
+""
+],
+[
+"modfile",
+"mod item_flow",
+0,
+""
+],
+[
+"modfile",
+"mod gpu_watch",
+0,
+""
+],
+[
+"modfile",
+"mod battle_stage",
+0,
+""
+],
+[
+"modfile",
+"mod move_look",
+0,
+""
+],
+[
+"modfile",
+"mod move_screen",
+0,
+""
+],
+[
+"modfile",
+"mod move_kit",
+0,
+""
+],
+[
+"modfile",
+"mod looks_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod display",
+0,
+""
+],
+[
+"modfile",
+"mod letsgo_material",
+0,
+""
+],
+[
+"modfile",
+"mod evolution_screen",
+0,
+""
+],
+[
+"modfile",
+"mod hatch_screen",
+0,
+""
+],
+[
+"modfile",
+"mod after_catch",
+0,
+""
+],
+[
+"modfile",
+"mod scripted_battle",
+0,
+""
+],
+[
+"modfile",
+"mod heal_screen",
+0,
+""
+],
+[
+"modfile",
+"mod pc_screen",
+0,
+""
+],
+[
+"modfile",
+"mod exhibit",
+0,
+""
+],
+[
+"modfile",
+"mod daynight_scene",
+0,
+""
+],
+[
+"modfile",
+"mod field_hud",
+0,
+""
+],
+[
+"modfile",
+"mod field_screen",
+0,
+""
+],
+[
+"modfile",
+"mod legend_look",
+0,
+""
+],
+[
+"modfile",
+"mod gamepad",
+0,
+""
+],
+[
+"modfile",
+"mod input_gate",
+0,
+""
+],
+[
+"modfile",
+"mod menu_sounds",
+0,
+""
+],
+[
+"modfile",
+"mod music",
+0,
+""
+],
+[
+"modfile",
+"mod script_music",
+0,
+""
+],
+[
+"modfile",
+"mod sound_device",
+0,
+""
+],
+[
+"modfile",
+"mod billboard",
+0,
+""
+],
+[
+"modfile",
+"mod models",
+0,
+""
+],
+[
+"modfile",
+"mod files",
+0,
+""
+],
+[
+"modfile",
+"mod imports",
+0,
+""
+],
+[
+"modfile",
+"mod launcher",
+0,
+""
+],
+[
+"modfile",
+"mod launcher_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod party_balls",
+0,
+""
+],
+[
+"modfile",
+"mod title_gate",
+0,
+""
+],
+[
+"modfile",
+"mod battle_blur",
+0,
+""
+],
+[
+"modfile",
+"mod story_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod story_smoke_boulders",
+0,
+""
+],
+[
+"modfile",
+"mod story_smoke_cascade",
+0,
+""
+],
+[
+"modfile",
+"mod story_smoke_flute",
+0,
+""
+],
+[
+"modfile",
+"mod story_smoke_soul",
+0,
+""
+],
+[
+"modfile",
+"mod story_smoke_marsh",
+0,
+""
+],
+[
+"modfile",
+"mod story_smoke_thunder",
+0,
+""
+],
+[
+"modfile",
+"mod story_smoke_league",
+0,
+""
+],
+[
+"modfile",
+"mod story_smoke_volcano",
+0,
+""
+],
+[
+"modfile",
+"mod menu_repeat",
+0,
+""
+],
+[
+"modfile",
+"mod prompt_keys",
+0,
+""
+],
+[
+"modfile",
+"mod palette",
+0,
+""
+],
+[
+"modfile",
+"mod dex_model",
+0,
+""
+],
+[
+"modfile",
+"mod fade",
+0,
+""
+],
+[
+"modfile",
+"mod mosaic",
+0,
+""
+],
+[
+"modfile",
+"mod darkness",
+0,
+""
+],
+[
+"modfile",
+"mod battle_start",
+0,
+""
+],
+[
+"modfile",
+"mod scenery_fit",
+0,
+""
+],
+[
+"modfile",
+"mod persistence",
+0,
+""
+],
+[
+"modfile",
+"mod presentation",
+0,
+""
+],
+[
+"modfile",
+"mod slice_start",
+0,
+""
+],
+[
+"modfile",
+"mod setup_marker",
+0,
+""
+],
+[
+"modfile",
+"mod story_bot",
+0,
+""
+],
+[
+"modfile",
+"mod smoke",
+0,
+""
+],
+[
+"modfile",
+"mod motion_probe",
+0,
+""
+],
+[
+"modfile",
+"mod grass_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod roaming",
+0,
+""
+],
+[
+"modfile",
+"mod shiny_sparkle",
+0,
+""
+],
+[
+"modfile",
+"mod size_aura",
+0,
+""
+],
+[
+"modfile",
+"mod roam_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod walk_stills",
+0,
+""
+],
+[
+"modfile",
+"mod script_stills",
+0,
+""
+],
+[
+"modfile",
+"mod talk_stills",
+0,
+""
+],
+[
+"modfile",
+"mod model_sheet",
+0,
+""
+],
+[
+"modfile",
+"mod model_probe",
+0,
+""
+],
+[
+"modfile",
+"mod look_sheet",
+0,
+""
+],
+[
+"modfile",
+"mod dense",
+0,
+""
+],
+[
+"modfile",
+"mod dense_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod walk_check",
+0,
+""
+],
+[
+"modfile",
+"mod world_shots",
+0,
+""
+],
+[
+"modfile",
+"mod world_fill",
+0,
+""
+],
+[
+"modfile",
+"mod portraits",
+0,
+""
+],
+[
+"modfile",
+"mod start_menu",
+0,
+""
+],
+[
+"modfile",
+"mod style_sheet",
+0,
+""
+],
+[
+"modfile",
+"mod ui_icons",
+0,
+""
+],
+[
+"modfile",
+"mod ui_parts",
+0,
+""
+],
+[
+"modfile",
+"mod ui_tokens",
+0,
+""
+],
+[
+"modfile",
+"mod list_window",
+0,
+""
+],
+[
+"modfile",
+"mod name_entry",
+0,
+""
+],
+[
+"modfile",
+"mod mon_pic",
+0,
+""
+],
+[
+"modfile",
+"mod money_sign",
+0,
+""
+],
+[
+"modfile",
+"mod welcome",
+0,
+""
+],
+[
+"modfile",
+"mod stage_scale",
+0,
+""
+],
+[
+"modfile",
+"mod bindings",
+0,
+""
+],
+[
+"modfile",
+"mod controls_screen",
+0,
+""
+],
+[
+"modfile",
+"mod welcome_screen",
+0,
+""
+],
+[
+"modfile",
+"mod option_screen",
+0,
+""
+],
+[
+"modfile",
+"mod pokedex_screen",
+0,
+""
+],
+[
+"modfile",
+"mod pokemon_screen",
+0,
+""
+],
+[
+"modfile",
+"mod team_screen",
+0,
+""
+],
+[
+"modfile",
+"mod level_up_panel",
+0,
+""
+],
+[
+"modfile",
+"mod hall_of_fame_screen",
+0,
+""
+],
+[
+"modfile",
+"mod league_light",
+0,
+""
+],
+[
+"modfile",
+"mod town_map_screen",
+0,
+""
+],
+[
+"modfile",
+"mod trainer_card",
+0,
+""
+],
+[
+"modfile",
+"mod fame_screen",
+0,
+""
+],
+[
+"modfile",
+"mod report",
+0,
+""
+],
+[
+"modfile",
+"mod team_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod service_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod shop_draw",
+0,
+""
+],
+[
+"modfile",
+"mod shop_screen",
+0,
+""
+],
+[
+"modfile",
+"mod shop_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod ride_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod stutter_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod own_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod exhibit_smoke",
+0,
+""
+],
+[
+"modfile",
+"mod smoke_report",
+0,
+""
+],
+[
+"use",
+"use bevy::input::mouse::AccumulatedMouseMotion",
+0,
+""
+],
+[
+"use",
+"use bevy::window::",
+0,
+""
+],
+[
+"use",
+"use bevy::",
+0,
+""
+],
+[
+"use",
+"use firered_native_prototype::",
+0,
+""
+],
+[
+"use",
+"use std::path::PathBuf",
+0,
+""
+],
+[
+"struct",
+"struct Simulation",
+0,
+"part1"
+],
+[
+"struct",
+"struct Preferences",
+0,
+"part1"
+],
+[
+"fn",
+"fn gpu_preprocessing_on",
+0,
+"part1"
+],
+[
+"fn",
+"fn gpu_preprocessing_for_run",
+0,
+"part1"
+],
+[
+"const",
+"const RENDER_ASSET_BYTES_PER_FRAME",
+0,
+"part1"
+],
+[
+"struct",
+"struct CpuPreprocessingEverywhere",
+0,
+null
+],
+[
+"impl",
+"impl Plugin for CpuPreprocessingEverywhere",
+0,
+"part1"
+],
+[
+"fn",
+"fn volume_line",
+0,
+"part1"
+],
+[
+"fn",
+"fn next_volume",
+0,
+"part1"
+],
+[
+"fn",
+"fn player_is_held",
+0,
+"part1"
+],
+[
+"fn",
+"fn next_game_speed",
+0,
+"part1"
+],
+[
+"impl",
+"impl Preferences",
+0,
+"part1"
+],
+[
+"struct",
+"struct Capture",
+0,
+"part1"
+],
+[
+"struct",
+"struct PlayerPart",
+0,
+null
+],
+[
+"struct",
+"struct SceneCamera",
+0,
+"part1"
+],
+[
+"struct",
+"struct Hud",
+0,
+"part1"
+],
+[
+"struct",
+"struct HudLine",
+0,
+null
+],
+[
+"struct",
+"struct TextPanel",
+0,
+"part1"
+],
+[
+"struct",
+"struct SpeakerChip",
+0,
+"part1"
+],
+[
+"struct",
+"struct SpeakerText",
+0,
+"part1"
+],
+[
+"const",
+"const FIELD_SKY",
+0,
+"part1"
+],
+[
+"const",
+"const HUD_TEXT",
+0,
+"part1"
+],
+[
+"const",
+"const HUD_GREY",
+0,
+"part1"
+],
+[
+"struct",
+"struct SpeedBadge",
+0,
+"part1"
+],
+[
+"struct",
+"struct SpeedBadgeText",
+0,
+"part1"
+],
+[
+"struct",
+"struct SpeedHint",
+0,
+"part1"
+],
+[
+"struct",
+"struct TextBoxShown",
+0,
+null
+],
+[
+"struct",
+"struct Own",
+0,
+"part1"
+],
+[
+"fn",
+"fn follow_play",
+0,
+"part1"
+],
+[
+"fn",
+"fn text_box_needed",
+0,
+"part1"
+],
+[
+"fn",
+"fn field_free",
+0,
+"part1"
+],
+[
+"impl",
+"impl Simulation",
+0,
+"part1"
+],
+[
+"const",
+"const TEST_FLAGS",
+0,
+"part1"
+],
+[
+"fn",
+"fn test_run",
+0,
+"part1"
+],
+[
+"fn",
+"fn drawn_y",
+0,
+"part1"
+],
+[
+"fn",
+"fn cell_position",
+0,
+"part1"
+],
+[
+"fn",
+"fn main",
+0,
+""
+],
+[
+"fn",
+"fn input",
+0,
+"part1"
+],
+[
+"fn",
+"fn advance",
+0,
+"part3"
+],
+[
+"fn",
+"fn setting_on",
+0,
+"part3"
+],
+[
+"fn",
+"fn add_line",
+0,
+"part3"
+],
+[
+"fn",
+"fn text_panel_place",
+0,
+"part3"
+],
+[
+"fn",
+"fn hud",
+0,
+"part3"
+],
+[
+"fn",
+"fn panel_cue",
+0,
+"part3"
+],
+[
+"fn",
+"fn speed_badge",
+0,
+"part3"
+],
+[
+"fn",
+"fn font_safe_spans",
+0,
+"part3"
+],
+[
+"fn",
+"fn font_safe_text",
+0,
+"part3"
+],
+[
+"fn",
+"fn font_safe",
+0,
+"part3"
+],
+[
+"mod",
+"mod test_run_tests",
+0,
+null
+],
+[
+"mod",
+"mod gpu_preprocessing_tests",
+0,
+null
+],
+[
+"mod",
+"mod font_safe_tests",
+0,
+null
+],
+[
+"fn",
+"fn screenshot_without_ui",
+0,
+"part3"
+],
+[
+"struct",
+"struct MaxFps",
+0,
+null
+],
+[
+"fn",
+"fn max_fps",
+0,
+"part3"
+],
+[
+"fn",
+"fn capture_frame",
+0,
+"part3"
+],
+[
+"mod",
+"mod palette_tests",
+0,
+null
+],
+[
+"mod",
+"mod play_tests",
+0,
+null
+],
+[
+"fn",
+"fn keep_region_section",
+0,
+"part3"
+]
+],
+"models.rs": [
+[
+"use",
+"use super::*",
+0,
+""
+],
+[
+"use",
+"use super::battle_director",
+0,
+""
+],
+[
+"use",
+"use firered_native_prototype::show::AttackClass",
+0,
+""
+],
+[
+"use",
+"use bevy::camera::",
+0,
+""
+],
+[
+"use",
+"use bevy::core_pipeline::tonemapping::Tonemapping",
+0,
+""
+],
+[
+"use",
+"use bevy::render::render_resource::TextureFormat",
+0,
+""
+],
+[
+"use",
+"use bevy::scene::SceneInstanceReady",
+0,
+""
+],
+[
+"use",
+"use std::collections::",
+0,
+""
+],
+[
+"use",
+"use std::time::Duration",
+0,
+""
+],
+[
+"enum",
+"enum Role",
+0,
+"part1"
+],
+[
+"fn",
+"fn grow",
+0,
+"part1"
+],
+[
+"enum",
+"enum Load",
+0,
+"part1"
+],
+[
+"fn",
+"fn watch_loads",
+0,
+"part1"
+],
+[
+"struct",
+"struct Character",
+0,
+"part1"
+],
+[
+"struct",
+"struct Model",
+0,
+"part1"
+],
+[
+"struct",
+"struct Catalog",
+0,
+"part1"
+],
+[
+"fn",
+"fn box_pokemon_key",
+0,
+"part1"
+],
+[
+"impl",
+"impl Catalog",
+0,
+"part1"
+],
+[
+"const",
+"const MISSING",
+0,
+"part1"
+],
+[
+"fn",
+"fn asset_root",
+0,
+"part1"
+],
+[
+"fn",
+"fn load_glb",
+0,
+"part1"
+],
+[
+"fn",
+"fn species_key",
+0,
+"part1"
+],
+[
+"fn",
+"fn species_form_key",
+0,
+"part1"
+],
+[
+"fn",
+"fn worn_key",
+0,
+"part1"
+],
+[
+"fn",
+"fn pokemon_key",
+0,
+"part1"
+],
+[
+"fn",
+"fn mon_key",
+0,
+"part1"
+],
+[
+"impl",
+"impl Catalog",
+1,
+"part1"
+],
+[
+"const",
+"const CACHE_SIZE",
+0,
+"part1"
+],
+[
+"struct",
+"struct ModelCache",
+0,
+"part1"
+],
+[
+"struct",
+"struct Lru",
+0,
+"part1"
+],
+[
+"impl",
+"impl Lru",
+0,
+"part1"
+],
+[
+"impl",
+"impl ModelCache",
+0,
+"part1"
+],
+[
+"fn",
+"fn cache",
+0,
+"part1"
+],
+[
+"const",
+"const WARM_SCALE",
+0,
+"part1"
+],
+[
+"fn",
+"fn spawn_warm",
+0,
+"part1"
+],
+[
+"struct",
+"struct Warmer",
+0,
+"part1"
+],
+[
+"impl",
+"impl Warmer",
+0,
+"part1"
+],
+[
+"fn",
+"fn warm",
+0,
+"part1"
+],
+[
+"struct",
+"struct Scenery",
+0,
+"part1"
+],
+[
+"impl",
+"impl Scenery",
+0,
+"part1"
+],
+[
+"struct",
+"struct Heights",
+0,
+"part1"
+],
+[
+"impl",
+"impl Heights",
+0,
+"part2"
+],
+[
+"impl",
+"impl Scenery",
+1,
+"part2"
+],
+[
+"struct",
+"struct RoomArt",
+0,
+"part2"
+],
+[
+"struct",
+"struct RoomLook",
+0,
+"part2"
+],
+[
+"struct",
+"struct RoomTrim",
+0,
+"part2"
+],
+[
+"struct",
+"struct RoomPiece",
+0,
+"part2"
+],
+[
+"struct",
+"struct RoomDoor",
+0,
+"part2"
+],
+[
+"impl",
+"impl Scenery",
+2,
+null
+],
+[
+"impl",
+"impl RoomArt",
+0,
+"part2"
+],
+[
+"fn",
+"fn box_of",
+0,
+"part2"
+],
+[
+"fn",
+"fn load_rooms",
+0,
+"part2"
+],
+[
+"const",
+"const MAX_RAMP",
+0,
+"part2"
+],
+[
+"const",
+"const RAMP_WEIGHT",
+0,
+"part2"
+],
+[
+"struct",
+"struct Fit",
+0,
+"part2"
+],
+[
+"fn",
+"fn fit_levels",
+0,
+"part2"
+],
+[
+"fn",
+"fn solve",
+0,
+"part2"
+],
+[
+"fn",
+"fn shared_edge",
+0,
+"part2"
+],
+[
+"fn",
+"fn follow_scenery_flag",
+0,
+"part2"
+],
+[
+"fn",
+"fn indoor_flags_to_set",
+0,
+"part2"
+],
+[
+"fn",
+"fn fill_bases",
+0,
+"part2"
+],
+[
+"struct",
+"struct Kit",
+0,
+"part2"
+],
+[
+"const",
+"const RING_LOADS_IN_FLIGHT",
+0,
+"part2"
+],
+[
+"const",
+"const PRELOAD_TILES",
+0,
+"part2"
+],
+[
+"const",
+"const PRELOAD_DROP_TILES",
+0,
+"part2"
+],
+[
+"const",
+"const PRELOAD_SETTLE_SECS",
+0,
+"part2"
+],
+[
+"const",
+"const PRELOAD_GIVE_UP_SECS",
+0,
+"part2"
+],
+[
+"const",
+"const PRELOAD_RING_WAIT_SECS",
+0,
+"part2"
+],
+[
+"fn",
+"fn load_over",
+0,
+"part2"
+],
+[
+"struct",
+"struct SceneResidency",
+0,
+"part2"
+],
+[
+"impl",
+"impl SceneResidency",
+0,
+"part2"
+],
+[
+"fn",
+"fn load_scenery",
+0,
+"part3"
+],
+[
+"fn",
+"fn scenery_from",
+0,
+"part3"
+],
+[
+"struct",
+"struct Previews",
+0,
+"part3"
+],
+[
+"struct",
+"struct Playback",
+0,
+"part3"
+],
+[
+"const",
+"const MOTIONS",
+0,
+"part3"
+],
+[
+"const",
+"const BOW",
+0,
+"part3"
+],
+[
+"const",
+"const BOW_CLIP_FRAMES",
+0,
+"part3"
+],
+[
+"const",
+"const BOW_DEEPEST",
+0,
+"part3"
+],
+[
+"const",
+"const BOW_UP_FROM",
+0,
+"part3"
+],
+[
+"const",
+"const BOW_DOWN_FRAMES",
+0,
+"part3"
+],
+[
+"const",
+"const BOW_HOLD_FRAMES",
+0,
+"part3"
+],
+[
+"fn",
+"fn bow_clip_frame",
+0,
+"part3"
+],
+[
+"const",
+"const TALK",
+0,
+"part3"
+],
+[
+"const",
+"const THROW",
+0,
+"part3"
+],
+[
+"const",
+"const LOSE_START",
+0,
+"part3"
+],
+[
+"const",
+"const LOSE",
+0,
+"part3"
+],
+[
+"const",
+"const POSE",
+0,
+"part3"
+],
+[
+"struct",
+"struct AnimationPreview",
+0,
+"part3"
+],
+[
+"struct",
+"struct PreviewCamera",
+0,
+"part3"
+],
+[
+"fn",
+"fn npc_key",
+0,
+"part3"
+],
+[
+"static",
+"static HELD_KEYS",
+0,
+"part3"
+],
+[
+"fn",
+"fn foe_trainer_key",
+0,
+"part3"
+],
+[
+"fn",
+"fn foe_trainer_key_in",
+0,
+"part3"
+],
+[
+"struct",
+"struct Thing",
+0,
+"part3"
+],
+[
+"fn",
+"fn spawn",
+0,
+"part3"
+],
+[
+"fn",
+"fn setup",
+0,
+"part3"
+],
+[
+"struct",
+"struct LandMount",
+0,
+"part3"
+],
+[
+"fn",
+"fn land_mount_in",
+0,
+"part3"
+],
+[
+"fn",
+"fn mount_with_file",
+0,
+"part3"
+],
+[
+"fn",
+"fn mount_in",
+0,
+"part3"
+],
+[
+"fn",
+"fn drawn_key",
+0,
+"part3"
+],
+[
+"fn",
+"fn kind_of_dex_in",
+0,
+"part3"
+],
+[
+"const",
+"const SHINY",
+0,
+"part3"
+],
+[
+"fn",
+"fn shiny_model",
+0,
+"part3"
+],
+[
+"fn",
+"fn model_from_entry",
+0,
+"part3"
+],
+[
+"fn",
+"fn attack_release_of",
+0,
+"part3"
+],
+[
+"fn",
+"fn clip_warps",
+0,
+"part3"
+],
+[
+"fn",
+"fn triple",
+0,
+"part3"
+],
+[
+"fn",
+"fn stride_speeds",
+0,
+"part3"
+],
+[
+"fn",
+"fn turn_envelope",
+0,
+"part3"
+],
+[
+"fn",
+"fn portrait_moment",
+0,
+"part3"
+],
+[
+"fn",
+"fn preview_origin",
+0,
+"part3"
+],
+[
+"fn",
+"fn scene_ready",
+0,
+"part3"
+],
+[
+"fn",
+"fn idle_mode",
+0,
+"part3"
+],
+[
+"struct",
+"struct KindGraphs",
+0,
+"part3"
+],
+[
+"fn",
+"fn attach_clips",
+0,
+"part3"
+],
+[
+"fn",
+"fn late_clips",
+0,
+"part3"
+],
+[
+"fn",
+"fn update",
+0,
+"part3"
+],
+[
+"fn",
+"fn ride_mount",
+0,
+"part4"
+],
+[
+"fn",
+"fn follower_model",
+0,
+"part4"
+],
+[
+"impl",
+"impl Character",
+0,
+"part4"
+],
+[
+"fn",
+"fn is_head_joint",
+0,
+"part4"
+],
+[
+"fn",
+"fn hands",
+0,
+"part4"
+],
+[
+"struct",
+"struct BattleCue",
+0,
+"part4"
+],
+[
+"const",
+"const NAMED_CLIPS",
+0,
+"part4"
+],
+[
+"fn",
+"fn attack_clip",
+0,
+"part4"
+],
+[
+"const",
+"const ATTACK_LIMIT_SECS",
+0,
+"part4"
+],
+[
+"const",
+"const HURT_SECS",
+0,
+"part4"
+],
+[
+"fn",
+"fn preview_ready",
+0,
+"part4"
+],
+[
+"enum",
+"enum FieldKind",
+0,
+"part4"
+],
+[
+"impl",
+"impl Character",
+1,
+"part4"
+],
+[
+"fn",
+"fn player_ready",
+0,
+"part4"
+],
+[
+"mod",
+"mod tests",
+0,
+null
+],
+[
+"mod",
+"mod shiny_key_tests",
+0,
+null
+],
+[
+"mod",
+"mod attack_clip_tests",
+0,
+null
+]
+]
+}

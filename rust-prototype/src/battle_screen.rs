@@ -4150,7 +4150,7 @@ mod tests {
         let source = include_str!("battle_screen.rs");
         let code = &source[..source.find("#[cfg(test)]").unwrap()];
         assert!(!code.contains("Battle::new("), "battle_screen.rs calls Battle::new outside its tests");
-        assert!(!include_str!("main.rs").contains("Battle::new("));
+        assert!(!(include_str!("main.rs").contains("Battle::new(") || include_str!("main_part1.rs").contains("Battle::new(") || include_str!("main_part3.rs").contains("Battle::new(")));
     }
 
     /// A direct button picks its move on one press (the confirm asks before anything is forgotten).
