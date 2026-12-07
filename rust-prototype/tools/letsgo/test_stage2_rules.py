@@ -95,11 +95,12 @@ def test_d595_a_pinned_building_is_fitted_about_its_door_face_or_becomes_a_stand
         area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0: ([] if kx <= 0.85 and kz == 1.0 else [(0, 0)], 0.0)
         got = imp.place_building(Models(), [(rec, door, 'own')], gym, fm, lambda x, z: 0.0, log=lambda *x: None, pinned=True)
         assert got is not None and got['cells'] == [] and got['axis'] == (0.85, 1.0), got
-        # nothing within 15% clears it: no building (the kind's stand-in for it alone), a landmark too; nothing is cut
+        # nothing within 15% clears it: D-617, the entry is never left undrawn: the building that covers the fewest cells at its best fit is kept, its cells listed; nothing is cut
         area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0: ([(0, 0)], 0.0)
         logged = []
-        assert imp.place_building(Models(), [(rec, door, 'own')], gym, fm, lambda x, z: 0.0, log=logged.append, pinned=True) is None
-        assert any('STAND-IN' in l for l in logged)
+        kept = imp.place_building(Models(), [(rec, door, 'own')], gym, fm, lambda x, z: 0.0, log=logged.append, pinned=True)
+        assert kept is not None and kept['cells'] == [(0, 0)], kept
+        assert any('STAND-IN' in l for l in logged) and any('keeps the building' in l for l in logged)
         # a door cell is never a fault: the cell the building covers is a door's
         fm2 = dict(tiles=['..'], behaviors=[0, 96])
         area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0: ([] if (1, 0) in free else [(1, 0)], 0.0)
