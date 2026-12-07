@@ -77,3 +77,33 @@ def test_s17_a_pond_lies_one_rim_below_the_lowest_ground_beside_it():
     ponds = area_rules.ponds(fm, ground)
     assert len(ponds) == 1 and ponds[0]['set'] == {(1, 1), (1, 2)}
     assert abs(ponds[0]['level'] - 4.88) < 1e-9      # the banks are the cells beside it, not the corner cell (0, 3): 5.0 less a rim
+
+
+def test_d595_a_pinned_building_is_fitted_about_its_door_face_or_becomes_a_stand_in():
+    class Models:
+        def aparts(self, rec):
+            return [dict(kind='building', key=(0, 1), bbox=(0, 1, 0, 1), tris=[('wall01', [(0, 0, 0), (1, 0, 0), (0, 1, 0)])])]
+    rec = dict(name='r')
+    door = dict(node='n', centre=(0.5, 0.5), bbox=(0, 1, 0, 1), opening=(0, 1), parts=[(0, 1)])
+    saved = (world_fit.door_face, world_fit.tile_face, area_rules.placed_cells)
+    world_fit.door_face = lambda d: (0.0, 0.0)
+    world_fit.tile_face = lambda at, op: (0.0, 0.0)
+    gym = dict(kind='gym', at=(1, 1), cells=[(1, 1)], map='gym')
+    fm = dict(tiles=['..'], behaviors=[0, 0])
+    try:
+        # only a width scale of 15% clears the cell: fitted, the door face fixed (the cells ask for kx), one axis at a time
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0: ([] if kx <= 0.85 and kz == 1.0 else [(0, 0)], 0.0)
+        got = imp.place_building(Models(), [(rec, door, 'own')], gym, fm, lambda x, z: 0.0, log=lambda *x: None, pinned=True)
+        assert got is not None and got['cells'] == [] and got['axis'] == (0.85, 1.0), got
+        # nothing within 15% clears it: no building (the kind's stand-in for it alone), a landmark too; nothing is cut
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0: ([(0, 0)], 0.0)
+        logged = []
+        assert imp.place_building(Models(), [(rec, door, 'own')], gym, fm, lambda x, z: 0.0, log=logged.append, pinned=True) is None
+        assert any('STAND-IN' in l for l in logged)
+        # a door cell is never a fault: the cell the building covers is a door's
+        fm2 = dict(tiles=['..'], behaviors=[0, 96])
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0: ([] if (1, 0) in free else [(1, 0)], 0.0)
+        got = imp.place_building(Models(), [(rec, door, 'own')], gym, fm2, lambda x, z: 0.0, log=lambda *x: None, pinned=True)
+        assert got is not None and got['cells'] == []
+    finally:
+        world_fit.door_face, world_fit.tile_face, area_rules.placed_cells = saved

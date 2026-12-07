@@ -415,7 +415,7 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
 BUILDING_SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75)                 # SF-4a: one scale within a quarter
 
 
-def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None):
+def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0):
     """SF-4a: the cells one walks on (other than `free`, the entry's own) that a building covers half or more of with
     its standing triangles, placed so its door's face `src_face` lands on `dst_face` and scaled by k on all axes
     about it, standing on `ground`. Returns (cells, dy: the height to add after scaling)."""
@@ -427,13 +427,21 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None):
         for n, tri in p['tris']:
             if scenery_kinds.kind(n) == 'walk':
                 continue        # S-22: a light-table sheet lies on the ground it is over: floor, not a wall
-            t = [(dst_face[0] + k * (v[0] - src_face[0]), k * v[1] + dy, dst_face[1] + k * (v[2] - src_face[1])) for v in tri]
+            t = [(dst_face[0] + k * kx * (v[0] - src_face[0]), k * v[1] + dy, dst_face[1] + k * kz * (v[2] - src_face[1])) for v in tri]
             cx, cz = sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3
             for sx, sz in world_fit.low_samples(t, ground(cx, cz)):
                 samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
     free = set(free)
     cells = sorted(c for c, ss in samples.items() if c not in free and walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2)
     return cells, dy
+
+
+PIN_SCALES = (0.95, 0.9, 0.85)      # D-595: a door-placed building is scaled down along ONE axis about its door face, by at most 15%
+
+
+def pinned_axes():
+    """D-595 (a): the (kx, kz) pairs of a pinned fit, the smallest change first: one axis at a time, width (x) then depth (z) of each size."""
+    return [(a, 1.0) if i == 0 else (1.0, a) for a in PIN_SCALES for i in (0, 1)]
 
 
 FIT_SHIFTS = tuple(i * 0.5 for i in range(-4, 5))        # SF-14: a footprint fit moves a building by up to two cells
