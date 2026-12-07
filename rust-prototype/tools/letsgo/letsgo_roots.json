@@ -1876,121 +1876,6 @@
    ]
   },
   {
-   "map": "seafoam_islands_1f",
-   "area": "r020d01",
-   "model": "r020d0101_00",
-   "root": [
-    -0.75,
-    -0.75
-   ],
-   "how": "registration",
-   "band": [
-    0,
-    38,
-    0,
-    24
-   ],
-   "cave": false,
-   "score": 0.409,
-   "registration": [
-    -0.75,
-    -0.75
-   ],
-   "sharpness": 0.173
-  },
-  {
-   "map": "seafoam_islands_b1f",
-   "area": "r020d01",
-   "model": "r020d0102_00",
-   "root": [
-    -98.25,
-    -1.75
-   ],
-   "how": "registration",
-   "band": [
-    0,
-    38,
-    0,
-    23
-   ],
-   "cave": false,
-   "score": 0.462,
-   "registration": [
-    -98.25,
-    -1.75
-   ],
-   "sharpness": 0.226
-  },
-  {
-   "map": "seafoam_islands_b2f",
-   "area": "r020d01",
-   "model": "r020d0103_00",
-   "root": [
-    -196.75,
-    -1.75
-   ],
-   "how": "registration",
-   "band": [
-    0,
-    38,
-    0,
-    24
-   ],
-   "cave": false,
-   "score": 0.411,
-   "registration": [
-    -196.75,
-    -1.75
-   ],
-   "sharpness": 0.197
-  },
-  {
-   "map": "seafoam_islands_b3f",
-   "area": "r020d01",
-   "model": "r020d0104_1_00",
-   "root": [
-    3.75,
-    -79.75
-   ],
-   "how": "registration",
-   "band": [
-    0,
-    38,
-    0,
-    24
-   ],
-   "cave": false,
-   "score": 0.915,
-   "registration": [
-    3.75,
-    -79.75
-   ],
-   "sharpness": 0.34
-  },
-  {
-   "map": "seafoam_islands_b4f",
-   "area": "r020d01",
-   "model": "r020d0105_1_00",
-   "root": [
-    -102.5,
-    -91.0
-   ],
-   "how": "registration",
-   "band": [
-    0,
-    38,
-    0,
-    24
-   ],
-   "cave": false,
-   "score": 0.862,
-   "registration": [
-    -102.5,
-    -91.0
-   ],
-   "sharpness": 0.177
-  },
-  {
    "map": "cerulean_cave_1f",
    "area": "t004d01",
    "model": "t004d0101_00",
@@ -2058,6 +1943,121 @@
     -0.75
    ],
    "sharpness": 0.449
+  },
+  {
+   "map": "seafoam_islands_1f",
+   "area": "r020d01",
+   "model": "r020d0101_00",
+   "root": [
+    10.25,
+    -1.25
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    24
+   ],
+   "cave": true,
+   "score": 0.286,
+   "registration": [
+    10.25,
+    -1.25
+   ],
+   "sharpness": 0.06
+  },
+  {
+   "map": "seafoam_islands_b1f",
+   "area": "r020d01",
+   "model": "r020d0102_00",
+   "root": [
+    -88.0,
+    5.25
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    23
+   ],
+   "cave": true,
+   "score": 0.321,
+   "registration": [
+    -88.0,
+    5.25
+   ],
+   "sharpness": 0.05
+  },
+  {
+   "map": "seafoam_islands_b2f",
+   "area": "r020d01",
+   "model": "r020d0103_00",
+   "root": [
+    -195.0,
+    4.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    24
+   ],
+   "cave": true,
+   "score": 0.322,
+   "registration": [
+    -195.0,
+    4.75
+   ],
+   "sharpness": 0.104
+  },
+  {
+   "map": "seafoam_islands_b3f",
+   "area": "r020d01",
+   "model": "r020d0104_1_00",
+   "root": [
+    4.5,
+    -79.25
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    24
+   ],
+   "cave": true,
+   "score": 0.956,
+   "registration": [
+    4.5,
+    -79.25
+   ],
+   "sharpness": 0.336
+  },
+  {
+   "map": "seafoam_islands_b4f",
+   "area": "r020d01",
+   "model": "r020d0105_1_00",
+   "root": [
+    -102.25,
+    -91.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    24
+   ],
+   "cave": true,
+   "score": 0.603,
+   "registration": [
+    -102.25,
+    -91.75
+   ],
+   "sharpness": 0.102
   }
  ],
  "pending": [],

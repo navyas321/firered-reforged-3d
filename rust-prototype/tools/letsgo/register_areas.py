@@ -62,7 +62,8 @@ def materials(m):
 
 def is_cave(fm, m):
     """SF-10: a cave is a map nothing joins to by a FireRed connection whose model has no tree."""
-    return not fm['connections'] and not any(scenery_kinds.kind(n) == 'tree' for n in materials(m))
+    # `shadowtable*` is the shadow decal of a tree OR of a cave's rock (Seafoam's `shadowtable02_t`): not a tree.
+    return not fm['connections'] and not any(scenery_kinds.kind(n) == 'tree' and not n.lower().startswith('shadowtable') for n in materials(m))
 
 
 def triangles(m):
