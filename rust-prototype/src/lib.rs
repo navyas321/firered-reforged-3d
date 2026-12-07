@@ -59,6 +59,7 @@ pub mod free;
 pub mod gait;
 pub mod fame_checker;
 pub mod fan_club;
+pub mod specials_rest;
 pub mod game_flags;
 pub mod gym_beams;
 pub mod held_items;

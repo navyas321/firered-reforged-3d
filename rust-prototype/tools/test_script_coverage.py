@@ -127,6 +127,15 @@ NOT_YET_GROUPS = {
     },
     'the Cycling Road (0.17.0, being built)': {
     },
+    'e-Reader (the Seven Island trainer house)': {
+        'ValidateEReaderTrainer': "SevenIsland_House_Room1's e-Reader trainer (needs the e-Reader link)",
+        'SetEReaderTrainerGfxId': "SevenIsland_House_Room1's e-Reader trainer (needs the e-Reader link)",
+        'BufferEReaderTrainerName': "SevenIsland_House_Room1's e-Reader trainer (needs the e-Reader link)",
+        'BufferEReaderTrainerGreeting': "SevenIsland_House_Room1's e-Reader trainer (needs the e-Reader link)",
+        'StartSpecialBattle': "SevenIsland_House_Room1's e-Reader trainer battle (needs the e-Reader link)",
+        'ChooseHalfPartyForBattle': "SevenIsland_House_Room1's e-Reader trainer battle (needs the e-Reader link)",
+        'ReducePlayerPartyToThree': "SevenIsland_House_Room1's e-Reader trainer battle (needs the e-Reader link)",
+    },
     'Seagallop (the Sevii ferry)': {
         'DoSeagallopFerryScene': 'a sailing to a place the game has no map for (Navel Rock, Birth Island): the Rainbow Pass lists them, the boat sails to Vermilion, Cinnabar and One to Seven Island',
     },

@@ -3510,6 +3510,29 @@ pub(super) fn update(
             && field.waiting.is_none()
             && !replay.active
         {
+            // IcefallCaveIcePerStepCallback (field_tasks.c 183): thin ice cracks under a step and cracked ice breaks, and the player falls through.
+            {
+                let here = simulation.game.map.clone();
+                let source = simulation.world.map(&here).source.clone();
+                match firered_native_prototype::specials_rest::ice_step(&source, simulation.game.position, &mut session.state) {
+                    Ok(step) => {
+                        use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE, IceStep};
+                        let (cell, metatile) = match step {
+                            IceStep::Cracks(c) => (Some(c), CRACKED_ICE),
+                            IceStep::Breaks(c) => (Some(c), ICE_HOLE),
+                            IceStep::Nothing => (None, 0),
+                        };
+                        if let (Some(cell), Some(m)) = (cell, simulation.world.maps.iter_mut().find(|m| m.id == here)) {
+                            m.set_metatile(cell, metatile, false);
+                            simulation.dirty = true;
+                        }
+                    }
+                    Err(e) => {
+                        session.error = format!("Original ice step unavailable: {e}");
+                        return;
+                    }
+                }
+            }
             let map = simulation.world.map(&simulation.game.map);
             let behavior = map.behavior(simulation.game.position);
             let secret_base = map.source.contains("SecretBase_");
@@ -5424,6 +5447,42 @@ pub(super) fn update(
                                 vm.call_label(data, "OwnScene_Credits_End")?;
                             }
                             return Ok(());
+                        }
+                        // OverworldWhiteOutGetMoneyLoss (overworld.c 271): STR_VAR_1 is the money the whiteout takes, for Text_WhitedOutLostMoney.
+                        "OverworldWhiteOutGetMoneyLoss" => {
+                            let loss = firered_native_prototype::specials_rest::whiteout_money_text(&session.state);
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = loss;
+                            }
+                        }
+                        // GetMartClerkObjectId (field_specials.c 1794): the local id of the clerk of this Mart.
+                        "GetMartClerkObjectId" => {
+                            let source = simulation.world.map(&simulation.game.map).source.clone();
+                            session.state.events.var_set(destination.unwrap_or(0x800d), firered_native_prototype::specials_rest::mart_clerk_object(&source))?;
+                        }
+                        // StickerManGetBragFlags (field_specials.c 1733): VAR_0x8004 to 0x8006 the three counts, and the result's three bits.
+                        "StickerManGetBragFlags" => {
+                            let (result, [clears, eggs, wins]) = firered_native_prototype::specials_rest::sticker_man_brags(&session.state);
+                            for (var, value) in [(0x8004, clears), (0x8005, eggs), (0x8006, wins)] {
+                                session.state.events.var_set(var, value)?;
+                            }
+                            session.state.events.var_set(destination.unwrap_or(0x800d), result)?;
+                        }
+                        // UpdateLoreleiDollCollection (field_specials.c 2512): her dolls appear as the HALL OF FAME is entered again and again.
+                        "UpdateLoreleiDollCollection" => {
+                            for flag in firered_native_prototype::specials_rest::lorelei_dolls_shown(session.state.hall_of_fame_entries()) {
+                                session.state.events.flag_clear(flag);
+                            }
+                        }
+                        // SetIcefallCaveCrackedIceMetatiles (field_tasks.c 152): the ice walked on before is cracked when the cave loads.
+                        "SetIcefallCaveCrackedIceMetatiles" => {
+                            let here = simulation.game.map.clone();
+                            if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
+                                for cell in firered_native_prototype::specials_rest::cracked_ice(&session.state) {
+                                    m.set_metatile(cell, firered_native_prototype::specials_rest::CRACKED_ICE, false);
+                                }
+                                simulation.dirty = true;
+                            }
                         }
                         "NullFieldSpecial"
                         | "SetUpTrainerMovement"
