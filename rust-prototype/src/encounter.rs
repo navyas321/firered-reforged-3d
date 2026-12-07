@@ -426,7 +426,7 @@ impl EncounterState {
 
 impl Data {
     pub fn source() -> Self {
-        serde_json::from_str(include_str!("../data/encounters.json"))
+        serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/encounters.json")))
             .expect("Imported encounter data")
     }
 
@@ -749,7 +749,7 @@ mod tests {
 
     #[test]
     fn imported_encounter_attributes_cover_cave_land_without_grass_behavior() {
-        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let cave = world.map("rock_tunnel_1f");
         assert!(
             cave.encounter_types
@@ -996,7 +996,7 @@ mod tests {
     #[test]
     fn the_sevii_tables_are_found_by_name_and_their_kinds_are_in_the_game() {
         let (data, core) = (Data::source(), crate::core::Data::source());
-        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let sevii = |k: &str| ["one_island", "two_island", "three_island", "four_island", "five_island", "six_island", "seven_island", "mt_ember"].iter().any(|p| k.starts_with(p));
         let keys: Vec<&String> = data.encounters.keys().filter(|k| sevii(k.as_str())).collect();
         assert_eq!(keys.len(), 58);

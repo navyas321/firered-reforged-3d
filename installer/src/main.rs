@@ -140,11 +140,12 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
         let groups: Vec<serde_json::Value> = states
             .into_iter()
             .map(|(r, state, recipe)| {
-                let adds = match &state {
-                    notes::State::CanBeImproved(lines) => lines.clone(),
+                // "lacks": the ids of the table's rows the import was not made by; "have" and "current" are the frozen numbers.
+                let lacks: Vec<String> = match &state {
+                    notes::State::CanBeImproved(rows) => rows.iter().map(|row| row.id.clone()).collect(),
                     _ => Vec::new(),
                 };
-                serde_json::json!({"group": r.group, "from": r.from, "state": state.name(), "have": recipe, "current": r.recipe, "adds": adds})
+                serde_json::json!({"group": r.group, "from": r.from, "state": state.name(), "have": recipe, "current": r.recipe, "adds": state.adds(), "lacks": lacks})
             })
             .collect();
         // What this setup offers the game in `dir` (D-234), when `dir` is the install Windows names.

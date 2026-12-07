@@ -147,7 +147,7 @@ fn the_cycling_road_turns_back_a_walker_and_puts_a_rider_on_the_bike() {
 /// starts it.)
 #[test]
 fn the_slope_pulls_a_rider_south_and_a_walker_is_not_pulled() {
-    let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+    let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
     let on = |cell: Cell, rider: bool| {
         let mut g = Game::new(&world, "route17");
         g.position = cell;
@@ -204,7 +204,7 @@ fn the_slope_pulls_a_rider_south_and_a_walker_is_not_pulled() {
 #[test]
 fn a_fainted_team_still_meets_the_safari_zones_pokemon() {
     let (mut app, dir) = rig("safari_zone_center", Cell(26, 30), false, &[]);
-    let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+    let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
     // Two grass cells side by side to walk between.
     let map = world.map("safari_zone_center");
     let grass = |c: Cell| map.encounter_type(c) == 1 && map.walkable(c);

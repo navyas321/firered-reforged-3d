@@ -80,7 +80,7 @@ mod tests {
     #[test]
     fn the_truck_is_pushed_the_switch_pressed_and_only_then_mew_waits() {
         let (data, scripts, core) = (Data::source(), Scripts::source(), Core::source());
-        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
         let state_with = |rules: Rules, national: bool| {
             let mut state = State::new(&core, 5, 6);
             state.rules = Some(rules);

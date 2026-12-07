@@ -84,7 +84,7 @@ mod tests {
     /// beam mark (and no walkable one has), so the picture shows what stops him.
     #[test]
     fn a_closed_lock_has_a_beam_mark_on_every_blocked_cell() {
-        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let map = world.map(MAP);
         let beams = Beams::of(map).unwrap();
         let marked = beams.marked();

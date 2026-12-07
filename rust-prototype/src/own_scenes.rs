@@ -863,7 +863,7 @@ mod tests {
     use std::path::Path;
 
     fn world() -> World {
-        World::load(Path::new("data/world.json")).unwrap()
+        World::load(&crate::game_data("world.json")).unwrap()
     }
     /// `special NAME`: FireRed's table first (a number under 0x400), an own special's name only after it (from OWN_SPECIAL_BASE), and a
     /// name in neither is an error; VM_SPECIALS (the one pinned list) names every own special too.
@@ -959,7 +959,7 @@ mod tests {
         assert_eq!((term("FLAG_BADGE02_GET").unwrap().0, term("FLAG_BADGE03_GET").unwrap().0), (0x821, 0x822));
         assert_eq!(term("VAR_STARTER_MON").unwrap().0, u32::from(crate::starter::VAR_STARTER_MON));
         let scripts = Scripts::source();
-        let constants: serde_json::Value = serde_json::from_str(include_str!("../data/field.json")).unwrap();
+        let constants: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/field.json"))).unwrap();
         for k in ["TRUE", "FALSE", "YES", "NO", "MSGBOX_NPC", "MSGBOX_DEFAULT", "MSGBOX_YESNO"] {
             assert_eq!(constants["constants"][k].as_u64().map(|v| v as u32), term(k).ok().map(|t| t.0), "{k}");
         }
@@ -1622,7 +1622,7 @@ mod tests {
     #[test]
     fn the_indigo_plateau_seller_sells_the_stones_nobody_gives() {
         let (field, core) = (Scripts::source(), CoreData::source());
-        let shops = crate::shops::Shops::load(Path::new("data/shops.json")).unwrap();
+        let shops = crate::shops::Shops::load(&crate::game_data("shops.json")).unwrap();
         let seller = person("INDIGO_STONE_SELLER");
         assert!(!seller.built && seller.not_built.is_some(), "his map is not in the game yet");
         let there = |rules: Rules, cleared: bool| {

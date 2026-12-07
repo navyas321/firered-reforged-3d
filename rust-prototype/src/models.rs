@@ -3316,7 +3316,7 @@ mod tests {
         use super::{RoomArt, RoomLook};
         use bevy::prelude::*;
         use std::collections::HashMap;
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).expect("data/world.json");
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json");
         let map = world.maps.iter().find(|m| firered_native_prototype::rooms::built(m) && !firered_native_prototype::rooms::plan(m).pieces.is_empty()).expect("a built room with pieces");
         let mut art = RoomArt::default();
         art.rooms.insert(
@@ -3642,7 +3642,7 @@ mod tests {
     /// a room and a cave with scenes, and every map with none, keep their flag.
     #[test]
     fn the_dock_with_a_scene_is_outdoors_in_the_world_and_nothing_else_changes() {
-        let mut world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let before: Vec<(String, bool)> = world.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
         assert!(world.map("ssanne_exterior").indoor, "FireRed marks the dock indoor");
         let mut sc = super::Scenery::default();
@@ -3818,7 +3818,7 @@ mod tests {
     /// it on: with Route 1's north edge at 3.5, Viridian City and the maps beyond it stand at 3.5.
     #[test]
     fn a_map_without_terrain_stands_level_with_its_neighbour() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let r1 = world.map("route1");
         let (w, h) = (r1.width(), r1.height());
         let res = 4usize;
@@ -3863,7 +3863,7 @@ mod tests {
     #[test]
     fn the_ground_of_every_two_maps_meets_at_one_height_at_every_border() {
         use super::Scenery;
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut scenery = Scenery::default();
         let shape_of = |id: &str| -> Box<dyn Fn(f32, f32) -> f32> {
             let h = world.map(id).height() as f32;

@@ -2834,7 +2834,7 @@ mod tests {
     #[test]
     fn a_battle_on_route_3_stands_on_its_own_ground_and_the_versus_shot_has_a_set_of_its_own() {
         use firered_native_prototype::{Cell, World};
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let map = world.maps.iter().find(|m| m.id == "route3").unwrap();
         let janice = map.npcs.iter().find(|n| n.script.contains("Janice")).unwrap().at;
         let walkable = |x: i32, z: i32| map.terrain_walkable(Cell(x, z));
@@ -2872,7 +2872,7 @@ mod tests {
     #[test]
     fn every_room_battle_fits_is_recentred_or_takes_the_far_set_and_never_stands_in_a_wall() {
         use firered_native_prototype::{Cell, World};
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let scenery = models::Scenery::default();
         let ways = [Vec2::new(0., 1.), Vec2::new(0., -1.), Vec2::new(1., 0.), Vec2::new(-1., 0.)];
         let (mut rooms, mut fit, mut recentred, mut far) = (0usize, 0usize, 0usize, 0usize);
@@ -2991,7 +2991,7 @@ mod tests {
     #[test]
     fn every_map_a_wild_battle_stands_on_has_its_row_or_a_far_set_of_its_own_kind() {
         use firered_native_prototype::World;
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let trainers = trainers_of(&firered_native_prototype::actors::Data::source());
         let rows = census(&world, true, &models::Scenery::default(), &trainers);
         let (cells, far): (usize, usize) = (rows.iter().map(|r| r.cells).sum(), rows.iter().map(|r| r.cells_far).sum());
@@ -3024,7 +3024,7 @@ mod tests {
     #[test]
     fn nothing_stands_in_the_river_beside_nugget_bridge() {
         use firered_native_prototype::World;
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let all = trainers_of(&firered_native_prototype::actors::Data::source());
         let mut placed = 0;
         for id in ["route24", "route25"] {
