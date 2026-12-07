@@ -3074,14 +3074,18 @@ impl Battle {
 
 
     /// BattleUseFunc_PokeDoll's use (item_use.c 821-831, HandleAction_UseItem battle_main.c 4161-4164, BattleScript_UseFluffyTail): the POKe DOLL
-    /// and the FLUFFY TAIL are a sure escape from a wild battle: the flee sound, the battle ends as RAN, with no line, no ability (SHADOW TAG,
+    /// and the FLUFFY TAIL are a sure escape from a wild battle: the BAG's line "{PLAYER} used the {ITEM}.", the flee sound, the battle ends as RAN, with no other line, no ability (SHADOW TAG,
     /// ARENA TRAP and MAGNET PULL do not stop it), no speed roll and no try counted; the unidentified GHOST's battle is a wild one too, so it
     /// works there. In a trainer's battle FireRed says "not the time" and uses nothing: this returns Err and changes nothing. The caller
     /// uses the item up.
-    pub fn use_escape_item(&mut self) -> Result<(), String> {
+    pub fn use_escape_item(&mut self, player: &str, item_name: &str) -> Result<(), String> {
         if !self.is_wild {
             return Err("not the time".into());
         }
+        // RemoveUsedItem leaves gText_PlayerUsedVar2 in the BAG (item_use.c 573-580); BattleScript_UseFluffyTail then only plays SE_FLEE and
+        // sets RAN (battle_scripts_2.s 187-190): no printstring, so "Got away safely!" is not said.
+        self.say(format!("{player} used the\n{item_name}."), None);
+        self.show(ShowEvent::Effect { name: "SE_FLEE".into() });
         self.end_action_by_player();
         self.fled = true;
         self.winner = Some(2);

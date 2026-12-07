@@ -89,6 +89,8 @@ pub enum ShowEvent {
     ExpBar { side: u8, from: u32, to: u32, max: u32, level_up: bool, stats: Option<(u16, u16)> },
     /// fanfare: a fanfare by FireRed's name (BattleScript_LevelUp's MUS_LEVEL_UP before "grew to LV.").
     Fanfare { song: String },
+    /// playse: a sound effect by FireRed's name (BattleScript_UseFluffyTail's SE_FLEE).
+    Effect { name: String },
     /// drawlvlupbox (battle_script_commands.c 5665-5750, BattleScript_LevelUp): the level-up window after "grew to LV.": page 1 the gains,
     /// page 2 the new stats, each waiting for a button. Stats are the Pokemon's own order (HP, Attack, Defense, Speed, Sp. Atk, Sp. Def).
     LevelUpStats { side: u8, before: [u16; 6], after: [u16; 6] },
@@ -127,6 +129,7 @@ impl ShowEvent {
             Self::ReturnToBall { .. } => "returntoball",
             Self::SwitchInAnim { .. } => "switchinanim",
             Self::Fanfare { .. } => "fanfare",
+            Self::Effect { .. } => "playse",
             Self::ExpBar { .. } | Self::AwayChanged { .. } | Self::LevelUpStats { .. } => return None,
             Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut | Self::BallDodged { .. } | Self::MegaEvolve { .. } => return None,
         })

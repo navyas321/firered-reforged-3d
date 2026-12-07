@@ -516,7 +516,8 @@ impl Screen {
             // BattleUseFunc_PokeDoll (item_use.c 821-831): a wild battle ends at once as RAN and the item is used up; a trainer's battle
             // is "not the time" (Oak's line), nothing used, no turn.
             iu::BattleBag::Doll => {
-                if self.battle.use_escape_item().is_err() {
+                let (player, name) = (session.state.player_name().to_string(), super::bag_screen::item_name(&session.data, item));
+                if self.battle.use_escape_item(&player, &name).is_err() {
                     super::bag_screen::cant_use_line(session.state.player_name())
                 } else {
                     session.state.bag.remove(&session.data, item, 1);
@@ -4496,7 +4497,7 @@ mod tests {
     }
 
     /// BattleUseFunc_PokeDoll through the BAG (item_use.c 821-831, BattleScript_UseFluffyTail): in a wild battle the POKe DOLL and the FLUFFY
-    /// TAIL end it at once as RAN with one of the item used up, no foe turn and no line, even where a RUN would be refused (a foe that traps);
+    /// TAIL end it at once as RAN with one of the item used up, no foe turn and one line (the BAG's "{PLAYER} used the {ITEM}."), even where a RUN would be refused (a foe that traps);
     /// in a trainer's battle nothing is used and the battle goes on.
     #[test]
     fn the_poke_doll_and_the_fluffy_tail_are_a_sure_escape_from_a_wild_battle_only() {
@@ -4529,7 +4530,10 @@ mod tests {
             pick(&mut screen, &mut s, name);
             assert_eq!((screen.battle.winner, screen.battle.fled), (Some(2), true), "{name}: the battle ended as RAN");
             assert_eq!(held(&s, name), 1, "{name}: one is used up");
-            assert!(screen.bag.is_none() && screen.battle.log.len() == lines, "{name}: the BAG closed, no line");
+            let shown = crate::bag_screen::item_name(&s.data, s.data.ids[name]);
+            let said = &screen.battle.log[lines..];
+            assert!(screen.bag.is_none() && said.len() == 1 && said[0] == format!("RED used the\n{shown}."), "{name}: the BAG closed, one line: {said:?}");
+            assert!(screen.battle.events.iter().any(|e| matches!(e, firered_native_prototype::show::ShowEvent::Effect { name } if name == "SE_FLEE")), "{name}: the flee sound plays");
             let _ = screen.battle.mons[1].ability;
             // Put the used one back for the next round.
             let Sess { data, state, .. } = &mut s;
