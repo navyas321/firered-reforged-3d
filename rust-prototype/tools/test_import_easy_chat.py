@@ -53,6 +53,27 @@ class EasyChat(unittest.TestCase):
                 seen += 1
         self.assertGreater(seen, 1000)
 
+    def test_the_screens_groups_list_what_the_decompilation_counts(self):
+        sizes = re.findall(r'\.numWords = (\d+),\s*\.numEnabledWords = (\d+)', (REF / 'src/data/easy_chat/easy_chat_groups.h').read_text(encoding='utf-8'))
+        self.assertEqual(len(sizes), 22)
+        for number, (words, enabled) in enumerate(sizes):
+            if number == 0x14:  # TRENDY SAYING: nothing enabled, never offered
+                self.assertNotIn(str(number), ec['groups'])
+                continue
+            listed = ec['groups'][str(number)]['words']
+            # A plain group lists its enabled words; the Pokemon and move groups list every value of their arrays.
+            self.assertEqual(len(listed), int(enabled) if number not in (0, 0x12, 0x13, 0x15) else int(words), number)
+            self.assertEqual(len({w['value'] for w in listed}), len(listed), number)
+            self.assertTrue(all(w['value'] >> 9 == number for w in listed), number)
+        # TRAINER's first word on the screen is BAG (the struct's first entry shows word index 25, `.alphabeticalOrder`).
+        self.assertEqual(ec['groups']['1']['words'][0]['text'], 'BAG')
+        self.assertEqual(ec['groups']['1']['words'][0]['value'], ec['values']['EC_WORD_BAG'])
+
+    def test_words_have_their_values(self):
+        self.assertEqual(ec['values']['EC_WORD_I_AM'], (5 << 9) | 0x29)
+        self.assertEqual(ec['values']['EC_WORD_MYSTERY'], (0xa << 9) | 0x3a)
+        self.assertEqual(len(ec['values']), len(ec['words']) - len([k for k in ec['words'] if k.startswith('EC_MOVE') or k.startswith('EC_POKEMON')]))
+
     def test_font_widths_are_firered_s(self):
         w = ec['widths']
         self.assertEqual((w[' '], w['A'], w['I'], w['é']), (6, 6, 6, 6))

@@ -81,10 +81,6 @@ ENGINE_LABELS = ('EventScript_HiddenItemScript', 'EventScript_PC', 'EventScript_
 NOT_YET_GROUPS = {
     'move tutors': {
     },
-    'Cable Club': {
-        'ShowEasyChatScreen': 'MysteryEventClub_EventScript_Woman (the Pewter Center: the Mystery Event Club, easy chat)',
-        'ShowEasyChatMessage': 'MysteryEventClub_EventScript_Woman (easy chat)',
-    },
     'Braille (the dot-letter signs)': {
         'BrailleCursorToggle': "the Ruby Path's B5F braille sign (the blinking cursor of the window)",
     },

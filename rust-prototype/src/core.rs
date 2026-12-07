@@ -1759,6 +1759,10 @@ pub struct State {
     /// way to earn it and needs two players, so it stays what it was: 0. Absent in an older save.
     #[serde(default)]
     pub berry_powder: u32,
+    /// gSaveBlock1Ptr->easyChatProfile (easy_chat.c): the four words of the profile the Mystery Event Club's woman asks for, as FireRed saves them
+    /// (`group << 9 | index`). Empty while none was made: FireRed's default words then (I AM A POKéMON FRIEND). Absent in an older save: empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub easy_chat_profile: Vec<u16>,
     /// gNumSafariBalls (safari_zone.c): the SAFARI BALLs left in the Safari Zone game; 0 outside it. Absent in an older save: 0, and
     /// with FLAG_SYS_SAFARI_MODE not set either, the player is not in the Safari Zone.
     #[serde(default)]
@@ -2696,6 +2700,7 @@ impl State {
             registered_more: Vec::new(),
             coins: 0,
             berry_powder: 0,
+            easy_chat_profile: Vec::new(),
             safari_balls: 0,
             safari_steps: 0,
             vs_seeker: Default::default(),
