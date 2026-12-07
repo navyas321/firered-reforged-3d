@@ -1427,12 +1427,15 @@ impl Game {
             }
             self.update_escape_warp(world, &to_map);
             self.fell = here.behavior(self.position) == MB_FALL_WARP;
+            // A warp to a tile of the same map is a pad (the Saffron Gym's, Silph Co.'s): FireRed sets him on the tile (SetUpWarpExitTask moves him only
+            // out of a door or down a directional stair), and the arrow-warp and stair rules below are for arrivals from another map.
+            let pad = to_map == self.map;
             self.map = to_map;
             self.position = to;
             self.spin = None;
             self.warps = self.warps.wrapping_add(1);
             // Clear door thresholds; stair destinations stay on the original warp coordinate.
-            let (cell, facing) = arrival_cell(world, &self.map, self.position);
+            let (cell, facing) = if pad { (self.position, None) } else { arrival_cell(world, &self.map, self.position) };
             self.position = cell;
             if let Some(d) = facing {
                 self.facing = d;
@@ -3675,3 +3678,6 @@ mod data_file_tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+#[cfg(test)]
+mod puzzle_tests;
