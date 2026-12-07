@@ -801,7 +801,7 @@ mod tests {
         old_notes(&dir, &|r| r.rows.iter().all(|row| row.was.is_some()));
         let newer: Vec<Note> = recipes().iter().filter(|r| r.from == "Let's Go" && r.rows.iter().any(|row| row.was.is_none())).map(|r| note(&r.group, both.to_vec(), "")).collect();
         write(&dir, &newer).unwrap();
-        assert!(recipes().iter().find(|r| r.group == "letsgo_rooms").unwrap().rows.iter().all(|row| row.was.is_some()), "this test adds the rooms' first row without a number");
+        assert!(!recipes().iter().find(|r| r.group == "letsgo_rooms").unwrap().rows.iter().any(|row| row.id == "look-route-24-ledges"), "this test adds a rooms row the table does not have yet");
         let state = |table: Vec<Recipe>, g: &str| status_of(table, &dir).into_iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s).unwrap();
         // The table those notes were made by: every number became a row the note holds, so nothing is made.
         assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
