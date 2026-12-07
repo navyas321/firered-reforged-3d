@@ -3609,6 +3609,68 @@ mod tests {
         assert_eq!(lessons(crate::core::Rules::modern()), 2, "Modern: taught twice");
         assert_eq!(lessons(crate::core::Rules::firered()), 1, "FireRed original: taught once, refused the second time");
     }
+    /// The Move Reminder on Two Island (TwoIsland_House_EventScript_MoveManiac) through his real script, both presets: he asks for 2 TINYMUSHROOMs,
+    /// `ChooseMonForMoveRelearner` and `TeachMoveRelearnerMove` run, and the mushrooms are handed over only after a move was learned (VAR_0x8004 = 1);
+    /// a list left with nothing learned takes nothing and asks again, and B on the chooser ends it.
+    #[test]
+    fn the_move_maniac_takes_two_tiny_mushrooms_only_after_a_move_is_taught() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        for rules in [crate::core::Rules::modern(), crate::core::Rules::firered()] {
+            for learn in [true, false] {
+                let mut state = State::new(&core, 42, 1234);
+                state.rules = Some(rules.clone());
+                let mut mon = crate::core::Pokemon::create(&core, &mut state.rng, core.ids["SPECIES_CHARMANDER"], 30, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+                mon.moves = [core.ids["MOVE_SCRATCH"], 0, 0, 0];
+                let can = crate::learn::relearnable(&core, &mon);
+                assert!(!can.contains(&core.ids["MOVE_SCRATCH"]) && can.len() >= 3, "a level 30 CHARMANDER knowing SCRATCH can remember its level-up moves: {can:?}");
+                state.party.push(mon);
+                let tiny = core.ids["ITEM_TINY_MUSHROOM"];
+                assert!(state.bag.add(&core, &mut state.events, tiny, 2));
+                let mut vm = Vm::start(&field, "TwoIsland_House_EventScript_MoveManiac").unwrap();
+                let (mut choosers, mut lists, mut ended) = (0, 0, false);
+                for _ in 0..1024 {
+                    match vm.run(&field, &core, &mut state, 64).unwrap() {
+                        Step::End => {
+                            ended = true;
+                            break;
+                        }
+                        Step::Host(Host::Choice(Request::YesNo { .. })) => {
+                            state.events.var_set(0x800d, 1).unwrap();
+                        }
+                        Step::Host(Host::Special { name, .. }) if name == "ChooseMonForMoveRelearner" => {
+                            choosers += 1;
+                            // The first time slot 0 is chosen (the screen answers the slot and how many moves it can remember); the second, B.
+                            if choosers == 1 {
+                                state.events.var_set(0x8004, 0).unwrap();
+                                state.events.var_set(0x8005, crate::learn::relearnable(&core, &state.party[0]).len() as u16).unwrap();
+                            } else {
+                                state.events.var_set(0x8004, 7).unwrap();
+                            }
+                        }
+                        Step::Host(Host::Special { name, .. }) if name == "TeachMoveRelearnerMove" => {
+                            lists += 1;
+                            if learn {
+                                let mv = crate::learn::relearnable(&core, &state.party[0])[0];
+                                crate::learn::give_move(&core, &mut state.party[0], mv).unwrap();
+                                state.events.var_set(0x8004, 1).unwrap();
+                            } else {
+                                state.events.var_set(0x8004, 0).unwrap();
+                            }
+                        }
+                        Step::Host(Host::Special { destination, .. }) => {
+                            state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                        }
+                        _ => {}
+                    }
+                }
+                assert!(ended, "his script ends ({rules:?}, learn {learn})");
+                assert_eq!(lists, 1, "the list is shown once");
+                assert_eq!(choosers, if learn { 1 } else { 2 }, "after a move is taught he is done; with none taught he asks again");
+                assert_eq!(state.bag.has(&core, tiny, 2), !learn, "the mushrooms go only after a move is taught ({rules:?})");
+            }
+        }
+    }
 }
 
 /// The script commands that had no arm (0.18.2 script-commands-rest): each is run on its own, written into the script archive after the

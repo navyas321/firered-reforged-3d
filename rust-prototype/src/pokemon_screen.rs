@@ -683,7 +683,7 @@ pub(super) fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -
         }
         // REMEMBER MOVES: each move it can remember, its numbers, and whether the battles run it yet.
         Mode::Remember(_) => {
-            for id in firered_native_prototype::learn::rememberable(data, m) {
+            for id in super::team_screen::remember_list(team, data, m) {
                 let (power, accuracy) = power_accuracy(data, id);
                 out.push(format!("{}  PP {}  POWER {power}  ACCURACY {accuracy}", move_name(data, id), data.moves.get(&id).map_or(0, |x| x.pp)));
             }
@@ -1064,7 +1064,7 @@ pub(super) fn draw(
                                 }
                                 // REMEMBER MOVES: the list as rows, the highlighted move's line under it.
                                 Mode::Remember(cursor) => {
-                                    let list = firered_native_prototype::learn::rememberable(data, m);
+                                    let list = team_screen::remember_list(&team, data, m);
                                     if list.is_empty() {
                                         low.spawn(kit.text(t::BODY, "There are no moves to remember.", t::INK_SOFT));
                                     }
