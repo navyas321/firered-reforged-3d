@@ -42,6 +42,7 @@ HIGH = 25.0           # standing: more than a quarter cell above the ground (wor
 STRIP = 10
 BAND_REACH = 0.2
 TOLERANCE = 0.25      # a quarter cell
+LANE_MAPS = ('route17',)   # R17: a lane map's model is fitted to FireRed's lane (import_letsgo_field MAPS `lane`): no chain is taken from it
 SETTLE = 3.0          # SF-2b: a chained model settles on its own best registration within 3 cells
 
 
@@ -370,7 +371,7 @@ def register(romfs, rows, log=print, released=None, fixed=None):
         def expand():
             while queue:
                 frm = queue.pop(0)
-                for c in maps[frm]['connections']:
+                for c in ([] if frm in LANE_MAPS else maps[frm]['connections']):
                     to = next((mdl for mdl in frame if mdl['map'] == c['map'] and mdl['map'] not in placed), None)
                     if to is None:
                         continue

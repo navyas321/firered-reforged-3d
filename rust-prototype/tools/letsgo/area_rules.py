@@ -404,7 +404,9 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     rest = []
     for t in all_things:
         x, z = cell_of(*t['centre'])
-        if t['kind'] == 'fence':
+        if t['kind'] == 'fence' and (x, z) in (fm.get('rails') or ()):
+            rest.append(t)      # R17: a lane map's fence on its rail is Let's Go's fence on FireRed's rail (its pieces are too thin for the run test)
+        elif t['kind'] == 'fence':
             x0, x1, z0, z1 = t['bbox']
             along_x = x1 - x0 >= z1 - z0
             line = (along_x, (z0 + z1) / 2, x0, x1) if along_x else (along_x, (x0 + x1) / 2, z0, z1)
@@ -766,8 +768,8 @@ def fill_kind(fm, x, z):
     if any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
             p.get('kind') == 'sign' and tuple(p['at']) == (x, z) for p in fm.get('props', [])):
         return 'sign'
-    if metatile in world_fit.FENCES:
-        return 'fence'
+    if metatile in world_fit.FENCES or (x, z) in (fm.get('rails') or ()):
+        return 'fence'      # R17: and a lane map's rail
     for p in fm.get('props', []):
         if p.get('kind') in ('house', 'lab') and p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1]:
             # A building's own cells its Let's Go building leaves bare take undergrowth (the kit's rule, WR-3): a
