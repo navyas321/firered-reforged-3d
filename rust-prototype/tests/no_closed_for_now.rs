@@ -1,0 +1,39 @@
+//! The owner's rule of 12-07 (design/CLOSED-FOR-NOW-GONE-2026-12-07.md): no player ever sees "Sorry, this is closed for now."
+//! Every place that line stood in for is built or answered as FireRed answers when the thing is absent, and the list
+//! (`own_words::CLOSED_FOR_NOW`) and its line are deleted. This test keeps them deleted: no line of the game's code, outside a comment,
+//! holds the words, and none of the names of the list is back.
+
+use std::path::Path;
+
+fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn no_line_of_the_game_says_closed_for_now() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    assert!(files.len() > 100, "{} source files read", files.len());
+    let mut found = Vec::new();
+    for file in files {
+        for (n, line) in std::fs::read_to_string(&file).unwrap().lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            let lower = line.to_lowercase();
+            if lower.contains("closed for now") || lower.contains("closed_for_now") || lower.contains("closed_line(") {
+                found.push(format!("{}:{}: {}", file.strip_prefix(&src).unwrap().display(), n + 1, code));
+            }
+        }
+    }
+    assert!(found.is_empty(), "the closed-for-now list or its line is back:\n{}", found.join("\n"));
+}
