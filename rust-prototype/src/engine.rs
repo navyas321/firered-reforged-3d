@@ -29,7 +29,12 @@ pub fn enable(data: BattleData) {
     let _ = DATA.set(Some(data));
 }
 fn loaded() -> Option<&'static BattleData> {
-    DATA.get_or_init(|| BattleData::load(std::path::Path::new("data/battle_all.json")).ok()).as_ref()
+    // The tests read the imported data from the one data set the build was made with (T3); the game reads its own data folder.
+    #[cfg(test)]
+    let path = crate::game_data("battle_all.json");
+    #[cfg(not(test))]
+    let path = std::path::PathBuf::from("data/battle_all.json");
+    DATA.get_or_init(|| BattleData::load(&path).ok()).as_ref()
 }
 /// The same data with Modern's numbers (BattleData::with_modern_numbers), made the first time a battle under the
 /// Modern rules asks for it; Err when Modern's table lacks something (the battle screen shows it: modern_error).
@@ -7707,7 +7712,7 @@ mod tests {
     use super::*;
 
     fn data() -> (battle::Data, BattleData) {
-        (battle::Data::source(), BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap())
+        (battle::Data::source(), BattleData::load(&crate::game_data("battle_all.json")).unwrap())
     }
 
     /// D-275 hooks: an ORAN BERRY at half HP and a LIECHI BERRY at a quarter, through apply_item: each item's own
@@ -15156,7 +15161,7 @@ mod tests {
     #[test]
     fn modern_numbers_equal_the_table() {
         let (d, all) = data();
-        let table: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/modern.json").unwrap()).unwrap();
+        let table: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("modern.json")).unwrap()).unwrap();
         let modern = all.with_modern_numbers().unwrap();
         // A type with no number yet (FAIRY's placeholder, D-308 1) is the move's FireRed type until MB-7.
         let want = |id: &str| {

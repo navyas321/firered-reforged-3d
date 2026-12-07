@@ -1860,7 +1860,7 @@ mod tests {
     /// way does not pass does not count).
     #[test]
     fn the_training_rule_reads_the_game_s_own_trainers_and_ways() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let field = field_screen::Field::new(0);

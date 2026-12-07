@@ -61,7 +61,7 @@ mod tests {
     /// the push begins (he walks in place for PUSH_FRAMES, the field takes the boulder's cell and the way); with it off nothing happens.
     #[test]
     fn walking_at_a_boulder_pushes_it_only_with_strength_on() {
-        let w = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let w = World::load(&crate::game_data("world.json")).unwrap();
         let mut g = Game::new(&w, "safari_wardens_house");
         g.position = Cell(12, 6);
         g.facing = WEST;
@@ -87,7 +87,7 @@ mod tests {
     fn under_firered_original_the_boulder_script_sets_the_flag_that_moves_boulders_and_modern_needs_none() {
         use crate::core::{Data as Core, OtId, Pokemon, Rules, State};
         use crate::field::{Data as Scripts, Host, Step, Vm};
-        let (w, d, scripts) = (World::load(std::path::Path::new("data/world.json")).unwrap(), Core::source(), Scripts::source());
+        let (w, d, scripts) = (World::load(&crate::game_data("world.json")).unwrap(), Core::source(), Scripts::source());
         let state_of = |rules: Rules, badge: bool, knows: bool| {
             let mut state = State::new(&d, 1, 2);
             state.rules = Some(rules);

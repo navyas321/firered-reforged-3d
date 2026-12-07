@@ -885,7 +885,7 @@ mod tests {
 
     #[test]
     fn the_game_corner_floor_has_its_twenty_two_machines_each_facing_the_player() {
-        let world = crate::World::load(std::path::Path::new("data/world.json")).expect("the world");
+        let world = crate::World::load(&crate::game_data("world.json")).expect("the world");
         let map = world.map("celadon_game_corner");
         let found = machines(&map.signs);
         // SlotMachine0 to SlotMachine21 of the decomp's CeladonCity_GameCorner map (three of them the broken ones).

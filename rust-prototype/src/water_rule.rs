@@ -1,3 +1,4 @@
+
 //! BL-3279: FireRed's water needs SURF (water metatiles stand at elevation 1, the walking player at 3: field_player_avatar.c
 //! and event_object_movement.c IsElevationMismatchAt turn him back), and this game has no surfing: so wherever a player can
 //! come into a map (its first cell, a warp's landing, across a connection), the cells he can walk to by the game's own
@@ -13,7 +14,7 @@ fn elevation_on(world: &World, map: &str, cell: Cell, had: u8) -> u8 {
 
 #[test]
 fn no_walk_over_any_map_reaches_a_water_cell() {
-    let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+    let world = World::load(&crate::game_data("world.json")).unwrap();
     // Where a player can first stand on each map: its spawn, every warp's landing, and every walkable cell on an edge
     // that joins another map (he comes across it).
     let mut seeds: Vec<(String, Cell)> = Vec::new();

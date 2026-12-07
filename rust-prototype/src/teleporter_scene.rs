@@ -355,7 +355,7 @@ mod tests {
     const AT_COMPUTER: Cell = Cell(4, 6);
 
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).unwrap()
+        World::load(&crate::game_data("world.json")).unwrap()
     }
 
     /// FireRed finds the machines from the cell the player stands on (special_field_anim.c): housing 0 at +6, -5, housing 1

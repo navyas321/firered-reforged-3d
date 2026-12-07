@@ -532,7 +532,7 @@ mod tests {
     use super::*;
 
     fn shops() -> Shops {
-        Shops::load(std::path::Path::new("data/shops.json")).unwrap()
+        Shops::load(&crate::game_data("shops.json")).unwrap()
     }
     fn state(data: &Data) -> State {
         State::new(data, 1, 0)
@@ -561,7 +561,7 @@ mod tests {
         for label in ["ViridianCity_Mart_Items", "PewterCity_Mart_Items", "CeladonCity_DepartmentStore_2F_TMs", "TwoIsland_Items_ShopInitial"] {
             assert!(shops.marts.contains_key(label), "{label}");
         }
-        let provenance: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/shops-provenance.json").unwrap()).unwrap();
+        let provenance: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("shops-provenance.json")).unwrap()).unwrap();
         assert_eq!(provenance["marts"].as_u64(), Some(shops.marts.keys().filter(|l| !l.starts_with("OwnScene_")).count() as u64), "the import's marts: the game's own are added after");
         let (mut absent, mut run) = (Vec::new(), 0);
         for (label, mart) in &shops.marts {

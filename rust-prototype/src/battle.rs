@@ -81,7 +81,7 @@ pub const STRUGGLE: &str = "MOVE_STRUGGLE";
 /// SP. ATK, SP. DEF) by SPECIES_ name.
 pub fn modern_table() -> &'static serde_json::Value {
     static TABLE: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| serde_json::from_str(include_str!("../data/modern.json")).expect("Generated Modern data"))
+    TABLE.get_or_init(|| serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/modern.json"))).expect("Generated Modern data"))
 }
 
 /// MA-2's rows (data/modern-class-a.json, made with modern.json by tools/import_modern.py): the added moves that
@@ -89,7 +89,7 @@ pub fn modern_table() -> &'static serde_json::Value {
 /// only BattleData::with_modern_numbers reads them.
 pub fn modern_class_a() -> &'static serde_json::Value {
     static TABLE: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| serde_json::from_str(include_str!("../data/modern-class-a.json")).expect("Generated Modern Class A rows"))
+    TABLE.get_or_init(|| serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/modern-class-a.json"))).expect("Generated Modern Class A rows"))
 }
 
 /// A move's numbers in Modern's table, as FireRed holds them: (power, accuracy, PP, type, priority). Showdown's
@@ -193,7 +193,7 @@ pub struct Data {
 }
 impl Data {
     pub fn source() -> Self {
-        let mut data: Self = serde_json::from_str(include_str!("../data/battle.json"))
+        let mut data: Self = serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/battle.json")))
             .expect("Imported battle data");
         for (id, mv) in &mut data.moves {
             mv.category = category(id);
@@ -5880,7 +5880,7 @@ mod tests {
     #[test]
     fn matches_original_c_ai_and_damage_vectors() {
         let vectors: serde_json::Value =
-            serde_json::from_str(include_str!("../data/battle-reference.json")).unwrap();
+            serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/battle-reference.json"))).unwrap();
         let d = Data::source();
         for row in vectors["ai"].as_array().unwrap() {
             let v: Vec<u32> = row
@@ -6746,7 +6746,7 @@ mod tests {
             .map(|(id, c)| format!("{id}: D-111 {c:?}, Modern {:?}", category(id)))
             .collect();
         assert!(differ.is_empty(), "{} of 53 agree; differ: {differ:?}", 53 - differ.len());
-        let all: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/battle_all.json").unwrap()).unwrap();
+        let all: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("battle_all.json")).unwrap()).unwrap();
         let missing: Vec<&String> = all["moves"].as_object().unwrap().keys().filter(|id| *id != "MOVE_NONE" && category(id).is_none()).collect();
         assert!(missing.is_empty(), "FireRed moves Modern's table has no category for: {missing:?}");
         assert_eq!(category("MOVE_BITE"), Some(Category::Physical));
@@ -7076,7 +7076,7 @@ mod tests {
     fn what_keeps_the_decisions_off_every_move() {
         use std::collections::{BTreeMap, BTreeSet, HashSet};
         let data = Data::source();
-        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        let all = crate::battle_data::BattleData::load(&crate::game_data("battle_all.json")).unwrap();
         let ins = &data.instructions;
         // What stops a decision at one instruction, if anything.
         let stop = |op: &str, a: &[String]| -> Option<String> {

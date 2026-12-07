@@ -1384,7 +1384,7 @@ mod tests {
     }
 
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).unwrap()
+        World::load(&crate::game_data("world.json")).unwrap()
     }
 
     /// RC-9: the released rooms not built yet keep today's look; the count is printed and can only fall. All 25
@@ -2266,7 +2266,7 @@ mod tests {
             let m = w.maps.iter().find(|m| m.source == source).unwrap();
             let p = plan(m);
             // The world as imported holds every object, the ones a flag hides too (Giovanni, until the badges); `World::load` drops those.
-            let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/world.json").unwrap()).unwrap();
+            let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world.json")).unwrap()).unwrap();
             let entry = raw["maps"].as_array().unwrap().iter().find(|e| e["source"] == source).unwrap();
             let leader = entry["npcs"]
                 .as_array()
@@ -2406,7 +2406,7 @@ mod tests {
     #[test]
     fn a_new_game_starts_in_reds_room() {
         let w = world();
-        let intro = crate::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let intro = crate::intro::Intro::load(&crate::game_data("intro.json")).unwrap();
         let g = crate::Game::new_game(&w, &intro);
         let m = w.map(&g.map);
         assert_eq!((m.source.as_str(), g.position, g.facing), ("PalletTown_PlayersHouse_2F", Cell(6, 6), crate::SOUTH));
