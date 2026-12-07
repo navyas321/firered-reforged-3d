@@ -96,6 +96,46 @@
   "secondary/viridian_gym": {
    "first": 640,
    "count": 84
+  },
+  "secondary/celadon_gym": {
+   "first": 640,
+   "count": 64
+  },
+  "secondary/cinnabar_gym": {
+   "first": 640,
+   "count": 96
+  },
+  "secondary/condominiums": {
+   "first": 640,
+   "count": 215
+  },
+  "secondary/department_store": {
+   "first": 640,
+   "count": 246
+  },
+  "secondary/fuchsia_gym": {
+   "first": 640,
+   "count": 34
+  },
+  "secondary/game_corner": {
+   "first": 640,
+   "count": 152
+  },
+  "secondary/pokemon_mansion": {
+   "first": 640,
+   "count": 258
+  },
+  "secondary/restaurant_hotel": {
+   "first": 640,
+   "count": 104
+  },
+  "secondary/safari_zone_building": {
+   "first": 640,
+   "count": 128
+  },
+  "secondary/saffron_gym": {
+   "first": 640,
+   "count": 46
   }
  },
  "kinds": {
@@ -1187,8 +1227,8 @@
     "100",
     "101"
    ],
-   "kind": "unclear",
-   "note": "white shape on the wall, perhaps a sink or shelf"
+   "kind": "shelf",
+   "note": "0.17.3 rooms-near: named shelf (was unclear: white shape on the wall, perhaps a sink or shelf)"
   },
   {
    "tileset": "secondary/generic_building_1",
@@ -1293,8 +1333,8 @@
    "ids": [
     "281"
    ],
-   "kind": "unclear",
-   "note": "white and blue object on orange: a sink or a console"
+   "kind": "machine",
+   "note": "0.17.3 rooms-near: named machine (was unclear: white and blue object on orange: a sink or a console)"
   },
   {
    "tileset": "secondary/generic_building_2",
@@ -1493,8 +1533,8 @@
    "ids": [
     "071"
    ],
-   "kind": "unclear",
-   "note": "wall foot with brown slats: a railing or low wall (Cinnabar lab)"
+   "kind": "wall",
+   "note": "0.17.3 rooms-near: named wall (a railing has no drawn piece in a room) (was unclear: wall foot with brown slats: a railing or low wall (Cinnabar lab))"
   },
   {
    "tileset": "secondary/pokemon_center",
@@ -1840,8 +1880,8 @@
    "ids": [
     "312"
    ],
-   "kind": "unclear",
-   "note": "blue and red box with a green tick on the side wall: a machine or a cabinet"
+   "kind": "machine",
+   "note": "0.17.3 rooms-near: named machine (was unclear: blue and red box with a green tick on the side wall: a machine or a cabinet)"
   },
   {
    "tileset": "secondary/lab",
@@ -1940,8 +1980,8 @@
     "2f2",
     "2ea"
    ],
-   "kind": "unclear",
-   "note": "yellow slatted panels: blinds, benches or crates (Cinnabar lab lounge and experiment room)"
+   "kind": "crates",
+   "note": "0.17.3 rooms-near: named crates (was unclear: yellow slatted panels: blinds, benches or crates (Cinnabar lab lounge and experiment room))"
   },
   {
    "tileset": "secondary/lab",
@@ -1968,8 +2008,8 @@
    "ids": [
     "304"
    ],
-   "kind": "unclear",
-   "note": "white rounded shape on the wall"
+   "kind": "lamp",
+   "note": "0.17.3 rooms-near: named lamp (was unclear: white rounded shape on the wall)"
   },
   {
    "tileset": "secondary/lab",
@@ -1986,8 +2026,8 @@
    "ids": [
     "311"
    ],
-   "kind": "unclear",
-   "note": "orange book or box on a yellow top"
+   "kind": "table",
+   "note": "0.17.3 rooms-near: named table (was unclear: orange book or box on a yellow top)"
   },
   {
    "tileset": "secondary/lab",
@@ -2035,8 +2075,8 @@
     "31f",
     "326"
    ],
-   "kind": "unclear",
-   "note": "brown box with a grey object on it: a fossil or a bowl on a stand"
+   "kind": "table",
+   "note": "0.17.3 rooms-near: named table (was unclear: brown box with a grey object on it: a fossil or a bowl on a stand)"
   },
   {
    "tileset": "secondary/mart",
@@ -2408,8 +2448,8 @@
     "2c6",
     "2ce"
    ],
-   "kind": "unclear",
-   "note": "blue round emblem on a stand (Fighting Dojo): a gong or a banner"
+   "kind": "statue",
+   "note": "0.17.3 rooms-near: named statue (was unclear: blue round emblem on a stand (Fighting Dojo): a gong or a banner)"
   },
   {
    "tileset": "secondary/pewter_gym",
@@ -2417,8 +2457,8 @@
     "2c7",
     "2cf"
    ],
-   "kind": "unclear",
-   "note": "grey scroll or plaque on a stand (Fighting Dojo)"
+   "kind": "notice",
+   "note": "0.17.3 rooms-near: named notice (was unclear: grey scroll or plaque on a stand (Fighting Dojo))"
   },
   {
    "tileset": "secondary/pewter_gym",
@@ -3010,8 +3050,8 @@
     "3ae",
     "3a8"
    ],
-   "kind": "unclear",
-   "note": "silver sphere on a stand: an ornament or a model"
+   "kind": "statue",
+   "note": "0.17.3 rooms-near: named statue (was unclear: silver sphere on a stand: an ornament or a model)"
   },
   {
    "tileset": "secondary/silph_co",
@@ -3024,8 +3064,8 @@
     "3bf",
     "3b6"
    ],
-   "kind": "unclear",
-   "note": "yellow octagonal panels (Silph Co lobby): a feature wall or pillars"
+   "kind": "wall",
+   "note": "0.17.3 rooms-near: named wall (was unclear: yellow octagonal panels (Silph Co lobby): a feature wall or pillars)"
   },
   {
    "tileset": "secondary/silph_co",
@@ -3062,8 +3102,8 @@
    "ids": [
     "3ef"
    ],
-   "kind": "unclear",
-   "note": "white object with a dark centre: a sink or a machine"
+   "kind": "machine",
+   "note": "0.17.3 rooms-near: named machine (was unclear: white object with a dark centre: a sink or a machine)"
   },
   {
    "tileset": "secondary/silph_co",
@@ -3081,8 +3121,8 @@
    "ids": [
     "3f4"
    ],
-   "kind": "unclear",
-   "note": "grey box: a machine or a safe"
+   "kind": "machine",
+   "note": "0.17.3 rooms-near: named machine (was unclear: grey box: a machine or a safe)"
   },
   {
    "tileset": "secondary/silph_co",
@@ -4730,6 +4770,1754 @@
    ],
    "kind": "floor",
    "note": "0.18.0: walkable edge of the floor under the wall (listed as a wall; its cells are open)"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "2fa",
+    "2fb",
+    "2fc",
+    "2fd"
+   ],
+   "kind": "bookshelf",
+   "note": "2x2 green (with drawer 10b 113)"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "282",
+    "283",
+    "284",
+    "285",
+    "286",
+    "287",
+    "28c",
+    "28d",
+    "28e",
+    "28f",
+    "297",
+    "290",
+    "291",
+    "295",
+    "29b",
+    "29c",
+    "29d",
+    "29f",
+    "2b0",
+    "2b5",
+    "2b6",
+    "2b7",
+    "2c6",
+    "2b8",
+    "2b9",
+    "2ba",
+    "2bb",
+    "2bc",
+    "2c0",
+    "2c2",
+    "2c3",
+    "2c4",
+    "2c8",
+    "2c9",
+    "2ca",
+    "288",
+    "289",
+    "2db",
+    "2dd",
+    "2e5",
+    "37a",
+    "2eb",
+    "2ec",
+    "2e8",
+    "2e9",
+    "2ea",
+    "348",
+    "349",
+    "34a",
+    "333",
+    "347",
+    "334",
+    "346",
+    "33b",
+    "33c",
+    "33d",
+    "33f",
+    "343",
+    "345",
+    "351",
+    "352",
+    "353",
+    "357",
+    "37d",
+    "363"
+   ],
+   "kind": "floor",
+   "note": "walkable floor with a behaviour (MB_CAVE): boards, tiles, carpet, dirt; the warp mats in it"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "2a1",
+    "2a3",
+    "2a9",
+    "2ab",
+    "2b1",
+    "2b3",
+    "2e3",
+    "2e4",
+    "2a0",
+    "2a2",
+    "2a4",
+    "2a5",
+    "2ad",
+    "2a8",
+    "2aa",
+    "2ac",
+    "2b2",
+    "2b4",
+    "2bd",
+    "2bf",
+    "340",
+    "2c7",
+    "2cd",
+    "2ce",
+    "2cf",
+    "2d3",
+    "2d4",
+    "2dc",
+    "2ed",
+    "2ee",
+    "2ef",
+    "2f3",
+    "2fb",
+    "303",
+    "2f4",
+    "2fc",
+    "304",
+    "2f5",
+    "2f6",
+    "2f7",
+    "32d",
+    "32e",
+    "331",
+    "339",
+    "341",
+    "332",
+    "33a",
+    "342",
+    "335",
+    "336",
+    "350",
+    "358",
+    "360",
+    "368",
+    "370",
+    "362",
+    "36a",
+    "372",
+    "328",
+    "330",
+    "338",
+    "367",
+    "374"
+   ],
+   "kind": "wall",
+   "note": "walls, wall foot and pillars (ruined mansion)"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "2cb",
+    "2cc",
+    "37c"
+   ],
+   "kind": "rubble",
+   "note": "broken floor and rocks"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "2c5"
+   ],
+   "kind": "stairs",
+   "note": "small wooden steps (walkable)"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "2d0",
+    "2d1",
+    "2d2",
+    "2d8",
+    "2d9",
+    "2da",
+    "2e0",
+    "2e1",
+    "2e2"
+   ],
+   "kind": "stairs down",
+   "note": "3x3 with pink rail"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "2d5",
+    "2d6",
+    "2d7",
+    "2de",
+    "2df",
+    "2e6",
+    "2e7",
+    "32f",
+    "337"
+   ],
+   "kind": "stairs up",
+   "note": "3x3 with pink rail (32f 337: a 1x2 stair end)"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "2f0",
+    "2f1",
+    "35a"
+   ],
+   "kind": "chair",
+   "note": "blue chair (walkable)"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "2f8",
+    "2f9",
+    "2fa"
+   ],
+   "kind": "vent",
+   "note": "0.17.3 rooms-near: named vent (was unclear: grey barred panel, 3x1: an iron grille or radiator)"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "300",
+    "301",
+    "302",
+    "354",
+    "355",
+    "356"
+   ],
+   "kind": "shelf",
+   "note": "3x1 grey shelf, empty"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "308",
+    "309",
+    "30a",
+    "329",
+    "32a",
+    "32b",
+    "35c",
+    "35d",
+    "35e",
+    "320",
+    "321",
+    "322",
+    "364",
+    "365",
+    "366"
+   ],
+   "kind": "floor",
+   "note": "walkable floor panels with a yellow or grey rim"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "30b",
+    "313",
+    "323",
+    "324",
+    "359",
+    "369",
+    "361"
+   ],
+   "kind": "plant",
+   "note": "row of potted plants (30b 324 359 369 are leaves over walkable floor)"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "310",
+    "311",
+    "312",
+    "318",
+    "319",
+    "31a"
+   ],
+   "kind": "shutter",
+   "note": "0.17.3 rooms-near: named shutter (was unclear: yellow slatted panels: blinds or crates)"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "314",
+    "31c",
+    "316",
+    "32c"
+   ],
+   "kind": "statue",
+   "note": "green Pokemon statue on a plinth (the switch statues)"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "317",
+    "31f"
+   ],
+   "kind": "computer",
+   "note": "2x2 desk with computers"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "31d",
+    "31e"
+   ],
+   "kind": "machine",
+   "note": "small machine with lights"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "325",
+    "36c",
+    "326",
+    "36d",
+    "327",
+    "36e"
+   ],
+   "kind": "machine",
+   "note": "0.17.3 rooms-near: named machine (was unclear: blue and grey panels with buttons at the floor (walkable): floor vents or machines)"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "375",
+    "376",
+    "377"
+   ],
+   "kind": "diary",
+   "note": "open book on a stand"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "34b",
+    "34c",
+    "35f"
+   ],
+   "kind": "hole",
+   "note": "hole in the floor (fall warp)"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "378",
+    "379",
+    "380",
+    "381"
+   ],
+   "kind": "window",
+   "note": "2x2 arched window"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "2a6"
+   ],
+   "kind": "wall",
+   "note": "0.17.3 rooms-near: named wall (was unclear: white and pink strip with grey blocks: a wall foot or a shelf)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "288",
+    "289",
+    "28c",
+    "290",
+    "291",
+    "294",
+    "29c",
+    "2a8",
+    "2b0",
+    "2de",
+    "2d6",
+    "2cd",
+    "2d5",
+    "2dd",
+    "2cf",
+    "2d7",
+    "2df",
+    "305",
+    "319",
+    "31a",
+    "31b",
+    "31d",
+    "31e",
+    "31f",
+    "320",
+    "321",
+    "322",
+    "325",
+    "326",
+    "327",
+    "329",
+    "32a",
+    "32b",
+    "32e",
+    "32f",
+    "337",
+    "33f",
+    "350",
+    "356"
+   ],
+   "kind": "wall",
+   "note": "walls, wall foot, slanted roof walls, roof parapets"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "28b",
+    "293"
+   ],
+   "kind": "telephone",
+   "note": "1x2 phone on a stand"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "29d",
+    "29e",
+    "29f"
+   ],
+   "kind": "desk",
+   "note": "3x1 desk with a computer and a book"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2a2",
+    "2a3",
+    "2a4",
+    "2aa",
+    "2ab",
+    "2f0",
+    "30c",
+    "30d",
+    "314",
+    "315",
+    "30b"
+   ],
+   "kind": "stairs down",
+   "note": "3x3 (2f0 30b warp)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2ae",
+    "2af",
+    "2b6",
+    "2b7",
+    "2be",
+    "2bf",
+    "2f1",
+    "300",
+    "301",
+    "308",
+    "309",
+    "310",
+    "311",
+    "30a"
+   ],
+   "kind": "stairs up",
+   "note": "3x3 (2f1 30a warp)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2b5"
+   ],
+   "kind": "cupboard",
+   "note": "yellow box cupboard"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2b8",
+    "2b9",
+    "2c0",
+    "2c1"
+   ],
+   "kind": "picture",
+   "note": "2x2 painting"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2ba",
+    "2bb",
+    "2c2",
+    "2c3"
+   ],
+   "kind": "cupboard",
+   "note": "2x2 glass-front cabinet with tools"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2ca",
+    "2d0",
+    "2d1"
+   ],
+   "kind": "plant",
+   "note": "potted plant"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2cb",
+    "2d3"
+   ],
+   "kind": "doorway",
+   "note": "blue side doorway (walkable)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2ce"
+   ],
+   "kind": "machine",
+   "note": "0.17.3 rooms-near: named machine (was unclear: blue box with a red base and a green tick: a machine or a cabinet)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2db",
+    "2dc",
+    "2eb",
+    "2e3",
+    "2e4",
+    "2ec",
+    "330",
+    "331",
+    "332",
+    "333",
+    "338",
+    "339",
+    "33a",
+    "33b"
+   ],
+   "kind": "doorway",
+   "note": "3x2 door in the back wall (2e4 339 walkable; 333 has a sign)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2e5",
+    "2e6",
+    "2e7",
+    "2e0",
+    "2e1",
+    "2e2"
+   ],
+   "kind": "sofa",
+   "note": "blue sofa (walkable from the front)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2e9"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2ed",
+    "2ee",
+    "2f5",
+    "2f6"
+   ],
+   "kind": "bookshelf",
+   "note": "2x2 green"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2fa",
+    "2f4",
+    "2fb",
+    "2fc"
+   ],
+   "kind": "notice",
+   "note": "2x2 notice board (signpost)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "2f8",
+    "2f9"
+   ],
+   "kind": "window",
+   "note": "1x2"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "335"
+   ],
+   "kind": "floor",
+   "note": "green tiled roof floor (335 walkable)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "31c",
+    "32c",
+    "32d",
+    "324",
+    "352",
+    "353",
+    "354",
+    "355"
+   ],
+   "kind": "planter",
+   "note": "0.17.3 rooms-near: named planter (was unclear: pink panels with green strips (roof): flower beds or roof tiles)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "328"
+   ],
+   "kind": "wall",
+   "note": "0.17.3 rooms-near: named wall (was unclear: light blue strip along the roof edge: sky or glass)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "33c",
+    "33d",
+    "33e"
+   ],
+   "kind": "wall",
+   "note": "0.17.3 rooms-near: named wall (a railing has no drawn piece in a room) (was unclear: orange fence with green posts (roof): a planter or railing)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "344",
+    "345",
+    "34c",
+    "34d"
+   ],
+   "kind": "planter",
+   "note": "0.17.3 rooms-near: named planter (not water terrain: a pool is only drawn where FireRed has water) (was unclear: blue square in a grey frame, 2x2 (roof): a pool or a skylight)"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "348",
+    "349",
+    "34a",
+    "34b"
+   ],
+   "kind": "planter",
+   "note": "flower box with green plants (roof)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "283",
+    "28b",
+    "298",
+    "29f",
+    "2a0",
+    "2a7",
+    "2a8",
+    "2ad",
+    "2ae",
+    "2af",
+    "2b0",
+    "2b1",
+    "2d3",
+    "2db",
+    "2e3",
+    "2d5",
+    "2dd",
+    "365",
+    "33b",
+    "33d",
+    "33f",
+    "343",
+    "347",
+    "348",
+    "359"
+   ],
+   "kind": "wall",
+   "note": "walls, pillars, wall foot"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "288"
+   ],
+   "kind": "wall",
+   "note": "dotted grey roof wall (roof)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "284",
+    "285",
+    "286",
+    "28c",
+    "28d",
+    "28e"
+   ],
+   "kind": "elevator door",
+   "note": "3x2 orange double door"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "287",
+    "28f"
+   ],
+   "kind": "notice",
+   "note": "store directory board (signpost)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "29d",
+    "29e",
+    "35f",
+    "2a5",
+    "297",
+    "29b",
+    "29c",
+    "360",
+    "361",
+    "368",
+    "369",
+    "36a",
+    "370",
+    "371"
+   ],
+   "kind": "stairs up",
+   "note": "3x3 (35f 36a warp)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "299",
+    "29a",
+    "35e",
+    "2a1",
+    "2a2",
+    "36b",
+    "36c",
+    "36d",
+    "374",
+    "375"
+   ],
+   "kind": "stairs down",
+   "note": "3x2 (35e 36b warp)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "2ab"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "2b2",
+    "2b3",
+    "2b4"
+   ],
+   "kind": "exit opening",
+   "note": "black gap below the mat"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "2c6",
+    "2c7",
+    "323"
+   ],
+   "kind": "plant",
+   "note": "potted plant"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "2cf",
+    "2e1"
+   ],
+   "kind": "poster",
+   "note": "Poke Ball poster"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "2d4",
+    "2d6",
+    "2e2",
+    "2e6",
+    "2eb",
+    "2ee",
+    "2ec",
+    "31c",
+    "324",
+    "313",
+    "314",
+    "2f3",
+    "2fb"
+   ],
+   "kind": "counter",
+   "note": "shop counters (2f3 2fb carry a sign)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "2d7",
+    "2df"
+   ],
+   "kind": "display case",
+   "note": "2x2 display stand"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "2e0",
+    "306",
+    "307",
+    "30d",
+    "30e",
+    "30f"
+   ],
+   "kind": "shelf",
+   "note": "3x2 shelf with goods"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "2ef",
+    "2f7"
+   ],
+   "kind": "telephone",
+   "note": "phones on display, 2x2"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "300",
+    "301",
+    "302",
+    "31f",
+    "327",
+    "320",
+    "321",
+    "328",
+    "329",
+    "330",
+    "331"
+   ],
+   "kind": "shelf",
+   "note": "shop shelves (glass and tall)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "2f4",
+    "2f5",
+    "2f6",
+    "2fc",
+    "2fd",
+    "2fe"
+   ],
+   "kind": "wall",
+   "note": "0.17.3 rooms-near: named wall (a railing has no drawn piece in a room) (was unclear: row of blue panels in grey frames (roof): windows or a pool edge)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "325",
+    "32d"
+   ],
+   "kind": "vending machine",
+   "note": "drinks machine (roof)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "32e",
+    "32f",
+    "336",
+    "337",
+    "338",
+    "340",
+    "357"
+   ],
+   "kind": "wall",
+   "note": "roof edge and sky"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "33c",
+    "33e",
+    "345",
+    "344",
+    "346"
+   ],
+   "kind": "notice",
+   "note": "sign board (roof)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "34b",
+    "34c",
+    "353",
+    "354"
+   ],
+   "kind": "table",
+   "note": "0.17.3 rooms-near: named table (was unclear: white rounded slab, 2x2 (roof): a bench or a table)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "34e"
+   ],
+   "kind": "exit mat",
+   "note": "side mat (walkable)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "34f"
+   ],
+   "kind": "wall",
+   "note": "0.17.3 rooms-near: named wall (was unclear: light blue and white corner piece (roof))"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "339",
+    "341",
+    "349",
+    "34a",
+    "352",
+    "35a",
+    "350",
+    "35d",
+    "358",
+    "351"
+   ],
+   "kind": "wall",
+   "note": "0.17.3 rooms-near: drawn as wall (a railing has no drawn piece in a room): green fence and pipe rail (roof)"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "363"
+   ],
+   "kind": "bin",
+   "note": "0.17.3 rooms-near: named bin (was unclear: grey box with a white cylinder: a gas bottle or a bin (roof))"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "281",
+    "289",
+    "2e6",
+    "2eb",
+    "2fb"
+   ],
+   "kind": "wall",
+   "note": "walls and wall foot"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "282",
+    "283",
+    "284",
+    "28a",
+    "28b",
+    "28c"
+   ],
+   "kind": "poster",
+   "note": "3x2 big Game Corner sign on the wall"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "285",
+    "286",
+    "28d",
+    "28e",
+    "2cc",
+    "2cd"
+   ],
+   "kind": "shelf",
+   "note": "prize shelf with goods"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "287",
+    "2a4",
+    "28f",
+    "2a3",
+    "297",
+    "29b",
+    "2a1",
+    "2a2",
+    "2bc",
+    "2bd",
+    "2be",
+    "2a0"
+   ],
+   "kind": "counter",
+   "note": "prize and coin counters (glass)"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "29d",
+    "29e",
+    "29f",
+    "2a5",
+    "2cf",
+    "2a6",
+    "2a7",
+    "2ad",
+    "2d7",
+    "2ae",
+    "2af"
+   ],
+   "kind": "stairs down",
+   "note": "4x3 hidden stairs behind the poster (29d warp)"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2b7",
+    "2bf"
+   ],
+   "kind": "notice",
+   "note": "prize list on the wall"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2b8",
+    "2b9",
+    "2c0",
+    "2c1"
+   ],
+   "kind": "slot machine",
+   "note": "row of slot machines (1x4 columns)"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2ce",
+    "2e8",
+    "2f0",
+    "2f1",
+    "2f2",
+    "2d6",
+    "2e7"
+   ],
+   "kind": "plant",
+   "note": "potted plant or bush"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2d1",
+    "30b"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2df"
+   ],
+   "kind": "poster",
+   "note": "0.17.3 rooms-near: named poster (was unclear: beige square with dots: a poster or a vent)"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2f3",
+    "2ec",
+    "303",
+    "2fa",
+    "2f4",
+    "2f5",
+    "2f6",
+    "2f9",
+    "300",
+    "301",
+    "302"
+   ],
+   "kind": "counter",
+   "note": "8x4 yellow counter (Joyful Game Corner)"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2fc"
+   ],
+   "kind": "lamp",
+   "note": "0.17.3 rooms-near: named lamp (was unclear: white bowl on a stand: a sink or a lamp)"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2fd",
+    "305"
+   ],
+   "kind": "notice",
+   "note": "2x2 notice board"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2fe",
+    "2ff",
+    "308",
+    "306",
+    "307",
+    "310"
+   ],
+   "kind": "doorway",
+   "note": "3x2 door in the back wall (307 walkable)"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "309",
+    "311"
+   ],
+   "kind": "window",
+   "note": "1x2"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "30d",
+    "30e",
+    "315",
+    "316"
+   ],
+   "kind": "table",
+   "note": "2x2 glass-top table"
+  },
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "282",
+    "28a",
+    "283",
+    "28b",
+    "2d0"
+   ],
+   "kind": "window",
+   "note": "windows in yellow frames"
+  },
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "284",
+    "285",
+    "286",
+    "287",
+    "28f",
+    "294",
+    "29c",
+    "28c",
+    "28d",
+    "28e",
+    "2b4",
+    "2bc",
+    "2b5",
+    "2b6",
+    "2b7",
+    "2bd"
+   ],
+   "kind": "wall",
+   "note": "walls and wall foot"
+  },
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "2ac",
+    "288",
+    "2aa",
+    "2ab",
+    "2d9",
+    "2e1",
+    "2e2",
+    "2e0",
+    "2e3",
+    "2e4"
+   ],
+   "kind": "counter",
+   "note": "hotel reception and restaurant counter (288 sign on it)"
+  },
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "289"
+   ],
+   "kind": "plant",
+   "note": "potted plant"
+  },
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "290",
+    "291",
+    "298",
+    "299"
+   ],
+   "kind": "stairs up",
+   "note": "2x2 (hotel)"
+  },
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "292",
+    "293",
+    "29a",
+    "29b"
+   ],
+   "kind": "table",
+   "note": "2x2 yellow table with a red cloth"
+  },
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "2a6",
+    "2d6"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "2b9",
+    "2c3",
+    "2bb",
+    "2ba",
+    "2c1",
+    "2c2"
+   ],
+   "kind": "table",
+   "note": "restaurant table, round or long, with food or a cup"
+  },
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "2c8"
+   ],
+   "kind": "unclear",
+   "note": "pink panels with dots on the wall: decoration or menus"
+  },
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "2d8",
+    "2ca",
+    "2cb",
+    "2d2",
+    "2d3"
+   ],
+   "kind": "kitchen",
+   "note": "sink and stove (2d8 blue appliance beside them)"
+  },
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "2be",
+    "2bf",
+    "2c6",
+    "2c7"
+   ],
+   "kind": "cupboard",
+   "note": "2x2 glass-front cupboard (dresser)"
+  },
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "2e7"
+   ],
+   "kind": "food",
+   "note": "plate of food on the counter"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "281",
+    "282",
+    "289",
+    "294",
+    "2f1"
+   ],
+   "kind": "wall",
+   "note": "walls and wall foot"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "29e",
+    "29f",
+    "2a3",
+    "2a6",
+    "2a7",
+    "2af",
+    "2ba",
+    "2bb"
+   ],
+   "kind": "cupboard",
+   "note": "0.17.3 rooms-near: named cupboard (was unclear: white boxes in grey frames: cabinets, lockers or seats)"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "283",
+    "284",
+    "285",
+    "28b",
+    "28c",
+    "28d"
+   ],
+   "kind": "doorway",
+   "note": "3x2 door into the Safari Zone (28c walkable)"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "28e",
+    "296",
+    "28f",
+    "297",
+    "2bf"
+   ],
+   "kind": "plant",
+   "note": "round bush in a pot"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "29c",
+    "2a4",
+    "2a5",
+    "2b6"
+   ],
+   "kind": "counter",
+   "note": "yellow counter"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "2a8",
+    "2a9",
+    "2b0",
+    "2b1"
+   ],
+   "kind": "bookshelf",
+   "note": "2x2"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "2ab",
+    "2bd",
+    "2d6"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "2c4",
+    "2c5"
+   ],
+   "kind": "computer",
+   "note": "2x1 desk with a computer"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "2c8",
+    "2c9",
+    "2ca",
+    "2cb"
+   ],
+   "kind": "window",
+   "note": "2x2"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "2cc",
+    "2cd",
+    "2ce",
+    "2cf",
+    "2eb",
+    "2ec",
+    "2f3",
+    "2f4"
+   ],
+   "kind": "table",
+   "note": "2x2 table with a blue checked cloth"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "2ed",
+    "2ee",
+    "2f5",
+    "2f6"
+   ],
+   "kind": "table",
+   "note": "2x2 plain yellow table"
+  },
+  {
+   "tileset": "secondary/cinnabar_gym",
+   "ids": [
+    "283",
+    "284",
+    "285",
+    "2be",
+    "286",
+    "28e",
+    "287",
+    "28b",
+    "28c",
+    "28d",
+    "2bd",
+    "28f",
+    "296",
+    "294",
+    "299",
+    "29a",
+    "29b",
+    "29c",
+    "2a4",
+    "2a1",
+    "2a2",
+    "2a3",
+    "2b0",
+    "2d6",
+    "2de",
+    "2d7",
+    "2df",
+    "2dc",
+    "2dd",
+    "2cc"
+   ],
+   "kind": "wall",
+   "note": "gym walls and partitions"
+  },
+  {
+   "tileset": "secondary/cinnabar_gym",
+   "ids": [
+    "290",
+    "2a0",
+    "2c8",
+    "2c9"
+   ],
+   "kind": "machine",
+   "note": "white machine with pipes"
+  },
+  {
+   "tileset": "secondary/cinnabar_gym",
+   "ids": [
+    "298",
+    "2a8"
+   ],
+   "kind": "quiz machine",
+   "note": "panel with dials and buttons (the gym's quiz machines)"
+  },
+  {
+   "tileset": "secondary/cinnabar_gym",
+   "ids": [
+    "297",
+    "29f",
+    "2a7",
+    "2d3",
+    "2d4",
+    "2d5"
+   ],
+   "kind": "gate",
+   "note": "orange gate in a partition (opens after a quiz)"
+  },
+  {
+   "tileset": "secondary/cinnabar_gym",
+   "ids": [
+    "2c3",
+    "2c4",
+    "2c5",
+    "2cb",
+    "2cd"
+   ],
+   "kind": "doorway",
+   "note": "arch in a partition"
+  },
+  {
+   "tileset": "secondary/cinnabar_gym",
+   "ids": [
+    "2a5",
+    "2a6"
+   ],
+   "kind": "unclear",
+   "note": "red and grey striped panels: shutters or heaters"
+  },
+  {
+   "tileset": "secondary/cinnabar_gym",
+   "ids": [
+    "2ad"
+   ],
+   "kind": "exit mat",
+   "note": "blue mat"
+  },
+  {
+   "tileset": "secondary/cinnabar_gym",
+   "ids": [
+    "2b7"
+   ],
+   "kind": "gym statue",
+   "note": "statue at the entrance"
+  },
+  {
+   "tileset": "secondary/cinnabar_gym",
+   "ids": [
+    "2d2",
+    "2da"
+   ],
+   "kind": "picture",
+   "note": "1x2 framed picture"
+  },
+  {
+   "tileset": "secondary/celadon_gym",
+   "ids": [
+    "283",
+    "284",
+    "28b",
+    "290",
+    "291",
+    "292",
+    "293",
+    "298",
+    "299",
+    "29a",
+    "29b",
+    "2a0",
+    "2a3",
+    "294"
+   ],
+   "kind": "wall",
+   "note": "gym walls (round corners, pillars)"
+  },
+  {
+   "tileset": "secondary/celadon_gym",
+   "ids": [
+    "28c"
+   ],
+   "kind": "window",
+   "note": "arched window (284 its top)"
+  },
+  {
+   "tileset": "secondary/celadon_gym",
+   "ids": [
+    "28d",
+    "295",
+    "2be",
+    "2bf"
+   ],
+   "kind": "tree",
+   "note": "small tree or bush (cut tree cells inside the gym)"
+  },
+  {
+   "tileset": "secondary/celadon_gym",
+   "ids": [
+    "2b1"
+   ],
+   "kind": "exit mat",
+   "note": "blue mat"
+  },
+  {
+   "tileset": "secondary/celadon_gym",
+   "ids": [
+    "2b9"
+   ],
+   "kind": "gym statue",
+   "note": "statue at the entrance"
+  },
+  {
+   "tileset": "secondary/fuchsia_gym",
+   "ids": [
+    "282",
+    "28a"
+   ],
+   "kind": "wall",
+   "note": "pink tiled walls"
+  },
+  {
+   "tileset": "secondary/fuchsia_gym",
+   "ids": [
+    "286",
+    "28e",
+    "287",
+    "28f",
+    "298",
+    "299",
+    "2a0",
+    "2a1"
+   ],
+   "kind": "wall",
+   "note": "gym walls, a green banner and a lattice panel"
+  },
+  {
+   "tileset": "secondary/fuchsia_gym",
+   "ids": [
+    "291"
+   ],
+   "kind": "exit mat",
+   "note": "blue mat"
+  },
+  {
+   "tileset": "secondary/fuchsia_gym",
+   "ids": [
+    "29a",
+    "29b",
+    "29c"
+   ],
+   "kind": "exit opening",
+   "note": "black gap below the mat"
+  },
+  {
+   "tileset": "secondary/fuchsia_gym",
+   "ids": [
+    "297"
+   ],
+   "kind": "gym statue",
+   "note": "statue at the entrance"
+  },
+  {
+   "tileset": "secondary/fuchsia_gym",
+   "ids": [
+    "29f"
+   ],
+   "kind": "unclear",
+   "note": "pink heart on a gold stand: an ornament"
+  },
+  {
+   "tileset": "secondary/saffron_gym",
+   "ids": [
+    "283",
+    "28b",
+    "284",
+    "28c",
+    "294",
+    "295",
+    "29d",
+    "297",
+    "29f"
+   ],
+   "kind": "wall",
+   "note": "gym walls between the teleport rooms"
+  },
+  {
+   "tileset": "secondary/saffron_gym",
+   "ids": [
+    "286"
+   ],
+   "kind": "exit mat",
+   "note": "blue mat"
+  },
+  {
+   "tileset": "secondary/saffron_gym",
+   "ids": [
+    "28d",
+    "28e",
+    "28f"
+   ],
+   "kind": "exit opening",
+   "note": "black gap below the mat"
+  },
+  {
+   "tileset": "secondary/saffron_gym",
+   "ids": [
+    "293"
+   ],
+   "kind": "warp pad",
+   "note": "teleport pad"
+  },
+  {
+   "tileset": "secondary/saffron_gym",
+   "ids": [
+    "29e"
+   ],
+   "kind": "gym statue",
+   "note": "statue at the entrance"
+  },
+  {
+   "tileset": "secondary/saffron_gym",
+   "ids": [
+    "2a5"
+   ],
+   "kind": "unclear",
+   "note": "gold medallion on the wall: an ornament"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "351"
+   ],
+   "kind": "planter",
+   "note": "0.17.3 rooms-near: the roof's lawn round the pool is blocked in FireRed (a flower bed edge), named planter"
+  },
+  {
+   "tileset": "secondary/condominiums",
+   "ids": [
+    "323"
+   ],
+   "kind": "planter",
+   "note": "0.17.3 rooms-near: the roof's green tiles, blocked in FireRed on the roof's beds"
+  },
+  {
+   "tileset": "secondary/pokemon_mansion",
+   "ids": [
+    "30c"
+   ],
+   "kind": "wall",
+   "note": "0.17.3 rooms-near: used once (B1F 25,6), blocked there: drawn as wall"
   }
  ]
 }

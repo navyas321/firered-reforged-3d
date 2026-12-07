@@ -349,12 +349,19 @@ mod tests {
     #[test]
     fn a_center_drawn_as_firered_s_blocks_has_the_machine_on_its_blocks() {
         let w = world();
-        let m = w.maps.iter().find(|m| m.source == "LavenderTown_PokemonCenter_1F").unwrap();
-        assert!(!rooms::built(m), "a built room here");
-        let found = machine(m, Cell(7, 2)).unwrap();
-        // The plan's piece over those blocks (a room not built still has its plan), inset a hair from the cells' edges.
-        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.06 && (a[1] - b[1]).abs() < 0.06;
-        assert!(near(found.rect.lo, [4.5, 1.5]) && near(found.rect.hi, [6.5, 2.5]) && found.front == Side::South, "{:?}", found);
+        // Every Center not built from Let's Go's things (the Sevii islands' ones; the Trainer Tower's lobby has no machine blocks at all).
+        let mut seen = 0;
+        for m in w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F") && !rooms::built(m)) {
+            let Some(n) = m.npcs.iter().find(|n| n.graphics == "OBJ_EVENT_GFX_NURSE" && m.service(n) == Some(Service::Heal)) else { continue };
+            seen += 1;
+            let found = machine(m, n.at).unwrap_or_else(|| panic!("{}: no machine", m.source));
+            // The plan's piece over those blocks (a room not built still has its plan), inset a hair from the cells' edges: the two blocks
+            // of the row behind the counter, beside the nurse (FireRed's Centers all share the one layout).
+            let (x, y) = (n.at.0 as f32, n.at.1 as f32);
+            let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.06 && (a[1] - b[1]).abs() < 0.06;
+            assert!(near(found.rect.lo, [x - 2.5, y - 0.5]) && near(found.rect.hi, [x - 0.5, y + 0.5]) && found.front == Side::South, "{}: {:?}", m.source, found);
+        }
+        assert!(seen > 0, "no Center is still drawn as FireRed's blocks");
     }
 
     /// 0.17.2 (C7, the owner's find: three balls floating over the counter and no machine drawn in Pewter's Center): in every room with a
