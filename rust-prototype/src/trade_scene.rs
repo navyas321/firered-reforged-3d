@@ -163,14 +163,13 @@ struct Piece {
 
 /// The look of each material of the scene's models. The files' own materials are Let's Go's effect shaders (FxMulti01) over effect pictures
 /// the importer does not read, so each is drawn here by what it is for: the backdrop's sky, the light streaks and haze across it, the glow at
-/// the pipes' mouth, the floor and the pipes (their names are Let's Go's own).
+/// the pipes' mouth and the pipes (the ground disc is not drawn: its edge showed as a band against the sky) (their names are Let's Go's own).
 struct Looks {
     dome: Handle<StandardMaterial>,
     sky: Handle<StandardMaterial>,
     streaks: Handle<StandardMaterial>,
     haze: Handle<StandardMaterial>,
     glow: Handle<StandardMaterial>,
-    floor: Handle<StandardMaterial>,
     pipe: Handle<StandardMaterial>,
     pipe_back: Handle<StandardMaterial>,
 }
@@ -214,7 +213,7 @@ fn looks(images: &mut Assets<Image>, mats: &mut Assets<StandardMaterial>) -> Loo
             [255, 255, 255, ((1. - r).powf(core) * 255.) as u8]
         })
     };
-    let (glow_tex, floor_tex) = (images.add(radial(2.2)), images.add(radial(0.7)));
+    let glow_tex = images.add(radial(2.2));
     // A tube's light: soft to every edge of its picture whichever way the shape's picture runs, so it glows instead of showing a flat band.
     let soft = images.add(picture(32, 32, |u, v| {
         let a = ((u * std::f32::consts::PI).sin() * (v * std::f32::consts::PI).sin()).max(0.).powf(0.7);
@@ -229,7 +228,6 @@ fn looks(images: &mut Assets<Image>, mats: &mut Assets<StandardMaterial>) -> Loo
         streaks: mats.add(unlit(Color::srgba(0.55, 0.78, 1., 0.9), Some(streaks), AlphaMode::Add)),
         haze: mats.add(unlit(Color::srgba(0.3, 0.4, 0.9, 0.35), Some(glow_tex.clone()), AlphaMode::Add)),
         glow: mats.add(unlit(Color::srgba(0.5, 0.78, 1., 0.6), Some(glow_tex), AlphaMode::Add)),
-        floor: mats.add(unlit(Color::srgba(0.1, 0.16, 0.42, 0.9), Some(floor_tex), AlphaMode::Blend)),
         pipe: mats.add(unlit(Color::srgba(0.55, 0.85, 1., 0.9), Some(soft.clone()), AlphaMode::Add)),
         pipe_back: mats.add(unlit(Color::srgba(0.3, 0.5, 0.95, 0.5), Some(soft), AlphaMode::Add)),
     }
@@ -243,7 +241,6 @@ impl Looks {
             "Bg_fxMT" | "trade_BG_lineMT" => self.streaks.clone(),
             "Bg_grdMT" | "trade_BG_smoke" => self.haze.clone(),
             "CenterMT" => self.glow.clone(),
-            "field_obonMT" => self.floor.clone(),
             n if n.ends_with("_backMT") => self.pipe_back.clone(),
             n if n.starts_with("tube") || n.starts_with("tubu") => self.pipe.clone(),
             _ => return None,
