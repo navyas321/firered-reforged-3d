@@ -262,6 +262,10 @@ pub const VM_SPECIALS: [&str; 68] = [
     "JohtoStarterOpen",
     // D-570(1): whether the pier sailor lets the player onto the empty dock (mew_truck::dock_open).
     "MewDockOpen",
+    // D-579: the Mega Stone givers' questions (own_scenes.rs): the MEGA EVOLUTION rule, a full-friendship Pokemon, an AERODACTYL in the party.
+    "MegaRuleOn",
+    "PartyHasFullFriendship",
+    "PartyHasAerodactyl",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -1320,6 +1324,19 @@ impl Vm {
                     // D-570(1): the pier sailor's answer once the S.S. ANNE has left: 1 when he lets the player onto the empty dock.
                     "MewDockOpen" => {
                         state.events.var_set(result, u16::from(crate::mew_truck::dock_open(state)))?;
+                        return Ok(None);
+                    }
+                    // D-579: Giovanni's stones and the three new givers ask these (own-scenes.json).
+                    "MegaRuleOn" => {
+                        state.events.var_set(result, u16::from(state.rules().mega_evolution()))?;
+                        return Ok(None);
+                    }
+                    "PartyHasFullFriendship" => {
+                        state.events.var_set(result, u16::from(state.party.iter().any(|m| !m.is_egg && m.friendship == 255)))?;
+                        return Ok(None);
+                    }
+                    "PartyHasAerodactyl" => {
+                        state.events.var_set(result, u16::from(state.party.iter().any(|m| !m.is_egg && m.species == 142)))?;
                         return Ok(None);
                     }
                     // PX-10: how many Johto starters OAK can give now (own_scenes::johto_starters_open).
