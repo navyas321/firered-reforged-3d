@@ -5615,6 +5615,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     .init_resource::<super::script_music::ScriptMusic>()
     .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .init_resource::<super::boxes_screen::BoxesScreen>()
+    .init_resource::<super::screens_up::ScreensUp>()
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
     .add_systems(Update, update);
@@ -6801,6 +6802,7 @@ mod trainer_battle_tests {
         .init_resource::<crate::script_music::ScriptMusic>()
         .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<crate::boxes_screen::BoxesScreen>()
+        .init_resource::<crate::screens_up::ScreensUp>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -8123,6 +8125,7 @@ mod chooser_tests {
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<super::super::screens_up::ScreensUp>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -8590,6 +8593,7 @@ mod scripted_walk_tests {
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
+        .init_resource::<super::super::screens_up::ScreensUp>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -8702,6 +8706,7 @@ mod ss_anne_tests {
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
+        .init_resource::<super::super::screens_up::ScreensUp>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
