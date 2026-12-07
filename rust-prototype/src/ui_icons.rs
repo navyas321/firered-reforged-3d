@@ -30,6 +30,10 @@ pub enum Icon {
     KeyItem,
     Berry,
     Tm,
+    /// An HM's disc (tm_case.c ANIM_HM): a dark disc with a gold band, not a TM's.
+    Hm,
+    /// A TM's disc tinted by its move's type (tm_case.c TintDiscpriteByType): the type's index 0..=18.
+    TmType(u8),
     Item,
     /// A place marker (the location chip) and a coin (the money chip).
     Place,
@@ -42,11 +46,20 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 21] = [
+    pub const ALL: [Icon; 22] = [
         Icon::Pointer, Icon::Male, Icon::Female, Icon::Pokedex, Icon::Pokemon, Icon::Bag, Icon::Trainer, Icon::Save,
-        Icon::Options, Icon::Exit, Icon::Potion, Icon::Ball, Icon::KeyItem, Icon::Berry, Icon::Tm, Icon::Item,
+        Icon::Options, Icon::Exit, Icon::Potion, Icon::Ball, Icon::KeyItem, Icon::Berry, Icon::Tm, Icon::Hm, Icon::Item,
         Icon::Place, Icon::Coin, Icon::Star, Icon::Sun, Icon::Moon,
     ];
+}
+
+/// The disc a TM or HM item shows (tm_case.c SetDiscSpriteAnim + TintDiscpriteByType): an HM its own, a TM tinted by its move's type.
+pub fn machine_icon(data: &firered_native_prototype::core::Data, item: u16) -> Icon {
+    if firered_native_prototype::tm_case::is_hm_item(data, item) {
+        return Icon::Hm;
+    }
+    let ty = data.tm_hm_move(item).and_then(|m| data.moves.get(&m)).and_then(|mv| mv.fields.get("type")).and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0);
+    Icon::TmType(ty.min(18))
 }
 
 /// The pictures, made once.
@@ -254,6 +267,20 @@ fn shapes(icon: Icon) -> Vec<(Shape, Option<[u8; 4]>)> {
             (Shape::Circle { c: v(0.5, 0.5), r: 0.1 }, Some(W)),
             (Shape::Ring { c: v(0.5, 0.5), r: 0.24, w: 0.03 }, Some([255, 255, 255, 120])),
         ],
+        Icon::Hm => vec![
+            (Shape::Circle { c: v(0.5, 0.5), r: 0.36 }, Some([0x3A, 0x3F, 0x4D, 255])),
+            (Shape::Ring { c: v(0.5, 0.5), r: 0.27, w: 0.05 }, Some(GOLD)),
+            (Shape::Circle { c: v(0.5, 0.5), r: 0.1 }, Some(W)),
+        ],
+        Icon::TmType(ty) => {
+            let c = crate::ui_tokens::TYPE_COLOURS[usize::from(ty).min(18)].to_srgba();
+            let fill = [(c.red * 255.) as u8, (c.green * 255.) as u8, (c.blue * 255.) as u8, 255];
+            vec![
+                (Shape::Circle { c: v(0.5, 0.5), r: 0.36 }, Some(fill)),
+                (Shape::Circle { c: v(0.5, 0.5), r: 0.1 }, Some(W)),
+                (Shape::Ring { c: v(0.5, 0.5), r: 0.24, w: 0.03 }, Some([255, 255, 255, 120])),
+            ]
+        }
         Icon::Item => vec![
             (Shape::Rect { c: v(0.5, 0.56), h: v(0.28, 0.24), r: 0.06 }, Some(FLAME)),
             (Shape::Rect { c: v(0.5, 0.56), h: v(0.05, 0.24), r: 0. }, Some(GOLD)),
@@ -300,7 +327,7 @@ fn shapes(icon: Icon) -> Vec<(Shape, Option<[u8; 4]>)> {
 /// Makes every picture once (Startup).
 pub fn setup(mut c: Commands, mut images: ResMut<Assets<Image>>) {
     let mut icons = Icons::default();
-    for icon in Icon::ALL {
+    for icon in Icon::ALL.into_iter().chain((0..19).map(Icon::TmType)) {
         icons.0.insert(icon, images.add(draw(&shapes(icon))));
     }
     c.insert_resource(icons);
@@ -312,7 +339,7 @@ mod tests {
 
     #[test]
     fn every_picture_has_something_drawn_and_clear_corners() {
-        for icon in Icon::ALL {
+        for icon in Icon::ALL.into_iter().chain((0..19).map(Icon::TmType)) {
             let img = draw(&shapes(icon));
             let data = img.data.as_ref().unwrap();
             let alpha = |x: usize, y: usize| data[(y * SIZE + x) * 4 + 3];
@@ -321,6 +348,20 @@ mod tests {
             assert_eq!(alpha(0, 0), 0, "{icon:?} corner");
             assert_eq!(alpha(SIZE - 1, SIZE - 1), 0, "{icon:?} corner");
         }
+    }
+
+    /// An HM's disc is its own picture, and a TM's takes its move's type (tm_case.c SetDiscSpriteAnim, TintDiscpriteByType).
+    #[test]
+    fn a_tm_disc_takes_its_types_colour_and_an_hm_has_its_own() {
+        let data = firered_native_prototype::core::Data::source();
+        let hm = machine_icon(&data, data.ids["ITEM_HM01"]);
+        let water = machine_icon(&data, data.ids["ITEM_TM03"]);
+        let rock = machine_icon(&data, data.ids["ITEM_TM39"]);
+        assert_eq!(hm, Icon::Hm);
+        assert!(matches!(water, Icon::TmType(_)) && matches!(rock, Icon::TmType(_)));
+        assert_ne!(water, rock, "water and rock discs differ");
+        assert_ne!(draw(&shapes(water)).data, draw(&shapes(rock)).data);
+        assert_ne!(draw(&shapes(hm)).data, draw(&shapes(water)).data);
     }
 
     #[test]

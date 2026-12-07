@@ -37,7 +37,7 @@ fn icon_for(data: &Data, id: u16, pocket: usize) -> Icon {
     match pocket {
         1 => Icon::KeyItem,
         2 => Icon::Ball,
-        3 => Icon::Tm,
+        3 => super::ui_icons::machine_icon(data, id),
         _ => match data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) {
             Some("FieldUseFunc_Medicine") => Icon::Potion,
             _ => Icon::Item,
@@ -93,7 +93,7 @@ pub(super) fn draw(
     let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
     let current = list.get(cursor).copied();
     let actions = bag_screen::actions_for(bag.pocket, bag.registered_here);
-    // A TM as the TM CASE writes it ("No.39 ROCK TOMB"); every other item by its name.
+    // A TM as the TM CASE writes it ("TM39 ROCK TOMB"); every other item by its name.
     let name_of = |id: u16| if bag.pocket == tm_case::TM_POCKET { tm_case::line(data, &shops.shops, id) } else { bag_screen::item_name(data, id) };
     let dialog = match &bag.mode {
         Mode::TossCount(_) => current.map(|(id, _)| format!("Toss out how many {}(s)?", name_of(id))),
