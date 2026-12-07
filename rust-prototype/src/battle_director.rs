@@ -3449,6 +3449,44 @@ fainted!".into(), id: None },
         play_look_at(p, side, move_id, 0, 1, frames)
     }
 
+    /// Every move of move-looks.json (FireRed's 354 and the 182 added ones, SEED BOMB among them) plays its look in a battle: the engine's
+    /// AttackAnimation of the move goes through the real beats into the player, which starts a look of that move with a length and a hit,
+    /// and the row it draws has parts. (A move that shows nothing in a battle is a move with no row, or one the director drops.)
+    #[test]
+    fn every_move_of_the_looks_file_plays_its_look_in_a_battle() {
+        let looks = firered_native_prototype::move_looks::looks();
+        let table = firered_native_prototype::battle::modern_table();
+        let added: Vec<&String> = table["added_moves"].as_object().unwrap().keys().collect();
+        assert!(added.iter().any(|m| *m == "MOVE_SEED_BOMB"), "SEED BOMB is an added move");
+        let mut silent = Vec::new();
+        for id in looks.moves.keys() {
+            let mut p = player_with_boxes();
+            let event = ShowEvent::AttackAnimation { side: 0, target: 1, move_id: id.clone(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 };
+            let beats = turn_beats(&[event], false, "", true);
+            for _ in 0..3000 {
+                if p.choosing() {
+                    break;
+                }
+                p.step(1. / 60., false, false);
+            }
+            p.chosen(beats);
+            let mut seen = None;
+            for _ in 0..900 {
+                p.step(1. / 60., false, false);
+                if let Some(l) = p.look.as_ref().filter(|l| l.move_id == *id) {
+                    seen = Some((l.length, l.row_length));
+                    break;
+                }
+            }
+            let parts = looks.row_for(id, false).map_or(0, |r| r.parts.len());
+            match seen {
+                Some((length, row_length)) if length > 0. && row_length > 0. && parts > 0 => {}
+                other => silent.push(format!("{id}: look {other:?}, {parts} parts")),
+            }
+        }
+        assert!(silent.is_empty(), "moves that show no look in a battle: {silent:?}");
+    }
+
     /// An effect that LEAVES the attacker (EMBER's flame, WATER GUN's jet) leaves it only when the attacker's own clip lets the move
     /// go (Let's Go's own mark of the clip), never at the move's start: the look waits, its clock at 0 and nothing of it shown, for the
     /// release minus the moment the effect starts. Played through the real beats, for two moves.
