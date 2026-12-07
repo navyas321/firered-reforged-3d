@@ -1835,7 +1835,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     heights['walked_ground'] = True      # S-16: the game lays the ground picture on every walkable quad of a file that says so
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     if mid in SHIPS:
-        extra, ship = make_ship(mid, rows, models, out, models.work)
+        extra, ship = make_ship(mid, rows, models, out, models.work, wet=wet)
         entries_out.extend(extra + [ship])
     sea_edges = SHIPS[mid]['sea_edges'] if mid in SHIPS else []
     entry = dict(scenes=entries_out, overlay=firered, heights='letsgo/%s_height.json' % mid,
@@ -1902,8 +1902,9 @@ def glb_extent(path):
     return lo, hi
 
 
-def make_ship(mid, rows, models, out, work):
-    """The ship's scene (`<map>_ship.glb`) and its manifest entry, at the root the map's pier model stands on."""
+def make_ship(mid, rows, models, out, work, wet=None):
+    """The ship's scene (`<map>_ship.glb`) and its manifest entry, at the root the map's pier model stands on. R1 (0.18.0): `wet` (SF-9's cells) are
+    the cells the map's own water file already draws: the harbour sea leaves them out, so one sea lies over a cell, never two."""
     spec = SHIPS[mid]
     row = rows[0]
     root = (row['root'][0], row['root'][1], SCALE)
@@ -1912,7 +1913,8 @@ def make_ship(mid, rows, models, out, work):
     gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root)
     sea = models.get(spec['sea'][0], spec['sea'][1], root)
     sea_dst = os.path.join(out, '%s_sea.glb' % mid)
-    gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root)
+    gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root,
+                   drop=(lambda n, c, tx=root[0], tz=root[1]: water_on(c, tx, tz, wet)) if wet else None)
     romfs = os.path.dirname(os.path.dirname(os.path.dirname(models.field)))
     folder = os.path.join(romfs, 'bin', *spec['demo'])
     texdir = os.path.join(work, 'tex', 'ship')
