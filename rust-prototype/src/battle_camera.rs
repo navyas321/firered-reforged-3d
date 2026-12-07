@@ -128,20 +128,35 @@ pub fn smoothstep(x: f32) -> f32 {
 
 /// How far a class's path has gone from its first key to its second (0 to 1) `t` seconds into a look `length` seconds long whose hit is at
 /// `hit` seconds (BC-11 to BC-15). None for Contact: its weight is the body's own lunge curve.
-/// The eye's way from `from` to `to` at `k` (0 to 1): a straight line bowed sideways by up to a third of its length, the bow growing from nothing
-/// (its square, so it has no speed of its own at the ends), so a run that would fly straight through the subject sweeps round it instead and
-/// never turns the view faster than BC allows. The side is the one `from` stands on, seen from `aim`.
-pub fn bowed(from: bevy::math::Vec3, to: bevy::math::Vec3, k: f32, aim: bevy::math::Vec3) -> bevy::math::Vec3 {
-    let line = from.lerp(to, k);
-    let d = bevy::math::Vec3::new(to.x - from.x, 0., to.z - from.z);
-    let side = bevy::math::Vec3::new(-d.z, 0., d.x);
-    if side.length() < 1e-3 {
-        return line;
+/// The most a path turns the eye about what it looks at (BC-19: the view never turns faster than 140 degrees a second, 45 in any half second).
+pub const MAX_SWING: f32 = std::f32::consts::FRAC_PI_3;
+/// The eye's way from the pose (`from_eye`, `from_look`) to the pose (`to_eye`, `to_look`) at `k` (0 to 1): the look slides straight, and the
+/// eye goes round it, its angle about the look and its distance and height each eased from one pose to the other, so the eye never flies through
+/// the thing it looks at (a straight line would, and turn the view over in a frame). The turn is the short way round and at most `MAX_SWING`;
+/// when the two poses face opposite ways it goes the way `from_eye` stands from `aim`, and a turn near the point where that choice would flip fades out. Returns (eye, look).
+pub fn swung(from_eye: bevy::math::Vec3, from_look: bevy::math::Vec3, to_eye: bevy::math::Vec3, to_look: bevy::math::Vec3, k: f32, aim: bevy::math::Vec3) -> (bevy::math::Vec3, bevy::math::Vec3) {
+    use bevy::math::Vec3;
+    let look = from_look.lerp(to_look, k);
+    let (a, b) = (from_eye - from_look, to_eye - to_look);
+    let (ra, rb) = ((a.x * a.x + a.z * a.z).sqrt(), (b.x * b.x + b.z * b.z).sqrt());
+    if ra < 1e-3 || rb < 1e-3 {
+        return (from_eye.lerp(to_eye, k), look);
     }
-    let side = side.normalize();
-    let sign = if (from - aim).dot(side) >= 0. { 1. } else { -1. };
-    let shape = 4. * k * (1. - k);
-    line + side * sign * d.length() * 0.33 * shape * shape * shape
+    let (ta, tb) = (a.x.atan2(a.z), b.x.atan2(b.z));
+    let tau = std::f32::consts::TAU;
+    // The turn is taken in a window of one whole circle, shifted a little towards the side the eye already stands on, so two poses facing
+    // opposite ways always turn the same way; as the turn nears the window's edge (where it would jump the other way round) it fades to
+    // nothing, so the eye's path has no jump in it.
+    let (u, v) = (from_eye - aim, from_look - aim);
+    let shift = 0.9 * if u.x * v.z - u.z * v.x >= 0. { 1. } else { -1. };
+    let (lo, hi) = (shift - tau / 2., shift + tau / 2.);
+    let turn = lo + (tb - ta - lo).rem_euclid(tau);
+    let edge = ((turn - lo).min(hi - turn) / 0.6).clamp(0., 1.);
+    let turn = turn * edge * edge * (3. - 2. * edge);
+    let angle = ta + turn.clamp(-MAX_SWING, MAX_SWING) * k;
+    let r = ra + (rb - ra) * k;
+    let eye = look + Vec3::new(r * angle.sin(), a.y + (b.y - a.y) * k, r * angle.cos());
+    if eye.is_finite() { (eye, look) } else { (from_eye.lerp(to_eye, k), look) }
 }
 pub fn weight(class: Class, t: f32, hit: f32, length: f32) -> Option<f32> {
     let p = if length > 0. { t / length } else { 1. };

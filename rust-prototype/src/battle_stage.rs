@@ -1426,7 +1426,7 @@ pub(super) struct PathWho {
 /// battlers it must show whole (in a double also breaking none of the side view's conditions: `others` are the bodies in the way), else
 /// key 0, so the camera holds the view it had. Stream and Field try their whole amount, then half, then none.
 /// How fast a move's camera path eases in and out (per second): a turn of the eased path never goes over 140 degrees a second (it did at 7).
-const PATH_EASE: f32 = 2.5;
+const PATH_EASE: f32 = 1.4;
 pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[f32], who: PathWho, main: (Vec3, Vec3), side_pose: (Vec3, Vec3), others: &[Body], cards: Option<&CardColumns>) -> [(Vec3, Vec3); 2] {
     use battle_camera::Class;
     let (user, tgt) = (who.user, who.target);
@@ -1634,7 +1634,7 @@ pub(super) fn camera(
     }
     state.side = side.min(layout.count() - 1);
     let (side, target) = (state.side, state.side_target.min(layout.count() - 1));
-    let rate = 1. - (-time.delta_secs() * PATH_EASE).exp();
+    let rate = 1. - (-time.delta_secs() * 7.).exp();
     state.side_k += (want_side - state.side_k) * rate;
     if state.side_k > 0.001 {
         // (In a double the others stand in its way: the partner, the foes, the people; each by its own height and reach.)
@@ -1701,8 +1701,7 @@ pub(super) fn camera(
                 let (k0, k1) = (state.path.keys[0], state.path.keys[1]);
                 let (pe, pl) = (k0.0.lerp(k1.0, w), k0.1.lerp(k1.1, w));
                 if pe.is_finite() && pl.is_finite() {
-                    eye = battle_camera::bowed(eye, pe, k, layout.aim());
-                    look = look.lerp(pl, k);
+                    (eye, look) = battle_camera::swung(eye, look, pe, pl, k, layout.aim());
                 }
             }
         }
@@ -2637,6 +2636,7 @@ mod tests {
                 }
             }
         }
+        let mut bad: Vec<String> = Vec::new();
         for (layout, sizes, user, target) in cases {
             let heights: Vec<f32> = sizes.iter().map(|s| s.0).collect();
             let subjects: Vec<(Vec3, f32)> = heights.iter().enumerate().map(|(b, h)| (layout.battler(b), *h)).collect();
@@ -2667,22 +2667,22 @@ mod tests {
                     let look_t = (t - 0.5).max(0.);
                     let wgt = battle_camera::weight(class, look_t, 1., 3.).unwrap_or_else(|| super::super::move_look::lunge_k(look_t / 3., 0.33, false));
                     let k = path_k * path_k * path_k * (path_k * (path_k * 6. - 15.) + 10.);
-                    let e = battle_camera::bowed(main.0, keys[0].0.lerp(keys[1].0, wgt), k, layout.aim());
-                    let l = main.1.lerp(keys[0].1.lerp(keys[1].1, wgt), k);
+                    let (e, l) = battle_camera::swung(main.0, main.1, keys[0].0.lerp(keys[1].0, wgt), keys[0].1.lerp(keys[1].1, wgt), k, layout.aim());
                     let y = yaw(e, l);
                     if let Some(y0) = last {
                         let step = (y - y0 + 180.).rem_euclid(360.) - 180.;
-                        assert!(step.abs() * 60. <= 140., "{what}: turned {} degrees a second at {t} s (eye {e:?} look {l:?} weight {wgt} k {k} keys {keys:?} main {main:?})", step.abs() * 60.);
+                        if step.abs() * 60. > 140. { bad.push(format!("{what}: turned {} degrees a second at {t} s (eye {e:?} look {l:?} weight {wgt} k {k} keys {keys:?} main {main:?})", step.abs() * 60.)); break; }
                         history.push((t, step));
                     }
                     last = Some(y);
                 }
                 for i in 0..history.len() {
                     let sum: f32 = history[i..].iter().take_while(|(t, _)| *t < history[i].0 + 0.5).map(|(_, s)| *s).sum();
-                    assert!(sum.abs() <= 45., "{what}: turned {sum} degrees in half a second at {} s", history[i].0);
+                    if sum.abs() > 45. { bad.push(format!("{what}: turned {sum} degrees in half a second at {} s", history[i].0)); break; }
                 }
             }
         }
+        assert!(bad.is_empty(), "{} runs turn too fast; first ones: {:#?}", bad.len(), &bad[..bad.len().min(6)]);
     }
 
     /// A side view of battler N has nothing between the eye and N and the eye starts inside no one's bounds (a Pokemon's or a person's),
