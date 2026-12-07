@@ -109,6 +109,7 @@ if ($Only) {
 # The build's stamp is what the exe says (tools/exe-stamp.ps1); a dirty one is refused here, before any game starts.
 . (Join-Path $PSScriptRoot 'exe-stamp.ps1')
 $commit = Get-ExeStamp $(if ($Exe) { (Resolve-Path $Exe).Path } else { Join-Path $root 'target/release/firered-native-prototype.exe' })
+if (-not $commit) { throw 'smokes.ps1: the exe carries no build stamp (built before FR3D-BUILD-STAMP); build it again' }
 if ($commit -match '-dirty-' -and !$Quick) { throw "smokes.ps1: build $commit has uncommitted changes; the full gate needs a commit (or use -Quick)" }
 # The files the check run reads from the ROM import (BL-3133): a folder that lacks them is a set-up fault, said
 # before any game starts (2026-11-30: a linked assets folder had been emptied and 'check' failed on it).

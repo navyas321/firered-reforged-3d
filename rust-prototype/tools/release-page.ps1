@@ -87,6 +87,7 @@ try {
     $Exe = (Resolve-Path $Exe).Path
     . (Join-Path $PSScriptRoot 'exe-stamp.ps1')
     $commit = Get-ExeStamp $Exe
+    if (-not $commit) { throw "release-page.ps1: the exe $Exe carries no build stamp (built before FR3D-BUILD-STAMP); build it again" }
     if ($commit -match '-dirty-' -and !$Quick) { throw "release-page.ps1: build $commit has uncommitted changes; a release page needs a commit (or use -Quick)" }
     $buildName = Get-StampFolder $commit
     function Get-RunDir([string]$name) { Join-Path (Join-Path (Join-Path $root $(if ($Quick) { 'runs-quick' } else { 'runs' })) $buildName) ($name -replace '[^\w-]+', '_') }
