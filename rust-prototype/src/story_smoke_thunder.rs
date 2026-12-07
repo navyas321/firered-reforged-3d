@@ -79,7 +79,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "route6",
         acts: &[Act::Train("route6", Goal::Way("vermilion"), "vermilion_center"), Act::Go("route6", None)],
     },
-    Beat { name: "Route 6's six trainers", reached: |w| w.s.game.map == "route6" && all_beaten(w, "route6", 6), acts: &[Act::Spar] },
+    Beat { name: "Route 6's six trainers", reached: |w| w.s.game.map == "route6" && all_beaten(w, "route6", 6), acts: &[Act::Spar("route6")] },
     Beat { name: "Vermilion City", reached: |w| w.s.game.map == "vermilion", acts: &[Act::Go("vermilion", None)] },
     // The sailor at the pier asks for the ticket (the trigger is on the way to the ship) and the ticket is shown.
     Beat {
@@ -113,7 +113,7 @@ pub(super) const BEATS: &[Beat] = &[
     },
     // The two switches under the trash cans, found as a player finds them (the lines the cans say), the beams gone.
     Beat { name: "The Gym's two switches found", reached: |w| said(w, "second electric lock opened"), acts: &[Act::Cans] },
-    Beat { name: "The Gym's three trainers beaten", reached: |w| all_beaten(w, "vermilion_gym", 3), acts: &[Act::Spar] },
+    Beat { name: "The Gym's three trainers beaten", reached: |w| all_beaten(w, "vermilion_gym", 3), acts: &[Act::Spar("vermilion_gym")] },
     Beat {
         name: "LT. SURGE's THUNDERBADGE and TM34",
         reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + 2) && has_item(w.session, "ITEM_TM34"),
