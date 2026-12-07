@@ -39,9 +39,15 @@ fn distinct_colours(data: &[u8], width: usize, height: usize) -> usize {
 }
 
 /// The pictures a run took that are flat, named: a blank still must never let a capture or a tour report PASS.
-/// Frames a place is held after it is entered before the tour or the capture takes its picture: the scenery's models are fitted by then, but the Let's Go kit,
-/// the ground and the shading load a moment later (a picture taken at 60 frames was sky, and the same place drawn whole 10 s later: --capture waits 10 s).
-const SETTLE_FRAMES: u32 = 600;
+/// The most frames a place may take to load after it is entered (capture and tour): the scenery's models are fitted early, but the Let's Go kit,
+/// the ground and the shading load a moment later (a picture taken at 60 frames was sky). The picture waits for the game's own signal
+/// (`scenery_loaded`), never longer than this; at the cap the place fails with "scenery never loaded at <place>".
+const SCENERY_CAP_FRAMES: u32 = 600;
+
+/// The map's Let's Go kit is ready and its scene files have all loaded (the signal the fade's lift waits on, fade.rs); true for a room or with the scenery off.
+fn scenery_loaded(s: &Simulation, p: &Preferences, kit: &super::models::Kit, residency: &super::models::SceneResidency, server: &AssetServer, fade: &super::fade::Fade) -> bool {
+    fade.lifted() && (s.world.map(&s.game.map).indoor || !p.letsgo_scenery || (kit.ready && residency.pending(&s.game.map, &|h| server.is_loaded_with_dependencies(h)) == 0))
+}
 
 fn flat_pictures() -> Vec<String> {
     SHOT_COLOURS.lock().map(|v| v.iter().filter(|(_, n)| *n < FLAT_BELOW).map(|(name, n)| format!("{name} ({n} colours)")).collect()).unwrap_or_default()
@@ -630,7 +636,7 @@ pub(super) fn drive(
     (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
     fame: Res<super::fame_screen::FameScreen>,
     (mut pin, day_look, indoors, follow): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>, Res<super::follow_field::Follow>),
-    drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>),
+    drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>, Res<super::models::Kit>, Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::fade::Fade>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -1208,12 +1214,13 @@ pub(super) fn drive(
             } else if sm.t > 1 && sm.sub == 0 {
                 let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
                 let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
-                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= SETTLE_FRAMES) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
+                let loaded = scenery_loaded(&s, &p, &drawn.3, &drawn.4, &drawn.5, &drawn.6);
+                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60 && loaded) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240 && loaded);
                 if ready {
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
-                } else if sm.t > 1800 {
-                    sm.tour_failed.push((name, "its scenery was not loaded after 1800 frames".to_string()));
+                } else if sm.t > SCENERY_CAP_FRAMES {
+                    sm.tour_failed.push((name.clone(), format!("scenery never loaded at {map}")));
                     sm.tour_i += 1;
                     sm.t = 0;
                 }
@@ -1279,10 +1286,12 @@ pub(super) fn drive(
                 return;
             };
             // sm.t counts the frames on this map: 1 places him, then the scenery is waited for, then each view takes 14 frames.
+            let loaded_now = scenery_loaded(&s, &p, &drawn.3, &drawn.4, &drawn.5, &drawn.6);
             let ready = |s: &Simulation, sm: &RideSmoke| {
+                let loaded = loaded_now;
                 let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
                 let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
-                (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= SETTLE_FRAMES) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240)
+                (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60 && loaded) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240 && loaded)
             };
             const VIEWS: [(&str, f32, f32); 5] = [("n", 0., 0.42), ("e", std::f32::consts::FRAC_PI_2, 0.42), ("s", std::f32::consts::PI, 0.42), ("w", 4.712_389, 0.42), ("top", 0., 1.5)];
             if sm.t == 1 {
@@ -1296,8 +1305,8 @@ pub(super) fn drive(
                     sm.sub = 1;
                     sm.cell_from = None;
                     sm.walked = Some(u64::from(sm.t));
-                } else if sm.t > 1800 {
-                    sm.tour_failed.push((map.clone(), "its scenery was not loaded after 1800 frames".to_string()));
+                } else if sm.t > SCENERY_CAP_FRAMES {
+                    sm.tour_failed.push((map.clone(), format!("scenery never loaded at {map}")));
                     sm.tour_i += 1;
                     sm.t = 0;
                 }
@@ -1521,7 +1530,8 @@ pub(super) fn drive(
             let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
             // The rebuild shows a map's scenes (they are made hidden): none shown yet is a place not yet drawn.
             let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
-            let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= SETTLE_FRAMES) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
+            let loaded = scenery_loaded(&s, &p, &drawn.3, &drawn.4, &drawn.5, &drawn.6);
+                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60 && loaded) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240 && loaded);
             if ready {
                 sm.next();
             } else if sm.t > 1800 {
