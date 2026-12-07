@@ -681,6 +681,9 @@ pub(super) struct Scenery {
     /// V-1: a scene that is drawn only while a person of FireRed's is there: by map id and scene number, the map and picture of the
     /// object (Vermilion's S.S. ANNE is the object `OBJ_EVENT_GFX_SS_ANNE` of `ssanne_exterior`, gone when its hide flag is set).
     pub gone_with: HashMap<(String, usize), (String, String)>,
+    /// S9 (SSANNE-whole-fix): the ship drawn at FireRed's berth by a map's scenery, which is the one that sails: by map id, its scene number,
+    /// the cell the hull's middle and north side lie on, and its length, depth and top in cells (S11's solid box).
+    pub berths: HashMap<String, Berth>,
     /// V-1: the edges of a map ("up", "down", "left", "right") past which the import draws the sea and a pier: no grass is laid there.
     pub sea_edges: HashMap<String, Vec<String>>,
     /// V-1: the asset paths of the ship made for the leaving scene (ss_anne_screen.rs), by file: the ship's middle on its own origin,
@@ -886,7 +889,27 @@ pub(super) struct RoomDoor {
     pub lo: Vec3,
     pub hi: Vec3,
 }
+/// The ship of a map's scenery at its berth (the manifest's `berth`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Berth {
+    pub scene: usize,
+    /// The hull's middle (x) and its north side (z), in the map's cells.
+    pub at: [f32; 2],
+    pub length: f32,
+    pub depth: f32,
+    pub top: f32,
+}
+impl Berth {
+    /// The hull's box (x0, z0, x1, z1) in the map's cells.
+    pub fn footprint(&self) -> [f32; 4] {
+        [self.at[0] - self.length / 2., self.at[1], self.at[0] + self.length / 2., self.at[1] + self.depth]
+    }
+}
 impl Scenery {
+    /// S9: whether map `map`'s scenery holds the ship that sails (an install from before has the berthed ship and the small one of the leaving).
+    pub fn sails(&self, map: &str) -> bool {
+        self.berths.contains_key(map)
+    }
     /// Whether map `map`'s own scenery draws the S.S. ANNE at her berth (a scene that is gone with her object).
     pub fn berths_ship(&self, map: &str) -> bool {
         self.gone_with.keys().any(|(m, _)| m == map)
@@ -1436,6 +1459,9 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             .map(|(i, (e, p))| {
                 if let (Some(m), Some(g)) = (e["gone_with"]["map"].as_str(), e["gone_with"]["graphics"].as_str()) {
                     out.gone_with.insert((map.clone(), i), (m.to_string(), g.to_string()));
+                }
+                if let (Some(x), Some(z), Some(length), Some(depth)) = (e["berth"]["at"][0].as_f64(), e["berth"]["at"][1].as_f64(), e["berth"]["length"].as_f64(), e["berth"]["depth"].as_f64()) {
+                    out.berths.insert(map.clone(), Berth { scene: i, at: [x as f32, z as f32], length: length as f32, depth: depth as f32, top: e["berth"]["top"].as_f64().unwrap_or(0.) as f32 });
                 }
                 p.to_owned()
             })
@@ -3054,6 +3080,15 @@ mod tests {
         let sc = scenery_from(&dir.join("letsgo/scenery.json"));
         assert!(sc.berths_ship("ssanne_exterior") && !sc.berths_ship("town"));
         assert!(!super::Scenery::default().berths_ship("ssanne_exterior"), "no manifest: the model draws the berthed ship");
+        // S9: a manifest that names her berth says she is the one that sails; her hull is a box on the berth (the camera's solid, S11).
+        assert!(!sc.sails("ssanne_exterior"), "an install from before has no berth: the pair of ships stays");
+        let manifest = serde_json::json!({"ssanne_exterior": {"scenes": [{"path": "letsgo/ship.glb", "gone_with": gone, "berth": {"at": [30.0, 14.5], "length": 26.3, "depth": 8.5, "top": 10.0}}]}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let b = sc.berths["ssanne_exterior"];
+        assert!(sc.sails("ssanne_exterior") && b.scene == 0);
+        let f = b.footprint();
+        assert!((f[0] - 16.85).abs() < 0.01 && (f[2] - 43.15).abs() < 0.01 && f[1] == 14.5 && (f[3] - 23.0).abs() < 0.01, "{f:?}: x 16.8 to 43.2, z 14.5 to 23.0 (the design's berth)");
         std::fs::remove_dir_all(&dir).ok();
     }
 

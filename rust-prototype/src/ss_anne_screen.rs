@@ -57,6 +57,8 @@ pub(super) fn update(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut placed: Query<(&mut Transform, &mut Visibility), With<ShipPart>>,
+    mut berthed: Query<(&super::presentation::LetsGoScene, &mut Transform), Without<ShipPart>>,
+    mut applied: Local<f32>,
 ) {
     // The ship is there while its object is: on the harbour's map, with its hide flag clear.
     let boat = (s.game.map == HARBOUR).then(|| field.actors.actors.iter().find(|a| a.present && a.object.graphics == PICTURE)).flatten();
@@ -102,8 +104,26 @@ pub(super) fn update(
     let Some(parts) = &draw.parts else { return };
     let d = &field.departure;
     // Pixels are FireRed's; a tile is 16 of them. The ship's object stands on its cell, its picture's bottom on the cell's bottom edge.
-    let along = |px: i32| px as f32 / TILE as f32;
-    let (middle, z) = (boat.at.0 as f32, boat.at.1 as f32 + 0.5 - DEPTH / 2.);
+    // S9: with the ship of the scenery at her berth (one ship, Let's Go's own scale), she is the one that sails: the picture's offsets are
+    // multiplied by her length over the picture's eight tiles, the scene's entity moves, and the small ship is not drawn at all.
+    let berth = scenery.berths.get(HARBOUR).copied();
+    let k = berth.map_or(1., |b| b.length / LENGTH);
+    let along = |px: i32| px as f32 / TILE as f32 * k;
+    let (middle, z) = match berth {
+        Some(b) => (b.at[0], b.at[1] + b.depth / 2.),
+        None => (boat.at.0 as f32, boat.at.1 as f32 + 0.5 - DEPTH / 2.),
+    };
+    if let Some(b) = berth {
+        let want = if d.begun() { along(d.boat_offset()) } else { 0. };
+        let mut found = false;
+        for (scene, mut t) in &mut berthed {
+            if scene.0 == HARBOUR && scene.1 == b.scene {
+                t.translation.x += want - *applied;
+                found = true;
+            }
+        }
+        *applied = if found { want } else { 0. };
+    }
     let mut place = |e: Entity, at: Vec3, scale: Option<Vec3>, shown: bool| {
         if let Ok((mut t, mut v)) = placed.get_mut(e) {
             t.translation = at;
@@ -115,10 +135,10 @@ pub(super) fn update(
     };
     // The harbour's own scenery draws a ship at the berth, the one whose gangway meets the dock's warp: this model shows only while the
     // ship sails (the scenery's ship is then taken away, presentation::scene_gone), so the harbour never holds two.
-    let shown = d.begun() || !scenery.berths_ship(HARBOUR);
+    let shown = !scenery.sails(HARBOUR) && (d.begun() || !scenery.berths_ship(HARBOUR));
     place(parts.ship, Vec3::new(middle + along(d.boat_offset()), 0., z), None, shown);
     match d.wake_offset() {
-        Some(px) => place(parts.wake, Vec3::new(middle + along(px), 0.03, z), Some(Vec3::new(2.4, 0.02, DEPTH * 0.6)), true),
+        Some(px) => place(parts.wake, Vec3::new(middle + along(px), 0.03, z), Some(Vec3::new(2.4, 0.02, DEPTH * 0.6) * k), true),
         None => place(parts.wake, Vec3::ZERO, None, false),
     }
     let puffs = d.smoke_offsets();
@@ -127,7 +147,7 @@ pub(super) fn update(
             Some((px, age)) => {
                 // The smoke rises as it drifts east, and grows.
                 let life = *age as f32 / firered_native_prototype::ss_anne_scene::SMOKE_LIFE as f32;
-                place(*e, Vec3::new(middle + along(*px), 2.6 + life * 1.2, z), Some(Vec3::splat(0.35 + life * 0.55)), true);
+                place(*e, Vec3::new(middle + along(*px), (2.6 + life * 1.2) * k, z), Some(Vec3::splat(0.35 + life * 0.55) * k), true);
             }
             None => place(*e, Vec3::ZERO, None, false),
         }

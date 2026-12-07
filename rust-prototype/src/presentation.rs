@@ -3622,7 +3622,8 @@ pub(super) struct LetsGoScene(pub String, pub usize);
 fn scene_gone(scenery: &models::Scenery, field: &field_screen::Field, session: &super::persistence::Session, p: &Preferences, id: &str, i: usize) -> bool {
     let Some((map, graphics)) = scenery.gone_with.get(&(id.to_string(), i)) else { return false };
     // The harbour's own ship is taken away when the ship sails: ss_anne_screen draws the sailing one (never two ships).
-    if id == map && field.departure.begun() {
+    // (an install whose scenery holds the ship that sails, S9, keeps hers: she sails, and goes with her object's hide flag below)
+    if id == map && field.departure.begun() && !scenery.sails(map) {
         return true;
     }
     if !(p.actor_scenes && p.field_scripts) {
@@ -3687,7 +3688,13 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         // filler) pulls the camera in as it always did.
         let faded = letsgo && !m.indoor && t < 4.6 * 0.9
             && (tree || scenery.heights.get(m.id.as_str()).is_some_and(|g| scenery.scenes.contains_key(m.id.as_str()) && g.covered(cell.0, cell.1) >= 0.5));
-        if (building || solid) && !faded {
+        // S11: the ship lying at her berth is solid at her real height (the camera on the gangway's last cells stands south of the player,
+        // where the hull is): the boom ends before it and the view lifts over the player.
+        let hull = scenery.berths.get(&m.id).is_some_and(|b| {
+            let f = b.footprint();
+            px >= f[0] && px <= f[2] && pz >= f[1] && pz <= f[3] && point.y < b.top
+        });
+        if hull || ((building || solid) && !faded) {
             distance = (t - 0.25).max(0.25);
             break;
         }

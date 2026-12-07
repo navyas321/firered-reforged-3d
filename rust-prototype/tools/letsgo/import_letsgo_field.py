@@ -1914,8 +1914,11 @@ def map_generation(mid):
 
 
 SHIPS = {
-    'vermilion': dict(pier=('area09', 't006r0301_00'), sea=('area09', 'sea_00'), sea_edges=['down'], demo=('demo', 'res', 'ev0440_ship', 'bg', 'model'), model='ev0440_bg02_ship.gfbmdl', at=(1813.0, 0.0, 8756.0),
-                      yaw=math.pi / 2, leaving_tiles=8.0, object=('ssanne_exterior', 'OBJ_EVENT_GFX_SS_ANNE')),
+    'vermilion': dict(pier=('area09', 't006r0301_00'), sea=('area09', 'sea_00'), sea_edges=['down'], demo=('demo', 'res', 'ev0440_ship', 'bg', 'model'), model='ev0440_bg02_ship.gfbmdl',
+                      # S9 (SSANNE-whole-fix): FireRed's berth in this map's cells: the hull's middle on x 21, its north side on z 43.5 (Vermilion's
+                      # frame; the dock's own is the same moved by (+9, -29): x 30, z 14.5, the north side on the gangway's last cell (32, 14)),
+                      # bow west (yaw 0: the model's bow is its -x end), at Let's Go's own scale: one ship, the one that sails.
+                      berth=(21.0, 43.5), leaving_tiles=8.0, object=('ssanne_exterior', 'OBJ_EVENT_GFX_SS_ANNE')),
 }
 
 
@@ -1940,6 +1943,22 @@ def make_ship(mid, rows, models, out, work, wet=None):
     spec = SHIPS[mid]
     row = rows[0]
     root = (row['root'][0], row['root'][1], SCALE)
+    romfs = os.path.dirname(os.path.dirname(os.path.dirname(models.field)))
+    folder = os.path.join(romfs, 'bin', *spec['demo'])
+    texdir = os.path.join(work, 'tex', 'ship')
+    if not os.path.isdir(texdir):
+        for f in sorted(os.listdir(folder)):
+            if f.endswith('.bntx'):
+                bntx.export(open(os.path.join(folder, f), 'rb').read(), texdir)
+    tmp = os.path.join(work, 'ship.gfbmdl')
+    open(tmp, 'wb').write(open(os.path.join(folder, spec['model']), 'rb').read())
+    # The ship's own frame (model units): its extent about its own origin, bow (-x) west.
+    free = os.path.join(work, 'ship_free.glb')
+    gf2glb.convert(tmp, texdir, free, root=(0.0, 0.0, SCALE), place=((0.0, 0.0, 0.0), 0.0))
+    lo, hi = glb_extent(free)
+    # S9: the place that puts the hull's middle on the berth's x and its north side on the berth's z, in this map's root.
+    at = ((spec['berth'][0] - root[0]) / SCALE - (lo[0] + hi[0]) / 2, 0.0, (spec['berth'][1] - root[1]) / SCALE - lo[2])
+    length, depth, top = (hi[0] - lo[0]) * SCALE, (hi[2] - lo[2]) * SCALE, hi[1] * SCALE
     pier = models.get(spec['pier'][0], spec['pier'][1], root)
     pier_dst = os.path.join(out, '%s_pier.glb' % mid)
     # R4 (0.18.0): the pier's own truck (nodes truck_main, truck_glass) is not drawn: the one truck of the dock is FireRed's, on FireRed's
@@ -1952,22 +1971,10 @@ def make_ship(mid, rows, models, out, work, wet=None):
     sea_dst = os.path.join(out, '%s_sea.glb' % mid)
     gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root,
                    drop=(lambda n, c, tx=root[0], tz=root[1]: water_on(c, tx, tz, wet)) if wet else None)
-    romfs = os.path.dirname(os.path.dirname(os.path.dirname(models.field)))
-    folder = os.path.join(romfs, 'bin', *spec['demo'])
-    texdir = os.path.join(work, 'tex', 'ship')
-    if not os.path.isdir(texdir):
-        for f in sorted(os.listdir(folder)):
-            if f.endswith('.bntx'):
-                bntx.export(open(os.path.join(folder, f), 'rb').read(), texdir)
-    tmp = os.path.join(work, 'ship.gfbmdl')
-    open(tmp, 'wb').write(open(os.path.join(folder, spec['model']), 'rb').read())
     dst = os.path.join(out, '%s_ship.glb' % mid)
-    gf2glb.convert(tmp, texdir, dst, root=root, place=(spec['at'], spec['yaw']))
+    gf2glb.convert(tmp, texdir, dst, root=root, place=(at, 0.0))
     # The ship of the leaving scene (ss_anne_screen.rs): the same model, its middle on its own origin at the waterline, its bow to the
     # west (the model's bow is its -x end: the yaw above turns it to the south), as long as FireRed's picture of it (8 tiles).
-    free = os.path.join(work, 'ship_free.glb')
-    gf2glb.convert(tmp, texdir, free, root=(0.0, 0.0, SCALE), place=((0.0, 0.0, 0.0), 0.0))
-    lo, hi = glb_extent(free)
     k = spec['leaving_tiles'] / ((hi[0] - lo[0]) * SCALE)
     leave_dst = os.path.join(out, '%s_ship_leaving.glb' % mid)
     gf2glb.convert(tmp, texdir, leave_dst, root=(0.0, 0.0, SCALE * k), place=((-(lo[0] + hi[0]) / 2, 0.0, -(lo[2] + hi[2]) / 2), 0.0))
@@ -1976,6 +1983,7 @@ def make_ship(mid, rows, models, out, work, wet=None):
             dict(path='letsgo/%s' % os.path.basename(sea_dst), source='bin/archive/field/%s/%s.gfpak (the harbour sea)' % spec['sea'], sea=True,
                  sha256=hashlib.sha256(open(sea_dst, 'rb').read()).hexdigest())], dict(path='letsgo/%s' % os.path.basename(dst), source='bin/demo/res/ev0440_ship (the S.S. ANNE)', ship=True,
                 gone_with=dict(map=spec['object'][0], graphics=spec['object'][1]),
+                berth=dict(at=[spec['berth'][0], spec['berth'][1]], length=round(length, 3), depth=round(depth, 3), top=round(top, 3)),
                 leaving=dict(path='letsgo/%s' % os.path.basename(leave_dst), sha256=hashlib.sha256(open(leave_dst, 'rb').read()).hexdigest()),
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
@@ -2006,7 +2014,7 @@ def make_exterior(mid, models, out):
     spec = HARBOURS[mid]
     base = plan()[spec['like']][0]['root']
     row = dict(root=[base[0] + spec['shift'][0], base[1] + spec['shift'][1]])
-    SHIPS[mid] = dict(SHIPS[spec['like']], sea_edges=[])
+    SHIPS[mid] = dict(SHIPS[spec['like']], sea_edges=[], berth=(SHIPS[spec['like']]['berth'][0] + spec['shift'][0], SHIPS[spec['like']]['berth'][1] + spec['shift'][1]))
     extra, ship = make_ship(mid, [row], models, out, models.work)
     leaving = ship.pop('leaving')
     os.remove(os.path.join(out, os.path.basename(leaving['path'])))
