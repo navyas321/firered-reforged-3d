@@ -2074,7 +2074,7 @@ def make_exterior(mid, models, out):
     extra.append(dict(path='letsgo/%s' % os.path.basename(town_dst), source='bin/archive/field/%s/%s.gfpak (the town the harbour is the south edge of, only where the pier has no ground)' % (town_row['area'], town_row['model']),
                       sha256=hashlib.sha256(open(town_dst, 'rb').read()).hexdigest()))
     # R2: the walkway from the pier's own pieces: every walkable cell with no ground or with water over it takes the nearest walk surface's picture.
-    files = [pier_dst, town_dst, os.path.join(out, '%s_sea.glb' % mid)]
+    files = [os.path.join(out, '%s_pier.glb' % mid), town_dst, os.path.join(out, '%s_sea.glb' % mid)]
     quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res)
     walk_dst = os.path.join(out, '%s_walk.glb' % mid)
     winfo = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res)
