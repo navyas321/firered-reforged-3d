@@ -49,15 +49,23 @@ def test_fills_come_from_the_neighbours_before_it_in_the_table():
     assert imp.fill_sources('d', maps, order) == ['a', 'b'], 'a warp makes a neighbour too; the answer is in the table order'
     assert imp.fill_sources('e', maps, order) == []
     assert imp.fill_sources('house', maps, order) == [], 'a map the table does not hold takes from none'
-    # A cave keeps nothing for another map, so the map beside it takes what the cave takes (and so on down its floors).
-    cave = dict(maps, c=dict(maps['c'], map_type='MAP_TYPE_UNDERGROUND'), e=dict(maps['e'], warps=[dict(map='c')]))
+    # A cave keeps nothing for another map, so the cave floor beside it takes what it takes (and so on down its floors); a map
+    # that is no cave takes nothing through a cave.
+    cave = dict(maps, c=dict(maps['c'], map_type='MAP_TYPE_UNDERGROUND'), e=dict(maps['e'], warps=[dict(map='c')], map_type='MAP_TYPE_UNDERGROUND'))
     assert imp.fill_sources('e', cave, order) == imp.fill_sources('c', cave, order) + ['c'] == ['b', 'c']
     assert imp.fill_sources('e', dict(cave, c=dict(cave['c'], map_type='MAP_TYPE_ROUTE')), order) == ['c']
+    assert imp.fill_sources('e', dict(cave, e=dict(cave['e'], map_type='MAP_TYPE_ROUTE')), order) == ['c'], 'no outdoor map takes through a cave'
     # The real table: every floor of a cave has a map that is no cave to take boulders from.
     world, table = imp.world(), imp.table_order()
     for mid in table:
         if world[mid].get('map_type') == 'MAP_TYPE_UNDERGROUND' and not imp.MAPS.get(mid, {}).get('released'):
             assert any(world[k].get('map_type') != 'MAP_TYPE_UNDERGROUND' for k in imp.fill_sources(mid, world, table)), mid
+    # ... and every map that is no cave takes from its own neighbours and the maps its row names, nothing more (the whole-import
+    # proof's fills sheet was made so: no outdoor fill may differ from it).
+    for mid in table:
+        if world[mid].get('map_type') != 'MAP_TYPE_UNDERGROUND':
+            direct = {c['map'] for c in world[mid]['connections']} | {wp['map'] for wp in world[mid].get('warps', [])} | set(imp.MAPS.get(mid, {}).get('fills_from', ()))
+            assert imp.fill_sources(mid, world, table) == [k for k in table[:table.index(mid)] if k in direct], mid
     # A map's MAPS row may name more (`fills_from`), also only from before it.
     old = imp.MAPS.get('e')
     try:
