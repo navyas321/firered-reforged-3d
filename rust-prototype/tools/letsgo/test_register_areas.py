@@ -137,7 +137,7 @@ def test_the_stretch_4_and_5_rows_are_placed_and_every_map_is_known():
     pending = {r['map'] for r in t.get('pending', [])}
     todo = {r['map'] for r in t.get('todo', [])}
     # (the Safari Zone's centre is both: a placed candidate row (the GO Park) and a TODO to confirm it)
-    assert not pending and (placed & todo) <= {'safari_zone_center'}
+    assert pending <= {'route11'} | set(__import__('import_letsgo_field').K1_MAPS) and (placed & todo) <= {'safari_zone_center'}
     for r in t['models']:
         if r['map'] in f.S45_MAPS:
             assert r['model'].endswith('_00') and (r['area'].startswith('area') or r['area'] in ('r010d01', 'gogo_park')), r
@@ -145,7 +145,7 @@ def test_the_stretch_4_and_5_rows_are_placed_and_every_map_is_known():
     assert set(f.S45_MAPS) <= set(f.MAPS) and not set(f.S45_MAPS) & set(f.V1_MAPS)
     for r in t.get('todo', []):
         assert 'TODO' in r['why'], r
-    models = [(r['area'], r['model']) for r in t.get('pending', [])]
+    models = [(r['map'], r['area'], r['model']) for r in t.get('pending', [])]
     assert len(models) == len(set(models))
     # the older maps' stand-ins never come from a later generation (their files stay what they were)
     assert [f.map_generation(m) for m in ('pallet', 'route11', 'route12')] == [0, 1, 2]
@@ -161,7 +161,7 @@ def test_the_stretch_8_rows_are_placed_and_every_map_is_known():
     rows = {}
     for r in t['models']:
         rows.setdefault(r['map'], []).append(r)
-    assert not t.get('pending')
+    assert {r['map'] for r in t.get('pending', [])} <= {'route11'} | set(__import__('import_letsgo_field').K1_MAPS)
     assert set(f.S8_MAPS) == {'route23', 'indigo_plateau', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f'}
     assert set(f.S8_MAPS) <= set(rows) and set(f.S8_MAPS) <= set(f.MAPS) and not set(f.S8_MAPS) & (set(f.V1_MAPS) | set(f.S45_MAPS))
     assert [f.map_generation(m) for m in ('route22', 'route12', 'route23', 'victory_road_2f')] == [0, 2, 3, 3]
@@ -237,6 +237,19 @@ def test_the_tool_gives_the_table():
     assert not bad, bad
 
 
+def test_the_kanto_batch_1_rows_are_named_for_the_importer_until_they_are_placed():
+    """Maps batch 1: every map of K1_MAPS (and Route 11's east model) has a row, placed or `pending`, and the importer's MAPS knows it."""
+    import import_letsgo_field as f
+    t = table()
+    rows = {(r['map'], r['model']) for r in t['models'] + t['pending']}
+    for m in f.K1_MAPS:
+        assert m in f.MAPS, m
+        assert any(r[0] == m for r in rows), 'no row for ' + m
+    assert ('route11', 'road011_2_00') in rows
+    assert {r['map'] for r in t['pending']} <= set(f.MAPS)
+    assert {m for m in f.MAPS if f.map_generation(m) == 4} == set(f.K1_MAPS)
+
+
 if __name__ == '__main__':
     test_the_table_has_every_model_placed()
     test_compare_is_within_a_quarter_cell()
@@ -248,5 +261,6 @@ if __name__ == '__main__':
     test_the_stretch_4_and_5_rows_are_placed_and_every_map_is_known()
     test_the_stretch_8_rows_are_placed_and_every_map_is_known()
     test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone()
+    test_the_kanto_batch_1_rows_are_named_for_the_importer_until_they_are_placed()
     test_the_tool_gives_the_table()
     print('ok')

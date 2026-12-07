@@ -1613,7 +1613,25 @@
    "sharpness": 0.164
   }
  ],
- "pending": [],
+ "pending": [
+  {"map": "saffron", "area": "area07", "model": "town011_00"},
+  {"map": "saffron_connection", "area": "area07", "model": "town011_00"},
+  {"map": "cinnabar_island", "area": "area02", "model": "town009_00"},
+  {"map": "route19", "area": "area02", "model": "road019_00"},
+  {"map": "route20", "area": "area02", "model": "road020_00"},
+  {"map": "route20", "area": "area02", "model": "road020_2_00"},
+  {"map": "route21_north", "area": "area02", "model": "road021_00"},
+  {"map": "route21_south", "area": "area02", "model": "road021_00"},
+  {"map": "route11", "area": "area08", "model": "road011_2_00"},
+  {"map": "seafoam_islands_1f", "area": "r020d01", "model": "r020d0101_00"},
+  {"map": "seafoam_islands_b1f", "area": "r020d01", "model": "r020d0102_00"},
+  {"map": "seafoam_islands_b2f", "area": "r020d01", "model": "r020d0103_00"},
+  {"map": "seafoam_islands_b3f", "area": "r020d01", "model": "r020d0104_1_00"},
+  {"map": "seafoam_islands_b4f", "area": "r020d01", "model": "r020d0105_1_00"},
+  {"map": "cerulean_cave_1f", "area": "t004d01", "model": "t004d0101_00"},
+  {"map": "cerulean_cave_2f", "area": "t004d01", "model": "t004d0102_00"},
+  {"map": "cerulean_cave_b1f", "area": "t004d01", "model": "t004d0103_00"}
+ ],
  "pending_note": "0.18.0 (look of stretches 4 and 5): rows named from the folders of a Let's Go RomFS (bin/archive/field/<area>/) but not yet placed: `python register_areas.py <RomFS root>` gives each its root, band and score beside the rows above (which it never moves) and moves them to `models`. Rock Tunnel's two floors (area r010d01, the caves of Route 10) and the Safari Zone's centre (GO Park, a candidate to confirm: see `todo`) are in it too. The town numbers are read from which roads share a folder, not from a file: town005 (Lavender: roads 8, 10, 12 to 15 in area08), town007 (Celadon: roads 7 and 16 in area06) and town008 (Fuchsia: roads 15, 18 and 19 in area02); a low score or sharpness for one of them says the number is another town's.",
  "todo": [
   {
