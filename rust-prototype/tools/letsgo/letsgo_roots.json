@@ -1611,27 +1611,456 @@
     -3.75
    ],
    "sharpness": 0.164
+  },
+  {
+   "map": "saffron",
+   "area": "area07",
+   "model": "town011_00",
+   "root": [
+    -0.75,
+    -14.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    66,
+    0,
+    55
+   ],
+   "cave": false,
+   "score": 0.354,
+   "registration": [
+    -0.75,
+    -14.75
+   ],
+   "sharpness": 0.016
+  },
+  {
+   "map": "saffron_connection",
+   "area": "area07",
+   "model": "town011_00",
+   "root": [
+    -5.25,
+    -19.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    48,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 0.177,
+   "registration": [
+    -5.25,
+    -19.75
+   ],
+   "sharpness": 0.016
+  },
+  {
+   "map": "cinnabar_island",
+   "area": "area02",
+   "model": "town009_00",
+   "root": [
+    -11.86,
+    -122.91
+   ],
+   "how": "chain from route21_south, settled",
+   "band": [
+    0,
+    24,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.156,
+   "registration": [
+    4.5,
+    -130.0
+   ],
+   "sharpness": 0.053,
+   "chain_start": [
+    -11.86,
+    -122.91
+   ]
+  },
+  {
+   "map": "route19",
+   "area": "area02",
+   "model": "road019_00",
+   "root": [
+    -151.75,
+    -82.25
+   ],
+   "how": "chain from fuchsia, settled",
+   "band": [
+    0,
+    24,
+    0,
+    60
+   ],
+   "cave": false,
+   "score": 0.895,
+   "registration": [
+    -151.75,
+    -82.25
+   ],
+   "sharpness": 0.106,
+   "chain_start": [
+    -152.0,
+    -80.5
+   ]
+  },
+  {
+   "map": "route20",
+   "area": "area02",
+   "model": "road020_00",
+   "root": [
+    -31.25,
+    -123.5
+   ],
+   "how": "chain from route19, settled",
+   "band": [
+    20,
+    120,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.385,
+   "registration": [
+    -31.25,
+    -123.5
+   ],
+   "sharpness": 0.051,
+   "chain_start": [
+    -31.75,
+    -122.25
+   ],
+   "strip_scores": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.722,
+    0.495,
+    0.081,
+    0.005,
+    0.01,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "map": "route20",
+   "area": "area02",
+   "model": "road020_2_00",
+   "root": [
+    -31.25,
+    -123.5
+   ],
+   "how": "chain from route19, shared with road020_00",
+   "band": [
+    0,
+    90,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.29,
+   "registration": [
+    -33.0,
+    -122.0
+   ],
+   "sharpness": 0.027,
+   "chain_start": [
+    -31.75,
+    -122.25
+   ],
+   "strip_scores": [
+    0.095,
+    0.032,
+    0.0,
+    0.005,
+    0.012,
+    0.054,
+    0.111,
+    0.645,
+    0.045,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "map": "route21_north",
+   "area": "area02",
+   "model": "road021_00",
+   "root": [
+    -11.86,
+    -22.91
+   ],
+   "how": "chain from pallet, settled",
+   "band": [
+    0,
+    24,
+    0,
+    50
+   ],
+   "cave": false,
+   "score": 0.07,
+   "registration": [
+    13.0,
+    -28.0
+   ],
+   "sharpness": 0.041,
+   "chain_start": [
+    -8.86,
+    -19.91
+   ]
+  },
+  {
+   "map": "route21_south",
+   "area": "area02",
+   "model": "road021_00",
+   "root": [
+    -11.86,
+    -72.91
+   ],
+   "how": "chain from route21_north, same model carried",
+   "band": [
+    0,
+    24,
+    0,
+    50
+   ],
+   "cave": false,
+   "score": -0.008,
+   "registration": [
+    19.25,
+    -32.5
+   ],
+   "sharpness": 0.017,
+   "chain_start": [
+    -11.86,
+    -72.91
+   ]
+  },
+  {
+   "map": "route11",
+   "area": "area08",
+   "model": "road011_2_00",
+   "root": [
+    2.5,
+    -84.25
+   ],
+   "how": "chain from route12, settled",
+   "band": [
+    70,
+    72,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.311,
+   "registration": [
+    2.5,
+    -84.25
+   ],
+   "sharpness": 0.024,
+   "chain_start": [
+    0.25,
+    -85.5
+   ]
+  },
+  {
+   "map": "seafoam_islands_1f",
+   "area": "r020d01",
+   "model": "r020d0101_00",
+   "root": [
+    -0.75,
+    -0.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    24
+   ],
+   "cave": false,
+   "score": 0.409,
+   "registration": [
+    -0.75,
+    -0.75
+   ],
+   "sharpness": 0.173
+  },
+  {
+   "map": "seafoam_islands_b1f",
+   "area": "r020d01",
+   "model": "r020d0102_00",
+   "root": [
+    -98.25,
+    -1.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    23
+   ],
+   "cave": false,
+   "score": 0.462,
+   "registration": [
+    -98.25,
+    -1.75
+   ],
+   "sharpness": 0.226
+  },
+  {
+   "map": "seafoam_islands_b2f",
+   "area": "r020d01",
+   "model": "r020d0103_00",
+   "root": [
+    -196.75,
+    -1.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    24
+   ],
+   "cave": false,
+   "score": 0.411,
+   "registration": [
+    -196.75,
+    -1.75
+   ],
+   "sharpness": 0.197
+  },
+  {
+   "map": "seafoam_islands_b3f",
+   "area": "r020d01",
+   "model": "r020d0104_1_00",
+   "root": [
+    3.75,
+    -79.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    24
+   ],
+   "cave": false,
+   "score": 0.915,
+   "registration": [
+    3.75,
+    -79.75
+   ],
+   "sharpness": 0.34
+  },
+  {
+   "map": "seafoam_islands_b4f",
+   "area": "r020d01",
+   "model": "r020d0105_1_00",
+   "root": [
+    -102.5,
+    -91.0
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    24
+   ],
+   "cave": false,
+   "score": 0.862,
+   "registration": [
+    -102.5,
+    -91.0
+   ],
+   "sharpness": 0.177
+  },
+  {
+   "map": "cerulean_cave_1f",
+   "area": "t004d01",
+   "model": "t004d0101_00",
+   "root": [
+    -2.0,
+    -0.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    40,
+    0,
+    23
+   ],
+   "cave": true,
+   "score": 1.47,
+   "registration": [
+    -2.0,
+    -0.75
+   ],
+   "sharpness": 0.395
+  },
+  {
+   "map": "cerulean_cave_2f",
+   "area": "t004d01",
+   "model": "t004d0102_00",
+   "root": [
+    -102.0,
+    -0.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    40,
+    0,
+    23
+   ],
+   "cave": true,
+   "score": 0.322,
+   "registration": [
+    -102.0,
+    -0.75
+   ],
+   "sharpness": 0.102
+  },
+  {
+   "map": "cerulean_cave_b1f",
+   "area": "t004d01",
+   "model": "t004d0103_00",
+   "root": [
+    -202.25,
+    -0.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    40,
+    0,
+    23
+   ],
+   "cave": true,
+   "score": 1.212,
+   "registration": [
+    -202.25,
+    -0.75
+   ],
+   "sharpness": 0.449
   }
  ],
- "pending": [
-  {"map": "saffron", "area": "area07", "model": "town011_00"},
-  {"map": "saffron_connection", "area": "area07", "model": "town011_00"},
-  {"map": "cinnabar_island", "area": "area02", "model": "town009_00"},
-  {"map": "route19", "area": "area02", "model": "road019_00"},
-  {"map": "route20", "area": "area02", "model": "road020_00"},
-  {"map": "route20", "area": "area02", "model": "road020_2_00"},
-  {"map": "route21_north", "area": "area02", "model": "road021_00"},
-  {"map": "route21_south", "area": "area02", "model": "road021_00"},
-  {"map": "route11", "area": "area08", "model": "road011_2_00"},
-  {"map": "seafoam_islands_1f", "area": "r020d01", "model": "r020d0101_00"},
-  {"map": "seafoam_islands_b1f", "area": "r020d01", "model": "r020d0102_00"},
-  {"map": "seafoam_islands_b2f", "area": "r020d01", "model": "r020d0103_00"},
-  {"map": "seafoam_islands_b3f", "area": "r020d01", "model": "r020d0104_1_00"},
-  {"map": "seafoam_islands_b4f", "area": "r020d01", "model": "r020d0105_1_00"},
-  {"map": "cerulean_cave_1f", "area": "t004d01", "model": "t004d0101_00"},
-  {"map": "cerulean_cave_2f", "area": "t004d01", "model": "t004d0102_00"},
-  {"map": "cerulean_cave_b1f", "area": "t004d01", "model": "t004d0103_00"}
- ],
+ "pending": [],
  "pending_note": "0.18.0 (look of stretches 4 and 5): rows named from the folders of a Let's Go RomFS (bin/archive/field/<area>/) but not yet placed: `python register_areas.py <RomFS root>` gives each its root, band and score beside the rows above (which it never moves) and moves them to `models`. Rock Tunnel's two floors (area r010d01, the caves of Route 10) and the Safari Zone's centre (GO Park, a candidate to confirm: see `todo`) are in it too. The town numbers are read from which roads share a folder, not from a file: town005 (Lavender: roads 8, 10, 12 to 15 in area08), town007 (Celadon: roads 7 and 16 in area06) and town008 (Fuchsia: roads 15, 18 and 19 in area02); a low score or sharpness for one of them says the number is another town's.",
  "todo": [
   {

@@ -348,7 +348,9 @@ def register(romfs, rows, log=print, released=None, fixed=None):
     maps = world()
     released = released or {}
     fixed = fixed or []
-    assert not {r['map'] for r in fixed} & {r['map'] for r in rows}, 'a map has both fixed and new rows'
+    # A new model of another area folder (its own frame) may add to a map a shipped row draws (Route 11's east half): it takes the part of the map
+    # the shipped band leaves bare. The same frame may not (the shipped root would have to move).
+    assert not {(r['map'], r['area']) for r in fixed} & {(r['map'], r['area']) for r in rows}, 'a map has both fixed and new rows of one area'
     models = []
     for row in rows:
         fm = maps[row['map']]
@@ -449,6 +451,14 @@ def register(romfs, rows, log=print, released=None, fixed=None):
                         mdl['root'], mdl['how'] = top['root'], 'registration, shared with ' + top['model']
     for mid in dict.fromkeys(mdl['map'] for mdl in models):
         mine = [mdl for mdl in models if mdl['map'] == mid]
+        shipped = [r['band'] for r in fixed if r['map'] == mid]
+        if shipped:
+            # the part the shipped bands leave bare, along the map's length
+            w, h = len(maps[mid]['tiles'][0]), len(maps[mid]['tiles'])
+            lo, hi = (min(b[0] for b in shipped), max(b[1] for b in shipped)) if w > h else (min(b[2] for b in shipped), max(b[3] for b in shipped))
+            for mdl in mine:
+                mdl['band'] = ([hi, w, 0, h] if hi < w else [0, lo, 0, h]) if w > h else ([0, w, hi, h] if hi < h else [0, w, 0, lo])
+            continue
         for mdl, band in zip(mine, bands(maps[mid], mine)):
             mdl['band'] = band
     out = []
