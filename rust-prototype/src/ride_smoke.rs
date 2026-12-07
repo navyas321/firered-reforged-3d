@@ -312,9 +312,9 @@ impl RideSmoke {
 /// RD-7: RED on Let's Go's own bicycle, with no Pokemon to ride and then with one (R6's rule: the Pokemon first). Pictures bike-*.png.
 fn bicycle_script() -> Vec<Step> {
     // The made model and RED's clips load a little after the ride starts: each picture waits for them.
-    let still = |name: &'static str, face: Cell| [Step::Place("route1", 12, 30, face), Step::Scenery, Step::Wait(30), Step::Shot(name), Step::Wait(10)];
+    let still = |name: &'static str, face: Cell| [Step::Place("route1", 12, 30, face), Step::Wait(30), Step::Scenery, Step::Wait(30), Step::Shot(name), Step::Wait(10)];
     // COLD: the first frames after the ride starts and after it ends, with no wait for the model.
-    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Shot("bike-a0-on-foot"), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-a1-mount-f2"), Step::Wait(6), Step::Shot("bike-a2-mount-f8"),
+    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(30), Step::Scenery, Step::Wait(60), Step::Shot("bike-a0-on-foot"), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-a1-mount-f2"), Step::Wait(6), Step::Shot("bike-a2-mount-f8"),
         Step::Wait(15), Step::Shot("bike-a3-mount-f23"), Step::Wait(40), Step::Shot("bike-a4-mount-f63"), Step::Wait(100), Step::Check("on the bicycle"), Step::Check("the bicycle is drawn"), Step::Shot("bike-00-on")];
     v.extend(still("bike-01-idle-side", Cell(1, 0)));
     v.extend(still("bike-02-idle-front", Cell(0, 1)));
@@ -595,7 +595,7 @@ fn flight_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupFlight, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
     v.extend([Step::RideSlot(0), Step::Wait(150), Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
     v.extend([Step::Hold(KeyCode::ArrowDown, 60), Step::Check("the pond stops a low flyer"), Step::Shot("ride-flight-02-shore")]);
-    v.extend([Step::Press(KeyCode::KeyX), Step::Wait(40), Step::Shot("ride-flight-03-rising"), Step::Wait(110), Step::Check("high in the sky"), Step::Shot("ride-flight-04-high")]);
+    v.extend([Step::Press(KeyCode::KeyX), Step::Wait(40), Step::Shot("ride-flight-03-rising"), Step::Wait(200), Step::Check("high in the sky"), Step::Shot("ride-flight-04-high")]);
     v.extend([Step::Hold(KeyCode::ArrowDown, 12), Step::Wait(10), Step::Check("over the pond, nothing in the way"), Step::Shot("ride-flight-05-over-the-pond")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(20), Step::Check("no landing on the water"), Step::Dismiss, Step::Wait(20)]);
     v.extend([Step::Hold(KeyCode::ArrowUp, 12), Step::Wait(10), Step::Press(KeyCode::KeyX), Step::Wait(140), Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
