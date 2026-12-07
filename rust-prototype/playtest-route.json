@@ -1219,9 +1219,17 @@
       "id": "C01",
       "title": "Following Pokemon: the team screen chip, a walk across a map border, a door, a ledge, a battle",
       "item": "Following Pokemon (notes; fable-read-451-452)",
-      "written": false,
-      "start": "K02",
-      "owed": "no smoke plays a follower yet: a follower smoke from K02's end state, pictured"
+      "written": true,
+      "mode": "ride-smoke",
+      "arguments": [
+        "--ride-smoke",
+        "--field-scripts"
+      ],
+      "env": {
+        "FR3D_RIDE_SMOKE": "follower"
+      },
+      "covers": "a PIDGEY following on Route 1 (drawn just behind him), across the border from Pallet Town, through a door, down a ledge, into and out of a wild battle",
+      "owed": "the team screen chip (FOLLOW / WALK ALONE on the card) and the field-move cases"
     },
     {
       "id": "C02",
@@ -1243,9 +1251,17 @@
       "id": "C03",
       "title": "Day and night: the clock stepped through its four parts on Route 1 and in a house",
       "item": "Day and night (notes)",
-      "written": false,
-      "start": "K02",
-      "owed": "no smoke steps the clock; a clock smoke from K02's end state, pictured"
+      "written": true,
+      "mode": "ride-smoke",
+      "arguments": [
+        "--ride-smoke",
+        "--field-scripts"
+      ],
+      "env": {
+        "FR3D_RIDE_SMOKE": "clock"
+      },
+      "covers": "the clock held at 03:00, 06:00, 12:30 and 19:00 on Route 1 (the light is the hour's, the game clock stands at it) and the same four hours in the player's house (the room's own light), pictured",
+      "owed": "the PC CLOCK and ALWAYS DAY settings, and a night in the bed"
     },
     {
       "id": "C04",
@@ -1336,9 +1352,17 @@
       "id": "C12",
       "title": "One tour run that pictures each named place from C11's import",
       "item": "Pokemon Tower, Route 17, the S.S. ANNE outside, Route 24, stretch 8's tour",
-      "written": false,
-      "start": "C11",
-      "owed": "a tour smoke"
+      "written": true,
+      "mode": "ride-smoke",
+      "arguments": [
+        "--ride-smoke",
+        "--field-scripts"
+      ],
+      "env": {
+        "FR3D_RIDE_SMOKE": "tour"
+      },
+      "covers": "one tour of the 0.17.1 places, stretch 8's places and the Vermilion harbour, its pier, Route 24 and Route 25, each entered as the game enters it and pictured",
+      "owed": "a tour after C11's own Setup run (this tour runs on the assets the PC already has)"
     },
     {
       "id": "C13",
@@ -1356,8 +1380,9 @@
       "id": "C14",
       "title": "Wild Pokemon whose feet slide: the walk-clip measure over every wild kind",
       "item": "The 17 clips over 6 cm (PR #455)",
-      "written": false,
-      "owed": "the walk-clip measure of PR #455 as a tool"
+      "written": true,
+      "kind_of_run": "foot-slide",
+      "covers": "tools/letsgo/foot_slide.py over the made models: one record per played clip whose slide is over 6 cm (signature: model and clip)"
     }
   ]
 }

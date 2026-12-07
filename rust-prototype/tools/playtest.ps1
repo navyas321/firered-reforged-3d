@@ -57,7 +57,7 @@
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
     [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
-    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$Seeds, [switch]$RunOne, [switch]$Check,
+    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 100, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
     [string]$Line = '', [string]$Class = 'code', [string]$By = '', [string]$Reason = '', [string]$Pr = '',
@@ -1099,7 +1099,7 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
 # keeps its read state ('read', 'faults') once the read has set it. The faults a read finds are filed as look records.
 function Write-ReadList {
     $idx = Read-Json (Join-Path $MediaDir 'index.json')
-    if (-not $idx) { return }
+    if (-not $idx) { $idx = @() }
     $listPath = Join-Path $PT 'read-list.json'
     $old = @{}
     $prev = Read-Json $listPath
@@ -1129,6 +1129,20 @@ function Write-ReadList {
         $row = [ordered]@{ path = $path; kind = $kind; leg = $leg; map = "$($m.map)"; beat = $beat; run = "$($m.run)"; record = "$($m.record)"; expect = $expect; read = $false; faults = @() }
         if ($old.ContainsKey($path)) { foreach ($k in 'read', 'read_by', 'read_at', 'faults') { if ($old[$path].PSObject.Properties[$k]) { $row[$k] = $old[$path].$k } } }
         $rows += [pscustomobject]$row
+    }
+    # The map tour's sheets: one row per map (playtest-media\tour\<map>.jpg).
+    $tourDir = Join-Path $MediaDir 'tour'
+    if (Test-Path -LiteralPath $tourDir) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $tourDir -Filter '*.jpg' -File)) {
+            $path = $f.FullName
+            if ($seen.ContainsKey($path)) { continue }
+            $mapName = [IO.Path]::GetFileNameWithoutExtension($f.Name)
+            $row = [ordered]@{ path = $path; kind = 'tour'; leg = 'tour'; map = $mapName; beat = ''; run = ''; record = ''
+                expect = "Map ${mapName}: the player at its spawn cell, four views at the field camera's height (north, east, south, west) and the overhead, the map's name stamped on the sheet: the ground, walls, water, doors and buildings drawn whole and right; one kind of water; nothing floating or sunk; every cell a player can walk looks walkable and every drawn wall blocks."
+                read = $false; faults = @() }
+            if ($old.ContainsKey($path)) { foreach ($k in 'read', 'read_by', 'read_at', 'faults') { if ($old[$path].PSObject.Properties[$k]) { $row[$k] = $old[$path].$k } } }
+            $rows += [pscustomobject]$row
+        }
     }
     Save-Json $listPath @($rows) 6
     Say "read-list: $(@($rows).Count) pictures ($(@($rows | Where-Object { -not $_.read }).Count) not read yet) in $listPath"
@@ -1332,7 +1346,7 @@ function Invoke-Close {
 function Invoke-ProveCheck($Found, $Rr) {
     $rec = $Found.Rec
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
-    $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -eq 'cargo-test')
+    $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
     $build = [pscustomobject]@{ exe = $(if ($isTest) { '' } else { (Get-ExePath) }); assets = $script:AssetsDir; commit = (Get-BuildStamp); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     $o = Invoke-OneCheck $Rr $build
     if ($o.env_fault) { Say "PROVE $($rec.id): NOT DECIDED, $($o.verdict)"; return }
@@ -1471,6 +1485,147 @@ function Invoke-SeedsCommand {
         }
     } finally { Exit-PcLock $hold }
 }
+# Every map reachable from the map data: the bedroom, the places FLY and a whiteout reach, and the ferry's ports, then every map a warp or a
+# connection of one of them leads into (nothing is listed by hand). The same rule as the tour smoke's own.
+function Get-ReachableMaps {
+    $world = Read-Json (Join-Path $Wt 'rust-prototype\data\world.json')
+    if (-not $world) { throw 'the map data (data\world.json) is not there' }
+    $byId = @{}
+    foreach ($m in @($world.maps)) { $byId["$($m.id)"] = $m }
+    $seen = New-Object System.Collections.Generic.List[string]
+    $has = @{}
+    $roots = @('bedroom')
+    foreach ($r in @($world.respawns)) { $roots += "$($r.map)"; $roots += "$($r.fly_map)" }
+    $roots += @($byId.Keys | Where-Object { $_ -like '*_harbor' })
+    foreach ($r in $roots) { if ($r -and $byId.ContainsKey($r) -and -not $has.ContainsKey($r)) { $has[$r] = $true; $seen.Add($r) } }
+    for ($i = 0; $i -lt $seen.Count; $i++) {
+        $m = $byId[$seen[$i]]
+        $next = @(@($m.warps) | ForEach-Object { "$($_.map)" }) + @(@($m.connections) | ForEach-Object { "$($_.map)" })
+        foreach ($n in $next) { if ($n -and $byId.ContainsKey($n) -and -not $has.ContainsKey($n)) { $has[$n] = $true; $seen.Add($n) } }
+    }
+    return @($seen | Sort-Object)
+}
+# One contact sheet of a map's five pictures (n, e, s, w, top) and its name: three columns, two rows (the sixth tile names the map).
+function New-TourSheet([string]$Dir, [string]$MapName, [string]$Out) {
+    $views = 'n', 'e', 's', 'w', 'top'
+    $files = @($views | ForEach-Object { Join-Path $Dir "tour-$MapName-$_.png" })
+    if (@($files | Where-Object { -not (Test-Path -LiteralPath $_) }).Count) { return $false }
+    Add-Type -AssemblyName System.Drawing
+    $tw = 640; $th = 360
+    $bmp = New-Object System.Drawing.Bitmap (3 * $tw), (2 * $th)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.Clear([System.Drawing.Color]::Black)
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $font = New-Object System.Drawing.Font 'Consolas', 14
+    $big = New-Object System.Drawing.Font 'Consolas', 28
+    for ($i = 0; $i -lt 5; $i++) {
+        $x = ($i % 3) * $tw; $y = [Math]::Floor($i / 3) * $th
+        $img = $null
+        try { $img = [System.Drawing.Image]::FromFile($files[$i]); $g.DrawImage($img, $x, $y, $tw, $th) } catch { } finally { if ($img) { $img.Dispose() } }
+        $g.DrawString("$MapName $($views[$i])", $font, [System.Drawing.Brushes]::Yellow, $x + 6, $y + 4)
+    }
+    $g.DrawString($MapName, $big, [System.Drawing.Brushes]::White, 2 * $tw + 20, $th + 150)
+    New-Item -ItemType Directory -Force -Path (Split-Path $Out -Parent) | Out-Null
+    $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+    $g.Dispose(); $bmp.Dispose()
+    return $true
+}
+function Invoke-TourCommand {
+    Invoke-Init
+    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $exe = Get-ExePath
+    $rs = Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1'
+    $stamp = Get-BuildStamp
+    $buildDir = Join-Path $RunsDir $stamp.Substring(0, [Math]::Min(12, $stamp.Length))
+    $tourDir = Join-Path $MediaDir 'tour'
+    New-Item -ItemType Directory -Force -Path $tourDir | Out-Null
+    $reachable = @(Get-ReachableMaps)
+    Say "tour: $($reachable.Count) maps reachable from the map data, in batches of $TourBatch"
+    $ctx = @{ leg = 'tour'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = '' }
+    $hold = Enter-PcLock -Slot heavy -Job 'playtest map tour'
+    try {
+        $from = 0; $n = 0
+        while ($from -lt $reachable.Count) {
+            $name = 'tour-{0:D3}' -f $n
+            $env:FR3D_RIDE_SMOKE = 'tourall'; $env:FR3D_TOUR_FROM = "$from"; $env:FR3D_TOUR_COUNT = "$TourBatch"
+            try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name $name -Commit $stamp -TimeoutSeconds 1200 | Out-Null }
+            catch { Say "tour batch ${n}: $(Get-Oneline "$($_.Exception.Message)" 200)" }
+            finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_TOUR_FROM, Env:FR3D_TOUR_COUNT -ErrorAction SilentlyContinue }
+            # Sheets from whatever pictures the batch left (a game that died mid-batch still gives the maps it did).
+            $dir = Join-Path $buildDir $name
+            foreach ($mname in @($reachable | Select-Object -Skip $from -First $TourBatch)) {
+                $out = Join-Path $tourDir "$mname.jpg"
+                try { [void](New-TourSheet $dir $mname $out) } catch { Say "tour: sheet of $mname not made: $($_.Exception.Message)" }
+            }
+            $from += $TourBatch; $n++
+        }
+    } finally { Exit-PcLock $hold }
+    $have = @(Get-ChildItem -LiteralPath $tourDir -Filter '*.jpg' -File | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) })
+    $missing = @($reachable | Where-Object { $have -notcontains $_ })
+    Say "tour coverage: $($reachable.Count - $missing.Count) / $($reachable.Count) reachable maps have a sheet"
+    foreach ($m in $missing) {
+        $f = [pscustomobject]@{ kind = 'look'; signature = "look|tour|$m|no-sheet"; beat = ''; act = ''; map = $m; cell = $null
+            text = "The map tour got no sheet of $m (it is reachable from the map data): the map did not load or the run died before it. A missing map is a fault."
+            log_tail = @(); picture = ''; state_at = $null }
+        $c = @{} + $ctx; $c.source = 'tour'
+        [void](Add-Fault $f $c)
+        Say "  no sheet: $m"
+    }
+}
+# The census of the world (tools/world_gaps_report.py, once after the import): one world-look record per (map, class, group of touching
+# cells), each with its first cell and a hidden capture there. Classes: A walkable under water, D FireRed water drawn as land, E water under
+# two seas, F walkable with the game's fall-back ground.
+function Invoke-CensusCommand {
+    Invoke-Init
+    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $exe = Get-ExePath
+    $stamp = Get-BuildStamp
+    $buildDir = Join-Path $RunsDir $stamp.Substring(0, [Math]::Min(12, $stamp.Length))
+    $dir = Join-Path $buildDir 'census'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $py = Join-Path $Wt 'rust-prototype\tools\world_gaps_report.py'
+    $json = Join-Path $dir 'world-gaps.json'
+    $world = Join-Path $Wt 'rust-prototype\data\world.json'
+    $null = & python.exe -I $py --world $world --assets (Join-Path $script:AssetsDir 'assets') --out (Join-Path $dir 'world-gaps.md') --json $json 2>&1 | Out-String
+    $rep = if (Test-Path -LiteralPath $json) { Read-Json $json } else { $null }
+    if (-not $rep) { Say 'census: the world gaps report left no result (no import, or an older one)'; return }
+    $what = @{ A = 'a cell one walks on whose top surface is water'; D = "FireRed water drawn as land (planks, pier, ship): an invisible wall"; E = 'FireRed water under two or more water surfaces (two kinds of water)'; F = "a cell one walks on drawn with the game's fall-back green ground" }
+    $groups = @()
+    foreach ($mp in $rep.maps.PSObject.Properties) {
+        $cen = $mp.Value.census
+        if (-not $cen) { continue }
+        foreach ($c in 'A', 'D', 'E', 'F') {
+            foreach ($g in @($cen.$c)) { $groups += [pscustomobject]@{ map = $mp.Name; cls = $c; x = [int]$g.first[0]; z = [int]$g.first[1]; cells = [int]$g.cells } }
+        }
+    }
+    Say "census: $(@($groups).Count) groups of touching cells over the outdoor maps"
+    $caps = @($groups | Select-Object -First $CensusMax)
+    $list = Join-Path $dir 'capture-list.txt'
+    Set-Content -Encoding ascii -LiteralPath $list -Value @($caps | ForEach-Object { "census-$($_.map)-$($_.cls)-$($_.x)-$($_.z)|$($_.map)|$($_.x)|$($_.z)" })
+    $captured = $false
+    if ($caps.Count -and $exe) {
+        $rs = Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1'
+        $hold = Enter-PcLock -Slot heavy -Job 'playtest census captures'
+        try {
+            $env:FR3D_RIDE_SMOKE = 'capture'; $env:FR3D_CAPTURE_LIST = $list
+            try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name 'census-shots' -Commit $stamp -TimeoutSeconds 1200 | Out-Null; $captured = $true }
+            catch { Say "census captures: $(Get-Oneline "$($_.Exception.Message)" 200)" }
+            finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_CAPTURE_LIST -ErrorAction SilentlyContinue }
+        } finally { Exit-PcLock $hold }
+    }
+    $shots = Join-Path $buildDir 'census-shots'
+    $ctx = @{ leg = 'census'; commit = $stamp; run_dir = $dir; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'census' }
+    $new = 0
+    foreach ($g in $groups) {
+        $pic = Join-Path $shots "census-$($g.map)-$($g.cls)-$($g.x)-$($g.z).png"
+        $f = [pscustomobject]@{ kind = 'world-look'; signature = "world-look|$($g.map)|$($g.cls)|$($g.x),$($g.z)"; beat = "census class $($g.cls)"; act = ''; map = "$($g.map)"; cell = @($g.x, $g.z)
+            text = "Class $($g.cls) on $($g.map): $($what[$g.cls]); a group of $($g.cells) touching cell(s), first at ($($g.x), $($g.z))."
+            log_tail = @(); picture = $(if (Test-Path -LiteralPath $pic) { $pic } else { '' }); state_at = $null }
+        $r = Add-Fault $f $ctx
+        if ($r.is_new) { $new++ }
+    }
+    Say "census: $(@($groups).Count) groups, $new new world-look records, $(@($caps).Count) captures asked for ($(if ($captured) { 'taken' } else { 'not taken' }))"
+}
 function Invoke-SkipCommand {
     if (-not $Leg) { throw '-Skip needs -Leg' }
     $route = Get-Route
@@ -1564,6 +1719,33 @@ function Invoke-OneCheck($Rr, $Build) {
         if (-not $names.Count -and -not $passed) { $ids += (Add-Fault (New-CheckFault $cid $title $dir $message $null $failed 'build') $ctx).id }
         return @{ verdict = $(if ($passed) { "${cid}: reached (the whole test set passed)" } else { "${cid}: BUG $($ids -join ', ')" }); record = ($ids -join ','); passed = $passed; env_fault = $false }
     }
+    if ($kindOfRun -eq 'foot-slide') {
+        # PR #455's measure as a check: tools/letsgo/foot_slide.py over the made models, one record per played clip over the bound.
+        $models = Join-Path (Join-Path "$($Build.assets)" 'assets') 'models'
+        $tool = Join-Path $Wt 'rust-prototype\tools\letsgo\foot_slide.py'
+        $json = Join-Path $dir 'foot-slide.json'
+        if (-not (Test-Path -LiteralPath (Join-Path $models 'slice-models.json'))) { return @{ verdict = "${cid}: NOT A RESULT, the made models are not at $models"; record = ''; passed = $false; env_fault = $true } }
+        $hold = Enter-PcLock -Slot heavy -Job "playtest $cid foot slide"
+        try { $null = & python.exe -I $tool $models --out $json --md (Join-Path $dir 'foot-slide.md') 2>&1 | Out-String } finally { Exit-PcLock $hold }
+        $doc = if (Test-Path -LiteralPath $json) { Read-Json $json } else { $null }
+        if (-not $doc) { return @{ verdict = "${cid}: NOT A RESULT, the measure left no foot-slide.json in $dir"; record = ''; passed = $false; env_fault = $true } }
+        $bound = [double]$doc.summary.bound_cm
+        $over = @()
+        foreach ($r in @($doc.rows)) {
+            if ("$($r.verdict)" -eq 'unused' -or "$($r.verdict)" -eq 'unmeasured') { continue }
+            $eff = $null
+            foreach ($k in 'slide_ik', 'slide_after', 'slide_game') { if ($null -eq $eff -and $r.PSObject.Properties[$k] -and $null -ne $r.$k) { $eff = [double]$r.$k } }
+            if ($null -ne $eff -and $eff -gt $bound) { $over += [pscustomobject]@{ key = "$($r.key)"; clip = "$($r.clip)"; cm = $eff } }
+        }
+        $ids = @()
+        foreach ($o in $over) {
+            $f = New-CheckFault $cid $title $dir ("{0} {1}: the planted foot slides {2} cm over one tile step (the bound is {3})" -f $o.key, $o.clip, $o.cm, $bound) $null @("$($o.key) $($o.clip)") 'slide'
+            $f.signature = "check|$cid|$($o.key)|$($o.clip)"
+            $ids += (Add-Fault $f $ctx).id
+        }
+        $okFs = ($over.Count -eq 0)
+        return @{ verdict = $(if ($okFs) { "${cid}: reached (no played clip over $bound cm)" } else { "${cid}: BUG $($ids.Count) clip(s) over $bound cm: $($ids -join ', ')" }); record = ($ids -join ','); passed = $okFs; env_fault = $false }
+    }
     $mode = "$(Pick $raw @('mode') '')"
     $argList = @(Pick $raw @('arguments') @("--$mode"))
     $saved = @{}
@@ -1613,7 +1795,7 @@ function Invoke-Check {
             Say "${cid}: not written, it owes: $owed"
             continue
         }
-        $isTest = ("$(Pick $rr.raw @('kind_of_run') 'smoke')" -eq 'cargo-test')
+        $isTest = ("$(Pick $rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
         if (-not $isTest) { $build.exe = (Get-ExePath) }
         Use-Table { param($t); $r = Get-Row $t $cid; if ($r) { Set-Prop $r 'state' 'running'; Set-Prop $r 'owner_pid' $PID } }
         $o = $null
@@ -1638,9 +1820,9 @@ function Invoke-Check {
 
 # ---------------------------------------------------------------- dispatch
 
-$cmds = @($Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Seed, $Seeds, $Check) | Where-Object { $_ }
+$cmds = @($Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Seed, $Seeds, $Tour, $Census, $Check) | Where-Object { $_ }
 if ($cmds.Count -ne 1) {
-    Write-Host 'usage: playtest.ps1 one of -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Seed -Seeds -Check (see the top of this file)'
+    Write-Host 'usage: playtest.ps1 one of -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Seed -Seeds -Tour -Census -Check (see the top of this file)'
     exit 2
 }
 foreach ($d in @($PT, $QueueDir, $StatesDir, $RunsDir)) { if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }
@@ -1659,8 +1841,10 @@ elseif ($Notes) { Invoke-Notes }
 elseif ($AddRead) { Invoke-AddRead }
 elseif ($Seed) { Invoke-Seed }
 elseif ($Seeds) { Invoke-SeedsCommand }
+elseif ($Tour) { Invoke-TourCommand }
+elseif ($Census) { Invoke-CensusCommand }
 elseif ($Check) { Invoke-Check }
-if ($Round -or $Check -or $Prove -or $Skip -or $Notes) { try { Write-ReadList } catch { Say "read-list not written: $($_.Exception.Message)" } }
+if ($Round -or $Check -or $Prove -or $Skip -or $Notes -or $Tour) { try { Write-ReadList } catch { Say "read-list not written: $($_.Exception.Message)" } }
 } catch {
     Say ("playtest ERROR: " + $_.Exception.Message + ' at ' + $_.ScriptStackTrace.Replace("`n", ' <- '))
     exit 1
