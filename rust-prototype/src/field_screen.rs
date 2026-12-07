@@ -10352,6 +10352,12 @@ mod safari_tests;
 mod lift_tests;
 
 #[cfg(test)]
+mod puzzle_cells;
+
+#[cfg(test)]
+mod puzzle_tests;
+
+#[cfg(test)]
 mod warp_arrival_tests;
 
 #[cfg(test)]
