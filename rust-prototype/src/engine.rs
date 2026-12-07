@@ -2955,6 +2955,9 @@ fn who(r: &Run, arg: &str) -> usize {
     match arg {
         "BS_ATTACKER" => r.actor,
         "BS_SCRIPTING" => r.scr,
+        // gEffectBattler (SetMoveEffect: the target, or the attacker for an effect that AFFECTS_USER: a contact ability's status is the
+        // attacker's): the status animation and the icon are the one who got the status, not the ability's holder.
+        "BS_EFFECT_BATTLER" => r.eff,
         _ => r.foe,
     }
 }
@@ -7428,7 +7431,11 @@ fn trace(b: &mut Battle, data: &BattleData) -> Result<(), String> {
 /// "X's INTIMIDATE cuts Y's ATTACK!"; a SUBSTITUTE, CLEAR BODY, HYPER CUTTER or WHITE SMOKE stops it); again
 /// while one is marked.
 fn intimidate(b: &mut Battle, data: &BattleData) -> Result<(), String> {
-    while let Some(holder) = (0..b.mons.len()).find(|&i| b.mons[i].ability == 22 && b.mons[i].status3 & STATUS3_INTIMIDATE_POKES != 0) {
+    // The target is the foe that is on the field when it fires: a holder whose foe has fainted and not been replaced yet (a double faint: the
+    // player's replacement is in before the foe's) keeps its mark and fires when the replacement is in, so the drop lands on the newcomer,
+    // never on the one that fell (the owner's find, 0.17.3: "intimidate cut the stack of the previously fainted pkmn, not the incoming one").
+    let foe_has_fallen = |b: &Battle, holder: usize| (0..b.mons.len()).any(|i| battle::side_of(i) != battle::side_of(holder) && !b.absent[i] && b.mons[i].hp == 0);
+    while let Some(holder) = (0..b.mons.len()).find(|&i| b.mons[i].ability == 22 && b.mons[i].status3 & STATUS3_INTIMIDATE_POKES != 0 && !foe_has_fallen(b, i)) {
         b.mons[holder].status3 &= !STATUS3_INTIMIDATE_POKES;
         // AbilityBattleEffects(ABILITYEFFECT_INTIMIDATE1, 0, ...) records INTIMIDATE for battler 0, whoever has it
         // (battle_util.c 2421-2422).
@@ -8684,6 +8691,51 @@ mod tests {
         }
         assert!(done, "TAKE DOWN never hit");
     }
+
+    /// The owner's find of 2026-12-07 (IVYSAUR's SEED BOMB "looks like it's missing animation" in a trainer battle): every move added past
+    /// FireRed's 354 that the engine plays is shown to the director by an AttackAnimation of its own id, used by the foe and by the player.
+    #[test]
+    fn every_added_move_the_engine_plays_shows_an_attack_animation_for_both_sides() {
+        // The game's path for an added move: under MODERN BATTLES, on Modern's data (engine::active under set_modern(true)).
+        let (d, all) = data();
+        let (d, all) = (d.with_modern_numbers().unwrap(), all.with_modern_numbers().unwrap());
+        set_modern(true);
+        let names: Vec<String> = battle::modern_table()["added_moves"].as_object().unwrap().keys().cloned().collect();
+        let (mut played, mut missing, mut unclaimed) = (0, Vec::new(), Vec::<String>::new());
+        for m in &names {
+            if !claims(&all, m, true) {
+                unclaimed.push(m.clone());
+                continue;
+            }
+            // The look the director would draw for it: a row with parts.
+            if crate::move_looks::looks().row_for(m, false).is_none_or(|r| r.parts.is_empty()) {
+                missing.push(format!("{m}: no look row with parts"));
+            }
+            for foe_uses in [true, false] {
+                let (mine, theirs): (&[&str], &[&str]) = if foe_uses { (&["MOVE_GROWL"], &[m.as_str()]) } else { (&[m.as_str()], &["MOVE_GROWL"]) };
+                let (mut b, d2) = engine_battle(&d, &all, 4, mine, theirs);
+                b.split = true;
+                let side = u8::from(foe_uses);
+                if b.play(&d2, 0).is_err() {
+                    missing.push(format!("{m}: the engine stopped"));
+                    continue;
+                }
+                let shown = b.show_events().iter().any(|e| matches!(e, crate::show::ShowEvent::AttackAnimation { move_id, side: s, .. } if move_id == m && *s == side));
+                // FireRed plays no animation for a move that did not happen: a miss, a failure, a heal at full HP (ROOST, "HP is full!").
+                let no_effect = b.log.iter().any(|l| l.contains("attack missed!") || l.contains("But it failed!") || l.contains("HP is full!") || l.contains("avoided the attack"));
+                if shown {
+                    played += 1;
+                } else if no_effect {
+                    played += 1;
+                } else {
+                    missing.push(format!("{m} (foe {foe_uses}): {:?}", b.log));
+                }
+            }
+        }
+        assert!(played > 100, "{played} added moves were played; the engine does not claim {} of {}: {unclaimed:?}", unclaimed.len(), names.len());
+        assert!(missing.is_empty(), "{} with no animation: {missing:#?}", missing.len());
+    }
+
 
     /// The owner's find of 2026-12-07 (an item's heal "just jumps to full"; in battle the bar filled only when the foe's hit came): every way a
     /// Pokemon's HP rises in battle is a bar that runs up from the old value at FireRed's pace, as an event of its own (HealthBarUpdate): the
@@ -10762,6 +10814,33 @@ mod tests {
         b.mons[0].ability = 0;
         battle_start(&mut b, &all).unwrap();
         assert!(b.log.is_empty() && b.mons[1].stages[0] == 6);
+    }
+
+    /// The owner's find (0.17.3 on): INTIMIDATE cut the stage of the foe that had fainted, not the one that came in. A holder whose foe has
+    /// fallen and not been replaced keeps its mark (nothing is cut, nothing said); when the replacement is in, the drop lands on it. Through the
+    /// real path the game takes: the faint's end-of-action step with the foe down, then the foe's send-in.
+    #[test]
+    fn intimidate_waits_for_the_replacement_and_cuts_the_one_that_came_in() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 8);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Ekans", 12, &["MOVE_WRAP"], &all);
+        b.mons[0].ability = 22;
+        b.mons[0].status3 |= STATUS3_INTIMIDATE_POKES;
+        b.mons[1] = mon(&d, "Pidgey", 12, &["MOVE_GROWL"], &all);
+        b.mons[1].hp = 0;
+        b.log.clear();
+        fainted_actions_case6(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].stages[0], 6, "nothing is cut on the one that fell");
+        assert_ne!(b.mons[0].status3 & STATUS3_INTIMIDATE_POKES, 0, "the holder keeps its mark");
+        assert!(b.log.iter().all(|l| !l.contains("cuts")), "{:?}", b.log);
+        let mut next = mon(&d, "Rattata", 12, &["MOVE_TACKLE"], &all);
+        next.ability = 0;
+        b.send_in(&d, 1, next).unwrap();
+        assert_eq!(b.mons[1].species.to_uppercase(), "RATTATA");
+        assert_eq!(b.mons[1].stages[0], 5, "the drop lands on the incoming Pokemon");
+        assert_eq!(b.mons[0].status3 & STATUS3_INTIMIDATE_POKES, 0);
+        assert!(b.log.iter().any(|l| l.contains("cuts")), "{:?}", b.log);
     }
 
     /// CUTE CHARM: a contact hit on it makes a user of the other gender fall in love one time in three, with the

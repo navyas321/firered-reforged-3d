@@ -107,6 +107,7 @@ mod fade;
 mod mosaic;
 mod darkness;
 mod battle_start;
+mod versus_backdrop;
 mod scenery_fit;
 mod persistence;
 mod presentation;
@@ -1368,6 +1369,8 @@ fn main() {
         // A battle's start over the field's picture (BL-3233).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_start::StartMaterial>::default())
         .add_systems(Startup, battle_start::setup)
+        .add_plugins(versus_backdrop::plugin())
+        .add_systems(Startup, versus_backdrop::setup)
         .add_systems(Update, (battle_start::update.after(battle_director::run), battle_start::warm))
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
@@ -1505,6 +1508,7 @@ fn main() {
         .add_systems(Update, heal_screen::update.after(models::update))
         .add_systems(Startup, move_look::setup)
         .add_systems(Update, move_look::warm)
+        .add_systems(Update, move_look::widen_grey_pictures)
         .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
@@ -1608,6 +1612,7 @@ fn main() {
         .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
         .add_systems(Update, follow_field::talk.after(input).before(advance))
         .add_systems(Update, models::follower_model.after(follow_field::observe))
+        .add_systems(Update, models::follower_ball.after(follow_field::observe).after(models::update))
         .add_systems(Update, ride_field::keep.before(models::update))
         .add_systems(Update, surf_field::drive.after(advance).before(models::update))
         .add_systems(Update, field_move_use::drive.after(advance).before(surf_field::drive))
@@ -1653,7 +1658,7 @@ fn main() {
                 presentation::rebuild,
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::backdrop, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
+                (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
                 presentation::sway,
                 models::update,
                 (music::update, sound_device::output).chain(),

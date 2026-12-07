@@ -62,5 +62,16 @@ class TheRealFiles(unittest.TestCase):
         self.assertEqual((c['p1_s01']['start'], c['p1_s02']['start'], c['p1_s03']['start']), (5, 335, 625))
 
 
+class Present(unittest.TestCase):
+    def test_no_scene_is_none_and_a_broken_one_raises(self):
+        with tempfile.TemporaryDirectory() as romfs, tempfile.TemporaryDirectory() as out:
+            self.assertIsNone(T.build_if_present(romfs, out))
+            seq = os.path.join(romfs, T.DEMO, T.SEQUENCE)
+            os.makedirs(os.path.dirname(seq))
+            open(seq, 'wb').write(b'not a sequence')
+            with self.assertRaises(Exception):
+                T.build_if_present(romfs, out)
+
+
 if __name__ == '__main__':
     unittest.main()

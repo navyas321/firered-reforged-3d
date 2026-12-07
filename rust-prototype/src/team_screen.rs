@@ -40,7 +40,7 @@ pub(super) enum Action {
 pub(super) const ACTIONS: [Action; 2] = [Action::Summary, Action::Item];
 /// NICKNAME's own key on the list (RT on a controller, keys_for): it opens the name entry for the highlighted Pokemon.
 pub(super) const NICKNAME_KEY: KeyCode = KeyCode::KeyF;
-/// SELECT of the game (the key item's key in the field, LT on a controller): on the party's cards it picks the highlighted Pokemon up to
+/// SELECT of the game (the key item's key in the field, View on a controller): on the party's cards it picks the highlighted Pokemon up to
 /// switch it with another (FireRed's party menu: SELECT starts the swap); A on another card puts it there, B puts it back. On the MOVES
 /// page it picks a move up to switch it with another (pokemon_summary_screen.c SwapMonMoveSlots), the same gesture.
 pub(super) const SELECT_KEY: KeyCode = KeyCode::KeyN;
@@ -1318,8 +1318,10 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
                 team.note = Some(format!("{} can't be used in battle in this version yet.", label(mv)));
             } else if m.moves.contains(&0) {
                 if firered_native_prototype::learn::remember(data, m, mv, None).is_ok() {
+                    // A move learned closes the MOVE MEMORY and the screen is back on the MOVES page, the learned line said (BL: the
+                    // owner's 0.17.4 report); a refusal or a cancel leaves the list as it was.
                     team.note = Some(format!("{name} learned {}!", label(mv)));
-                    team.mode = Mode::Remember(0);
+                    team.mode = Mode::Summary(2);
                 }
             } else {
                 team.mode = Mode::RememberForget(mv, 0);
@@ -1330,10 +1332,15 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
         // The NEW card (the fifth) is "do not learn".
         (Mode::RememberForget(_, 4), Press::Confirm) => team.mode = Mode::Remember(0),
         (Mode::RememberForget(..), Press::Back) => team.mode = Mode::Remember(0),
+        (Mode::RememberForget(_, c), Press::Confirm) if firered_native_prototype::learn::forget_refusal(data, m, c).is_some() => {
+            // An HM's move stays: the line, and the choice is still open.
+            super::sound_device::ask("menu.refuse");
+            team.note = Some(firered_native_prototype::learn::HM_MOVE_CANT_BE_FORGOTTEN.to_string());
+        }
         (Mode::RememberForget(mv, c), Press::Confirm) => {
             if let Ok(Some(old)) = firered_native_prototype::learn::remember(data, m, mv, Some(c)) {
                 team.note = Some(format!("{name} forgot {}. {name} learned {}!", label(old), label(mv)));
-                team.mode = Mode::Remember(0);
+                team.mode = Mode::Summary(2);
             }
         }
         _ => {}
@@ -1811,6 +1818,24 @@ mod tests {
             press(&mut team, &mut session, down, "down on the five moves", &mut said);
             press(&mut team, &mut session, b, "B on the five moves", &mut said);
             assert!(matches!(team.mode, Mode::Remember(0)));
+            // Forgetting one to learn it closes the MOVE MEMORY: back on the MOVES page with the line, the move learned.
+            let want = firered_native_prototype::learn::rememberable(&session.data, &session.state.party[0])[0];
+            press(&mut team, &mut session, a, "A on the move again", &mut said);
+            // An HM's move in the picked slot: FireRed's line, and the five cards are still open.
+            let kept = session.state.party[0].moves[0];
+            session.state.party[0].moves[0] = d.ids["MOVE_CUT"];
+            press(&mut team, &mut session, a, "A on an HM's move", &mut said);
+            assert!(matches!(team.mode, Mode::RememberForget(..)), "{:?}", team.mode);
+            assert_eq!(team.note.as_deref(), Some(firered_native_prototype::learn::HM_MOVE_CANT_BE_FORGOTTEN));
+            press(&mut team, &mut session, a, "A on the line", &mut said);
+            session.state.party[0].moves[0] = kept;
+            press(&mut team, &mut session, a, "A on the first of the five", &mut said);
+            assert_eq!(team.mode, Mode::Summary(2), "a learned move closes the list: {said:?}");
+            assert!(team.note.as_deref().is_some_and(|n| n.contains("learned")), "{:?}", team.note);
+            assert!(session.state.party[0].moves.contains(&want));
+            press(&mut team, &mut session, a, "A on the line", &mut said);
+            press(&mut team, &mut session, a, "A on MOVES opens MOVE MEMORY", &mut said);
+            press(&mut team, &mut session, a, "A on REMEMBER A MOVE", &mut said);
         } else {
             // A move the battles cannot run yet is said, and the list stays.
             assert!(team.note.is_some(), "{:?}", team.mode);
@@ -1840,7 +1865,7 @@ mod tests {
         assert!(!team.open);
     }
 
-    /// Switching two moves on the MOVES page through the game's keys (SELECT = N, which a controller's LT gives in the field; then A or B), for a
+    /// Switching two moves on the MOVES page through the game's keys (SELECT = N, which a controller's View gives in the field; then A or B), for a
     /// Pokemon with PP spent and a PP UP: the moves switch with their PP and PP UPs, B puts the move back, and a Pokemon with one move picks nothing up.
     #[test]
     fn select_switches_two_moves_with_their_pp_and_pp_ups() {

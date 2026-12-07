@@ -299,7 +299,7 @@ pub(super) fn handle(
             return;
         }
     } else if keys.just_pressed(KeyCode::KeyN) && free {
-        // SELECT (the registered items): the key is N, LT on a controller.
+        // SELECT (the registered items): the key is N, View (a tap) on a controller.
         ask.0 = use_registered(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder, &mut seeker, &mut fame, &mut picker);
     }
     // The ride button (D-565, RIDE only): X, Y on a controller. A press rides your Pokemon (the card's RIDE, from the field) or gets off.
