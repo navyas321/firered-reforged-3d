@@ -2500,6 +2500,44 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
     run_move_at(b, data, actor, slot, foe_moves_later, None)
 }
 
+/// The move that reaches the battle screen: `run_move_at`, and an error of the engine (a command or branch not built yet) never stops the
+/// battle or the game. The turn goes on: the move says "But it failed!" (STRINGID_BUTITFAILED), and the error with the move, both Pokemon and
+/// the game's version is written to crash-log.txt once for each move and error (battle-error-never-stops). `target` is `run_move_at`'s. Only the
+/// question of a mid-move pick (AWAITING_PICK) still comes back as an error: the battle screen takes it as the stop it is.
+pub fn run_move_or_fail(b: &mut Battle, data: &BattleData, actor: usize, slot: usize, foe_moves_later: bool, target: Option<usize>) -> Result<(), String> {
+    match run_move_at(b, data, actor, slot, foe_moves_later, target) {
+        // The player's pick in the middle of the move (BATON PASS, Battle::ask_mid_move) stops the run with its question: not a fault.
+        Err(e) if e == AWAITING_PICK => Err(e),
+        Err(e) => {
+            move_failed(b, actor, slot, target, &e);
+            Ok(())
+        }
+        Ok(_) => Ok(()),
+    }
+}
+
+/// A move the engine could not play: says "But it failed!" and writes the error once (see `run_move_or_fail`).
+pub fn move_failed(b: &mut Battle, actor: usize, slot: usize, target: Option<usize>, error: &str) {
+    let move_id = b.mons.get(actor).and_then(|m| m.moves.get(slot)).cloned().unwrap_or_default();
+    let foe = target.unwrap_or_else(|| battle::opposite(actor));
+    let who = |i: usize| b.mons.get(i).map(|m| format!("{} L{}", m.species, m.level)).unwrap_or_default();
+    let text = format!("{move_id} by {} on {} ({}): {error}; game version {}", who(actor), who(foe), if b.double { "double battle" } else { "single battle" }, env!("CARGO_PKG_VERSION"));
+    note_failed_move(&move_id, error, &text);
+    b.say("But it failed!", Some("STRINGID_BUTITFAILED"));
+}
+
+/// Every error `run_move_or_fail` met: (move, error), so crash-log.txt gets each once; the test reads them.
+static FAILED_MOVES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn note_failed_move(move_id: &str, error: &str, text: &str) {
+    let mut seen = FAILED_MOVES.lock().unwrap_or_else(|p| p.into_inner());
+    let key = (move_id.to_string(), error.to_string());
+    if !seen.contains(&key) {
+        seen.push(key);
+        crate::crash_log::record("battle", text);
+    }
+}
+
 /// The battler a move's effect reads as its target where the script says "the foe": gBattlerTarget in a double battle, the foe
 /// facing the actor in a single one (the same battler there, so a single battle reads what it always read).
 fn target_of(b: &Battle, r: &Run, actor: usize) -> usize {
@@ -8706,6 +8744,124 @@ mod tests {
         assert!(done, "TAKE DOWN never hit");
     }
 
+    /// battle-error-never-stops: the moves the engine cannot play yet (a command or branch not built: `run_move_at` answers an error). Each is used once
+    /// in a single battle and once in a double battle against a plain target (BULBASAUR and PIDGEY, a foe that only GROWLs); the list is what the
+    /// engine returns today, and the test fails when a move joins it (a new error is a move the game stops on, which the battle screen now turns into
+    /// "But it failed!"). A move that leaves the list is good news: remove it from KNOWN.
+    const KNOWN_ERRORS: &[&str] = &[
+        "MOVE_ASSIST", "MOVE_BRICK_BREAK", "MOVE_IMPRISON", "MOVE_MAGIC_COAT", "MOVE_METRONOME", "MOVE_NATURE_POWER", "MOVE_PERISH_SONG", "MOVE_SNATCH",
+        "MOVE_SPIKES", "MOVE_STEALTH_ROCK",
+    ];
+
+    /// Every move of FireRed's 354 and the 182 added ones, played once in a single and once in a double battle: the moves that answer an error.
+    fn census_of_errors() -> Vec<String> {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let run = |d: &battle::Data, all: &BattleData, m: &str, double: bool| -> Option<String> {
+            let mut d = d.clone();
+            d.moves.insert(m.to_string(), move_of(all, m).ok()?);
+            d.moves.insert("MOVE_GROWL".to_string(), move_of(all, "MOVE_GROWL").unwrap());
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if double {
+                    let party = |a: &str, b: &str, mv: &str| vec![mon(&d, a, 30, &[mv], all), mon(&d, b, 30, &[mv], all)];
+                    let mut b = Battle::from_double(&d, party("Bulbasaur", "Pikachu", m), party("Pidgey", "Rattata", "MOVE_GROWL"), 5).unwrap();
+                    b.split = battle::category(m).is_some();
+                    run_move_at(&mut b, all, 0, 0, false, Some(1)).err()
+                } else {
+                    let (mut b, _) = engine_battle(&d, all, 5, &[m], &["MOVE_GROWL"]);
+                    b.split = battle::category(m).is_some();
+                    run_move(&mut b, all, 0, 0).err()
+                }
+            }));
+            match result {
+                Ok(e) => e,
+                Err(_) => Some("panicked".to_string()),
+            }
+        };
+        let mut found: Vec<String> = Vec::new();
+        let mut moves: Vec<String> = all.moves.keys().filter(|m| m.starts_with("MOVE_") && *m != "MOVE_NONE").cloned().collect();
+        moves.sort();
+        let fr = moves.len();
+        for m in &moves {
+            for double in [false, true] {
+                if let Some(e) = run(&d, &all, m, double) {
+                    found.push(format!("{m} ({}): {e}", if double { "double" } else { "single" }));
+                }
+            }
+        }
+        set_modern(true);
+        let (dm, allm) = (d.with_modern_numbers().unwrap(), all.with_modern_numbers().unwrap());
+        let mut added: Vec<String> = battle::modern_table()["added_moves"].as_object().unwrap().keys().cloned().collect();
+        added.sort();
+        assert!(fr >= 354 && added.len() >= 182, "the census must see FireRed's 354 and the 182 added moves: {fr} and {}", added.len());
+        for m in &added {
+            for double in [false, true] {
+                if let Some(e) = run(&dm, &allm, m, double) {
+                    found.push(format!("{m} ({}): {e}", if double { "double" } else { "single" }));
+                }
+            }
+        }
+        set_modern(false);
+        found
+    }
+
+    #[test]
+    fn the_moves_that_answer_an_error_are_the_known_ones() {
+        let found = census_of_errors();
+        let names: std::collections::BTreeSet<String> = found.iter().map(|l| l.split(' ').next().unwrap().to_string()).collect();
+        let new: Vec<&String> = names.iter().filter(|n| !KNOWN_ERRORS.contains(&n.as_str())).collect();
+        eprintln!("moves with an error: {}
+{}", names.len(), found.join("
+"));
+        assert!(new.is_empty(), "{} moves answer an error and are not in KNOWN_ERRORS: {new:#?}", new.len());
+    }
+
+    /// battle-error-never-stops: a move the engine cannot play (SPIKES in a double battle: its branch is not built) never stops the battle: the turn
+    /// goes on through the real double turn, the move says "But it failed!", the other three battlers still move, and the error is noted once.
+    #[test]
+    fn a_move_the_engine_cannot_play_fails_and_the_turn_goes_on() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let mut d = d.clone();
+        for m in ["MOVE_SPIKES", "MOVE_POUND"] {
+            d.moves.insert(m.to_string(), move_of(&all, m).unwrap());
+        }
+        let party = |a: &str, b: &str, mv: &str| vec![mon(&d, a, 30, &[mv], &all), mon(&d, b, 30, &[mv], &all)];
+        let mut b = Battle::from_double(&d, party("Pikachu", "Pidgey", "MOVE_SPIKES"), party("Rattata", "Spearow", "MOVE_POUND"), 11).unwrap();
+        for (i, speed) in [90u16, 60, 80, 20].into_iter().enumerate() {
+            (b.mons[i].hp, b.mons[i].stats[3]) = (999, speed);
+        }
+        // Battlers 0 and 2 use SPIKES; 1 and 3 POUND.
+        let go: [battle::DoubleAction; 4] = std::array::from_fn(|i| battle::DoubleAction::Move { slot: 0, target: Some([1, 0, 3, 2][i]) });
+        b.play_double(&d, go).expect("an engine error does not stop the turn");
+        assert_eq!(b.log.iter().filter(|l| l.as_str() == "But it failed!").count(), 2, "both SPIKES fail: {:?}", b.log);
+        assert!(b.winner.is_none(), "{:?}", b.log);
+        let who: Vec<usize> = b.used.iter().map(|(_, w)| *w).collect();
+        assert!(who.contains(&1) && who.contains(&3), "the POUNDs after the failed moves still happen: {who:?} {:?}", b.log);
+        assert_eq!(b.mons[0].hp < 999 || b.mons[2].hp < 999, true, "and they hit: {:?}", b.log);
+        let seen = FAILED_MOVES.lock().unwrap_or_else(|p| p.into_inner());
+        assert_eq!(seen.iter().filter(|(m, _)| m == "MOVE_SPIKES").count(), 1, "noted once, not once a use: {seen:?}");
+    }
+
+
+    /// The added moves (modern.json added_moves, 182) the engine does not claim yet: their scripts reach a command not built. The list may only
+    /// shrink (a claimed move is removed here); a move outside it that stops being claimed fails the test. Each is the engine's work to build,
+    /// from Showdown's rule (showdown-src), and until then plays as "But it failed!" (run_move_or_fail) where the game reaches it.
+    const ADDED_NOT_ON_ENGINE: &[&str] = &[
+        "MOVE_ACROBATICS", "MOVE_ACUPRESSURE", "MOVE_AFTER_YOU", "MOVE_ALLY_SWITCH", "MOVE_AQUA_RING", "MOVE_ASSURANCE", "MOVE_AURORA_VEIL",
+        "MOVE_AUTOTOMIZE", "MOVE_AVALANCHE", "MOVE_BELCH", "MOVE_BRINE", "MOVE_BUG_BITE", "MOVE_BURN_UP", "MOVE_COPYCAT", "MOVE_COTTON_GUARD",
+        "MOVE_DEFOG", "MOVE_ECHOED_VOICE", "MOVE_EERIE_IMPULSE", "MOVE_ELECTRIC_TERRAIN", "MOVE_ELECTRO_BALL", "MOVE_ENTRAINMENT",
+        "MOVE_FELL_STINGER", "MOVE_FINAL_GAMBIT", "MOVE_FLING", "MOVE_FLOWER_SHIELD", "MOVE_FREEZE_DRY", "MOVE_GASTRO_ACID", "MOVE_GRASSY_TERRAIN",
+        "MOVE_GRASS_KNOT", "MOVE_GRAVITY", "MOVE_GUARD_SPLIT", "MOVE_GUARD_SWAP", "MOVE_GYRO_BALL", "MOVE_HEALING_WISH", "MOVE_HEAL_PULSE",
+        "MOVE_HEAVY_SLAM", "MOVE_HEX", "MOVE_HURRICANE", "MOVE_INCINERATE", "MOVE_LASER_FOCUS", "MOVE_LAST_RESORT", "MOVE_LIFE_DEW",
+        "MOVE_MAGIC_ROOM", "MOVE_MAGNETIC_FLUX", "MOVE_MAGNET_RISE", "MOVE_METAL_BURST", "MOVE_MISTY_TERRAIN", "MOVE_PAYBACK", "MOVE_PHANTOM_FORCE",
+        "MOVE_PLUCK", "MOVE_POWER_SPLIT", "MOVE_POWER_SWAP", "MOVE_POWER_TRICK", "MOVE_PSYCHO_SHIFT", "MOVE_QUASH", "MOVE_QUICK_GUARD",
+        "MOVE_RAGE_POWDER", "MOVE_REFLECT_TYPE", "MOVE_ROUND", "MOVE_SIMPLE_BEAM", "MOVE_SMACK_DOWN", "MOVE_SOAK", "MOVE_SPIKY_SHIELD",
+        "MOVE_STICKY_WEB", "MOVE_STOMPING_TANTRUM", "MOVE_STORED_POWER", "MOVE_STRENGTH_SAP", "MOVE_SWITCHEROO", "MOVE_TAILWIND", "MOVE_THROAT_CHOP",
+        "MOVE_TOXIC_SPIKES", "MOVE_TOXIC_THREAD", "MOVE_TRICK_ROOM", "MOVE_VENOM_DRENCH", "MOVE_VENOSHOCK", "MOVE_WIDE_GUARD", "MOVE_WONDER_ROOM",
+        "MOVE_WORRY_SEED",
+    ];
+
     /// The owner's find of 2026-12-07 (IVYSAUR's SEED BOMB "looks like it's missing animation" in a trainer battle): every move added past
     /// FireRed's 354 that the engine plays is shown to the director by an AttackAnimation of its own id, used by the foe and by the player.
     #[test]
@@ -8746,7 +8902,25 @@ mod tests {
                 }
             }
         }
-        assert!(played > 100, "{played} added moves were played; the engine does not claim {} of {}: {unclaimed:?}", unclaimed.len(), names.len());
+        // added-moves-all-on-engine: every added move the engine claims is played by both sides, and the moves it does not claim are the named list
+        // above, which only shrinks (the first count was "more than 100", which let any number slip past unnamed).
+        // What keeps each off the engine, counted by the command (a line for the next piece of work).
+        let mut why: std::collections::BTreeMap<String, Vec<&str>> = std::collections::BTreeMap::new();
+        for m in &unclaimed {
+            for w in super::missing(&all, m, BUILT) {
+                why.entry(w).or_default().push(m.as_str());
+            }
+        }
+        eprintln!("not on the engine, by the command that is not built:
+{why:#?}");
+        let known: std::collections::BTreeSet<&str> = ADDED_NOT_ON_ENGINE.iter().copied().collect();
+        let now: std::collections::BTreeSet<&str> = unclaimed.iter().map(String::as_str).collect();
+        let grew: Vec<&&str> = now.difference(&known).collect();
+        let shrank: Vec<&&str> = known.difference(&now).collect();
+        assert!(grew.is_empty(), "added moves the engine stopped claiming (or new ones): {grew:?}");
+        assert!(shrank.is_empty(), "added moves the engine now claims: remove them from ADDED_NOT_ON_ENGINE: {shrank:?}");
+        assert_eq!(names.len(), 182);
+        assert_eq!(played, (names.len() - unclaimed.len()) * 2, "every claimed added move is played by both sides");
         assert!(missing.is_empty(), "{} with no animation: {missing:#?}", missing.len());
     }
 

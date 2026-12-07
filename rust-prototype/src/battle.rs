@@ -4916,10 +4916,11 @@ impl Battle {
         // E-1d (D-370): every move is the engine's, which checks what stops a Pokémon before its move itself
         // (attackcanceler, AtkCanceller_UnableToUseMove). A move it does not claim is an error, never another rule.
         let all = engine_data()?;
-        if !crate::engine::claims(all, &id, self.split) {
-            return Err(format!("{id} is not on the battle engine yet"));
+        if crate::engine::claims(all, &id, self.split) {
+            crate::engine::run_move_or_fail(self, all, 1, slot, false, None)?;
+        } else {
+            crate::engine::move_failed(self, 1, slot, None, &format!("{id} is not on the battle engine yet"));
         }
-        crate::engine::run_move_in_turn(self, all, 1, slot, false)?;
         if self.mons[0].hp == 0 || self.mons[1].hp == 0 {
             self.resolve_turn_faints(data, 1)?;
         } else {
@@ -5381,7 +5382,7 @@ impl Battle {
             let later = target != actor && turn.order[turn.pos..].contains(&target);
             // A move at its user keeps a single battle's run (the script sets its own target).
             let at = if target == actor { None } else { Some(target) };
-            crate::engine::run_move_at(self, all, actor, slot, later, at)?;
+            crate::engine::run_move_or_fail(self, all, actor, slot, later, at)?;
             self.report_double_faints(&mut turn.reported);
             // HandleAction_TryFinish: the faints are handled now, not at the turn's end.
             if self.turn_faints(turn)? {
@@ -5674,9 +5675,6 @@ impl Battle {
             // E-1d (D-370): every move is the engine's, which checks what stops a Pokémon before its move itself
             // (attackcanceler, AtkCanceller_UnableToUseMove). A move it does not claim is an error, never another rule.
             let all = engine_data()?;
-            if !crate::engine::claims(all, &id, self.split) {
-                return Err(format!("{id} is not on the battle engine yet"));
-            }
             // HandleAction_UseMove (battle_main.c 3994-3999): an ENCORE set earlier this turn takes hold now, as
             // long as the move is still in its slot; a locked move and STRUGGLE go first.
             let slot = if self.locked_slot(actor).is_some() || self.mons[actor].moves.get(slots[actor]).map(String::as_str) == Some(STRUGGLE) {
@@ -5684,7 +5682,11 @@ impl Battle {
             } else {
                 self.encore_slot(actor).unwrap_or(slots[actor])
             };
-            crate::engine::run_move_in_turn(self, all, actor, slot, actor == first)?;
+            if crate::engine::claims(all, &id, self.split) {
+                crate::engine::run_move_or_fail(self, all, actor, slot, actor == first, None)?;
+            } else {
+                crate::engine::move_failed(self, actor, slot, None, &format!("{id} is not on the battle engine yet"));
+            }
             // A faint ends the turn's actions; the end of the turn and the faint are resolved after the loop
             // (resolve_turn_faints, BL-3144).
             if self.mons[0].hp == 0 || self.mons[1].hp == 0 {
