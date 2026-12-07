@@ -2402,6 +2402,11 @@ fn hud(
     } else {
         String::new()
     };
+    // The page's speaker (field_hud::speaker_split): "NAME: ..." gives the chip and loses the prefix; BLUE and RED show the save's names.
+    let split = s.game.dialogue.as_ref().filter(|_| !p.menu).map(|(name, lines, i)| field_hud::speaker_split(name, &lines[*i], session.state.player_name(), session.state.rival_name()));
+    if let Some((_, rest)) = &split {
+        body = field_hud::reading(rest, pad_ui, &pad, field.choice()).0;
+    }
     let said = body.len();
     if p.speed_hint.left > 0. && !p.menu {
         let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
@@ -2439,7 +2444,7 @@ fn hud(
         text.0 = body;
     }
     // The speaker's chip, while someone speaks.
-    let name = s.game.dialogue.as_ref().filter(|_| !p.menu).map_or("", |d| d.0.as_str());
+    let name = split.as_ref().map_or("", |(chip, _)| chip.as_str());
     for mut t in &mut speaker {
         if t.0 != name {
             t.0 = name.to_string();
