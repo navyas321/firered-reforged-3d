@@ -5294,6 +5294,22 @@ pub(super) fn update(
                             session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
                         }
                         "CloseLink" => {}
+                        // The Seven Island house's e-Reader trainer, with none stored (battle_tower.c): ValidateEReaderTrainer finds the saved trainer
+                        // empty (checksum 0) and answers 1, so the old woman says her own line and no trainer visits. The rest are reached only
+                        // for a stored trainer: with an empty one the name and the greeting are empty, the party chooser is declined (0: her
+                        // "Oh, you won't battle?"), and the battle and the party cut to three never start.
+                        "ValidateEReaderTrainer" => {
+                            session.state.events.var_set(destination.unwrap_or(0x800d), 1)?;
+                        }
+                        "ChooseHalfPartyForBattle" => {
+                            session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
+                        }
+                        "BufferEReaderTrainerName" => {
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = String::new();
+                            }
+                        }
+                        "BufferEReaderTrainerGreeting" | "SetEReaderTrainerGfxId" | "StartSpecialBattle" | "ReducePlayerPartyToThree" => {}
                         // The save prompt before a link (start_menu.c Field_AskSaveTheGame, task50_save_game): FireRed's own SAVE dialog opens over the
                         // field, the script waits (`waitstate`), and VAR_RESULT says TRUE when a game was saved, FALSE when the player said no.
                         "Field_AskSaveTheGame" => {
@@ -8406,6 +8422,17 @@ mod chooser_tests {
         panic!("{script} did not end: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
     }
 
+    /// The Seven Island house's old woman with no e-Reader trainer stored (no e-Reader here): ValidateEReaderTrainer says so as FireRed's
+    /// own function does (battle_tower.c, an empty trainer), and her script says her own line about watching battles, never the closed line
+    /// and never a challenge from a visiting trainer.
+    #[test]
+    fn the_seven_island_old_woman_with_no_ereader_trainer_says_her_own_line() {
+        let mut app = app_in("SevenIsland_House_Room1", &[("CHARMANDER", 8)], &[], &[]);
+        let said = talk(&mut app, "SevenIsland_House_Room1_EventScript_OldWoman", &[], Pick::Cancel).said.join("
+");
+        assert!(said.contains("I may not look like much now") && !said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE), "{said}");
+        assert_eq!(app.world().resource::<Session>().state.events.var_get(0x800d).unwrap(), 1, "ValidateEReaderTrainer: 1, no trainer");
+    }
     /// The three attendants upstairs in a Pokemon Center, by A on each, with no link partner and no Wireless Adapter: FireRed's own lines
     /// (cable_club.inc), never the "closed for now" line, and no script leads the player to the link rooms (whose doors are gone from the
     /// world). The Direct Corner attendant offers the cable rooms and, on CANCEL, says FireRed's "Please do visit again."
