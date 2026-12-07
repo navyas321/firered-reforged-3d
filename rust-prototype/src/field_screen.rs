@@ -5248,7 +5248,9 @@ pub(super) fn update(
                         // and no Wireless Adapter is plugged in (IsWirelessAdapterConnected), so the Union Room attendant says FireRed's
                         // "adapter not connected" line and the Direct Corner attendant offers the cable rooms (cable_club.inc). CloseLink ends a
                         // link that was never opened.
-                        "IsBadEggInParty" | "DoesPartyHaveEnigmaBerry" | "IsWirelessAdapterConnected" => session.state.events.var_set(destination.unwrap_or(0x800d), 0)?,
+                        "IsBadEggInParty" | "DoesPartyHaveEnigmaBerry" | "IsWirelessAdapterConnected" => {
+                            session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
+                        }
                         "CloseLink" => {}
                         // NameRaterWasNicknameChanged (field_specials.c 1619): whether slot 0x8004's name is no longer the one
                         // ChangePokemonNickname kept in the third string.
