@@ -62,12 +62,7 @@ SEVII = re.compile(r'^(OneIsland_PokemonCenter_1F|MtEmber_Exterior|MtEmber_RubyP
 # Maps of the patterns above that are NOT in the game (data/world.json has no map with that source): not walked. The test fails
 # when a map is missing from the game and not named here, and when a map named here is in the game after all.
 NOT_IN_THE_GAME = {
-    'CeruleanCity_PokemonCenter_2F': "the Center's second floor (Cable Club): Cerulean has no 2F in the game (three Centers have one: Viridian, Pewter, Route 4)",
-    'VermilionCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
-    'SaffronCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
     'Route6_UnusedHouse': 'the unused house of Route 6 (FireRed never links a door to it)',
-    'FuchsiaCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
-    'CinnabarIsland_PokemonCenter_2F': "the Center's second floor (Cable Club)",
     'Route19_UnusedHouse': 'the unused house of Route 19 (FireRed never links a door to it)',
     'Route23_UnusedHouse': 'the unused house of Route 23 (FireRed never links a door to it)',
 }
@@ -519,12 +514,12 @@ class Coverage(unittest.TestCase):
         league = [m for m in self.maps if LEAGUE.match(m)]
         isles = [m for m in self.maps if ISLES.match(m)]
         sevii = [m for m in self.maps if SEVII.match(m)]
-        self.assertEqual(len(first), 50, "the built story's maps in the game: the first part's 37 and 0.12.0's stretch's 13 (Cerulean City, Routes 24 and 25)")
-        self.assertEqual(len(stretch), 51, "the stretch to the THUNDERBADGE in the game: 53 of the decompilation, less two named in NOT_IN_THE_GAME")
+        self.assertEqual(len(first), 51, "the built story's maps in the game: the first part's 37 and 0.12.0's stretch's 13 (Cerulean City, Routes 24 and 25)")
+        self.assertEqual(len(stretch), 52, "the stretch to the THUNDERBADGE in the game: 53 of the decompilation, less two named in NOT_IN_THE_GAME")
         self.assertEqual(len(tower), 7, "the Pokemon Tower's floors in the game: 1F to 7F, all of the decompilation's")
-        self.assertEqual(len(soul), 36, "stretch 5 in the game: 37 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
-        self.assertEqual(len(marsh), 23, "stretch 6 in the game: 24 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
-        self.assertEqual(len(volcano), 21, "stretch 7 in the game: 23 of the decompilation, less the Center's Cable Club floor and Route 19's unused house named in NOT_IN_THE_GAME")
+        self.assertEqual(len(soul), 37, "stretch 5 in the game: 37 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
+        self.assertEqual(len(marsh), 24, "stretch 6 in the game: 24 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
+        self.assertEqual(len(volcano), 22, "stretch 7 in the game: 23 of the decompilation, less the Center's Cable Club floor and Route 19's unused house named in NOT_IN_THE_GAME")
         self.assertEqual(len(league), 13, "stretch 8 in the game: 14 of the decompilation, less Route 23's unused house named in NOT_IN_THE_GAME")
         self.assertEqual(len(isles), 24, "Navel Rock's 22 maps and Birth Island's two, all of the decompilation's")
         self.assertEqual(len(sevii), 22, "the Sevii story's maps in the game: Celio's Center, Mt. Ember's exterior and the Ruby Path (8), the Sapphire Room, Five Isle Meadow, the Warehouse, the Lost Cave room, Resort Gorgeous (2), the Game Corner, the Berry Forest, Three Island's house, Four Island (2), the Water Labyrinth")

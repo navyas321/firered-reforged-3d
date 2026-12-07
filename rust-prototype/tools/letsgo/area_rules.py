@@ -66,17 +66,52 @@ def cave_holes(holes, res, standable):
     return [[bool(v) and standable(i // res, j // res) for i, v in enumerate(row)] for j, row in enumerate(holes)]
 
 
-def ladder_moves(ladders, warps, reach=LADDER_REACH):
+def hole_anchors(holes, res):
+    """G4 (the owner: Mt. Moon's ladder sits off the hole): the places of the openings Let's Go's own ground has, one per connected run of hole samples
+    (`holes`: [row][column] of booleans, `res` samples to a tile): the middle of the run, in tiles (a sample (i, j) covers x from i / res - 0.5)."""
+    seen, out = set(), []
+    for j, row in enumerate(holes):
+        for i, v in enumerate(row):
+            if not v or (i, j) in seen:
+                continue
+            run, todo = [], [(i, j)]
+            seen.add((i, j))
+            while todo:
+                a, b = todo.pop()
+                run.append((a, b))
+                for na, nb in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
+                    if 0 <= nb < len(holes) and 0 <= na < len(holes[nb]) and holes[nb][na] and (na, nb) not in seen:
+                        seen.add((na, nb))
+                        todo.append((na, nb))
+            out.append((sum((a + 0.5) / res - 0.5 for a, _ in run) / len(run), sum((b + 0.5) / res - 0.5 for _, b in run) / len(run), len(run)))
+    return out
+
+
+def ladder_foot(ladder, anchors, reach=LADDER_REACH):
+    """G4: where a ladder stands: the middle of the opening it is set in (the nearest of `anchors` within `reach` of its model's middle), else the model's
+    own middle, which leans to the side its frame and rungs are on and leaves the ladder off the hole."""
+    cx, cz = ladder['centre']
+    near = [(math.hypot(x - cx, z - cz), (x, z)) for x, z, _ in anchors or []]
+    near = [n for n in near if n[0] <= reach]
+    return min(near)[1] if near else (cx, cz)
+
+
+def ladder_moves(ladders, warps, reach=LADDER_REACH, anchors=None):
     """MC-3: each ladder (a thing: `centre` is its foot in tiles) paired, nearest first and one to one, with a FireRed warp
     (`warps`: [(cell, destination map)], the ones to another floor of the same cave) within `reach`. Returns
-    ({ladder index: (warp cell, (dx, dz) the move that puts its foot on the cell)}, [warps with no ladder])."""
-    pairs = sorted((math.hypot(t['centre'][0] - c[0], t['centre'][1] - c[1]), i, j)
+    ({ladder index: (warp cell, (dx, dz) the move that puts its foot on the cell)}, [warps with no ladder]).
+    G4: with `anchors` (hole_anchors of the model's ground) the foot is the middle of the hole the ladder is set in, and the move only takes out
+    the model's lean: the ladder stays in its hole, which the ground keeps where it is, and the warp is the cell that hole lies in (within `reach`)."""
+    foot = [ladder_foot(t, anchors) for t in ladders]
+    pairs = sorted((math.hypot(foot[i][0] - c[0], foot[i][1] - c[1]), i, j)
                    for i, t in enumerate(ladders) for j, (c, _) in enumerate(warps))
     used_i, used_j, out = set(), set(), {}
     for d, i, j in pairs:
         if d <= reach and i not in used_i and j not in used_j:
             c = warps[j][0]
-            out[i] = (tuple(c), (c[0] - ladders[i]['centre'][0], c[1] - ladders[i]['centre'][1]))
+            held = foot[i] != tuple(ladders[i]['centre'])
+            to = foot[i] if held else (c[0], c[1])
+            out[i] = (tuple(c), (to[0] - ladders[i]['centre'][0], to[1] - ladders[i]['centre'][1]))
             used_i.add(i)
             used_j.add(j)
     return out, [tuple(warps[j][0]) for j in range(len(warps)) if j not in used_j]
