@@ -498,16 +498,17 @@ def building_floor(parts, k, dy, low=None):
     return k * low + dy
 
 
-def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=1.0, kz=1.0, low=None):
-    """R2: the samples (i, j) of a height grid (`res` per cell, sample (i, j) at x = (i + 0.5) / res - 0.5) under the foundation of a placed building:
-    inside the plan of a triangle of it that stands within SILL_BAND of its lowest point (a light-table sheet lies on the ground: not a wall)."""
-    if low is None:
-        low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
-    out = set()
+def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=1.0, kz=1.0):
+    """R2: {(i, j): y} for the samples of a height grid (`res` per cell, sample (i, j) at x = (i + 0.5) / res - 0.5) under a placed building: inside the
+    plan of a triangle of it, y the lowest vertex of the PART that triangle belongs to, after scaling and lifting (the lowest of the parts over a
+    sample): where the ground under that part must stop. A light-table sheet lies on the ground: not a wall."""
+    out = {}
     for p in parts:
-        for n, tri in p['tris']:
-            if scenery_kinds.kind(n) == 'walk' or min(v[1] for v in tri) - low > SILL_BAND:
-                continue
+        tris = [(n, tri) for n, tri in p['tris'] if scenery_kinds.kind(n) != 'walk']
+        if not tris:
+            continue
+        y_part = k * min(v[1] for _, tri in tris for v in tri) + dy
+        for n, tri in tris:
             t = [_world(v, src_face, dst_face, k, dy, kx, kz) for v in tri]
             xs, zs = [v[0] for v in t], [v[2] for v in t]
             i0, i1 = int(math.floor((min(xs) + 0.5) * res)), int(math.floor((max(xs) + 0.5) * res))
@@ -522,42 +523,48 @@ def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=
                     x = (i + 0.5) / res - 0.5
                     u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / den
                     v_ = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / den
-                    if u >= 0 and v_ >= 0 and u + v_ <= 1:
-                        out.add((i, j))
+                    if u >= 0 and v_ >= 0 and u + v_ <= 1 and y_part < out.get((i, j), 1e9):
+                        out[(i, j)] = y_part
     return out
 
 
 def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apron_cells, kx=1.0, kz=1.0, ease=GROUND_EASE):
-    """R2 (receipts 12-06 #7, Route 4's Center with the grass through its front wall): the ground meets a placed building, never covers it. Under its
-    foundation and on the cells of its door's apron (`apron_cells`: the entry's own and the one in front) the ground is set down to the building's
-    floor wherever it stands above it; beyond that it eases back to its own height over `ease` cells (a straight line, lowering only). Mutates `grid`
-    (rows of samples) and returns the set of samples it changed."""
+    """R2 (receipts 12-06 #7, Route 4's Center with the grass through its front wall): the ground meets a placed building, never covers it. Under each
+    part of it the ground is set down to that part's own lowest vertex wherever it stands above it, whatever the slope; on the cells of its door's
+    apron (`apron_cells`: the entry's own and the one in front) to the building's floor (its lowest vertex); beyond that it eases back to its own height
+    over `ease` cells (a straight line, lowering only, towards the nearest of those heights). Mutates `grid` (rows of samples) and returns the set of
+    samples it changed."""
     floor = building_floor(parts, k, dy)
-    base = foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx, kz)
-    # (its edge too: a wall's foot stands on the line between the foundation's last sample and the next, which the ease must not lift)
-    base |= {(i + di, j + dj) for i, j in base for di in (-1, 0, 1) for dj in (-1, 0, 1) if 0 <= i + di < width * res and 0 <= j + dj < height * res}
+    target = foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx, kz)
     for cx, cz in apron_cells:
         for j in range(max(0, cz * res), min(height * res, (cz + 1) * res)):
             for i in range(max(0, cx * res), min(width * res, (cx + 1) * res)):
-                base.add((i, j))
-    changed, seen, frontier = set(), set(base), set(base)
-    for i, j in base:
-        if grid[j][i] > floor + 1e-6:
-            grid[j][i] = floor
+                target[(i, j)] = min(floor, target.get((i, j), floor))
+    # (its edge too: a wall's foot stands on the line between the last sample under it and the next, which the ease must not lift)
+    for (i, j), y in list(target.items()):
+        for di in (-1, 0, 1):
+            for dj in (-1, 0, 1):
+                q = (i + di, j + dj)
+                if 0 <= q[0] < width * res and 0 <= q[1] < height * res and y < target.get(q, 1e9):
+                    target[q] = y
+    changed, seen, frontier = set(), set(target), dict(target)
+    for (i, j), y in target.items():
+        if grid[j][i] > y + 1e-6:
+            grid[j][i] = y
             changed.add((i, j))
     steps = int(round(ease * res))
     for n in range(1, steps + 1):
-        nxt = set()
-        for i, j in frontier:
+        nxt = {}
+        for (i, j), y in frontier.items():
             for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 q = (i + di, j + dj)
                 if q in seen or not (0 <= q[0] < width * res and 0 <= q[1] < height * res):
                     continue
                 seen.add(q)
-                nxt.add(q)
+                nxt[q] = y
                 old = grid[q[1]][q[0]]
-                if old > floor + 1e-6:
-                    new = floor + (old - floor) * n / (steps + 1)
+                if old > y + 1e-6:
+                    new = y + (old - y) * n / (steps + 1)
                     if new < old - 1e-6:
                         grid[q[1]][q[0]] = new
                         changed.add(q)

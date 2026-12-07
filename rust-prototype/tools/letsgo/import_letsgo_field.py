@@ -1688,7 +1688,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
     report['sunk_parts'] = []
     changed_by_buildings = set()
     for pl, rec_m, e_m, d_m in meet_jobs:
-        if pl.get('cells') is None:
+        if pl.get('cells') is None or e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: the hill is not ground over a floor)
             continue
         parts_m = [p_ for p_ in models.aparts(rec_m) if p_['key'] in pl['keep']]
         if not parts_m:
@@ -1709,6 +1709,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         reshaped = near_b if reshaped is None else [[a_ or b_ for a_, b_ in zip(ra_, rb_)] for ra_, rb_ in zip(reshaped, near_b)]
         log(f'{mid}: R2 the ground meets the buildings: {len(changed_by_buildings)} height sample(s) set down')
     for pl, rec_m, e_m, d_m in meet_jobs:
+        if e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: its parts are below the hill's ground by design)
+            continue
         parts_m = [p_ for p_ in models.aparts(rec_m) if p_['key'] in pl['keep']]
         kx_m, kz_m = pl.get('axis') or (1.0, 1.0)
         for node_m, depth_m in area_rules.sunk_parts(parts_m, pl['src'], pl['dst'], pl['scale'], pl['dy'], ground_final, kx_m, kz_m):
