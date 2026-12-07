@@ -51,3 +51,19 @@ def test_sf15_a_tree_on_a_blocked_cell_is_scaled_down_until_its_crown_leaves_the
     assert f is not None and f['before'] > 0
     assert f['after'] == 0 or f['kx'] == 0.85          # cleared, or best at the 15% limit (logged for a decision)
     assert 0.85 <= f['kx'] == f['kz'] <= 1.0
+
+def test_k1_a_gates_walk_material_roof_counts_when_strict_and_a_walk_part_that_touches_a_building_is_its_own():
+    # Maps batch 1 (the report's own measure): a roof or step drawn with a `walk` material stands over the cells one walks on all the same.
+    fm = dict(tiles=['........', '........', '..XX....', '........', '........'])
+    ground = lambda x, z: 0.0
+    house = wall_box(1.6, 3.4, 1.6, 2.4)
+    roof = wall_box(1.6, 3.4, 2.6, 4.0, h=1.0)
+    roof.update(key=(0, 1), kind='walk')
+    roof['tris'] = [('lighttable', t) for _, t in roof['tris']]
+    plain = area_rules.footprint_fit([house, roof], fm, ground)
+    strict = area_rules.footprint_fit([house, roof], fm, ground, strict=True)
+    assert plain is None, 'before: the walk material is not counted'
+    assert strict is not None and strict['before'] > 0
+    assert len(area_rules.building_clusters([house, roof], strict=True)) == 1
+    assert [len(c) for c in area_rules.building_clusters([house, roof])] == [1]
+    assert area_rules.building_clusters([roof], strict=True) == []

@@ -108,7 +108,7 @@ def part_kind(p, cave):
         return max(standing, key=standing.get)
     if count.get('ladder'):
         return 'ladder'      # MC-3
-    if re.search(r'_gate\d+_group', p['path'] or ''):
+    if re.search(r'_gate\d+_group', p.get('path') or ''):
         return 'building'      # S-19: a gate's roof is drawn with a light-table material (a 'walk' one): it is still the gate's
     for k in ('water', 'walk'):
         if k in count:
@@ -120,7 +120,7 @@ def notice_boards(parts):
     """BL-3264: the parts of Let's Go's notice board (a node `signboard_keiziban`). Of it only the glass pane reached the
     game's files and hung in the air beside FireRed's sign: none of it is drawn, and the game stands its signpost on
     FireRed's sign cell."""
-    return {p['key'] for p in parts if any(s.startswith('signboard_keiziban') for s in (p['path'] or '').split('/'))}
+    return {p['key'] for p in parts if any(s.startswith('signboard_keiziban') for s in (p.get('path') or '').split('/'))}
 
 
 def model_parts(m, root, cave, decode):
@@ -449,10 +449,12 @@ FIT_SCALES = (1.0, 0.85, 0.9, 0.95, 1.05, 1.1, 1.15)    # ... and scales it alon
 DOOR_BEHAVIOURS = (96, 98, 99, 101)                      # a door or warp cell under a building's face is not a fault
 
 
-def building_clusters(parts):
-    """SF-14: the building parts side by side (their boxes within a quarter tile of each other) as one building: [[part]]."""
+def building_clusters(parts, strict=False):
+    """SF-14: the building parts side by side (their boxes within a quarter tile of each other) as one building: [[part]]. `strict`
+    (maps batch 1): the steps, thresholds and roofs a building draws with a `walk` material are its own too, when they touch it."""
     # (a part the model draws as a prop but is as big as a house is one of its walls: the gate, lab and dojo parts of Saffron)
-    parts = [p for p in parts if p['kind'] in ('building', 'door') or (p['kind'] == 'prop' and max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) >= 1.5)]
+    solid = lambda p: p['kind'] in ('building', 'door') or (p['kind'] == 'prop' and max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) >= 1.5)
+    parts = [p for p in parts if solid(p) or (strict and p['kind'] == 'walk' and not world_fit.walk_through(p.get('path') or '') and 'fence' not in (p.get('path') or '').lower())]
     parent = list(range(len(parts)))
 
     def find(i):
@@ -468,16 +470,21 @@ def building_clusters(parts):
     out = {}
     for i, p in enumerate(parts):
         out.setdefault(find(i), []).append(p)
-    return list(out.values())
+    # a `walk` part alone (a path, a mat) is no building: only the ones that touch a building's parts are kept
+    return [c for c in out.values() if not strict or any(solid(p) for p in c)]
 
 
-def _cover(cluster, fm, ground, free, cx=None, cz=None):
-    """The open-cell cover of a cluster of parts: (cells_at(dx, dz, kx, kz), cx, cz, pts); None with no standing sample."""
+def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False):
+    """The open-cell cover of a cluster of parts: (cells_at(dx, dz, kx, kz), cx, cz, pts); None with no standing sample. `strict` (maps
+    batch 1): the report's own measure, every triangle but a walk-through one (tall grass, flowers) or a fence: a gate's roof and steps
+    are drawn with a `walk` material and stand over the cells one walks on all the same."""
     import numpy as np
     pts = []
     for p in cluster:
         for n, tri in p['tris']:
-            if scenery_kinds.kind(n) == 'walk':
+            if strict and (world_fit.walk_through(p.get('path') or '') or 'fence' in (p.get('path') or '').lower()):
+                continue
+            if not strict and scenery_kinds.kind(n) == 'walk':
                 continue
             g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
             if max(v[1] for v in tri) - g > world_fit.HIGH and min(v[1] for v in tri) - g <= world_fit.OVERHEAD:
@@ -508,12 +515,12 @@ def _cover(cluster, fm, ground, free, cx=None, cz=None):
     return cells_at, cx, cz
 
 
-def footprint_fit(cluster, fm, ground, free=()):
+def footprint_fit(cluster, fm, ground, free=(), strict=False):
     """SF-14 (the footprint fit of a building no door places): a building whose standing walls cover a cell one walks on is moved
     by up to two cells and scaled along one axis by up to 15% (about its middle) to the placement that covers the fewest such
     cells (`free`: door cells, never counted); 0 left is a fit. Returns dict(dx, dz, kx, kz, cx, cz, before, after, parts) with the
     smallest change that reaches the fewest cells, or None when the building covers none to begin with."""
-    cov = _cover(cluster, fm, ground, free)
+    cov = _cover(cluster, fm, ground, free, strict=strict)
     if cov is None:
         return None
     cells_at, cx, cz = cov
@@ -532,7 +539,7 @@ def footprint_fit(cluster, fm, ground, free=()):
     return out
 
 
-def tree_fit(parts, fm, ground, free=()):
+def tree_fit(parts, fm, ground, free=(), strict=False):
     """SF-15: a tree whose trunk stands on a cell FireRed blocks, with parts below head height over a cell one walks on: centred on
     its trunk's cell and scaled down on the ground (x and z, about the cell's middle) by up to 15% to the first scale that leaves
     none. Returns dict(dx, dz, kx, kz, cx, cz, before, after) (after 0 is a fit; the largest scale that reaches the fewest cells
@@ -541,7 +548,7 @@ def tree_fit(parts, fm, ground, free=()):
     tx = sum(p['centre'][0] for p in trunks) / len(trunks)
     tz = sum(p['centre'][1] for p in trunks) / len(trunks)
     cx, cz = float(round(tx)), float(round(tz))
-    cov = _cover(parts, fm, ground, free, cx, cz)
+    cov = _cover(parts, fm, ground, free, cx, cz, strict=strict)
     if cov is None:
         return None
     cells_at, _, _ = cov
@@ -692,12 +699,16 @@ FILL_SCALES = (1.0,)          # SF-6a: a fill keeps its size: the nearest thing 
 FILL_SHRINK = (0.75,)         # the cells one walks on; only if none can, the nearest at 0.75 (its count reported)
 
 
+_STRICT_FILL = False   # set by fill(strict=True): footprint() then counts what the report counts
+
+
 def footprint(t, k):
     """Where a thing reaches when its middle is on cell (0, 0) and its foot at height 0, scaled by k on all axes
     about its foot: {(dx, dz): [(sample x, sample z, height)]} of its points up to 3 cells above head height (whole
     cell offsets keep the samples; blocks_walk measures them against each cell's own ground)."""
     cache = t.setdefault('_foot', {})
-    if k not in cache:
+    key = (k, _STRICT_FILL)
+    if key not in cache:
         low = min(v[1] for p in t['parts'] for _, tri in p['tris'] for v in tri)
         cx, cz = t['centre']
         cells = {}
@@ -706,8 +717,13 @@ def footprint(t, k):
                 q = [((v[0] - cx) * k, (v[1] - low) * k, (v[2] - cz) * k) for v in tri]
                 for sx, sz, y in world_fit.low_points(q, -3.0, world_fit.HEAD + 3.0):
                     cells.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), []).append((sx, sz, y))
-        cache[k] = cells
-    return cache[k]
+                if _STRICT_FILL and t['kind'] != 'fence' and max(v[1] for v in q) > world_fit.HIGH and min(v[1] for v in q) <= world_fit.OVERHEAD:
+                    # the report's own measure (maps batch 1): a triangle that stands above a quarter tile and starts no higher than
+                    # head height (2.0) covers all of its footprint: a crown sloping up from 1.0 covers the cell under its low edge
+                    for sx, sz in world_fit.tri_samples(q):
+                        cells.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), []).append((sx, sz, (world_fit.HIGH + world_fit.HEAD) / 2))
+        cache[key] = cells
+    return cache[key]
 
 
 def ways_in(fm):
@@ -768,7 +784,16 @@ def blocks_walk(fm, t, x, z, k, ground=None, taken=None, ways=()):
     """Whether a thing placed at cell (x, z), scaled by k, stands on a cell one walks on (SF-5a)."""
     return bool(reaches(fm, t, x, z, k, ground, taken, ways))
 
-def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0):
+def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, strict=False):
+    global _STRICT_FILL
+    _STRICT_FILL = strict
+    try:
+        return _fill(fm, cover, things_by_model, rocks_by_model, ground, min_rock)
+    finally:
+        _STRICT_FILL = False
+
+
+def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0):
     """SF-6, S-3: each blocking cell under half covered gets a thing of its kind (the map's own models first, then the
     same area's, then any; nearest first) at its own size, the first whose low geometry stands on no cell one walks
     on and covers no way in (SF-5a, SF-6a, ways_in); if none can, the first of them at 0.75 that does; if none does,
