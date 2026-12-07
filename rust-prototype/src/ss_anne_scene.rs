@@ -288,3 +288,27 @@ mod tests {
         assert!(!d.active() && !d.begun() && d.boat_offset() == 0);
     }
 }
+
+/// S10 (design/SSANNE-whole-fix.md): the camera while the departure runs, framed as `exhibit.framed` frames a thing: the eye on the
+/// gangway `FRAME_BACK` cells north of the player and `FRAME_UP` cells up, looking south over him at the hull's middle, which it turns
+/// with as the ship slides out. Returns (eye, target) in world cells.
+pub const FRAME_BACK: f32 = 9.;
+pub const FRAME_UP: f32 = 6.;
+pub fn departure_framing(player: (f32, f32), ship_middle: (f32, f32)) -> ((f32, f32, f32), (f32, f32, f32)) {
+    ((player.0, FRAME_UP, player.1 - FRAME_BACK), (ship_middle.0, 1.0, ship_middle.1))
+}
+
+#[cfg(test)]
+mod framing_tests {
+    use super::*;
+
+    /// The eye stands north of the player and above, looks south at the hull, and turns with the ship's middle as it sails west.
+    #[test]
+    fn the_departure_camera_stands_north_looks_south_and_turns_with_the_ship() {
+        let (eye, target) = departure_framing((32., 13.), (30., 16.5));
+        assert!(eye.2 < 13. - 8.9 && eye.1 > 5.9, "about 9 north and 6 up: {eye:?}");
+        assert!(target.2 > eye.2, "looking south");
+        let (_, later) = departure_framing((32., 13.), (22., 16.5));
+        assert!(later.0 < target.0, "the view turns west with the ship");
+    }
+}

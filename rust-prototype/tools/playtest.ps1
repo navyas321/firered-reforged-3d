@@ -57,11 +57,11 @@
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
     [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
-    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 100, [switch]$RunOne, [switch]$Check,
+    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 100, [int]$TourFrom = 0, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
     [string]$Line = '', [string]$Class = 'code', [string]$By = '', [string]$Reason = '', [string]$Pr = '',
-    [string]$State = '', [string]$After = '', [switch]$Made, [string]$File = '', [string]$Out = '', [string]$Commit = ''
+    [string]$State = '', [string]$After = '', [switch]$Made, [string]$File = '', [string]$Out = ''
 )
 $ErrorActionPreference = 'Stop'
 $Tools = $PSScriptRoot
@@ -84,6 +84,7 @@ $MaxLegRuns = 12
 $DefaultAssets = Join-Path $FB 'tail-wt\rust-prototype\output-smoke'
 if ($Only) { $Only = @($Only | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }) }
 . (Join-Path $Tools 'pc-lock.ps1')
+. (Join-Path $Tools 'exe-stamp.ps1')
 
 # ---------------------------------------------------------------- small helpers
 
@@ -468,7 +469,7 @@ if ($RunOne) {
     }
     $run = $null
     try {
-        $args2 = @{ Mode = $s.mode; Arguments = @($s.arguments); Commit = $s.commit; TimeoutSeconds = [int]$s.timeout }
+        $args2 = @{ Mode = $s.mode; Arguments = @($s.arguments); TimeoutSeconds = [int]$s.timeout }
         if ($s.no_result) { $args2.NoResult = $true }
         if ($s.standin) {
             $shell = (Get-Command powershell.exe).Source
@@ -476,6 +477,7 @@ if ($RunOne) {
             $args2.Arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $s.standin) + @($s.arguments)
             $args2.RunDir = $s.dir
             $args2.InPlace = $true
+            $args2.StampFrom = $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE
         } else {
             $args2.Exe = $s.exe
             $args2.Assets = $s.assets
@@ -655,15 +657,20 @@ function Get-ExePath {
     if (-not $e) { throw 'no game: give -Exe <the build> (or write its path into FB\playtest\exe.txt)' }
     return (Resolve-Path -LiteralPath $e).Path
 }
+# The stamp of a build is what its exe says (tools/exe-stamp.ps1): read from the file, never worked out from a worktree,
+# never typed. A check that runs no game (the whole test set) has no exe: its folder is named "no-exe".
 $script:Stamps = @{}
-# The stamp a game built in this worktree carries (run-smoke.ps1 works it out as build.rs does).
-function Get-BuildStamp([string]$W = $Wt) {
-    if ($Commit) { return $Commit }
-    if ($script:Stamps.ContainsKey($W)) { return $script:Stamps[$W] }
-    $rs = Join-Path $W 'rust-prototype\tools\run-smoke.ps1'
-    $c = "$(& $rs -Mode check -PrintCommit)".Trim()
-    $script:Stamps[$W] = $c
-    return $c
+function Get-BuildStamp([string]$ExePath = '') {
+    # The runner's own test plays a stand-in program that carries no stamp: the test writes a file that does.
+    if ($env:FR3D_PLAYTEST_STANDIN) { return (Get-ExeStamp $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE) }
+    if (-not $ExePath) { $ExePath = Join-Path $Wt 'rust-prototype\target\release\firered-native-prototype.exe' }
+    if (-not (Test-Path -LiteralPath $ExePath)) { return 'no-exe' }
+    if (-not $script:Stamps.ContainsKey($ExePath)) {
+        $c = Get-ExeStamp $ExePath
+        if (-not $c) { throw "the exe $ExePath carries no build stamp (built before FR3D-BUILD-STAMP); build it again" }
+        $script:Stamps[$ExePath] = $c
+    }
+    return $script:Stamps[$ExePath]
 }
 # A job names its own worktree, exe and import: a proof of a pull request's build and a leg of the round's build can share a hold.
 function New-Job([hashtable]$H) {
@@ -673,7 +680,7 @@ function New-Job([hashtable]$H) {
         Set-Prop $job 'exe' $script:RoundExe
         Set-Prop $job 'assets' $script:AssetsDir
     }
-    $stamp = Get-BuildStamp "$($job.wt)"
+    $stamp = Get-BuildStamp "$($job.exe)"
     $stamp12 = $stamp.Substring(0, [Math]::Min(12, $stamp.Length))
     $buildDir = Join-Path $RunsDir $stamp12
     $safe = ($job.name -replace '[^\w-]+', '_')
@@ -771,17 +778,6 @@ function Test-ExeHas([string]$Path, [string]$Needle) {
     } finally { $fs.Dispose() }
     return $false
 }
-# The exe must carry the stamp of the worktree it is said to be built from (run-smoke refuses a result of another build only after the run).
-$script:ExeChecked = @{}
-function Test-JobExe($Job) {
-    if ($env:FR3D_PLAYTEST_STANDIN) { return '' }
-    $stamp = Get-CleanStamp "$($Job.commit)"
-    if (-not $stamp -or -not $Job.exe) { return '' }
-    $key = "$($Job.exe)|$stamp"
-    if (-not $script:ExeChecked.ContainsKey($key)) { $script:ExeChecked[$key] = (Test-ExeHas "$($Job.exe)" $stamp) }
-    if (-not $script:ExeChecked[$key]) { return "the exe $($Job.exe) was not built from $stamp (its stamp is not in the file); build from that worktree" }
-    return ''
-}
 function Invoke-StateMaker([string]$FromState, [string]$Leg, [string]$OutState, [string]$Tag, $Build, [string]$SkippedLeg = '', [string]$BugId = '') {
     $exePath = "$($Build.exe)"
     if (-not $env:FR3D_PLAYTEST_STANDIN -and -not (Test-ExeHas $exePath '--make-state')) { return 'this build has no --make-state (piece 4 is not in it)' }
@@ -801,9 +797,9 @@ function Invoke-StateMaker([string]$FromState, [string]$Leg, [string]$OutState, 
         if ($env:FR3D_PLAYTEST_STANDIN) {
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
             $env:FR3D_STORY_LEG = $Tag
-            $null = & $rs -Mode make-state -NoResult -Arguments (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $env:FR3D_PLAYTEST_STANDIN) + $a) -Exe (Get-Command powershell.exe).Source -RunDir $dir -InPlace -Commit $stamp -TimeoutSeconds 120
+            $null = & $rs -Mode make-state -NoResult -Arguments (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $env:FR3D_PLAYTEST_STANDIN) + $a) -Exe (Get-Command powershell.exe).Source -RunDir $dir -InPlace -StampFrom $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE -TimeoutSeconds 120
         } else {
-            $null = & $rs -Mode make-state -NoResult -Arguments $a -Exe $exePath -Assets "$($Build.assets)" -RunDir $buildDir -Name $name -Commit $stamp -TimeoutSeconds 300
+            $null = & $rs -Mode make-state -NoResult -Arguments $a -Exe $exePath -Assets "$($Build.assets)" -RunDir $buildDir -Name $name -TimeoutSeconds 300
         }
     } catch { return "the state-maker run failed: $($_.Exception.Message)" }
     if (-not (Test-Path -LiteralPath $OutState)) { return 'the state-maker wrote no state' }
@@ -1187,8 +1183,6 @@ function Invoke-Round {
             # One job's trouble is that job's own: it is refused with its reason and the others go on; the wait below is always reached.
             try {
                 if (Test-Dirty "$($j.commit)") { $refused += [pscustomobject]@{ job = $j; why = "the build $($j.commit) has uncommitted changes; commit and build again" }; continue }
-                $why = Test-JobExe $j
-                if ($why) { $refused += [pscustomobject]@{ job = $j; why = $why }; continue }
                 if ($i -gt 0) {
                     Start-Sleep -Seconds 8
                     if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 1 }
@@ -1356,7 +1350,8 @@ function Invoke-ProveCheck($Found, $Rr) {
     $rec = $Found.Rec
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
     $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
-    $build = [pscustomobject]@{ exe = $(if ($isTest) { '' } else { (Get-ExePath) }); assets = $script:AssetsDir; commit = (Get-BuildStamp); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    $buildExe = if ($isTest) { '' } else { (Get-ExePath) }
+    $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     $o = Invoke-OneCheck $Rr $build
     if ($o.env_fault) { Say "PROVE $($rec.id): NOT DECIDED, $($o.verdict)"; return }
     $again = @("$($o.record)" -split ',') -contains "$($rec.id)"
@@ -1471,7 +1466,8 @@ function Invoke-SeedsCommand {
     if ($Only) { $ids = @($ids | Where-Object { $Only -contains $_ }) }
     if (-not $ids.Count) { Say 'seeds: the route file has no seeds'; return }
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
-    $build = [pscustomobject]@{ exe = (Get-ExePath); assets = $script:AssetsDir; commit = (Get-BuildStamp); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    $buildExe = Get-ExePath
+    $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     New-Item -ItemType Directory -Force -Path $StatesDir | Out-Null
     $hold = Enter-PcLock -Slot heavy -Job "playtest seeds"
     try {
@@ -1544,7 +1540,7 @@ function Invoke-TourCommand {
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
     $exe = Get-ExePath
     $rs = Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1'
-    $stamp = Get-BuildStamp
+    $stamp = Get-BuildStamp $exe
     $buildDir = Join-Path $RunsDir $stamp.Substring(0, [Math]::Min(12, $stamp.Length))
     $tourDir = Join-Path $MediaDir 'tour'
     New-Item -ItemType Directory -Force -Path $tourDir | Out-Null
@@ -1553,11 +1549,11 @@ function Invoke-TourCommand {
     $ctx = @{ leg = 'tour'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = '' }
     # No lock held across the tour: each batch's run-smoke takes the heavy slot itself and gives it back, so other jobs run between batches.
     try {
-        $from = 0; $n = 0; $script:tourOk = 0
+        $from = $TourFrom; $n = [int][Math]::Floor($TourFrom / $TourBatch); $script:tourOk = 0
         while ($from -lt $reachable.Count) {
             $name = 'tour-{0:D3}' -f $n
             $env:FR3D_RIDE_SMOKE = 'tourall'; $env:FR3D_TOUR_FROM = "$from"; $env:FR3D_TOUR_COUNT = "$TourBatch"
-            try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name $name -Commit $stamp -TimeoutSeconds 1200 | Out-Null; $script:tourOk++ }
+            try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name $name -TimeoutSeconds 1200 | Out-Null; $script:tourOk++ }
             catch { Say "tour batch ${n}: $(Get-Oneline "$($_.Exception.Message)" 200)" }
             finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_TOUR_FROM, Env:FR3D_TOUR_COUNT -ErrorAction SilentlyContinue }
             # Sheets from whatever pictures the batch left (a game that died mid-batch still gives the maps it did).
@@ -1607,7 +1603,7 @@ function Invoke-CensusCommand {
     Invoke-Init
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
     $exe = Get-ExePath
-    $stamp = Get-BuildStamp
+    $stamp = Get-BuildStamp $exe
     $buildDir = Join-Path $RunsDir $stamp.Substring(0, [Math]::Min(12, $stamp.Length))
     $dir = Join-Path $buildDir 'census'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -1637,7 +1633,7 @@ function Invoke-CensusCommand {
         $hold = Enter-PcLock -Slot heavy -Job 'playtest census captures'
         try {
             $env:FR3D_RIDE_SMOKE = 'capture'; $env:FR3D_CAPTURE_LIST = $list
-            try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name 'census-shots' -Commit $stamp -TimeoutSeconds 1200 | Out-Null; $captured = $true }
+            try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name 'census-shots' -TimeoutSeconds 1200 | Out-Null; $captured = $true }
             catch { Say "census captures: $(Get-Oneline "$($_.Exception.Message)" 200)" }
             finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_CAPTURE_LIST -ErrorAction SilentlyContinue }
         } finally { Exit-PcLock $hold }
@@ -1684,7 +1680,7 @@ function Invoke-WarpCensus($Exe, $Stamp, $BuildDir) {
         $hold = Enter-PcLock -Slot heavy -Job 'playtest warp census captures'
         try {
             $env:FR3D_RIDE_SMOKE = 'capture'; $env:FR3D_CAPTURE_LIST = $list
-            try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $Exe -Assets $script:AssetsDir -RunDir $BuildDir -Name 'warp-shots' -Commit $Stamp -TimeoutSeconds 1200 | Out-Null }
+            try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $Exe -Assets $script:AssetsDir -RunDir $BuildDir -Name 'warp-shots' -TimeoutSeconds 1200 | Out-Null }
             catch { Say "warp captures: $(Get-Oneline "$($_.Exception.Message)" 200)" }
             finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_CAPTURE_LIST -ErrorAction SilentlyContinue }
         } finally { Exit-PcLock $hold }
@@ -1711,7 +1707,8 @@ function Invoke-SkipCommand {
     if (-not $Leg) { throw '-Skip needs -Leg' }
     $route = Get-Route
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
-    $build = [pscustomobject]@{ exe = (Get-ExePath); assets = $script:AssetsDir; commit = (Get-BuildStamp); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    $buildExe = Get-ExePath
+    $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     $hold = Enter-PcLock -Slot heavy -Job "playtest skip $Leg"
     try { Invoke-SkipLeg $Leg $Id $route $build } finally { Exit-PcLock $hold }
 }
@@ -1847,7 +1844,7 @@ function Invoke-OneCheck($Rr, $Build) {
         $assetsForRun = $copyRoot
     }
     try {
-        & $Build.runsmoke -Mode $mode -Arguments $argList -Exe $Build.exe -Assets $assetsForRun -RunDir $buildDir -Name $name -Commit $stamp -TimeoutSeconds $RunTimeout | Out-Null
+        & $Build.runsmoke -Mode $mode -Arguments $argList -Exe $Build.exe -Assets $assetsForRun -RunDir $buildDir -Name $name -TimeoutSeconds $RunTimeout | Out-Null
     } catch {
         $passed = $false
         $message = "$($_.Exception.Message)"
@@ -1875,7 +1872,7 @@ function Invoke-Check {
     $ids = @($Id -split '[,;\s]+' | Where-Object { $_ })
     if (-not $ids.Count) { throw '-Check needs -Id C02 (or C02,C13)' }
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
-    $build = [pscustomobject]@{ exe = ''; assets = $script:AssetsDir; commit = (Get-BuildStamp); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    $build = [pscustomobject]@{ exe = ''; assets = $script:AssetsDir; commit = (Get-BuildStamp ''); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     foreach ($cid in $ids) {
         $rr = $route | Where-Object { $_.id -eq $cid -and $_.kind -eq 'check' } | Select-Object -First 1
         if (-not $rr) { Say "$cid is not a check of the route"; continue }

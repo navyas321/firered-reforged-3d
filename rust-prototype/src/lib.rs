@@ -1,7 +1,28 @@
 //! Native simulation derived from pinned pret/pokefirered; no renderer or guest runtime.
 use serde::{Deserialize, Serialize};
+
+/// T3: a file of the imported game data, from the ONE data set the build was made with (`FR3D_GAME_DATA`, see build.rs; the tree's own `data`
+/// folder when it was not set). The tests read the imported data through this and nowhere else, so what they read is what the build compiled in.
+pub fn game_data(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("FR3D_DATA_DIR")).join(name)
+}
+/// The data file the RUNNING game reads (world.json, art.json, battle_all.json): from the one data set (`FR3D_GAME_DATA`, the folder
+/// tools/make_data.ps1 made) whenever it is set, so a smoke or a dev run reads what the build compiled in and no copy in the tree can go
+/// stale; a player's game has none set and reads the `data` folder Setup made beside its exe (`base`), else the working folder's.
+pub fn data_file(base: &std::path::Path, name: &str) -> std::path::PathBuf {
+    data_file_from(std::env::var_os("FR3D_GAME_DATA").as_deref(), base, name)
+}
+/// `data_file` with the setting given (so a test need not set the process's).
+pub fn data_file_from(setting: Option<&std::ffi::OsStr>, base: &std::path::Path, name: &str) -> std::path::PathBuf {
+    if let Some(dir) = setting.filter(|d| !d.is_empty()) {
+        return std::path::Path::new(dir).join(name);
+    }
+    let beside = base.join("data").join(name);
+    if beside.is_file() { beside } else { std::path::Path::new("data").join(name) }
+}
 use std::collections::{HashMap, HashSet};
 pub mod actors;
+pub mod warp_fx;
 pub mod swim;
 pub mod escape;
 pub mod photo;
@@ -59,6 +80,7 @@ pub mod free;
 pub mod gait;
 pub mod fame_checker;
 pub mod fan_club;
+pub mod specials_rest;
 pub mod game_flags;
 pub mod gym_beams;
 pub mod held_items;
@@ -616,15 +638,18 @@ impl World {
         } else {
             "right"
         };
-        let c = m.connections.iter().find(|c| c.direction == direction)?;
-        let target = self.map(&c.map);
-        let p = match direction {
-            "up" => Cell(p.0 - c.offset, target.height() as i32 + p.1),
-            "down" => Cell(p.0 - c.offset, p.1 - m.height() as i32),
-            "left" => Cell(target.width() as i32 + p.0, p.1 - c.offset),
-            _ => Cell(p.0 - m.width() as i32, p.1 - c.offset),
-        };
-        target.in_bounds(p).then_some((c.map.clone(), p))
+        // A side may hold several connections (Water Path's west edge meets Green Path, Six Island and Ruin Valley, each along its own rows):
+        // the one whose map the cell falls on in is the way across.
+        m.connections.iter().filter(|c| c.direction == direction).find_map(|c| {
+            let target = self.map(&c.map);
+            let p = match direction {
+                "up" => Cell(p.0 - c.offset, target.height() as i32 + p.1),
+                "down" => Cell(p.0 - c.offset, p.1 - m.height() as i32),
+                "left" => Cell(target.width() as i32 + p.0, p.1 - c.offset),
+                _ => Cell(p.0 - m.width() as i32, p.1 - c.offset),
+            };
+            target.in_bounds(p).then_some((c.map.clone(), p))
+        })
     }
 }
 /// sBehaviorSurfable (metatile_behavior.c 5-17): POND, FAST, DEEP water, WATERFALL, OCEAN, UNUSED, CYCLING ROAD water and the
@@ -998,6 +1023,10 @@ pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Co
     // TryDoorWarp and the down-left stair landing are handled before ordinary collision in field_control_avatar.c.
     if d == NORTH && [0x69, 0x6f].contains(&m.behavior(q)) && m.warps.iter().any(|w| w.at == q) {
         return Collision::None;
+    }
+    // The Mew truck stands on FireRed's own truck cells, which the map blocks: pushing it is the way the player meets it (mew_truck.rs).
+    if m.npcs.iter().any(|n| n.claims(q) && n.script == crate::mew_truck::TRUCK_SCRIPT) {
+        return Collision::Npc;
     }
     if !m.terrain_walkable(q)
         || directional_block(current.behavior(p), d)
@@ -1669,7 +1698,7 @@ mod tests {
         assert_eq!(made("It cost \\u00a5500! \u{a5}1,000 \\u00e9"), "It cost \\ue000500! \u{e000}1,000 \\u00e9");
     }
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).unwrap()
+        World::load(&game_data("world.json")).unwrap()
     }
     /// S-2, setmetatile: the cell's metatile and collision change, its elevation stays; outside the map, nothing.
     #[test]
@@ -1709,7 +1738,7 @@ mod tests {
     /// one, exactly the ones it placed before; the script runner's objects are the world's, by local id.
     #[test]
     fn free_play_places_only_objects_without_a_flag() {
-        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/world.json").unwrap()).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world.json")).unwrap()).unwrap();
         let w = world();
         let runner = crate::actors::Data::source();
         let mut flagged = 0;
@@ -1868,6 +1897,75 @@ mod tests {
         eprintln!("arrivals: {seen} warps, heals and FLY spots, {lifts} lift ways out");
         assert!(seen > 1200 && lifts > 0, "{seen} arrivals, {lifts} lift ways out");
         assert!(problems.is_empty(), "{} arrivals with no way off them:
+{}", problems.len(), problems.join("
+"));
+    }
+
+    /// The connections census as a function of the world (W10): the borders it looked at, the ones the game cannot cross though FireRed can, and the
+    /// ones FireRed has no crossing on. `only` limits it to one map's own borders.
+    fn connection_census(w: &World, only: Option<&str>) -> (usize, Vec<String>, Vec<String>) {
+        let (mut borders, mut problems, mut shut) = (0, Vec::new(), Vec::new());
+        for m in w.maps.iter().filter(|m| only.map_or(true, |o| m.id == o)) {
+            for c in &m.connections {
+                let (d, cells): (Cell, Vec<Cell>) = match c.direction.as_str() {
+                    "up" => (NORTH, (0..m.width() as i32).map(|x| Cell(x, 0)).collect()),
+                    "down" => (SOUTH, (0..m.width() as i32).map(|x| Cell(x, m.height() as i32 - 1)).collect()),
+                    "left" => (WEST, (0..m.height() as i32).map(|y| Cell(0, y)).collect()),
+                    _ => (EAST, (0..m.height() as i32).map(|y| Cell(m.width() as i32 - 1, y)).collect()),
+                };
+                borders += 1;
+                let (mut firered, mut game, mut first) = (0, 0, None);
+                for at in cells {
+                    let Some((tid, to)) = w.destination(&m.id, at.offset(d)) else { continue };
+                    let t = w.map(&tid);
+                    if !(m.shipped_walkable(at) && t.shipped_walkable(to)) {
+                        continue;
+                    }
+                    firered += 1;
+                    let el = |mm: &Map, p: Cell| if mm.elevation(p) == 15 { 0 } else { mm.elevation(p) };
+                    let there = collision(&w, &m.id, at, el(m, at), d) == Collision::None;
+                    let back = collision(&w, &tid, to, el(t, to), Cell(-d.0, -d.1)) == Collision::None;
+                    if there && back {
+                        game += 1;
+                    } else if first.is_none() {
+                        first = Some((at, to, collision(&w, &m.id, at, el(m, at), d), collision(&w, &tid, to, el(t, to), Cell(-d.0, -d.1))));
+                    }
+                }
+                if firered == 0 {
+                    shut.push(format!("{} {} -> {}", m.id, c.direction, c.map));
+                } else if game == 0 {
+                    problems.push(format!("{} {} -> {}: {firered} pairs open in FireRed, none in the game; first {:?}", m.id, c.direction, c.map, first));
+                }
+            }
+        }
+        (borders, problems, shut)
+    }
+
+    /// W10: the connections census says nothing of Route 1 as shipped and something of Route 1 with one connection dropped: the way Viridian
+    /// City leads down to Route 1 taken out of Viridian, so the pair FireRed lets you cross is crossable one way only.
+    #[test]
+    fn the_connections_census_says_zero_for_a_good_route_and_more_for_a_bad_one() {
+        let good = world();
+        let (borders, problems, _) = connection_census(&good, Some("route1"));
+        assert_eq!((borders, problems.len()), (2, 0), "Route 1 as shipped: {problems:?}");
+        let mut bad = good.clone();
+        let viridian = bad.maps.iter_mut().find(|m| m.id == "viridian").unwrap();
+        viridian.connections.retain(|c| !(c.direction == "down" && c.map == "route1"));
+        let (_, problems, _) = connection_census(&bad, Some("route1"));
+        assert_eq!(problems.len(), 1, "Route 1 with Viridian's way down dropped: {problems:?}");
+        assert!(problems[0].starts_with("route1 up -> viridian"), "{problems:?}");
+    }
+
+    /// 0.18.1: every connection of every map (both directions) can be crossed. Along the shared border some pair of cells is one FireRed's own
+    /// collision lets you cross (both cells open as the maps shipped), and the game's collision lets you cross that same pair, there and back.
+    /// Borders FireRed itself has no crossing on are printed, not failed.
+    #[test]
+    fn every_connection_can_be_crossed_where_firered_can() {
+        let w = world();
+        let (borders, problems, shut) = connection_census(&w, None);
+        eprintln!("connections: {borders} borders; none open in FireRed itself: {shut:?}");
+        assert!(borders > 100, "{borders} borders");
+        assert!(problems.is_empty(), "{} borders the game cannot cross:
 {}", problems.len(), problems.join("
 "));
     }
@@ -2386,6 +2484,20 @@ mod tests {
     /// the doors of the Silph Co. lift (a dynamic warp, set by the way in) and the two holes of Seafoam B3F (they land on B2F's
     /// own cells, which lead up to B1F). The gates' two warps each into Saffron City are in, and Saffron's 15 warps and its Gym's
     /// 33 pads are all there.
+    /// The link rooms (Union Room, Trade Center) are not in the game, and neither are the warps to them: no warp of any map leads to a map
+    /// that is not there, and the two door cells upstairs in a Pokemon Center are blocked cells with no warp, as FireRed draws them.
+    #[test]
+    fn no_warp_leads_to_a_map_that_is_not_in_the_game() {
+        let w = world();
+        for m in &w.maps {
+            assert!(m.warps.iter().all(|x| w.maps.iter().any(|t| t.id == x.map)), "{}", m.id);
+        }
+        let m = w.map("viridian_center_2f");
+        for cell in [Cell(5, 1), Cell(9, 1)] {
+            assert!(!m.warps.iter().any(|x| x.at == cell) && !m.terrain_walkable(cell), "{cell:?}");
+        }
+        assert!(w.map("viridian_center").warps.iter().any(|x| x.map == "viridian_center_2f"), "the stairs up go to the 2F");
+    }
     #[test]
     fn every_warp_of_the_new_maps_has_its_way_back() {
         let w = world();
@@ -3372,6 +3484,99 @@ mod tests {
         assert!(after.state.events.flag_get(hide), "fought: MEWTWO stays gone");
     }
 
+    /// Runs one script label of FireRed's to its end on `state`: the battle ends as `outcome` (B_OUTCOME_*), a YES/NO question is answered YES,
+    /// and `removeobject` sets `hide` (the object's own hide flag, as `Actors::remove` does).
+    fn run_standing(label: &str, outcome: u16, hide: u16, state: &mut crate::core::State) -> Result<(), String> {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut vm = Vm::start(&field, label)?;
+        for _ in 0..4096 {
+            match vm.run(&field, &core, state, 64)? {
+                Step::End => return Ok(()),
+                Step::Host(Host::Choice(_)) => {
+                    state.events.var_set(0x800d, 1).unwrap();
+                }
+                Step::Host(Host::Special { name, destination }) => {
+                    let value = if name == "GetBattleOutcome" { outcome } else { 0 };
+                    state.events.var_set(destination.unwrap_or(0x800d), value).unwrap();
+                }
+                Step::Host(Host::Object { command, .. }) if command == "removeobject" => {
+                    state.events.flag_set(hide);
+                }
+                _ => {}
+            }
+        }
+        Err(format!("{label} does not end"))
+    }
+
+    /// 0.18.2 (BUG-5ce64a27), every Pokemon that stands in the world and is fought by talking to it, from FireRed's own scripts under both presets
+    /// (A-59 is a rule of the game's own legends; FireRed's stand by their scripts in each): after a win, a catch, a run, a loss and a teleport
+    /// out, the object is gone or back on the map's next entry exactly as the script's flags and `removeobject` leave it. Run the way the game does:
+    /// the entry script shows it, the battle's return (OnResume, FLAG_SYS_SPECIAL_WILD_BATTLE set) removes a caught one, the script goes on with
+    /// the outcome, and the map is entered again. A beaten one is gone in every row; a bird, MEWTWO, LUGIA, HO-OH and DEOXYS that was run from (or
+    /// teleported away from) is back; both SNORLAX and the Berry Forest's HYPNO are gone whatever the end (their hide flag is set before the
+    /// battle, so a run does not bring them back as it does for the legends).
+    #[test]
+    fn standing_pokemon_are_gone_or_back_after_each_battle_end_as_firered_has_it() {
+        const FLAG_SYS_SPECIAL_WILD_BATTLE: u16 = 0x807;
+        const FLAG_GOT_POKE_FLUTE: u16 = 0x23D;
+        let (fought_deoxys, flew_deoxys) = (0x2E4_u16, 0x2F7_u16);
+        let outcomes = [("won", B_OUTCOME_WON), ("caught", B_OUTCOME_CAUGHT), ("ran", B_OUTCOME_RAN), ("lost", B_OUTCOME_LOST), ("teleported", B_OUTCOME_PLAYER_TELEPORTED)];
+        // (script, the map's entry script, its battle-return script, the object's hide flag, present on the next entry after [won, caught, ran, lost, teleported]).
+        // The hide flag is FireRed's (include/constants/flags.h); "" for a map with no entry script of the object's.
+        const GONE: [bool; 5] = [false; 5];
+        let table: [(&str, &str, &str, u16, [bool; 5]); 12] = [
+            ("PowerPlant_EventScript_Zapdos", "PowerPlant_OnTransition", "PowerPlant_OnResume", 0x05D, [false, false, true, true, true]),
+            ("PowerPlant_EventScript_Electrode1", "PowerPlant_OnTransition", "PowerPlant_OnResume", 0x085, [false, false, false, true, false]),
+            ("PowerPlant_EventScript_Electrode2", "PowerPlant_OnTransition", "PowerPlant_OnResume", 0x086, [false, false, false, true, false]),
+            ("CeruleanCave_B1F_EventScript_Mewtwo", "CeruleanCave_B1F_OnTransition", "CeruleanCave_B1F_OnResume", 0x081, [false, false, true, true, true]),
+            ("MtEmber_Summit_EventScript_Moltres", "MtEmber_Summit_OnTransition", "MtEmber_Summit_OnResume", 0x052, [false, false, true, true, true]),
+            ("SeafoamIslands_B4F_EventScript_Articuno", "SeafoamIslands_B4F_OnTransition", "SeafoamIslands_B4F_OnResume", 0x082, [false, false, true, true, true]),
+            ("NavelRock_Base_EventScript_Lugia", "NavelRock_Base_OnTransition", "NavelRock_Base_OnResume", 0x09B, [false, false, true, false, true]),
+            ("NavelRock_Summit_EventScript_HoOh", "NavelRock_Summit_OnTransition", "NavelRock_Summit_OnResume", 0x09C, [false, false, true, false, true]),
+            ("BirthIsland_Exterior_EventScript_Deoxys", "BirthIsland_Exterior_OnTransition", "BirthIsland_Exterior_OnResume", 0, [false, false, true, false, true]),
+            ("Route12_EventScript_Snorlax", "", "Route12_OnResume", 0x054, GONE),
+            ("Route16_EventScript_Snorlax", "", "Route16_OnResume", 0x080, GONE),
+            ("ThreeIsland_BerryForest_EventScript_Lostelle", "", "", 0x07A, GONE),
+        ];
+        let core = crate::core::Data::source();
+        let mut failures = Vec::new();
+        for (preset, rules) in [("modern", crate::core::Rules::modern()), ("firered", crate::core::Rules::firered())] {
+            for (script, entry, resume, hide, present) in table {
+                for (i, (name, outcome)) in outcomes.into_iter().enumerate() {
+                    let mut state = crate::core::State::new(&core, 1, 2);
+                    state.rules = Some(rules);
+                    state.events.flag_set(FLAG_GOT_POKE_FLUTE);
+                    // First entry: the legends are hidden until the entry script shows them; the others stand there from the start.
+                    if hide != 0 && !entry.is_empty() {
+                        state.events.flag_set(hide);
+                    }
+                    let mut step = |label: &str, flagged: bool, state: &mut crate::core::State| {
+                        if label.is_empty() {
+                            return;
+                        }
+                        if flagged {
+                            state.events.flag_set(FLAG_SYS_SPECIAL_WILD_BATTLE);
+                        }
+                        if let Err(e) = run_standing(label, outcome, hide, state) {
+                            failures.push(format!("{preset} {script} {name}: {label}: {e}"));
+                        }
+                        state.events.flag_clear(FLAG_SYS_SPECIAL_WILD_BATTLE);
+                    };
+                    step(entry, false, &mut state);
+                    step(resume, true, &mut state);
+                    step(script, false, &mut state);
+                    step(entry, false, &mut state);
+                    let there = if hide == 0 { !state.events.flag_get(fought_deoxys) && !state.events.flag_get(flew_deoxys) } else { !state.events.flag_get(hide) };
+                    if there != present[i] {
+                        failures.push(format!("{preset} {script} {name}: {} on the next entry, FireRed's is {}", if there { "back" } else { "gone" }, if present[i] { "back" } else { "gone" }));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
     /// Cerulean Cave as FireRed has it: the 1F, 2F and B1F are joined by FireRed's own warps (each way back paired), the guard stands on the
     /// only cell that reaches the door in Cerulean City until FLAG_HIDE_CERULEAN_CAVE_GUARD is set (FireRed's own flag; the Sevii story
     /// sets it with FLAG_SYS_CAN_LINK_WITH_RS), MEWTWO waits on the B1F, and the cave's items, hidden item and wild tables are all there.
@@ -3408,5 +3613,26 @@ mod tests {
             assert!(e.land.is_some() && e.rock_smash.is_some(), "{id}: land and rock smash");
             assert_eq!((e.water.is_some(), e.fishing.is_some()), (water, water), "{id}: water and fishing where FireRed gives them");
         }
+    }
+}
+
+#[cfg(test)]
+mod data_file_tests {
+    use super::data_file_from;
+    use std::path::Path;
+
+    /// One data source: with FR3D_GAME_DATA set the game reads that folder and never the tree's or the exe's own copy, even when one is
+    /// there; unset (a player's game) it reads the copy beside its exe, else the working folder's.
+    #[test]
+    fn the_running_game_reads_the_one_data_set_when_it_is_named() {
+        let dir = std::env::temp_dir().join(format!("fr3d-data-file-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::write(dir.join("data").join("world.json"), "{}").unwrap();
+        let made = Path::new("made-folder");
+        assert_eq!(data_file_from(Some(made.as_os_str()), &dir, "world.json"), made.join("world.json"), "the named set wins over the copy beside the exe");
+        assert_eq!(data_file_from(None, &dir, "world.json"), dir.join("data").join("world.json"), "a player's game: the copy beside the exe");
+        assert_eq!(data_file_from(Some(std::ffi::OsStr::new("")), &dir, "world.json"), dir.join("data").join("world.json"), "an empty setting is no setting");
+        assert_eq!(data_file_from(None, &dir, "art.json"), Path::new("data").join("art.json"), "else the working folder's");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -30,6 +30,7 @@ import math
 import os
 import re
 import shutil
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -38,12 +39,12 @@ import gf2glb  # noqa: E402
 import gfbmdl  # noqa: E402
 import piece_tops  # noqa: E402
 import room_cover  # noqa: E402
+import scene_fit  # noqa: E402
 import gfpak  # noqa: E402
 from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 19
 # FR3D_ONLY_ROOMS=Room_A,Room_B: the import makes only these rooms (to try a correction row; the manifest then holds only them).
 ONLY = {n for n in os.environ.get("FR3D_ONLY_ROOMS", "").split(",") if n}
 UNIT = 100.0          # Let's Go units to a cell
@@ -1555,13 +1556,102 @@ def beam_piece(out, w, d):
     return [round(2 * half, 3), round(max(ys) - min(ys), 3), round(max(p[2] for p in pos) - min(p[2] for p in pos), 3)], [round(min(ys), 3), round(max(ys), 3)]
 
 
+def _made_parts(out, parts):
+    """The pieces of the rooms that Let's Go has no part for: one glb of flat-coloured solids. `parts` is a list of
+    (material key, rgba, [(lo, hi) boxes] or [("disc", cx, cy, cz, radius, depth, sides)]) made facing south (+z front), centred on
+    x and z, one cell to a metre. Returns the size and the y range, as `beam_piece` does."""
+    g = gf2glb.GLB()
+    prims = []
+    allpos = []
+    for key, rgba, solids in parts:
+        pos, nr, idx = [], [], []
+        for solid in solids:
+            if solid[0] == "disc":
+                _, cx, cy, cz, rad, depth, sides = solid
+                z0, z1 = cz - depth / 2, cz + depth / 2
+                ring = [(cx + rad * math.cos(2 * math.pi * i / sides), cy + rad * math.sin(2 * math.pi * i / sides)) for i in range(sides)]
+                for z, nz in ((z1, 1.0), (z0, -1.0)):
+                    base = len(pos)
+                    pos.append((cx, cy, z))
+                    nr.append((0.0, 0.0, nz))
+                    for x, y in ring:
+                        pos.append((x, y, z))
+                        nr.append((0.0, 0.0, nz))
+                    for i in range(sides):
+                        a, b = base + 1 + i, base + 1 + (i + 1) % sides
+                        idx += [base, a, b] if nz > 0 else [base, b, a]
+                for i in range(sides):
+                    (xa, ya), (xb, yb) = ring[i], ring[(i + 1) % sides]
+                    base = len(pos)
+                    mx, my = (xa + xb) / 2 - cx, (ya + yb) / 2 - cy
+                    ln = math.hypot(mx, my) or 1.0
+                    nn = (mx / ln, my / ln, 0.0)
+                    pos += [(xa, ya, z0), (xb, yb, z0), (xb, yb, z1), (xa, ya, z1)]
+                    nr += [nn] * 4
+                    idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+                continue
+            lo, hi = solid
+            for axis, sign in ((0, -1), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)):
+                n = [0.0, 0.0, 0.0]
+                n[axis] = float(sign)
+                a, b = [i for i in range(3) if i != axis]
+                face = lo[axis] if sign < 0 else hi[axis]
+                corners = []
+                for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    q = [0.0, 0.0, 0.0]
+                    q[axis], q[a], q[b] = face, (lo[a], hi[a])[u], (lo[b], hi[b])[v]
+                    corners.append(tuple(q))
+                base = len(pos)
+                pos += corners
+                nr += [tuple(n)] * 4
+                order = (0, 1, 2, 0, 2, 3) if sign > 0 else (0, 2, 1, 0, 3, 2)
+                idx += [base + i for i in order]
+        mid = g.material(key, None, False, True, rgba)
+        g.j["meshes"].append(dict(name=os.path.basename(out)[:-4] + "_" + key, primitives=[dict(
+            attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True), NORMAL=g.acc(nr, "VEC3")),
+            indices=g.acc(idx, "SCALAR", comp=5125, target=34963), material=mid)]))
+        g.j["nodes"].append(dict(name=os.path.basename(out)[:-4] + "_" + key, mesh=len(g.j["meshes"]) - 1))
+        allpos += pos
+    g.j["scenes"][0]["nodes"] = list(range(len(g.j["nodes"])))
+    for k in ("textures", "images"):
+        if not g.j[k]:
+            del g.j[k]
+    g.save(out)
+    ys = [q[1] for q in allpos]
+    return ([round(max(q[0] for q in allpos) - min(q[0] for q in allpos), 3), round(max(ys) - min(ys), 3),
+             round(max(q[2] for q in allpos) - min(q[2] for q in allpos), 3)], [round(min(ys), 3), round(max(ys), 3)])
+
+
+def door_piece(out, w, d):
+    """S1 (the owner, 2026-12-07: a cabin's way out has a warp but no door): a ship's cabin door hung on the wall at the warp: a dark
+    frame, a wooden leaf with two raised panels, a brass handle; one cell wide, about two high (a person's height and a little more)."""
+    t = 0.06
+    frame = [((-0.46, 0.0, -t), (-0.40, 2.02, t)), ((0.40, 0.0, -t), (0.46, 2.02, t)), ((-0.46, 1.96, -t), (0.46, 2.02, t))]
+    leaf = [((-0.40, 0.0, -t * 0.6), (0.40, 1.96, t * 0.6))]
+    panels = [((-0.30, 0.18, t * 0.6), (0.30, 0.90, t * 0.6 + 0.02)), ((-0.30, 1.04, t * 0.6), (0.30, 1.78, t * 0.6 + 0.02))]
+    handle = [("disc", 0.28, 1.0, t * 0.6 + 0.03, 0.045, 0.06, 10)]
+    return _made_parts(out, [("frame", (0.26, 0.17, 0.10, 1.0), frame), ("leaf", (0.52, 0.34, 0.18, 1.0), leaf),
+                             ("panel", (0.44, 0.28, 0.15, 1.0), panels), ("brass", (0.85, 0.68, 0.25, 1.0), handle)])
+
+
+def porthole_piece(out, w, d):
+    """S1: a ship's porthole is a small round window (0.55 of a cell across) in a brass ring, at the height of the corridor's eye line, not
+    the Champion's room's tall window the kind took before: a ring, a dark blue glass and a cross of brass bars."""
+    cy, ring, glass, depth = 1.55, 0.30, 0.22, 0.10
+    return _made_parts(out, [("brass", (0.80, 0.62, 0.22, 1.0), [("disc", 0.0, cy, 0.0, ring, depth, 20)]),
+                             ("glass", (0.20, 0.34, 0.48, 1.0), [("disc", 0.0, cy, 0.0, glass, depth + 0.012, 20)])])
+
+
 def glb_box(path):
     """The (min, max) corners of every position a glb holds, in its own units."""
     import struct
     data = open(path, "rb").read()
     j = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
     lo, hi = [1e30] * 3, [-1e30] * 3
-    for mesh in j["meshes"]:
+    used = {nd["mesh"] for nd in j.get("nodes", []) if "mesh" in nd}
+    for mi, mesh in enumerate(j["meshes"]):
+        if used and mi not in used:
+            continue        # S8.3: a mesh no node draws (a left-out part) is not in the box
         for prim in mesh["primitives"]:
             a = j["accessors"][prim["attributes"]["POSITION"]]
             lo = [min(x, y) for x, y in zip(lo, a["min"])]
@@ -1569,7 +1659,43 @@ def glb_box(path):
     return lo, hi
 
 
-def scene_room(romfs, room, fr, dest, work, log=print):
+LOOSE_DECK = re.compile(r"table|shipchair|cafejuice|dish|glass", re.I)   # S8.3: the deck scene's loose furniture: the plan's pieces draw these on FireRed's cells
+
+
+def leave_out_nodes(path, pattern=LOOSE_DECK):
+    """S8.3: the nodes of a glb whose name matches `pattern` (and the nodes under them) no longer draw a mesh: the scene's loose furniture is left out
+    (the room plan's own pieces are made and drawn on FireRed's cells). The glb is rewritten in place (its JSON chunk only); returns the names left out."""
+    data = bytearray(open(path, "rb").read())
+    jlen = struct.unpack_from("<I", data, 12)[0]
+    j = json.loads(bytes(data[20:20 + jlen]))
+    nodes = j["nodes"]
+    gone, out = set(), []
+
+    def mark(i):
+        if i in gone:
+            return
+        gone.add(i)
+        for c in nodes[i].get("children", []):
+            mark(c)
+    for i, nd in enumerate(nodes):
+        if pattern.search(nd.get("name", "")):
+            mark(i)
+    for i in sorted(gone):
+        if "mesh" in nodes[i]:
+            del nodes[i]["mesh"]
+            out.append(nodes[i].get("name", ""))
+    if not out:
+        return []
+    body = json.dumps(j, separators=(",", ":")).encode()
+    body += b" " * (-len(body) % 4)
+    rest = bytes(data[20 + jlen:])
+    new = bytearray(data[:12]) + struct.pack("<I", len(body)) + bytes(data[16:20]) + body + rest
+    struct.pack_into("<I", new, 8, len(new))
+    open(path, "wb").write(bytes(new))
+    return out
+
+
+def scene_room(romfs, room, fr, dest, work, log=print, plan=None):
     """A room drawn as ONE whole scene (rooms.json `"scene": true`: the S.S. Anne's deck, an open-air scene and not a closed
     room): the Let's Go model converted whole to `rooms/<map>_scene.glb`, one cell to 100 of its units, and its manifest entry:
     no floor, wall or pieces. `at` is where the scene's origin stands from the map's own origin, in cells: its middle over the
@@ -1579,16 +1705,95 @@ def scene_room(romfs, room, fr, dest, work, log=print):
     texdir = textures_for(romfs, folder, work)
     dst = os.path.join(dest, room["map"] + "_scene.glb")
     gf2glb.convert(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), texdir, dst, root=(0.0, 0.0, 1.0 / UNIT))
+    left = leave_out_nodes(dst)
+    log(f"rooms: {room['map']}: the scene's loose furniture left out (S8.3): {len(left)} part(s) {sorted(set(left))[:12]}")
     lo, hi = glb_box(dst)
     w = len(fr["tiles"][0])
     h = len(fr["cells"]) // w
-    at = room.get("scene_at") or [round(w / 2 - (lo[0] + hi[0]) / 2, 3), round(-lo[1], 3), round(h / 2 - (lo[2] + hi[2]) / 2, 3)]
-    log(f"rooms: {room['map']}: whole scene {name}: extent {[round(b - a, 2) for a, b in zip(lo, hi)]} cells, at {at}")
-    return {
+    # Where the scene stands: the scene's walking ground is turned and slid over FireRed's walkable cells until it covers the most of them
+    # (scene_fit.py; the glb's own units are 100 to a cell and its root node scales them), unless the row says (`scene_at`, `scene_turn`).
+    walk = {(x, z) for z, row in enumerate(fr["tiles"]) for x, ch in enumerate(row) if ch == "."}
+    ground, floor_y = scene_fit.ground_cells(dst)
+    turn = room.get("scene_turn")
+    if ground and walk:
+        t, (ax, az), covered, total = scene_fit.fit(ground, walk)
+        log(f"rooms: {room['map']}: the scene's ground covers {covered} of {total} walkable cells at turn {t}, slid ({ax}, {az})")
+        if covered < total:
+            log(f"rooms: {room['map']}: WARNING {total - covered} walkable cells have no ground of the scene under them")
+    else:
+        t, ax, az, covered, total = 0, w / 2 - (lo[0] + hi[0]) / 2 / UNIT, h / 2 - (lo[2] + hi[2]) / 2 / UNIT, 0, len(walk)
+    turn = t if turn is None else turn
+    at = room.get("scene_at") or [ax, round(-(floor_y if floor_y is not None else lo[1]) / UNIT, 3), az]
+    log(f"rooms: {room['map']}: whole scene {name}: extent {[round((b - a) / UNIT, 2) for a, b in zip(lo, hi)]} cells, at {at}, turn {turn}")
+    entry = {
         "scene": {"path": "letsgo/rooms/" + os.path.basename(dst), "source": f"bin/field/model/{room['letsgo']}.gfbmdl", "at": at,
-                  "turn": room.get("scene_turn", 0), "sha256": hashlib.sha256(open(dst, "rb").read()).hexdigest()},
+                  "turn": turn, "covers": [covered, total], "sha256": hashlib.sha256(open(dst, "rb").read()).hexdigest()},
         "pieces": {},
     }
+    if ground:
+        entry["scene"].update(deck_rail(dst, dest, room["map"], ground, floor_y if floor_y is not None else lo[1], turn, at, fr, plan, log))
+    return entry
+
+
+def handrail_meshes(glb_path):
+    """D-587: the mesh indices of the scene's handrail nodes (a node named `*handrail*` and everything under it)."""
+    data = open(glb_path, "rb").read()
+    n = struct.unpack("<I", data[12:16])[0]
+    j = json.loads(data[20:20 + n])
+    nodes = j["nodes"]
+    out = []
+
+    def walk(i, under):
+        node = nodes[i]
+        under = under or "handrail" in node.get("name", "").lower()
+        if under and "mesh" in node:
+            out.append(node["mesh"])
+        for c in node.get("children", []):
+            walk(c, under)
+    roots = {c for nd in nodes for c in nd.get("children", [])}
+    for i in range(len(nodes)):
+        if i not in roots:
+            walk(i, False)
+    return sorted(set(out))
+
+
+def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log):
+    """D-587: the deck's own handrail along its inner edge. One cell of the straight run of the model's handrail is cut (`room_cover.rail_box`,
+    `straight_run`) with an end post, and the edges it hangs on are listed: where a walkable cell of FireRed's map has, on one side, a cell
+    that FireRed blocks (not a piece of the plan's) with Let's Go's deck floor under it, or no cell at all. Returns the manifest keys to add
+    (`rail`, `rail_cap`, `rail_edges`), none when the model has no straight run."""
+    meshes = handrail_meshes(dst)
+    box = room_cover.rail_box(dst, meshes, 1.0 / UNIT) if meshes else None
+    if not box:
+        log(f"rooms: {map_name}: the deck's handrail has no straight run: no rail on the inner edge")
+        return {}
+    base = os.path.join(dest, map_name)
+    bar, cap = base + "_rail.glb", base + "_rail_cap.glb"
+    floor = floor_y / UNIT
+    size = room_cover.straight_run(dst, bar, meshes=meshes, box=box, scale=1.0 / UNIT, floor_at=floor)
+    post = room_cover.straight_run(dst, cap, meshes=meshes, box=(box[0] + 0.4, box[0] + 0.6, box[2], box[3]), scale=1.0 / UNIT, floor_at=floor)
+    if not size:
+        log(f"rooms: {map_name}: the deck's handrail cut came out empty: no rail")
+        return {}
+    walk = {(x, z) for z, row in enumerate(fr["tiles"]) for x, ch in enumerate(row) if ch == "."}
+    w = len(fr["tiles"][0])
+    h = len(fr["tiles"])
+    pieces = {(c[0], c[1]) for pc in (plan or []) for c in pc.get("cells", [])}
+    ax, az = round(at[0]), round(at[2])
+    floor_cells = {(x + ax, z + az) for x, z in scene_fit.turned(ground, turn)}
+    edges = []
+    for (x, z) in sorted(walk, key=lambda c: (c[1], c[0])):
+        for side, (dx, dz) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
+            nb = (x + dx, z + dz)
+            if nb in walk or nb in pieces or nb not in floor_cells:
+                continue
+            edges.append([x, z, side])
+    out = {"rail": {"path": "letsgo/rooms/" + os.path.basename(bar), "size": size, "source": "the scene's handrail, one cell of its straight run"},
+           "rail_edges": edges}
+    if post:
+        out["rail_cap"] = {"path": "letsgo/rooms/" + os.path.basename(cap), "size": post}
+    log(f"rooms: {map_name}: handrail run {size} from box {[round(b, 2) for b in box]}, hung on {len(edges)} edges of the deck's inner side")
+    return out
 
 
 class RoomRun:
@@ -1638,7 +1843,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         base = os.path.join(romfs, "bin", "field", "model", folder)
         return [folder + "/" + f[:-len(".gfbmdl")] for f in sorted(os.listdir(base)) if f.endswith(".gfbmdl")]
 
-    manifest = {"recipe": RECIPE, "rooms": {}}
+    manifest = {"rooms": {}}
     scaled = []
     unbound = {}   # (room, kind) -> the whole-piece scale of a piece that fits nowhere within the bound (RC-19)
     thawed = set()  # (room, kind) of a released room's pin let go because its part was squeezed under the bound (D-505)
@@ -1657,7 +1862,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             if fr is None:
                 log(f"rooms: {name}: not in the game's world import; not built")
                 continue
-            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log)
+            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log, plan=plans.get(name))
             continue
         if room.get("status"):
             log(f"rooms: {name}: not built (status): {room['status']}")
@@ -1755,7 +1960,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             info = table["kinds"][kind]
             if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
                 continue
-            if info.get("made") == "beam":
+            if info.get("made") in ("beam", "door", "porthole"):
                 made_here[kind] = want
                 continue
             stairs = info["class"] == "structure"
@@ -2028,11 +2233,13 @@ def make_rooms(run, rooms, log=print, announce=None):
         for kind, want in sorted(made_here.items()):
             bw, bd = want_of.get(kind, want[:2])
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
-            size, ys = beam_piece(os.path.join(dest, file), bw, bd)
-            entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:beam", "found": "made by rule (RC-28): Let's Go's Gym has no beam part",
+            how = table["kinds"][kind]["made"]
+            size, ys = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece}[how](os.path.join(dest, file), bw, bd)
+            entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
+                                     "found": "made by rule (RC-28): Let's Go's Gym has no beam part" if how == "beam" else "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own",
                                      "size": size, "y": ys, "side": sides.get(kind, "south"),
                                      "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
-            log(f"rooms: {name}: {kind} <- made:beam ({bw} x {bd} cells)")
+            log(f"rooms: {name}: {kind} <- made:{how} ({bw} x {bd} cells)")
         # RC-13: the kinds drawn as one piece with another.
         joins = {k: ch["joins"] for k, ch in chosen.items() if ch["joins"] and ch["joins"] in chosen}
         # RC-13a: a base is never drawn twice: two parts on one base whose pieces are not one go with the larger part;
@@ -2235,7 +2442,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 log(line)
             said(row["map"])
         results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work))
-    manifest = {"recipe": RECIPE, "rooms": {}}
+    manifest = {"rooms": {}}
     scaled, walls, left, unbound, copies = [], [], [], {}, []
     for made in results:
         manifest["rooms"].update(made["rooms"])

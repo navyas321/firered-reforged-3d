@@ -656,6 +656,9 @@ pub(super) struct Scenery {
     /// Each map's scene files (asset paths). Having a key is what "this map has Let's Go scenery" means; the loaded
     /// handles are held by `SceneResidency`, only for the maps near the player.
     pub scenes: HashMap<String, Vec<String>>,
+    /// Maps the manifest lists that the install cannot draw (a scene file is not there, or a map whose ground the game draws has no height file): they
+    /// are left out of `scenes`, so the game draws FireRed's blocks there. It says which, for the line that tells the player Setup needs to run.
+    pub left_out: Vec<String>,
     /// Maps whose FireRed layout differs: kit pieces dress FireRed features on Let's Go terrain.
     pub overlay: std::collections::HashSet<String>,
     pub heights: HashMap<String, Heights>,
@@ -684,6 +687,14 @@ pub(super) struct Scenery {
     /// V-1: a scene that is drawn only while a person of FireRed's is there: by map id and scene number, the map and picture of the
     /// object (Vermilion's S.S. ANNE is the object `OBJ_EVENT_GFX_SS_ANNE` of `ssanne_exterior`, gone when its hide flag is set).
     pub gone_with: HashMap<(String, usize), (String, String)>,
+    /// S9 (SSANNE-whole-fix): the ship drawn at FireRed's berth by a map's scenery, which is the one that sails: by map id, its scene number,
+    /// the cell the hull's middle and north side lie on, and its length, depth and top in cells (S11's solid box).
+    pub berths: HashMap<String, Berth>,
+    /// Set each frame by ss_anne_screen: the berth's ship is not drawn (her hide flag is set after she sails, or the scenery is off), so
+    /// her hull stops the camera's boom no more (presentation::clear_boom_up_to).
+    pub hull_gone: std::sync::atomic::AtomicBool,
+    /// The scenes of a map that sail with her (the dock's made door: the manifest's `rides_ship`), by map id and scene number.
+    pub rides_ship: HashMap<String, Vec<usize>>,
     /// V-1: the edges of a map ("up", "down", "left", "right") past which the import draws the sea and a pier: no grass is laid there.
     pub sea_edges: HashMap<String, Vec<String>>,
     /// V-1: the asset paths of the ship made for the leaving scene (ss_anne_screen.rs), by file: the ship's middle on its own origin,
@@ -839,6 +850,16 @@ pub(super) struct RoomArt {
     /// A room drawn as one whole Let's Go scene (the S.S. Anne's deck), by the map's source name, with where the scene's origin
     /// stands in cells from the map's own origin and its turn about that origin in degrees. It takes the place of the room builder and the stand-in's blocks.
     pub scenes: HashMap<String, (Handle<Scene>, Vec3, f32)>,
+    /// D-587: the deck's own handrail, hung along the edges where a walkable cell meets scene floor that FireRed blocks, by the map's source name.
+    pub rails: HashMap<String, DeckRail>,
+}
+/// The scene's handrail as the importer cut it (`import_letsgo_rooms.deck_rail`): one cell of the straight stern run (`bar`, made lying
+/// along x with its outside to the north), a thin end post (`cap`), and the edges it hangs on: (x, z, side) with the side 0 north, 1 east,
+/// 2 south, 3 west of the walkable cell (x, z).
+pub(super) struct DeckRail {
+    pub bar: Handle<Scene>,
+    pub cap: Option<Handle<Scene>>,
+    pub edges: Vec<(i32, i32, u8)>,
 }
 pub(super) struct RoomLook {
     /// A material and how many cells one repeat of its picture covers.
@@ -907,7 +928,27 @@ pub(super) struct RoomDoor {
     pub lo: Vec3,
     pub hi: Vec3,
 }
+/// The ship of a map's scenery at its berth (the manifest's `berth`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Berth {
+    pub scene: usize,
+    /// The hull's middle (x) and its north side (z), in the map's cells.
+    pub at: [f32; 2],
+    pub length: f32,
+    pub depth: f32,
+    pub top: f32,
+}
+impl Berth {
+    /// The hull's box (x0, z0, x1, z1) in the map's cells.
+    pub fn footprint(&self) -> [f32; 4] {
+        [self.at[0] - self.length / 2., self.at[1], self.at[0] + self.length / 2., self.at[1] + self.depth]
+    }
+}
 impl Scenery {
+    /// S9: whether map `map`'s scenery holds the ship that sails (an install from before has the berthed ship and the small one of the leaving).
+    pub fn sails(&self, map: &str) -> bool {
+        self.berths.contains_key(map)
+    }
     /// Whether map `map`'s own scenery draws the S.S. ANNE at her berth (a scene that is gone with her object).
     pub fn berths_ship(&self, map: &str) -> bool {
         self.gone_with.keys().any(|(m, _)| m == map)
@@ -966,7 +1007,18 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
         // A whole scene: one model for the room, no floor, wall or pieces.
         if let (Some(f), Some(at)) = (r["scene"]["path"].as_str(), r["scene"]["at"].as_array().filter(|a| a.len() == 3)) {
             let at = Vec3::new(at[0].as_f64().unwrap_or(0.) as f32, at[1].as_f64().unwrap_or(0.) as f32, at[2].as_f64().unwrap_or(0.) as f32);
+            // A scene that stands under too little of its map is not drawn: the stand-in's blocks are (rooms::scene_covers).
+            if let Some(c) = r["scene"]["covers"].as_array().filter(|c| c.len() == 2) {
+                if !firered_native_prototype::rooms::scene_covers(c[0].as_u64().unwrap_or(0), c[1].as_u64().unwrap_or(0)) {
+                    continue;
+                }
+            }
             out.scenes.insert(map.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), at, r["scene"]["turn"].as_f64().unwrap_or(0.) as f32));
+            if let (Some(bar), Some(edges)) = (r["scene"]["rail"]["path"].as_str(), r["scene"]["rail_edges"].as_array()) {
+                let load = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
+                let edges = edges.iter().filter_map(|e| Some((e[0].as_i64()? as i32, e[1].as_i64()? as i32, e[2].as_u64()? as u8))).collect();
+                out.rails.insert(map.clone(), DeckRail { bar: load(bar), cap: r["scene"]["rail_cap"]["path"].as_str().map(load), edges });
+            }
             continue;
         }
         let mut surface = |key: &str| {
@@ -1449,6 +1501,19 @@ fn load_scenery() -> Scenery {
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/scenery.json");
     scenery_from(&path)
 }
+/// Whether the install cannot draw a manifest entry: a scene file is not there, or the map's ground is the game's own (drawn from the height map)
+/// and its height file is not. The one rule `scenery_from` and the start-up line about a stale install both ask.
+fn entry_left_out(entry: &serde_json::Value, root: &std::path::Path) -> bool {
+    let files_missing = entry["scenes"].as_array().into_iter().flatten().filter_map(|e| e["path"].as_str()).any(|p| !root.join(p).is_file());
+    let ground_missing = entry["ground"].as_str() == Some("firered") && !entry["heights"].as_str().is_some_and(|p| root.join(p).is_file());
+    files_missing || ground_missing
+}
+/// The maps the manifest in the assets folder lists that the install cannot draw (none without a manifest: FireRed alone has no Let's Go scenery).
+pub(super) fn scenery_left_out(assets: &std::path::Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(assets.join("letsgo/scenery.json")) else { return Vec::new() };
+    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
+    manifest.as_object().into_iter().flatten().filter(|(_, e)| entry_left_out(e, assets)).map(|(m, _)| m.clone()).collect()
+}
 /// The scenery manifest at `path` and the height files beside it, as the game reads them.
 fn scenery_from(path: &std::path::Path) -> Scenery {
     let Ok(text) = std::fs::read_to_string(path) else { return Scenery::default() };
@@ -1459,12 +1524,25 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
     let root = path.parent().and_then(|p| p.parent()).map(|p| p.to_path_buf()).unwrap_or_default();
     let mut out = Scenery::default();
     for (map, entry) in manifest.as_object().into_iter().flatten() {
+        // The cause of a flat world: a map listed here whose files the install does not have (assets of an older recipe, a Setup that did not finish) was
+        // still "a map with Let's Go scenery", so its blocks were never drawn and nothing took their place. A map is dressed in Let's Go's scenery only
+        // if every scene file is there, and (when the game draws its ground from the height map) the height file too; any other map is FireRed's blocks.
+        if entry_left_out(entry, &root) {
+            out.left_out.push(map.clone());
+            continue;
+        }
         let scenes = entry["scenes"].as_array().into_iter().flatten()
             .filter_map(|e| e["path"].as_str().map(|p| (e, p)))
             .enumerate()
             .map(|(i, (e, p))| {
                 if let (Some(m), Some(g)) = (e["gone_with"]["map"].as_str(), e["gone_with"]["graphics"].as_str()) {
                     out.gone_with.insert((map.clone(), i), (m.to_string(), g.to_string()));
+                }
+                if e["rides_ship"].as_bool() == Some(true) {
+                    out.rides_ship.entry(map.clone()).or_default().push(i);
+                }
+                if let (Some(x), Some(z), Some(length), Some(depth)) = (e["berth"]["at"][0].as_f64(), e["berth"]["at"][1].as_f64(), e["berth"]["length"].as_f64(), e["berth"]["depth"].as_f64()) {
+                    out.berths.insert(map.clone(), Berth { scene: i, at: [x as f32, z as f32], length: length as f32, depth: depth as f32, top: e["berth"]["top"].as_f64().unwrap_or(0.) as f32 });
                 }
                 p.to_owned()
             })
@@ -1893,6 +1971,13 @@ fn portrait_moment(entry: &serde_json::Value) -> f32 {
     let idle = entry["idle_s"].as_f64().unwrap_or(f64::MAX) as f32;
     if t.is_finite() && t > 0. { t.min(idle) } else { 0. }
 }
+/// Whether a battle's person is drawn. RED (side 0) stands in the foreground behind the player's Pokemon for the opening's throw only; once the buttons come up
+/// his back and shoes fill the lower left and show under the move menu (owner photos battle-shoes-in-view), so he is put away for the rest of the battle.
+/// The foe's people stay. A battle not directed (no opening to play) keeps him as it always did.
+fn person_shown(side: usize, directed: bool, in_opening: bool) -> bool {
+    !(side == 0 && directed && !in_opening)
+}
+
 fn preview_origin(index: usize) -> Vec3 {
     Vec3::new(2000. + index as f32 * 10., 0., 2000.)
 }
@@ -2095,13 +2180,13 @@ pub(super) fn update(
                 let yaw = if s.free_active && !s.game.script_locked { s.free.yaw }
                     else { (s.game.facing.0 as f32).atan2(s.game.facing.1 as f32) };
                 // Lifted off the ground while the ESCAPE ROPE's effect has him up (escape_scene.rs); the camera stays where he was.
-                transform.translation = s.displayed + Vec3::Y * (0.025 + lift.0);
+                transform.translation = s.displayed + Vec3::Y * (0.025 + lift.0 + field.warp_rise());
                 // Turn towards the heading over a few frames instead of snapping.
                 let goal = Quat::from_rotation_y(yaw);
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
                 // Not drawn while the camera is pushed right up to him (presentation (MIN_BOOM: it never is)).
-                p.red_model && !close.0 && !(battle.active && battle_stage::world_battle())
+                p.red_model && !close.0 && !field.warp_hidden() && !(battle.active && battle_stage::world_battle())
             }
             Role::FieldMove => {
                 let Some(fx) = field.fx.as_ref() else {
@@ -2390,7 +2475,7 @@ pub(super) fn update(
                         root.action = Some((LOSE_START, f32::MAX));
                     }
                 }
-                true
+                person_shown(side, directed, director.player.in_opening())
             }
         };
         // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
@@ -3185,6 +3270,13 @@ pub(super) fn sleep_zzz(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn red_is_put_away_once_the_buttons_are_up_and_the_foes_people_stay() {
+        assert!(super::person_shown(0, true, true), "RED throws in the opening");
+        assert!(!super::person_shown(0, true, false), "his shoes must not show under the move menu");
+        assert!(super::person_shown(0, false, false), "an undirected battle keeps him");
+        assert!(super::person_shown(1, true, false) && super::person_shown(2, true, false), "the foe's people stay");
+    }
     use super::bow_clip_frame;
 
     /// A sleeping battler's eye state is closed, and it is open again the moment it wakes: through the system that runs in the game,
@@ -3247,7 +3339,7 @@ mod tests {
         use super::{RoomArt, RoomLook};
         use bevy::prelude::*;
         use std::collections::HashMap;
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).expect("data/world.json");
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json");
         let map = world.maps.iter().find(|m| firered_native_prototype::rooms::built(m) && !firered_native_prototype::rooms::plan(m).pieces.is_empty()).expect("a built room with pieces");
         let mut art = RoomArt::default();
         art.rooms.insert(
@@ -3492,6 +3584,35 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// The flat world's cause (playtest-bugs-0.18.0 flat-world-fresh-install, stale-assets-flat-world): a map the manifest lists whose scene file is not in the
+    /// install, or whose own ground has no height file, is not "a map with Let's Go scenery": it is left out (and named), so FireRed's blocks are drawn
+    /// there. A map whose files are all there keeps its scenery. The same loader the game reads at start.
+    #[test]
+    fn a_map_whose_files_are_not_installed_is_left_to_the_blocks_not_to_an_empty_sky() {
+        use super::scenery_from;
+        let dir = std::env::temp_dir().join(format!("fr3d-flat-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        std::fs::write(dir.join("letsgo/good_0.glb"), b"glb").unwrap();
+        std::fs::write(dir.join("letsgo/own_0.glb"), b"glb").unwrap();
+        std::fs::write(dir.join("letsgo/half_0.glb"), b"glb").unwrap();
+        let manifest = serde_json::json!({
+            "good": {"scenes": [{"path": "letsgo/good_0.glb"}]},
+            "gone": {"scenes": [{"path": "letsgo/gone_0.glb"}]},
+            "half": {"scenes": [{"path": "letsgo/half_0.glb"}, {"path": "letsgo/half_1.glb"}]},
+            "own": {"scenes": [{"path": "letsgo/own_0.glb"}], "ground": "firered", "heights": "letsgo/own_height.json"}
+        });
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        assert!(sc.scenes.contains_key("good"), "a map with its files keeps its scenery");
+        for m in ["gone", "half", "own"] {
+            assert!(!sc.scenes.contains_key(m) && !sc.own_ground.contains(m), "{m} is drawn as FireRed's blocks");
+        }
+        let mut left = sc.left_out.clone();
+        left.sort();
+        assert_eq!(left, ["gone", "half", "own"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// D-260: a cell listed in <map>_walls.json (an invisible wall: a side of a blocked cell nothing drawn shows) has no cover
     /// when the game loads the map, so its own filler stands there; a map without the file, and the other cells, keep theirs.
     #[test]
@@ -3525,10 +3646,22 @@ mod tests {
             "ssanne_exterior": {"scenes": [{"path": "letsgo/p.glb"}, {"path": "letsgo/ship.glb", "gone_with": gone}]},
             "town": {"scenes": [{"path": "letsgo/t_0.glb"}]}
         });
+        for f in ["p", "ship", "t_0"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         let sc = scenery_from(&dir.join("letsgo/scenery.json"));
         assert!(sc.berths_ship("ssanne_exterior") && !sc.berths_ship("town"));
         assert!(!super::Scenery::default().berths_ship("ssanne_exterior"), "no manifest: the model draws the berthed ship");
+        // S9: a manifest that names her berth says she is the one that sails; her hull is a box on the berth (the camera's solid, S11).
+        assert!(!sc.sails("ssanne_exterior"), "an install from before has no berth: the pair of ships stays");
+        let manifest = serde_json::json!({"ssanne_exterior": {"scenes": [{"path": "letsgo/ship.glb", "gone_with": gone, "berth": {"at": [30.0, 14.5], "length": 26.3, "depth": 8.5, "top": 10.0}}]}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let b = sc.berths["ssanne_exterior"];
+        assert!(sc.sails("ssanne_exterior") && b.scene == 0);
+        let f = b.footprint();
+        assert!((f[0] - 16.85).abs() < 0.01 && (f[2] - 43.15).abs() < 0.01 && f[1] == 14.5 && (f[3] - 23.0).abs() < 0.01, "{f:?}: x 16.8 to 43.2, z 14.5 to 23.0 (the design's berth)");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -3545,6 +3678,9 @@ mod tests {
             "town": {"scenes": [{"path": "letsgo/t_0.glb"}]},
             "empty": {"scenes": [], "sea_edges": []}
         });
+        for f in ["h_0", "h_ship", "t_0"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         let sc = scenery_from(&dir.join("letsgo/scenery.json"));
         assert_eq!(sc.sea_edges.get("harbour"), Some(&vec!["down".to_string(), "left".to_string()]));
@@ -3564,7 +3700,7 @@ mod tests {
     /// a room and a cave with scenes, and every map with none, keep their flag.
     #[test]
     fn the_dock_with_a_scene_is_outdoors_in_the_world_and_nothing_else_changes() {
-        let mut world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let before: Vec<(String, bool)> = world.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
         assert!(world.map("ssanne_exterior").indoor, "FireRed marks the dock indoor");
         let mut sc = super::Scenery::default();
@@ -3594,6 +3730,9 @@ mod tests {
             "cave": {"scenes": [{"path": "letsgo/c_0.glb"}], "cave": true},
             "empty": {"scenes": []}
         });
+        for f in ["d_pier", "c_0"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         let sc = super::scenery_from(&dir.join("letsgo/scenery.json"));
         assert!(sc.draws_outdoors("dock") && !sc.draws_outdoors("cave") && !sc.draws_outdoors("empty") && !sc.draws_outdoors("none"));
@@ -3740,7 +3879,7 @@ mod tests {
     /// it on: with Route 1's north edge at 3.5, Viridian City and the maps beyond it stand at 3.5.
     #[test]
     fn a_map_without_terrain_stands_level_with_its_neighbour() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let r1 = world.map("route1");
         let (w, h) = (r1.width(), r1.height());
         let res = 4usize;
@@ -3785,7 +3924,7 @@ mod tests {
     #[test]
     fn the_ground_of_every_two_maps_meets_at_one_height_at_every_border() {
         use super::Scenery;
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut scenery = Scenery::default();
         let shape_of = |id: &str| -> Box<dyn Fn(f32, f32) -> f32> {
             let h = world.map(id).height() as f32;

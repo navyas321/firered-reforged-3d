@@ -180,7 +180,7 @@ pub(super) fn drive(
     }
     let shot = |sm: &mut ServiceSmoke, c: &mut Commands, name: &str| {
         if !sm.shot_taken {
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
+            crate::flat_check::shoot_screen(c, path.with_file_name(format!("{name}.png")));
             sm.shots.push(format!("{name}.png"));
             sm.shot_taken = true;
         }
@@ -268,7 +268,7 @@ pub(super) fn drive(
                 let said = s.game.dialogue.as_ref().is_some_and(|d| d.1.iter().any(|l| l.contains("I'll take your")));
                 sm.line_up |= said && f >= 100 && field_hud.shown.prompts.is_empty();
                 if said && (122..=130).contains(&f) && !sm.line_shot {
-                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("heal-line.png")));
+                    crate::flat_check::shoot_screen(&mut c, path.with_file_name("heal-line.png"));
                     sm.shots.push("heal-line.png".into());
                     sm.line_shot = true;
                 }
@@ -277,7 +277,7 @@ pub(super) fn drive(
                 sm.scene_frames = sm.scene_frames.max(f);
                 sm.healed_in_scene |= healed(&session);
                 if sm.heal_shots < HEAL_SHOTS.len() && f >= HEAL_SHOTS[sm.heal_shots] {
-                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("heal-{}.png", sm.heal_shots))));
+                    crate::flat_check::shoot_screen(&mut c, path.with_file_name(format!("heal-{}.png", sm.heal_shots)));
                     sm.shots.push(format!("heal-{}.png", sm.heal_shots));
                     sm.heal_shots += 1;
                 }
@@ -298,7 +298,7 @@ pub(super) fn drive(
             if let Some(from) = sm.bow_from {
                 if sm.bow_taken < 5 && sm.t >= from + 12 * sm.bow_taken.min(4) - u32::from(sm.bow_taken == 4) {
                     let name = format!("bow-{}-{}.png", sm.bows_shot, sm.bow_taken);
-                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(name.clone())));
+                    crate::flat_check::shoot_screen(&mut c, path.with_file_name(name.clone()));
                     sm.shots.push(name);
                     sm.bow_taken += 1;
                 }
@@ -311,7 +311,7 @@ pub(super) fn drive(
             // The question, once its answers are drawn in the bar and away from an answer's frame.
             if field.wants_choice() && sm.choice_bar.is_none() && sm.t % 20 == 10 && field_hud.shown.prompts.iter().any(|x| x.1 == "CHOOSE") {
                 sm.choice_bar = Some(format!("{:?}; box: {text:?}", field_hud.shown.prompts));
-                c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("service-nurse-choice.png")));
+                crate::flat_check::shoot_screen(&mut c, path.with_file_name("service-nurse-choice.png"));
                 sm.shots.push("service-nurse-choice.png".into());
             }
             if talking && sm.t < 3000 {
@@ -649,7 +649,7 @@ pub(super) fn drive(
                         for (i, at) in STRIP.iter().enumerate() {
                             if f >= *at && sm.cut_shots & (1 << i) == 0 {
                                 sm.cut_shots |= 1 << i;
-                                c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("cut-{i}.png"))));
+                                crate::flat_check::shoot(&mut c, path.with_file_name(format!("cut-{i}.png")));
                                 sm.shots.push(format!("cut-{i}.png"));
                             }
                         }
@@ -660,7 +660,7 @@ pub(super) fn drive(
                         for (i, at) in [(4usize, 8u16), (5, 40)] {
                             if tf >= at && sm.cut_shots & (1 << i) == 0 {
                                 sm.cut_shots |= 1 << i;
-                                c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("cut-{i}.png"))));
+                                crate::flat_check::shoot(&mut c, path.with_file_name(format!("cut-{i}.png")));
                                 sm.shots.push(format!("cut-{i}.png"));
                             }
                         }
@@ -739,7 +739,7 @@ pub(super) fn drive(
                 for (i, at) in STRIP.iter().enumerate() {
                     if sm.anne_active >= *at && sm.anne_shots & (1 << i) == 0 {
                         sm.anne_shots |= 1 << i;
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("anne-{i}.png"))));
+                        crate::flat_check::shoot(&mut c, path.with_file_name(format!("anne-{i}.png")));
                         sm.shots.push(format!("anne-{i}.png"));
                     }
                 }
@@ -830,7 +830,7 @@ pub(super) fn drive(
                     };
                     if said.contains("will be repelled") && !sm.repel_seen {
                         sm.repel_seen = true;
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("repel-1.png")));
+                        crate::flat_check::shoot(&mut c, path.with_file_name("repel-1.png"));
                         sm.shots.push("repel-1.png".into());
                         sm.repel_wait = 30;
                     } else if sm.repel_seen || sm.t > 3000 {

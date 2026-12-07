@@ -340,22 +340,43 @@ mod tests {
         }
     }
 
+    /// The census's one rule, over some script strings and a way to split a page into (chip, body): the pages checked, and the bodies that start
+    /// with their own chip name.
+    fn bodies_with_their_own_chip<'a>(texts: impl Iterator<Item = &'a String>, split: impl Fn(&str) -> (String, String)) -> (usize, Vec<String>) {
+        let (mut checked, mut bad) = (0, Vec::new());
+        for text in texts {
+            let text = text.replace("{PLAYER}", "ASH").replace("{RIVAL}", "GARY");
+            for page in text.split("\\p") {
+                let page = page.replace("\\n", "\n");
+                let (chip, body) = split(&page);
+                assert!(!chip.is_empty());
+                if body.starts_with(&format!("{chip}: ")) {
+                    bad.push(format!("{chip}: {body}"));
+                }
+                checked += 1;
+            }
+        }
+        (checked, bad)
+    }
+
     /// A census over every script string: none shows a body that starts with its own chip name, whoever the rival and the player are.
     #[test]
     fn no_shown_body_starts_with_its_own_chip_name() {
         let field = firered_native_prototype::field::Data::source();
-        let mut checked = 0;
-        for (_, text) in field.texts.iter() {
-            let text = text.replace("{PLAYER}", "ASH").replace("{RIVAL}", "GARY");
-            for page in text.split("\\p") {
-                let page = page.replace("\\n", "\n");
-                let (chip, body) = speaker_split("X", &page, "ASH", "GARY");
-                assert!(!chip.is_empty());
-                assert!(!body.starts_with(&format!("{chip}: ")), "{chip}: {body}");
-                checked += 1;
-            }
-        }
+        let (checked, bad) = bodies_with_their_own_chip(field.texts.values(), |page| speaker_split("X", page, "ASH", "GARY"));
+        assert!(bad.is_empty(), "{bad:#?}");
         assert!(checked > 1000, "{checked} pages");
+    }
+
+    /// W10 (the chip census's two cases): a line "ASH: Smell you later!" through the game's splitter has no body that starts with its chip (the
+    /// census says 0); through a splitter that leaves the chip in the body, the census says more than 0.
+    #[test]
+    fn the_chip_census_says_zero_for_a_good_split_and_more_for_a_bad_one() {
+        let texts = vec!["ASH: Smell you later!".to_string()];
+        let (n, good) = bodies_with_their_own_chip(texts.iter(), |page| speaker_split("X", page, "ASH", "GARY"));
+        assert!(n == 1 && good.is_empty(), "the game's own split: {good:?}");
+        let (_, bad) = bodies_with_their_own_chip(texts.iter(), |page| ("ASH".to_string(), page.to_string()));
+        assert_eq!(bad.len(), 1, "a split that leaves the chip in the body: the census must say so");
     }
 
     use super::*;

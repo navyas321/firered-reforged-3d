@@ -197,7 +197,7 @@ mod tests {
     use firered_native_prototype::{Cell, Game};
 
     fn world() -> World {
-        World::load(Path::new("data/world.json")).unwrap()
+        World::load(&firered_native_prototype::game_data("world.json")).unwrap()
     }
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("fr3d-saves-{name}-{}", std::process::id()));

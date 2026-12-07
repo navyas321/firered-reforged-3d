@@ -409,7 +409,7 @@ pub(super) fn drive(
                 1 => keys.press(KeyCode::KeyT),
                 140 => {
                     let name = "shiny-team.png".to_string();
-                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                    crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                     sm.shots.push(name);
                 }
                 200 => keys.press(KeyCode::Escape),
@@ -536,7 +536,7 @@ pub(super) fn drive(
                 if director.player.choosing() && battle.active {
                     if sm.shiny_stills == 0 {
                         let name = "size-battle.png".to_string();
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                         sm.shots.push(name);
                         sm.shiny_stills = 1;
                         sm.phase_frames = 0;
@@ -560,7 +560,7 @@ pub(super) fn drive(
                     for (i, at) in [10.0f32, 22.0, 34.0].into_iter().enumerate() {
                         if sm.shiny_stills as usize == i && frame >= at {
                             let name = format!("shiny-sparkle-{}.png", i + 1);
-                            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                            crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                             sm.shots.push(name);
                             sm.shiny_stills += 1;
                         }
@@ -650,7 +650,7 @@ pub(super) fn drive(
                         director.player.view = Some(battle_director::View::Main);
                         if sm.stills == 0 && st.t >= 0.45 * st.length {
                             let name = format!("looks-{}-{}-{}-1-1.png", id.to_lowercase(), sm.foe.to_lowercase(), side);
-                            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                            crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                             sm.shots.push(name);
                             sm.stills = 1;
                         }
@@ -815,7 +815,7 @@ pub(super) fn drive(
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
                     while sm.times_done < sm.times.len() && sm.since >= sm.times[sm.times_done] {
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.times_done + 1);
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                         sm.shots.push(name);
                         sm.times_done += 1;
                     }
@@ -832,7 +832,7 @@ pub(super) fn drive(
                     };
                     if !sm.when.is_empty() && sm.when != "hit" && sm.stills == 0 && (fx_on || u >= 0.93) {
                         let name = format!("looks-{}-{}-{}-{}-1{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), if fx_on { "" } else { "-notasked" });
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                         sm.shots.push(name);
                         sm.stills = 1;
                     }
@@ -844,7 +844,7 @@ pub(super) fn drive(
                         }
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
                         let mut shot = c.spawn(Screenshot::primary_window());
-                        shot.observe(save_to_disk(path.with_file_name(&name)));
+                        shot.observe(save_to_disk(path.with_file_name(&name))).observe(super::flat_check::on_captured(path.with_file_name(&name)));
                         // The box is written when the still is taken (a failed still leaves none).
                         if let Some(b) = pair {
                             let boxed = path.with_file_name(format!("{name}.box"));

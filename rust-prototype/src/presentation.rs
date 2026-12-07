@@ -382,11 +382,7 @@ pub(super) fn setup(
         .parent()
         .unwrap()
         .to_path_buf();
-    let art_path = if asset_base.join("data/art.json").is_file() {
-        asset_base.join("data/art.json")
-    } else {
-        PathBuf::from("data/art.json")
-    };
+    let art_path = firered_native_prototype::data_file(&asset_base, "art.json");
     let source: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(art_path).expect("Original palette missing"))
             .expect("Invalid art palette");
@@ -412,11 +408,11 @@ pub(super) fn setup(
     palette[LEAF_LIGHT] = color("tree_palette", 1);
     palette[BARK] = color("tree_palette", 5);
     let mut textures = HashMap::new();
-    for name in simulation
-        .world
-        .maps
-        .iter()
-        .map(|m| format!("{}_ground", m.id))
+    // Only the ground pictures this install holds are asked for: the import makes one for some maps, and a request for the rest is a
+    // "Path not found" line each (one run logged 216). A map without one draws the block ground, with no request.
+    let held = ground_pictures_held(simulation.world.maps.iter().map(|m| m.id.as_str()), &|id| super::models::asset_root().join(format!("textures/{id}_ground.png")).is_file());
+    for name in held
+        .into_iter()
         .chain(
             ["roof", "wall", "lab_roof", "lab_wall", "window", "door"]
                 .into_iter()
@@ -2209,11 +2205,11 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         if inside { BARK } else if cave { STONE } else { GRASS },
     );
     }
-    if preferences.source_art && !kit {
+    if let (true, Some(picture)) = (preferences.source_art && !kit, a.textures.get(&format!("{}_ground", m.id))) {
         surface(
             c,
             meshes,
-            a.textures[&format!("{}_ground", m.id)].clone(),
+            picture.clone(),
             [
                 Vec3::new(-0.5, 0.018, depth - 0.5),
                 Vec3::new(width - 0.5, 0.018, depth - 0.5),
@@ -3414,6 +3410,15 @@ fn spawn_scenery(
         let whole = rooms.scene(map).filter(|_| preferences.letsgo_scenery && map.indoor);
         if let Some((scene, at, turn)) = whole {
             c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
+            // D-587: the deck's own handrail along the inner edge, where the player's cells meet scene floor FireRed blocks.
+            if let Some(rail) = rooms.rails.get(&map.source) {
+                for place in firered_native_prototype::rooms::rail_places(&rail.edges, rail.cap.is_some()) {
+                    let handle = if place.cap { rail.cap.as_ref() } else { Some(&rail.bar) };
+                    if let Some(handle) = handle {
+                        c.spawn((geo(), SceneRoot(handle.clone()), Transform::from_translation(Vec3::new(place.x, 0., place.z) + origin()).with_rotation(Quat::from_rotation_y(place.turn))));
+                    }
+                }
+            }
         } else {
             timed!(sp.terrain, match built {
                 Some((look, plan)) => {
@@ -3666,7 +3671,8 @@ pub(super) struct LetsGoScene(pub String, pub usize);
 fn scene_gone(scenery: &models::Scenery, field: &field_screen::Field, session: &super::persistence::Session, p: &Preferences, id: &str, i: usize) -> bool {
     let Some((map, graphics)) = scenery.gone_with.get(&(id.to_string(), i)) else { return false };
     // The harbour's own ship is taken away when the ship sails: ss_anne_screen draws the sailing one (never two ships).
-    if id == map && field.departure.begun() {
+    // (an install whose scenery holds the ship that sails, S9, keeps hers: she sails, and goes with her object's hide flag below)
+    if id == map && field.departure.begun() && !scenery.sails(map) {
         return true;
     }
     if !(p.actor_scenes && p.field_scripts) {
@@ -3731,7 +3737,13 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         // filler) pulls the camera in as it always did.
         let faded = letsgo && !m.indoor && t < 4.6 * 0.9
             && (tree || scenery.heights.get(m.id.as_str()).is_some_and(|g| scenery.scenes.contains_key(m.id.as_str()) && g.covered(cell.0, cell.1) >= 0.5));
-        if (building || solid) && !faded {
+        // S11: the ship lying at her berth is solid at her real height (the camera on the gangway's last cells stands south of the player,
+        // where the hull is): the boom ends before it and the view lifts over the player.
+        let hull = letsgo && !scenery.hull_gone.load(std::sync::atomic::Ordering::Relaxed) && scenery.berths.get(&m.id).is_some_and(|b| {
+            let f = b.footprint();
+            px >= f[0] && px <= f[2] && pz >= f[1] && pz <= f[3] && point.y < b.top
+        });
+        if hull || ((building || solid) && !faded) {
             distance = (t - 0.25).max(0.25);
             break;
         }
@@ -4263,7 +4275,7 @@ pub(super) fn rebuild(
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
     // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground: map_light).
-    clear.0 = super::letsgo_material::outside_at(m.indoor, false, look.sky());
+    clear.0 = super::letsgo_material::outside_at(m.indoor && !rooms.scenes.contains_key(&m.source), false, look.sky());
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
@@ -4467,6 +4479,13 @@ pub(super) fn animate(
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
         return;
     }
+    // S10: while the S.S. ANNE leaves, the eye stands on the gangway north of the player and looks south over him at the hull.
+    if let Some(ship) = super::ss_anne_screen::camera_ship(&scenery, &field, &s.game.map) {
+        let (eye, target) = firered_native_prototype::ss_anne_scene::departure_framing((s.displayed.x, s.displayed.z), ship);
+        *camera.0 = Transform::from_xyz(eye.0, eye.1, eye.2).looking_at(Vec3::new(target.0, target.1, target.2), Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
+        return;
+    }
     let m = s.world.map(&s.game.map);
     if p.third_person {
         // Third-person rig: the look-at point trails the player slightly, the boom
@@ -4567,8 +4586,25 @@ pub(super) fn animate(
     }
 }
 
+/// The texture names (`<map>_ground`) of the maps whose ground picture the install holds, in map order.
+pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, installed: &dyn Fn(&str) -> bool) -> Vec<String> {
+    maps.filter(|id| installed(id)).map(|id| format!("{id}_ground")).collect()
+}
+
 #[cfg(test)]
 mod tests {
+    /// A map whose import made no ground picture is never asked for one (it drew the block ground and logged "Path not found").
+    #[test]
+    fn a_map_absent_from_the_installed_ground_pictures_makes_no_request() {
+        let installed = ["pallet", "route1"];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let held = super::ground_pictures_held(["pallet", "viridian", "route1", "route2"].into_iter(), &|id| {
+            asked.borrow_mut().push(id.to_string());
+            installed.contains(&id)
+        });
+        assert_eq!(held, ["pallet_ground", "route1_ground"]);
+        assert!(!held.iter().any(|n| n.starts_with("viridian") || n.starts_with("route2")));
+    }
     /// BS-7, through the real path of the gust: a big hit's mark event is taken into the gust, grass near it leans away and a tree sways, one
     /// beyond the radius is not touched, and when the seconds are over every piece is exactly as the wind alone leaves it.
     #[test]
@@ -4654,7 +4690,7 @@ mod tests {
     /// stops the boom when RED stands at the top of Route 1.
     #[test]
     fn the_camera_probe_reads_the_neighbour_past_the_edge() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let near = neighbourhood(&world, "route1", 1);
         let (m, cell, _) = cell_anywhere(&world, &near, 10., 5.).unwrap();
         assert_eq!((m.id.as_str(), cell), ("route1", Cell(10, 5)));
@@ -4668,7 +4704,7 @@ mod tests {
     /// the drawn ones is not held, and every map the next step would draw already is.
     #[test]
     fn the_resident_maps_are_the_drawn_maps_and_one_ring_not_the_world() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let all = neighbourhood(&world, "route1", usize::MAX);
         let (now, ring) = resident_maps(&world, "route1");
         let held: Vec<String> = now.iter().chain(&ring).cloned().collect();
@@ -4691,7 +4727,7 @@ mod tests {
     /// interior, entered from Route 2, queues the forest.
     #[test]
     fn the_maps_a_warp_leads_to_are_held_too() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let (now, ring) = resident_maps(&world, "route2");
         assert!(now.iter().chain(&ring).any(|m| m == "viridian_forest"), "Route 2's gate leads to the forest: {now:?} {ring:?}");
         assert!(!neighbourhood(&world, "route2", usize::MAX).iter().any(|(m, _)| m == "viridian_forest"), "and it is no connection of Route 2's");
@@ -4730,7 +4766,7 @@ mod tests {
     /// less than the guard at his own place.
     #[test]
     fn the_edge_pull_eases_in_and_keeps_the_guard() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let scenery = models::Scenery::default();
         let longest = firered_native_prototype::riding::CAMERA_BOOM;
         // Pewter's south edge, the trees of row 24, a player walking south down column 45 toward them (the camera is south of him).
@@ -4756,7 +4792,7 @@ mod tests {
     /// (a tree row right behind him, Pewter City's south edge), and only as far as that needs; a free view is his own pitch.
     #[test]
     fn the_camera_is_lifted_over_what_stands_behind_him() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let scenery = models::Scenery::default();
         // The trees of Pewter City's south-east corner (row 24) stand right behind a player on row 23, column 45.
         let target = Vec3::new(45., 0., 23.) + Vec3::Y * 1.15;
@@ -4795,7 +4831,7 @@ mod tests {
     /// stays above the drawn ground under it, and both heads are in the picture.
     #[test]
     fn a_sighting_keeps_the_camera_above_the_ground_with_red_and_the_trainer_in_view() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for (map, level) in [("route3", 4.5_f32), ("route1", 0.)] {
             let m = world.map(map);
             let mut scenery = models::Scenery::default();
@@ -4824,7 +4860,7 @@ mod tests {
     /// trees wanted. Without keeping, every wanted tree was made in the crossing frame.
     #[test]
     fn a_border_walk_makes_at_most_a_frames_budget_of_trees_and_the_rest_follow() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let scene = AssetId::<Scene>::default();
         let wanted = |map: &str| -> Vec<(TreeKey, Vec3)> {
             let (maps, around) = in_view(&world, map);
@@ -4916,7 +4952,7 @@ mod tests {
     /// scene), whichever map the player is on, so `tree_plan`'s index loses none and nothing is made again every frame.
     #[test]
     fn the_border_fill_wants_each_tree_once() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut checked = 0;
         for m in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
             let (maps, around) = in_view(&world, &m.id);
@@ -4939,7 +4975,7 @@ mod tests {
     #[test]
     fn the_maps_a_crossing_brings_into_the_ring_are_all_asked_for_before_it() {
         use models::{PRELOAD_DROP_TILES, PRELOAD_TILES};
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let (mut checked, mut nonempty) = (0, 0);
         for m in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
             let size = (m.width() as i32, m.height() as i32);
@@ -4989,7 +5025,7 @@ mod tests {
     /// pieces once, holds nothing that is not planned, makes all of them at the border, and leaves none behind far from it.
     #[test]
     fn walking_to_a_border_and_back_makes_each_maps_pieces_once_and_leaves_none_behind() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let (mut walks, mut made_total) = (0, 0);
         for m in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
             let (w, h) = (m.width() as i32, m.height() as i32);
@@ -5054,7 +5090,7 @@ mod tests {
     /// standing where the crossing's own rebuild puts it (the place ahead, moved by the crossing's shift).
     #[test]
     fn a_crossing_keeps_what_was_made_ahead_for_the_maps_it_brings_into_view() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let seen = |_: &str, _: &firered_native_prototype::Npc| true;
         let (mut pieces_checked, mut people_checked) = (0, 0);
         for m in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
@@ -5109,7 +5145,7 @@ mod tests {
     /// at most the budget of people.
     #[test]
     fn walking_across_a_border_and_back_doubles_nothing_and_the_crossing_frame_stays_in_the_budget() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let seen = |_: &str, _: &firered_native_prototype::Npc| true;
         let table = firered_native_prototype::people_models::table();
         let drawn_people = |map: &str| -> Vec<PersonKey> {

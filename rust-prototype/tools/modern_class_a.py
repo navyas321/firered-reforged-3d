@@ -21,6 +21,8 @@ import re
 import sys
 from pathlib import Path
 
+# added-moves-swaps-splits: effects the engine authors itself (battle_data.rs, BattleScript_ModernOwn), not FireRed's.
+MODERN_EFFECTS = {'EFFECT_MODERN_OWN'}
 STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTACK', 'spd': 'SPECIAL_DEFENSE',
         'accuracy': 'ACCURACY', 'evasion': 'EVASION'}
 # FireRed's stat ids (include/constants/battle.h STAT_ATK ... STAT_EVASION), for MA-3 part 2's extra changes.
@@ -333,7 +335,7 @@ def class_a(src, added, fire_moves):
         effect, why = effect_of(m, keys)
         if special:
             effect, why = special[0], None
-        if effect and effect not in proved:
+        if effect and effect not in proved and effect not in MODERN_EFFECTS:
             effect, why = None, f'{effect} has no script of its own in FireRed (no FireRed move uses it)'
         if effect:
             out[name] = row(m, effect, sid, source, kings_rock, fixed_chance)
@@ -360,6 +362,18 @@ SPECIALS = [
     (r"this\.add\('-activate', target, 'move: Celebrate'\)", 'EFFECT_SPLASH', ('line', 'STRINGID_MODERN_CELEBRATE')),
     # STEALTH ROCK (family 2): SPIKES' path (set on the foe's side, fails while up) with its own side condition and line.
     (r"sideCondition: 'stealthrock'", 'EFFECT_SPIKES', (('side_condition', 'stealthrock'), ('line', 'STRINGID_MODERN_STEALTH_ROCK'))),
+    # added-moves-swaps-splits: a status move's own part (engine: `modernown`), said with its own line.
+    (r"const atkSpa: BoostID\[\] = \['atk', 'spa'\];", 'EFFECT_MODERN_OWN', (('own', 'power_swap'), ('line', 'STRINGID_MODERN_POWER_SWAP'))),
+    (r"const defSpd: BoostID\[\] = \['def', 'spd'\];", 'EFFECT_MODERN_OWN', (('own', 'guard_swap'), ('line', 'STRINGID_MODERN_GUARD_SWAP'))),
+    (r"const newatk = Math\.floor", 'EFFECT_MODERN_OWN', (('own', 'power_split'), ('line', 'STRINGID_MODERN_POWER_SPLIT'))),
+    (r"const newdef = Math\.floor", 'EFFECT_MODERN_OWN', (('own', 'guard_split'), ('line', 'STRINGID_MODERN_GUARD_SPLIT'))),
+    (r"target\.setAbility\('insomnia'\)", 'EFFECT_MODERN_OWN', (('own', 'worry_seed'), ('line', 'STRINGID_MODERN_WORRY_SEED'))),
+    (r"setAbility\('simple'\)", 'EFFECT_MODERN_OWN', (('own', 'simple_beam'), ('line', 'STRINGID_MODERN_SIMPLE_BEAM'))),
+    (r"setAbility\(source\.ability, source\)", 'EFFECT_MODERN_OWN', (('own', 'entrainment'), ('line', 'STRINGID_MODERN_ENTRAINMENT'))),
+    # SWITCHEROO: the simulator writes TRICK's code again with its own name: FireRed's TRICK, Dark.
+    (r"'\[from\] move: Switcheroo'", 'EFFECT_TRICK', ('same_as', 'MOVE_TRICK')),
+    (r"target\.setType\('Water'\)", 'EFFECT_MODERN_OWN', (('own', 'soak'), ('line', 'STRINGID_MODERN_SOAK'))),
+    (r"'\[from\] move: Reflect Type'", 'EFFECT_MODERN_OWN', (('own', 'reflect_type'), ('line', 'STRINGID_MODERN_REFLECT_TYPE'))),
 ]
 
 
