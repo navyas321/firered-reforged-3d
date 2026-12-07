@@ -580,6 +580,8 @@ pub fn plan(map: &Map) -> Plan {
         // (0.18.0: a top is a blocked cell: the Hideout's spin arrows are open cells of one kind in two rows under a wall.)
         blocked(c)
             && name(c).is_some_and(|n| name(below) == Some(n) && matches!(class(c), Some(Class::Piece | Class::Structure)))
+            // S5: a stairs cell beside a warp is a step of the flight, never a top.
+            && !(map.source.starts_with("SSAnne_") && name(c).is_some_and(|n| STAIRS.contains(&n)) && map.warps.iter().any(|w| w.source_index != LANE && (w.at.0 - c.0).abs() + (w.at.1 - c.1).abs() <= 1))
             && base_band(Cell(c.0, c.1 - 1))
             && !base_foot(Cell(c.0, c.1 - 1))
     };
@@ -775,7 +777,15 @@ pub fn plan(map: &Map) -> Plan {
             };
             let stairs = stairs.then(|| {
                 // The landing: the open cell of the stairs beside the steps (its warp says up or down).
-                let landing = group.iter().copied().find(|&c| !blocked(c));
+                // S5: the stair's foot is its warp: with no open cell of its own kind, the warp cell beside it is the landing.
+                let landing = group.iter().copied().find(|&c| !blocked(c)).or_else(|| {
+                    map.warps
+                        .iter()
+                        .filter(|_| map.source.starts_with("SSAnne_"))
+                        .filter(|w| w.source_index != LANE && matches!(map.behavior(w.at), 0x6C..=0x6F))
+                        .find(|w| feet.iter().any(|c| (c.0 - w.at.0).abs() + (c.1 - w.at.1).abs() == 1))
+                        .map(|w| w.at)
+                });
                 // The owner (2026-12-07): a stair goes up or down by where its warp leads: the floor in the two map names says first (B1F < 1F <
                 // 2F < the roof), else the stair's own picture and the landing's behaviour, as before.
                 let by_floor = group.iter().find_map(|&g| stair_dir(g));
@@ -812,7 +822,109 @@ pub fn plan(map: &Map) -> Plan {
         broken_wall(&mut out);
     }
     out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
+    if map.source.starts_with("SSAnne_") {
+        ship_doors(map, &mut out);
+    }
     out
+}
+
+/// A thing hung on the edge between the wall cell `wall` and the floor cell `room` beside it, facing the room.
+fn edge_piece(kind: &str, wall: Cell, room: Cell) -> Piece {
+    let d = Cell(room.0 - wall.0, room.1 - wall.1);
+    let (front, rect) = match (d.0, d.1) {
+        (0, 1) => (Side::South, Rect { lo: [wall.0 as f32 - 0.5, wall.1 as f32 + 0.5], hi: [wall.0 as f32 + 0.5, wall.1 as f32 + 0.5] }),
+        (0, -1) => (Side::North, Rect { lo: [wall.0 as f32 - 0.5, wall.1 as f32 - 0.5], hi: [wall.0 as f32 + 0.5, wall.1 as f32 - 0.5] }),
+        (1, 0) => (Side::East, Rect { lo: [wall.0 as f32 + 0.5, wall.1 as f32 - 0.5], hi: [wall.0 as f32 + 0.5, wall.1 as f32 + 0.5] }),
+        _ => (Side::West, Rect { lo: [wall.0 as f32 - 0.5, wall.1 as f32 - 0.5], hi: [wall.0 as f32 - 0.5, wall.1 as f32 + 0.5] }),
+    };
+    Piece { kind: kind.to_string(), class: Class::Wall, cells: vec![wall], rect, front, stand: false, against_wall: true, group: None, stairs: None }
+}
+
+/// S3 (SSANNE-whole-fix): a way through of the ship is drawn on the face it is walked through, read from the warp's behaviour. A door
+/// (0x69, a blocked cell stepped into from the open cell beside it) is a full-height door on the edge between the two, facing the open
+/// cell; an arrow (0x62-0x65, an open cell pushed toward a side) is a door on the wall edge of that side, or, where that wall is the low
+/// near wall, an opening with the mat on the warp cell. Stairs are S5's, dead warps (nothing reaches them) draw nothing.
+fn ship_doors(map: &Map, out: &mut Plan) {
+    let near = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)];
+    let reach = reachable_floor(map, out);
+    let mut made: Vec<Piece> = Vec::new();
+    let mut open: Vec<(Cell, Cell, Cell)> = Vec::new();
+    let mut hung_away: Vec<Cell> = Vec::new();
+    for w in map.warps.iter().filter(|w| w.source_index != LANE) {
+        let behavior = map.behavior(w.at);
+        let (wall, room) = match behavior {
+            0x69 => {
+                let Some(f) = near.iter().map(|d| w.at.offset(*d)).find(|f| reach.contains(f)) else { continue };
+                (w.at, f)
+            }
+            0x62..=0x65 => {
+                let d = match behavior {
+                    0x62 => Cell(1, 0),
+                    0x63 => Cell(-1, 0),
+                    0x64 => Cell(0, -1),
+                    _ => Cell(0, 1),
+                };
+                if !reach.contains(&w.at) {
+                    continue;
+                }
+                (w.at.offset(d), w.at)
+            }
+            _ => continue,
+        };
+        if out.pieces.iter().any(|p| p.stairs.is_some() && p.cells.iter().any(|c| (c.0 - w.at.0).abs() + (c.1 - w.at.1).abs() <= 1)) {
+            continue;
+        }
+        // Already an opening of the plan (the cabins' exit: a 3-cell opening with its mat): drawn, as every house exit is.
+        if out.openings.contains(&wall) {
+            continue;
+        }
+        let full = out.walls.iter().find(|b| b.rect == Rect::of_cell(wall)).is_some_and(|b| b.height > WALL_LOW + 0.01);
+        let door = behavior == 0x69;
+        if door || full {
+            // The wall cell stands full height where the door is (never a ledge), and the hung door that was laid by the wall's own picture goes.
+            for b in out.walls.iter_mut().filter(|b| b.rect == Rect::of_cell(wall)) {
+                b.height = WALL_HIGH;
+            }
+            hung_away.extend([wall, room]);
+            made.push(edge_piece("cabin door", wall, room));
+        } else {
+            open.push((wall, room, Cell(room.0 - wall.0, room.1 - wall.1)));
+            hung_away.extend([wall, room]);
+        }
+    }
+    out.pieces.retain(|p| !(p.kind == "cabin door" && p.cells.iter().any(|c| hung_away.iter().any(|h| (h.0 - c.0).abs() + (h.1 - c.1).abs() <= 1))));
+    out.pieces.extend(made);
+    for (wall, room, toward) in open {
+        out.walls.retain(|b| b.rect != Rect::of_cell(wall));
+        out.openings.push(wall);
+        out.door_mats.push(vec![room]);
+        out.doors.push(Door { row: vec![wall], mat: vec![room], toward: Cell(-toward.0, -toward.1), framed: false });
+    }
+}
+
+/// The cells of the room reached by walking from a live warp over cells the map lets one walk (S7).
+pub fn reachable_floor(map: &Map, plan: &Plan) -> HashSet<Cell> {
+    let mut seen: HashSet<Cell> = HashSet::new();
+    // The seeds: a warp's own cell where it is open (an arrow), else the open cell beside it (a door's blocked cell).
+    let open = |c: Cell| plan.floor.contains(&c) && map.terrain_walkable(c);
+    let mut todo: Vec<Cell> = map
+        .warps
+        .iter()
+        .filter(|w| w.source_index != LANE)
+        .flat_map(|w| if open(w.at) { vec![w.at] } else { [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().map(|d| w.at.offset(*d)).filter(|c| open(*c)).collect() })
+        .collect();
+    while let Some(c) = todo.pop() {
+        if !seen.insert(c) {
+            continue;
+        }
+        for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
+            let o = c.offset(d);
+            if plan.floor.contains(&o) && map.terrain_walkable(o) && !seen.contains(&o) {
+                todo.push(o);
+            }
+        }
+    }
+    seen
 }
 
 /// The floor FireRed's map name (or this game's map id) gives (B2F < B1F < 1F < 2F < ... < the roof), or none when the name has no floor in it.
@@ -1626,8 +1738,9 @@ mod tests {
     }
 
     /// S1 (the owner, 2026-12-07: "a bunch of warp points here with no door drawn for them", in the 1F and the B1F corridors and the cabins):
-    /// every way through of every S.S. ANNE room has what draws it: a cabin door hung on the wall cell beside it, an opening or door of the
-    /// plan, or a stair's step. The warps with none are printed and must be none.
+    /// S3: every live way through of every S.S. ANNE room is drawn on the face it is walked through: a door (0x69) or an arrow into a full
+    /// wall has a made door on the edge between the warp's cells facing the open cell; an arrow into the low near wall an opening with its mat
+    /// on the warp cell; a stair's step is S5's. The warps with none are printed and must be none.
     #[test]
     fn every_warp_of_the_ship_has_its_door_drawn() {
         let w = world();
@@ -1635,23 +1748,44 @@ mod tests {
         for m in built_maps(&w).into_iter().filter(|m| m.source.starts_with("SSAnne_")) {
             let p = plan(m);
             let steps: Vec<Cell> = stair_steps(m, &p).iter().map(|(c, _)| *c).collect();
+            let reach = reachable_floor(m, &p);
             for wp in m.warps.iter().filter(|x| x.source_index != LANE) {
+                let b = m.behavior(wp.at);
+                let live = reach.contains(&wp.at) || [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| reach.contains(&wp.at.offset(*d)));
+                if !live || steps.contains(&wp.at) {
+                    continue;
+                }
                 warps += 1;
-                let near = |c: Cell| (c.0 - wp.at.0).abs() + (c.1 - wp.at.1).abs() <= 1;
-                if p.pieces.iter().any(|q| q.kind == "cabin door" && q.cells.iter().any(|c| near(*c))) {
+                // The door of this warp: a made door whose wall cell is the warp's (door) or the cell it is pushed into (arrow), facing the open cell.
+                let facing_open = |q: &Piece| {
+                    let open = q.cells[0].offset(q.front.step());
+                    reach.contains(&open) && (open == wp.at || q.cells[0] == wp.at)
+                };
+                let door = p.pieces.iter().any(|q| q.kind == "cabin door" && q.cells.len() == 1 && facing_open(q));
+                let opening = p.openings.iter().any(|o| p.door_mats.iter().any(|mat| mat.contains(&wp.at) && (o.0 - wp.at.0).abs() + (o.1 - wp.at.1).abs() == 1));
+                if door || opening {
                     doors += 1;
-                } else if !(p.openings.contains(&wp.at) || p.door_cells.contains(&wp.at) || steps.contains(&wp.at) || p.door_mats.iter().any(|m| m.contains(&wp.at))) {
-                    bare.push(format!("{} {:?} -> {}", m.source, wp.at, wp.map));
+                } else if !(p.door_cells.contains(&wp.at) || p.door_mats.iter().any(|mat| mat.contains(&wp.at)) || b == 0) {
+                    bare.push(format!("{} {:?} ({b:#x}) -> {}", m.source, wp.at, wp.map));
                 }
             }
         }
-        println!("rooms: ship warps {warps}, with a cabin door {doors}, bare {}: {bare:?}", bare.len());
-        // Known and named, never skipped silently: the corridor's far end to the kitchen, the 3F corridor's two side exits onto the deck
-        // and the captain's own exit are no cabin doors (an opening in the room's edge, or a mat the plan does not give); each is listed.
-        let known = ["SSAnne_1F_Corridor Cell(3, 20) -> ssanne_kitchen", "SSAnne_3F_Corridor Cell(1, 4) -> ssanne_deck", "SSAnne_3F_Corridor Cell(0, 5) -> ssanne_deck", "SSAnne_CaptainsOffice Cell(3, 7) -> ssanne_2f_corridor"];
-        let new: Vec<&String> = bare.iter().filter(|b| !known.contains(&b.as_str())).collect();
-        assert!(doors >= 20, "{doors} cabin doors drawn");
-        assert!(new.is_empty(), "warps of the ship with no door or step drawn: {new:#?}");
+        println!("rooms: ship live warps {warps}, drawn on their face {doors}, bare {}: {bare:?}", bare.len());
+        assert!(doors >= 20, "{doors} doors drawn");
+        assert!(bare.is_empty(), "warps of the ship with no door drawn on their face: {bare:#?}");
+    }
+
+    /// S5: a stair's foot is its warp. The Captain's way up from the 2F corridor (30, 2) is entered from the west, the Captain's office's way down
+    /// (3, 7) from the east: the warp cell is the cell in front of the entry side, whatever its kind.
+    #[test]
+    fn a_ship_stair_is_entered_from_the_side_its_warp_lies_on() {
+        let w = world();
+        for (source, at, side) in [("SSAnne_2F_Corridor", Cell(30, 2), Side::West), ("SSAnne_CaptainsOffice", Cell(3, 7), Side::East)] {
+            let m = built_maps(&w).into_iter().find(|m| m.source == source).unwrap();
+            let p = plan(m);
+            let stair = p.pieces.iter().find(|q| q.stairs.is_some() && q.cells.iter().any(|c| (c.0 - at.0).abs() + (c.1 - at.1).abs() == 1)).unwrap_or_else(|| panic!("{source}: no stairs beside {at:?}"));
+            assert_eq!(stair.stairs.map(|(_, entry)| entry), Some(side), "{source}");
+        }
     }
 
     /// Test 7: the kind table names only metatiles that exist; every fixture metatile of a built room has a row
